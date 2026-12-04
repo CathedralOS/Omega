@@ -36,8 +36,8 @@ narrow an opaque declaration's contract.
 | Selected implementation | [program](target_body/main.omg) | [zero divisor](invalid_target_body/main.omg) |
 
 Each positive must pass the native/Psi comparison at exit zero. Each twin must reject
-during source checking with ``constant expression `limit()` can crash with [Trap]``
-and `a build-time value must be formed without an unhandled crash route`.
+during source checking with ``call `limit` has no observation-free, reach-free,
+crash-free value denotation``, the fragment each twin's `expected.txt` pins.
 An interpreted trap or unrelated lowering failure does not establish admission.
 The [ordinary runtime call](controls/runtime_zero_divisor/main.omg) deliberately
 uses zero and must trap in both engines. Together with the safe runtime calls in

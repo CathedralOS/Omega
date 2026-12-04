@@ -109,14 +109,14 @@ machine OmegaScalarCompiler::file_declaration(
 machine OmegaScalarCompiler::unit_declaration(
     @mutable self, source: @[u8], owner: i32, unit: i32, start: i32, end: i32, kind: OmegaDeclarationKind
 ) -> i32 {
-    return self.matching_declaration(source, owner, unit, start, end, kind, -1);
+    return self.matching_declaration(source, owner, unit, start, end, kind, -1, -1);
 }
 
 // A checked prefix only contains unique signatures. Stop at the first earlier
 // name so duplicate-signature diagnostics retain their source order.
 machine OmegaScalarCompiler::matching_declaration(
     @mutable self, source: @[u8], owner: i32, unit: i32, start: i32, end: i32,
-    kind: OmegaDeclarationKind, before: i32
+    kind: OmegaDeclarationKind, before: i32, carrier: i32
 ) -> i32 {
     transition (owner >= 0) && (owner < self.parser.sources.unit_count) &&
         (unit >= 0) && (unit < self.parser.sources.unit_count) &&
@@ -150,6 +150,19 @@ machine OmegaScalarCompiler::matching_declaration(
         transition (self.parser.sources.units[unit].start <= name.start) &&
             (name.start < self.parser.sources.units[unit].end) && (self.span_equals(source, start, end, source[name.start..name.end]) == 1) &&
             ((self.parser.sources.units[unit].package == self.parser.sources.units[owner].package) || (self.declaration_public(kind, index) == 1)) {
+            true -> scope(index, selected)
+            _ -> advance(index, selected)
+        }
+    }
+    machine scope(index: i32, selected: i32) {
+        transition kind {
+            OmegaDeclarationKind::Const -> owner(index, selected, self.const_owner(index))
+            _ -> found(index, selected)
+        }
+    }
+    machine owner(index: i32, selected: i32, scope: OmegaRelativeSpan) {
+        transition ((scope.start == scope.end) && (carrier < 0)) ||
+            ((scope.start != scope.end) && (carrier >= 0) && (self.const_carriers[index] == carrier)) {
             true -> found(index, selected)
             _ -> advance(index, selected)
         }

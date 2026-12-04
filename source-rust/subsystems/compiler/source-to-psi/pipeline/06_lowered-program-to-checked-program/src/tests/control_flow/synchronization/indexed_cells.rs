@@ -187,6 +187,11 @@ fn a_private_wait_can_be_released_by_a_known_literal_byte() {
     execute_with_input(&branches, 0);
     execute_with_input(&branches, 1);
     reject_deadlock(&branches.replace("98u8", "99u8"));
+    let lengths = branches.replace(r#""cb""#, r#""cbz""#);
+    execute_with_input(&lengths, 0);
+    execute_with_input(&lengths, 1);
+    expect_unproved_progress(&lengths.replace("> 1u64", "== 2u64"));
+    expect_unproved_progress(&lengths.replace(r#""cbz""#, r#""caz""#));
 }
 
 #[test]
@@ -220,4 +225,108 @@ fn an_unknown_checked_cast_returns_before_a_later_private_wait() {
     );
     execute_with_input(&source, 256);
     reject_deadlock(&source.replace("store(0", "store(1"));
+}
+
+#[test]
+fn a_wait_observes_the_bounds_of_a_stored_slice_length() {
+    let wait = AWAIT_CHANGE
+        .replace("AtomicU32", "AtomicU64")
+        .replace("observed: u32", "observed: u64");
+    let source = format!(
+        r#"{wait}
+        machine build_entry(choice: u32) terminates? {{
+            let text: @[u8] = match choice == 0 {{ true -> "ab", false -> "cde" }};
+            let mutable signal: Signal;
+            signal.word.store(text.length, Publish);
+            await_change(@signal);
+        }}"#
+    );
+    execute_with_input(&source, 0);
+    execute_with_input(&source, 1);
+    expect_unproved_progress(&source.replace(r#""ab""#, r#""a""#));
+}
+
+#[test]
+fn reading_an_immutable_slice_twice_preserves_its_length() {
+    let source = format!(
+        r#"{AWAIT_CHANGE}
+        machine length(text: @[u8]) -> u64 {{ text.length }}
+        machine build_entry(choice: u32) terminates? {{
+            let first: @[u8] = match choice == 0 {{ true -> "ab", false -> "cde" }};
+            let second: @[u8] = first;
+            let mutable signal: Signal;
+            signal.word.store(1, Publish);
+            match length(first) == length(second) {{
+                true -> {{ signal.word.store(0, Publish); }},
+                false -> {{}},
+            }};
+            await_change(@signal);
+        }}"#
+    );
+    execute_with_input(&source, 0);
+    execute_with_input(&source, 1);
+    let independent = source.replace(
+        "let second: @[u8] = first;",
+        r#"let second: @[u8] = match choice == 1 { true -> "ab", false -> "cde" };"#,
+    );
+    expect_unproved_progress(&independent);
+}
+
+#[test]
+fn a_branch_selected_subscript_clears_the_element_later_waited_on() {
+    let safe = program(
+        "pool.flags[0].word.store(1,Publish); pool.flags[1].word.store(1,Publish);
+         let first:bool=index==0;
+         let i:u32=match first {true -> 0u32,false -> 1u32};
+         let j:u32=match first {true -> 0u32,false -> 1u32};
+         match i<2 && j<2 {true -> {
+             pool.flags[i].word.store(0,Publish); await_change(@pool,j);
+         },false -> {},};",
+    );
+    for input in [0, 1] {
+        execute_with_input(&safe, input);
+    }
+    let crossed = safe.replace(
+        "let j:u32=match first {true -> 0u32,false -> 1u32}",
+        "let j:u32=0",
+    );
+    expect_unproved_progress(&crossed);
+}
+
+#[test]
+fn a_selected_slice_reads_the_byte_written_on_its_branch() {
+    let code = format!(
+        r#"{AWAIT_CHANGE}
+        machine first(bytes: @[u8]) -> u8 {{
+            match bytes.length > 0u64 {{ true -> bytes[0u64], false -> 0u8 }}
+        }}
+        machine build_entry(choice: u32) terminates? {{
+            let mutable bytes: [u8; 4];
+            let left: bool = choice == 0;
+            match left {{
+                true -> {{ bytes[0u64] = 1u8; }},
+                false -> {{ bytes[2u64] = 1u8; }},
+            }};
+            let view: @[u8] = match left {{
+                true -> @bytes[0u64..1u64], false -> @bytes[2u64..4u64]
+            }};
+            let mutable signal: Signal;
+            signal.word.store(1, Publish);
+            match first(view) == 1u8 {{
+                true -> {{ signal.word.store(0, Publish); }}, false -> {{}}
+            }};
+            await_change(@signal);
+        }}"#
+    );
+    for input in [0, 1] {
+        execute_with_input(&code, input);
+    }
+    expect_unproved_progress(&code.replace("bytes[2u64] = 1u8", "bytes[3u64] = 1u8"));
+    let length = code
+        .replace("bytes[2u64] = 1u8", "bytes[2u64] = 2u8")
+        .replace("match first(view) == 1u8", "let expected: u8 = match view.length == 1u64 { true -> 1u8, false -> 2u8 }; match first(view) == expected");
+    for input in [0, 1] {
+        execute_with_input(&length, input);
+    }
+    expect_unproved_progress(&length.replace("false -> 2u8", "false -> 1u8"));
 }

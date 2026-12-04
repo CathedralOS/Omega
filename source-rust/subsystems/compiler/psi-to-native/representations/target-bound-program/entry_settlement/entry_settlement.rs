@@ -92,10 +92,23 @@ pub fn validate_native_program_entry_settlement(
             |reason| NativeProgramEntrySettlementError::UnsuppliedErasedInputs { machine, reason },
         )?;
     }
+    let direct_physical_inbound_ordinals =
+        if slot.schema == target::ProgramEntrySchema::UefiPhysicalImage {
+            let body = module
+                .machine(checked_entry.terminal_entry())
+                .ok_or(NativeProgramEntrySettlementError::SourceMachineSubstitution)?;
+            let formals = body
+                .runtime_parameter_formals()
+                .map_err(|_| NativeProgramEntrySettlementError::CallingPlanPairingDrift)?;
+            Some(formals)
+        } else {
+            None
+        };
     Ok(ValidatedNativeProgramEntrySettlement {
         artifact: artifact.manifest().identity(),
         checked_entry: checked_entry.clone(),
         physical_adapter: program_entry.physical_adapter.cloned(),
+        direct_physical_inbound_ordinals,
         target,
         source: program_entry.source.clone(),
         semantic_calling_application: program_entry.semantic_calling_application.cloned(),
@@ -158,26 +171,46 @@ impl ValidatedNativeProgramEntrySettlement {
         &self,
         admission: &target_vocabulary::publication::EmissionAdmission,
     ) -> Result<program_entry_contracts::AdmittedPhysicalEntry, &'static str> {
-        let adapter = self
-            .physical_adapter()
-            .ok_or("physical entry has no selected adapter")?;
         let checked = self.checked_entry();
         let entry_facts = admission.entry_facts();
         if self.source().target_slot().owner != target::TargetProfile::UefiX64
-            || adapter.terminal() != entry_facts.terminal
             || checked.terminal_psi_identity() != entry_facts.terminal
-            || adapter.machine() != entry_facts.entry
         {
             return Err("physical entry changed its selected UEFI contract");
         }
-        Ok(program_entry_contracts::AdmittedPhysicalEntry::issue(
-            program_entry_contracts_issuer::PROGRAM_ENTRY_CONTRACT_ISSUER,
-            program_entry_contracts::PhysicalEntrySelection {
-                psi: entry_facts.terminal,
-                adapter: adapter.machine(),
-                semantic_entry: checked.terminal_entry(),
-                inbound_ordinals: adapter.parameter_formals().to_vec(),
-            },
-        ))
+        if let Some(adapter) = self.physical_adapter() {
+            if adapter.terminal() != entry_facts.terminal || adapter.machine() != entry_facts.entry
+            {
+                return Err("physical entry changed its selected UEFI contract");
+            }
+            return Ok(program_entry_contracts::AdmittedPhysicalEntry::issue(
+                program_entry_contracts_issuer::PROGRAM_ENTRY_CONTRACT_ISSUER,
+                program_entry_contracts::PhysicalEntrySelection {
+                    psi: entry_facts.terminal,
+                    adapter: adapter.machine(),
+                    semantic_entry: checked.terminal_entry(),
+                    inbound_ordinals: adapter.parameter_formals().to_vec(),
+                },
+            ));
+        }
+        if self.source().target_slot().schema == target::ProgramEntrySchema::UefiPhysicalImage {
+            let inbound_ordinals = self
+                .direct_physical_inbound_ordinals
+                .as_ref()
+                .ok_or("direct physical entry lost its inbound parameter ordinals")?;
+            if checked.terminal_entry() != entry_facts.entry {
+                return Err("physical entry changed its selected UEFI contract");
+            }
+            return Ok(program_entry_contracts::AdmittedPhysicalEntry::issue(
+                program_entry_contracts_issuer::PROGRAM_ENTRY_CONTRACT_ISSUER,
+                program_entry_contracts::PhysicalEntrySelection {
+                    psi: entry_facts.terminal,
+                    adapter: checked.terminal_entry(),
+                    semantic_entry: checked.terminal_entry(),
+                    inbound_ordinals: inbound_ordinals.clone(),
+                },
+            ));
+        }
+        Err("physical entry has no selected adapter")
     }
 }

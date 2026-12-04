@@ -86,10 +86,13 @@ impl<'a> Prover<'a> {
         None
     }
 
-    /// Unfold exact sum/difference definitions when proving their order. Other
+    /// Unfold exact arithmetic definitions when proving their order. Other
     /// operand definitions stay in scope for transport, including a conversion
     /// that the term names as one checked value.
-    pub(in crate::proofs::prove) fn sum_order(&mut self, goal: &Proposition) -> Option<ProofNode> {
+    pub(in crate::proofs::prove) fn unfolded_arithmetic_order(
+        &mut self,
+        goal: &Proposition,
+    ) -> Option<ProofNode> {
         let (strict, left, right) = order(goal)?;
         for depth in [1usize, 2usize] {
             if let Some(proof) = self.exact_arithmetic_order(goal, strict, left, right, depth) {
@@ -123,8 +126,18 @@ impl<'a> Prover<'a> {
             _ => return None,
         };
         let endpoint = match (left, right) {
-            (IntegerMathTerm::Add(..) | IntegerMathTerm::Subtract(..), _) => 0,
-            (_, IntegerMathTerm::Add(..) | IntegerMathTerm::Subtract(..)) => 1,
+            (
+                IntegerMathTerm::Add(..)
+                | IntegerMathTerm::Subtract(..)
+                | IntegerMathTerm::Multiply(..),
+                _,
+            ) => 0,
+            (
+                _,
+                IntegerMathTerm::Add(..)
+                | IntegerMathTerm::Subtract(..)
+                | IntegerMathTerm::Multiply(..),
+            ) => 1,
             _ => return None,
         };
         let term = if endpoint == 0 { left } else { right };
@@ -132,12 +145,24 @@ impl<'a> Prover<'a> {
             Proposition::IntegerMathEqual(term.clone(), term.clone()),
             PrimitiveJudgment::ReflexiveEquality,
         );
-        let relation = self
-            .prove_direct_subgoal(&lifted)
-            .ok()
-            .or_else(|| self.strict_sum_order(&unfolded, &lifted))
-            .or_else(|| self.bounded_addend_order(&lifted))
-            .or_else(|| self.strict_difference_descent(&lifted))?;
+        let relation = if self.floor_only() {
+            let limit = if endpoint == 0 { right } else { left };
+            if strict
+                || proof_admission::ClosedIntegerEvaluator::default()
+                    .evaluate_closed(limit)
+                    .ok()?
+                    .is_none()
+            {
+                return None;
+            }
+            self.arithmetic_interval(left, right).ok()?
+        } else {
+            self.prove_direct_subgoal(&lifted)
+                .ok()
+                .or_else(|| self.strict_sum_order(&unfolded, &lifted))
+                .or_else(|| self.bounded_addend_order(&lifted))
+                .or_else(|| self.strict_difference_descent(&lifted))?
+        };
         let proof = node(
             unfolded,
             ProofRule::IntegerOrderSubstitution {
@@ -188,7 +213,7 @@ impl<'a> Prover<'a> {
         };
         let fact_index = self.equations[*definition];
         let fact = &self.facts[fact_index];
-        let (is_add, scalar_type, left, right) = match fact.proposition() {
+        let mut expression = match fact.proposition() {
             Proposition::Equal(value, alias @ ScalarTerm::Value { .. })
                 if value == operand && alias != operand =>
             {
@@ -200,41 +225,20 @@ impl<'a> Prover<'a> {
             }
             Proposition::Equal(
                 value,
-                ScalarTerm::ExactIntegerAdd {
-                    scalar_type,
-                    left,
-                    right,
-                },
-            ) if value == operand => (true, *scalar_type, left.as_ref(), right.as_ref()),
-            Proposition::Equal(
-                value,
-                ScalarTerm::ExactIntegerSubtract {
-                    scalar_type,
-                    left,
-                    right,
-                },
-            ) if value == operand => (false, *scalar_type, left.as_ref(), right.as_ref()),
+                expression @ (ScalarTerm::ExactIntegerAdd { .. }
+                | ScalarTerm::ExactIntegerSubtract { .. }
+                | ScalarTerm::ExactIntegerMultiply { .. }),
+            ) if value == operand => expression.clone(),
             _ => return operand.clone(),
         };
         if !seen.contains(&fact_index) {
             seen.push(fact_index);
             equalities.push(fact.proof_arc(&self.facts));
         }
-        let left = self.unfold_exact_arithmetic_operand(left, depth - 1, seen, equalities);
-        let right = self.unfold_exact_arithmetic_operand(right, depth - 1, seen, equalities);
-        if is_add {
-            ScalarTerm::ExactIntegerAdd {
-                scalar_type,
-                left: Box::new(left),
-                right: Box::new(right),
-            }
-        } else {
-            ScalarTerm::ExactIntegerSubtract {
-                scalar_type,
-                left: Box::new(left),
-                right: Box::new(right),
-            }
+        for child in expression.operands_mut() {
+            *child = self.unfold_exact_arithmetic_operand(child, depth - 1, seen, equalities);
         }
+        expression
     }
 
     /// Proves `a - d < a` from `1 <= d`, or `a - d <= b` from `a <= b` and
@@ -386,6 +390,140 @@ impl<'a> Prover<'a> {
                 ));
                 return chain_math(chain_math(first, second)?, closing);
             }
+        }
+        None
+    }
+
+    /// Prove a mathematical product inequality `a * b <= c * d` (including
+    /// unit-factor forms `a <= a * d` and `a * b <= a`, and cross-oriented
+    /// shared factors `b * a <= a * c`) via `IntegerMultiplyOrder`.
+    pub(in crate::proofs::prove) fn bounded_product_order(
+        &mut self,
+        goal: &Proposition,
+    ) -> Option<ProofNode> {
+        let Proposition::IntegerMathLessOrEqual(left, right) = goal else {
+            return None;
+        };
+        let zero = IntegerMathTerm::literal(IntegerValue::Unsigned(0));
+        let one = IntegerMathTerm::literal(IntegerValue::Unsigned(1));
+        let prove_nonneg = |this: &mut Self, factor: &IntegerMathTerm| -> Option<ProofNode> {
+            this.prove_direct_subgoal(&Proposition::IntegerMathLessOrEqual(
+                zero.clone(),
+                factor.clone(),
+            ))
+            .ok()
+        };
+        let prove_le = |this: &mut Self,
+                        a: &IntegerMathTerm,
+                        b: &IntegerMathTerm|
+         -> Option<ProofNode> {
+            this.prove_direct_subgoal(&Proposition::IntegerMathLessOrEqual(a.clone(), b.clone()))
+                .ok()
+        };
+        let mul_step =
+            |nonneg: ProofNode, rel: ProofNode, l: IntegerMathTerm, r: IntegerMathTerm| {
+                node(
+                    Proposition::IntegerMathLessOrEqual(l, r),
+                    ProofRule::IntegerMultiplyOrder {
+                        nonnegative: Box::new(nonneg),
+                        relation: Box::new(rel),
+                    },
+                )
+            };
+        match (left, right) {
+            (IntegerMathTerm::Multiply(a, b), IntegerMathTerm::Multiply(c, d)) => {
+                if a == c
+                    && let Some(nonneg) = prove_nonneg(self, a)
+                    && let Some(rel) = prove_le(self, b, d)
+                {
+                    return Some(mul_step(nonneg, rel, left.clone(), right.clone()));
+                }
+                if b == d
+                    && let Some(nonneg) = prove_nonneg(self, b)
+                    && let Some(rel) = prove_le(self, a, c)
+                {
+                    return Some(mul_step(nonneg, rel, left.clone(), right.clone()));
+                }
+                if a == d
+                    && let Some(nonneg) = prove_nonneg(self, a)
+                    && let Some(rel) = prove_le(self, b, c)
+                {
+                    let mid = IntegerMathTerm::Multiply(a.clone(), c.clone());
+                    let step = mul_step(nonneg, rel, left.clone(), mid.clone());
+                    let close =
+                        self.closed(Proposition::IntegerMathLessOrEqual(mid, right.clone()))?;
+                    return chain_math(step, close);
+                }
+                if b == c
+                    && let Some(nonneg) = prove_nonneg(self, b)
+                    && let Some(rel) = prove_le(self, a, d)
+                {
+                    let mid = IntegerMathTerm::Multiply(d.clone(), b.clone());
+                    let step = mul_step(nonneg, rel, left.clone(), mid.clone());
+                    let close =
+                        self.closed(Proposition::IntegerMathLessOrEqual(mid, right.clone()))?;
+                    return chain_math(step, close);
+                }
+                if let Some(nonneg_a) = prove_nonneg(self, a)
+                    && let Some(rel_bd) = prove_le(self, b, d)
+                    && let Some(nonneg_d) = prove_nonneg(self, d)
+                    && let Some(rel_ac) = prove_le(self, a, c)
+                {
+                    let mid = IntegerMathTerm::Multiply(a.clone(), d.clone());
+                    let first = mul_step(nonneg_a, rel_bd, left.clone(), mid.clone());
+                    let second = mul_step(nonneg_d, rel_ac, mid, right.clone());
+                    return chain_math(first, second);
+                }
+            }
+            (x, IntegerMathTerm::Multiply(c, d)) => {
+                if x == c.as_ref()
+                    && let Some(nonneg) = prove_nonneg(self, c)
+                    && let Some(rel) = prove_le(self, &one, d)
+                {
+                    let mid = IntegerMathTerm::Multiply(c.clone(), Box::new(one.clone()));
+                    let open = self.closed(Proposition::IntegerMathLessOrEqual(
+                        left.clone(),
+                        mid.clone(),
+                    ))?;
+                    let step = mul_step(nonneg, rel, mid, right.clone());
+                    return chain_math(open, step);
+                }
+                if x == d.as_ref()
+                    && let Some(nonneg) = prove_nonneg(self, d)
+                    && let Some(rel) = prove_le(self, &one, c)
+                {
+                    let mid = IntegerMathTerm::Multiply(Box::new(one.clone()), d.clone());
+                    let open = self.closed(Proposition::IntegerMathLessOrEqual(
+                        left.clone(),
+                        mid.clone(),
+                    ))?;
+                    let step = mul_step(nonneg, rel, mid, right.clone());
+                    return chain_math(open, step);
+                }
+            }
+            (IntegerMathTerm::Multiply(a, b), y) => {
+                if y == a.as_ref()
+                    && let Some(nonneg) = prove_nonneg(self, a)
+                    && let Some(rel) = prove_le(self, b, &one)
+                {
+                    let mid = IntegerMathTerm::Multiply(a.clone(), Box::new(one.clone()));
+                    let step = mul_step(nonneg, rel, left.clone(), mid.clone());
+                    let close =
+                        self.closed(Proposition::IntegerMathLessOrEqual(mid, right.clone()))?;
+                    return chain_math(step, close);
+                }
+                if y == b.as_ref()
+                    && let Some(nonneg) = prove_nonneg(self, b)
+                    && let Some(rel) = prove_le(self, a, &one)
+                {
+                    let mid = IntegerMathTerm::Multiply(Box::new(one.clone()), b.clone());
+                    let step = mul_step(nonneg, rel, left.clone(), mid.clone());
+                    let close =
+                        self.closed(Proposition::IntegerMathLessOrEqual(mid, right.clone()))?;
+                    return chain_math(step, close);
+                }
+            }
+            _ => {}
         }
         None
     }

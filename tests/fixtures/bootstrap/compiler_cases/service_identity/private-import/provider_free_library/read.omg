@@ -1,0 +1,2 @@
+use {omega}/language/core/process_authority.omg;
+machine read_value()->u8 reaches |process_authority|::StandardOutput {42}

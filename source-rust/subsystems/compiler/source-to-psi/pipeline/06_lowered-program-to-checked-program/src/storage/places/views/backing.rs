@@ -1555,9 +1555,10 @@ impl<'a> Storage<'a> {
             } else if projection.stripped_reference_origin_path().is_some() {
                 (self.stored_beneath(*source, &[], &[], concerns)?, false)
             } else {
-                return Err(
-                    self.unsupported(concerns, "a captured window has no enclosing storage")
-                );
+                return Err(self.unsupported(
+                    concerns,
+                    "internal compiler error: captured borrow scope has no enclosing storage",
+                ));
             };
             let mut index_can_change_on_reentry = false;
             for (selector, (block, _)) in projection.index_captures() {

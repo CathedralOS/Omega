@@ -112,7 +112,7 @@
             ((EpsilonStateParameterLocal parameter)
               (epsilon_delta_parameter_access source catalog writes parameter))
             ((EpsilonLetLocal name typeValue statement)
-              (EpsilonDeltaStoredPlace (EpsilonDeltaPlaceCompiled typeValue (epsilon_delta_home_place source catalog name typeValue))))
+              (epsilon_delta_capture_access source catalog typeValue (epsilon_delta_let_capture writes name typeValue)))
             ((EpsilonTransitionBinderLocal pattern name)
               (EpsilonDeltaStoredPlace (epsilon_delta_stored_binder_place source catalog references pattern name
                 (epsilon_expression_start expression))))))))))
@@ -132,18 +132,28 @@
     (epsilon_delta_home_name source name)
     (epsilon_emit_spaced "NoEpsilonRuntimePath" (epsilon_delta_type_descriptor source catalog typeValue)))))
 
-(def epsilon_delta_parameter_capture ((writes EpsilonDeltaWrittenParameters) (parameter EpsilonParameter)) EpsilonDeltaCapture
+(def epsilon_delta_parameter_capture ((writes EpsilonDeltaBindingWrites) (parameter EpsilonParameter)) EpsilonDeltaCapture
   (match parameter
     ((EpsilonParameterSyntax start end name typeValue)
-      (match typeValue
-        ((EpsilonViewType low high element) (EpsilonDeltaValueCapture name))
-        ((EpsilonU8Type low high) (epsilon_delta_scalar_capture writes name))
-        ((EpsilonI32Type low high) (epsilon_delta_scalar_capture writes name))
-        ((EpsilonArrayType low high element length) (EpsilonDeltaHomeCapture name))
-        ((EpsilonNamedType low high owner) (EpsilonDeltaHomeCapture name))
-        ((EpsilonNeverType low high) (EpsilonDeltaHomeCapture name))))))
+      (epsilon_delta_binding_capture writes name typeValue (EpsilonDeltaValueCapture name)))))
 
-(def epsilon_delta_scalar_capture ((writes EpsilonDeltaWrittenParameters) (name EpsilonName)) EpsilonDeltaCapture
+; A view parameter already carries its borrowed descriptor. Local descriptors
+; keep their assignable homes. Both use the same scalar write analysis.
+(def epsilon_delta_let_capture ((writes EpsilonDeltaBindingWrites) (name EpsilonName)
+  (typeValue EpsilonType)) EpsilonDeltaCapture
+  (epsilon_delta_binding_capture writes name typeValue (EpsilonDeltaHomeCapture name)))
+
+(def epsilon_delta_binding_capture ((writes EpsilonDeltaBindingWrites) (name EpsilonName)
+  (typeValue EpsilonType) (viewCapture EpsilonDeltaCapture)) EpsilonDeltaCapture
+  (match typeValue
+    ((EpsilonViewType low high element) viewCapture)
+    ((EpsilonU8Type low high) (epsilon_delta_scalar_capture writes name))
+    ((EpsilonI32Type low high) (epsilon_delta_scalar_capture writes name))
+    ((EpsilonArrayType low high element length) (EpsilonDeltaHomeCapture name))
+    ((EpsilonNamedType low high owner) (EpsilonDeltaHomeCapture name))
+    ((EpsilonNeverType low high) (EpsilonDeltaHomeCapture name))))
+
+(def epsilon_delta_scalar_capture ((writes EpsilonDeltaBindingWrites) (name EpsilonName)) EpsilonDeltaCapture
   (match writes
     (NoEpsilonDeltaWrites (EpsilonDeltaValueCapture name))
     ((MoreEpsilonDeltaWrites index rest)
@@ -160,56 +170,86 @@
       ((EpsilonDeltaValueCapture name) "EpsilonRuntimeValue")
       ((EpsilonDeltaHomeCapture name) "Int"))))
 
-(def epsilon_delta_parameter_access ((source EpsilonSourceView) (catalog EpsilonResolutionCatalog) (writes EpsilonDeltaWrittenParameters)
+(def epsilon_delta_parameter_access ((source EpsilonSourceView) (catalog EpsilonResolutionCatalog) (writes EpsilonDeltaBindingWrites)
   (parameter EpsilonParameter)) EpsilonDeltaLocalAccess
   (match parameter
     ((EpsilonParameterSyntax start end name typeValue)
-      (match (epsilon_delta_parameter_capture writes parameter)
-        ((EpsilonDeltaValueCapture captured)
-          (EpsilonDeltaDirectValue (epsilon_compiled_parameter_name source captured)))
-        ((EpsilonDeltaHomeCapture captured)
-          (EpsilonDeltaStoredPlace (EpsilonDeltaPlaceCompiled typeValue
-            (epsilon_delta_home_place source catalog captured typeValue))))))))
+      (epsilon_delta_capture_access source catalog typeValue (epsilon_delta_parameter_capture writes parameter)))))
 
-(def epsilon_delta_stored_project ((source EpsilonSourceView) (catalog EpsilonResolutionCatalog) (owner EpsilonDeclaration)
-  (field EpsilonDataMember) (base EpsilonDeltaPlaceCompilation)) EpsilonDeltaPlaceCompilation
-  (match base
-    ((EpsilonDeltaPlaceUnsupported offset) base)
-    ((EpsilonDeltaPlaceInternal offset) base)
-    ((EpsilonDeltaPlaceCompiled baseType place)
-      (match owner
-        ((EpsilonDataDeclaration ownerStart ownerEnd ownerName members)
-          (match field
-            ((EpsilonFieldMember start end name typeValue)
-              (let identity Bytes (epsilon_emit_spaced (epsilon_delta_span ownerStart ownerEnd)
-                (epsilon_delta_span start end))
-                (EpsilonDeltaPlaceCompiled typeValue
-                  (epsilon_emit_call "epsilon_compiled_place_field"
-                    (epsilon_emit_spaced place
-                      (epsilon_emit_spaced identity (epsilon_delta_type_descriptor source catalog typeValue)))))))
-            ((EpsilonCaseMember start end name payload) (EpsilonDeltaPlaceInternal start))))
-        ((EpsilonBoundaryDeclaration start end name members) (EpsilonDeltaPlaceInternal start))
-        ((EpsilonMachineDeclaration start end name inputs returnType body) (EpsilonDeltaPlaceInternal start))))))
+(def epsilon_delta_capture_access ((source EpsilonSourceView) (catalog EpsilonResolutionCatalog)
+  (typeValue EpsilonType) (capture EpsilonDeltaCapture)) EpsilonDeltaLocalAccess
+  (match capture
+    ((EpsilonDeltaValueCapture name) (EpsilonDeltaDirectValue (epsilon_compiled_parameter_name source name)))
+    ((EpsilonDeltaHomeCapture name)
+      (EpsilonDeltaStoredPlace (EpsilonDeltaPlaceCompiled typeValue (epsilon_delta_home_place source catalog name typeValue))))))
 
-(def epsilon_delta_stored_field_place ((context EpsilonDeltaContext)
-  (expression EpsilonExpression) (base EpsilonExpression)) EpsilonDeltaPlaceCompilation
+(def epsilon_delta_field_step ((identity Bytes) (typeText Bytes) (rest Bytes)) Bytes
+  (epsilon_emit_call "MoreEpsilonRuntimePath" (epsilon_emit_spaced
+    (epsilon_emit_call "EpsilonRuntimeField" (epsilon_emit_spaced identity typeText)) rest)))
+
+(def epsilon_delta_prepend_field ((suffix EpsilonDeltaFieldSuffix) (fieldType EpsilonType)
+  (identity Bytes) (typeText Bytes)) EpsilonDeltaFieldSuffix
+  (match suffix
+    (NoEpsilonDeltaFieldSuffix (LastEpsilonDeltaField fieldType identity typeText))
+    ((LastEpsilonDeltaField leaf last leafText)
+      (MoreEpsilonDeltaFieldSuffix leaf leafText (epsilon_delta_field_step identity typeText
+        (epsilon_delta_field_step last "ep_leaf_type" "NoEpsilonRuntimePath"))))
+    ((MoreEpsilonDeltaFieldSuffix leaf leafText rest)
+      (MoreEpsilonDeltaFieldSuffix leaf leafText (epsilon_delta_field_step identity typeText rest)))))
+
+; Walk inward through checked field selections. The suffix is already in
+; root-to-leaf order when the requesting receiver or local is reached.
+(def epsilon_delta_field_suffix ((context EpsilonDeltaContext)
+  (expression EpsilonExpression) (base EpsilonExpression) (suffix EpsilonDeltaFieldSuffix)) EpsilonDeltaPlaceCompilation
   (match context
     ((EpsilonDeltaContextAt source catalog references declaration writes)
       (match (epsilon_runtime_find_field_reference expression references)
-        (NoEpsilonResolvedFieldReference
-          (EpsilonDeltaPlaceUnsupported (epsilon_expression_start expression)))
+        (NoEpsilonResolvedFieldReference (EpsilonDeltaPlaceUnsupported (epsilon_expression_start expression)))
         ((OneEpsilonResolvedFieldReference owner field)
-          (epsilon_delta_stored_project source catalog owner field (epsilon_delta_stored_place context base)))))))
+          (match owner
+            ((EpsilonDataDeclaration ownerStart ownerEnd ownerName members)
+              (match field
+                ((EpsilonFieldMember start end member fieldType)
+                  (epsilon_delta_place_suffix context base
+                    (epsilon_delta_prepend_field suffix fieldType
+                      (epsilon_emit_spaced (epsilon_delta_span ownerStart ownerEnd) (epsilon_delta_span start end))
+                      (epsilon_delta_type_descriptor source catalog fieldType))))
+                ((EpsilonCaseMember start end name payload) (EpsilonDeltaPlaceInternal start))))
+            ((EpsilonBoundaryDeclaration start end name members) (EpsilonDeltaPlaceInternal start))
+            ((EpsilonMachineDeclaration start end name inputs result body) (EpsilonDeltaPlaceInternal start))))))))
 
-; Only total receiver/field paths are admitted initially. Indexes, views,
-; temporaries and local homes require their own implemented place transport.
+(def epsilon_delta_finish_place ((base EpsilonDeltaPlaceCompilation) (suffix EpsilonDeltaFieldSuffix)) EpsilonDeltaPlaceCompilation
+  (match suffix
+    (NoEpsilonDeltaFieldSuffix base)
+    ((LastEpsilonDeltaField leaf identity leafText)
+      (match base
+        ((EpsilonDeltaPlaceUnsupported offset) base)
+        ((EpsilonDeltaPlaceInternal offset) base)
+        ((EpsilonDeltaPlaceCompiled baseType place)
+          (EpsilonDeltaPlaceCompiled leaf (epsilon_emit_call "epsilon_compiled_place_field"
+            (epsilon_emit_spaced place (epsilon_emit_spaced identity leafText)))))))
+    ((MoreEpsilonDeltaFieldSuffix leaf leafText path)
+      (match base
+        ((EpsilonDeltaPlaceUnsupported offset) base)
+        ((EpsilonDeltaPlaceInternal offset) base)
+        ((EpsilonDeltaPlaceCompiled baseType place)
+          (EpsilonDeltaPlaceCompiled leaf
+            (epsilon_emit_call "let" (epsilon_emit_spaced "ep_leaf_type EpsilonType"
+              (epsilon_emit_spaced leafText (epsilon_emit_call "epsilon_compiled_place_path"
+                (epsilon_emit_spaced place (epsilon_emit_spaced path "ep_leaf_type"))))))))))))
+
+; A dynamic base falls back to ordered expression evaluation.
 (def epsilon_delta_stored_place ((context EpsilonDeltaContext)
   (expression EpsilonExpression)) EpsilonDeltaPlaceCompilation
+  (epsilon_delta_place_suffix context expression NoEpsilonDeltaFieldSuffix))
+
+(def epsilon_delta_place_suffix ((context EpsilonDeltaContext)
+  (expression EpsilonExpression) (suffix EpsilonDeltaFieldSuffix)) EpsilonDeltaPlaceCompilation
   (match expression
-    ((EpsilonNameExpression start end name) (epsilon_delta_stored_local_place context expression))
+    ((EpsilonNameExpression start end name) (epsilon_delta_finish_place (epsilon_delta_stored_local_place context expression) suffix))
     ((EpsilonFieldExpression start end base member)
-      (epsilon_delta_stored_field_place context expression base))
-    ((EpsilonGroupedExpression start end inner) (epsilon_delta_stored_place context inner))
+      (epsilon_delta_field_suffix context expression base suffix))
+    ((EpsilonGroupedExpression start end inner) (epsilon_delta_place_suffix context inner suffix))
     ((EpsilonIntegerExpression start end literal) (EpsilonDeltaPlaceUnsupported start))
     ((EpsilonCharacterExpression start end literal) (EpsilonDeltaPlaceUnsupported start))
     ((EpsilonStringExpression start end literal) (EpsilonDeltaPlaceUnsupported start))

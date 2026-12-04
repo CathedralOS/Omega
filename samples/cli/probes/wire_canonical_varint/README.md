@@ -1,10 +1,12 @@
 # wire_canonical_varint
 
-First sample exercising canonical-LEB128 enforcement: the
-generated `Scalar::decode` rejects an overlong zero group
-and payload bits beyond u64 (both return
-`WireVerdict::Invalid`), while the canonical ten-group
-`u64::MAX` frame decodes `Sound`.
+Canonical-LEB128 enforcement through the core compact-binary library:
+`|compact_binary|::read_unsigned` rejects an overlong zero group and payload
+bits beyond u64 (both return `UnsignedRead::Invalid`), while the canonical
+ten-group `u64::MAX` word reads back with its cursor at 10.
 
-Compile-checked only: no standard-library dependency and no
-`Main::exit` — run a check target, not native.
+Codecs are ordinary library machines
+([codecs](../../../../wiki/spec/layouts/codecs.md)); a data declaration owns
+no compiler-synthesized `decode`.
+
+Compile-checked only: no `Main::exit`, so run a check target, not native.

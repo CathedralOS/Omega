@@ -1,225 +1,70 @@
 # Embedding and interpreted components
 
-Embedding executes ordinary Omega programs through an ordinary interpreter
-library consuming [Psi](../terminal-psi/product.md). It is not another
-source dialect, authority system, module system, or proof relation. This contract
-specifies the destination; [implementation tasks](../../../TASKS.md#embedding-and-interpreted-components)
-and the [interpreter implementation](../../../source-rust/subsystems/interpreter/README.md)
-identify what is actually connected. Library method names below describe roles,
-not a frozen SDK spelling or new source keywords.
+Embedding runs ordinary Omega programs through an interpreter library that consumes [Psi](../terminal-psi/product.md). It introduces no new source dialect, authority system, module system, or proof relation. Method names below describe API roles, not frozen SDK spellings or language keywords.
 
 ## Products and composition
 
-A host depends on the interpreter and the shared interface packages. It may
-separately depend on the source compiler. Loading Psi does not run `build.omg`,
-fetch packages, compile source, or obtain filesystem or installation authority.
-Source compilation uses the ordinary build request, root-selected backing,
-lock agreement, and attenuated authority, including selected nested build files.
-Build permissions do not become runtime bindings.
+A host depends on the interpreter and shared interface packages, and may also depend on the source compiler. Loading Psi never runs `build.omg`, fetches packages, compiles source, or grants filesystem or installation authority. Source compilation goes through the normal build request, root-selected backing, lock checks, and attenuated authority (including nested build files), and build permissions never carry over into runtime bindings.
 
-Source modules and packages are not automatically separate runtime artifacts.
-Ordinary dependencies may be fused. An independently replaceable component needs
-the checked closure and stable slots of [component publication](component_publication.md).
-Its interpreted realization can be a separate Psi artifact. Building a selected
-component uses its required compilation context; no whole-program rebuild or
-incremental-compilation speedup is implied. Fused dependencies can enlarge the
-required rebuild/replacement cohort.
+Source modules and packages do not automatically become separate runtime artifacts; ordinary dependencies may be fused. An independently replaceable component requires the checked closure and stable slots of [component publication](component_publication.md), and its interpreted form can ship as a separate Psi artifact. Building that component uses its compilation context without guaranteeing whole-program rebuild avoidance or incremental speedup, and fused dependencies can widen the rebuild or replacement cohort.
 
-Artifact acquisition is separate from execution. Bytes may arrive from supplied
-memory, a filesystem, a network, or another authorized source. A virtual filesystem
-is neither required for loading nor an implicit module resolver. Native and Psi
-component realizations share requirement and lifecycle contracts, not necessarily
-container formats, physical representations, or provider implementations. A native
-plugin product still needs its selected ABI/container; a Psi artifact is not a DLL.
+Artifact acquisition stays separate from execution: bytes may come from memory, disk, network, or any authorized source, and loading neither requires a virtual filesystem nor treats one as an implicit module resolver. Native and Psi components share requirement and lifecycle contracts without necessarily sharing container formats, physical layouts, or provider implementations—native plugins still need their target ABI and container, and a Psi artifact is not a DLL.
 
 ## Loading and preparation
 
-The [Psi admission contract](../terminal-psi/product.md#publication-and-separate-consumption)
-separates inspecting bytes from authorizing execution:
+The [Psi admission contract](../terminal-psi/product.md#publication-and-separate-consumption) separates inspecting bytes from authorizing execution:
 
-1. Inspection checks canonical form and structural validity under shared loading
-   limits. It requires no execution trust and performs no execution-only
-   descriptor or entailment analysis.
-2. A host may authorize the exact artifact and its producer. To interpret saved
-   Psi without producer trust it admits the artifact for contained execution,
-   with bounded resources and host bindings that enforce the caller’s grants.
-   Preparation resolves required execution metadata and installation
-   relationships before creating an executable instance.
+1. Inspection checks canonical form and structural validity under shared loading limits, requiring no execution trust and performing no execution-only descriptor or entailment analysis.
+2. Execution requires either trusting the exact artifact and its producer, or admitting saved Psi for contained execution under bounded resources and host bindings enforcing the caller's grants. Preparation resolves required execution metadata and installation bindings before constructing an executable instance.
 
-This is a separation of codec and preparation responsibilities, not an option to
-skip structural checks. Public byte-loading and module-start APIs enforce it as
-well as CLI entry points. Trusted immutable stage outputs may carry their existing
-authorization. A decoded object or an artifact-supplied producer name cannot
-manufacture that authorization. Native realization requires trusted input.
+This splits codec work from preparation—it never allows skipping structural checks—and applies equally to public byte-loading APIs, module-start APIs, and CLI commands. Trusted immutable stage outputs may keep their existing authorization, whereas a decoded object or an artifact-supplied producer name can never forge authorization. Native realization always requires trusted input.
 
-The receiving host sets resource limits for loading external Psi artifacts and
-may set a maximum encoded input size. Shared loaders check encoded lengths and
-counts before allocation and enforce nesting and string limits. An overall
-work budget covers decoding, canonical re-encoding, validation and preparation,
-including descriptor analysis and bounded entailment. Per-query limits do not
-replace the total budget. Exceeding a host limit produces a resource refusal,
-distinct from malformed input or a failed semantic check. Receiving limits do
-not require rediscovering the producer's source proofs.
+The receiving host sets resource limits for loading external Psi artifacts, including an optional maximum encoded input size. Shared loaders check encoded lengths and counts before allocating and enforce nesting and string limits. One total work budget covers decoding, canonical re-encoding, validation, and preparation (including descriptor analysis and bounded entailment); per-query caps never replace that total budget. Hitting a host limit returns a resource refusal, distinct from malformed input or a semantic failure, and receiving limits never force rediscovering the producer's source proofs.
 
-Preparation retains declaration-dependent restrictions, descriptor plans and
-indexed lookups with the immutable program. Reuse results already computed during
-loading when their exact inputs match. Bind plans to the artifact, operation,
-type, path, domains and qualifications, plus any selected layout or installation
-context they depend on. Changed context requires rebuilding affected plans.
+Preparation attaches declaration-dependent restrictions, descriptor plans, and indexed lookups to the immutable program, reusing results already computed at load time when inputs match. Plans bind to the artifact, operation, type, path, domains, qualifications, and any layout or installation context they depend on; changing context invalidates and rebuilds affected plans.
 
-Repeated operation dispatch performs no proof search and no linear scans over
-whole declaration tables. The retained plan states what to check, not that a
-future value passes. Closed checks against an actual stored value remain on their
-defined paths, preserving the interpreter's independent execution oracle. Actual
-bounds, liveness, permissions and supported value predicates are evaluated under
-accounted resource limits. Unsupported or exhausted checks refuse or fault under
-their defined outcome; they never trigger broader proof search. Ordinary work
-over runtime data is unaffected by the declaration-lookup rule.
+Repeated dispatch performs neither proof search nor linear scans over declaration tables. A retained plan defines what to check without promising that future runtime values will pass: concrete checks on stored values still run on their defined paths, preserving the interpreter as an independent oracle. Bounds, liveness, permissions, and supported value predicates run under accounted resource limits; unsupported or exhausted checks refuse or fault cleanly without launching broader proof search. Ordinary computation on runtime data is unaffected by the declaration-lookup rule.
 
-One interpreter applies these operation checks to every admitted execution.
-Producer trust changes admission and permission to optimize or lower; it does
-not select a dispatch mode that skips concrete safety checks.
+One interpreter runs these operation checks on every admitted execution. Producer trust controls admission and permission to optimize or lower, never a fast path that skips concrete safety checks.
 
 ## Target environments and execution engines
 
-Windows, macOS, Linux and Cathedral identify target environments.
-`omega run` interprets Psi for the selected environment. The Build test runner
-can also schedule compiled executables for targets the test host can run. An interpreter
-may execute Linux-targeted code when its admitted host environment supplies
-the required Linux contracts and supported instruction semantics.
+Windows, macOS, Linux, and Cathedral name target environments. `omega run` interprets Psi for the selected environment, while the Build test runner can also run compiled native executables on hosts that support them. An interpreter can run Linux-targeted code whenever its admitted host environment provides the required Linux contracts and instruction semantics.
 
-Ordinary Omega provider bodies execute through the same language semantics in
-either engine. Most libraries need no interpreter-specific implementation.
-Adapters are needed at external mechanisms, not at every machine or package.
-A portable filesystem binding may select a virtual implementation; an exact
-Linux syscall binding must preserve its selected Linux contract, representation
-and foreign identity. A convenient host operation is not a silent substitute.
-Native/interpreter comparison retains those exact selections rather than
-replacing them with mocks. Separately configured virtual-service tests exercise
-their declared service contracts, not the unselected real OS implementation.
+Ordinary Omega provider bodies run with identical semantics in both engines, so most libraries need no interpreter-specific implementation—adapters sit only at external mechanisms, not at every machine or package. A portable filesystem binding can use a virtual provider, whereas an exact Linux syscall binding must keep its Linux contract, representation, and foreign identity without silently swapping in a convenient host call. Native/Psi comparison preserves those exact selections instead of mocking them; virtual-service tests separately exercise their declared service contracts rather than unselected OS implementations.
 
-A Build running in the [stock sandbox](scoped_execution.md#build-sandbox-bindings)
-uses that environment’s host bindings for files, output and other admitted services.
+A Build running in the [stock sandbox](scoped_execution.md#build-sandbox-bindings) uses that environment's host bindings for files, output, and other admitted services.
 
-Under `hosted-interpreter-abi-library-dependency`, Psi owns interpreted execution
-and the interface for installing and dispatching explicit host bindings.
-Target-aware host adapters live outside Psi in Omega-owned host integration;
-they reuse independent Omega ABI, locator and mechanism libraries, not compiler
-drivers or producing stages. The hosting application installs the admitted
-adapters. Generic loading and execution require neither those optional adapters
-nor source recompilation. Exact SDK packaging remains an engineering choice.
+Psi owns interpreted execution and the interface for installing and dispatching host bindings. Target-aware host adapters live outside Psi in Omega-owned host integration, reusing independent ABI, locator, and mechanism libraries rather than compiler drivers or producing stages. The host installs whatever adapters it admits; generic loading and execution need neither those optional adapters nor source recompilation. SDK packaging stays an engineering choice.
 
-Ordinary entry execution establishes every demanded provider slot in the selected
-executable closure, including possible dynamic calls. A guest can load an
-[owned provider](component_publication.md#owned-runtime-providers) later and call
-through its borrowed operation record. The guest's static imports still need
-their selected backing. Missing adapter or target-environment support prevents that interpretation
-and names the missing requirement and its demand. Do not run native code as an
-implicit fallback, replace selected services, or increase authority. The
-[test runner](testing.md#execution-plan) may explicitly schedule both engines;
-their availability and outcomes remain separate.
+Normal entry execution installs every demanded provider slot in the selected closure, including possible dynamic calls. A guest can later load an [owned provider](component_publication.md#owned-runtime-providers) and call through its borrowed operation record, while static imports still require their selected backing. Missing adapter or target support blocks interpretation and names the missing requirement and demand—never falling back to native code, swapping services, or escalating authority. The [test runner](testing.md#execution-plan) may schedule both engines explicitly while keeping their availability and outcomes separate.
 
-The explicit [Build provider-readiness protocol](provider_selection.md#build-provider-readiness)
-admits a different lifecycle: reserve the exact static component slot before
-entry, retain the activation at its checked readiness crossing, install the
-independently admitted component, then resume that same activation. Reservation
-is not supply or a host-adapter permission. Calling the pending slot rejects;
-ordinary work-budget exhaustion does not authorize installation, and installation
-cannot replace an existing binding. The component's whole callable closure is
-admitted before it executes. This is explicit scheduling, never speculation
-that an unbound branch will not run.
+The [Build provider-readiness protocol](provider_selection.md#build-provider-readiness) allows an explicit staged lifecycle: reserve an exact static component slot before entry, hold the activation at its checked readiness crossing, install the independently admitted component, and resume that activation. Reservation grants neither supply nor host-adapter permission. Calling a pending slot rejects, running out of work budget never triggers installation, and installation cannot overwrite an existing binding. The component's entire callable closure is admitted before it runs; this is explicit scheduling, never speculation that an unbound branch won't execute.
 
 <a id="standalone-execution-selection"></a>
 ## Standalone interpretation
 
-`omega run main.omg` lowers the selected Product to Psi and interprets its
-entry. `omega run app.psi` admits saved Psi for contained interpretation
-without a producer-trust flag. Both forms use the same Psi program and
-instance lifecycle and the same Product grants. By default the Product sees
-the caller’s working directory at `/` read/write, with live networking and
-program launch disabled. Explicit run directory mappings replace the default
-mount. [Standalone directory rules](command_line.md#runtime-directory-mappings)
+`omega run main.omg` lowers the selected Product to Psi and interprets its entry; `omega run app.psi` admits saved Psi for contained interpretation without a producer-trust flag. Both share the same Psi program lifecycle and Product grants: by default the Product sees the caller's working directory read/write at `/`, with live networking and program launch off, and explicit run directory mappings replace that default mount ([standalone directory rules](command_line.md#runtime-directory-mappings)).
 
-`--target` selects the environment whose contracts, provider closure and
-host adapters the interpreter must honor. An explicit target still requests
-interpretation. Producer trust, target selection and native providers grant no
-additional filesystem access. If a provider the Product requires cannot honor
-the directory grants, admission refuses the run before guest effects and names
-the missing support. Other missing provider or target support likewise fails
-before guest effects.
-Source preparation follows the normal package and Build admission rules. Use `omega build` to
-produce a native executable and launch the resulting image through its target
-host. Build owns [comparison of registered tests](testing.md#comparing-native-and-psi-tests).
+`--target` selects the environment whose contracts, provider closure, and host adapters the interpreter must satisfy—it still runs the interpreter. `omega run` enforces the selected target's actual entry contract without adding a synthetic record-lending slot or `--entry-ram` injection flag for hosted `ProgramEntry` ([entry roots](entry_roots.md#entry-shape-and-arrival-bridge)). Producer trust, target selection, and native providers grant no extra filesystem access. If any required provider cannot honor the directory grants, or if provider or target support is missing, admission rejects before any guest effects occur and names the gap. Source preparation follows normal package and Build admission. Use `omega build` to compile a native executable and run it on its target host; Build owns [comparison of registered tests](testing.md#comparing-native-and-psi-tests).
 
 ## Imports, exports, and provider slots
 
-An exact boundary-trait application is a static import/provider slot under
-[provider-slot realization](component_publication.md#provider-slots-and-era-entry).
-Guest source calls its requirements directly; it carries no opaque routing
-value. The compile-time foreign locator remains separately named
-[`ForeignBinding`](foreign_bindings.md); locator data selects a foreign leaf but
-does not replace provider admission or runtime authority checks.
+Each exact boundary-trait application is a static import/provider slot under [provider-slot realization](component_publication.md#provider-slots-and-era-entry). Guest code calls its requirements directly without carrying opaque routing values. The compile-time foreign locator stays separately named [`ForeignBinding`](foreign_bindings.md): it names a foreign leaf without bypassing provider admission or runtime authority checks.
 
-The host and guest use exact shared interface declarations. Builds select exported
-static entries and explicit installed-call contracts under
-[entry roots](entry_roots.md). Every supplied argument must have actual backing
-and established qualifications. A machine name or mutable parameter creates
-no hidden receiver, allocation or default context. Requirement and implementation
-signatures retain the same explicit parameter correspondence. An admitted
-adapter may supply declared arguments, not synthesize a context by inspecting
-the selected function's signature.
-Neither `public` nor `satisfies` alone exports a callable ABI. No `main`, `run`, or
-`Run` name is privileged by embedding.
+Host and guest share exact interface declarations, and Build selects exported static entries and installed-call contracts under [entry roots](entry_roots.md). Every argument requires actual backing and established qualifications—machine names and mutable parameters never conjure hidden receivers, allocations, or default contexts, and requirement and implementation signatures match parameter for parameter. An admitted adapter supplies declared arguments rather than inspecting a function's signature to synthesize context. Neither `public` nor `satisfies` alone exports a callable ABI, and embedding treats `main`, `run`, and `Run` as ordinary names.
 
-An instance's import roster identifies each exact slot/occurrence, closed
-requirement application, and full contract. Multiple static roles use distinct
-applications or wrapper requirements, not same-typed source fields. Establish
-every demanded import before running guest code, except for a component explicitly
-reserved under the Build provider-readiness suspension and resumption protocol.
-Any other missing supply, or duplicate, wrong-instance, incompatible, ambiguous,
-or unauthorized supply, rejects. Provider supply does not transfer authority; operation
-arguments and admitted receiver policy carry their own obligations.
+An instance's import roster lists every slot/occurrence, closed requirement application, and full contract. Multiple static roles use distinct applications or wrapper traits rather than same-typed source fields. Every demanded import must be bound before guest execution (except slots reserved under the Build provider-readiness protocol); missing, duplicate, wrong-instance, incompatible, ambiguous, or unauthorized supply rejects. Supplying a provider never transfers authority—operation arguments and receiver policy carry their own obligations.
 
-The library supplies typed import/export adapters and descriptions, rather than
-requiring each embedder to implement a dispatch system. Generation derives from
-checked interfaces and may be untrusted: admission rejoins exact declarations,
-applications, contracts, representations, and selected adapters. Display-name
-lookup resolves to that exact entry; a string, ordinal, or address alone
-establishes neither interface compatibility nor call authority.
+The library provides typed import/export adapters and descriptions so embedders do not hand-roll dispatch. Generated adapters may be untrusted: admission rejoins exact declarations, applications, contracts, representations, and selected adapters. Display-name lookup resolves to that exact entry; strings, ordinals, and addresses alone prove neither compatibility nor call authority.
 
-A guest boundary call dispatches through the exact installed slot and its host
-adapter/context. A compiled adapter can make an ordinary native host call; the interpreter
-does not need to generate machine code per call. Runtime-discovered native
-signatures need a supported checked ABI adapter, not an arbitrary function-pointer
-cast. Host-to-guest calls satisfy the complete entry contract too. Well-shaped
-scalars do not establish preconditions, domain membership, ownership, or grants.
-Static proofs, admitted evidence, or checked entry operations establish those
-obligations; arbitrary mathematical contracts are not automatically executable
-validators. Native provider behavior remains an explicit trusted premise unless
-independently checked.
+Guest boundary calls dispatch through the installed slot and its host adapter. Compiled adapters can invoke native host functions directly without per-call JIT codegen, while runtime-discovered native signatures require a checked ABI adapter rather than raw function-pointer casts. Host-to-guest calls must also satisfy the full entry contract: well-shaped scalars never establish preconditions, domains, ownership, or grants, which require static proofs, admitted evidence, or checked entry operations rather than auto-generated runtime validators. Native provider behavior stays an explicit trusted premise unless independently checked.
 
 ## Address observations
 
-The ordinary [address queries](../language/counts_and_addresses.md#address-exposure)
-also apply to interpreted components. A selected executable machine yields a
-stable entry identity; a borrowed storage location yields its runtime location
-identity. Code and storage have disjoint encodings, including across instances
-whose address values can meet. Existing interpreter identities may supply these
-values; a second address registry is not a language requirement. Proof-only
-entities with no executable realization reject instead of receiving fake entries
-or zero. Address demand retains an otherwise uncalled executable body.
+Ordinary [address queries](../language/counts_and_addresses.md#address-exposure) work on interpreted components: an executable machine yields a stable entry identity, and a borrowed storage location yields a runtime location identity. Code and storage encodings stay disjoint even across instances whose address values can meet, and existing interpreter IDs may supply them without adding a second registry. Proof-only entities with no executable body reject instead of returning fake entries or zero, and taking a machine's address keeps an otherwise uncalled body alive.
 
-These numbers are neither host pointers nor native trampolines. The query creates
-no host ABI adapter, indirect-call permission, byte-addressed memory model, or
-reflective edit operation. Native interoperation still uses the selected
-import/export adapters. The identities do not make native address arithmetic or
-physical memory accesses meaningful by themselves. Interpreted assembly follows
-the [instruction execution contract](../language/assembly.md#interpreted-execution),
-including explicit mappings for operations requiring physical geometry.
-`code_layout::<Machine>()` cannot describe a purely interpreted body's native
-regions: those do not exist. Data
-`size_of::<T>()` and `align_of::<T>()` instead observe the selected target layout,
-not the interpreter's host storage.
+These values are neither host pointers nor native trampolines: querying them grants no host ABI adapter, indirect-call permission, byte-addressed memory model, or reflective edit capability. Native interop still goes through import/export adapters, and address values alone do not make pointer arithmetic or physical memory access valid. Interpreted assembly follows the [instruction execution contract](../language/assembly.md#interpreted-execution), including explicit mappings where physical geometry is needed. `code_layout::<Machine>()` cannot describe native regions for a purely interpreted body because none exist, while `size_of::<T>()` and `align_of::<T>()` report the selected target layout rather than the host interpreter's layout.
 
 ## Ownership and lifetime
 
@@ -227,146 +72,68 @@ not the interpreter's host storage.
 | --- | --- |
 | Program | Immutable admitted Psi, selected public descriptions, and execution metadata; shareable across instances. |
 | Runtime | Host/provider context, bindings, guest instances and storage, activations, and outstanding resource custody. |
-| Invocation | A control handle for one unfinished call and its continuation, with the access needed to resume it. |
+| Invocation | Control handle for one unfinished call and its continuation, with the access needed to resume it. |
 
-Instances have independently owned guest state and retain their program owner.
-Runtime-scoped instance and entry handles cannot become valid for an unrelated
-instance after storage reuse. A host context may own application state or borrow
-it with an explicit lifetime; neither arrangement grants unrestricted access while
-guest loans exclude it. A long-lived runtime can reclaim a closed instance without
-destroying all other instances.
+Each instance owns independent guest state and retains its Program. Runtime-scoped instance and entry handles never alias a new instance after storage reuse. Host contexts may own application state or borrow it with an explicit lifetime; neither grants unrestricted access while guest loans exclude it. A long-lived runtime can reclaim a closed instance without tearing down other instances.
 
-Crossings preserve ordinary value rules:
+Boundary crossings preserve ordinary value rules:
 
-- Scalars are checked against their exact carriers. Records, sums, and arrays
-  use checked representations, not reinterpretation of arbitrary host structs.
-- Borrowed views retain the backing, access mode, and loan for their complete
-  lifetime, including a permitted suspension. Owned transfer and compatible
-  borrowing need not serialize or copy every value.
-- Host resources retain exact owner, lifetime, and authority. A numeric identifier
-  supplied by a script cannot fabricate them. Guest values retained by the host
-  keep their necessary instance/component custody alive.
-- Erasure does not license reconstructing proofs, grants, linear resources, or
-  qualifiers from metadata or bytes.
+- Scalars check against their exact carriers; records, sums, and arrays use checked representations rather than reinterpreting arbitrary host structs.
+- Borrowed views keep their backing, access mode, and loan for their entire lifetime, including across permitted suspensions; owned transfers and compatible borrows need not serialize or copy every value.
+- Host resources keep their exact owner, lifetime, and authority—no script-supplied integer can forge them—and guest values held by the host keep required instance or component custody alive.
+- Erasure never permits reconstructing proofs, grants, linear resources, or qualifiers from metadata or raw bytes.
 
 ## Execution and interference
 
-Starting and resuming use one execution mechanism. A synchronous convenience call
-drives that same mechanism. Outcomes distinguish:
+Starting and resuming share one execution mechanism (synchronous convenience helpers drive the same mechanism) with four distinct outcomes:
 
 | Outcome | Meaning |
 | --- | --- |
-| Returned | Normal result and contracted disposition; returned values may still retain loans or component pins. |
-| Paused | Execution budget exhausted with a resumable activation and its obligations intact. |
-| Waiting | An admitted asynchronous boundary operation owns an exact pending request and completion obligation. |
-| Faulted | Failure with its actual effects and custody, not successful return or implicit rollback. |
+| Returned | Normal return and contracted disposition; returned values may still hold loans or component pins. |
+| Paused | Work budget exhausted with a resumable activation and all obligations intact. |
+| Waiting | An admitted asynchronous boundary operation holds an exact pending request and completion obligation. |
+| Faulted | Failure with actual effects and custody preserved—neither normal return nor implicit rollback. |
 
-Execution runs on the caller's thread unless the host supplies an appropriate
-executor. No automatic worker, global engine, event loop, JIT, or async runtime
-is required. Interpreter work cannot preempt a synchronous native call or bound
-its wall time. Decoding, checking, and storage provision require their own bounds.
+Execution runs on the caller's thread unless the host provides an executor; no background worker, global engine, event loop, JIT, or async runtime is required. The interpreter's work budget cannot preempt a synchronous native call or cap its wall time, and decoding, checking, and storage need their own bounds.
 
-A work-budget pause is an interpreter-safe stop, not source `suspends`, a call return,
-cancellation, or an invariant-restoring observation point. Live loans, facts,
-partially moved storage, invariant windows, and component pins remain attached to
-the activation. An external operation cannot inspect or mutate affected live
-values while those obligations exclude it. Even a write preserving the type's
-invariant can invalidate an activation's stronger flow facts. Metadata is not a
-borrow permit. A queued edit acquires valid access and establishes its contract
-when applied, not merely when queued.
+A work-budget pause is an interpreter-safe stop—not source `suspends`, a call return, cancellation, or an invariant-restoring point. Live loans, flow facts, partially moved storage, invariant windows, and component pins remain active, blocking external inspection or mutation of affected values (even a write preserving a type invariant can break an activation's stronger flow facts). Metadata grants no borrow right, and queued edits must acquire valid access and satisfy their contracts when applied, not merely when queued.
 
-Access exclusion follows actual storage and obligations. A conservative wrapper
-may keep a runtime exclusively borrowed across an unfinished call, but this is
-not the general execution model: a long-running guest must be able to invoke
-authorized component-management operations and permit independently admissible
-work without returning from its top-level machine. Management operations work
-through scoped authority; ordinary host callbacks receive no unrestricted mutable
-runtime. Re-entry obeys the existing [callback contract](private_callbacks.md)
-and must preserve all retained access and custody constraints.
+Access exclusion tracks actual storage and obligations. A conservative wrapper may borrow the whole runtime exclusively across an unfinished call, but that is not the general model: a long-running guest must be able to invoke authorized component management and allow independently admissible work without returning from its top-level machine. Management runs through scoped authority, and ordinary host callbacks never get unrestricted mutable access to the runtime. Re-entry follows the [callback contract](private_callbacks.md) and respects all retained access and custody rules.
 
-Invocation arguments and binding identities cannot be substituted by passing a
-different handler on resume. For independent slots, each entry pins its selected
-implementation until leave; a subsequent entry may select a newly published
-implementation. Returned sessions or other retained dependencies may extend the
-pin. Holding an outer guest invocation does not freeze every component's provider
-for that outer invocation's lifetime.
+Resuming an invocation cannot swap its arguments or binding identities by passing a different handler. On independent slots, each entry pins its chosen implementation until leave while subsequent entries may pick a newly published one (returned sessions or retained dependencies can extend the pin). Holding an outer invocation never freezes every component's provider for that outer call's entire lifetime.
 
-Pending host operations complete against their exact request identity once.
-Completed effects are not repeated on resumption. Rejection after a possible
-host effect neither rolls it back nor permits automatic retry. Dropping an
-invocation handle does not discard its unfinished activation or release loans;
-the runtime/custodian retains the obligations until a valid disposition.
+Pending host operations complete once against their exact request identity; completed effects never replay on resume, and rejection after a possible host effect neither rolls it back nor permits automatic retry. Dropping an invocation handle never cancels its unfinished activation or frees its loans—the runtime keeps all obligations until a valid disposition resolves them.
 
 ## Messages and callbacks
 
-Both directions use ordinary contracted calls and values. Applications can choose
-direct queries or updates, host-to-guest event calls, bounded command/event queues,
-and admitted asynchronous completion. Queuing an event reports queue acceptance,
-not that the event's requested action occurred. Delivery, capacity, backpressure,
-ordering, and completion are explicit library contracts, not language-wide event
-semantics. An idle guest executes only when started/resumed by its selected
-execution mechanism; no hidden polling or automatic event thread is implied.
+Both directions use ordinary contracted calls and values: direct queries/updates, host-to-guest events, bounded command/event queues, or admitted async completions. Queuing an event reports queue acceptance, not that the action executed. Delivery, capacity, backpressure, ordering, and completion are explicit library contracts rather than language-wide event rules. An idle guest runs only when driven by its execution mechanism—no hidden polling or background event thread exists.
 
 ## Reflection and debugging
 
-The SDK exposes retained exact import/export descriptions and requested
-[semantic metadata](../language/reflection.md#runtime-descriptions-and-access-views).
-Selected schemas and checked adapters support dynamic invocation, inspectors,
-serialization, and editors. Dynamic lookup chooses an already retained entry; it
-cannot instantiate arbitrary new generic code or acquire private access.
+The SDK exposes retained import/export descriptions and requested [semantic metadata](../language/reflection.md#runtime-descriptions-and-access-views). Selected schemas and checked adapters enable dynamic calls, inspectors, serialization, and editors. Dynamic lookup selects only an already retained entry; it cannot instantiate arbitrary generics or gain private access.
 
-There is no safe embedding operation for arbitrary writes to live fields, locals,
-or instructions. Read and update live objects through exposed checked operations
-at valid access points. A detached editable document is not yet an instance of its
-described type. Constructors and update operations establish invariants and
-resource custody before returning established values. Ordinary internal Omega
-mutation still uses machines and borrows; it need not introduce a boundary trait
-for every setter.
+Safe embedding allows no arbitrary writes to live fields, locals, or instructions. Read and mutate live objects through exposed checked operations at legal access points. A detached editable document is not yet a valid instance of its type; constructors and updaters establish invariants and resource custody before returning established values. Internal Omega mutation still uses ordinary machines and borrows rather than wrapping every setter in a boundary trait.
 
-Optional debugger descriptions may report source locations, execution positions,
-and retained local/storage snapshots. They must distinguish unavailable, erased,
-uninitialized, and currently unestablished data. Such diagnostic data grants no
-typed value, callable handle, or resource authority and executes no getter merely
-to display it. A debugger write-and-resume escape hatch is not part of this safe
-contract. Names, schemas, and diagnostic metadata have explicit retention costs;
-typed calls do not require a universal object header or registry of all types.
+Optional debugger metadata can show source locations, execution positions, and local/storage snapshots, clearly separating unavailable, erased, uninitialized, and unestablished data. Diagnostic views grant no typed values, callable handles, or resource authority, never run getters just to display values, and provide no write-and-resume escape hatch. Names, schemas, and debug metadata carry explicit retention costs; typed calls need no universal object header or global type registry.
 
 ## Closing and failure
 
-Discarding a faulted or stopped guest follows this sequence:
+Discarding a faulted or stopped guest follows four steps:
 
-1. Prevent guest resumption and new guest-originated host calls.
+1. Block guest resumption and any new guest-originated host calls.
 2. Request cancellation of outstanding provider operations under their contracts.
-3. Reclaim interpreter-owned storage whose loans and cleanup obligations permit it.
-4. Retain provider-held storage and obligations until completion or confirmed
-   cancellation settles them. Consume late completions for settlement and cleanup,
-   while withholding resumption of the discarded guest.
+3. Reclaim interpreter-owned storage whose loans and cleanup obligations allow it.
+4. Retain provider-held storage and obligations until completion or confirmed cancellation settles them, consuming late completions for settlement and cleanup without resuming the discarded guest.
 
-A cancellation request alone releases nothing. An uncooperative provider may
-keep storage pinned and charged to the responsible host context; it cannot justify
-freeing memory it still holds. Settlement uses the applicable existing completion,
-task and custody protocols. Completed effects remain completed; no rollback or
-immediate reclamation is promised. The containment audit covers this entire path.
+Requesting cancellation alone releases nothing: an uncooperative provider keeps storage pinned and charged to the responsible host context rather than justifying premature free. Settlement uses normal completion, task, and custody protocols; completed effects stay completed with no rollback or instant reclamation promised, and containment audits cover this whole path.
 
-Closing an instance prevents new entry and accounts for activations, returned
-handles, callbacks, child work, loans, claims, and required cleanup. Rejection or
-Busy preserves custody. Shutdown releases host state only after its outstanding
-obligations settle; cleanup may itself need calls and execution provision.
+Closing an instance blocks new entries and accounts for activations, returned handles, callbacks, child work, loans, claims, and required cleanup; rejection or Busy leaves custody intact. Shutdown releases host state only once outstanding obligations settle, and cleanup itself may require calls and execution budget.
 
-Cancellation and restart require their actual disposition/containment contract.
-A faulted contained instance with only private disposable storage differs from one
-holding a host lock, transaction, DMA loan, or registered callback. If the selected
-embedding cannot safely contain abandonment, reject that mode before granting
-such resources or require an appropriate wider custodian. Memory leakage alone
-does not settle external protocol debt. Neither a paused call nor a host-language
-destructor establishes safe cancellation.
+Cancellation and restart depend on the actual disposition and containment contract. A faulted contained instance holding only disposable private memory differs from one holding a host lock, transaction, DMA loan, or registered callback: if an embedding cannot safely contain abandonment, reject that mode before granting such resources or require a wider custodian. Leaking memory never discharges external protocol debt, and neither a paused call nor a host destructor makes cancellation safe.
 
 ## Replacement and native equivalence
 
-An interpreted component provider implements the same installation, publication,
-entry, and retirement obligations as a native provider, with admitted Psi and
-interpreter instances instead of native mappings where appropriate. It does not
-invent another component manager or weaker authority model.
+An interpreted component provider obeys the exact same installation, publication, entry, and retirement rules as a native provider, using admitted Psi and interpreter instances in place of native memory mappings—no separate component manager or weaker authority model.
 
 ```text
 build source/dependency tree -> replacement artifact
@@ -376,84 +143,22 @@ new entries -> new implementation
 old activations/objects -> retained implementation until valid retirement
 ```
 
-For shared component routing, the application or its explicitly appointed supervisor owns update policy, migration,
-reset/coexistence, and continuity promises. Loading creates a candidate; only the
-designated update authority may publish. An external editor submits a candidate
-through that authority rather than overwriting interpreter state. A guest may
-itself hold update authority and manage its subcomponents without ending its own
-main invocation. Continuity-free publication may precede old-version drain;
-stronger state continuity requires the selected coordination/migration contract.
+For shared routing, the application or its appointed supervisor owns update policy, migration, reset/coexistence, and continuity promises. Loading yields a candidate, and only the designated update authority can publish it; external editors submit candidates through that authority instead of patching interpreter state. A guest can hold update authority and manage subcomponents without returning from its own main invocation. Continuity-free publication can happen before old versions drain, while state continuity requires the chosen coordination or migration contract.
 
-Editing source and recompiling is the ordinary code-change route. Direct Psi
-transformation is another producing step whose exact output needs host trust
-before execution or native lowering. Authorization for the old bytes does not
-cover the replacement. Preparation binds to the new artifact and context. This
-does not require physically copying every unchanged byte. Automatic migration of active
-continuations into edited code and retroactive discovery of safe replacement cuts
-are not supplied by reflection or recompilation.
+Editing source and recompiling is the normal update path. Direct Psi transformation is another producer whose output requires fresh host trust before execution or native lowering—authorization for old bytes never covers replacements. Preparation binds to the new artifact and context without requiring every unchanged byte to be copied. Neither reflection nor recompilation automatically migrates active continuations into edited code or retroactively discovers safe replacement cuts.
 
 ## Authority, evidence, and ownership of implementation
 
-The receiving host admits providers and resources under its own policy. There is
-no ambient filesystem, network, process, or loader capability. Descendants may
-attenuate supply, not turn virtual backing into genuine host access. A binding's
-type does not constrain malicious native code by itself; containment and provider
-trust remain explicit. Separate instances are not automatically OS sandboxes.
+The receiving host admits providers and resources under its own policy, with no ambient filesystem, network, process, or loader capability. Descendants can only narrow supply—never turn virtual backing into real host access. A binding's type alone cannot contain malicious native code, so containment and provider trust stay explicit, and separate instances are not automatically OS sandboxes.
 
-Ordinary structure, schema, input, authority, and execution checks always apply.
+Standard structure, schema, input, authority, and execution checks always apply.
 
-Psi owns source meaning, descriptions, and portable obligations. Interpreter
-semantics owns execution against those obligations and installation of supplied
-bindings. Host/native adapters and component providers own realization and
-calling/storage correspondence under the existing Psi/Omega firewall; target-aware
-adapters remain outside Psi as described above. The CLI is a library client,
-not the embedding API. Test harnesses reuse this lifecycle with fresh instances
-and selected providers; semantic constant evaluation retains its separate
-admission regime. Exact SDK packaging and method spellings remain engineering.
+Psi owns source meaning, descriptions, and portable obligations; the interpreter owns execution against those obligations and installing supplied bindings; host/native adapters and component providers own realization and calling/storage correspondence across the Psi/Omega boundary (with target-aware adapters outside Psi as noted above). The CLI is a library client, not the embedding API. Test harnesses reuse this lifecycle with fresh instances and providers, while semantic constant evaluation keeps its separate admission regime. SDK packaging and method spellings stay engineering choices.
 
 ## Checked assembly and target environments
 
-Interpreted components execute supported checked instruction semantics, not
-arbitrary machine-code bytes. Ordinary moves, computation and transitions reuse
-the interpreter's existing operations. Block-local scratch registers/flags do
-not communicate implicitly with another block or surrounding generated code.
-Explicit values, authorized memory and contracted target state do communicate;
-those effects persist across blocks and pauses.
+Interpreted components run supported checked instruction semantics rather than raw machine code, reusing interpreter operations for ordinary moves, math, and transitions. Block-local scratch registers and flags never leak implicitly across blocks or into surrounding generated code, whereas explicit values, authorized memory, and contracted target state persist across blocks and pauses.
 
-The root selects and the receiving host admits the environment required by the
-selected executable closure. External mechanisms use ordinary scoped bindings
-and state; no per-block alternate implementation or wrapper is required. A
-modeled device, interrupt mask or processor is not the host's device or processor.
-Live access requires actual host authority. Keep device mechanisms in environment
-providers and OS policy in the interpreted application, not the compiler.
+The root selects and the receiving host admits the environment needed by the executable closure. External mechanisms use ordinary scoped bindings and state with no per-block wrapper needed. A modeled device, interrupt mask, or processor is not the host's hardware—live access requires real host authority, and simulation validates behavior under its stated model rather than native timing or real hardware correctness. Keep device mechanisms in environment providers and OS policy in the interpreted application, never in the compiler.
 
-Instruction coverage and environment compatibility are checked before execution
-and at component installation. Unknown/unsupported effects reject without native
-fallback. Halt and external entry obey the target model, not work-budget-pause behavior;
-the existing invocation/resource lifecycle retains pending effects and prevents
-re-execution on resume. The full [assembly contract](../language/assembly.md#interpreted-execution)
-also governs ordering, state observations, faults and realization evidence.
-
-## Interpreted Cathedral acceptance
-
-The integration goal is the same Cathedral algorithms and state machines under
-native or interpreted execution, with selected providers/build composition rather
-than execution-mode branches throughout shared application code. Host providers
-may realize/model memory, devices, time, external entry, and component execution;
-they must not implement Cathedral's boot, scheduler, migration, or update policy
-as a substitute for running that code.
-
-Required demonstrations are actual startup and memory establishment with visible
-device interaction, event delivery while the guest remains running, and a
-guest-driven independent-component replacement with an old activation retained
-and later retired. Preserve exact contract/custody and reject incompatible or
-unauthorized replacement. Simulation establishes behavior under its stated model,
-not native timing or actual hardware correctness.
-
-Assembly-bearing startup additionally exercises a device-interaction sequence
-and a processor idle/external-entry sequence against the selected environment,
-with authority, persistent state and once-only effects preserved across work
-pauses.
-Do not replace the exercised OS sequence with a host routine, demand assembly
-removal, or report support for unimplemented instructions. Generic embedding and
-component work need not wait for complete Cathedral instruction coverage.
+The interpreter verifies instruction coverage and environment compatibility before execution and at component installation, rejecting unknown or unsupported effects without native fallback. Halt and external entry follow the target model rather than work-budget pauses, keeping pending effects across pauses without re-executing them on resume. The [assembly contract](../language/assembly.md#interpreted-execution) also governs ordering, state observations, faults, and realization evidence.

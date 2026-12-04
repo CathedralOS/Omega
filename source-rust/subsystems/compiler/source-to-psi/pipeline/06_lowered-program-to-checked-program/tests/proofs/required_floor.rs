@@ -410,3 +410,467 @@ machine main() { separated(0u257, 1u257, 340282366920938463463374607431768211457
         );
     }
 }
+
+#[test]
+fn intermediate_carrier_bounds_prove_strict_order() {
+    let valid = "machine separated(low: u257, middle: u129, high: u257)
+requires low <= middle
+requires high >= 680564733841876926926749214863536422912u257
+ensures low < high {}
+machine main() { separated(0u257, 1u129, 680564733841876926926749214863536422912u257); }";
+    Program::of(valid).judged_floor_only().accepted();
+    let touching = valid.replace(
+        "high >= 680564733841876926926749214863536422912",
+        "high >= 680564733841876926926749214863536422911",
+    );
+    let rejection = Program::of(&touching).judged_floor_only().rejected();
+    assert_eq!(rejection.unproved.len(), 1, "{rejection:?}");
+    assert!(
+        rejection.unproved[0].starts_with("NormalGuarantee"),
+        "{rejection:?}"
+    );
+}
+
+#[test]
+fn product_bounds_use_transitive_wide_operand_bounds() {
+    let source = "machine doubled(x: u257, limit: u257) -> u257
+requires x <= limit
+requires limit <= 340282366920938463463374607431768211456u257
+ensures result <= 680564733841876926926749214863536422912u257
+{ x * 2u257 }
+machine main() { _ = doubled(1u257, 2u257); }";
+    let composed = source
+        .replace("x * 2u257", "let twice: u257 = x * 2u257; twice * 2u257")
+        .replace(
+            "680564733841876926926749214863536422912u257",
+            "1361129467683753853853498429727072845824u257",
+        );
+    for source in [source, &composed] {
+        Program::of(source).judged_floor_only().accepted();
+        let loose = source.replace("768211456u257", "768211457u257");
+        let refusal = Program::of(&loose).judged_floor_only().rejected();
+        assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
+        assert!(
+            refusal.unproved[0].starts_with("NormalGuarantee"),
+            "{refusal:?}"
+        );
+    }
+}
+
+#[test]
+fn wide_saturating_sums_and_differences_keep_result_bounds() {
+    let one = bignum::BigInt::from_u64(1);
+    let unit = one.shl_bits(128);
+    let upper = unit.shl_bits(1);
+    for subtract in [false, true] {
+        let (premise, operator, correct) = if subtract {
+            (format!("{unit}u257 <= y"), "-|", unit.clone())
+        } else {
+            (format!("y <= {unit}u257"), "+|", upper.add(&unit))
+        };
+        let program = |result| {
+            format!(
+                "machine bounded(x: u257, y: u257) -> u257
+requires x <= {upper}u257
+requires {premise}
+ensures result <= {result}u257
+{{ x {operator} y }}
+machine main() {{ _ = bounded(1u257, {unit}u257); }}"
+            )
+        };
+        Program::of(&program(correct.clone()))
+            .judged_floor_only()
+            .accepted();
+        let refusal = Program::of(&program(correct.sub(&one)))
+            .judged_floor_only()
+            .rejected();
+        assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
+        assert!(
+            refusal.unproved[0].starts_with("NormalGuarantee"),
+            "{refusal:?}"
+        );
+    }
+}
+
+#[test]
+fn wide_wrapping_sums_and_differences_keep_bounds_when_they_fit() {
+    let one = bignum::BigInt::from_u64(1);
+    let unit = one.shl_bits(128);
+    let upper = unit.shl_bits(1);
+    for (operator, correct) in [("+%", upper.add(&unit)), ("-%", upper.clone())] {
+        let program = |result| {
+            format!(
+                "machine bounded(x: u257, y: u257) -> u257
+requires {unit}u257 <= x
+requires x <= {upper}u257
+requires y <= {unit}u257
+ensures result <= {result}u257
+{{ x {operator} y }}
+machine main() {{ _ = bounded({unit}u257, {unit}u257); }}"
+            )
+        };
+        let source = program(correct.clone());
+        let verdict = Program::of(&source).judged_floor_only();
+        assert!(
+            matches!(verdict, source::Verdict::Accepted),
+            "{source}\n{verdict:?}"
+        );
+        let refusal = Program::of(&program(correct.sub(&one)))
+            .judged_floor_only()
+            .rejected();
+        assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
+        assert!(
+            refusal.unproved[0].starts_with("NormalGuarantee"),
+            "{refusal:?}"
+        );
+    }
+}
+
+#[test]
+fn an_intermediate_sum_keeps_a_bound_above_128_bits() {
+    let one = bignum::BigInt::from_u64(1);
+    let increment = one.shl_bits(128);
+    let cutoff = one.shl_bits(257).sub(&one).sub(&increment.shl_bits(1));
+    let program = |limit| {
+        format!(
+            "machine step(x: u257) -> u257
+requires x <= {limit}u257
+{{ let n: u257 = x + {increment}u257; n + {increment}u257 }}
+machine main() {{ _ = step(1u257); }}"
+        )
+    };
+    Program::of(&program(cutoff.clone()))
+        .judged_floor_only()
+        .accepted();
+    let refusal = Program::of(&program(cutoff.add(&one)))
+        .judged_floor_only()
+        .rejected();
+    assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
+    assert!(
+        refusal.unproved[0].starts_with("OperationSafety"),
+        "{refusal:?}"
+    );
+}
+
+#[test]
+fn second_multiplication_refuses_the_first_overflowing_input() {
+    let cutoff = bignum::BigInt::from_u64(1).shl_bits(255);
+    let program = |limit| {
+        format!(
+            "machine doubled(x: u257, limit: u257) -> u257
+requires x <= limit
+requires limit <= {limit}u257
+{{ let twice: u257 = x * 2u257; twice * 2u257 }}
+machine main() {{ _ = doubled(1u257, 2u257); }}"
+        )
+    };
+    Program::of(&program(cutoff.sub(&bignum::BigInt::from_u64(1))))
+        .judged_floor_only()
+        .accepted();
+    let refusal = Program::of(&program(cutoff)).judged_floor_only().rejected();
+    assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
+    assert!(
+        refusal.unproved[0].starts_with("OperationSafety"),
+        "{refusal:?}"
+    );
+}
+
+#[test]
+fn wide_quotient_bounds_preserve_truncation() {
+    let source = "machine half(x: u257, limit: u257) -> u257
+requires x <= limit
+requires limit <= 1361129467683753853853498429727072845824u257
+ensures result <= 680564733841876926926749214863536422912u257
+{ x / 2u257 }
+machine main() { _ = half(2u257, 2u257); }";
+    Program::of(source).judged_floor_only().accepted();
+    let odd = source.replace("7072845824u257", "7072845825u257");
+    Program::of(&odd).judged_floor_only().accepted();
+    let loose = source.replace("7072845824u257", "7072845826u257");
+    let refusal = Program::of(&loose).judged_floor_only().rejected();
+    assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
+    assert!(
+        refusal.unproved[0].starts_with("NormalGuarantee"),
+        "{refusal:?}"
+    );
+}
+
+#[test]
+fn wide_remainder_is_strictly_below_its_positive_divisor() {
+    let source = "machine remainder(x: u257, limit: u257) -> u257
+requires x <= limit
+requires limit <= 1361129467683753853853498429727072845824u257
+ensures result <= 680564733841876926926749214863536422912u257
+{ x % 680564733841876926926749214863536422913u257 }
+machine main() { _ = remainder(2u257, 2u257); }";
+    Program::of(source).judged_floor_only().accepted();
+    let loose = source.replace("536422913u257", "536422914u257");
+    let refusal = Program::of(&loose).judged_floor_only().rejected();
+    assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
+    assert!(
+        refusal.unproved[0].starts_with("NormalGuarantee"),
+        "{refusal:?}"
+    );
+}
+
+#[test]
+fn signed_remainder_uses_both_ends_of_the_divisor_interval() {
+    for negative in [false, true] {
+        let program = |magnitude: i32| {
+            let (lower, upper, divisor) = if negative {
+                (-magnitude, -2, -3)
+            } else {
+                (2, magnitude, 3)
+            };
+            format!(
+                "machine bounded(value: i257, divisor: i257) -> i257
+requires {lower}i257 <= divisor
+requires divisor <= {upper}i257
+ensures -4i257 <= result
+ensures result <= 4i257
+{{ value % divisor }}
+machine main() {{ _ = bounded(-10i257, {divisor}i257); }}"
+            )
+        };
+        Program::of(&program(5)).judged_floor_only().accepted();
+        let refusal = Program::of(&program(6)).judged_floor_only().rejected();
+        assert_eq!(refusal.unproved.len(), 2, "{refusal:?}");
+        assert!(
+            refusal
+                .unproved
+                .iter()
+                .all(|error| error.starts_with("NormalGuarantee")),
+            "{refusal:?}"
+        );
+    }
+}
+
+#[test]
+fn a_wide_runtime_divisor_keeps_remainder_contracts_in_the_floor() {
+    let one = bignum::BigInt::from_u64(1);
+    let unit = one.shl_bits(128);
+    let near = unit.shl_bits(1);
+    let far = near.add(&unit);
+    for (lower, upper) in [(near.clone(), far.clone()), (far.negate(), near.negate())] {
+        let program = |bound| {
+            format!(
+                "machine bounded(value: i257, divisor: i257) -> i257
+requires {min_value}i257 <= value
+requires value <= {max_value}i257
+requires {lower}i257 <= divisor
+requires divisor <= {upper}i257
+ensures result <= {bound}i257
+{{ value % divisor }}
+machine main() {{ _ = bounded({input}i257, {lower}i257); }}",
+                min_value = unit.shl_bits(2),
+                max_value = far.shl_bits(1),
+                input = near.add(&far),
+            )
+        };
+        let maximum = far.sub(&one);
+        Program::of(&program(maximum.clone()))
+            .judged_floor_only()
+            .accepted();
+        let refusal = Program::of(&program(maximum.sub(&one)))
+            .judged_floor_only()
+            .rejected();
+        assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
+        assert!(
+            refusal.unproved[0].starts_with("NormalGuarantee"),
+            "{refusal:?}"
+        );
+    }
+}
+
+#[test]
+fn a_computed_limit_bounds_a_value_with_a_wide_offset() {
+    let one = bignum::BigInt::from_u64(1);
+    let offset = one.shl_bits(128);
+    let mask = offset.shl_bits(1).sub(&one);
+    for subtract in [false, true] {
+        let (operator, safety, bound) = if subtract {
+            ("-", format!("{offset}u257 <= x"), mask.add(&offset))
+        } else {
+            (
+                "+",
+                format!("x <= {}u257", one.shl_bits(256)),
+                mask.sub(&offset),
+            )
+        };
+        let program = |guarantee| {
+            format!(
+                "machine bounded(x: u257, y: u257) -> u257
+requires {safety}
+requires y <= {mask}u257
+requires x {operator} {offset}u257 <= (y | {mask}u257)
+ensures result <= {guarantee}u257
+{{ x }}
+machine main() {{ _ = bounded({bound}u257, 0u257); }}"
+            )
+        };
+        Program::of(&program(bound.clone()))
+            .judged_floor_only()
+            .accepted();
+        let refusal = Program::of(&program(bound.sub(&one)))
+            .judged_floor_only()
+            .rejected();
+        assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
+        assert!(
+            refusal.unproved[0].starts_with("NormalGuarantee"),
+            "{refusal:?}"
+        );
+    }
+}
+
+#[test]
+fn a_computed_wide_bound_reaches_a_borrowed_member() {
+    let one = bignum::BigInt::from_u64(1);
+    let mask = one.shl_bits(129).sub(&one);
+    let program = |maximum| {
+        format!(
+            "data Packet [copy] {{ value: u257; }}
+machine bounded(p: @Packet, x: u257) -> u257
+requires x <= {mask}u257
+requires p.value <= (x | {mask}u257)
+ensures result <= {maximum}u257
+{{ p.value }}
+machine main() {{
+    let p: Packet = Packet {{ value: {mask}u257 }};
+    _ = bounded(@p, 0u257);
+}}"
+        )
+    };
+    Program::of(&program(mask.clone()))
+        .judged_floor_only()
+        .accepted();
+    let refusal = Program::of(&program(mask.sub(&one)))
+        .judged_floor_only()
+        .rejected();
+    assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
+    assert!(
+        refusal.unproved[0].starts_with("NormalGuarantee"),
+        "{refusal:?}"
+    );
+}
+
+#[test]
+fn a_branch_bound_on_an_addend_limits_the_other_operand() {
+    let positive = include_str!("../fixtures/required_floor/pass/branch_addend_bound/main.omg");
+    let negative = include_str!("../fixtures/required_floor/fail/branch_addend_bound/main.omg");
+    assert_eq!(positive.replace("needed == 2", "needed == 1"), negative);
+    Program::of(positive).judged_floor_only().accepted();
+    let rejection = Program::of(negative).judged_floor_only().rejected();
+    assert!(
+        rejection.unproved.len() == 1 && rejection.unproved[0].starts_with("CallRequirement"),
+        "{rejection:?}"
+    );
+}
+
+#[test]
+fn a_wide_or_mask_preserves_the_result_bound() {
+    let one = bignum::BigInt::from_u64(1);
+    let mask = one.shl_bits(129).sub(&one);
+    let program = |maximum| {
+        format!(
+            "machine bounded(x: u257) -> u257
+requires x <= {mask}u257
+ensures result <= {maximum}u257
+{{ x | {mask}u257 }}
+machine main() {{ _ = bounded(0u257); }}"
+        )
+    };
+    Program::of(&program(mask.clone()))
+        .judged_floor_only()
+        .accepted();
+    let refusal = Program::of(&program(mask.sub(&one)))
+        .judged_floor_only()
+        .rejected();
+    assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
+    assert!(
+        refusal.unproved[0].starts_with("NormalGuarantee"),
+        "{refusal:?}"
+    );
+}
+
+#[test]
+fn wide_right_shift_maps_the_operands_upper_bound() {
+    let source = "machine half(x: u257, limit: u257) -> u257
+requires x <= limit
+requires limit <= 1361129467683753853853498429727072845824u257
+ensures result <= 680564733841876926926749214863536422912u257
+{ x >> 1u257 }
+machine main() { _ = half(2u257, 2u257); }";
+    Program::of(source).judged_floor_only().accepted();
+    let loose = source.replace("7072845824u257", "7072845826u257");
+    let refusal = Program::of(&loose).judged_floor_only().rejected();
+    assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
+    assert!(
+        refusal.unproved[0].starts_with("NormalGuarantee"),
+        "{refusal:?}"
+    );
+}
+
+#[test]
+fn a_wide_right_shift_uses_the_runtime_count_interval() {
+    let program = |minimum| {
+        format!(
+            "machine half(x: u257, count: u257) -> u257
+requires x <= 1361129467683753853853498429727072845824u257
+requires count >= {minimum}u257
+requires count <= 2u257
+ensures result <= 680564733841876926926749214863536422912u257
+{{ x >> count }}
+machine main() {{ _ = half(12u257, 1u257); }}"
+        )
+    };
+    Program::of(&program(1)).judged_floor_only().accepted();
+    let refusal = Program::of(&program(0)).judged_floor_only().rejected();
+    assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
+    assert!(
+        refusal.unproved[0].starts_with("NormalGuarantee"),
+        "{refusal:?}"
+    );
+}
+
+#[test]
+fn a_wide_left_shift_proves_safety_before_using_its_result() {
+    let source = "machine double(x: u257, limit: u257) -> u257
+requires x <= limit
+requires limit <= 1361129467683753853853498429727072845824u257
+ensures result <= 2722258935367507707706996859454145691648u257
+{ x << 1u257 }
+machine main() { _ = double(2u257, 2u257); }";
+    Program::of(source).judged_floor_only().accepted();
+    let loose = source.replace("7072845824u257", "7072845825u257");
+    let refusal = Program::of(&loose).judged_floor_only().rejected();
+    assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
+    assert!(
+        refusal.unproved[0].starts_with("NormalGuarantee"),
+        "{refusal:?}"
+    );
+}
+
+#[test]
+fn left_shift_overflow_is_refused_at_the_operation_for_each_carrier() {
+    let one = bignum::BigInt::from_i64(1);
+    for width in [128, 257] {
+        let overflowing = one.shl_bits(width - 1);
+        let program = |limit| {
+            format!(
+                "machine doubled(x: u{width}) -> u{width}
+requires x <= {limit}u{width}
+{{ x << 1u{width} }}
+machine main() {{ _ = doubled(2u{width}); }}"
+            )
+        };
+        let safe = program(overflowing.sub(&one));
+        Program::of(&safe).judged_floor_only().accepted();
+        let source = program(overflowing);
+        let refusal = Program::of(&source).judged_floor_only().rejected();
+        assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
+        assert!(
+            refusal.unproved[0].starts_with("OperationSafety"),
+            "{refusal:?}"
+        );
+    }
+}

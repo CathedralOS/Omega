@@ -17,6 +17,9 @@ mod fragment_writes;
 
 use layout_plans::MaterializationDiagnostic;
 
+use fragment_writes::{
+    apply_fragment, container_range, low_mask, read_container, scalar_fragment, validate_fragment,
+};
 use layout_plans::field_identities::{
     index_supplied_fields, materialization_field_key, planned_entries_by_key,
     validate_materialization_field_identities, validate_supplied_field_coverage,
@@ -26,9 +29,6 @@ use layout_plans::field_values::{
     ScalarFieldValue,
 };
 use layout_plans::{ByteOrder, LayoutFieldEntryReport};
-use fragment_writes::{
-    apply_fragment, container_range, low_mask, read_container, scalar_fragment, validate_fragment,
-};
 use layout_plans::{LayoutPlacementReport, LayoutPlanReport};
 
 fn checked_buffer_len(

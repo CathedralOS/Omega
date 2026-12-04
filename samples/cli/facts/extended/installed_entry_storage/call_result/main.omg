@@ -45,3 +45,11 @@ machine finish(view: @mutable RegisterStorage in Registers::Placed, code: u8) re
 }
 machine written() -> u8 ensures result == 9u8 { 9u8 }
 machine start(view: @mutable RegisterStorage in Registers::Placed) crashes? Trap { let code: u8 = written(); finish(view, code); }
+machine main() crashes? Trap {
+    let mutable storage: Registers = Registers { status: 41u32, transmit: 3u8 };
+    let view: @mutable RegisterStorage in Registers::Placed = |access|::view_mut::<Registers, RegisterStorage in Registers::Placed>(@mutable storage);
+    start(view);
+    transition storage.status == 41u32 && storage.transmit == 9u8 { true -> done(), _ -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}

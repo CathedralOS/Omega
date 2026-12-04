@@ -45,11 +45,8 @@
 (data EpsilonRuntimeArrayTree
   (EmptyEpsilonRuntimeArrayTree)
   (LeafEpsilonRuntimeArrayTree Int EpsilonRuntimeValue)
-  (BranchEpsilonRuntimeArrayTree Int EpsilonRuntimeArrayTree EpsilonRuntimeArrayTree))
-
-(data EpsilonRuntimeArrayUpdate
-  (EpsilonRuntimeArrayUpdated EpsilonRuntimeArrayTree)
-  (EpsilonRuntimeArrayInvalid))
+  (BranchEpsilonRuntimeArrayTree Int EpsilonRuntimeArrayTree EpsilonRuntimeArrayTree)
+  (WindowEpsilonRuntimeArrayTree Int Int EpsilonRuntimeArrayTree))
 
 ; Reconstruction stacks are not aggregate child storage.
 (data EpsilonRuntimeParents
@@ -87,6 +84,10 @@
 ; Output stays in the observation prefix rather than a mutable program root.
 (data EpsilonRuntimeConsoleInput
   (EpsilonRuntimeConsoleInputAt Bytes Int))
+
+(data EpsilonRuntimeRootCheckpoints
+  (NoEpsilonRuntimeRootCheckpoints)
+  (MoreEpsilonRuntimeRootCheckpoints EpsilonRuntimeRoots EpsilonRuntimeRootCheckpoints))
 
 (data EpsilonRuntimeStore
   (EpsilonRuntimeStoreState Int EpsilonRuntimeRoots EpsilonRuntimeConsoleInput))

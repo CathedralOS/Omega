@@ -615,6 +615,13 @@ impl Transport<'_> {
                     addend: self.math(addend).ok_or(None)?,
                 }
             }
+            ProofRule::IntegerMultiplyOrder {
+                nonnegative,
+                relation,
+            } => ProofRule::IntegerMultiplyOrder {
+                nonnegative: self.boxed_node(nonnegative, shared)?,
+                relation: self.boxed_node(relation, shared)?,
+            },
             ProofRule::IntegerOrderAntisymmetry { forward, backward } => {
                 ProofRule::IntegerOrderAntisymmetry {
                     forward: self.boxed_node(forward, shared)?,

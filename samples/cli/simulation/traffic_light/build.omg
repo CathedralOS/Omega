@@ -12,7 +12,10 @@ machine build(builder: @mutable BuildPlan) {
         Build::service::<|process_exit|::ProcessExit>(builder)
     ];
     _ = |dependency|::add(builder, system, @system_reach[..]);
+    let cycle: DependencyDescription = |dependency|::from_source(Source::Path { location: "cycle" });
+    _ = |dependency|::add(builder, cycle, @system_reach[..]);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::entry_start);

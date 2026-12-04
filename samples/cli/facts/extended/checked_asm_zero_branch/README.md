@@ -84,3 +84,12 @@ oracle are unchanged. The entry wrapper and each implementation check a tag
 Linux x86-64 native and Terminal Psi agreement for the positive and source
 rejection for the twin; the other hosted targets keep their authored rows,
 unexecuted here.
+
+## Loop ranking
+
+The machine promises termination, so each cyclic `asm machine` block ranks its
+loop with its own register: `terminates by eax -> |nat|::Nat::Descending` on
+x86-64 and `terminates by w0 -> |nat|::Nat::Descending` on AArch64
+([checked assembly, contracts and clobbers](../../../../../wiki/spec/language/assembly.md#contracts-and-clobbers)).
+Each backedge proves the register strictly smaller, from the block's
+`requires eax > 0` and the `sub`.

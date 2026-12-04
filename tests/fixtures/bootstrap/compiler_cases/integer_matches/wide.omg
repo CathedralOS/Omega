@@ -1,0 +1,2 @@
+machine select(key:u64)->u8 {match key {0->7,4294967296->42,_->1}}
+        machine main()->u8 {select(4294967296)}

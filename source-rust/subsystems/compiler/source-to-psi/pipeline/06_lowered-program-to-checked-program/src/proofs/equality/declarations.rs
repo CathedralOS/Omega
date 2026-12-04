@@ -8,9 +8,9 @@ pub struct Judgment {
     pub certificate: Vec<u8>,
 }
 
-/// Whether the same-type integer identity bridge applies to builtin
-/// `left == right`: both operands have exactly the comparison's integer
-/// type, which is not an address. Mixed carriers keep numerical equality.
+/// Returns true if the same-type integer identity bridge applies to builtin
+/// `left == right`: both operands match the non-address integer type; mixed
+/// types use numerical equality instead.
 pub(super) fn bridged_integer(
     scalar_type: IntegerType,
     left: &ScalarTerm,
@@ -21,35 +21,34 @@ pub(super) fn bridged_integer(
         && right.scalar_type() == ScalarType::Integer(scalar_type)
 }
 
-/// What one declaration of an obligation's kernel signature stands for.
+/// Meaning of one declaration in a proof check's kernel signature.
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum Named {
     Carrier(FieldCarrier),
     Input(PlaceId),
-    /// A projected scalar place passed by reference to a proof-only relation.
+    /// Projected scalar place passed by reference to a proof-only relation.
     BorrowedPlace(PlaceId, Vec<CanonicalStructuralPathSegment>),
-    /// A field of an input whose entry value no clause observed: one opaque
-    /// value of its carrier.
+    IndexedBorrow(semantic_vocabulary::ProjectedClauseInput),
+    /// Input field whose entry value no clause observed: an opaque value of its type.
     Field(PlaceId, Vec<CanonicalStructuralPathSegment>),
     Scalar(ScalarTerm),
     Operation(ClauseDeclaration),
     Law(MachineId, u32),
-    /// The quotient's soundness at the two representatives of one
-    /// `QuotientSoundness` row, by its position.
+    /// Quotient soundness at the two representatives of one `QuotientSoundness` row.
     Soundness(usize),
     /// Builtin `==` of one computational integer type, `T -> T -> bool`.
     IntegerEquality(IntegerType),
-    /// The [same-type integer identity](wiki/spec/terminal-psi/integer_certificates.md#same-type-integer-identity)
-    /// bridge at one type: `Π x y : T. Id bool (x == y) true -> Id T x y`.
+    /// [Same-type integer identity](wiki/spec/terminal-psi/integer_certificates.md#same-type-integer-identity)
+    /// bridge: `Π x y : T. Id bool (x == y) true -> Id T x y`.
     IntegerIdentity(IntegerType),
-    /// Its converse, stated at one subject: `Π x : T. Id bool (x == x) true`.
-    /// Rewriting with an identity of `x` and `y` gives `x == y` true.
+    /// Converse at one subject: `Π x : T. Id bool (x == x) true`. Rewriting
+    /// with an identity of `x` and `y` yields `x == y` true.
     IntegerReflexivity(IntegerType),
 }
 
-/// The kernel carrier of a record field: either a `ClauseCarrier` that clauses
-/// can name directly, or an opaque field carrier (atomic, byte-sequence, or
-/// erased) that still contributes to its enclosing record's product identity.
+/// Kernel type of a record field: either a `ClauseCarrier` named directly by
+/// clauses, or an opaque type (atomic, byte-sequence, or erased) that still
+/// participates in its record's product identity.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum FieldCarrier {
     Clause(ClauseCarrier),
@@ -108,62 +107,51 @@ pub(super) struct FiniteSum {
 pub(super) struct Declarations<'a> {
     pub(super) module: &'a TerminalModule,
     pub(super) machine: &'a TerminalMachine,
-    /// What each field of an input held at the goal point. A machine's
-    /// Identity table names no input, so it is read without one.
+    /// Field values of inputs at the goal point (`None` for a machine's Identity table).
     pub(super) entry: Option<&'a mut dyn crate::Bindings<Error = crate::Unbound>>,
-    /// The values the inputs' fields held at the goal point, as their terms
-    /// state them. An equality of one of them can rebuild an input.
+    /// Observed input field values at the goal point; equalities over them can rebuild inputs.
     pub(super) contents: Vec<ScalarTerm>,
-    /// Each builtin same-type integer comparison a term names, with its
-    /// type and subjects, for the identity bridge.
+    /// Builtin same-type integer comparisons appearing in terms, for the identity bridge.
     pub(super) integer_comparisons: Vec<(IntegerType, TermHandle, TermHandle, TermHandle)>,
     pub(super) arena: TermArena,
     pub(super) entries: Vec<(Named, TermHandle)>,
     pub(super) signature: Vec<Declaration>,
     pub(super) products: Vec<Product>,
     pub(super) sums: Vec<FiniteSum>,
-    /// The storage observation and the case test it denotes on its sum value.
+    /// Storage observation and the case test it denotes on its sum value.
     pub(super) case_values: Vec<(semantic_vocabulary::ValueId, TermHandle)>,
-    /// Records whose carrier is being declared, so a record that contained
-    /// itself would be refused rather than declared forever.
+    /// Records currently being declared, to reject self-referential records.
     pub(super) declaring: Vec<StructuralTypeId>,
-    /// The const record parameters of the generic check form whose Identity
-    /// table the obligation starts from. The table holds every operation of
-    /// theirs and every law, so an obligation that names another is refused.
+    /// Const record parameters of the generic check form's Identity table.
+    /// The table lists every operation and law they supply, so naming another fails.
     pub(super) suppliers: Option<Vec<(u32, u32)>>,
 }
 
-/// A generic check form's Identity table, declared and checked by the kernel
-/// once (`check_identity_table`). Each Identity obligation of the form starts
-/// from a copy and adds only what it names of its own inputs.
+/// Generic check form's Identity table, checked once by the kernel
+/// (`check_identity_table`). Each Identity check copies this base and adds only
+/// its own inputs.
 pub(crate) struct CheckedIdentityTable {
     pub(super) suppliers: Vec<(u32, u32)>,
     pub(super) arena: TermArena,
-    /// The declarations the kernel checked together, including each finite
-    /// sum's inductive declaration, constructors and recursor.
+    /// Declarations checked together, including finite-sum types, constructors, and recursors.
     pub(super) declarations: Vec<Declaration>,
     pub(super) all_ordinary: bool,
     pub(super) entries: Vec<(Named, TermHandle)>,
     pub(super) products: Vec<Product>,
     pub(super) sums: Vec<FiniteSum>,
-    /// Licensed algebraic laws extracted from the form's const record
-    /// parameters, each bound to the exact supplier that declared both the
-    /// law and its operation(s). Consumed only by automatic index-compatibility
-    /// proving (`RecordIndexCompatibility`).
+    /// Algebraic laws from const record parameters, bound to the supplier that
+    /// declared both the law and its operations. Used only for automatic
+    /// `RecordIndexCompatibility` proofs.
     pub(super) licenses: Vec<License>,
     pub(super) distributions: Vec<Distribution>,
-    /// Unconditional unary/nullary identity laws of a supplier (such as
-    /// neutral-element and literal-connection laws).
+    /// Unconditional unary/nullary identity laws of a supplier (neutral elements, literal links).
     pub(super) unit_laws: Vec<TermHandle>,
 }
 
-/// A generic check form's Identity table, checked, or the reason it could
-/// not be.
+/// Checked Identity table for a generic check form, or the failure reason.
 pub(crate) type IdentityTables = Result<CheckedIdentityTable, String>;
 
-/// The law instances of a module and, for a generic check form, its
-/// machines' Identity tables: what an Identity obligation may cite and start
-/// from.
+/// Module law instances and optional generic Identity tables available to Identity checks.
 #[derive(Clone, Copy)]
 pub(crate) struct LawScope<'t> {
     pub(crate) instances: &'t [MachineId],
@@ -386,7 +374,7 @@ impl<'a> Declarations<'a> {
         }
     }
 
-    /// An obligation of `machine` starting from its checked Identity table.
+    /// Starts a proof check for `machine` from its checked Identity table.
     pub(super) fn from_table(
         module: &'a TerminalModule,
         machine: &'a TerminalMachine,
@@ -439,9 +427,8 @@ impl<'a> Declarations<'a> {
         key: Named,
         declaration: Declaration,
     ) -> Result<TermHandle, &'static str> {
-        // What the table holds is the same in every obligation, so an
-        // obligation that names another is refused, never given a
-        // declaration of its own.
+        // Reject operations or laws missing from the shared Identity table
+        // instead of declaring private copies per check.
         if let Some(suppliers) = &self.suppliers {
             match &key {
                 Named::Operation(semantic_vocabulary::ClauseDeclaration::Source {
@@ -467,11 +454,10 @@ impl<'a> Declarations<'a> {
         Ok(term)
     }
 
-    /// The fields of a concrete record whose value is the product of all its
-    /// fields (including erased, atomic, bounded, view, reference, sum, and
-    /// array components). A quotient or restricted scalar stays one opaque
-    /// carrier; every field of an ordinary record contributes a component so
-    /// an unproved field is refused by name
+    /// Returns fields of a concrete record treated as a field product (including
+    /// erased, atomic, bounded, view, reference, sum, and array fields). Quotients
+    /// and restricted scalars stay opaque; ordinary records expose every field so
+    /// unproved fields fail by name
     /// ([record identity](wiki/spec/proofs/contracts.md#record-identity-from-field-identities)).
     pub(super) fn product_fields(&self, record: StructuralTypeId) -> Option<Vec<Field>> {
         use semantic_vocabulary::ScalarType;
@@ -532,9 +518,8 @@ impl<'a> Declarations<'a> {
         self.field_carrier(FieldCarrier::Clause(carrier))
     }
 
-    /// A record is the product of its fields. A sum with only nullary
-    /// constructors has its own nominal inductive type. Other structural
-    /// carriers, including sums with payloads, stay opaque here.
+    /// Records lower to field products; nullary-only sums lower to nominal
+    /// inductive types. Other structural types (including payload sums) stay opaque.
     pub(super) fn field_carrier(
         &mut self,
         carrier: FieldCarrier,
@@ -639,7 +624,9 @@ impl<'a> Declarations<'a> {
                 .position(|known| known.id == *field)
                 .ok_or("a field outside its record")?;
             let FieldCarrier::Clause(next_carrier) = product.fields[position].carrier else {
-                return Err("a path step entered a field with no clause carrier");
+                return Err(
+                    "internal compiler error: path step entered a field with no clause type",
+                );
             };
             carrier = next_carrier;
             term = self.arena.tuple_component(term, position, count);
@@ -647,11 +634,9 @@ impl<'a> Declarations<'a> {
         Ok((term, carrier))
     }
 
-    /// An input an Identity names at `written`. An immutable input of a
-    /// record of fields is the tuple of what its fields held at entry, the
-    /// values the entry requirements were stated over; any other input is
-    /// one opaque value. A law's formal is its binder. A field path projects
-    /// the root, whose carrier is its declared record.
+    /// Builds a term for an input at `written`: immutable records become tuples
+    /// of their entry field values, law formals become bound variables, field
+    /// paths project the root, and other inputs stay opaque.
     pub(super) fn input(
         &mut self,
         root: PlaceId,
@@ -689,6 +674,25 @@ impl<'a> Declarations<'a> {
                 let ty = self.carrier(written)?;
                 return self.entry(Named::BorrowedPlace(root, path.to_vec()), ty);
             }
+            // Paths through sum cases, referents, or non-product roots cannot
+            // project from a product tuple; rebuild directly at `written`.
+            let pure_record_projection = path
+                .iter()
+                .all(|segment| matches!(segment, CanonicalStructuralPathSegment::Field(_)))
+                && self
+                    .product(FieldCarrier::Clause(ClauseCarrier::Structural(enclosing)))?
+                    .is_some();
+            if binders.is_empty() && !pure_record_projection {
+                let ty = self.carrier(written)?;
+                if (self.product(FieldCarrier::Clause(written))?.is_some()
+                    || matches!(written, ClauseCarrier::Structural(sum) if self.sums.iter().any(|known| known.record == sum)))
+                    && let Some(contents) =
+                        self.contents_of(root, &mut path.to_vec(), FieldCarrier::Clause(written))?
+                {
+                    return Ok(contents);
+                }
+                return self.entry(Named::Field(root, path.to_vec()), ty);
+            }
             ClauseCarrier::Structural(enclosing)
         };
         let ty = self.carrier(carrier)?;
@@ -712,7 +716,7 @@ impl<'a> Declarations<'a> {
         };
         let (term, carrier) = self.field_path(whole, carrier, path)?;
         if carrier != written {
-            return Err("an Identity operand differs from its written carrier");
+            return Err("Identity operand does not match its declared type");
         }
         Ok(term)
     }
@@ -1033,8 +1037,7 @@ impl<'a> Declarations<'a> {
         self.entry(Named::IntegerReflexivity(scalar_type), statement)
     }
 
-    /// `left = right` between two scalar terms, as a kernel Identity at
-    /// their scalar carrier.
+    /// Builds `left = right` between two scalar terms as a kernel Identity.
     pub(super) fn scalar_identity(
         &mut self,
         left: &ScalarTerm,
@@ -1063,6 +1066,25 @@ impl<'a> Declarations<'a> {
         for value in &clause.values {
             let ty = self.carrier(value.carrier)?;
             let term = match &value.operand {
+                ClauseOperand::ProjectedInput(input) => {
+                    let ClauseCarrier::Structural(storage) = value.carrier else {
+                        return Err("indexed borrow has no structural carrier");
+                    };
+                    let root_type = self
+                        .machine
+                        .structural_place_type(input.root)
+                        .ok_or("indexed borrow has no structural root")?;
+                    if !binders.is_empty()
+                        || terminal_semantics::indexed_borrowed_scalar_declaration(
+                            self.module.types.structural_types.iter(),
+                            root_type,
+                            &input.path,
+                        ) != Some(storage)
+                    {
+                        return Err("indexed borrow has no matching endpoint");
+                    }
+                    self.entry(Named::IndexedBorrow(input.clone()), ty)?
+                }
                 ClauseOperand::Input(input) => {
                     self.input(input.root(), input.path(), value.carrier, binders)?
                 }
@@ -1134,7 +1156,7 @@ impl<'a> Declarations<'a> {
         let mut actuals = vec![None; binders.len()];
         for (formal, supplied) in original.values.iter().zip(&actual.values) {
             if formal.carrier != supplied.carrier {
-                return Err("citation changed a carrier");
+                return Err("proof citation changed a type");
             }
             // The supplied value has the same term it has anywhere else in
             // this obligation, so a cited field is the projection the goal
@@ -1183,15 +1205,9 @@ impl<'a> Declarations<'a> {
         ))
     }
 
-    /// `left = right` at `carrier`. Two records of fields are identical when
-    /// every corresponding field is: when no available equality proves the
-    /// whole values, each side is rebuilt from its fields and the field
-    /// identities are carried into the rebuilt tuple one at a time. The
-    /// kernel converts a tuple of a value's projections back into the value.
-    /// The quotient's soundness at the representatives of row `row`:
-    /// `related → expected`, where `related` is the quotient's relation at
-    /// them and `expected` the Identity of their classes. It is declared
-    /// before the signature is checked; the proof applies it.
+    /// Declares quotient soundness `related → expected` for `row`, where
+    /// `related` is the quotient relation on the representatives and `expected`
+    /// is the Identity of their classes.
     pub(super) fn soundness(
         &mut self,
         row: usize,
@@ -1208,6 +1224,9 @@ impl<'a> Declarations<'a> {
         Ok((statement, sound))
     }
 
+    /// Proves `left = right` at `carrier`. If no direct equality proves two
+    /// records equal, rebuilds each side from its field projections and proves
+    /// each field equal in turn.
     pub(super) fn prove_identity(
         &mut self,
         context: &Context,

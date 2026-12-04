@@ -41,10 +41,30 @@ fn separately_evaluated_calls_do_not_prove_dispatch_coverage() {
 }
 
 #[test]
+fn a_case_its_default_domain_refutes_at_the_subject_type_needs_no_arm() {
+    // data_and_literals.md, "Case constraints": on `Value<bool>` the type
+    // equation leaves `Integer` impossible, so the dispatch is exhaustive.
+    let value = "data Value<T> requires ((self in Value::Integer) && T == i32) || ((self in Value::Boolean) && T == bool) { case Integer(value: T); case Boolean(value: T); }";
+    let program = resolve(&format!(
+        "{value} machine covered() {{ let v: Value<bool> = Value::Boolean {{ value: true }}; transition v {{ Value::Boolean {{ value }} -> {{}} }} }}"
+    ));
+    validate_case_dispatch_exhaustiveness_in(&program, &TypingCohort::default())
+        .expect("the refuted case owes no arm");
+    // The other instance keeps `Boolean` impossible but owes `Integer`.
+    let program = resolve(&format!(
+        "{value} machine uncovered() {{ let v: Value<i32> = Value::Integer {{ value: 1 }}; transition v {{ Value::Boolean {{ value }} -> {{}} }} }}"
+    ));
+    let error = validate_case_dispatch_exhaustiveness_in(&program, &TypingCohort::default())
+        .expect_err("the instance's own case still needs an arm");
+    assert!(error.message.contains("Value::Integer"), "{error:?}");
+}
+
+#[test]
 fn capturing_a_call_result_or_adding_a_wildcard_closes_coverage() {
     for text in [
         "machine flag() -> bool { false } machine covered() { let value: bool = flag(); transition { value == true -> {}, value == false -> {} } }",
         "machine flag() -> bool { false } machine covered() { transition flag() { true -> {}, false -> {} } }",
+        "data Predicate = machine(value: @u64) -> bool; machine covered<const P: Predicate>(value: u64) { transition P(@value) { true -> {}, false -> {} } }",
         "machine flag() -> bool { false } machine covered() { transition { flag() == true -> {}, _ -> {} } }",
         "machine covered(value: u32) { transition { value == 0u32 -> {}, value != 0u32 -> {} } }",
     ] {
@@ -242,6 +262,30 @@ fn constants_boolean_captures_and_builtin_indices_keep_coverage() {
         crate::lower_symbol_resolved_trees(&program)
             .unwrap_or_else(|error| panic!("{text}: {error:?}"));
     }
+}
+
+#[test]
+fn a_boolean_element_at_a_parameter_index_has_two_values() {
+    for text in [
+        "machine covered(items: @[bool; 2], index: u64) requires index < 2 { transition items[index] { true -> {}, false -> {} } }",
+        "data Flags { used: [bool; 8]; } machine covered(flags: @Flags, index: u64) requires index < 8 { transition flags.used[index] { true -> {}, false -> {} } }",
+        "data Flags { used: [bool; 8]; } machine covered(flags: @mutable Flags, index: u64) requires index < 8 { transition flags.used[index] { true -> {}, false -> {} } }",
+        "machine covered(items: @[bool; 2]) { let index: u64 = 1u64; transition items[index] { true -> {}, false -> {} } }",
+    ] {
+        let program = resolve(text);
+        crate::lower_symbol_resolved_trees(&program)
+            .unwrap_or_else(|error| panic!("{text}: {error:?}"));
+    }
+    let missing = "machine uncovered(items: @[bool; 2], index: u64) requires index < 2 { transition items[index] { true -> {} } }";
+    let error = crate::lower_symbol_resolved_trees(&resolve(missing))
+        .expect_err("the false element still needs an arm");
+    assert_eq!(
+        error.refusal_kind,
+        Some(diagnostics::RefusalKind::Typing(
+            TypingRefusalKind::DispatchUncoveredSubject
+        )),
+        "{error:?}"
+    );
 }
 
 #[test]
@@ -491,4 +535,37 @@ transition subject {
         error.message.contains("Outcome::Err"),
         "inhabited empty record should still require Outcome::Err: {error:?}"
     );
+}
+
+#[test]
+fn a_case_pattern_belongs_to_its_subjects_exact_sum() {
+    let declarations = "data Choice<T [copy]> [copy] { case Value(value: T); case Empty; } \
+        data Other [copy] { case Value(value: u64); case Empty; } \
+        data Plain [copy] { case Value(value: u64); case Empty; } \
+        data Renamed = Plain; \
+        machine word() -> Choice<u64> { Choice::Value { value: 17u64 } } ";
+    for body in [
+        "machine observe(selected: Choice<u64>) -> u64 { transition selected { Choice::Value { value } -> value, Choice::Empty -> 0 } }",
+        "machine observe() -> u64 { transition word() { Choice::Value { value } -> value, Choice::Empty -> 0 } }",
+        "machine observe(selected: @Plain) -> u64 { transition selected { Plain::Value { value } -> value, Plain::Empty -> 0 } }",
+        "machine observe(selected: Renamed) -> u64 { transition selected { Plain::Value { value } -> value, Plain::Empty -> 0 } }",
+    ] {
+        let program = resolve(&format!("{declarations}{body}"));
+        crate::lower_symbol_resolved_trees(&program)
+            .expect("a case of the subject's own sum is selected");
+    }
+    for body in [
+        "machine observe(selected: Choice<u64>) -> u64 { transition selected { Other::Value { value } -> value, Choice::Empty -> 0, _ -> 0 } }",
+        "machine observe() -> u64 { transition word() { Other::Value { value } -> value, Choice::Empty -> 0, _ -> 0 } }",
+    ] {
+        let program = resolve(&format!("{declarations}{body}"));
+        let error = crate::lower_symbol_resolved_trees(&program)
+            .expect_err("a same-spelled case of another sum supplies no authority");
+        assert!(
+            error.message.contains(
+                "match pattern does not select a record or case of its subject's exact carrier"
+            ) && error.message.contains("`Other::Value` is not a case of `Choice<u64>`"),
+            "{error:?}"
+        );
+    }
 }

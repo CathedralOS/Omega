@@ -1,11 +1,12 @@
 # Chapter 3: Machines
 
-A machine is Omega's unit of code: it takes inputs, does work and usually
-returns a value.
+A machine is Omega's unit of code: it takes explicit inputs, does work, and
+usually returns a value.
 
 ```omega
 machine double(value: u32) -> u32
 requires value <= 1000
+ensures result == value * 2
 {
     value * 2
 }
@@ -13,9 +14,9 @@ requires value <= 1000
 let answer: u32 = double(21); // 42
 ```
 
-The last expression is the result. `requires value <= 1000` is a
-precondition: every caller must show it holds, and in exchange the body may
-rely on it, which is how the multiplication is known not to overflow.
+The final expression is the return value. Callers must prove `requires`, the
+body proves `ensures`, and callers then rely on `ensures` (`result` names the
+return value).
 
 ## Data is always a parameter
 
@@ -34,162 +35,96 @@ requires player.health >= amount
 take_damage(@mutable player, 4);
 ```
 
-A field call such as `ops.fill(buffer)` requires an actual callable field.
-It passes only the arguments inside the parentheses. For the machine above,
-pass the player explicitly. Group related machines in a
-[file](chapter_15_modules_imports_visibility.md) and call its exports through
-the import alias.
+Omega has no methods or implicit `self`. Pass data explicitly and group related
+machines in a [file](chapter_15_modules_imports_visibility.md).
 
-## The header
+## Contracts and header clauses
 
-Clauses follow the signature with no semicolons between them. The body, or
-the next clause, ends a clause:
+Contract clauses follow the signature with no semicolons between them; the `{`
+body (or a trailing `;` on a bodyless trait requirement) ends the header.
 
-```omega
-machine identity(value: u64) -> u64
-requires value <= 100
-ensures result == value
-terminates
-{
-    value
-}
-```
-
-| Clause | Says |
+| Clause | Meaning |
 | --- | --- |
-| `requires` | What the caller must establish. |
-| `ensures` | What the caller may rely on afterwards; `result` names the return value. |
-| `terminates` | The machine always finishes. |
-| `reaches`, `crashes`, `suspends`, `blocks` | What it may touch and how it may fail or wait. See [Chapter 16](chapter_16_errors_traps_failure.md), [18](chapter_18_concurrency.md) and [19](chapter_19_capabilities_effects_boundaries.md). |
+| `requires` | Precondition the caller must establish. |
+| `ensures` | Postcondition the caller may rely on (`old(x)` reads entry state of `@mutable` inputs). |
+| `terminates?` / `terminates by` | Opt out of termination, or name what decreases in a recursive machine. |
+| `reaches`, `crashes?`, `suspends?`, `blocks?` | Service reach and whether the machine may fail or wait ([Ch. 16](chapter_16_errors_traps_failure.md), [18](chapter_18_concurrency.md), [19](chapter_19_capabilities_effects_boundaries.md)). |
 
-A machine is private unless marked `public`. A private machine's omitted
-operational clauses are worked out from its body. On a public machine, leaving
-off `suspends`, `blocks` or `crashes` promises it does none of them.
+Machines are private unless marked `public`. Omission is always the safe
+default: an unadorned machine terminates and never suspends, blocks, or crashes.
+Add `?` (`suspends?`, `blocks?`, `crashes?`, `terminates?`) when an operation
+*may* happen, or use the bare keyword (`suspends`, `blocks`, `crashes`) when it
+*always* does. Checked bodies may omit `reaches` to infer it from their calls
+([effects](../spec/language/effects.md)).
 
-A machine always has a brace body; there is no `machine f(...) = expr;` form.
-A declaration with no body ends in a semicolon and is a requirement that
-something else implements:
+Private helpers may omit `requires` for simple inferred checks; once you write
+`requires` (or mark a machine `public`), it must cover everything the body
+needs ([Chapter 7](chapter_7_types_constraints_invariants.md),
+[state contracts](../spec/language/state_contracts.md)).
 
 ```omega
 public boundary trait InterruptCompletion {
     machine complete(acknowledgement: InterruptAcknowledgement)
     reaches PortIo
-    requires acknowledgement in InterruptAcknowledgement::Pending
-    crashes none;
+    requires acknowledgement in InterruptAcknowledgement::Pending;
 }
 ```
 
-[Chapter 14](chapter_14_traits.md) covers traits and
-[Chapter 19](chapter_19_capabilities_effects_boundaries.md) covers boundary
-traits like this one.
-
 ## The program entry
 
-If `hello.omg` defines only `machine main`, `omega run hello.omg` uses
-core's default Build. To run a project with a custom build, name the file
-containing `machine build`, for example `omega run release.omg`. That build
-picks the product entry, here `start`. The entry creates the program's state
-and passes it on. [Build-first entry selection](../spec/build/command_line.md#build-first-entry-selection)
+There is no global mutable state: the entry creates top-level state and passes
+it down. A file with `machine main` runs directly via `omega run file.omg`; a
+custom `build.omg` selects the entry
+([entry selection](../spec/build/command_line.md#build-first-entry-selection),
+[program entries](../spec/build/entry_roots.md)).
 
 ```omega
 data Application {
     total: i32;
 }
 
-machine run(application: @mutable Application) {
-    let increment: i32 = add_i32(3, 4);
-    application.total = increment;
-}
-
 machine start() {
-    let mutable application: Application;
+    let mutable application: Application; // zero-initialized
     run(@mutable application);
 }
 ```
 
-`let mutable application: Application;` starts from zero. A type whose invariant
-does not hold at zero needs a constructor machine instead. There is no global
-program state: anything long-lived is created here and handed down. See
-[program entries](../spec/build/entry_roots.md).
-
-## Calling
-
-```omega
-let command: Command = resolve_command(@parser, @line);
-let guard: Guard = block Mutex::lock(@mutable mutex);
-let event: Event = suspend Inbox::take(@mutable inbox);
-```
-
-A call that may wait is marked at the call site: `block` when it may block the
-thread, `suspend` when it may park the task.
-[Chapter 18](chapter_18_concurrency.md) explains the difference.
-
-## Promising a result
-
-```omega
-machine double(value: u32) -> u32
-requires value <= 100
-ensures result <= 200
-{
-    value * 2
-}
-```
-
-The body proves the `ensures`; callers get to use it. Exact calls checked
-together can also use routine facts from the body. Independently checked clients rely on the
-published promise, so write the result guarantees they need.
-
-A by-value parameter's name in a contract means the original input, even when
-the body changes a `mutable` parameter. A promise `result == position + step`
-still uses the supplied position and step. For a mutable reference, ordinary
-postcondition reads describe the final contents; `old(...)` describes entry
-contents. These are proof observations, not extra copies or ownership. See
-[contract inputs](../spec/language/state_contracts.md#contract-inputs-and-working-values).
-
-A private helper can leave off `requires` and let the compiler infer simple
-input conditions, checked at every call. Once you write `requires`, it must
-cover everything the body needs; the compiler cannot quietly add more conditions.
-Public machines must handle all inputs their published contract admits. See
-[local calls and contracts](../spec/language/state_contracts.md#local-call-summaries).
-
-[Chapter 7](chapter_7_types_constraints_invariants.md) shows how these facts
-flow through branches and calls.
+Calls that may wait are marked at the call site: `blocks? Mutex::lock(@mutable m)`
+may block the worker thread, and `suspends? Inbox::take(@mutable inbox)` may park
+the task ([Chapter 18](chapter_18_concurrency.md)).
 
 ## Loops are recursion
 
 Omega has no loop statement. A machine repeats by calling itself as its last
-action, and a machine that promises to finish says what gets smaller:
+action:
 
 ```omega
 machine countdown(n: u64)
-terminates by n -> |nat|::Nat::Descending
+terminates by n
 {
     transition n {
         0 -> {},
-        _ -> countdown(n - 1)
+        _ -> countdown(n - 1),
     }
 }
 ```
 
-Two rules apply:
+At run time, two rules apply:
 
-- **A runtime recursive call must be the last thing the arm does.** It then
-  compiles to a jump and the stack does not grow. `1 + f(n - 1)` is rejected at
-  run time; keep pending work in explicit storage instead.
-- **`terminates by` is only needed when you promise termination.** An event
-  loop that runs forever owes no ranking.
+- **Tail position only:** A recursive call must be the arm's final action so it
+  compiles to a jump with constant stack.
+- **Prove progress or opt out:** Termination is the default, so a recursive
+  machine either names a decreasing measure with `terminates by` or opts out
+  with `terminates?` (for an event loop).
 
-Proofs and compile-time evaluation may recurse in any position.
-[Chapter 4](chapter_4_nested_machines_transitions.md) introduces `transition`,
-and [termination](../spec/language/termination.md) lists the other ways to
-measure progress, such as a cursor moving up to a bound or a tree getting
-smaller.
+Compile-time evaluation and proofs may recurse anywhere. See
+[Chapter 4](chapter_4_nested_machines_transitions.md) for `transition` and
+[termination](../spec/language/termination.md) for other ranking forms.
 
 ## One declaration, several uses
 
-The same machine can be called at run time, evaluated at compile time, cited
-as a proof, started as a task or supplied where a trait asks for one. Its
-contract decides which of those are allowed. An operator is a machine too:
+The same `machine` declaration works for runtime calls, compile-time evaluation,
+proofs, tasks, and operators—its contract decides where it fits:
 
 ```omega
 machine + add(left: Vector, right: Vector) -> Vector { ... }
@@ -200,5 +135,5 @@ See [operators](chapter_5_expressions_evaluation.md#operators).
 ## Where next
 
 [Chapter 4](chapter_4_nested_machines_transitions.md) splits a machine into
-steps. The complete rules are in [machines](../spec/language/machines.md) and
+steps. Complete rules: [machines](../spec/language/machines.md) and
 [contracts](../spec/language/state_contracts.md).

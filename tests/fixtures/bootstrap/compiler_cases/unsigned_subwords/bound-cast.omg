@@ -1,0 +1,2 @@
+machine handle(index:u32)->u16 requires index < 512 { index as u16 }
+       machine main()->u8 { match handle(511) == 511u16 {true->42, _->7} }

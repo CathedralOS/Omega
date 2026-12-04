@@ -2,26 +2,61 @@ use super::*;
 use crate::descriptors::descriptor_lifetimes::{DescriptorFlowEdge, DescriptorPathSegment};
 use terminal_psi::StructuralFieldType;
 
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default)]
 pub(crate) struct Copies {
-    classes: Vec<BTreeSet<DescriptorLocation>>,
-    member_classes: BTreeMap<DescriptorLocation, usize>,
+    // Sorted locations share a label when they are known to hold the same value.
+    members: Vec<(DescriptorLocation, usize)>,
+    groups: usize,
 }
 
+impl PartialEq for Copies {
+    fn eq(&self, other: &Self) -> bool {
+        if self.groups != other.groups || self.members.len() != other.members.len() {
+            return false;
+        }
+        if self.members == other.members {
+            return true;
+        }
+        // Every label occurs. With equally many groups, a consistent mapping
+        // at every member pairs the two partitions one to one.
+        let mut paired = vec![None; self.groups];
+        self.members
+            .iter()
+            .zip(&other.members)
+            .all(|((left, a), (right, b))| left == right && *paired[*a].get_or_insert(*b) == *b)
+    }
+}
+
+impl Eq for Copies {}
+
 impl Copies {
-    fn normalized(mut classes: Vec<BTreeSet<DescriptorLocation>>) -> Self {
-        classes.retain(|members| members.len() > 1);
-        classes.sort();
-        let mut member_classes = BTreeMap::new();
-        for (index, members) in classes.iter().enumerate() {
-            for member in members {
-                member_classes.insert(member.clone(), index);
-            }
+    fn lookup(&self, location: &DescriptorLocation) -> Result<usize, usize> {
+        self.members
+            .binary_search_by(|(member, _)| member.cmp(location))
+    }
+
+    fn label(&self, location: &DescriptorLocation) -> Option<usize> {
+        self.lookup(location)
+            .ok()
+            .map(|index| self.members[index].1)
+    }
+
+    fn normalize(&mut self) {
+        let mut sizes = vec![0usize; self.groups];
+        for (_, group) in &self.members {
+            sizes[*group] += 1;
         }
-        Self {
-            classes,
-            member_classes,
+        self.members.retain(|(_, group)| sizes[*group] > 1);
+        let mut new_labels = vec![None; self.groups];
+        let mut next = 0;
+        for (_, group) in &mut self.members {
+            *group = *new_labels[*group].get_or_insert_with(|| {
+                let label = next;
+                next += 1;
+                label
+            });
         }
+        self.groups = next;
     }
 
     pub(crate) fn equivalents(
@@ -38,26 +73,30 @@ impl Copies {
                     root: location.root,
                     path: location.path[..length].to_vec(),
                 };
-                let Some(index) = self.member_classes.get(&prefix) else {
+                let Some(index) = self.label(&prefix) else {
                     continue;
                 };
                 let suffix = &location.path[length..];
                 if suffix.contains(&DescriptorPathSegment::Referent)
-                    || !applied.insert((*index, suffix.to_vec()))
+                    || !applied.insert((index, suffix.to_vec()))
                 {
                     continue;
                 }
                 if applied.len() > limit {
                     return None;
                 }
-                for member in &self.classes[*index] {
+                for (member, _) in self.members.iter().filter(|(_, group)| *group == index) {
                     let mut target = member.clone();
                     target.path.extend_from_slice(suffix);
                     if found.insert(target.clone()) {
                         if found.len() > limit {
                             return None;
                         }
-                        pending.push(target);
+                        // A whole place has only this class as a prefix. Its
+                        // empty suffix was already visited in this iteration.
+                        if !target.path.is_empty() {
+                            pending.push(target);
+                        }
                     }
                 }
             }
@@ -67,7 +106,7 @@ impl Copies {
 
     pub(crate) fn insert_class(
         &mut self,
-        mut members: BTreeSet<DescriptorLocation>,
+        members: BTreeSet<DescriptorLocation>,
         limit: usize,
     ) -> Option<()> {
         if members.len() < 2 {
@@ -75,45 +114,54 @@ impl Copies {
         }
         let affected = members
             .iter()
-            .filter_map(|member| self.member_classes.get(member).copied())
+            .filter_map(|member| self.label(member))
             .collect::<BTreeSet<_>>();
-        let mut classes = Vec::with_capacity(self.classes.len() + 1);
-        for (index, existing) in std::mem::take(&mut self.classes).into_iter().enumerate() {
-            if affected.contains(&index) {
-                members.extend(existing);
-            } else {
-                classes.push(existing);
-            }
+        let group = affected.first().copied().unwrap_or(self.groups);
+        if group == self.groups {
+            self.groups += 1;
         }
-        classes.push(members);
-        *self = Self::normalized(classes);
-        (self.member_classes.len() <= limit).then_some(())
-    }
-
-    pub(crate) fn retain(&mut self, keep: impl Fn(&DescriptorLocation) -> bool) {
-        let classes = std::mem::take(&mut self.classes)
-            .into_iter()
-            .map(|mut members| {
-                members.retain(&keep);
-                members
-            })
-            .collect();
-        *self = Self::normalized(classes);
-    }
-
-    pub(crate) fn meet(&self, other: &Self) -> Self {
-        let mut groups = BTreeMap::<(usize, usize), BTreeSet<DescriptorLocation>>::new();
-        for (left, members) in self.classes.iter().enumerate() {
-            for member in members {
-                if let Some(right) = other.member_classes.get(member) {
-                    groups
-                        .entry((left, *right))
-                        .or_default()
-                        .insert(member.clone());
+        if affected.len() > 1 {
+            for (_, label) in &mut self.members {
+                if affected.contains(label) {
+                    *label = group;
                 }
             }
         }
-        Self::normalized(groups.into_values().collect())
+        for member in members {
+            if let Err(at) = self.lookup(&member) {
+                self.members.insert(at, (member, group));
+            }
+        }
+        if affected.len() > 1 {
+            self.normalize();
+        }
+        (self.members.len() <= limit).then_some(())
+    }
+
+    pub(crate) fn retain(&mut self, keep: impl Fn(&DescriptorLocation) -> bool) {
+        let before = self.members.len();
+        self.members.retain(|(location, _)| keep(location));
+        if self.members.len() != before {
+            self.normalize();
+        }
+    }
+
+    pub(crate) fn meet(&self, other: &Self) -> Self {
+        if self == other {
+            return self.clone();
+        }
+        let mut result = Self::default();
+        let mut pairs = BTreeMap::new();
+        for (member, left) in &self.members {
+            if let Some(right) = other.label(member) {
+                let next = pairs.len();
+                let group = *pairs.entry((*left, right)).or_insert(next);
+                result.members.push((member.clone(), group));
+            }
+        }
+        result.groups = pairs.len();
+        result.normalize();
+        result
     }
 }
 
@@ -515,4 +563,77 @@ pub(crate) fn overwrites_tag(write: &DescriptorLocation, subject: &DescriptorLoc
         return false;
     }
     overlaps(write, subject)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn locations(places: &[u64]) -> BTreeSet<DescriptorLocation> {
+        places
+            .iter()
+            .map(|place| DescriptorLocation::whole(PlaceId::new(*place).unwrap()))
+            .collect()
+    }
+
+    fn assert_groups(copies: &Copies, groups: &[&[u64]]) {
+        let mut expected = Copies::default();
+        for group in groups {
+            let members = locations(group);
+            expected.insert_class(members.clone(), 8).unwrap();
+            for subject in &members {
+                assert_eq!(copies.equivalents(subject, 8).unwrap(), members);
+            }
+        }
+        assert!(copies == &expected);
+    }
+
+    #[test]
+    fn expanding_a_projected_copy_still_follows_its_root() {
+        let root = |id| DescriptorLocation::whole(PlaceId::new(id).unwrap());
+        let element = |id| DescriptorLocation {
+            root: root(id).root,
+            path: vec![DescriptorPathSegment::FixedIndex(2)],
+        };
+        let mut copies = Copies::default();
+        copies
+            .insert_class(BTreeSet::from([root(1), element(2)]), 8)
+            .unwrap();
+        copies
+            .insert_class(BTreeSet::from([root(2), root(3)]), 8)
+            .unwrap();
+        assert_eq!(
+            copies.equivalents(&root(1), 8).unwrap(),
+            BTreeSet::from([root(1), element(2), element(3)]),
+        );
+    }
+
+    #[test]
+    fn join_keeps_only_members_equal_on_both_edges() {
+        let mut left = Copies::default();
+        left.insert_class(locations(&[1, 2, 3, 4]), 8).unwrap();
+        left.insert_class(locations(&[5, 6]), 8).unwrap();
+        let mut right = Copies::default();
+        right.insert_class(locations(&[1, 2, 5]), 8).unwrap();
+        right.insert_class(locations(&[3, 4, 6]), 8).unwrap();
+
+        let mut joined = left.meet(&right);
+        assert_groups(&joined, &[&[1, 2], &[3, 4]]);
+        assert!(joined == right.meet(&left));
+        let removed = locations(&[1]);
+        joined.retain(|location| !removed.contains(location));
+        assert_groups(&joined, &[&[3, 4]]);
+    }
+
+    #[test]
+    fn copy_groups_agree_after_extensions_reordering_and_merges() {
+        let mut copies = Copies::default();
+        for group in [&[3, 6], &[8, 9], &[7, 8], &[1, 9], &[2, 10]] {
+            copies.insert_class(locations(group), 8).unwrap();
+        }
+        assert_groups(&copies, &[&[1, 7, 8, 9], &[2, 10], &[3, 6]]);
+        copies.insert_class(locations(&[3, 7]), 8).unwrap();
+        assert_groups(&copies, &[&[1, 3, 6, 7, 8, 9], &[2, 10]]);
+        assert!(copies.insert_class(locations(&[11, 12]), 8).is_none());
+    }
 }

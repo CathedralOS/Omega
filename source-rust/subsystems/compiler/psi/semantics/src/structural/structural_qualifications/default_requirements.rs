@@ -136,6 +136,36 @@ impl<'a> DefaultRequirements<'a> {
             .ok_or_else(|| self.error("a default requirement has no structural carrier"))
     }
 
+    /// Whether `path` from `root` ends at one byte of a byte view that
+    /// declares no membership for its elements, such as `bytes[0]` for
+    /// `bytes: @mutable [u8]`.
+    ///
+    /// Such a byte is a plain `u8`. It has no type row, so `carrier` has
+    /// nothing to return for it, and it owes no clause of its own: no type
+    /// `requires` and no domain. A byte whose view declares an element
+    /// membership is not plain and still reaches `carrier`'s refusal.
+    pub(super) fn plain_view_byte(&self, root: PlaceId, path: &[StructuralPathSegment]) -> bool {
+        let Some((_, ty, _)) = self.declared.row(root) else {
+            return false;
+        };
+        if !matches!(
+            crate::runtime_read_projection_tip(self.types.iter(), *ty, path),
+            Some(crate::Position::ByteElement)
+        ) {
+            return false;
+        }
+        let mut every_element = path.to_vec();
+        for step in &mut every_element {
+            if matches!(
+                step,
+                StructuralPathSegment::RuntimeIndex { .. } | StructuralPathSegment::FixedIndex(_)
+            ) {
+                *step = StructuralPathSegment::AllElements;
+            }
+        }
+        self.declared.at(root, path).is_empty() && self.declared.at(root, &every_element).is_empty()
+    }
+
     pub(super) fn declaration(
         &self,
         id: StructuralTypeId,
@@ -616,12 +646,14 @@ impl<'a> DefaultRequirements<'a> {
                 .any(|(_, ty, _)| self.type_has_borrowed_storage(*ty)))
     }
 
-    /// True when this machine calls an operation whose structural result can
-    /// carry a reference back into caller storage.
-    pub fn has_borrowed_call_result(&self) -> bool {
+    /// A call result or a descriptor copied through a reference can carry a
+    /// scalar read back to storage under a different root.
+    pub fn has_borrowed_read_source(&self) -> bool {
         self.machine.operations().any(|operation| {
             (operation.kind.declared_invocation().is_some()
-                || operation.kind.callable_invocation().is_some())
+                || operation.kind.callable_invocation().is_some()
+                || matches!(&operation.kind, OperationKind::StructuralLeafCopy { path, .. }
+                    if path.contains(&StructuralPathSegment::Referent)))
                 && operation
                     .result
                     .structural()
@@ -686,7 +718,15 @@ impl<'a> DefaultRequirements<'a> {
             let DescriptorCallOrigin::Argument { source, projection } = origin else {
                 continue;
             };
-            let Some(mut selected) = projection.captured_storage_path() else {
+            if projection.is_native_enclosing_storage()
+                || projection.is_within_region_enclosing_storage()
+            {
+                continue;
+            }
+            // Naming a scalar snapshot can follow an exact referent crossing.
+            // This gives the checker a place to query for the read; its reaching
+            // storage analysis still decides which version, if any, is known.
+            let Ok(mut selected) = projection.captured_address_path() else {
                 continue;
             };
             selected.extend_from_slice(suffix);

@@ -21,6 +21,19 @@ impl<'t> Program<'t> {
                 || arguments == table.static_machine_application_arguments(application))
     }
 
+    /// The record of a member copy closed at a named call's own arguments.
+    pub(super) fn captured_member_closure(
+        &self,
+        closed: SymbolHandle,
+    ) -> Option<crate::source_state::CapturedMemberClosure> {
+        self.typed
+            .captured_machine_applications
+            .iter()
+            .flat_map(|(_, group)| group.closed_members.iter())
+            .find(|closure| closure.closed == closed)
+            .copied()
+    }
+
     /// A prepared static tuple binds a type parameter once in this occurrence.
     pub(super) fn bound_type_argument(
         &self,
@@ -552,8 +565,25 @@ impl<'t> Program<'t> {
                 "named capture supplies another requirement application",
             ));
         }
+        // The copy keeps the member's own static parameters; stage 04 closed
+        // it at this call's own arguments and recorded the closed machine.
+        let body = if self
+            .typed
+            .machine_by_symbol(capture.instance)
+            .is_none_or(|copy| self.typed.machine_callable_parameters(copy).is_empty())
+        {
+            capture.instance
+        } else {
+            group
+                .closed_member(call.application(), capture.instance)
+                .ok_or_else(|| {
+                    unserved(
+                        "named capture with its own static parameters was not closed at the call",
+                    )
+                })?
+        };
         Ok(NamedCallTarget {
-            body: NamedCallBody::Closed(capture.instance),
+            body: NamedCallBody::Closed(body),
             member,
         })
     }

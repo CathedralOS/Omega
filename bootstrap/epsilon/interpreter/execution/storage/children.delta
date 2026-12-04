@@ -25,7 +25,7 @@
         ((EpsilonRuntimeIndex index)
           (epsilon_runtime_read_array_child typeValue index children))))))
 
-(def epsilon_runtime_with_child ((parent EpsilonRuntimeValue)
+(def epsilon_runtime_rebuild_child ((parent EpsilonRuntimeValue)
   (projection EpsilonRuntimeProjection) (value EpsilonRuntimeValue))
   EpsilonRuntimeValueLookup
   (match parent
@@ -39,4 +39,12 @@
             (epsilon_runtime_write_field_child typeValue projection value children)
             NoEpsilonRuntimeValue))
         ((EpsilonRuntimeIndex index)
-          (epsilon_runtime_write_array_child typeValue index value children))))))
+          (epsilon_runtime_rebuild_array_child typeValue index value children))))))
+
+; A caller with a raw parent must establish the path before rebuilding it.
+(def epsilon_runtime_with_child ((parent EpsilonRuntimeValue)
+  (projection EpsilonRuntimeProjection) (value EpsilonRuntimeValue)) EpsilonRuntimeValueLookup
+  (match (epsilon_runtime_project parent projection)
+    (NoEpsilonRuntimeValue NoEpsilonRuntimeValue)
+    ((SomeEpsilonRuntimeValue previous)
+      (epsilon_runtime_rebuild_child parent projection value))))

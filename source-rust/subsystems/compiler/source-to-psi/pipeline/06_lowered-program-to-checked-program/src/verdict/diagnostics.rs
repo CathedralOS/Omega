@@ -9,7 +9,7 @@ use terminal_check_tables::{Checked, Construct, Refusal, RefusalReason, Unproved
 use super::RouteVerdict;
 use crate::refusal;
 
-/// A rejection's error, placed at its source when the checker knows where.
+/// Builds a rejection error, attaching a source span when known.
 fn error_at(
     kind: CheckingRefusalKind,
     message: impl Into<String>,
@@ -59,37 +59,34 @@ fn obligation_refusal_kind(kind: ObligationKind) -> CheckingRefusalKind {
     }
 }
 
-/// A lowered row exists before the source checker runs. A private-cell
-/// progress obligation only arises after the selected call path identifies
-/// the storage and its possible writers.
+/// Where an unproved requirement came from. Lowered rows exist before
+/// checking; private-cell progress checks arise only after the call path
+/// identifies the storage and its writers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ObligationSource {
     Lowered(ObligationId),
     SynchronizationProgress(semantic_vocabulary::OperationId),
 }
 
-/// One obligation the prover could not discharge.
+/// A requirement the prover could not prove.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnprovedObligation {
     pub machine: MachineId,
     pub source: ObligationSource,
     pub kind: ObligationKind,
-    /// Where the obligation arises in the source, from elaboration's own
-    /// source correspondence.
+    /// Source location of the requirement from elaboration's source map.
     pub site: SourceOrigin,
     pub cause: UnprovedCause,
-    /// The prover's or kernel's own account. Diagnostic text only.
+    /// Detail from the prover or kernel. Diagnostic text only.
     pub detail: String,
-    /// What was not proved, using the source correspondence (`describe`):
-    /// for example "cannot prove requires contract
-    /// for call halve from run: count > 1". Diagnostic text only.
+    /// Human-readable description of what failed (from `describe`), e.g.
+    /// "cannot prove requires contract for call halve from run: count > 1".
     pub statement: String,
-    /// For a data type's clause that was not proved again where an open
-    /// invariant window is consumed: that consumption point. `site` is then
-    /// the write that opened the window.
-    /// `wiki/spec/language/dependent_values.md`: "An unclosed window rejects
+    /// Consumption point where an open invariant window failed to re-prove its
+    /// data clause. When `Some`, `site` is the write that opened the window
+    /// (`wiki/spec/language/dependent_values.md`: "An unclosed window rejects
     /// with both the opening write or storage cast and the failing
-    /// consumption point."
+    /// consumption point.").
     pub consumed: Option<ConsumptionSite>,
 }
 
@@ -112,14 +109,13 @@ pub struct ConsumptionSite {
 }
 
 impl UnprovedObligation {
-    /// The message: what was not proved, then why, in parentheses: the
-    /// cause and the prover's own note. For an unclosed window it says so,
-    /// and that the clause was left unproved by a prior write, never that it
-    /// is false.
+    /// Formats what failed and why (cause and prover note). For an unclosed
+    /// window, states that a prior write left the clause unproved, never that
+    /// it is false.
     pub fn message(&self) -> String {
         match self.consumed {
-            // Keep the unproved condition a complete sentence, with its
-            // search cause separate from the authored obligation.
+            // Keep the unproved condition a complete sentence, separate from
+            // the search cause.
             None => format!(
                 "{} ({}: {})",
                 closed_sentence(&self.statement),
@@ -136,10 +132,9 @@ impl UnprovedObligation {
         }
     }
 
-    /// The `Reject` diagnostic, for an entry of `RouteVerdict::Rejected`.
-    /// An entry of `Incomplete` must not be published through it: see the
-    /// module comment. For an unclosed window it is placed at the failing
-    /// consumption point, and `opening_diagnostic` names the write.
+    /// Builds the `Reject` diagnostic for `RouteVerdict::Rejected`. Do not use
+    /// for `Incomplete` (see module comment). Places unclosed-window errors at
+    /// the consumption point; `opening_diagnostic` points to the opening write.
     pub fn reject_diagnostic(&self) -> Diagnostic {
         let kind = if self.consumed.is_some() {
             CheckingRefusalKind::UnclosedInvariantWindow
@@ -155,14 +150,14 @@ impl UnprovedObligation {
         )
     }
 
-    /// For an unclosed window, the second diagnostic of the rejection: the
-    /// write that opened it, at that write.
+    /// Secondary diagnostic for an unclosed window, pointing to the write that
+    /// opened it.
     pub fn opening_diagnostic(&self) -> Option<Diagnostic> {
         self.consumed?;
         Some(error_at(
             CheckingRefusalKind::InvariantWindowOpening,
             format!(
-                "this write opens the invariant window: it is not shown to keep {}",
+                "cannot prove that this write preserves invariant {}",
                 describe_kind(self.kind)
             ),
             self.site.span(),
@@ -170,30 +165,27 @@ impl UnprovedObligation {
     }
 }
 
-/// One use of storage that is not established on every path to it: the
-/// zeroed storage of a gated type, a payload of a case the sum does not
-/// hold, or a dispatch with no arm for a declared case.
-/// `wiki/spec/language/dependent_values.md`: "Otherwise the type is gated:
+/// A storage use that is not initialized on every reaching path: zeroed gated
+/// storage, an inactive sum payload, or a dispatch missing a declared case.
+/// (`wiki/spec/language/dependent_values.md`: "Otherwise the type is gated:
 /// construction or checked qualification must establish the domain before
-/// observation."
+/// observation.")
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnestablishedUse {
     pub machine: MachineId,
-    /// The operation, edge or block that uses the storage.
+    /// Operation, edge, or block that uses the storage.
     pub at: Construct,
-    /// Where that construct arises in the source. `None` only when
-    /// elaboration itself refused the closure, so no source correspondence
-    /// exists to look the construct up in; a position is never guessed.
+    /// Source location of `at`, or `None` when elaboration failed before
+    /// building a source map; positions are never guessed.
     pub site: Option<SourceOrigin>,
-    /// The judgment's own account. Diagnostic text only.
+    /// Failure explanation. Diagnostic text only.
     pub detail: String,
-    /// When the use observes the zeroed storage of a gated type: where that
-    /// storage was declared, the write that opened its establishment debt.
+    /// Declaration site of zeroed gated storage when observing it unestablished.
     pub declared: Option<SourceOrigin>,
 }
 
 impl UnestablishedUse {
-    /// The message, opening with a stable part corpus expectations can match.
+    /// Formats the message with a stable prefix for test expectations.
     pub fn message(&self) -> String {
         format!("unestablished storage: {}", self.detail)
     }
@@ -208,18 +200,15 @@ impl UnestablishedUse {
     }
 }
 
-/// One language rule the program breaks. The source reader or lowered-form
-/// checker found it from its own checked inputs; this records the retained
-/// source position and rule without a separate scalar proof obligation. `wiki/spec/build/compiler_request.md`, "Outcomes": "Diagnostics
-/// distinguish failed source checking, invalid proof, unavailable evidence
-/// and receiving-policy refusal"; this is failed source checking.
+/// A language rule broken by the program, caught directly by the source reader
+/// or lowered-form checker without a scalar proof check. Maps to "failed source
+/// checking" in `wiki/spec/build/compiler_request.md` ("Outcomes").
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuleViolation {
     pub machine: MachineId,
-    /// Where the program breaks the rule; `None` when the authored node
-    /// carries no span. A position is never guessed.
+    /// Source span of the violation, or `None` if the node has no span.
     pub site: Option<source_text::SourceSpan>,
-    /// The rule and how the program breaks it. Diagnostic text only.
+    /// Rule broken and why. Diagnostic text only.
     pub statement: String,
 }
 
@@ -238,12 +227,9 @@ impl RuleViolation {
     }
 }
 
-/// One call outside a ceiling its caller publishes: it reaches a service
-/// outside the caller's service reach, or may enter a callback outside the
-/// caller's `invokes`. A compile error of the program with no certificate:
-/// effects.md, "A derived reach that exceeds its ceiling rejects at the call
-/// that contributes the excess. The diagnostic names that call, the
-/// identities its requirement declares, and the ceiling."
+/// A call that exceeds its caller's declared ceiling (service reach, `invokes`,
+/// suspension, blocking, or termination). Reports the call, the excess
+/// requirements, and the ceiling (effects.md).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExceededReach {
     pub axis: crate::ceilings::Axis,
@@ -313,12 +299,8 @@ pub(super) fn exceeded_reach(
                 ),
                 crate::ceilings::Permission::Entry(
                     terminal_psi::TerminalCallableInvocation::Service(service),
-                ) => module
-                    .interfaces
-                    .services
-                    .iter()
-                    .find(|declaration| declaration.id == *service)
-                    .and_then(|declaration| module.identities.text(declaration.identity))
+                ) => elaboration
+                    .service_display_name(*service)
                     .unwrap_or("an unnamed service")
                     .to_owned(),
                 crate::ceilings::Permission::MaySuspend => "suspension".to_owned(),
@@ -380,21 +362,18 @@ pub(super) fn exceeded_reach(
     })
 }
 
-/// One loan that may not be formed where it is: a call that lends storage
-/// another of its arguments lends with an incompatible access, or an
-/// exclusive reborrow of storage held shared. A compile error of the program
-/// of the same standing as an unproved obligation; it is a resource judgment
-/// with no certificate (`places::loans`).
+/// A borrow that conflicts with another active borrow or access rule (e.g.
+/// aliasing mutable arguments, or mutably reborrowing shared storage). Checked
+/// as a resource error with no proof certificate (`places::loans`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConflictingUse {
     pub machine: MachineId,
-    /// The row of a conflicting formation. A successor forwards its existing loans.
+    /// Borrow requirement row for a conflicting formation; `None` when forwarded.
     pub loan: Option<ObligationId>,
     pub conflict: crate::LoanConflict,
-    /// Where the call that forms it arises in the source.
+    /// Source location of the call forming the borrow.
     pub site: SourceOrigin,
-    /// What the conflict is, naming the callee and binding when retained.
-    /// Diagnostic text only.
+    /// Description naming the callee and binding when known. Diagnostic text only.
     pub statement: String,
 }
 
@@ -413,10 +392,8 @@ impl ConflictingUse {
     }
 }
 
-/// The statement of one conflict: "state
-/// `two` receives `y` as mutable more than once", where `two` is the
-/// callee as declared. The callee's name and the lent binding come from the
-/// reader's names; without them the statement names no binding.
+/// Formats one borrow conflict (e.g. "state `two` receives `y` as mutable more
+/// than once"), omitting callee or binding names when unavailable.
 pub(super) fn conflict_statement(
     elaboration: &Elaboration,
     machine: MachineId,
@@ -485,8 +462,7 @@ pub(super) fn conflict_statement(
     statement
 }
 
-/// The obligation kind as a diagnostic names it. Clause positions count from
-/// one, as the source does.
+/// Human-readable name for an obligation kind, with 1-based clause indices.
 pub(super) fn describe_kind(kind: ObligationKind) -> String {
     match kind {
         ObligationKind::ExecutableMembership { .. } => String::from("retained domain membership"),
@@ -549,10 +525,7 @@ pub(super) fn reject_formations(
     }
 }
 
-/// Where an operation, edge or block arises in the source, from
-/// elaboration's own correspondence; a position is never guessed.
-/// Where construct `at` arises in the source, when the correspondence keeps
-/// a row for it.
+/// Returns the source origin for `at` if recorded; never guesses a position.
 pub(super) fn site_of(
     sources: &terminal_check_tables::program::MachineSources,
     at: Construct,
@@ -570,13 +543,11 @@ pub(super) fn site_of(
     .copied()
 }
 
-/// The names and source correspondence of one judged compilation part, used
-/// to say where a refusal is. A refusal leaves the checker as a diagnostic
-/// that a person must be able to find, even inside a dependency such as
-/// `system`: `locate` names its machine and, when the refusal has no span of
-/// its own, places it at its construct or else at the machine's declaration.
-/// Machine identities are local to one part, so a roster serves only the
-/// refusals of the elaboration it was taken from.
+/// Machine names and source map for one compilation unit, used to locate
+/// refusals (including inside dependencies such as `system`). `locate` appends
+/// the machine name and falls back to the construct or declaration span when
+/// missing. Machine IDs are unit-local, so use a roster only for its own
+/// elaboration.
 #[derive(Clone, Copy)]
 pub(crate) struct Roster<'a> {
     pub(super) names: &'a arena::IdTable<MachineId, terminal_check_tables::names::MachineNames>,
@@ -658,9 +629,8 @@ pub(super) fn fall_back_or_defect(refused: Refusal) -> Checked<RouteVerdict> {
                 exceeded: Vec::new(),
             })
         }
-        // Elaboration or discharge refused the closure outright because some
-        // storage is used unestablished: a rejection of the program, with no
-        // source correspondence to look its construct up in.
+        // Elaboration or checking rejected unestablished storage outright,
+        // without a source map to look up the construct.
         (
             RefusalReason::Unestablished,
             terminal_check_tables::RefusalSite::Machine(machine, at),
@@ -678,8 +648,7 @@ pub(super) fn fall_back_or_defect(refused: Refusal) -> Checked<RouteVerdict> {
             conflicts: Vec::new(),
             exceeded: Vec::new(),
         }),
-        // A language rule failed at the source position retained by the
-        // reader or the lowered-form checker.
+        // A language rule failed at the span recorded by the reader or checker.
         (RefusalReason::Violation, terminal_check_tables::RefusalSite::Machine(machine, _)) => {
             Ok(RouteVerdict::Rejected {
                 formations: Vec::new(),
@@ -698,9 +667,8 @@ pub(super) fn fall_back_or_defect(refused: Refusal) -> Checked<RouteVerdict> {
     }
 }
 
-/// A published `ensures` clause fails because a return's own guarantee
-/// failed, and that return is already reported with its own site. The
-/// clause is kept only when no return of it is reported.
+/// Drops a published `ensures` failure when a failing return edge already
+/// reports it at its own site.
 pub(super) fn without_restated_clauses(
     unproved: Vec<UnprovedObligation>,
 ) -> Vec<UnprovedObligation> {

@@ -1,12 +1,12 @@
-//! Whole-module obligation discharge orchestration and result structures.
+//! Whole-module proof checking and result structures.
 //!
-//! `discharge` runs across a lowered module's machines after affine checking:
-//! - [`preparation`] builds shared module replays, control-flow graphs and storage models.
-//! - [`machine`] checks each prepared machine, populating body and contract facts.
-//! - [`substitution`] binds call actuals, result equations and storage/entry goals.
-//! - [`goals`] forms obligation goals and dispatches proof/identity/case decisions.
-//! - [`knowledge_index`] indexes dominating knowledge and searches certificates.
-//! - [`verification`] collects hypotheses, compacts proof indices and verifies with the kernel.
+//! `discharge` checks a lowered module's machines after affine checking:
+//! - [`preparation`] builds shared replays, control-flow graphs, and storage models.
+//! - [`machine`] checks each prepared machine and records body and contract facts.
+//! - [`substitution`] binds call arguments, result equations, and storage or entry goals.
+//! - [`goals`] builds proof goals and routes proof, identity, and case checks.
+//! - [`knowledge_index`] indexes dominating facts and searches for certificates.
+//! - [`verification`] collects hypotheses, compacts proof indices, and verifies with the kernel.
 
 mod goals;
 mod knowledge_index;
@@ -16,8 +16,9 @@ mod substitution;
 mod verification;
 
 pub(crate) use goals::{
-    ArrivalDisposition, ArrivalOutcome, VerifiedArrivalEvidence, decide, decide_identity,
-    decide_indexed, decide_indexed_with_arrivals, goal, unproved_conservation,
+    ArrivalDisposition, ArrivalOutcome, VerifiedArrivalEvidence,
+    contains_non_integer_declaration_identity, decide, decide_identity, decide_indexed,
+    decide_indexed_with_arrivals, goal, split_mixed_identity_conjunction, unproved_conservation,
 };
 #[cfg(test)]
 pub(crate) use knowledge_index::NarrowedKnowledge;
@@ -72,111 +73,105 @@ use terminal_check_tables::{
 use terminal_codec::ObligationEvidenceSeal;
 use terminal_psi::{TerminalMachine, TerminalModule};
 
-/// What the affine check (`verdict::check_affine`) established about each
-/// machine of the settled module the machine check then reads.
+/// Results from the affine check (`verdict::check_affine`) that machine checking reads.
 pub(crate) struct VerifiedAffine {
-    /// The borrowed names each machine's verified ownership walk ends, by
-    /// edge; only machines that end some, sorted by machine.
+    /// Borrowed names that each machine's verified ownership walk ends, grouped by edge
+    /// (only machines that end borrows appear, sorted by machine).
     pub(crate) borrow_ends: Vec<(MachineId, Vec<(EdgeId, PlaceId)>)>,
-    /// Each machine's claim-receiver result (`minted::ReceivedClaims`),
-    /// sorted by machine.
+    /// Each machine's received claims (`minted::ReceivedClaims`), sorted by machine.
     pub(crate) claims: Vec<(MachineId, minted::ReceivedClaims)>,
 }
 
-/// What the kernel accepted for one obligation.
+/// Proof evidence the kernel accepted for one check.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Evidence {
-    /// The goal the kernel decided, over this machine's values.
+    /// Goal the kernel checked over this machine's values.
     pub goal: Proposition,
-    /// The knowledge rows passed as the certificate's assumptions, by index.
+    /// Knowledge rows passed as certificate assumptions, by index.
     pub assumptions: Vec<KnowledgeId>,
-    /// Program-point semantic axioms, in certificate order. Intrinsic bounds
-    /// of the consumer's formed goal follow these rows during verification.
+    /// Program-point semantic axioms, in certificate order. Verification appends
+    /// intrinsic bounds of the consumer's goal after these rows.
     pub axioms: Vec<KnowledgeId>,
     pub certificate: CertificateEnvelope,
-    /// The kernel's acceptance, including whether the mathematical core
-    /// judged the certificate or refused a rule family it does not cover.
+    /// Kernel acceptance result, including whether the math core checked the
+    /// certificate or refused an unsupported rule family.
     pub fact: AcceptedFact,
 }
 
-/// A check against scalar applications in the selected target.
+/// Check against scalar applications in the selected target.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TargetCondition {
     Predicate(terminal_psi::ScalarPredicateCondition),
     Range(terminal_semantics::TargetScalarRange),
 }
 
-/// What discharged one obligation.
+/// How the checker proved one requirement.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Discharged {
-    /// Dataflow across all reaching edges established this nominal membership.
+    /// Dataflow across all reaching edges proved this nominal membership.
     RetainedMembership,
-    /// A typed source Identity checked against its actual mathematical term.
+    /// Typed source `Identity` checked against its mathematical term.
     Identity(equality::Judgment),
-    /// A conjunction of same-type integer comparisons, each the truth that
-    /// identity of its operands proves.
+    /// Conjunction of same-type integer comparisons proved by operand identity.
     Identities(Vec<equality::Judgment>),
+    /// Conjunction combining typed declaration identities with scalar or
+    /// structural clauses proved by certificates.
+    MixedConjunction {
+        certificates: Vec<Evidence>,
+        identities: Vec<equality::Judgment>,
+    },
     /// The result conserves the declared projection of every listed owned entry claim on all normal returns.
     ConservedContent(Vec<semantic_vocabulary::ClaimId>),
-    /// A certificate the kernel accepted.
+    /// Certificate accepted by the kernel.
     Certificate(Evidence),
-    /// A `NormalGuarantee` of a theorem over data indexed by values. The
-    /// theorem's body is an induction over erased evidence, which no machine
-    /// runs; the mathematical signature proves the clause for every value of
-    /// the machine's formals and the kernel checks that proof
-    /// (`laws::prove_family`). A running machine that cites the theorem
-    /// calls it and imports this clause at the citation:
-    /// `wiki/spec/proofs/contracts.md`, "Citation and induction": "An
+    /// A `NormalGuarantee` of a theorem over value-indexed data. The theorem's
+    /// body is an induction over erased evidence that never runs; the math
+    /// signature proves the clause for all formal values and the kernel checks
+    /// it (`laws::prove_family`). Callers import this clause by citing the
+    /// theorem (`wiki/spec/proofs/contracts.md`, "Citation and induction": "An
     /// ordinary statement call cites a checked theorem. Establish its
     /// `requires` under exact operand substitution before importing its
-    /// `ensures`".
+    /// `ensures`").
     Law(Box<laws::LawJudgment>),
-    /// A ground prerequisite still owed in its actual target closure.
+    /// Ground prerequisite still needed in its concrete target closure.
     TargetCondition(Box<TargetCondition>),
-    /// A `PublishedGuarantee`: the `NormalGuarantee` of every normal return
-    /// edge for this clause was discharged by a certificate, and these are
-    /// they. Empty when the machine has no normal return, where the clause
-    /// holds vacuously.
+    /// A `PublishedGuarantee` whose `NormalGuarantee` on every normal return
+    /// edge has a certificate (listed here). Empty when the machine has no
+    /// normal return, where the clause holds vacuously.
     EveryExit(Vec<ObligationId>),
-    /// A `DataDomain` clause that a store or a zero establishment was not
-    /// shown to keep, with why: the write opens an invariant window.
-    /// `wiki/spec/language/dependent_values.md`, "Invariant windows": "A
-    /// write known to preserve the default domain keeps it established.
-    /// Otherwise the write opens a window on the place, whose actual new
-    /// contents remain available to ordinary flow reasoning. The domain must
-    /// be proved again at the next consumption point". Nothing is owed at
-    /// the write, so this is not a refusal; it is not a discharge either.
-    /// The clause is owed at every consumption point the window reaches
-    /// open, and each of those has its own verdict in
-    /// `MachineDischarge::windows`, under this obligation's identity.
+    /// A `DataDomain` clause that a store or zero-initialization did not prove,
+    /// with the refusal reason: the write opens an invariant window
+    /// (`wiki/spec/language/dependent_values.md`, "Invariant windows": "A write
+    /// known to preserve the default domain keeps it established. Otherwise the
+    /// write opens a window on the place, whose actual new contents remain
+    /// available to ordinary flow reasoning. The domain must be proved again at
+    /// the next consumption point"). This is neither a refusal nor a proof.
+    /// Every consumption point reached while the window is open must prove the
+    /// clause and records its verdict in `MachineDischarge::windows` under this
+    /// check's ID.
     ///
-    /// A zero establishment (`let x: T;`) whose zero value does not satisfy
-    /// the clause opens the same debt on storage that holds no valid value
-    /// yet: "Zeroing storage is permitted independently of establishing a
-    /// value." and "If zero satisfies the default domain, the value is
-    /// zero-constructible. Otherwise the type is gated: construction or
-    /// checked qualification must establish the domain before observation."
+    /// Zero-initializing storage (`let x: T;`) when zero fails the clause opens
+    /// the same window: "Zeroing storage is permitted independently of
+    /// establishing a value." and "If zero satisfies the default domain, the
+    /// value is zero-constructible. Otherwise the type is gated: construction
+    /// or checked qualification must establish the domain before observation."
     Window(Box<Refusal>),
-    /// A `DataDomain` clause of a store that writes no storage the clause
-    /// reads, where the clause was not proved over the place's values: the
-    /// clause is as true after the store as before it, so the store opens
-    /// no window and closes none. dependent_values.md: "A write known to
-    /// preserve the default domain keeps it established." It is a judgment
-    /// over the clause's names and the stored place (`Storage::untouched`),
+    /// A `DataDomain` clause on a store that writes no storage the clause
+    /// reads (`Storage::untouched`): the clause stays true, so the store
+    /// neither opens nor closes a window (dependent_values.md: "A write known
+    /// to preserve the default domain keeps it established."). Structural check
     /// with no certificate.
     Preserved,
-    /// A `Loan` that may be formed where it is: no other loan of the same
-    /// call overlaps it incompatibly, and a reborrow asks no more access
-    /// than its parent holds (`places::loans`). loans.md: "Loan descent,
-    /// access attenuation, temporal containment and restoration are
-    /// resource judgments. Logical facts cannot create, amplify, transfer,
-    /// extend, return, consume or duplicate authority." It is a structural
-    /// judgment with no certificate, and the loan ends when its call
-    /// returns, so it owes nothing after it.
+    /// A valid `Loan`: no other loan in the call conflicts with it, and any
+    /// reborrow asks for no more access than its parent (`places::loans`).
+    /// loans.md: "Loan descent, access attenuation, temporal containment and
+    /// restoration are resource judgments. Logical facts cannot create,
+    /// amplify, transfer, extend, return, consume or duplicate authority."
+    /// Structural check with no certificate; the loan ends when its call returns.
     Lent,
-    /// The canonical finite integer relation and its complete authenticated
-    /// private bindings. Every internal edge comparison has a separate kernel
-    /// certificate; no Truth proposition stands in for well-foundedness.
+    /// Canonical finite integer relation and its authenticated private bindings.
+    /// Each internal edge comparison has its own kernel certificate; no `Truth`
+    /// proposition stands in for well-foundedness.
     FiniteIntegerRanking(FiniteIntegerRanking),
 }
 
@@ -185,6 +180,10 @@ impl Discharged {
     pub const fn certificate(&self) -> Option<&Evidence> {
         match self {
             Self::Certificate(evidence) => Some(evidence),
+            Self::MixedConjunction { certificates, .. } => match certificates.as_slice() {
+                [first, ..] => Some(first),
+                [] => None,
+            },
             Self::Identity(_)
             | Self::Identities(_)
             | Self::Law(_)
@@ -200,77 +199,67 @@ impl Discharged {
     }
 }
 
-/// One consumption point an open invariant window reaches, and whether the
-/// window's clause was proved again there. dependent_values.md: "The domain
-/// must be proved again at the next consumption point" and "An unclosed
-/// window rejects with both the opening write or storage cast and the
-/// failing consumption point."
+/// Consumption point reached by an open invariant window, and whether the
+/// clause was re-proved there. dependent_values.md: "The domain must be proved
+/// again at the next consumption point" and "An unclosed window rejects with
+/// both the opening write or storage cast and the failing consumption point."
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WindowUse {
-    /// The `DataDomain` obligation the opening write left unproved
-    /// (`Discharged::Window`): the window's identity, and the identity the
-    /// certificate is issued under.
+    /// The `DataDomain` check left unproved by the opening write
+    /// (`Discharged::Window`); identifies both the window and its certificate.
     pub opened_by: ObligationId,
-    /// The consumption point: the operation, or for a terminator its edge
-    /// or block.
+    /// Consumption site: the operation, or the terminator's edge or block.
     pub at: Construct,
-    /// The kernel's acceptance of the clause over what the place holds at
-    /// the consumption point. `Err` with reason `Unproved` when a store
-    /// opened the window, and with reason `Unestablished` when a zero
-    /// establishment did, as the storage then never held a valid value:
-    /// either is a compile error of the program.
+    /// Kernel verdict on the clause for the place's contents at this use.
+    /// `Err(Unproved)` if a store opened the window, or `Err(Unestablished)`
+    /// if zero-initialization did; either rejects the program.
     pub verdict: Checked<Evidence>,
 }
 
-/// One operation or terminator that reads storage, and whether what it
-/// reads is established there. The initialization judgment is structural: it
-/// has no obligation row, so its verdicts stand beside the obligations'.
+/// Operation or terminator that reads storage, and whether that storage is
+/// initialized there. This structural check has no obligation row, so its
+/// verdicts sit beside the proof checks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StorageUse {
     /// The operation, or for a terminator its edge.
     pub at: Construct,
-    /// `Err` with reason `Unestablished` when some path to the use supplies
-    /// no established value for a scalar leaf it reads: a compile error of
-    /// the program.
+    /// `Err(Unestablished)` if any path reaches the read with an uninitialized
+    /// scalar leaf; rejects the program.
     pub verdict: Checked<()>,
 }
 
-/// One machine's result.
+/// Checking result for one machine.
 #[derive(Debug)]
 pub struct MachineDischarge {
-    /// One verdict per obligation row, indexed by the same `ObligationId`.
+    /// One verdict per proof check, indexed by `ObligationId`.
     pub verdicts: IdTable<ObligationId, Checked<Discharged>>,
-    /// One verdict per use of storage, in block and operation order, a
-    /// block's terminator last.
+    /// One verdict per storage read, in block and operation order (terminator last).
     pub uses: Vec<StorageUse>,
-    /// One verdict per consumption point each invariant window reaches
-    /// open, in block and operation order.
+    /// One verdict per consumption point reached by an open invariant window,
+    /// in block and operation order.
     pub windows: Vec<WindowUse>,
-    /// Joins whose inferred predicate some arrival could not establish. Each
-    /// loses its inferred facts; its original declared predicate, if any,
-    /// remains mandatory (`joins`).
+    /// Joins where some arrival could not prove the inferred predicate. Those
+    /// joins drop inferred facts while keeping any declared predicate (`joins`).
     #[cfg(any(test, feature = "test-support"))]
     pub weakened_joins: Vec<BlockId>,
-    /// Each loan that may not be formed, with what it conflicts with. Its
-    /// row's verdict is the `Conflict` refusal.
+    /// Conflicting loans and what each conflicts with (their verdicts are `Conflict`).
     pub conflicts: Vec<places::ConflictingLoan>,
-    /// Validated order counterexamples for unproved order obligations, rendered
-    /// with authored names during diagnostic conclusion.
+    /// Validated order counterexamples for unproved order checks, formatted
+    /// with source names during diagnostic rendering.
     pub(crate) counterexamples: Vec<(ObligationId, prove::OrderCounterexample)>,
-    /// Prepared warning inputs are consumed only by accepted diagnostics.
-    /// They never decide a mandatory obligation or storage/loan judgment.
+    /// Deferred warning inputs used only for accepted diagnostics; they never
+    /// affect mandatory proofs or storage/loan checks.
     pub(crate) branch_warnings: branch_warnings::Deferred,
 }
 
-/// An authored transition arm whose condition contradicts the facts in force
-/// before its branch, while those facts are consistent:
-/// `wiki/spec/language/state_contracts.md`, "Unreachable branches": "A
+/// Authored transition arm whose condition contradicts consistent incoming
+/// facts (`wiki/spec/language/state_contracts.md`, "Unreachable branches": "A
 /// checked contradiction between valid premises can establish that a
-/// particular arrival is impossible", and "issue an unreachable-branch
-/// warning when an authored branch contradicts its machine's entry contract
-/// or established source facts". `premises` names the facts cited by the
-/// accepted refutation, in authored order with the incoming condition itself
-/// left out. It need not be a minimal explanation.
+/// particular arrival is impossible", and "issue an unreachable-branch warning
+/// when an authored branch contradicts its machine's entry contract or
+/// established source facts"). `premises` lists the facts cited by the
+/// refutation in authored order (excluding the branch condition itself); it
+/// need not be minimal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImpossibleArm {
     pub block: BlockId,
@@ -279,8 +268,7 @@ pub struct ImpossibleArm {
 
 #[cfg(any(test, feature = "test-support"))]
 impl MachineDischarge {
-    /// The uses of storage that are not established: each is a rejection of
-    /// the program by this route, as an `Unproved` obligation is.
+    /// Uninitialized storage reads; each rejects the program, like an `Unproved` check.
     pub fn unestablished(&self) -> impl Iterator<Item = &Refusal> {
         self.uses
             .iter()
@@ -288,7 +276,7 @@ impl MachineDischarge {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Discharge {
     pub(crate) inferred_calls: entry_inputs::InferredCalls,
     pub(crate) inferred_results: Vec<(MachineId, u32, terminal_psi::ContractClause)>,
@@ -296,11 +284,29 @@ pub struct Discharge {
 }
 
 impl Discharge {
-    /// One seal per discharged `OperationSafety` obligation and per discharged
-    /// `CollectionRequirement` that owns a Terminal Psi indexing/range
-    /// obligation (`terminal_obligation == Some(obligation)`). Publication
-    /// saves the seals, with their complete certificates, in the artifact's
-    /// operation evidence (`ObligationEvidenceSeal`).
+    /// Frees proof verdicts, storage/window checks, conflicts, and
+    /// counterexamples after acceptance and seal extraction. Keeps only
+    /// deferred branch-warning inputs for `AcceptedAdvisories`.
+    pub(crate) fn release_accepted_proofs(&mut self) {
+        self.inferred_calls = entry_inputs::InferredCalls::default();
+        self.inferred_results = Vec::new();
+        for (_, machine) in self.machines.iter_mut() {
+            machine.verdicts = IdTable::default();
+            machine.uses = Vec::new();
+            machine.windows = Vec::new();
+            #[cfg(any(test, feature = "test-support"))]
+            {
+                machine.weakened_joins = Vec::new();
+            }
+            machine.conflicts = Vec::new();
+            machine.counterexamples = Vec::new();
+        }
+    }
+
+    /// Returns one seal per proved `OperationSafety` check and per proved
+    /// `CollectionRequirement` that owns a Terminal Psi indexing/range check
+    /// (`terminal_obligation == Some(obligation)`). Publication saves these
+    /// seals with their full certificates in `ObligationEvidenceSeal`.
     pub fn operation_seals(
         &self,
         elaboration: &Elaboration,
@@ -551,12 +557,11 @@ fn canonical_collection_bound(
     found.ok_or_else(|| foreign("collection requirement owns no terminal bound goal"))
 }
 
-/// Decides every obligation of every machine and fills each machine's
-/// `knowledge` table. A refusal here concerns the module itself (an identity
-/// that does not resolve, knowledge already present); a refusal of one
-/// obligation is its verdict.
-/// Branch conditions, dispatch bindings and value relations are ordinary
-/// premises. Proof replay uses the same preparation as source acceptance.
+/// Checks every machine's proof requirements and fills each machine's
+/// `knowledge` table. Top-level errors indicate module-level problems
+/// (unresolved ID, pre-populated knowledge); individual proof failures appear
+/// in the machine's verdicts. Branch conditions, dispatch bindings, and value
+/// relations act as ordinary premises.
 pub fn discharge(
     elaboration: &mut Elaboration,
     activity: &mut ProofSearchActivity,
@@ -564,16 +569,12 @@ pub fn discharge(
     discharge_inner(elaboration, &[], &[], activity)
 }
 
-/// `discharge`, where each machine of `carried` is one stage 04 generated
-/// from a generic machine whose check form was proved once. Such a machine
-/// takes each certificate from that form, moved into it, and the kernel
-/// decides it against the machine's own goal and hypotheses: no search runs
-/// for it (generics.md, "Static type equality": the unspecialized body is
-/// checked for every admitted use). An obligation for which no carried
-/// proof is accepted (a kind the carrier does not move, or a machine that
-/// is not the form's body) is decided as in any closed machine, so carrying
-/// never accepts what the closed check would not, and never rejects what it
-/// accepts.
+/// Like `discharge`, but reuses certificates from `carried` for machines that
+/// stage 04 specialized from an already-proved generic check form. The kernel
+/// verifies each carried certificate against the specialized goal and
+/// hypotheses without re-running proof search (generics.md, "Static type
+/// equality"). Any requirement without an accepted carried certificate falls
+/// back to ordinary checking, so carrying never changes the verdict.
 #[cfg(any(test, feature = "test-support"))]
 pub fn discharge_carrying(
     elaboration: &mut Elaboration,
@@ -614,9 +615,8 @@ pub(crate) struct PreparedDischarge<'l> {
 }
 
 impl PreparedDischarge<'_> {
-    /// Rebind the analyses carried through inference to the settled module,
-    /// invalidating only slots whose contracts or citations changed after the
-    /// last inference wave.
+    /// Rebinds analyses from inference to the finalized module, invalidating
+    /// only slots whose contracts or citations changed after the last wave.
     pub(crate) fn take_analyses<'m>(
         &mut self,
         module: &'m TerminalModule,
@@ -692,13 +692,10 @@ pub(crate) fn prepare_discharge<'l>(
             )
         },
     )?;
-    // Results before inputs: what a helper returns is a fact its caller
-    // may pass on to the next private helper, whose inferred input
-    // condition is described from the caller's facts.
-    // And once more after inputs: a helper that omits `requires` was
-    // summarized under no input, and what it returns because of the input
-    // its callers establish is a further clause. A summary already in the
-    // contract is not added twice.
+    // Infer results before inputs so a caller can pass helper return facts
+    // into the next private helper's inferred preconditions. Run result
+    // summaries again after inputs so helpers without `requires` pick up
+    // clauses enabled by their inferred preconditions (duplicates are skipped).
     let diagnostic = elaboration
         .module
         .machines
@@ -810,11 +807,8 @@ pub(crate) fn finish_discharge<'m>(
     let empty_contracts = terminal_semantics::inhabitation::TerminalContracts::new(
         module.types.structural_types.iter(),
     );
-    // Each machine's borrowed-storage replay reaches the same callees; the
-    // module replays each of them once for all its machines. The analyses
-    // and the cleanup catalog describe the module alone, so every machine
-    // check reads the same ones. The analyses must be the module's own: a
-    // bundle over another module would answer about other bodies.
+    // Replay shared callees once across the module. Verify `analyses` belongs
+    // to this exact module so we never mix answers from another module's bodies.
     if !std::ptr::eq(analyses.module(), module) {
         let first = module
             .machines
@@ -840,9 +834,8 @@ pub(crate) fn finish_discharge<'m>(
     };
     let machines =
         machine_batch::check(&mut checking.machines, activity, |id, tables, activity| {
-            // A requirement has a contract and no body, so nothing about it is
-            // decided here. Its guarantees are each selected implementation's to
-            // prove; leaving them without a verdict would read as vacuously held.
+            // A requirement has no body, so each implementation proves its
+            // guarantees. Refuse them here rather than leaving them vacuously valid.
             let inputs = inputs.for_machine(id)?;
             if inputs.requirement {
                 return Ok(MachineDischarge {
@@ -865,6 +858,7 @@ pub(crate) fn finish_discharge<'m>(
             }
             let lowered = terminal_machine(&module.machines, id, id)?;
             let beyond = unreached.values(lowered, tables);
+            let call_witnesses = unreached.call_witnesses(lowered, tables);
             let proved = &theorems[theorems.partition_point(|(machine, _)| *machine < id)
                 ..theorems.partition_point(|(machine, _)| *machine <= id)];
             let borrow_ends = verified.map(|verified| {
@@ -878,6 +872,7 @@ pub(crate) fn finish_discharge<'m>(
                 id,
                 tables,
                 &beyond,
+                &call_witnesses,
                 inputs.carried.map(|position| &carried[position]),
                 inputs.branches,
                 equality::LawScope {
@@ -958,20 +953,19 @@ pub(crate) fn discharge_inner(
     Ok(discharged)
 }
 
-/// Values that have no defining operation in the machine that names them and
-/// still stand for one the integer rules do not reach (`prove::reach`): a
-/// formal whose input condition was inferred from a caller's unreached
-/// actual, and the result of a call to a private helper whose body returns
-/// an unreached value. A goal that depends on one is `Incomplete` when it is
-/// not proved, as it would be were the operation in the same machine.
+/// Values without a defining operation in this machine that represent results
+/// outside integer proof reach (`prove::reach`): formals whose inferred
+/// precondition came from an unreached caller argument, and return values of
+/// private helpers that return unreached values. Unproved goals depending on
+/// them report `Incomplete` instead of rejecting.
 ///
-/// Only inferred conditions carry this across a call. A written contract is
-/// the program's own claim: an arrival or a return that cannot establish it
-/// is judged where the operation is, and a caller that needs more than the
-/// contract states is rejected.
+/// Only inferred conditions propagate this across calls. Written contracts
+/// stay the program's own claim: unestablished arrivals or returns fail where
+/// the operation occurs, and callers needing more than the contract are rejected.
 pub(crate) struct Unreached {
     pub(crate) formals: IdTable<MachineId, Vec<ValueId>>,
     pub(crate) results: IdTable<MachineId, bool>,
+    pub(crate) witnesses: IdTable<MachineId, Vec<prove::ResultWitness>>,
 }
 
 impl Unreached {
@@ -979,6 +973,7 @@ impl Unreached {
         Self {
             formals: elaboration.tables.machines.map(|_, _| Vec::new()),
             results: elaboration.tables.machines.map(|_, _| false),
+            witnesses: elaboration.tables.machines.map(|_, _| Vec::new()),
         }
     }
 
@@ -999,6 +994,33 @@ impl Unreached {
         values
     }
 
+    /// Direct scalar calls inside `lowered` whose callees have proved concrete
+    /// `(arguments -> result)` witnesses.
+    pub(crate) fn call_witnesses(
+        &self,
+        lowered: &TerminalMachine,
+        tables: &MachineTables,
+    ) -> Vec<prove::CallResultWitness> {
+        let mut out = Vec::new();
+        for call in tables.invocations.values() {
+            if let Callee::Declared(semantic_vocabulary::TargetMachineCallable::Machine(callee)) =
+                call.callee
+                && let Some(witnesses) = self.witnesses.get(callee)
+                && !witnesses.is_empty()
+                && let InvocationSite::Operation(operation) = call.site
+                && let Some(result) = operation_result(lowered, operation)
+            {
+                let actuals = crate::scalar_actuals(&call.actuals);
+                out.push(prove::CallResultWitness {
+                    result,
+                    actuals,
+                    witnesses: witnesses.clone(),
+                });
+            }
+        }
+        out
+    }
+
     pub(crate) fn mark_formal(&mut self, machine: MachineId, formal: ValueId) {
         if let Some(formals) = self.formals.get_mut(machine)
             && !formals.contains(&formal)
@@ -1011,6 +1033,16 @@ impl Unreached {
         self.results
             .get_mut(machine)
             .is_some_and(|result| std::mem::replace(result, unreached) != unreached)
+    }
+
+    pub(crate) fn set_witnesses(
+        &mut self,
+        machine: MachineId,
+        witnesses: Vec<prove::ResultWitness>,
+    ) {
+        if let Some(slot) = self.witnesses.get_mut(machine) {
+            *slot = witnesses;
+        }
     }
 }
 

@@ -33,6 +33,7 @@ impl AcceptedProofRule {
             | Self::ValueEqualityTransport
             | Self::IntegerOrderWeakening
             | Self::IntegerMathOrderTranslation
+            | Self::IntegerMultiplyOrder
             | Self::IntegerOrderAntisymmetry
             | Self::IntegerLessOrEqualTransitivity
             | Self::IntegerStrictOrderTransitivity
@@ -50,6 +51,7 @@ impl AcceptedProofRule {
             | Self::IntegerAffineBound
             | Self::IntegerRemainderWithinDividend
             | Self::IntegerQuotientAtMostDividend
+            | Self::IntegerBitwiseLiteralWithinPrefix
             | Self::IntegerMultipleRemainder
             | Self::IntegerExactAddDefinitionBound
             | Self::IntegerExactSubtractDefinitionBound
@@ -69,8 +71,10 @@ impl AcceptedProofRule {
     pub const fn is_provisional(self) -> bool {
         matches!(
             self,
-            Self::IntegerRemainderWithinDividend
+            Self::IntegerMultiplyOrder
+                | Self::IntegerRemainderWithinDividend
                 | Self::IntegerQuotientAtMostDividend
+                | Self::IntegerBitwiseLiteralWithinPrefix
                 | Self::IntegerMultipleRemainder
                 | Self::IntegerPowerOfTwoOrder
                 | Self::IeeeFloatOrderChain
@@ -87,6 +91,7 @@ impl AcceptedProofRule {
                 | Self::IntegerAffineBound
                 | Self::IntegerRemainderWithinDividend
                 | Self::IntegerQuotientAtMostDividend
+                | Self::IntegerBitwiseLiteralWithinPrefix
                 | Self::IntegerMultipleRemainder
                 | Self::IntegerExactAddDefinitionBound
                 | Self::IntegerExactSubtractDefinitionBound

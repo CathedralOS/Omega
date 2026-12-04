@@ -266,7 +266,7 @@ fn expected_size(
     };
     match architecture {
         Architecture::X86_64 => match semantic {
-            MaterializeI64 => MachineSizeKnowledge::ExactBytes(10),
+            MaterializeI64 => resolved(5, 10),
             MaterializeBooleanEqual
             | MaterializeBooleanU64LessThan
             | MaterializeBooleanI64LessThan
@@ -806,18 +806,14 @@ fn every_selected_arithmetic_rule_rejects_encoded_effect_forgery_on_every_target
                 let expected = &contract.alternatives[index];
                 if let Some(&dropped) = expected.reads.last() {
                     let mut corrupted = catalog.clone();
-                    let reads = &mut declaration_mut(&mut corrupted, key, semantic).alternatives
-                        [index]
-                        .encoded
+                    let reads = &mut encoded_mut(&mut corrupted, key, semantic, index)
                         .external_operand_reads;
                     reads.retain(|read| *read != dropped);
                     reject_encoded!(corrupted, "{key:?} lost operand read must reject");
                 }
                 if let Some(&dropped) = expected.writes.last() {
                     let mut corrupted = catalog.clone();
-                    let writes = &mut declaration_mut(&mut corrupted, key, semantic).alternatives
-                        [index]
-                        .encoded
+                    let writes = &mut encoded_mut(&mut corrupted, key, semantic, index)
                         .external_operand_writes;
                     writes.retain(|write| *write != dropped);
                     reject_encoded!(corrupted, "{key:?} lost operand write must reject");
@@ -830,9 +826,7 @@ fn every_selected_arithmetic_rule_rejects_encoded_effect_forgery_on_every_target
                 });
                 if let Some(unread) = unread {
                     let mut corrupted = catalog.clone();
-                    let reads = &mut declaration_mut(&mut corrupted, key, semantic).alternatives
-                        [index]
-                        .encoded
+                    let reads = &mut encoded_mut(&mut corrupted, key, semantic, index)
                         .external_operand_reads;
                     reads.push(unread.operand);
                     reads.sort_unstable();
@@ -855,9 +849,7 @@ fn every_selected_arithmetic_rule_rejects_encoded_effect_forgery_on_every_target
                     .map(|operand| operand.operand)
                 {
                     let mut corrupted = catalog.clone();
-                    let reads = &mut declaration_mut(&mut corrupted, key, semantic).alternatives
-                        [index]
-                        .encoded
+                    let reads = &mut encoded_mut(&mut corrupted, key, semantic, index)
                         .external_operand_reads;
                     reads.push(write_operand);
                     reads.sort_unstable();
@@ -870,10 +862,8 @@ fn every_selected_arithmetic_rule_rejects_encoded_effect_forgery_on_every_target
                     .find(|operand| operand.access == RegisterOperandAccess::Use)
                     .map(|operand| operand.operand)
                     .unwrap_or_else(|| expected.writes.first().copied().unwrap_or(0));
-                let writes = &mut declaration_mut(&mut corrupted, key, semantic).alternatives
-                    [index]
-                    .encoded
-                    .external_operand_writes;
+                let writes =
+                    &mut encoded_mut(&mut corrupted, key, semantic, index).external_operand_writes;
                 writes.push(forged);
                 writes.sort_unstable();
                 reject_encoded!(corrupted, "{key:?} forged operand write must reject");
@@ -920,12 +910,13 @@ fn every_selected_arithmetic_rule_rejects_encoded_effect_forgery_on_every_target
 
                 let mut corrupted = catalog.clone();
                 let declaration = declaration_mut(&mut corrupted, key, semantic);
-                declaration.alternatives[index].key.family =
-                    if semantic == MachineSemanticKind::CopyI64 {
+                declaration.edit_alternatives(|alts| {
+                    alts[index].key.family = if semantic == MachineSemanticKind::CopyI64 {
                         MachineSemanticKind::ExactAddI64.into()
                     } else {
                         MachineSemanticKind::CopyI64.into()
                     };
+                });
                 let expected_rejection = if declaration
                     .alternatives
                     .windows(2)
@@ -941,11 +932,13 @@ fn every_selected_arithmetic_rule_rejects_encoded_effect_forgery_on_every_target
                     "{key:?} borrowed alternative family must reject"
                 );
                 let mut corrupted = catalog.clone();
-                declaration_mut(&mut corrupted, key, semantic).alternatives[index].applicability =
-                    MachineAlternativeApplicability::ResultAliasesOperand {
-                        result: 0,
-                        operand: 0,
-                    };
+                declaration_mut(&mut corrupted, key, semantic).edit_alternatives(|alts| {
+                    alts[index].applicability =
+                        MachineAlternativeApplicability::ResultAliasesOperand {
+                            result: 0,
+                            operand: 0,
+                        };
+                });
                 assert_eq!(
                     validate_effects(case, environment.constraints(), corrupted),
                     Err(EffectRejection::Structural(
@@ -976,9 +969,13 @@ fn every_selected_arithmetic_rule_rejects_encoded_effect_forgery_on_every_target
                 });
                 if let Some((result, operand)) = admitted {
                     let mut corrupted = catalog.clone();
-                    declaration_mut(&mut corrupted, key, semantic).alternatives[index]
-                        .applicability =
-                        MachineAlternativeApplicability::ResultAliasesOperand { result, operand };
+                    declaration_mut(&mut corrupted, key, semantic).edit_alternatives(|alts| {
+                        alts[index].applicability =
+                            MachineAlternativeApplicability::ResultAliasesOperand {
+                                result,
+                                operand,
+                            };
+                    });
                     let contracted_reads = row
                         .operands
                         .iter()
@@ -1005,8 +1002,9 @@ fn every_selected_arithmetic_rule_rejects_encoded_effect_forgery_on_every_target
                 }
 
                 let mut corrupted = catalog.clone();
-                declaration_mut(&mut corrupted, key, semantic).alternatives[index].size =
-                    MachineSizeKnowledge::ExactBytes(0);
+                declaration_mut(&mut corrupted, key, semantic).edit_alternatives(|alts| {
+                    alts[index].size = MachineSizeKnowledge::ExactBytes(0);
+                });
                 assert_eq!(
                     validate_effects(case, environment.constraints(), corrupted),
                     Err(EffectRejection::Structural(
@@ -1015,8 +1013,9 @@ fn every_selected_arithmetic_rule_rejects_encoded_effect_forgery_on_every_target
                     "{key:?} empty size bound must reject"
                 );
                 let mut corrupted = catalog.clone();
-                declaration_mut(&mut corrupted, key, semantic).alternatives[index].size =
-                    MachineSizeKnowledge::ExactBytes(997);
+                declaration_mut(&mut corrupted, key, semantic).edit_alternatives(|alts| {
+                    alts[index].size = MachineSizeKnowledge::ExactBytes(997);
+                });
                 assert_eq!(
                     validate_effects(case, environment.constraints(), corrupted),
                     Err(EffectRejection::SemanticMismatch),
@@ -1024,9 +1023,9 @@ fn every_selected_arithmetic_rule_rejects_encoded_effect_forgery_on_every_target
                 );
 
                 let mut corrupted = catalog.clone();
-                declaration_mut(&mut corrupted, key, semantic).alternatives[index]
-                    .key
-                    .variant = (index + 1) as u32;
+                declaration_mut(&mut corrupted, key, semantic).edit_alternatives(|alts| {
+                    alts[index].key.variant = (index + 1) as u32;
+                });
                 let expected_rejection = if index + 1 < alternatives {
                     EffectRejection::Structural(
                         MachineEffectCatalogValidationError::NonCanonicalAlternatives(semantic),
@@ -1042,9 +1041,7 @@ fn every_selected_arithmetic_rule_rejects_encoded_effect_forgery_on_every_target
             }
 
             let mut corrupted = catalog.clone();
-            declaration_mut(&mut corrupted, key, semantic)
-                .alternatives
-                .clear();
+            declaration_mut(&mut corrupted, key, semantic).edit_alternatives(Vec::clear);
             assert_eq!(
                 validate_effects(case, environment.constraints(), corrupted),
                 Err(EffectRejection::Structural(
@@ -1054,8 +1051,10 @@ fn every_selected_arithmetic_rule_rejects_encoded_effect_forgery_on_every_target
             );
             let mut corrupted = catalog.clone();
             let declaration = declaration_mut(&mut corrupted, key, semantic);
-            let first = declaration.alternatives[0].clone();
-            declaration.alternatives.push(first);
+            declaration.edit_alternatives(|alts| {
+                let first = alts[0].clone();
+                alts.push(first);
+            });
             assert_eq!(
                 validate_effects(case, environment.constraints(), corrupted),
                 Err(EffectRejection::Structural(

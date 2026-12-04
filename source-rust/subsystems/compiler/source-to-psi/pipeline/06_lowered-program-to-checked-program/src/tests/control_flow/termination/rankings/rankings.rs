@@ -263,7 +263,7 @@ pub(crate) fn typed_with_ranking_catalog(text: &str) -> crate::source_state::Typ
         "/../../../../../../source/library/core/nat.omg"
     ));
     let prefix = nat
-        .split_once("// The core algebraic")
+        .split_once("// `Nat` implements `|algebra|::CommutativeSemiring<Nat>`")
         .expect("ranking declaration prefix")
         .0;
     let mut sources = crate::source_inputs::SourceMap::default();
@@ -586,6 +586,174 @@ machine entry() -> u64 {{ count(0, 5) }}
         )),
         "a shrinking bound cannot discharge IncreasingTo: {:?}",
         observed_verdicts(&changed)
+    );
+}
+
+#[test]
+fn a_ranked_loop_reads_an_array_up_to_its_const_generic_extent() {
+    // `walk` and `step` each receive `Count` as a loop-head parameter, while
+    // the array's extent names the `Count` the invocation entered with. Every
+    // arrival passes that entered value, so the heads keep it and the guard
+    // `index < Count` bounds both the read and the rank.
+    let run = |guard: &str, requires: &str| {
+        let source = format!(
+            r#"
+data Elements<const Count: u64> {{ weights: [u32; Count]; }}
+machine amplitude<const Count: u64>(elements: @Elements<Count>) -> u32 {{
+    transition {{ _ -> walk(elements, 0, 0) }}
+    machine walk(elements: @Elements<Count>, index: u64, total: u32) -> u32
+    terminates by index -> |nat|::Nat::IncreasingTo(Count) {{
+        transition {guard} {{
+            true -> step(elements, index, total),
+            _ -> total
+        }}
+    }}
+    machine step(elements: @Elements<Count>, index: u64, total: u32) -> u32
+    {requires} terminates by index -> |nat|::Nat::IncreasingTo(Count) {{
+        let next: u32 = elements.weights[index];
+        transition {{ _ -> walk(elements, index + 1, next) }}
+    }}
+}}
+machine entry() -> u32 {{
+    let elements: Elements<4> = Elements {{ weights: [1, 2, 3, 4] }};
+    amplitude::<4>(@elements)
+}}
+"#
+        );
+        crate::tests::boundary_calls::compilation_results_of(&typed_with_ranking_catalog(&source))
+    };
+    for requires in ["", "requires index < Count"] {
+        let results = run("index < Count", requires);
+        assert!(
+            !results.is_empty()
+                && results
+                    .iter()
+                    .all(|result| matches!(result, Ok(RouteVerdict::Accepted(_)))),
+            "`{requires}`: {:?}",
+            observed_verdicts(&results)
+        );
+        // One step past the extent: the read and the descent both lose
+        // their proof, so the program is refused.
+        let past = run("index <= Count", &requires.replace('<', "<="));
+        assert!(
+            past.iter().any(|result| matches!(result,
+                Ok(RouteVerdict::Rejected { unproved, .. }) if unproved.iter().any(|row|
+                    matches!(row.kind, ObligationKind::CollectionRequirement { .. })
+                )
+            )),
+            "`{requires}` one past the extent: {:?}",
+            observed_verdicts(&past)
+        );
+    }
+}
+
+#[test]
+fn a_loop_over_a_bare_const_generic_array_tail_calls_between_its_states() {
+    // `walk` and `step` each spell `@[u32; Count]` with their own copy of
+    // `Count`, so the tail call's loop head and the callee name different
+    // array types. The jump passes `Count` itself, which makes them equal;
+    // the checker used to refuse the call as malformed. The guard still
+    // decides the read: one past the extent is refused.
+    let run = |guard: &str| {
+        let source = format!(
+            r#"
+machine amplitude<const Count: u64>(weights: @[u32; Count]) -> u32 {{
+    transition {{ _ -> walk(weights, 0, 0) }}
+    machine walk(weights: @[u32; Count], index: u64, total: u32) -> u32
+    terminates by index -> |nat|::Nat::IncreasingTo(Count) {{
+        transition {guard} {{
+            true -> step(weights, index, total),
+            _ -> total
+        }}
+    }}
+    machine step(weights: @[u32; Count], index: u64, total: u32) -> u32
+    terminates by index -> |nat|::Nat::IncreasingTo(Count) {{
+        let next: u32 = weights[index];
+        transition {{ _ -> walk(weights, index + 1, next) }}
+    }}
+}}
+machine entry() -> u32 {{
+    let weights: [u32; 4] = [1, 2, 3, 4];
+    amplitude::<4>(@weights)
+}}
+"#
+        );
+        crate::tests::boundary_calls::compilation_results_of(&typed_with_ranking_catalog(&source))
+    };
+    let results = run("Count > index");
+    assert!(
+        !results.is_empty()
+            && results
+                .iter()
+                .all(|result| matches!(result, Ok(RouteVerdict::Accepted(_)))),
+        "{:?}",
+        observed_verdicts(&results)
+    );
+    let past = run("Count >= index");
+    assert!(
+        past.iter().any(|result| matches!(result,
+            Ok(RouteVerdict::Rejected { unproved, .. }) if unproved.iter().any(|row|
+                matches!(row.kind, ObligationKind::CollectionRequirement { .. })
+            )
+        )),
+        "one past the extent: {:?}",
+        observed_verdicts(&past)
+    );
+}
+
+#[test]
+fn a_loop_over_a_borrowed_slice_keeps_its_length_across_its_states() {
+    // `scan` and `keep` each receive `events` as their own block parameter,
+    // and the backedges pass copies of the other state's view. Every state's
+    // slice is still the one `compact` entered with, so an exit bounded by
+    // the state's length proves the outer `ensures` over the formal's length.
+    // A bound the loop does not keep is still refused.
+    let run = |kept: &str| {
+        let source = format!(
+            r#"
+machine compact(events: @[u32]) -> u64
+ensures result <= events.length
+{{
+    transition {{ _ -> scan(events, 0, 0) }}
+    machine scan(events: @[u32], cursor: u64, retained: u64) -> u64
+    requires retained <= cursor && cursor <= events.length
+    ensures result <= events.length
+    terminates by cursor -> |nat|::Nat::IncreasingTo(events.length) {{
+        transition cursor < events.length {{
+            true -> keep(events, cursor, retained),
+            _ -> ({kept})
+        }}
+    }}
+    machine keep(events: @[u32], cursor: u64, retained: u64) -> u64
+    requires retained <= cursor && cursor < events.length
+    ensures result <= events.length
+    terminates by cursor -> |nat|::Nat::IncreasingTo(events.length) {{
+        transition {{ _ -> scan(events, cursor + 1, retained + 1) }}
+    }}
+}}
+machine entry() -> u64 {{
+    let events: [u32; 3] = [1, 2, 3];
+    compact(@events[..])
+}}
+"#
+        );
+        crate::tests::boundary_calls::compilation_results_of(&typed_with_ranking_catalog(&source))
+    };
+    let results = run("retained");
+    assert!(
+        !results.is_empty()
+            && results
+                .iter()
+                .all(|result| matches!(result, Ok(RouteVerdict::Accepted(_)))),
+        "{:?}",
+        observed_verdicts(&results)
+    );
+    let past = run("cursor + 1");
+    assert!(
+        past.iter()
+            .any(|result| matches!(result, Ok(RouteVerdict::Rejected { .. }))),
+        "one past the length: {:?}",
+        observed_verdicts(&past)
     );
 }
 

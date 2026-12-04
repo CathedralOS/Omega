@@ -1003,7 +1003,7 @@ fn a_real_helper_cannot_supply_an_unresolved_requirements_service_reach() {
     assert_eq!(refused.reason, RefusalReason::Unsupported);
     assert_eq!(
         refused.detail,
-        "open abstract service reach cannot establish a finite caller ceiling"
+        "open abstract service reach cannot establish a finite caller reach limit"
     );
 }
 
@@ -1439,8 +1439,10 @@ fn closed_callback_applications_prove_the_full_termination_contract() {
                     && refusal.detail == "selected machine has no published callable termination guarantee"
         ) || matches!(
             &results[1],
-            Ok(RouteVerdict::FallBack(refusal))
-                if refusal.detail.contains("omits `terminates`, and its binder promises termination")
+            Ok(RouteVerdict::Rejected { violations, .. })
+                if violations.iter().any(|row| row.statement.contains(
+                    "omits `terminates`, and its binder promises termination"
+                ))
         ),
         "the selected callback must prove the binder's progress promise: {:?}",
         results[1]
@@ -1544,6 +1546,32 @@ const CALLBACK_REACH: &str = r#"
     machine relay<T>(value: @T) -> u64 { invoke::<T, measure<T>>(value) }
     machine entry<T>(value: @T) -> u64 reaches none { relay::<T>(value) }
 "#;
+
+#[test]
+fn an_unused_selected_callback_must_fit_its_authored_service_ceiling() {
+    let source = r#"
+        boundary trait Console {}
+        boundary trait Extra {}
+        data Transform = machine(value: u64) -> u64 reaches Console;
+        machine selected(value: u64) -> u64 reaches Console { value }
+        machine invoke<const F: Transform>(value: u64) -> u64 { value }
+        machine main() -> u64 { invoke::<selected>(7u64) }
+    "#;
+    let accepted = crate::tests::entryless::whole_subject_result(judge_prepared_source(source));
+    assert!(
+        matches!(accepted, Ok(RouteVerdict::Accepted(_))),
+        "{accepted:?}"
+    );
+
+    let negative = source.replace("reaches Console { value }", "reaches Extra { value }");
+    let rejected = crate::tests::entryless::whole_subject_result(judge_prepared_source(&negative));
+    assert!(
+        matches!(&rejected, Ok(RouteVerdict::Rejected { violations, .. })
+            if violations.iter().any(|row| row.statement ==
+                "a selected static callback exceeds its authored reach bound: it reaches `Extra` but the requirement permits `Console`")),
+        "{rejected:?}"
+    );
+}
 
 #[test]
 fn a_static_callback_uses_its_published_reach_at_the_call() {
@@ -1714,7 +1742,7 @@ fn an_unselected_callback_cannot_prove_an_empty_reach_ceiling() {
     assert!(
         refusal
             .detail
-            .contains("open abstract service reach cannot establish a finite caller ceiling"),
+            .contains("open abstract service reach cannot establish a finite caller reach limit"),
         "{refusal:?}"
     );
 }
@@ -1841,7 +1869,7 @@ fn a_runtime_callback_remains_finite_beside_an_open_static_requirement() {
     let verdict = judge(callback_form(&finite)).unwrap();
     assert!(
         matches!(&verdict, RouteVerdict::FallBack(reason)
-        if reason.detail.contains("open abstract service reach cannot establish a finite caller ceiling")),
+        if reason.detail.contains("open abstract service reach cannot establish a finite caller reach limit")),
         "the static callback still has open reach: {verdict:?}"
     );
     let omitted = text.replace("u64 reaches none;", "u64;");
@@ -3726,7 +3754,7 @@ fn typed_static_parameters_behavior_changes_and_authority_boundaries() {
     let vis_err = try_typed_or_message(more_visible_conformer)
         .expect_err("declared conformer more visible than its requirement must reject");
     assert!(
-        vis_err.contains("declared conformer cannot be more visible than the requirement"),
+        vis_err.contains("cannot declare `satisfies PrivateReq` because `PrivateReq` is private"),
         "declared conformer more visible than its requirement must reject with visibility refusal: {vis_err}"
     );
 

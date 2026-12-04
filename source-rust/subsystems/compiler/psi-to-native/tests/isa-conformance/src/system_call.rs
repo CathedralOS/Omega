@@ -118,18 +118,19 @@ pub fn effects_conformance(
                         pre_call_stack_alignment: 16,
                     }
                 }
-                1 => {
-                    row.alternatives[0].encoded.control =
-                        MachineEncodedControlEffect::DirectRelativeCallV1
-                }
-                2 => {
-                    row.alternatives[0].encoded.stack =
+                1 => row.edit_alternatives(|alts| {
+                    alts[0].encoded.control = MachineEncodedControlEffect::DirectRelativeCallV1;
+                }),
+                2 => row.edit_alternatives(|alts| {
+                    alts[0].encoded.stack =
                         MachineEncodedStackEffect::CallReturnAddressLifecycleV1 {
                             stack_pointer,
                             return_address_byte_count: 8,
-                        }
-                }
-                _ => row.alternatives[0].encoded.implicit_unit_clobbers.clear(),
+                        };
+                }),
+                _ => row.edit_alternatives(|alts| {
+                    alts[0].encoded.implicit_unit_clobbers.clear();
+                }),
             }
             assert!(validate_machine_effect_catalog(constraints, forged).is_err());
         }

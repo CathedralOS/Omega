@@ -1,7 +1,8 @@
-// Expected exit: 0. Ordinary propositions at assembly labels observe live values.
-proposition bounded(value: i32) = value >= 0 && value <= 10;
-proposition bounded_alias(value: i32) = bounded(value + 0);
-proposition ready(value: i32);
+use {omega}/language/core/foundation.omg as proof;
+// Expected exit: 0. Ordinary predicates at assembly labels observe live values.
+let bounded(value: i32): |proof|::Strict<0> = value >= 0 && value <= 10;
+let bounded_alias(value: i32): |proof|::Strict<0> = bounded(value + 0);
+let ready(value: i32): |proof|::Strict<0> = value != 0;
 machine preserve_ready(value: i32)
 requires ready(value)
 { asm requires ready(value) ensures ready(value) { nop } }

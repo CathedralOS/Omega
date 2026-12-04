@@ -1,14 +1,14 @@
 # Launching a program from a Build
 
-A Build launches a tool by its path in that Build's namespace. The invoker
-binds a logical path to a particular executable and sets its limits. The
-stock invocation starts with an empty launch table.
+A Build launches tools by path in its namespace. The invoker binds each logical
+path to a specific executable and sets its limits. Stock invocations start with
+an empty launch table.
 
 ## Source interface
 
-Core declares the memberless boundary trait `ProgramLaunch` for launch reach. The host installs
-one launcher for the activation. The Build library exposes the following
-operation through `{omega}/build/program.omg`.
+Core declares the memberless boundary trait `ProgramLaunch` for launch reach,
+and the host installs one launcher per activation. `{omega}/build/program.omg`
+exposes the operation:
 
 ```omega
 public data RunResult {
@@ -35,70 +35,94 @@ public machine launch_program(path: @[u8], arguments: @[@[u8]]) -> RunResult
 }
 ```
 
-The launcher borrows the path and argument views for the call. Each argument
-is UTF-8 with no embedded NUL. The host supplies
-the program name separately and launches the bound executable directly.
-Arguments retain their boundaries, including empty arguments and spaces.
-Shell parsing, PATH lookup and file-association dispatch are outside this call.
-If the host cannot represent the requested arguments under the bound program's
-calling convention, it returns `StartFailed`.
+The launcher borrows path and argument views for the call. Arguments must be
+UTF-8 without embedded NULs. The host supplies the program name separately and
+launches the bound executable directly, preserving empty arguments and spaces.
+Shell parsing, PATH lookup, and file-association dispatch never occur. If the
+host cannot encode the arguments for the bound program's calling convention, it
+returns `StartFailed`.
 
 ## Grant and delegation
 
-`omega build --allow ProgramLaunch` raises the root ceiling. Each
-`--program <logical-path> <executable>` opens one grant. For example,
-`--program /tools/packer ./tools/linux/packer` binds the Build-visible name
-`/tools/packer` to the executable chosen by the invoker. The host resolves
-the external locator at grant creation and retains the executable's identity
-and required runtime files through launch. Replacing a file at that spelling
-cannot authorize the replacement. Duplicate logical bindings reject.
-An embedding host can supply the same table directly.
+`omega build --allow ProgramLaunch` raises the root ceiling, and each
+`--program <logical-path> <executable>` adds one grant—for example,
+`--program /tools/packer ./tools/linux/packer` binds `/tools/packer` to that
+executable. The host resolves the external locator at grant creation and pins
+the executable's identity and runtime files through launch; replacing the file
+at that path later cannot authorize the new binary. Duplicate logical bindings
+reject. Embedding hosts may supply the same table directly.
 
-Repeated `--program-read <path>` and `--program-write <path>` select the
-readable inputs and writable outputs for the preceding program grant in the
-activation's [logical filesystem](scoped_execution.md#snapshot-and-staging-protocol).
-`--program-timeout <milliseconds>` sets a positive elapsed-time limit. The
-host applies a finite limit when omitted. The process gets the granted paths within
-the caller's own view and bounded private scratch. It receives no ambient working directory,
-credentials, environment, inherited handles or network access. The host must
-enforce the grant for the whole launched process tree and manage its lifetime
-through completion, timeout or cancellation. Declaring the reach atom or
-approving a path alone cannot provide that confinement.
+Repeated `--program-read <path>` and `--program-write <path>` select readable
+inputs and writable outputs for the preceding grant in the activation's
+[logical filesystem](scoped_execution.md#snapshot-and-staging-protocol).
+`--program-timeout <milliseconds>` sets a positive wall-time limit; omitting it
+applies a finite host default. The child sees only granted paths inside the
+caller's view plus bounded private scratch—no ambient working directory,
+credentials, environment, inherited handles, or network access. The host
+enforces the grant across the entire launched process tree and manages its
+lifetime through completion, timeout, or cancellation. Declaring reach or
+approving a path alone does not provide confinement.
 
-At registration a parent can delegate a list of program paths from its
-own launch table. An omitted or empty list grants none. Reject a selection
-the parent does not hold. A child receives only the selected bindings, with
-the same executable identities and at most the parent's resources and limits.
-For instance, a parent holding packer and shader compiler grants can pass
-just `["/tools/packer"]` to its textures dependency. Apply the child's
-directory remaps to the delegated names. For example, if
-`/tools` appears as `/sdk` in the child, its delegated packer is
-`/sdk/packer`. A read-only mapping alone conveys no launch grant. Each
-subsequent handoff requires its own delegation.
+At registration, a parent may delegate program paths from its launch table; an
+omitted or empty list delegates none, and paths the parent lacks reject. The
+child gets only selected bindings with the same executable identities and at
+most the parent's resources and limits. For example, a parent holding packer and
+shader compiler grants can pass `["/tools/packer"]` to its textures dependency.
+Child directory remaps apply to delegated names: if `/tools` maps to `/sdk` in
+the child, the delegated packer is `/sdk/packer`. Read-only mappings convey no
+launch grant, and later handoffs each need explicit delegation.
 
-The explicit delegation is the consuming project's approval for that child
-within those bounds. Before entry, check the Build's reachable
-`ProgramLaunch` effect against its ceiling. At each executed
-`launch_program` call, look up the supplied path in that activation's launch
-table. A missing grant fails the call at runtime and reports the Build and
-logical path before any process starts. Literal and computed paths follow
-the same rule. An untaken branch performs no lookup. The host must be able
-to enforce the entire grant before it starts the process. Earlier authorized
-effects remain observable. Launch never searches the external filesystem
-for an equivalent path. [Staged approval](../packages/acceptance.md#restricted-build-acceptance)
+Explicit delegation records the consuming project's approval for that child
+within those bounds. Before entry, the driver checks reachable `ProgramLaunch`
+effects against the Build's ceiling. Each executed `launch_program` call looks
+up the path in the activation's launch table; missing grants fail at runtime,
+reporting the Build and logical path before any process starts. Literal and
+computed paths obey the same rule, and untaken branches perform no lookup. The
+host must be able to enforce the full grant before starting the process. Earlier
+authorized effects stay observable, and launch never searches the external
+filesystem for an equivalent path.
+[Staged approval](../packages/acceptance.md#restricted-build-acceptance)
 
 ## Completion
 
-The call waits for the launched program. A normal exit yields `Exited` with
-the host exit status represented as a `u32`, including nonzero statuses.
-Invalid argument encoding or an admitted launch that cannot start yields `StartFailed`. An
-observed abnormal termination yields `AbnormalExit`. Expiration of the
-launch deadline stops the launched process tree and yields `TimedOut`.
-The Omega call has no crash routes. A crashed child does not crash its
-caller. Cancellation of the Build follows ordinary activation interruption.
+The call waits for the launched program:
 
-The first case, `NotRun`, is the [ordinary zero value](../language/data_and_literals.md).
-Fresh result storage therefore records no attempt. Every normal return from
-`launch_program` establishes the stronger postcondition in its signature. A caller can construct result data, so `Exited(0)` alone cannot establish
-that any output was written or sealed. Publishing a product still requires the Build's ordinary
+- Normal exit yields `Exited` with the host exit status as a `u32`, including
+  nonzero codes.
+- Invalid argument encoding or an admitted launch that fails to start yields
+  `StartFailed`.
+- Observed abnormal termination yields `AbnormalExit`.
+- Exceeding the deadline stops the launched process tree and yields `TimedOut`.
+
+The Omega call has no crash routes, so a crashed child never crashes its caller.
+Build cancellation follows ordinary activation interruption.
+
+The first case, `NotRun`, is the
+[ordinary zero value](../language/data_and_literals.md), so fresh storage
+records no attempt. Every normal return from `launch_program` proves the
+stronger postcondition in its signature. Because callers can construct result
+data directly, `Exited(0)` alone never proves any output was written or sealed;
+publication still requires ordinary
 [output completion](scoped_execution.md#staged-products-and-failure).
+
+## Runtime Product launches
+
+Standalone interpreted Products (`omega run app.omg` and `omega run app.psi`)
+use `{system}/program_launch.omg`'s `ProgramLauncher` boundary trait
+(`launch_program` and `launch_captured`). `launch_captured` captures stdout and
+stderr into caller-borrowed `@mutable [u8]` buffers and returns a
+`CapturedRunResult` recording `outcome`, `stdout_len`, `stderr_len`,
+`stdout_truncated`, `stderr_truncated`, and OS-measured child `elapsed_ns`,
+`cpu_ns`, and `peak_rss_bytes`.
+
+`omega run --run-allow ProgramLaunch` raises the runtime Product's launch
+ceiling, and each `--run-program <logical-path> <executable>` pins one
+executable at grant creation using the same path validation, direct-launch
+confinement, optional `--run-program-read <path>` / `--run-program-write <path>`
+staging over the Product's mapped directories, and `--run-program-timeout <milliseconds>`
+ceiling as Build grants. Reaching `ProgramLaunch` without `--run-allow ProgramLaunch`
+refuses before guest entry, and calling an ungranted logical path refuses at
+runtime before starting any process. Build and runtime grants stay isolated
+([Embedding](embedding.md#products-and-composition)): `--run-allow ProgramLaunch`
+and `--run-program*` never grant authority to `build.omg`, and Build
+`--allow ProgramLaunch` grants never carry over into the runtime Product.

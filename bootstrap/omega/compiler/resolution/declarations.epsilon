@@ -212,6 +212,9 @@ machine OmegaScalarCompiler::call_has_static_target(@mutable self, call: OmegaCa
         _ -> receiver(self.parser.expressions[call.receiver])
     }
     machine receiver(row: OmegaExpressionSyntax) {
+        transition row.kind { OmegaExpressionKind::Path -> path_receiver(row) _ -> return 0 }
+    }
+    machine path_receiver(row: OmegaExpressionSyntax) {
         transition row.path_kind {
             OmegaPathExpressionKind::Name -> return call.name_member_count == row.payload1 + 1
             _ -> return 0
@@ -227,6 +230,9 @@ machine OmegaScalarCompiler::resolve_call_machine(
         _ -> receiver(self.parser.expressions[call.receiver])
     }
     machine receiver(row: OmegaExpressionSyntax) {
+        transition row.kind { OmegaExpressionKind::Path -> path_receiver(row) _ -> return -1 }
+    }
+    machine path_receiver(row: OmegaExpressionSyntax) {
         transition row.path_kind {
             OmegaPathExpressionKind::Name -> named(row)
             _ -> return -1
@@ -241,19 +247,31 @@ machine OmegaScalarCompiler::resolve_call_machine(
     }
 }
 
+data OmegaTypeVisibility {
+    case Public;
+    case Private;
+    case UnresolvedDomain;
+}
+
 // Exported signatures cannot make private nominal declarations into a public
 // naming surface. Qualifier/body proof machinery is still checked in its owner;
 // this additional boundary concerns structural field and call-interface types.
-machine OmegaScalarCompiler::public_type(@mutable self, source: @[u8], index: i32) -> i32 {
+machine OmegaScalarCompiler::public_type(@mutable self, source: @[u8], index: i32) -> OmegaTypeVisibility {
     let row: OmegaTypeReferenceSyntax = self.parser.type_references[index];
     transition row.kind {
         OmegaTypeReferenceKind::Named -> named(row)
-        OmegaTypeReferenceKind::Unit -> return 1
+        OmegaTypeReferenceKind::Unit -> return OmegaTypeVisibility::Public
         OmegaTypeReferenceKind::Reference -> return self.public_type(source, row.payload0)
         OmegaTypeReferenceKind::FixedArray -> return self.public_type(source, row.payload0)
         OmegaTypeReferenceKind::Slice -> return self.public_type(source, row.payload0)
-        OmegaTypeReferenceKind::Constrained -> return self.public_type(source, row.payload0)
-        _ -> return 0
+        OmegaTypeReferenceKind::Constrained -> qualifier(row)
+        _ -> return OmegaTypeVisibility::Private
+    }
+    machine qualifier(row: OmegaTypeReferenceSyntax) {
+        transition self.simple_type_domain(row) >= 0 {
+            true -> return self.public_type(source, row.payload0)
+            _ -> return OmegaTypeVisibility::UnresolvedDomain
+        }
     }
     machine named(row: OmegaTypeReferenceSyntax) {
         transition self.parser.type_alias_count > 0 {
@@ -263,20 +281,26 @@ machine OmegaScalarCompiler::public_type(@mutable self, source: @[u8], index: i3
     }
     machine exposure(row: OmegaTypeReferenceSyntax, alias: i32) {
         transition alias >= 0 {
-            true -> return self.declaration_public(OmegaDeclarationKind::Alias, alias)
+            true -> visibility(self.declaration_public(OmegaDeclarationKind::Alias, alias))
             _ -> ordinary(row)
         }
     }
     machine ordinary(row: OmegaTypeReferenceSyntax) {
         transition self.primitive_type(source, index) > 0 {
-            true -> return 1
+            true -> return OmegaTypeVisibility::Public
             _ -> record(self.resolve_data(source, row.payload0, row.payload1))
         }
     }
     machine record(data_index: i32) {
         transition data_index >= 0 {
-            true -> return self.parser.data_items[data_index].is_public
-            _ -> return 0
+            true -> visibility(self.parser.data_items[data_index].is_public)
+            _ -> return OmegaTypeVisibility::Private
+        }
+    }
+    machine visibility(is_public: i32) {
+        transition is_public {
+            1 -> return OmegaTypeVisibility::Public
+            _ -> return OmegaTypeVisibility::Private
         }
     }
 }
@@ -309,7 +333,8 @@ machine OmegaScalarCompiler::check_public_interfaces(@mutable self, source: @[u8
     }
     machine field_type(index: i32, offset: i32, row: OmegaDataFieldSyntax) {
         transition self.public_type(source, row.type_reference) {
-            1 -> field(index, offset + 1)
+            OmegaTypeVisibility::Public -> field(index, offset + 1)
+            OmegaTypeVisibility::UnresolvedDomain -> unsupported(row.start)
             _ -> fail(row.start)
         }
     }
@@ -330,7 +355,8 @@ machine OmegaScalarCompiler::check_public_interfaces(@mutable self, source: @[u8
     }
     machine payload_type(index: i32, offset: i32, slot: i32, limit: i32, row: OmegaDataFieldSyntax) {
         transition self.public_type(source, row.type_reference) {
-            1 -> payloads(index, offset, slot + 1, limit)
+            OmegaTypeVisibility::Public -> payloads(index, offset, slot + 1, limit)
+            OmegaTypeVisibility::UnresolvedDomain -> unsupported(row.start)
             _ -> fail(row.start)
         }
     }
@@ -360,7 +386,8 @@ machine OmegaScalarCompiler::check_public_interfaces(@mutable self, source: @[u8
     }
     machine result(index: i32, state_index: i32) {
         transition self.public_type(source, self.parser.machine_states[self.local_state_row(state_index)].return_type) {
-            1 -> parameter(index, state_index, 0)
+            OmegaTypeVisibility::Public -> parameter(index, state_index, 0)
+            OmegaTypeVisibility::UnresolvedDomain -> unsupported(self.parser.machine_items[index].start)
             _ -> fail(self.parser.machine_items[index].start)
         }
     }
@@ -373,10 +400,12 @@ machine OmegaScalarCompiler::check_public_interfaces(@mutable self, source: @[u8
     }
     machine parameter_type(index: i32, state_index: i32, offset: i32, row: OmegaMachineParameterSyntax) {
         transition self.public_type(source, row.type_reference) {
-            1 -> parameter(index, state_index, offset + 1)
+            OmegaTypeVisibility::Public -> parameter(index, state_index, offset + 1)
+            OmegaTypeVisibility::UnresolvedDomain -> unsupported(row.name.start)
             _ -> fail(row.name.start)
         }
     }
+    machine unsupported(offset: i32) { self.record_incomplete(4, offset); return 0; }
     machine fail(offset: i32) { self.record_reject(-1, 4, offset); return 0; }
 }
 
@@ -432,11 +461,29 @@ machine OmegaScalarCompiler::check_type_lifetimes(
             OmegaTypeReferenceKind::AppliedValue -> inner(row)
             OmegaTypeReferenceKind::NamedWithLifetimes -> arguments(row, 0)
             OmegaTypeReferenceKind::Named -> named(row, 0)
-            OmegaTypeReferenceKind::Constrained -> inner(row)
+            OmegaTypeReferenceKind::Constrained -> domains(row, row.payload1)
             OmegaTypeReferenceKind::FixedArray -> inner(row)
             OmegaTypeReferenceKind::Slice -> inner(row)
             OmegaTypeReferenceKind::Reference -> reference(row)
             _ -> return 1
+        }
+    }
+    machine domains(row: OmegaTypeReferenceSyntax, index: i32) {
+        transition index >= 0 {
+            true -> domain_term(row, self.parser.type_domains[index])
+            _ -> inner(row)
+        }
+    }
+    machine domain_term(row: OmegaTypeReferenceSyntax, domain: OmegaTypeDomainSyntax) {
+        transition domain.application >= 0 {
+            true -> applied_domain(row, domain)
+            _ -> domains(row, domain.previous)
+        }
+    }
+    machine applied_domain(row: OmegaTypeReferenceSyntax, domain: OmegaTypeDomainSyntax) {
+        transition self.check_type_lifetimes(source, first, count, domain.application) {
+            1 -> domains(row, domain.previous)
+            _ -> return 0
         }
     }
     machine constructor(row: OmegaTypeReferenceSyntax) {
@@ -542,7 +589,7 @@ machine OmegaScalarCompiler::lifetime_in_scope(
     machine invalid() { self.record_reject(-1, 4, start); return 0; }
 }
 
-machine OmegaScalarCompiler::check_requirement_lifetimes(@mutable self, source: @[u8], req: OmegaBoundaryRequirementSyntax) -> i32 {
+machine OmegaScalarCompiler::check_requirement_lifetimes(@mutable self, source: @[u8], req: OmegaCallableSignatureSyntax) -> i32 {
     transition true { true -> binder(0) }
     machine binder(offset: i32) {
         transition offset < req.static_parameter_count {

@@ -9,7 +9,6 @@ use super::{
     Subject,
 };
 use crate::synchronization::facts::Facts;
-use crate::synchronization::progress::entry_scalars;
 use crate::synchronization::selected::SelectedCall;
 use semantic_vocabulary::{BoundaryMachineId, MachineId};
 use terminal_psi::{
@@ -78,10 +77,7 @@ fn effects_on_path(
 ) -> Option<NormalEffects> {
     let mut memory = Storage::default();
     let mut roots = Vec::with_capacity(machine.structural_parameters.len());
-    let mut bindings = Bindings {
-        values: entry_scalars(machine),
-        ..Bindings::new(module, machine)
-    };
+    let mut bindings = Bindings::entry(module, machine);
     for (parameter, formal) in machine.structural_parameters.iter().enumerate() {
         // An effect is visible to the caller only through a borrowed argument.
         let root = memory.allocate(Stored::Unknown);
@@ -113,7 +109,7 @@ fn effects_on_path(
                         return Some(value);
                     };
                     let actual = call.arguments.get(position)?;
-                    let operand = operand(machine, *frame.bindings.values.get(actual)?)?;
+                    let operand = operand(machine, *frame.bindings.fact(actual)?)?;
                     (operand.scalar_type() == scalar_type).then_some(operand)
                 };
                 let project = |subject: &Subject| {
@@ -134,7 +130,7 @@ fn effects_on_path(
                         let returned = match nested.returned_scalar(decide)? {
                             ReturnedScalar::Operand(operand) => operand.binding(&|index| {
                                 let formal = machine.parameters.get(index)?;
-                                frame.bindings.values.get(&formal.id).copied()
+                                frame.bindings.fact(&formal.id).copied()
                             })?,
                             ReturnedScalar::Observation {
                                 ordinal,
@@ -146,7 +142,7 @@ fn effects_on_path(
                             },
                         };
                         (result.scalar_type == returned.ty()).then_some(())?;
-                        frame.bindings.values.insert(result.id, returned);
+                        frame.bindings.bind_fact(result.id, returned);
                     }
                     observations = observations
                         .zip(nested.observation_count())
@@ -203,7 +199,7 @@ fn effects_on_path(
                     } => {
                         let target = memory.locate(&frame.bindings, *place, path)?;
                         let subject = subject_of(&roots, &target)?;
-                        let value = operand(machine, *frame.bindings.values.get(value)?)?;
+                        let value = operand(machine, *frame.bindings.fact(value)?)?;
                         effects.push(Effect::Write(AtomicWrite { subject, value }));
                     }
                     OperationKind::AtomicAccess {
@@ -216,7 +212,7 @@ fn effects_on_path(
                         let target = memory.locate(&frame.bindings, *place, path)?;
                         let subject = subject_of(&roots, &target)?;
                         let update = super::AtomicWordUpdate::from_observation(event, |input| {
-                            operand(machine, *frame.bindings.values.get(&input)?)
+                            operand(machine, *frame.bindings.fact(&input)?)
                         })?;
                         let ordinal = observations?;
                         observations = ordinal.checked_add(1);
@@ -260,7 +256,7 @@ fn effects_on_path(
                 }
                 frame.step(module, op, &mut memory)?;
                 if let Some((value, ordinal)) = sampled {
-                    frame.bindings.values.insert(
+                    frame.bindings.bind_fact(
                         value.id,
                         ScalarFact::Observation {
                             occurrence: ordinal,
@@ -308,7 +304,7 @@ fn effects_on_path(
             match frame.block.terminator {
                 Terminator::ReturnUnit { .. } | Terminator::ReturnStructural { .. } => {}
                 Terminator::Return { value, .. } => {
-                    let result = match *frame.bindings.values.get(&value)? {
+                    let result = match *frame.bindings.fact(&value)? {
                         ScalarFact::Observation {
                             occurrence,
                             scalar_type,
@@ -335,7 +331,7 @@ fn effects_on_path(
 fn operand(machine: &terminal_psi::TerminalMachine, fact: ScalarFact) -> Option<Operand> {
     Some(match fact {
         ScalarFact::Literal(value) => Operand::Literal(value),
-        ScalarFact::Observation { .. } => return None,
+        ScalarFact::Observation { .. } | ScalarFact::BoundedUnsigned { .. } => return None,
         ScalarFact::EntryInput(formal) => Operand::Parameter {
             position: machine
                 .parameters

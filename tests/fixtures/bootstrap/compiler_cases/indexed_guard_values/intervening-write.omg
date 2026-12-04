@@ -1,0 +1,5 @@
+data Table {map:[u32;4];values:[u8;3];}
+        machine change(table:@mutable Table)->u8 {table.map[0]=3;0}
+        machine f(table:@mutable Table)->bool {
+            table.map[0]<3 && change(table)==table.values[table.map[0]]
+        }machine main()->u8{42}

@@ -1,0 +1,9 @@
+[
+  {
+    "name": "app",
+    "files": [
+      "main.omg",
+      "later/api.omg"
+    ]
+  }
+]

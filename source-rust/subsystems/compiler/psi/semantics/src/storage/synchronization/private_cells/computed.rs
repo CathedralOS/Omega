@@ -43,7 +43,7 @@ impl Invocations {
         call: &CallableInvocationInputs<'_>,
     ) -> Option<Dispatch> {
         let catalog = &module.execution.callables;
-        if let Some(ScalarFact::Literal(value)) = frame.bindings.values.get(&call.callee)
+        if let Some(ScalarFact::Literal(value)) = frame.bindings.fact(&call.callee)
             && let Some(target) = value.selected_machine(catalog, call.contract)
         {
             return Some(Dispatch::Machine(target));
@@ -71,8 +71,7 @@ impl Invocations {
         };
         frame
             .bindings
-            .values
-            .insert(call.callee, ScalarFact::Literal(value));
+            .bind_fact(call.callee, ScalarFact::Literal(value));
         Some(Dispatch::Machine(body.machine))
     }
 

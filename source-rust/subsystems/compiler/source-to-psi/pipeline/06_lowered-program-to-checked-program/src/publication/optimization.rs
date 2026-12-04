@@ -1,6 +1,6 @@
-//! Run selected passes on the untouched, unsealed input of the first judgment.
-//! Only the executable closure is transformed. Its proof tables, the generic
-//! forms and every conformance witness go through the ordinary checker again.
+//! Runs selected Psi optimization passes on the executable closure after the
+//! first check. The checker then re-verifies the optimized module, proof tables,
+//! generic forms, and conformance proofs.
 use ::optimization::{PsiOptimization, PsiOptimizationSelections};
 use arena::{IdSet, IdTable};
 use diagnostics::{CheckingRefusalKind, Diagnostic};
@@ -23,8 +23,10 @@ pub(super) fn apply(
 ) -> Result<TerminalCompilation, Vec<Diagnostic>> {
     let TerminalCompilation::Prepared(prepared) = &mut program else {
         return Err(vec![
-            Diagnostic::error("compiler defect: accepted Psi has no lowered compilation")
-                .with_refusal_kind(CheckingRefusalKind::CheckerDefect),
+            Diagnostic::error(
+                "internal compiler error: accepted Psi is missing its compilation unit",
+            )
+            .with_refusal_kind(CheckingRefusalKind::CheckerDefect),
         ]);
     };
     let closure = prepared.closure.as_mut().map_err(|_| {
@@ -94,7 +96,7 @@ pub(super) fn apply(
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Fact {
-    /// No executable predecessor or definition has supplied this value yet.
+    /// Not yet supplied by any reachable predecessor or definition.
     #[default]
     Unseen,
     Boolean(bool),
@@ -112,9 +114,8 @@ impl Fact {
     }
 }
 
-/// Track executable predecessors and constants together. A new predecessor
-/// can invalidate an earlier constant. Its readers must run again before
-/// any operation is rewritten.
+/// Constant lattice state and dependent blocks for one SSA value. Re-queues
+/// readers whenever a new reachable predecessor weakens the fact.
 #[derive(Default)]
 struct ValueState {
     fact: Fact,
@@ -150,13 +151,13 @@ struct Propagation<'a> {
 
 impl<'a> Propagation<'a> {
     fn block(&self, id: BlockId) -> &'a Block {
-        // The first judgment checked the dense ordinal order of each block.
+        // The first check verified dense 1-based block IDs.
         &self.blocks[usize::try_from(id.get() - 1).expect("checked block ordinal")]
     }
 
     fn read(&mut self, block: BlockId, value: ValueId) -> Fact {
         let state = self.values.get_mut(value).expect("checked scalar use");
-        // Keep one reader per block even across repeated visits to a loop.
+        // Deduplicate reader blocks across repeated loop visits.
         if let Err(position) = state.readers.binary_search(&block) {
             state.readers.insert(position, block);
         }
@@ -297,9 +298,8 @@ fn propagate_constants(
                 continue;
             };
             if let Some(Fact::Boolean(value)) = values.get(result.id).map(|state| state.fact) {
-                // Only a pure comparison or negation can infer a new Boolean.
-                // Keep operation and result identities so all uses, source
-                // correspondences and operation-local check rows retain their site.
+                // Keep operation and result IDs intact so uses, source sites,
+                // and operation-local proof rows remain valid.
                 operation.kind = OperationKind::BooleanConstant { value };
             }
         }
@@ -319,9 +319,8 @@ fn zero_constant(scalar_type: ScalarType) -> Option<OperationKind> {
     }
 }
 
-/// Values named by proof tables, contracts, or scalar qualification bindings
-/// must retain their exact SSA definition and operands so the second
-/// lowered-form check observes the same proof and coercion subjects.
+/// Collects values referenced by proof tables, contracts, or qualification
+/// records so optimization keeps their definitions intact for re-checking.
 fn protected_values(
     machine: &TerminalMachine,
     tables: &MachineTables,
@@ -469,9 +468,8 @@ fn block_index(id: BlockId) -> usize {
     usize::try_from(id.get() - 1).expect("checked block ordinal")
 }
 
-/// Fold conditional branches whose condition is a known Boolean constant or
-/// whose two arms perform the exact same transfer, provided the dropped edge
-/// owns no obligation row and its target remains reachable through another edge.
+/// Folds conditionals with a constant condition or identical arms when the
+/// dropped edge has no proof check and its target stays reachable elsewhere.
 fn cleanup_control_flow(machine: &mut TerminalMachine, tables: &MachineTables) {
     let mut boolean_constants: IdTable<ValueId, Option<bool>> = tables.values.map(|_, _| None);
     let mut incoming_count = vec![0usize; machine.blocks.len()];
@@ -579,9 +577,8 @@ fn apply_substitutions(
     }
 }
 
-/// Forward trivial same-type scalar copies (identity representation views with
-/// no landing obligation, and block parameters whose every arrival supplies the
-/// same dominating machine parameter).
+/// Forwards trivial same-type scalar copies (identity views with no proof check,
+/// and block parameters receiving the same machine parameter on every edge).
 fn propagate_copies(
     machine: &mut TerminalMachine,
     tables: &MachineTables,
@@ -779,8 +776,8 @@ fn pure_expr_key(kind: &OperationKind) -> Option<PureExprKey> {
     })
 }
 
-/// Deduplicate identical pure, obligation-free scalar expressions within each
-/// basic block by forwarding uses of later duplicates to the earlier value.
+/// Deduplicates identical pure, check-free scalar expressions within each block
+/// by forwarding later duplicates to the earlier value.
 fn number_global_values(
     machine: &mut TerminalMachine,
     tables: &MachineTables,
@@ -825,9 +822,8 @@ fn is_dead_eliminable_pure_scalar(kind: &OperationKind) -> bool {
         )
 }
 
-/// Replace unused pure, obligation-free, non-constant scalar operations with a
-/// trivial constant of the same scalar type (iterated to fixed point). Keeping
-/// the operation and its `ValueId` preserves `tables.values` and source sites.
+/// Replaces unused pure, check-free, non-constant scalar ops with a zero
+/// constant of the same type (to fixed point), preserving `ValueId` and source sites.
 fn eliminate_dead_pure_scalars(
     machine: &mut TerminalMachine,
     tables: &MachineTables,
@@ -872,8 +868,8 @@ fn eliminate_dead_pure_scalars(
     }
 }
 
-/// Simplify tautological self-comparisons and self-cancellations on pure,
-/// obligation-free scalar operations while keeping their value identities intact.
+/// Simplifies tautological self-comparisons and self-cancellations on pure,
+/// check-free scalar ops while keeping value IDs intact.
 fn elide_proof_checks(
     machine: &mut TerminalMachine,
     tables: &MachineTables,
@@ -960,12 +956,11 @@ fn hoistable_pure_scalar_operands(kind: &OperationKind) -> Option<(bool, [Option
 }
 
 struct HoistProtections {
-    /// Operations that cannot be moved at all (obligations, storage boundaries,
-    /// or knowledge rows with loop-local premises).
+    /// Operations pinned in place (proof checks, storage boundaries, or facts
+    /// with loop-local premises).
     pinned_ops: IdSet<OperationId>,
-    /// Operations whose `OperationSemantics` is recorded in `tables.knowledge`.
-    /// Moving them intact (without rewriting operands) preserves dominance;
-    /// rewriting an operand via a loop-parameter alias would mismatch the fact.
+    /// Operations with `OperationSemantics` in `tables.knowledge`; safe to move
+    /// intact, but rewriting an operand via a loop alias would break the fact.
     semantics_ops: IdSet<OperationId>,
 }
 
@@ -1231,9 +1226,8 @@ fn loop_invariant_block_parameters(
     (resolved, has_resolved)
 }
 
-/// Hoist pure, non-trapping, obligation-free loop-invariant scalar operations
-/// out of natural loops into their unique dominating preheader. Bare constants
-/// stay in place unless needed by a hoisted computation.
+/// Hoists pure, non-trapping, check-free loop-invariant scalar ops to the
+/// loop's unique preheader; bare constants stay unless used by a hoisted op.
 fn hoist_loop_invariant_scalars(
     machine: &mut TerminalMachine,
     tables: &MachineTables,

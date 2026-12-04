@@ -1,0 +1,6 @@
+data Cell [copy] {value:u8;} machine run(old:@Cell,again:bool)->u8 terminates? {
+        let local:Cell;
+        transition again {true->next(@local,@local),_->old.value}
+        machine next(first:@Cell,second:@Cell)->u8 terminates? {transition {_ -> run(second,false)}}
+    }
+    machine main()->u8 terminates? {let initial:Cell;run(@initial,true)}

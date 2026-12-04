@@ -57,6 +57,7 @@ pub enum AcceptedProofRule {
     IntegerStrictOrderTransitivity,
     IntegerOrderSubstitution,
     IntegerMathOrderTranslation,
+    IntegerMultiplyOrder,
     IntegerOrderAntisymmetry,
     IntegerAffineBound,
     /// The `IntegerAffineBound` form that bounds a remainder by its dividend.
@@ -66,6 +67,9 @@ pub enum AcceptedProofRule {
     /// The `IntegerAffineBound` form that relates a quotient to its
     /// dividend; provisional, like the row above.
     IntegerQuotientAtMostDividend,
+    /// The `IntegerAffineBound` form that bounds a bitwise AND or OR with a
+    /// nonnegative literal from both bounds of its operand; provisional.
+    IntegerBitwiseLiteralWithinPrefix,
     /// The `IntegerAffineBound` form that bounds an exact remainder of a
     /// polynomial multiple of its literal divisor at zero; provisional.
     IntegerMultipleRemainder,
@@ -348,7 +352,8 @@ pub(crate) fn cites_validated_premise(
 mod traversal;
 
 pub use integer_math_normalization::{
-    lift_exact_integer_order, lift_fixed_integer_relation, lower_integer_math_relation,
+    lift_exact_integer_order, lift_fixed_integer_relation, lower_integer_math_literal,
+    lower_integer_math_relation,
 };
 use traversal::check_node;
 
@@ -536,6 +541,9 @@ fn check_node_locally(
         }
         ProofRule::IntegerMathOrderTranslation { .. } => {
             integer_order_rules::check_integer_math_order_translation(proof, acceptance)
+        }
+        ProofRule::IntegerMultiplyOrder { .. } => {
+            integer_order_rules::check_integer_multiply_order(proof, acceptance)
         }
         ProofRule::IntegerAffineBound { .. } | ProofRule::IntegerCastBound { .. } => {
             integer_bound_rules::check_integer_cited_bound(&scope, proof, acceptance)

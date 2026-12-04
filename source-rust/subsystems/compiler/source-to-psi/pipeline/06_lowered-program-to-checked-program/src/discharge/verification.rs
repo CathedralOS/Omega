@@ -64,6 +64,11 @@ pub(crate) fn hypotheses(
             )
         })?;
         concrete(tables, id, Construct::Obligation(obligation), &proposition)?;
+        if super::knowledge_index::is_definition(tables, knowledge_row) {
+            axiom_rows.push(row);
+            axioms.push(proposition);
+            continue;
+        }
         match knowledge_row.justification {
             Justification::OperationSemantics(_) => {
                 axiom_rows.push(row);
@@ -239,6 +244,10 @@ fn collect_referenced_indices(
         | ProofRule::EqualityTransitivity {
             left_equals_middle: a,
             middle_equals_right: b,
+        }
+        | ProofRule::IntegerMultiplyOrder {
+            nonnegative: a,
+            relation: b,
         }
         | ProofRule::IntegerOrderAntisymmetry {
             forward: a,
@@ -563,6 +572,10 @@ fn remap_proof_indices(
         | ProofRule::EqualityTransitivity {
             left_equals_middle: a,
             middle_equals_right: b,
+        }
+        | ProofRule::IntegerMultiplyOrder {
+            nonnegative: a,
+            relation: b,
         }
         | ProofRule::IntegerOrderAntisymmetry {
             forward: a,

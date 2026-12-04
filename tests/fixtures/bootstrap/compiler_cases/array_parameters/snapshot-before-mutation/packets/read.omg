@@ -1,0 +1,1 @@
+public machine read(copy:[u32;2],original:@mutable [u32;2])->u8{original[1]=7;match copy[1]==42 && original[1]==7 {true->42,_->7}}

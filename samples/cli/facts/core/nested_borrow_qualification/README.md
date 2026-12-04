@@ -6,10 +6,12 @@ consuming call. Every place uses the same four-word array, last index 3, and
 `Attributes.name` and `Name.words`; neither numerical pointers nor a caller
 guard after transport can replace the carried fact.
 
-Each place has its own `build.omg`, binds all four hosted targets, and declares
-exit 0. Its `invalid/` twin removes only the `Terminated` qualification from
+Each placement has its own `build.omg` and expects exit 0. Its matching
+`invalid_<placement>` project removes the `Terminated` qualification from
 the stored words reference. The same consumer must then reject its unproved
-zero requirement.
+zero requirement. The qualified programs cast the shared array view with
+`as -Terminated` before indexing. The cast reads the same backing, so the
+checked final-word fact still applies.
 
 The consumer, its parameter types and the stored domain are public. Its body
 therefore proves the consuming call from the field's declared qualification.

@@ -1,53 +1,49 @@
 # Epsilon evaluator entry: canonical request and observation envelope
 
-This document defines the evaluator's realized entry boundary for the selected
-lower chain and derives its explicit resource, request, and observation
-profile. It satisfies the EPSILON-EVALUATOR entry obligation: one explicit
-profile, exact and adjacent refusals, every lower-chain resource refusal
-carried to the section-10 outer `Incomplete`, and no Epsilon observation on
-any resource or transport refusal. The private diagnostic adapter
-(`tests/bootstrap/interpreted/omega-executable/execution_driver.delta`, profiled
-in [EVALUATOR_PROFILE.md](EVALUATOR_PROFILE.md)) is not this boundary; it
-remains the development transport only.
+This document specifies the canonical entry interface for the Epsilon evaluator
+on the selected lower chain and records its resource, request, and observation
+limits. It fulfills the EPSILON-EVALUATOR entry requirement: one explicit
+profile, exact and off-by-one refusals, every lower-chain resource failure
+mapped to section 10's outer `Incomplete`, and zero Epsilon output on any
+resource or transport refusal. The development driver
+(`tests/bootstrap/interpreted/omega-executable/execution_driver.delta`, documented
+in [EVALUATOR_PROFILE.md](EVALUATOR_PROFILE.md)) is separate and for diagnostics
+only.
 
-The evaluator is unchanged: this document's edge wraps the same packed
-`epsilon_compiler.delta.sources` closure whose checking and execution the
-diagnostic profile records. What changes is the boundary. The diagnostic
-adapter owns a private request frame and private observation tags; the
-canonical entry owns a versioned request envelope, an artifact binding, an
-exact stdin section, a canonical observation grammar, and a refusal frame that
-no observation can produce.
+Both entries wrap the same packed `epsilon_compiler.delta.sources` library whose
+checking and runtime behavior the diagnostic profile measures. Only the outer
+framing differs: the diagnostic driver uses private tags, while the canonical
+entry enforces a versioned request header, artifact hash check, exact stdin
+slice, canonical observation format, and an unmistakable refusal frame.
 
 ## Selected composition
 
 | Artifact | Bytes | SHA-256 |
 | --- | ---: | --- |
 | Gamma evaluator tape `gamma_evaluator_bytecode.tape` | 8,447 | `b2d35f99f8886985306dba1c5bc5309fb2c389b1c80b1fe79b79ed69f7042a0a` |
-| packed Epsilon evaluator closure | 618,447 | `3bac50d1fe8ec170de0eeb3dad0dbfeec130e5eb334846628746914b7c3aef51` |
-| canonical entry `interpreter.delta` | 6,359 | `8eda747dfaffbac6645ca213110d40c372ebfef6af57a365d4c9c0102c44e89f` |
+| packed Epsilon evaluator closure | 622,547 | `ea40be3725182119158e0a8ecd72ff72dcba5aa42be2488cd6cb0503b7f55639` |
+| canonical entry `interpreter.delta` | 6,359 | `0e4af9526a664766689283e7f3beaa1b720e5c760a0c328eaa5aeeed25ad096f` |
 | Delta support section | 4,301 | `439fef90e10007baec81920e84b89f50ad815a27af80499e4240e1dcd55f9243` |
-| canonical evaluator receipt | 704,958 | `d4093d809aba9d143bd7fb74cd7854438c0e8bceda29cc064b977d805e92e140` |
+| canonical evaluator receipt | 709,282 | `f32f34b45b3feae12683bcbb54e2160eb1d22c07c70e159d0226468b9e65664d` |
 
-The entry embeds the digest of the evaluator's ordered library sources. To build
-the executable Delta subject, concatenate the packed library and
-[`bootstrap/epsilon/interpreter.delta`](../interpreter.delta) in that order. The
-entry sits beside the library directory so the digest covers exactly the library;
-compiling that subject with the bound Delta support section through the bound
-Delta compiler (`DCREQ`, profile 1, `ConformanceBytesV1`) reconstructs exactly
-the canonical receipt. [The materializer](../../../tools/bootstrap/epsilon/evaluator_env.sh)
-checks the entry, library and receipt identities. The [portable envelope
-profile](../../../tests/bootstrap/interpreted/epsilon/README.md) checks the
-entry's refusals on wire requests. The first declaration in the receipt is
-`(def $application () Int 1)`, so the Gamma evaluator classifies it as an
-application program.
+The entry embeds the SHA-256 hash of the packed library. To build the Delta
+input, concatenate the packed library and
+[`bootstrap/epsilon/interpreter.delta`](../interpreter.delta) in order. Keeping
+the entry beside the library directory ensures the hash covers only the library;
+compiling that combined source with the Delta support section via the Delta
+compiler (`DCREQ`, profile 1, `ConformanceBytesV1`) reproduces this exact
+receipt. [The materializer](../../../tools/bootstrap/epsilon/evaluator_env.sh)
+verifies the entry, library, and receipt hashes. The
+[portable envelope profile](../../../tests/bootstrap/interpreted/epsilon/README.md)
+tests wire-request refusals. Because the receipt begins with
+`(def $application () Int 1)`, Gamma runs it in application mode.
 
 ## Request: EREQ v1
 
-The edge consumes one Gamma evaluator request whose sealed input is the
-complete EREQ envelope:
+The entry takes one Gamma request whose sealed input is an EREQ envelope:
 
 ```text
-0..4    little-endian u32 receipt length = 704,958
+0..4    little-endian u32 receipt length = 709,282
 4..     exact canonical receipt bytes
 ...     sealed input = the EREQ v1 envelope:
 
@@ -65,17 +61,17 @@ complete EREQ envelope:
 52..     exact source closure bytes, then exact stdin bytes, then exact end
 ```
 
-Validation order is fixed: extent `>= 52`, identity, profile, length high
-bits, closure identity, source extent, stdin extent, exact end. A violation
-publishes the EEOUT refusal frame below and never reaches the evaluator.
+The entry validates fields in fixed order: length `>= 52`, identity bytes,
+profile, clear high bits on lengths, closure hash, source length, stdin length,
+and exact end of input. Any failure emits an EEOUT refusal frame without
+invoking the evaluator.
 
 ## Publication classes
 
-A status-zero invocation publishes exactly the entry's returned rope, whose
-first byte selects one of two disjoint classes — neither class is producible
-by the other:
+On exit status 0, stdout is the entry's returned rope. Its first byte selects
+one of two disjoint formats that can never collide:
 
-**Canonical observations** (the complete `RunEpsilon` observation):
+**Canonical observations** (the complete `RunEpsilon` result):
 
 | Tag | Result | Payload |
 | --- | --- | --- |
@@ -83,8 +79,8 @@ by the other:
 | `01` | Trap | one closed trap-kind byte, then exact stdout prefix |
 | `02` | Reject | one closed rejection-reason byte, then four-byte little-endian source coordinate |
 
-**Refusal frames**, always exactly 40 bytes, identity
-`FF 45 45 4F 55 54 01 00` ("EEOUT" version 1) then:
+**Refusal frames**, always 40 bytes starting with `FF 45 45 4F 55 54 01 00`
+("EEOUT" version 1):
 
 ```text
 u8  outcome   (1 = request refusal, 3 = internal failure)
@@ -98,31 +94,26 @@ u32 code      (outcome 1: 1 short_header, 2 identity_or_reserved,
 u64 coordinate, u64 limit, u64 requested, little-endian
 ```
 
-`coordinate` is the offending request offset for outcome 1 — the header
-extent for `short_header`, the first differing byte for
-`identity_or_reserved` and `artifact_mismatch`, the field offset for
-`unknown_profile`, `length_high_bit`, and `section_extent`, and the first
-trailing byte for `trailing_input`. `section_extent` additionally reports
-`limit` = bytes remaining for that section and `requested` = the declared
-length; all other v1 frames carry zero `limit`/`requested`. For outcome 3,
-`coordinate` is the evaluator's reported diagnostic source coordinate.
+For outcome 1, `coordinate` is the offending request byte offset: header length
+for `short_header`, first differing byte for `identity_or_reserved` and
+`artifact_mismatch`, field offset for `unknown_profile`, `length_high_bit`, and
+`section_extent`, and first extra byte for `trailing_input`. `section_extent`
+also sets `limit` to the remaining bytes and `requested` to the declared length;
+all other v1 frames zero `limit` and `requested`. For outcome 3, `coordinate` is
+the evaluator's diagnostic source offset.
 
-The layout mirrors the lower chain's `DCOUT` outcome frame so the family
-stays machine-distinguishable: a refusal frame's `FF` lead cannot be an
-observation tag, and no observation tag can be `FF`.
+This layout mirrors the lower chain's `DCOUT` frame: its leading `FF` byte can
+never match an observation tag, and no observation tag uses `FF`.
 
-Internal contradictions — `EpsilonEvaluatorSliceInternal` — publish EEOUT
-outcome 3, not an observation: a staging internal is not an Epsilon judgment.
+Internal evaluator bugs (`EpsilonEvaluatorSliceInternal`) emit EEOUT outcome 3,
+never an Epsilon observation.
 
-**Incomplete transport outcomes.** The evaluator program cannot intercept a
-lower-chain refusal: the generated `ConformanceBytesV1` adapter refuses an
-oversized sealed input or output before or after `main` runs, and evaluator
-context, stack, or pair exhaustion halts the process outright. These paths
-therefore publish no bytes. At the edge boundary a nonzero status with empty
-stdout is the section-10 outer `Incomplete(resource, limit, requested,
-coordinate?)` — never an Epsilon observation, never an EEOUT frame, and never
-a partial stdout. The status and the requester's own submitted extents carry
-the fields:
+**Incomplete transport outcomes.** The evaluator cannot catch lower-chain limits:
+the `ConformanceBytesV1` adapter rejects oversized sealed input or output
+outside `main`, and context, stack, or pair exhaustion kills the process
+immediately with empty stdout. A nonzero exit status with empty stdout therefore
+maps to section 10's outer `Incomplete(resource, limit, requested, coordinate?)`
+—never an Epsilon observation, EEOUT frame, or partial stdout:
 
 | Status | Resource | Limit | Requested | Coordinate |
 | ---: | --- | ---: | --- | --- |
@@ -131,127 +122,104 @@ the fields:
 | 253 | sealed input bytes | 4,194,304 | the exact submitted sealed-input extent | none |
 | 254 | published observation bytes | 4,194,304 | 4,194,305 — the refused byte | none |
 
-For the execution-side counters the transport cannot carry the program's
-complete demand, so `requested` reports the refused unit — the least demand
-the bound refuses — not a projected total. The sealed-input refusal instead
-reports the exact submitted extent, which the requester itself knows. One
-status can back several counters; the dominated-counter derivations in the
-resource table below name the resource that actually binds in this
-composition. The 256-context bound trips before the 524,288-entry value stack
-or the 131,072 environment rows, and the adapter's 4,194,304-byte input and
-output bounds trip before the evaluator's own 16 MiB transport bounds — a
-request beyond 137,363,456 bytes is refused before the adapter sees its input
-and classifies as `Incomplete(complete request, 137,363,456, submitted request
-extent)` under the same status 253. A changed evaluator or adapter
-composition must re-derive which counter behind each status binds first; the
-mapping above belongs to this exact receipt.
+For execution counters, the transport cannot report total program demand, so
+`requested` records the first refused unit rather than a projected total. For
+sealed input, `requested` is the submitted size known by the caller. Where one
+exit status covers multiple counters, the resource table below identifies which
+limit trips first in this build: the 256-context cap trips before the
+524,288-entry value stack or 131,072 environment rows, and the adapter's
+4,194,304-byte input/output caps trip before Gamma's larger buffers. A request
+larger than 137,363,456 bytes fails before the adapter runs and maps to
+`Incomplete(complete request, 137,363,456, submitted request extent)` under
+status 253. Changing the evaluator or adapter requires re-checking which counter
+binds first.
 
-**Internal failure.** Every other process observation carries section 10's
-`InternalFailure`: a nonzero status outside the four named above (248
-evaluator internal, 249 authored trap in the evaluator's own Delta code, 132
-Alpha VM illegal instruction, or an unassigned value), a status-zero
-invocation with empty stdout or an unassigned lead byte, or a nonzero status
-with nonempty stdout. None is an Epsilon judgment, a partial observation, or
-an EEOUT frame.
+**Internal failure.** Any other process result maps to section 10's
+`InternalFailure`: any other nonzero status (248 evaluator internal, 249 Delta
+trap in the evaluator, 132 Alpha illegal instruction, or unknown codes), status
+0 with empty stdout or an unknown tag byte, or a nonzero status with nonempty
+stdout. None is an Epsilon result or EEOUT frame.
 
-The classification is complete and disjoint: every process observation of
-this edge is exactly one of a canonical observation, an EEOUT refusal frame,
-an `Incomplete` transport outcome, or `InternalFailure`. No evaluator-internal
-budget is added — the envelope classifies every named refusal path, so the
-fallback clause of the board item does not apply, and no hypothetical
-dense-storage sizing pass is introduced.
+These four classes partition all possible process outcomes cleanly: canonical
+observation, EEOUT refusal, `Incomplete`, or `InternalFailure`. No internal
+budget layer or hypothetical dense-storage pass is added.
 
 ## Exact resource counters
 
-The entry owns no internal budget; every dynamic resource remains a counter
-of the selected lower chain, now charged against the canonical receipt.
+The entry adds no internal budget; every runtime limit comes from the lower
+chain running the canonical receipt:
 
 | Counter | Owner | Limit | Refusal | Witness |
 | --- | --- | ---: | --- | --- |
-| complete request | Gamma evaluator | 137,363,456 bytes | `Incomplete` via status 253, empty stdout | adjacent pinned by [EVALUATOR_PROFILE.md](EVALUATOR_PROFILE.md) and `tests/bootstrap/proofs` boundary gates |
-| sealed input | `ConformanceBytesV1` adapter | 4,194,304 bytes | `Incomplete` via status 253, empty stdout | exact/adjacent executed in [`tests/bootstrap/interpreted/epsilon/evaluator-entry/`](../../../_recycling/tests/epsilon/evaluator-entry/README.md) |
-| EREQ envelope fields | canonical entry | fixed 52-byte header, declared sections, exact end | EEOUT outcome 1 | exact/adjacent executed in the same gate |
-| published observation | `ConformanceBytesV1` adapter | 4,194,304 bytes | `Incomplete` via status 254, empty stdout | adjacent pinned by [`tests/bootstrap/interpreted/delta/staged-compiler/run.sh`](../../../_recycling/tests/delta/staged-compiler/run.sh) |
-| cumulative immutable pairs | Gamma evaluator | 3,422,453,760 nodes | `Incomplete` via status 252, empty stdout | boundary no longer executable in gate time; [`tests/bootstrap/proofs/heap-boundary/`](../../../_recycling/tests/gamma/heap-boundary/README.md) crosses the entire retired V4 arena and [`tests/bootstrap/interpreted/epsilon/pair-boundary/`](../../../_recycling/tests/epsilon/pair-boundary/README.md) retains the refused fixture for opt-in execution |
-| live call contexts | Gamma evaluator | 256 contexts | `Incomplete` via status 250, empty stdout | exact/adjacent executed in the entry gate: 34 nested calls admitted, the 35th refused |
-| temporary value stack | Gamma evaluator | 524,288 entries | `Incomplete` via status 250, empty stdout | dominated by the context bound |
-| lexical environment rows | Gamma evaluator | 131,072 rows | `Incomplete` via status 250, empty stdout | dominated likewise |
+| complete request | Gamma evaluator | 137,363,456 bytes | `Incomplete` via status 253, empty stdout | adjacent test in [EVALUATOR_PROFILE.md](EVALUATOR_PROFILE.md) and `tests/bootstrap/proofs` boundary gates |
+| sealed input | `ConformanceBytesV1` adapter | 4,194,304 bytes | `Incomplete` via status 253, empty stdout | exact and adjacent tests in [`tests/bootstrap/interpreted/epsilon/evaluator-entry/`](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/evaluator-entry/README.md) |
+| EREQ envelope fields | canonical entry | fixed 52-byte header, declared sections, exact end | EEOUT outcome 1 | exact and adjacent tests in the same gate |
+| published observation | `ConformanceBytesV1` adapter | 4,194,304 bytes | `Incomplete` via status 254, empty stdout | adjacent test in [`tests/bootstrap/interpreted/delta/staged-compiler/run.sh`](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/delta/staged-compiler/run.sh) |
+| cumulative immutable pairs | Gamma evaluator | 3,422,453,760 nodes | `Incomplete` via status 252, empty stdout | exact limit too slow for gate time; [`tests/bootstrap/proofs/heap-boundary/`](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/gamma/heap-boundary/README.md) crosses the retired V4 arena and [`tests/bootstrap/interpreted/epsilon/pair-boundary/`](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/pair-boundary/README.md) keeps the refused test opt-in |
+| live call contexts | Gamma evaluator | 256 contexts | `Incomplete` via status 250, empty stdout | exact and adjacent tests in entry gate: 34 nested calls pass, 35th fails |
+| temporary value stack | Gamma evaluator | 524,288 entries | `Incomplete` via status 250, empty stdout | dominated by the context cap |
+| lexical environment rows | Gamma evaluator | 131,072 rows | `Incomplete` via status 250, empty stdout | dominated by the context cap |
 
-Effective Epsilon-facing extents follow directly: `source + stdin <=
-4,194,252` bytes inside one 4,194,304-byte sealed input after the 52-byte
-header, and a published `Exit` observation carries at most 4,194,299 stdout
-bytes after its five-byte tag/code header.
+After the 52-byte EREQ header, `source + stdin <= 4,194,252` bytes fits inside
+the 4,194,304-byte sealed input, and an `Exit` result carries up to 4,194,299
+stdout bytes after its five-byte header.
 
 ## Storage account
 
-The canonical and diagnostic entries use the same evaluator storage: every Delta value is a node in the evaluator's
-cumulative immutable pair arena, sparse runtime storage keeps declared extents
-exact without dense allocation (`O(log E)` new nodes per indexed update,
-sharing every untouched sibling), and declared bounds and value semantics stay
-exact under cumulative per-update allocation. The canonical receipt adds only
-the entry's fixed header checks and one cursor into the sealed input.
-The cursor starts at the admitted stdin offset. Each read advances toward the
-end of the request. Opening stdin costs the same number of pairs for an empty
-stream and a full one.
+Both entries share the same evaluator storage: every Delta value sits in Gamma's
+append-only pair arena, sparse arrays keep declared extents without dense
+allocation (`O(log E)` new nodes per write, sharing untouched siblings), and
+bounds/value rules hold under cumulative allocation. The canonical entry adds
+only header validation and one cursor into the sealed input starting at the
+stdin offset. Opening stdin allocates the same fixed pair count whether stdin is
+empty or full.
 
-In one Linux x86-64 run, a program read the first two bytes of a 1 MiB
-stdin, wrote the first byte (`Q`) and exited with the second (`7`). The
-native evaluator built from revision `b95769558667` took 1.376 seconds and
-peaked at 181,156 KiB RSS. The native evaluator built with the cursor took
-0.129 seconds and peaked at 26,492 KiB. Both returned `000700000051` for the
-same program and input. Only the evaluator identity differed in the request.
-These times cover one invocation on a shared host.
+On Linux x86-64, a test program read two bytes from a 1 MiB stdin, printed the
+first (`Q`), and exited with the second (`7`). The older native evaluator
+(`b95769558667`) took 1.376 s and 181,156 KiB peak RSS; with the input cursor,
+it took 0.129 s and 26,492 KiB peak RSS. Both returned `000700000051` (single
+shared-host runs; only the evaluator hash differed).
 
-The [pair-boundary test](../../../_recycling/tests/epsilon/pair-boundary/README.md)
-exercises cumulative allocation through repeated sparse-array writes. An
-earlier macOS arm64 run reached its 40,265,319th pair during execution
-and returned status 252 with empty stdout and stderr in 4,250.673 seconds.
+The [pair-boundary test](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/pair-boundary/README.md)
+drives pair allocation via repeated sparse-array writes. On macOS arm64, an
+earlier run hit its 40,265,319th pair and exited 252 with empty stdout and
+stderr in 4,250.673 seconds.
 
 ## Refusal witnesses
 
-The [archived entry gate](../../../_recycling/tests/epsilon/evaluator-entry/README.md)
-records these request and execution boundaries. Its admitted Console programs
-use the historical `@` spelling. Replay those programs with the current `&`
-spelling to exercise the same execution boundaries.
+The [archived entry gate](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/evaluator-entry/README.md)
+tests these boundaries. Its Console fixtures use the old `@` syntax; update them
+to `&` to replay them now.
 
 | Boundary | Exact (admitted) | Adjacent (refused) |
 | --- | --- | --- |
-| sealed input extent | 4,194,304-byte EREQ: admitted past the adapter, then EEOUT `trailing_input` at 52 | 4,194,305-byte EREQ: `Incomplete` via status 253, empty stdout |
-| EREQ header | 52-byte header, zero-section request: admitted | 51-byte header: EEOUT `short_header` at coordinate = extent |
-| identity | all 8 bytes exact: admitted | each adjacent identity byte: EEOUT `identity_or_reserved` at its offset |
-| profile | profile 1: admitted | profiles 0, 2, 2^32-1: EEOUT `unknown_profile` at 8 |
-| length high bit | high bits clear: admitted | high bit set: EEOUT `length_high_bit` at 15 or 19 |
-| closure identity | bound digest: admitted | each adjacent digest byte: EEOUT `artifact_mismatch` at 20 + index |
-| section extents | declared = remaining: admitted | declared one beyond: EEOUT `section_extent` at 12 or 16 |
-| exact end | no trailing bytes: admitted | one trailing byte: EEOUT `trailing_input` at first extra offset |
-| live call contexts | 34 nested non-tail machine calls: `Exit` 34, stdout `A` | the 35th nested call: `Incomplete` via status 250, empty stdout |
+| sealed input extent | 4,194,304-byte EREQ: passes adapter, then EEOUT `trailing_input` at 52 | 4,194,305-byte EREQ: `Incomplete` via status 253, empty stdout |
+| EREQ header | 52-byte header, zero-section request: passes | 51-byte header: EEOUT `short_header` at coordinate = extent |
+| identity | all 8 bytes exact: passes | each differing byte: EEOUT `identity_or_reserved` at its offset |
+| profile | profile 1: passes | profiles 0, 2, 2^32-1: EEOUT `unknown_profile` at 8 |
+| length high bit | high bits clear: passes | high bit set: EEOUT `length_high_bit` at 15 or 19 |
+| closure identity | matching digest: passes | each differing byte: EEOUT `artifact_mismatch` at 20 + index |
+| section extents | declared = remaining: passes | declared one past remaining: EEOUT `section_extent` at 12 or 16 |
+| exact end | no trailing bytes: passes | one trailing byte: EEOUT `trailing_input` at first extra offset |
+| live call contexts | 34 nested non-tail machine calls: `Exit` 34, stdout `A` | 35th nested call: `Incomplete` via status 250, empty stdout |
 
-Every refusal in the gate publishes either the exact EEOUT frame above or an
-`Incomplete` transport outcome — a lower-chain nonzero status with empty
-stdout; none publishes a canonical observation.
+Every refusal above emits either an exact EEOUT frame or an `Incomplete` nonzero
+exit with empty stdout—never a canonical observation.
 
 ## What remains open
 
-This document discharges the evaluator-entry leg: a realized section-11
-envelope, its resource profile, deterministic refusal witnesses, the carry of
-every lower-chain refusal to the outer `Incomplete`, and the rule that no
-resource, transport, or request refusal publishes an Epsilon observation. The
-envelope binds the exact evaluator artifact, the exact source closure, the
-sealed stdin, this profile, and the complete
-`RunEpsilon` observation without host parsing or policy, within the construct
-coverage the evaluator currently implements. The last two legs are now
-covered by these gates. The following measurements describe an earlier
-compiler and evaluator composition.
-[`tests/bootstrap/interpreted/epsilon/d-composition/`](../../../_recycling/tests/epsilon/d-composition/README.md)
-checks and executes the whole 569,920-byte D closure — all eight manifested
-members — through this canonical edge, including D's own
-`OmegaScalarCompiler::compile` publishing the exact emitted Alpha tape, and
-records the checking-versus-execution allocation split (8e63b21300), while
-[`tests/bootstrap/interpreted/epsilon/refinement/`](../../../_recycling/tests/epsilon/refinement/README.md)
-refines `RunEpsilon` over the exact D closure member sources: the
-contract-derived model's observations agree with this edge byte-for-byte on
-the same eight customers, with discriminating member mutations spanning
-every member (fc23c46e4f). What remains under EPSILON-EVALUATOR is the
-standing conformance clause: witnessed checking/runtime defects are
-corrected when a D slice or contract control witnesses one, and none is
-recorded.
+This document completes the entry requirement: a section-11 envelope, resource
+profile, deterministic refusal tests, lower-chain refusal mapping to outer
+`Incomplete`, and zero Epsilon output on refusals. The envelope binds the exact
+evaluator, source closure, stdin, profile, and `RunEpsilon` observation without
+host parsing or policy for all constructs the evaluator supports. The following
+earlier-revision test runs cover the remaining legs:
+[`tests/bootstrap/interpreted/epsilon/d-composition/`](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/d-composition/README.md)
+checks and runs the full 569,920-byte, eight-file D closure—including
+`OmegaScalarCompiler::compile` emitting the exact Alpha tape and recording the
+checking/execution allocation split (8e63b21300)—while
+[`tests/bootstrap/interpreted/epsilon/refinement/`](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/refinement/README.md)
+checks byte-for-byte agreement with `RunEpsilon` across all eight files and
+mutations (fc23c46e4f). Only the standing conformance rule remains under
+EPSILON-EVALUATOR: fix any checking or runtime bug that a D run or test exposes
+(none is currently known).

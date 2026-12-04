@@ -103,14 +103,16 @@ machine j_append_dec(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, val:
     emit_rev(dst, pos, lim, @tmp, cnt)
 
     machine fill_rev(tmp: @mutable [u8; 20], v: u64, k: u64) -> u64
-    requires k <= 20 terminates? {
+    requires k <= 20
+    ensures result <= 20 terminates? {
         transition k == 0 && v == 0 {
             true -> { tmp[0] = 48; 1 },
             _ -> loop_d(tmp, v, k)
         }
     }
     machine loop_d(tmp: @mutable [u8; 20], v: u64, k: u64) -> u64
-    requires k <= 20 terminates? {
+    requires k <= 20
+    ensures result <= 20 terminates? {
         transition v > 0 && k < 20 {
             true -> {
                 tmp[k] = (48 + (v % 10)) as u8;
@@ -632,8 +634,9 @@ machine pm_live_mutate_build(
             2 -> |ebuild|::editable_build_update(build_src, build_len, dep_name, new_src_expr, @mutable out.after_build, @mutable out.after_build_len),
             _ -> |ebuild|::CHK_BUILD_EDIT_UNSUPPORTED
         };
-        transition edit_rc == 0 && out.after_build_len <= 2048 {
-            true -> hash_and_journal(cmd_kind, build_src, build_len, has_lock, lock_src, lock_len, out),
+        let ab_len: u64 = out.after_build_len;
+        transition edit_rc == 0 && ab_len <= 2048 {
+            true -> hash_and_journal(cmd_kind, build_src, build_len, has_lock, lock_src, lock_len, ab_len, out),
             _ -> { out.err_code = edit_rc; edit_rc }
         }
     }
@@ -645,13 +648,14 @@ machine pm_live_mutate_build(
         has_lock: bool,
         lock_src: @[u8],
         lock_len: u64,
+        ab_len: u64,
         out: @mutable PmLiveTxnResult
     ) -> u8
-    requires out.after_build_len <= 2048 terminates? {
-        let mutable sha: |pkey|::Sha256Ctx;
-        |pkey|::sha256_init(@mutable sha);
-        |pkey|::sha256_update_bytes(@mutable sha, @out.after_build[0..out.after_build_len]);
-        out.proposal_digest = |pkey|::sha256_final(@mutable sha);
+    requires ab_len <= 2048 terminates? {
+        let mutable hctx: |pkey|::Blake3Ctx;
+        |pkey|::blake3_init(@mutable hctx);
+        |pkey|::blake3_update_bytes(@mutable hctx, @out.after_build[0..ab_len]);
+        out.proposal_digest = |pkey|::blake3_final(@mutable hctx);
 
         // Prepare after_lock bytes (carry existing lock or emit minimal v1 header).
         let lock_hdr: [u8; 13] = "omega-lock 1\n";
@@ -839,9 +843,10 @@ public machine pm_live_audit_details(
     ) requires i < 8 terminates? {
         let ns: u64 = v.name_start[i] as u64;
         let nl: u64 = v.name_len[i] as u64;
+        let ne: u64 = match lim <= src.length && ns <= lim && nl <= lim - ns { true -> ns + nl, _ -> 0 };
         pm_append_2048(dst, pos, "dep: ");
-        match lim <= src.length && ns <= lim && nl <= lim - ns {
-            true -> pm_append_2048(dst, pos, @src[ns .. ns + nl]),
+        match lim <= src.length && ns <= ne && ne <= src.length && nl > 0 {
+            true -> pm_append_2048(dst, pos, @src[ns..ne]),
             _ -> pm_append_2048(dst, pos, "?")
         };
         match v.dep_form[i] {

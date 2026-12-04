@@ -71,12 +71,12 @@ pub(crate) fn validate_exported_data_const(
         || typed.stored_value_multiplicity(carrier) != language_core::Multiplicity::Unrestricted
     {
         return Err(refuse(format!(
-            "native data export `{path}` must have an unrestricted immutable storage carrier"
+            "native data export `{path}` must have an unrestricted immutable storage type"
         )));
     }
     let underlying = typed.unwrapped_type_reference(carrier).ok_or_else(|| {
         refuse(format!(
-            "native data export `{path}` has no resolved carrier type"
+            "native data export `{path}` has no resolved underlying type"
         ))
     })?;
     let Some(storage) = typed.layout_storage_arguments(underlying) else {
@@ -101,13 +101,13 @@ pub(crate) fn validate_exported_data_const(
 /// Whether `slot` names a target `ProgramEntry` root slot rather than a
 /// `PrivateCallbackSlot` declaration.
 pub(crate) fn is_program_entry_slot(slot: &str, targets: &[SourceTarget]) -> bool {
-    let Some((owner, name)) = slot.rsplit_once("::") else {
+    let Some((_, name)) = slot.rsplit_once("::") else {
         return false;
     };
     name == "ProgramEntry"
         || targets
             .iter()
-            .any(|target| target.entry.owner == owner && target.entry.slot_name == name)
+            .any(|target| target.entry_slot_for_binding(slot).is_some())
 }
 
 /// Partition `Build::bind` requests into target `ProgramEntry` root bindings
@@ -514,7 +514,7 @@ fn check_foreign_callable_contract(
 ) -> Result<(), Diagnostic> {
     let Some(machine_id) = accepted.machine_of(symbol) else {
         return Err(Diagnostic::error(format!(
-            "{role} `{label}` was not lowered into the checked Terminal program"
+            "internal compiler error: {role} `{label}` is missing from the lowered Psi program"
         ))
         .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
         .with_source_span(source_span));
@@ -625,7 +625,7 @@ fn encode_exported_constant(
     };
     let decoded = decode_declaration_value(encoding).ok_or_else(|| {
         refuse(format!(
-            "native export constant `{declaration_path}` has an unreadable canonical value"
+            "native export constant `{declaration_path}` has an unreadable constant value"
         ))
     })?;
     let underlying = typed
@@ -923,14 +923,14 @@ impl LayoutByteEncoder<'_> {
                 (None, Some(provider_machine)) => provider_machine,
                 (None, None) => {
                     return Err(format!(
-                        "exported layout `{}` requires `PrivateCallbackSlot` `{slot_name}` (requirement `{}`), which is not bound by `Build::bind` or `Build::select_provider`",
+                        "exported layout `{}` requires `PrivateCallbackSlot` `{slot_name}` (`{}`), which is not bound by `Build::bind` or `Build::select_provider`",
                         self.declaration_path, demand.callback_requirement_identity
                     ));
                 }
             };
             let [LayoutPlacementReport::At { offset }] = demand.placements.as_slice() else {
                 return Err(format!(
-                    "exported layout `{}` places `PrivateCallbackSlot` `{slot_name}` with a split bit-fragment or non-pointer placement; shared-library base relocations require a single 8-byte `FieldPlan::At` pointer slot",
+                    "exported layout `{}` splits or misplaces `PrivateCallbackSlot` `{slot_name}`; shared-library relocations require one 8-byte `FieldPlan::At` pointer slot",
                     self.declaration_path
                 ));
             };
@@ -1202,7 +1202,7 @@ impl LayoutByteEncoder<'_> {
             return match primitive {
                 PrimitiveType::Integer(carrier) => {
                     let integer = semantic_vocabulary::ClosedIntegerType::from_fixed(carrier)
-                        .ok_or("exported integer has no fixed native carrier")?;
+                        .ok_or("exported integer must have a fixed-width native type")?;
                     layout_planning::field_integer_geometry(integer.bits()).ok_or_else(|| {
                         "exported integer has no established storage geometry".into()
                     })
@@ -1360,7 +1360,7 @@ impl LayoutByteEncoder<'_> {
                 DecodedCanonicalConstValue::Integer { value, .. },
             ) => {
                 let integer = semantic_vocabulary::ClosedIntegerType::from_fixed(carrier)
-                    .ok_or("exported integer has no fixed native carrier")?;
+                    .ok_or("exported integer must have a fixed-width native type")?;
                 let bits = u64::from(integer.bits());
                 if !matches!(bits, 8 | 16 | 32 | 64 | 128) {
                     return Err(format!(

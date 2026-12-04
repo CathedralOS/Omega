@@ -24,7 +24,7 @@ impl Lowering<'_> {
         id
     }
 
-    /// The obligation guarding `operation`, created at the point before it.
+    /// Creates an `OperationSafety` check for `operation` at the current point.
     pub(super) fn safety(
         &mut self,
         operation: OperationId,
@@ -105,9 +105,8 @@ impl Lowering<'_> {
         Ok(())
     }
 
-    /// Materializes a concrete fixed-width integer literal whose magnitude
-    /// exceeds compact `i128`/`u128` using total shift-left, bitwise-or, and
-    /// (for negative signed values) bitwise-not operations.
+    /// Builds a fixed-width integer literal wider than `i128`/`u128` using
+    /// total left shifts, bitwise OR, and (for negative signed values) bitwise NOT.
     fn emit_wide_integer(
         &mut self,
         value: &bignum::BigInt,
@@ -137,9 +136,8 @@ impl Lowering<'_> {
             }
         };
         if integer.width().is_none() {
-            // Unbounded `i` and `u` have no word width, so synthesize wide
-            // literals with exact base-2^64 multiplication and addition (and
-            // exact negation for negative signed literals).
+            // Unbounded `i`/`u` have no word width; build wide literals with
+            // exact base-2^64 multiply, add, and (if negative) subtraction.
             let negative = value.is_negative();
             let magnitude = if negative {
                 value.negate()
@@ -225,7 +223,7 @@ impl Lowering<'_> {
         }
         let negative = value.is_negative();
         let positive = if negative {
-            // For signed i<N>, ~v = -(v + 1) lies in [0, 2^(N-1) - 1], even for i<N>::MIN.
+            // For signed i<N>, ~v = -(v + 1) fits in [0, 2^(N-1) - 1], including i<N>::MIN.
             value.negate().sub(&bignum::BigInt::from_u64(1))
         } else {
             value.clone()
@@ -324,10 +322,8 @@ impl Lowering<'_> {
         }
     }
 
-    /// The term an erased position names: a literal, a relevant scalar slot's
-    /// current value, or the term another erased slot names. No operation is
-    /// emitted; contracts.md, "Explicit erased bindings": the binding
-    /// "contributes no runtime field, address, read, or cleanup."
+    /// Reads an erased expression (literal, scalar slot, or erased slot) as a
+    /// proof term without emitting runtime operations (contracts.md).
     pub(super) fn witness(&mut self, expression: &Expression) -> Checked<Witness> {
         match (&expression.kind, expression.result) {
             (
@@ -400,8 +396,8 @@ impl Lowering<'_> {
         }
     }
 
-    /// A scalar field of a record formal, read as its current contents
-    /// where the application's edge leaves. No operation is emitted.
+    /// Reads a scalar field of a record parameter as a `ScalarTerm` at the
+    /// current version without emitting runtime operations.
     fn field_subject(
         &mut self,
         argument: &Expression,
@@ -440,7 +436,7 @@ impl Lowering<'_> {
         })
     }
 
-    /// The place of a sum formal given a sum subject.
+    /// Returns the root place of a sum parameter.
     fn sum_subject(&mut self, sum: &Expression) -> Checked<semantic_vocabulary::PlaceId> {
         let ExpressionKind::Slot(slot) = sum.kind else {
             return Err(self.internal("logical sum subject is not a named sum formal"));
@@ -512,9 +508,8 @@ impl Lowering<'_> {
                 }
                 (requires, arguments)
             }
-            // A named machine's subjects are its scalar formals and then its
-            // erased ones, as Terminal Psi numbers them
-            // (`terminal_semantics::theorems::named_contract`).
+            // A named machine lists scalar parameters before erased parameters
+            // in Terminal Psi (`terminal_semantics::theorems::named_contract`).
             terminal_psi::TheoremSource::Named(callee) => {
                 let signature = terminal_check_tables::row(
                     self.signatures.machines,
@@ -612,10 +607,8 @@ impl Lowering<'_> {
         if let Reached::Value(Value::Scalar(value)) = evaluated
             && let Some(ValueType::Scalar(carrier, qualification)) = expression.result
         {
-            // Core operator implementations compute on stored integer values
-            // and establish their declared result policy through the ordinary
-            // cast mechanism. A primitive operation cannot mint a domain,
-            // whether it is one instruction or a composed saturating shift.
+            // Primitive operations compute on raw integer values and establish
+            // any result qualification through the ordinary cast check.
             let value = if !qualification.is_none()
                 && matches!(
                     expression.kind,
@@ -642,8 +635,7 @@ impl Lowering<'_> {
 
     fn expression_inner(&mut self, expression: &Expression) -> Evaluation<Value> {
         let source = expression.source;
-        // A record-typed expression names storage; its value is a root that
-        // holds it. Everything below is scalar or Unit.
+        // Record expressions produce storage roots; everything below is scalar or Unit.
         let result = match expression.result {
             Some(ValueType::Record(_, _, _)) => {
                 return self
@@ -651,8 +643,7 @@ impl Lowering<'_> {
                     .map(|reached| reached.map(Value::Record));
             }
             Some(ValueType::Scalar(scalar_type, _)) => Some(scalar_type),
-            // A declared call may transport an opaque result, as a slot
-            // transports its formal. Neither grants operations of its stand-in.
+            // Slots and calls may pass opaque rigid values without exposing operations on them.
             Some(ValueType::Rigid(_)) => {
                 if !matches!(
                     expression.kind,
@@ -673,7 +664,7 @@ impl Lowering<'_> {
                 continuing!(self.observe_membership(subject, *domain, source));
                 self.expression(predicate)
             }
-            // Only the mathematical signature reads such a body.
+            // Mathematical applications are read only by the mathematical signature.
             ExpressionKind::Applied { .. } => {
                 Err(self.internal("a mathematical application has no operation"))
             }
@@ -972,8 +963,7 @@ impl Lowering<'_> {
                     Some(Bound::Record(_) | Bound::Observed(_)) => {
                         Err(self.internal("a record slot has a scalar type"))
                     }
-                    // The reader refuses a runtime read of an erased
-                    // binding, so reaching one here is a broken body.
+                    // The reader rejects runtime reads of erased bindings, so this indicates a malformed body.
                     Some(Bound::Erased(_)) => {
                         Err(self.internal("an erased binding is read as a runtime value"))
                     }
@@ -990,6 +980,29 @@ impl Lowering<'_> {
             } => self.read_index(base, index, contract, expression),
             ExpressionKind::NativeBorrow { .. } => {
                 Err(self.internal("a native reference requires structural result storage"))
+            }
+            ExpressionKind::EstablishActivationClaim { .. } => {
+                Err(self.internal("an activation attempt requires structural result storage"))
+            }
+            ExpressionKind::ReleaseActivationClaim { claim } => {
+                let root = continuing!(self.record(claim));
+                let operation = self.operation_identity(source);
+                // Psi's claims plan installs the exact claim this release
+                // consumes; until then the operation names a placeholder.
+                let placeholder = semantic_vocabulary::ClaimId::new(1)
+                    .ok_or_else(|| self.internal("claim identity placeholder"))?;
+                self.emit(
+                    operation,
+                    None,
+                    OperationKind::ReleaseActivationClaim {
+                        source: terminal_psi::StructuralArgument::whole(
+                            root,
+                            terminal_psi::StructuralAccess::Owned,
+                        ),
+                        claim: placeholder,
+                    },
+                )
+                .map(Reached::Value)
             }
             ExpressionKind::NativeCodeLayout { .. } => {
                 Err(self.internal("a native code layout requires structural result storage"))
@@ -1064,18 +1077,15 @@ impl Lowering<'_> {
                 arms,
                 default,
             } => {
-                // A Unit match has no result parameter. Each returning arm
-                // continues at the same block.
+                // Unit matches have no result parameter; returning arms jump to the join block.
                 let result_type = match expression.result {
                     None => None,
                     Some(_) => Some(ValueType::plain(self.result_type(expression)?)),
                 };
                 self.match_value(subjects, arms, default.as_deref(), result_type, source)
             }
-            // A block is always an arm's value. The arm's dispatch restores
-            // the slots its statements bind, and the join's ownership plan
-            // ends the storage they hold where the arm leaves, so a block
-            // local ends with its block.
+            // Arm blocks restore their bound slots on exit, and the join's
+            // ownership plan cleans up block-local storage on the outgoing edge.
             ExpressionKind::Block { statements, value } => {
                 for statement in statements {
                     continuing!(self.statement(statement));
@@ -1131,8 +1141,8 @@ impl Lowering<'_> {
                     return Err(self.internal("a cast between carriers that are not integers"));
                 };
                 let operation = self.operation_identity(source);
-                // Widening is total. Any other conversion is exact only
-                // where the value is representable, which is its obligation.
+                // Widening is total; other integer casts require an exactness
+                // proof that the value fits in the target type.
                 let kind = if from.can_widen_to(to) {
                     OperationKind::IntegerWiden { operand }
                 } else if from != to && from.can_exact_cast_to(to) {
@@ -1145,7 +1155,7 @@ impl Lowering<'_> {
                 };
                 self.emit(operation, result, kind).map(Reached::Value)
             }
-            // The operand's value under another policy: nothing is computed.
+            // Policy-only requalification keeps the same value without emitting an op.
             ExpressionKind::Requalify(operand) => {
                 let scalar_type = self.result_type(operand)?;
                 let operand = continuing!(self.scalar(operand));
@@ -1193,15 +1203,12 @@ impl Lowering<'_> {
                 right,
                 ..
             } => {
-                // The reader admits intrinsic storage equality for byte
-                // views and payload-free sums after ordinary access checks.
+                // Byte views and payload-free sums use intrinsic storage equality.
                 if matches!(left_expression.result, Some(ValueType::Record(..))) {
                     return self.structural_equal(left_expression, right, source);
                 }
-                // A `true ->` arm of a transition on a Boolean reaches here as
-                // `subject == true`, which is the subject itself. Branching on
-                // the subject lets native selection fuse its comparison into
-                // the branch instead of materializing and re-testing it.
+                // Fold `subject == true` (from Boolean transition arms) to
+                // `subject` so native lowering can fuse the branch comparison.
                 if let ExpressionKind::Strict {
                     operation: Strict::Equal,
                     policy: None,
@@ -1257,19 +1264,14 @@ impl Lowering<'_> {
         }
     }
 
-    /// One arithmetic or shift operation under its selected policy.
+    /// Lowers an arithmetic or shift operation under its overflow policy.
     ///
-    /// numeric_values.md, "Overflow policies": "Wrapping reduces
-    /// representable-range overflow modulo the selected carrier; Saturating
-    /// clamps it to carrier bounds", and "An overflow policy does not invent
-    /// a result for undefined operands such as an integer zero divisor". So
-    /// a Wrapping or Saturating add, subtract and multiply is total and owes
-    /// nothing, a divide and a remainder still owe their divisor, and a
-    /// Wrapping shift reduces its count and is total. What each one owes is
-    /// Terminal semantics' to say (`integer_policy_bridge`); this names the
-    /// operation and mints the obligation the operation carries. A
-    /// Saturating shift keeps the Exact count proof while selecting its
-    /// clamped value through the shared primitive computation.
+    /// Wrapping reduces overflow modulo the type width; Saturating clamps to
+    /// type bounds, without defining invalid operands like division by zero
+    /// (numeric_values.md). Wrapping/Saturating add, sub, mul, and Wrapping
+    /// shifts are total; divide and remainder still require safety checks
+    /// (`integer_policy_bridge`). Saturating left shifts keep the exact shift
+    /// count check and compute the clamped value via shared primitives.
     fn policy_operation(
         &mut self,
         strict: Strict,
@@ -1279,11 +1281,9 @@ impl Lowering<'_> {
         result: Option<ScalarType>,
         source: SourceOrigin,
     ) -> Checked<Value> {
-        // Wrapping reduces modulo `2^N` and saturating clamps to the
-        // carrier's range (`numeric_values.md`, "Width-indexed integers").
-        // Unbounded integers (`i`, `u`) have no fixed-width wrap or clamp
-        // range; parameter-width integers carry their symbolic `ScalarTerm`
-        // and `TrappingInteger` semantics directly.
+        // Wrapping and saturating require a fixed-width integer (numeric_values.md).
+        // Unbounded `i`/`u` are rejected; parameter-width integers keep their
+        // symbolic `ScalarTerm` and `TrappingInteger` rules.
         if result
             .and_then(|scalar| scalar.as_integer())
             .is_some_and(|integer| integer.width().is_none())
@@ -1325,7 +1325,7 @@ impl Lowering<'_> {
                 .map(Value::Scalar);
         }
         let operation = self.operation_identity(source);
-        // The total operations are the ones a clause's term names too.
+        // Emit total policy operations directly.
         if let Some(kind) = crate::policy::total(strict, policy, left, right) {
             return self.emit(operation, result, kind);
         }
@@ -1353,9 +1353,7 @@ impl Lowering<'_> {
                 right,
                 obligation: self.safety(operation, source)?,
             },
-            // The reader gives no other operation a policy-qualified result,
-            // `policy::total` named every total one above, and a Trapping
-            // operation is `trapping`'s.
+            // All total and Trapping operations are handled above; no other ops take a policy.
             (_, Policy::Trapping)
             | (
                 Strict::Add
@@ -1378,17 +1376,10 @@ impl Lowering<'_> {
         self.emit(operation, result, kind)
     }
 
-    /// One Trapping operation: its own `Trap` site.
-    ///
-    /// numeric_values.md, "Overflow policies": "Terminal carries it as one
-    /// `TrappingInteger` operation per primitive ... that is its own `Trap`
-    /// site", whose predicate is the exact primitive's ("result outside the
-    /// carrier, a zero divisor or signed `MIN / -1` ..., and a shift count
-    /// outside `0..width`"). The site owes coverage by the machine's
-    /// published `Trap` route like a `crash Trap;` (effects.md, "Guarded
-    /// crashes"); path facts that disprove the predicate discharge it with
-    /// no route. What the predicate is and what the result equals on normal
-    /// return are Terminal semantics' to say.
+    /// Lowers a `Trapping` arithmetic or shift op as a `TrappingInteger` `Trap`
+    /// site (numeric_values.md). Requires coverage by the machine's `Trap`
+    /// crash route unless path facts disprove the trap condition (effects.md).
+    /// Terminal semantics defines the trap condition and normal result.
     fn trapping(
         &mut self,
         operation: OperationId,
@@ -1443,9 +1434,8 @@ impl Lowering<'_> {
         )
     }
 
-    /// Body expressions and ranking observations use the same selected
-    /// arithmetic policy. Reconstructing an observation must not turn a
-    /// wrapping or saturating operation into exact arithmetic.
+    /// Lowers a strict or policy binary expression. Shared by bodies and
+    /// ranking observations so wrapping/saturating ops are not turned into exact ops.
     pub(super) fn strict_expression(
         &mut self,
         expression: &Expression,
@@ -1545,9 +1535,7 @@ impl Lowering<'_> {
             },
             Strict::Less => OperationKind::IntegerLessThan { left, right },
             Strict::LessOrEqual => OperationKind::IntegerLessOrEqual { left, right },
-            // `a > b` is `b < a`: both operands are already evaluated in
-            // authored order, so swapping the operand identities changes no
-            // evaluation.
+            // Lower `a > b` as `b < a`; operands were already evaluated left to right.
             Strict::Greater => OperationKind::IntegerLessThan {
                 left: right,
                 right: left,
@@ -1560,8 +1548,7 @@ impl Lowering<'_> {
         if strict != Strict::NotEqual {
             return self.emit(operation, result, kind);
         }
-        // `!=` is the negation of the equality: Terminal Psi has no
-        // inequality operation.
+        // Lower `!=` as `!(`==`)` since Terminal Psi has no inequality op.
         let Value::Scalar(equal) = self.emit(operation, Some(ScalarType::Boolean), kind)? else {
             return Err(self.internal("an equality produced no value"));
         };
@@ -1574,8 +1561,8 @@ impl Lowering<'_> {
     }
 }
 
-/// Realize the same primitive computation that defines a saturating shift's
-/// contract term. Each partial node gets the existing safety obligation.
+/// Emits the primitive ops defining a saturating shift, attaching safety checks
+/// to each partial step.
 struct IntegerOperations<'a, 'program> {
     lowering: &'a mut Lowering<'program>,
     source: SourceOrigin,

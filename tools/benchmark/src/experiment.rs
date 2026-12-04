@@ -582,13 +582,17 @@ pub(crate) fn stage_timings(text: &str) -> BTreeMap<String, f64> {
             && duration.is_finite()
             && duration >= 0.0
         {
-            // Observation counts belong to the measurement, not the stage
-            // identity. Runs with different counts must still compare.
+            // Observation counts and optional boundary-work summaries belong to
+            // the measurement, not the stage identity. Runs with different
+            // counts must still compare.
             let label = label.trim();
             let label = label
                 .rsplit_once("  [n=")
-                .and_then(|(label, count)| {
-                    count.strip_suffix(']')?.parse::<u64>().ok().map(|_| label)
+                .and_then(|(label, tail)| {
+                    let (count, suffix) = tail.split_once(']')?;
+                    count.parse::<u64>().ok()?;
+                    (suffix.is_empty() || (suffix.starts_with("  (") && suffix.ends_with(')')))
+                        .then_some(label)
                 })
                 .unwrap_or(label);
             *stages.entry(label.to_owned()).or_default() += duration;
@@ -750,9 +754,9 @@ mod tests {
     #[test]
     fn keeps_each_samples_stage_values_and_accumulates_repeated_labels() {
         let rows = stage_timings(
-            "  1.25 ms  Psi 05\n  2.75 ms  Psi 05  [n=2]\n garbage ms  bad\n NaN ms  bad\n",
+            "  1.25 ms  Psi 05\n  2.75 ms  Psi 05  [n=2]\n  1.00 ms  Psi 05  [n=1]  (12 prepared_bodies -> 240 lowered_instructions, 12k prepared_bodies/s)\n garbage ms  bad\n NaN ms  bad\n",
         );
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows["Psi 05"], 4.0);
+        assert_eq!(rows["Psi 05"], 5.0);
     }
 }

@@ -30,6 +30,10 @@ enum QualifierUse {
     Product,
     RootOperand(Option<String>),
     Description(String),
+    /// `Build::service`'s operand: an ordinary Build reference when the Build
+    /// is supplied that file, otherwise a Product reference resolved once the
+    /// product's dependencies are admitted.
+    Service,
 }
 
 impl<'source> FileQualifiers<'source> {
@@ -181,6 +185,12 @@ impl<'source> FileQualifiers<'source> {
             return;
         };
         if operation.uses_tests_facet() {
+            return;
+        }
+        if operation == BuildOperation::ServiceDescription {
+            if let Some(argument) = call.machine_arguments.first() {
+                self.mark_argument(trees, argument, &QualifierUse::Service);
+            }
             return;
         }
         for (position, argument) in call.machine_arguments.iter().enumerate() {
@@ -364,6 +374,7 @@ impl<'source> FileQualifiers<'source> {
                     FileQualifierRole::Description
                 }
                 QualifierUse::Description(_) => FileQualifierRole::Code,
+                QualifierUse::Service => FileQualifierRole::Description,
                 QualifierUse::RootOperand(schema) => {
                     if !named_record && !schema.as_deref().is_some_and(|name| traits.contains(name))
                     {

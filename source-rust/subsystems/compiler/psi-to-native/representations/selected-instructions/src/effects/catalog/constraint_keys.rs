@@ -306,6 +306,11 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedSubF32x4 => return self.rows.packed_sub_f32x4,
             MachineSemanticKind::PackedMulF32x4 => return self.rows.packed_mul_f32x4,
             MachineSemanticKind::PackedFmaF32x4 => return self.rows.packed_fma_f32x4,
+            MachineSemanticKind::PackedDot1F32x8 => return self.rows.packed_dot1_f32x8,
+            MachineSemanticKind::PackedDot1F32x64 => return self.rows.packed_dot1_f32x64,
+            MachineSemanticKind::PackedDot4F32x1024x2048 => {
+                return self.rows.packed_dot4_f32x1024x2048;
+            }
             MachineSemanticKind::PackedAbsDiffI16x8 => return self.rows.packed_abs_diff_i16x8,
             MachineSemanticKind::PackedMulI16x8 => return self.rows.packed_mul_i16x8,
             MachineSemanticKind::PackedTblU8x16 => return self.rows.packed_tbl_u8x16,
@@ -424,6 +429,11 @@ impl SelectedConstraintKeys {
                 return self.rows.packed_clmul_xor_u64x2_reg;
             }
             MachineSemanticKind::PackedAddF32x4Reg => return self.rows.packed_add_f32x4_reg,
+            MachineSemanticKind::ScalarFloatBinaryReg => return self.rows.scalar_float_binary_reg,
+            MachineSemanticKind::ScalarFloatUnaryReg => return self.rows.scalar_float_unary_reg,
+            MachineSemanticKind::ScalarFloatCompareReg => {
+                return self.rows.scalar_float_compare_reg;
+            }
             MachineSemanticKind::PackedSubF32x4Reg => return self.rows.packed_sub_f32x4_reg,
             MachineSemanticKind::PackedMulF32x4Reg => return self.rows.packed_mul_f32x4_reg,
             MachineSemanticKind::PackedFmaF32x4Reg => return self.rows.packed_fma_f32x4_reg,
@@ -485,6 +495,18 @@ impl SelectedConstraintKeys {
                 return self.rows.packed_pack_i32x4_pair_to_i16x8_saturating_reg;
             }
             MachineSemanticKind::PackedCopy128Reg => return self.rows.packed_copy_128_reg,
+            MachineSemanticKind::VZeroUpper => return self.rows.vzeroupper,
+            MachineSemanticKind::PackedLoad256 => return self.rows.packed_load_256,
+            MachineSemanticKind::PackedStore256 => return self.rows.packed_store_256,
+            MachineSemanticKind::PackedCopy256Reg => return self.rows.packed_copy_256_reg,
+            MachineSemanticKind::PackedSplatF32x8Reg => return self.rows.packed_splat_f32x8_reg,
+            MachineSemanticKind::PackedAddF32x8Reg => return self.rows.packed_add_f32x8_reg,
+            MachineSemanticKind::PackedSubF32x8Reg => return self.rows.packed_sub_f32x8_reg,
+            MachineSemanticKind::PackedMulF32x8Reg => return self.rows.packed_mul_f32x8_reg,
+            MachineSemanticKind::PackedFmaF32x8Reg => return self.rows.packed_fma_f32x8_reg,
+            MachineSemanticKind::PackedHsumF32x8ToF32Reg => {
+                return self.rows.packed_hsum_f32x8_to_f32_reg;
+            }
             MachineSemanticKind::PackedConcatU8x8Reg => return self.rows.packed_concat_u8x8_reg,
             MachineSemanticKind::PackedShuffleGeneralI16x8Reg => {
                 return self.rows.packed_shuffle_general_i16x8_reg;

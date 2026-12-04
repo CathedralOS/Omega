@@ -290,7 +290,7 @@ impl SelectedProviderPlanFacts {
     }
 
     pub fn identity_digest(&self) -> SelectedProviderClosureDigest {
-        let mut encoder = DomainDigestEncoder::new(b"omega.selected-provider-closure.sha256.v6\0");
+        let mut encoder = DomainDigestEncoder::new(b"omega.selected-provider-closure.blake3.v6\0");
         encoder.len(self.plans.len());
         for plan in &self.plans {
             encoder.bytes(plan.identity_digest().as_bytes());
@@ -410,7 +410,7 @@ impl SelectedProviderPlanFacts {
                 .any(|service| !resolution.upper_bound.contains(service))
             {
                 return Err(format!(
-                    "installation reach resolution for `{}` exceeds its published upper bound",
+                    "installation reach for `{}` exceeds its declared upper bound",
                     self.identity_text(resolution.requirement_identity)
                 ));
             }
@@ -742,7 +742,8 @@ impl SelectedProviderPlanFacts {
                 })
             {
                 return Err(
-                    "closed external requirement shadows another selected coordinate".into(),
+                    "closed external requirement conflicts with another selected requirement"
+                        .into(),
                 );
             }
         }
@@ -799,7 +800,12 @@ impl SelectedProviderPlanFacts {
                 .identities
                 .text(service.identity)
                 .filter(|identity| !identity.is_empty())
-                .ok_or_else(|| format!("root installation reach lost service {:?}", service.id))
+                .ok_or_else(|| {
+                    format!(
+                        "internal compiler error: root installation reach is missing service {:?}",
+                        service.id
+                    )
+                })
         };
         let mut services = module
             .interfaces
@@ -884,7 +890,7 @@ impl SelectedProviderPlanFacts {
             })
         {
             return Err(format!(
-                "installation reach requirement `{requirement_identity}` is realized by more than one selected provider plan, none under provider plan {provider_plan_report_identity:#018x}"
+                "installation reach requirement `{requirement_identity}` is provided by multiple plans, none matching plan {provider_plan_report_identity:#018x}"
             ));
         }
         Err(format!(
@@ -939,7 +945,7 @@ impl SelectedProviderPlanCandidate {
         )?;
         if recovered.recovery_candidate() != self {
             return Err(
-                "recovered provider closure is not canonical or lost a retained field".to_owned(),
+                "internal compiler error: recovered provider set is not normalized or is missing a saved field".to_owned(),
             );
         }
         Ok(recovered)

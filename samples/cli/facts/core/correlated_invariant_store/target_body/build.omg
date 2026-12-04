@@ -6,14 +6,17 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::arm_entry);
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::x86_entry);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::arm_entry);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::arm_entry);
     Build::select_provider::<|app|::SelectedBodyCheck, |app|::X86BodyCheck>(builder, windows_x86_64);
     Build::select_provider::<|app|::SelectedAdvance, |app|::X86Advance>(builder, windows_x86_64);
     Build::select_provider::<|app|::SelectedBodyCheck, |app|::X86BodyCheck>(builder, linux_x86_64);
     Build::select_provider::<|app|::SelectedAdvance, |app|::X86Advance>(builder, linux_x86_64);
     Build::select_provider::<|app|::SelectedBodyCheck, |app|::ArmBodyCheck>(builder, macos_arm64);
-    Build::select_provider::<|app|::SelectedBodyCheck, |app|::ArmBodyCheck>(builder, macos_x86_64);
+    Build::select_provider::<|app|::SelectedBodyCheck, |app|::X86BodyCheck>(builder, macos_x86_64);
     Build::select_provider::<|app|::SelectedAdvance, |app|::ArmAdvance>(builder, macos_arm64);
-    Build::select_provider::<|app|::SelectedAdvance, |app|::ArmAdvance>(builder, macos_x86_64);
+    Build::select_provider::<|app|::SelectedAdvance, |app|::X86Advance>(builder, macos_x86_64);
     Build::select_provider::<|app|::SelectedBodyCheck, |app|::ArmBodyCheck>(builder, linux_arm64);
+    Build::select_provider::<|app|::SelectedBodyCheck, |app|::ArmBodyCheck>(builder, windows_arm64);
     Build::select_provider::<|app|::SelectedAdvance, |app|::ArmAdvance>(builder, linux_arm64);
+    Build::select_provider::<|app|::SelectedAdvance, |app|::ArmAdvance>(builder, windows_arm64);
 }

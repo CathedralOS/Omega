@@ -18,33 +18,33 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Pair requires left <= right, { left: u64; right: u64; }
 data Storage { pair: Pair; }
 
-machine walk(storage: @mutable Storage, choose_left: bool) {
+machine walk(storage: @mutable Storage, choose_left: bool) terminates? {
     transition choose_left {
         true -> seed_left(storage),
         false -> seed_right(storage)
     }
-    machine first(storage: @mutable Storage) {
+    machine first(storage: @mutable Storage) terminates? {
         transition true { true -> second(storage), false -> done(storage) }
     }
-    machine second(storage: @mutable Storage) {
+    machine second(storage: @mutable Storage) terminates? {
         transition true { true -> first(storage), false -> done(storage) }
     }
-    machine seed_left(storage: @mutable Storage) {
+    machine seed_left(storage: @mutable Storage) terminates? {
         storage.pair = Pair { left: 1, right: 2 };
         transition true { true -> first(storage), false -> first(storage) }
     }
-    machine seed_right(storage: @mutable Storage) {
+    machine seed_right(storage: @mutable Storage) terminates? {
         storage.pair = Pair { right: 2, left: 1 };
         transition true { true -> second(storage), false -> second(storage) }
     }
     machine done(storage: @mutable Storage) {
-        storage.pair.left = 2;
+        storage.pair = Pair { left: 2, right: 2 };
     }
 }
 
 data Main { storage: Storage; hits: i32 in |numeric_policy|::Wrapping; }
 
-machine exercise(main: @mutable Main) {
+machine exercise(main: @mutable Main) terminates? {
     main.hits = 0i32 as + |numeric_policy|::Wrapping;
     walk(@mutable main.storage, true);
     transition main.storage.pair.left == 2 {
@@ -56,7 +56,7 @@ machine exercise(main: @mutable Main) {
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() {
+machine entry_start() terminates? {
     let mutable entry_storage: Main;
     exercise(@mutable entry_storage);
 }

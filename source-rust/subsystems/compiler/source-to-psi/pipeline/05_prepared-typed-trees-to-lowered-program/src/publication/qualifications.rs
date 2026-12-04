@@ -1,6 +1,5 @@
-//! Publish the declared meaning of each qualification once, and intern the
-//! complete sets used by lowering. Source handles are construction coordinates;
-//! only exact application identities and module-local domain IDs leave this stage.
+//! Publishes domain declarations and interns qualification sets for lowering.
+//! Only canonical application identities and module-local domain IDs leave this stage.
 
 use semantic_vocabulary::{
     DomainSemanticId, MachineId, ScalarDomainId, ScalarQualificationSetId, ScalarType,
@@ -18,8 +17,8 @@ use terminal_psi::{
 use crate::body::{DomainInstance, DomainSet, Policy, Qualification, ValueType};
 use crate::{Unserved, refuse};
 
-/// Structural declarations retain the exact source and carrier that produced
-/// each row. The qualification owner extends this catalog during lowering.
+/// Structural domain declarations paired with the source instance and type that
+/// created each entry.
 #[derive(Default)]
 pub(crate) struct StructuralDomains {
     pub declarations: Vec<StructuralDomainDeclaration>,
@@ -45,7 +44,7 @@ pub(crate) fn domain_identity(
     Ok(identities.intern(&identity))
 }
 
-/// Preserve the evaluator's reason at a use that needs the selected plan.
+/// Appends the access-plan evaluator's failure reason to `refusal`.
 pub(crate) fn explain_policy_refusal(
     policy: &crate::source_state::domain::DomainAccessPolicy,
     mut refusal: terminal_check_tables::Refusal,
@@ -58,9 +57,7 @@ pub(crate) fn explain_policy_refusal(
     refusal
 }
 
-/// Publish the complete evaluated rules after callable declarations exist.
-/// Binding here uses the same source records and application commitments as
-/// normal lowering; the snapshot's descriptive bytes alone grant nothing.
+/// Binds evaluated domain access rules once callable declarations exist.
 pub(crate) fn publish_access_plans(
     diagnostic: MachineId,
     source: &crate::read::Program<'_>,
@@ -115,8 +112,7 @@ pub(crate) fn publish_access_plans(
             let Some(policy) = &definition.access_policy else {
                 continue;
             };
-            // This route publishes ordinary value operations. A domain with
-            // pending backing still travels opaquely with no issuer routes.
+            // Domains with unevaluated access plans stay opaque with no issuer routes.
             let Ok(checked) = policy.plan_without_supply() else {
                 continue;
             };
@@ -248,12 +244,12 @@ pub(crate) struct Qualifications {
     domains: Vec<(DomainInstance, ScalarDomainId)>,
     policies: Vec<(ScalarType, Policy, ScalarDomainId)>,
     issuers: Vec<(MachineId, ScalarDomainId, u32)>,
-    /// The module's structural domain catalog, in identity order.
+    /// Structural domain catalog in ID order.
     pub structural: Vec<StructuralDomainDeclaration>,
-    /// Each used record domain by its declaration, and its catalog identity.
+    /// Used record domains keyed by source instance and structural type.
     structural_domains: Vec<(DomainInstance, StructuralTypeId, StructuralDomainId)>,
     structural_issuers: Vec<(MachineId, StructuralDomainId, u32)>,
-    /// Explicit structural casts, in machine and edge order.
+    /// Explicit structural casts in machine and edge order.
     pub structural_changes: Vec<StructuralQualificationChange>,
 }
 
@@ -262,11 +258,9 @@ struct EstablishmentRoutes {
     issuers: Vec<(MachineId, u32)>,
 }
 
-/// A domain's issuer restriction in canonical order, and each body that may
-/// issue through it with the ordinal of its route there. `None` is no
-/// restriction; `Some` of nothing permits nobody. One builder serves both
-/// domain families, so a scalar and a record domain written the same way
-/// have the same routes.
+/// Builds a domain's sorted issuer routes and maps each authorized machine to
+/// its route ordinal. `None` allows anyone; `Some([])` allows nobody. Shared by
+/// scalar and record domains.
 fn establishment_routes(
     typed: &crate::source_state::TypedTrees,
     source: &crate::read::Program<'_>,
@@ -293,8 +287,8 @@ fn establishment_routes(
         match route {
             source_declarations::DomainEstablishmentRoute::ExactMachine { machine } => {
                 for (body, symbol) in source.symbols.iter() {
-                    // The checked callable declaration names this same template
-                    // for a specialization. A nested body has its own template.
+                    // Match both the template itself and its specializations (nested
+                    // bodies keep their own template).
                     if symbol == machine
                         || typed
                             .executable_application_template(*symbol)
@@ -452,7 +446,7 @@ impl Qualifications {
             .map(|(_, id)| *id)
     }
 
-    /// The module identity assigned to this domain application on its exact carrier.
+    /// Returns the module domain ID for `instance` on `carrier`.
     pub(crate) fn structural_domain_id(
         &self,
         instance: DomainInstance,
@@ -559,8 +553,7 @@ impl Qualifications {
             typed.symbols.source_files(),
         ) {
             Ok(sources) => sources,
-            // An invocation-local identity is not a portable claim about
-            // anonymous source. `nominal` retains that exact local scope.
+            // Invocation-local identities do not need portable source hashes.
             Err(_) if result.identities.is_invocation_scoped() => Vec::new(),
             Err(detail) => {
                 return Err(terminal_check_tables::Refusal {
@@ -582,9 +575,8 @@ impl Qualifications {
                 Unserved::Declaration(detail),
             )
         };
-        // The same logical domain can be displayed by several descriptor
-        // carriers. Prepare its semantic ID once; each carrier still retains
-        // its own declaration and must pass the existing theory comparison.
+        // Assign one semantic ID per logical domain even when multiple descriptor
+        // types use it; each type still keeps its own declaration.
         let mut structural_instances: Vec<_> = source
             .declared_domains
             .iter()
@@ -597,8 +589,7 @@ impl Qualifications {
             .into_iter()
             .map(|instance| (instance, None))
             .collect();
-        // Byte descriptor carriers can already own a domain before the other
-        // declarations are lowered. Keep that exact application as well.
+        // Keep byte-descriptor domains declared before this pass.
         let mut applications = result
             .structural_domains
             .iter()
@@ -615,8 +606,7 @@ impl Qualifications {
 
         for declared in &source.declared_domains {
             let symbol = declared.instance;
-            // The reader visits the declaration's applied carrier before adding
-            // the declaration itself, including domains supplied by an alias.
+            // Base carrier domains (including aliases) are declared before `declared`.
             let mut required_memberships = declared
                 .required_memberships
                 .members()
@@ -825,11 +815,9 @@ impl Qualifications {
                     .push((symbol, primitive_carrier, struct_id));
             }
         }
-        // An addressable `PrimitiveScalar` storage home carries the same scalar
-        // domains as the SSA values stored in it. Publish a matching structural
-        // domain mirror on each qualified primitive carrier so `EstablishPrimitiveLocal`
-        // and primitive storage checks see the exact same theory, routes and
-        // access policy.
+        // Mirror scalar domains onto qualified `PrimitiveScalar` storage types
+        // so `EstablishPrimitiveLocal` and storage checks see the same predicates,
+        // routes, and access policy.
         for (carrier, record) in source.records.iter() {
             let crate::StorageShape::PrimitiveScalar {
                 scalar_type,
@@ -981,9 +969,8 @@ impl Qualifications {
             .ok_or_else(|| unavailable("semantic domain identity overflow"))
     }
 
-    /// A cast's predicate/issuer completion and a result's forwarding retain
-    /// their exact values and edges. The checker judges them against the
-    /// declared theory and actual callable, independently of the reader.
+    /// Records scalar return and cast-completion qualification entries for
+    /// `machine` so the checker can verify each domain against its issuer rules.
     pub fn complete(
         &mut self,
         machine: &terminal_psi::TerminalMachine,
@@ -1114,9 +1101,8 @@ impl Qualifications {
         Ok(())
     }
 
-    /// Retain the generic predicate over the domain's own carrier for
-    /// declaration formation. Field sites separately prove the same clauses
-    /// at their declared storage paths (`RecordType::requires`).
+    /// Declares a structural domain with its generic predicate (`RecordType::requires`
+    /// separately checks field sites at their storage paths).
     fn declare_structural(
         &mut self,
         diagnostic: MachineId,
@@ -1140,8 +1126,7 @@ impl Qualifications {
         };
         let definition =
             source.domain_theory_in_scope(diagnostic, symbol, declared.schema_source())?;
-        // A complete empty theory has an explicit Truth predicate in the
-        // saved representation. None continues to mean unavailable theory.
+        // Empty complete theories store explicit `Truth`; `None` means unavailable.
         let predicate = declared
             .predicate
             .clone()
@@ -1185,11 +1170,8 @@ impl Qualifications {
         } else {
             identity
         };
-        // A governed domain's access plan decides who may issue it. An
-        // evaluated plan reads as its routes below; a plan nobody has run
-        // shows no machine to be an issuer, so the lowered form permits
-        // nobody. Its values still pass whole through formals, results and
-        // fields.
+        // An unevaluated access plan permits no issuers (`Some([])`), while
+        // existing values still pass whole through parameters, results, and fields.
         let planned = matches!(
             definition.issuance(),
             crate::source_state::domain::DomainIssuance::Planned(_)
@@ -1262,8 +1244,7 @@ impl Qualifications {
         Ok(())
     }
 
-    /// The whole-value domains a record type carries, sorted. A policy has no
-    /// meaning on a record.
+    /// Returns the sorted structural domain IDs for `carrier`, rejecting policies.
     pub fn structural(
         &self,
         machine: MachineId,
@@ -1293,8 +1274,8 @@ impl Qualifications {
         Ok(domains)
     }
 
-    /// The establishment row `machine` owes for each routed domain a cast in
-    /// it adds: the route it issues by. A route-free domain needs none.
+    /// Returns the issuer route entries `machine` can claim for each routed domain
+    /// in `added`; unrestricted domains need none.
     pub fn structural_establishments(
         &self,
         machine: MachineId,
@@ -1316,8 +1297,8 @@ impl Qualifications {
                 .find(|(issuer, domain, _)| *issuer == machine && *domain == *id)
                 .map(|(_, _, route)| *route)
             else {
-                // An absent issuer row claims no new authority. The receiver
-                // must prove an existing fact on this cast's exact source.
+                // Non-issuers claim no route; the checker must prove the domain
+                // already holds on the cast source.
                 continue;
             };
             rows.push(terminal_psi::ResultQualificationEstablishment { domain: *id, route });

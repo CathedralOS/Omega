@@ -73,11 +73,11 @@ pub(crate) fn normalize(
                 && program.package_qualified_type_identity(plain(first))
                     != program.package_qualified_type_identity(plain(found))
             {
-                return Err(Diagnostic::error(
-                    "domain membership has conflicting declared carrier contexts",
-                )
-                .with_refusal_kind(TypingRefusalKind::DomainMembershipInvalid)
-                .with_source_span(source_span));
+                return Err(
+                    Diagnostic::error("domain membership has conflicting base types")
+                        .with_refusal_kind(TypingRefusalKind::DomainMembershipInvalid)
+                        .with_source_span(source_span),
+                );
             }
             if !carriers.contains(&found) {
                 carriers.push(found);
@@ -137,7 +137,7 @@ pub(crate) fn normalize(
                     .map_err(|error| error.with_source_span(source_span))?;
                 if selected.is_some_and(|earlier| earlier != domain.symbol) {
                     return Err(Diagnostic::error(
-                        "domain membership selects different declarations in its carrier contexts",
+                        "domain membership resolves to different declarations in its base type contexts",
                     )
                     .with_refusal_kind(TypingRefusalKind::DomainMembershipInvalid)
                     .with_source_span(source_span));
@@ -159,7 +159,7 @@ pub(crate) fn normalize(
         {
             if resolved.selected_symbol() != *domain {
                 return Err(Diagnostic::error(
-                    "copied contract membership changes its authored domain declaration",
+                    "internal compiler error: copied contract membership changed its resolved domain declaration",
                 )
                 .with_refusal_kind(TypingRefusalKind::DomainMembershipInvalid));
             }

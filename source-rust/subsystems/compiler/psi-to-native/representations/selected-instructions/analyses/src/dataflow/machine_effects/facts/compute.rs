@@ -279,16 +279,16 @@ fn compute_instruction(
         instruction: instruction.id,
         kind: instruction.kind,
         constraint: instruction.constraint,
-        unit_uses: instruction.implicit_uses.clone(),
-        unit_defs: instruction.implicit_defs.clone(),
-        unit_clobbers: instruction.clobbers.clone(),
+        unit_uses: register_model::RegisterUnitList::from_slice(&instruction.implicit_uses),
+        unit_defs: register_model::RegisterUnitList::from_slice(&instruction.implicit_defs),
+        unit_clobbers: register_model::RegisterUnitList::from_slice(&instruction.clobbers),
         memory: declaration.memory,
         trap: declaration.trap,
         barrier: declaration.barrier,
         call: declaration.call,
         cleanup: declaration.cleanup,
         provenance: instruction.provenance.clone(),
-        alternatives: declaration.alternatives.clone(),
+        alternatives: std::sync::Arc::clone(&declaration.alternatives),
     })
 }
 
@@ -582,6 +582,11 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedSubF32x4 => MachineSemanticKind::PackedSubF32x4,
         SelectedInstructionKind::PackedMulF32x4 => MachineSemanticKind::PackedMulF32x4,
         SelectedInstructionKind::PackedFmaF32x4 => MachineSemanticKind::PackedFmaF32x4,
+        SelectedInstructionKind::PackedDot1F32x8 => MachineSemanticKind::PackedDot1F32x8,
+        SelectedInstructionKind::PackedDot1F32x64 => MachineSemanticKind::PackedDot1F32x64,
+        SelectedInstructionKind::PackedDot4F32x1024x2048 => {
+            MachineSemanticKind::PackedDot4F32x1024x2048
+        }
         SelectedInstructionKind::PackedAbsDiffI16x8 => MachineSemanticKind::PackedAbsDiffI16x8,
         SelectedInstructionKind::PackedMulI16x8 => MachineSemanticKind::PackedMulI16x8,
         SelectedInstructionKind::PackedTblU8x16 => MachineSemanticKind::PackedTblU8x16,
@@ -696,6 +701,15 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
             MachineSemanticKind::PackedClmulXorU64x2Reg
         }
         SelectedInstructionKind::PackedAddF32x4Reg => MachineSemanticKind::PackedAddF32x4Reg,
+        SelectedInstructionKind::ScalarFloatBinaryReg { .. } => {
+            MachineSemanticKind::ScalarFloatBinaryReg
+        }
+        SelectedInstructionKind::ScalarFloatUnaryReg { .. } => {
+            MachineSemanticKind::ScalarFloatUnaryReg
+        }
+        SelectedInstructionKind::ScalarFloatCompareReg { .. } => {
+            MachineSemanticKind::ScalarFloatCompareReg
+        }
         SelectedInstructionKind::PackedSubF32x4Reg => MachineSemanticKind::PackedSubF32x4Reg,
         SelectedInstructionKind::PackedMulF32x4Reg => MachineSemanticKind::PackedMulF32x4Reg,
         SelectedInstructionKind::PackedFmaF32x4Reg => MachineSemanticKind::PackedFmaF32x4Reg,
@@ -758,6 +772,18 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
             MachineSemanticKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg
         }
         SelectedInstructionKind::PackedCopy128Reg => MachineSemanticKind::PackedCopy128Reg,
+        SelectedInstructionKind::VZeroUpper => MachineSemanticKind::VZeroUpper,
+        SelectedInstructionKind::PackedLoad256 { .. } => MachineSemanticKind::PackedLoad256,
+        SelectedInstructionKind::PackedStore256 { .. } => MachineSemanticKind::PackedStore256,
+        SelectedInstructionKind::PackedCopy256Reg => MachineSemanticKind::PackedCopy256Reg,
+        SelectedInstructionKind::PackedSplatF32x8Reg => MachineSemanticKind::PackedSplatF32x8Reg,
+        SelectedInstructionKind::PackedAddF32x8Reg => MachineSemanticKind::PackedAddF32x8Reg,
+        SelectedInstructionKind::PackedSubF32x8Reg => MachineSemanticKind::PackedSubF32x8Reg,
+        SelectedInstructionKind::PackedMulF32x8Reg => MachineSemanticKind::PackedMulF32x8Reg,
+        SelectedInstructionKind::PackedFmaF32x8Reg => MachineSemanticKind::PackedFmaF32x8Reg,
+        SelectedInstructionKind::PackedHsumF32x8ToF32Reg => {
+            MachineSemanticKind::PackedHsumF32x8ToF32Reg
+        }
         SelectedInstructionKind::PackedConcatU8x8Reg => MachineSemanticKind::PackedConcatU8x8Reg,
         SelectedInstructionKind::PackedShuffleGeneralI16x8Reg { .. } => {
             MachineSemanticKind::PackedShuffleGeneralI16x8Reg

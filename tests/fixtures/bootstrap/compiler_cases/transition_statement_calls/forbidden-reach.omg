@@ -1,0 +1,5 @@
+boundary trait Device {}
+machine touch() reaches Device {}
+machine main() -> u8 reaches none {
+    transition true { true -> { touch(); 42 }, _ -> 7 }
+}

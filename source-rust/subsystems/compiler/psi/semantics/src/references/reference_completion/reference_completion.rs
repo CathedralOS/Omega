@@ -31,8 +31,12 @@ pub struct ReferenceCompletionOccurrence<'a, Identity> {
 }
 
 /// Determine whether every path from this loan's formation to this return
-/// explicitly closes all its remaining carrier names. An edge captures its
-/// arguments before cleanup, so a forwarded name keeps the path open.
+/// closes all its remaining carrier names. An edge closes a path by explicit
+/// cleanup; an edge captures its arguments before cleanup, so a forwarded name
+/// keeps the path open. A path also closes where the loan's last use has
+/// passed: no carrier name survives there on any arrival and the loan is no
+/// longer live, so its loan has ended (ownership.md: a local's loan closes
+/// after its last use).
 pub fn disposed_reference_on_return(
     machine: &terminal_psi::TerminalMachine,
     types: &[StructuralTypeDeclaration],
@@ -69,15 +73,36 @@ pub fn disposed_reference_on_return(
     {
         return closes_names(at, cleanup);
     }
+    // A cut ends the loan without cleanup once no name can carry it there and
+    // nothing later demands it.
+    let ended = |position: DescriptorPosition| {
+        !lifetime.live.contains(&position)
+            && lifetime
+                .surviving
+                .get(&position)
+                .is_none_or(BTreeSet::is_empty)
+            && lifetime
+                .authorized
+                .get(&position)
+                .is_none_or(BTreeSet::is_empty)
+            && lifetime
+                .demanded
+                .get(&position)
+                .is_none_or(BTreeSet::is_empty)
+    };
     let Some(flow) = flow else { return false };
     let mut pending = vec![formed_in];
     let mut visited = BTreeSet::new();
-    let mut found_cleanup = false;
+    let mut found_end = false;
     while let Some(id) = pending.pop() {
         if !visited.insert(id) {
             continue;
         }
         if id == at.0 {
+            if ended(at) {
+                found_end = true;
+                continue;
+            }
             return false;
         }
         let Some(block) = machine.block(&id) else {
@@ -87,6 +112,10 @@ pub fn disposed_reference_on_return(
             return false;
         };
         let before = (id, end);
+        if ended(before) {
+            found_end = true;
+            continue;
+        }
         let Some(step) = flow.get(&before) else {
             return false;
         };
@@ -107,13 +136,13 @@ pub fn disposed_reference_on_return(
                     .get(&before)
                     .is_some_and(|names| edge.transport_locations(names, false, true).is_empty());
             if closed {
-                found_cleanup = true;
+                found_end = true;
             } else {
                 pending.push(target);
             }
         }
     }
-    found_cleanup
+    found_end
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

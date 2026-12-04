@@ -20,7 +20,9 @@ use system::{atomic, installed_interrupt, memory_fence, port_write};
 use byte_loops::{
     compare_byte_sequences, copy_bytes, encoded_scalar, scan_byte_sequence, zero_bytes,
 };
-use float_forms::{float_bits, float_result_policy, floating_control, ieee_float_arithmetic};
+use float_forms::{
+    float_bits, float_result_policy, floating_control, ieee_float_arithmetic, scalar_float_reg,
+};
 
 pub use branch_forms::{
     encode_x86_64_selected_i64_less_than_branch_form, encode_x86_64_selected_nonzero_branch_form,
@@ -193,6 +195,9 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedSubI32x4
             | SelectedInstructionKind::PackedMulF32x4
             | SelectedInstructionKind::PackedFmaF32x4
+            | SelectedInstructionKind::PackedDot1F32x8
+            | SelectedInstructionKind::PackedDot1F32x64
+            | SelectedInstructionKind::PackedDot4F32x1024x2048
             | SelectedInstructionKind::PackedWidenI16x4ToI32x4
             | SelectedInstructionKind::PackedWidenLowI16x8ToI32x4
             | SelectedInstructionKind::PackedWidenHighI16x8ToI32x4
@@ -257,6 +262,16 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedBitOrU32x4Reg
             | SelectedInstructionKind::PackedAddU32x4Reg
             | SelectedInstructionKind::PackedCopy128Reg
+            | SelectedInstructionKind::VZeroUpper
+            | SelectedInstructionKind::PackedLoad256 { .. }
+            | SelectedInstructionKind::PackedStore256 { .. }
+            | SelectedInstructionKind::PackedCopy256Reg
+            | SelectedInstructionKind::PackedSplatF32x8Reg
+            | SelectedInstructionKind::PackedAddF32x8Reg
+            | SelectedInstructionKind::PackedSubF32x8Reg
+            | SelectedInstructionKind::PackedMulF32x8Reg
+            | SelectedInstructionKind::PackedFmaF32x8Reg
+            | SelectedInstructionKind::PackedHsumF32x8ToF32Reg
     )
 }
 
@@ -295,6 +310,9 @@ pub fn encode_x86_64_selected_form(
     }
     if let SelectedInstructionKind::NearestIeeeFloatArithmetic { form } = kind {
         return ieee_float_arithmetic::encode(physical, form, alternative, operands);
+    }
+    if scalar_float_reg::is_scalar_float_reg(kind) {
+        return scalar_float_reg::encode(physical, kind, alternative, operands);
     }
     if let SelectedInstructionKind::FloatResultPolicy { form } = kind {
         return float_result_policy::encode(physical, form, alternative, operands);
@@ -352,6 +370,9 @@ pub fn validate_x86_64_selected_form_encoding(
     }
     if let SelectedInstructionKind::NearestIeeeFloatArithmetic { form } = kind {
         return ieee_float_arithmetic::validate(physical, form, alternative, operands, bytes);
+    }
+    if scalar_float_reg::is_scalar_float_reg(kind) {
+        return scalar_float_reg::validate(physical, kind, alternative, operands, bytes);
     }
     if let SelectedInstructionKind::FloatResultPolicy { form } = kind {
         return float_result_policy::validate(physical, form, alternative, operands, bytes);

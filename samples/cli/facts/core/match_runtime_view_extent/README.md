@@ -11,7 +11,7 @@ establishes that requirement only.
 
 Each program owns `chosen: [i64; 4] = [3, 17, 18, 19]` and
 `other: [i64; 6] = [7, 23, 24, 25, 26, 27]`. The arms lend whole arrays of
-different extents, `@mutable chosen` and `@mutable other`, to one `@mutable [i64]` view, so
+different extents, `@mutable chosen[..]` and `@mutable other[..]`, to one `@mutable [i64]` view, so
 the view's length is 4 or 6 depending on the flag. `choose(counter, flag)`
 requires `counter == 0` and sets it to 1, so the subject runs once. The consumer
 computes `selected.length - 1` (proved from the join's extent, at least 4) and
@@ -36,7 +36,7 @@ constant length, or the wrong backing traps.
 | target body | [main](target_body/main.omg) | [invalid](invalid_target_body/main.omg) | Build selects `X86Apply` or `ArmApply` for `SelectedApply::apply`; each checks its target tag (17 / 29) first |
 
 Each twin replaces the `true` arm's array with `let mutable empty: [i64; 0] = [];`
-and `@mutable empty`, so one arm records extent 0. The consumer's `selected.length - 1`
+and `@mutable empty[..]`, so one arm records extent 0. The consumer's `selected.length - 1`
 then has no proof and the twin rejects with ``local `last` may overflow `u64`:
 the operands are not provably in range``. The twin keeps both arms whole-array
 loans, so it reaches the join's extent rather than the arm compatibility check.

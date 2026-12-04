@@ -494,3 +494,65 @@ fn a_float_literal_lowers_to_its_own_bits() {
         }
     }
 }
+
+#[test]
+fn elided_mutable_local_view_rebinding_uses_common_intersection() {
+    // Positive: elided and inferred mutable locals accept views from distinct
+    // input lifetimes for reads, calls, reborrows, and call-result rebinding;
+    // returning under `'a` succeeds when every assignment carries `'a`.
+    let positive = "machine read_first(view: @[u8]) -> u8 requires view.length > 0 { view[0] }
+machine identity<'s>(view: @'s [u8]) -> @'s [u8]
+requires view.length > 0 ensures result.length > 0 { view }
+machine inspect_ref(view: @@[u8]) {}
+machine rebind_elided<'a, 'b>(first: @'a [u8], second: @'b [u8]) -> u8
+requires first.length > 0 && second.length > 0 {
+    let mutable cursor: @[u8] = first;
+    cursor = second;
+    inspect_ref(@cursor);
+    cursor = identity(first);
+    read_first(cursor)
+}
+machine return_same_lifetime<'a>(first: @'a [u8], second: @'a [u8]) -> @'a [u8] {
+    let mutable cursor: @[u8] = first;
+    cursor = second;
+    cursor
+}";
+    Program::of(positive).judged(|_| {}).accepted();
+
+    // Negative 1: returning an elided mutable local under `'a` rejects when a
+    // reaching assignment carries `'b`.
+    let bad_return = "machine escape<'a, 'b>(first: @'a [u8], second: @'b [u8]) -> @'a [u8] {
+    let mutable cursor: @[u8] = first;
+    cursor = second;
+    cursor
+}";
+    let err = Program::try_of(&[("product/main.omg", bad_return)])
+        .err()
+        .expect("returning a view rebound to 'b under 'a must be refused");
+    assert_eq!(err.stage, "lowering", "{err:?}");
+
+    // Negative 2: storing an elided mutable local into `@mutable @'a [u8]`
+    // rejects when a reaching assignment carries `'b`.
+    let bad_store =
+        "machine store_escape<'a, 'b>(first: @'a [u8], second: @'b [u8], out: @mutable @'a [u8]) {
+    let mutable cursor: @[u8] = first;
+    cursor = second;
+    $out = cursor;
+}";
+    let err = Program::try_of(&[("product/main.omg", bad_store)])
+        .err()
+        .expect("storing a view rebound to 'b into @'a [u8] must be refused");
+    assert_eq!(err.stage, "lowering", "{err:?}");
+
+    // Negative 3: an explicitly annotated mutable local stays pinned to `'a`.
+    let bad_explicit = "machine pinned<'a, 'b>(first: @'a [u8], second: @'b [u8]) -> u8
+requires first.length > 0 && second.length > 0 {
+    let mutable cursor: @'a [u8] = first;
+    cursor = second;
+    cursor[0]
+}";
+    let err = Program::try_of(&[("product/main.omg", bad_explicit)])
+        .err()
+        .expect("explicitly annotated @'a [u8] local must stay pinned to 'a");
+    assert_eq!(err.stage, "lowering", "{err:?}");
+}

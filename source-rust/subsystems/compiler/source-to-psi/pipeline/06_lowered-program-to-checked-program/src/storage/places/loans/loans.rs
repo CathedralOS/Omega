@@ -189,6 +189,10 @@ struct Formed {
     /// For the narrower region a returned reference retains, the call that
     /// formed it. That call's own argument loans cover it only for the call.
     returned_by: Option<InvocationId>,
+    /// For a loan an edge forms into a successor's parameter, that parameter.
+    /// Until the successor first names it, the loan only reserves its storage
+    /// (`reserved_before_use`).
+    holder: Option<semantic_vocabulary::PlaceId>,
 }
 
 #[derive(Clone, Copy)]
@@ -435,7 +439,37 @@ pub(crate) fn reference_graph_with_generic_calls<'r>(
                         | terminal_psi::OperationKind::EstablishElementView { .. }
                         | terminal_psi::OperationKind::EstablishMutableElementView { .. }
                         | terminal_psi::OperationKind::ReleaseReference { .. }
-                )
+                ) || terminal_psi::direct_call_parts(&operation.kind).is_some_and(|call| {
+                    module.machine(call.callee).is_some_and(|callee| {
+                        !callee.blocks.is_empty()
+                            && callee.contract.published_writes.as_ref().is_some_and(|writes| {
+                                writes.iter().any(|(ordinal, fields)| {
+                                    let Some((
+                                        terminal_psi::BoundaryParameterKind::Structural,
+                                        position,
+                                    )) = callee.contract.write_formal(*ordinal)
+                                    else {
+                                        return false;
+                                    };
+                                    let Some(formal) = callee.structural_parameters.get(position)
+                                    else {
+                                        return false;
+                                    };
+                                    let path: Vec<_> = fields
+                                        .iter()
+                                        .copied()
+                                        .map(semantic_vocabulary::CanonicalStructuralPathSegment::Field)
+                                        .collect();
+                                    terminal_semantics::canonical_structural_path_tip(
+                                        module.types.structural_types.iter(),
+                                        formal.structural_type,
+                                        &path,
+                                    )
+                                    .is_some_and(|decl| decl.shape.sum_cases().is_some())
+                                })
+                            })
+                    })
+                })
             })
         });
     if !demanded {
@@ -752,6 +786,20 @@ impl<'a> super::Storage<'a> {
                     ) {
                         if self.borrows_stored_input_through(references, loan, earlier)
                             || self.borrows_stored_input_through(references, earlier, loan)
+                            || self.borrows_stored_view_through(
+                                loan,
+                                earlier,
+                                &formed,
+                                post_loans.by_obligation,
+                            )
+                            || self.borrows_stored_view_through(
+                                earlier,
+                                loan,
+                                &formed,
+                                post_loans.by_obligation,
+                            )
+                            || self.write_only_call_spares(loan, earlier)
+                            || self.write_only_call_spares(earlier, loan)
                         {
                             continue;
                         }

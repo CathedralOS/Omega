@@ -1419,3 +1419,124 @@ public machine main() crashes? Trap {{
     );
     assert_silent_return_under_each_selection(&source);
 }
+
+#[test]
+fn avx2_f32_dot_products_match_psi_and_native() {
+    let a64: [f32; 64] = std::array::from_fn(|k| (k % 5) as f32 - 2.0);
+    let b128: [f32; 128] = std::array::from_fn(|k| ((k % 7) as f32) * 0.5 - 1.5);
+    let expected_dot64 = |off: usize| -> f32 {
+        let clamped = off.min(64);
+        (0..64).map(|k| a64[k] * b128[clamped + k]).sum()
+    };
+    let d64_17 = expected_dot64(17);
+    let d64_clamped = expected_dot64(99);
+
+    let a1024: [f32; 1024] = std::array::from_fn(|k| ((k % 9) as f32) * 0.25 - 1.0);
+    let b2048: [f32; 2048] = std::array::from_fn(|k| ((k % 11) as f32) * 0.5 - 2.5);
+    let expected_dot4 = |m0: usize, count: usize| -> [f32; 4] {
+        let m0 = m0.min(1020);
+        let count = count.min(1024);
+        std::array::from_fn(|j| (0..count).map(|k| a1024[k] * b2048[m0 + j + k]).sum())
+    };
+    let d4_5_37 = expected_dot4(5, 37);
+    let d4_12_3 = expected_dot4(12, 3);
+
+    let fmt_f32_slice = |xs: &[f32]| -> String {
+        let body = xs
+            .iter()
+            .map(|v| format!("{v:?}f32"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("[{body}]")
+    };
+
+    let source = format!(
+        r#"
+public machine main() crashes? Trap {{
+    // 1. vdot1_f32x8
+    let a8: [f32; 8] = [1.0f32, -2.0f32, 3.5f32, 4.0f32, -0.5f32, 6.0f32, 7.25f32, -8.0f32];
+    let b8: [f32; 8] = [2.0f32, 3.0f32, 4.0f32, -1.0f32, 8.0f32, 0.5f32, 4.0f32, -0.25f32];
+    let mutable out8: [f32; 1];
+    asm {{ vdot1_f32x8 out8, a8, b8 }}
+
+    // 2. vdot1_f32x64 (in-range offset 17 and clamped offset 99 -> 64)
+    let a64: [f32; 64] = {a64_lit};
+    let b128: [f32; 128] = {b128_lit};
+    let off17: [u64; 1] = [17u64];
+    let off99: [u64; 1] = [99u64];
+    let mutable out64_17: [f32; 1];
+    let mutable out64_99: [f32; 1];
+    asm {{ vdot1_f32x64 out64_17, a64, b128, off17 }}
+    asm {{ vdot1_f32x64 out64_99, a64, b128, off99 }}
+
+    // 3. vdot4_f32_1024_2048 (vector+tail: m0=5 count=37; pure tail: m0=12 count=3; empty: count=0)
+    let a1024: [f32; 1024] = {a1024_lit};
+    let b2048: [f32; 2048] = {b2048_lit};
+    let p_vec_tail: [u64; 2] = [5u64, 37u64];
+    let p_tail_only: [u64; 2] = [12u64, 3u64];
+    let p_empty: [u64; 2] = [0u64, 0u64];
+    let mutable out4_vt: [f32; 4];
+    let mutable out4_to: [f32; 4];
+    let mutable out4_em: [f32; 4];
+    asm {{ vdot4_f32_1024_2048 out4_vt, a1024, b2048, p_vec_tail }}
+    asm {{ vdot4_f32_1024_2048 out4_to, a1024, b2048, p_tail_only }}
+    asm {{ vdot4_f32_1024_2048 out4_em, a1024, b2048, p_empty }}
+
+    let ok8: bool = out8[0] == 36.0f32;
+    let ok64: bool = out64_17[0] == {d64_17:?}f32 && out64_99[0] == {d64_clamped:?}f32;
+    let ok4_vt: bool =
+        out4_vt[0] == {vt0:?}f32 && out4_vt[1] == {vt1:?}f32 &&
+        out4_vt[2] == {vt2:?}f32 && out4_vt[3] == {vt3:?}f32;
+    let ok4_to: bool =
+        out4_to[0] == {to0:?}f32 && out4_to[1] == {to1:?}f32 &&
+        out4_to[2] == {to2:?}f32 && out4_to[3] == {to3:?}f32;
+    let ok4_em: bool =
+        out4_em[0] == 0.0f32 && out4_em[1] == 0.0f32 &&
+        out4_em[2] == 0.0f32 && out4_em[3] == 0.0f32;
+
+    transition ok8 && ok64 && ok4_vt && ok4_to && ok4_em {{
+        true -> done(),
+        false -> wrong()
+    }}
+    machine done() {{}}
+    machine wrong() crashes Trap {{ crash Trap; }}
+}}
+"#,
+        a64_lit = fmt_f32_slice(&a64),
+        b128_lit = fmt_f32_slice(&b128),
+        a1024_lit = fmt_f32_slice(&a1024),
+        b2048_lit = fmt_f32_slice(&b2048),
+        d64_17 = d64_17,
+        d64_clamped = d64_clamped,
+        vt0 = d4_5_37[0],
+        vt1 = d4_5_37[1],
+        vt2 = d4_5_37[2],
+        vt3 = d4_5_37[3],
+        to0 = d4_12_3[0],
+        to1 = d4_12_3[1],
+        to2 = d4_12_3[2],
+        to3 = d4_12_3[3],
+    );
+
+    assert_silent_return_under_each_selection(&source);
+
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(&source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) =
+                observations::run(&scratch, &["--target", target], &["build.omg"]);
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}

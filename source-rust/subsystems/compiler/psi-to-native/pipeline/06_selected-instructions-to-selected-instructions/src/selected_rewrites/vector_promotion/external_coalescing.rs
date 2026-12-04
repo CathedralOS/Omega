@@ -604,7 +604,11 @@ pub(super) fn register_op_purity(kind: &SelectedInstructionKind) -> Option<bool>
         | SelectedInstructionKind::ShiftLeftI64Immediate { .. }
         | SelectedInstructionKind::ShiftRightU64Immediate { .. }
         | SelectedInstructionKind::ShiftRightI64Immediate { .. }
-        | SelectedInstructionKind::BitwiseAndI64Mask { .. } => Some(true),
+        | SelectedInstructionKind::BitwiseAndI64Mask { .. }
+        | SelectedInstructionKind::Float32ToBits
+        | SelectedInstructionKind::Float64ToBits
+        | SelectedInstructionKind::BitsToFloat32
+        | SelectedInstructionKind::BitsToFloat64 => Some(true),
         SelectedInstructionKind::PackedMaterializeZero
         | SelectedInstructionKind::PackedFromGpr64ZeroExtend
         | SelectedInstructionKind::PackedFromGpr64Pair
@@ -626,6 +630,9 @@ pub(super) fn register_op_purity(kind: &SelectedInstructionKind) -> Option<bool>
         | SelectedInstructionKind::PackedClmulStepU64x2Reg
         | SelectedInstructionKind::PackedClmulXorU64x2Reg
         | SelectedInstructionKind::PackedAddF32x4Reg
+        | SelectedInstructionKind::ScalarFloatBinaryReg { .. }
+        | SelectedInstructionKind::ScalarFloatUnaryReg { .. }
+        | SelectedInstructionKind::ScalarFloatCompareReg { .. }
         | SelectedInstructionKind::PackedSubF32x4Reg
         | SelectedInstructionKind::PackedMulF32x4Reg
         | SelectedInstructionKind::PackedFmaF32x4Reg => Some(false),

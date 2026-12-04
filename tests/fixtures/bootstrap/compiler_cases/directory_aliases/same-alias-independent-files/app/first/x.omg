@@ -1,0 +1,1 @@
+public machine score() -> u8 { 42 }

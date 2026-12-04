@@ -14,6 +14,7 @@ impl<'a> Prover<'a> {
             Ok(proof) => Ok(proof),
             Err(detail) => self
                 .by_normalized_integer_fact(goal)
+                .or_else(|| self.order_with_carrier_bounds(goal))
                 .or_else(|| self.equivalent_integer_equality(goal))
                 .or_else(|| self.by_implication(goal))
                 .or_else(|| self.by_transport(goal))
@@ -452,7 +453,7 @@ impl<'a> Prover<'a> {
                         .is_some_and(|integer| !integer.is_address())
                 {
                     return Err(
-                        "integer order antisymmetry requires one non-address integer carrier",
+                        "integer order antisymmetry requires a single non-address integer type",
                     );
                 }
                 if !self.floor_only()
@@ -507,6 +508,7 @@ impl<'a> Prover<'a> {
                     .by_transport(goal)
                     .or_else(|| self.lifted_scalar_math_relation(goal))
                     .or_else(|| self.quotient_or_remainder_order(goal))
+                    .or_else(|| self.bounded_product_order(goal))
                 {
                     return Ok(proof);
                 }
@@ -605,13 +607,13 @@ impl<'a> Prover<'a> {
                 .or_else(|error| self.closed(goal.clone()).ok_or(error)),
             Proposition::IsMere(_) => self
                 .closed(goal.clone())
-                .ok_or("mere-proposition obligation is not established"),
+                .ok_or("cannot prove proposition requirement"),
             Proposition::Squash(_) | Proposition::Boxed(_) => self
                 .closed(goal.clone())
-                .ok_or("a squashed or boxed obligation is not established"),
+                .ok_or("cannot prove squashed or boxed requirement"),
             Proposition::Universal { .. } => self
                 .closed(goal.clone())
-                .ok_or("a for-every obligation is not established"),
+                .ok_or("cannot prove `for every` requirement"),
             Proposition::PortWritten { port, byte } => self
                 .assembly_effect_by_equality(goal, |fact| match fact {
                     Proposition::PortWritten {

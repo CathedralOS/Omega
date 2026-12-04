@@ -95,9 +95,30 @@ and borrowed views and appends one LF, including for an empty view.
 [Shared Console output](../interpreter/execution/console/output.delta) ·
 [Literal and borrowed-view test](../../../tests/bootstrap/independent/epsilon/console_lines.epsilon)
 
+String lowering copies a Delta-compatible literal directly. For a literal with
+hexadecimal escapes it scans the checked source once more, coalesces quoted
+text and lowers each remaining binary octet to `bytes_single`. Merging groups
+of equal size bounds the generated concatenation depth logarithmically. The
+compiled and interpreted controls compare all 256 byte values and mixed runs.
+[String lowering](text.delta)
+
 A machine or state taking a read-only view carries its descriptor directly
 through transfers and statement continuations. The descriptor still names its
-original backing. Integer parameters also travel by value when the checked
-machine and its states never assign to that binding. Assigned parameters and
-aggregate parameters keep their independent storage homes.
+original backing. Integer parameters and local integers travel by value when
+the machine and its states never assign to that binding. A local initializer
+runs once. Its output and store flow into the next statement. Reassigned
+integers and aggregate parameters keep their own storage. A call or state
+transfer can forward an immutable integer value directly.
+[Forwarding and trap controls](../../../tests/bootstrap/independent/epsilon/forwarded_arguments.epsilon)
+When a binary operator or a scalar transition reads an immutable scalar binding,
+the generated Delta code checks its integer tag and passes the current store
+and output to the continuation. Reassigned integers read their storage home.
+The six integer comparisons lower directly to Delta equality and signed
+ordering. Both operands run in source order, including when the comparison
+uses reversed values to express `>` or `<=`. A trapping operand preserves
+the output produced before it. [Comparison controls](../../../tests/bootstrap/independent/epsilon/stored_binary_operands.epsilon)
+
+On the forwarding control the stored module shrank from 17,504 to 15,384
+bytes. The seed evaluator and both compiled versions preserve output produced
+before a later argument traps.
 [Storage and live-view tests](../../../tests/bootstrap/independent/epsilon/storage_main.epsilon)

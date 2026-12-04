@@ -23,8 +23,8 @@ must refuse because the u64 result's other four bytes have no placement.
 ## Canonical transport row
 
 Every positive below, including the root, declares `Expected exit: 0` and binds
-`ProgramEntry` for `windows_x86_64`, `linux_x86_64`, `macos_arm64` and
-`linux_arm64`.
+`ProgramEntry` for all six hosted targets. On Windows ARM64 the scalar result uses register
+`x0` through `AapcsValuePlan`.
 
 | Place | Positive | Width-4 reject twin |
 | --- | --- | --- |
@@ -45,9 +45,8 @@ The gate compares native and Psi observations for positive programs and
 checks each negative against its authored diagnostic.
 The nine width-4 placement twins must report
 `calling policy accepted an invalid plan: value 0 placement does not cover every source byte`.
-Four entry bindings establish authored target coverage, not native execution on
-unavailable hosts. Target compile observations and matching-host execution are
-recorded separately.
+The six entry bindings select the application entry on each target. Run the
+native executable on its matching host to verify its result.
 
 ## Linux x86-64 qualification
 
@@ -70,6 +69,14 @@ compiler's SHA-256 was
 Earlier runs covered [local Psi](https://github.com/CathedralOS/Omega/pull/7758),
 [selected placement cases](https://github.com/CathedralOS/Omega/pull/7760)
 and [all 33 cases on macOS ARM64](https://github.com/CathedralOS/Omega/pull/7997).
+
+A serial sample-gate run at `054cc36ef819` repeated the complete Linux
+package review for the two projects that timed out at `0c46704c2d44`.
+The root requested review in 15m 24s and resumed in 11m 46s.
+The `const_name` project took 9m 04s and 10m 07s respectively.
+Both produced native exit 0 and a Psi unit return. Each step had the original
+1,800-second limit. Both projects had byte-identical `build.omg` and `main.omg`
+files in the two runs. [Earlier full-family run](https://github.com/CathedralOS/Omega/pull/8139) · [Timeout report](https://github.com/CathedralOS/Omega/pull/8234)
 
 ## Governing contracts
 

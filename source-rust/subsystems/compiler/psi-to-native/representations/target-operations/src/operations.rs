@@ -356,8 +356,8 @@ pub enum TargetUnitOperation {
     },
     ByteSequenceWrite {
         psi_operation: OperationId,
-        destination: semantic_vocabulary::PlaceId,
-        view: crate::TargetByteView,
+        destination: terminal_psi::StructuralArgument,
+        indices: Vec<crate::TargetStructuralRuntimeIndex>,
         index: TargetUnitScalarArgumentSource,
         value: TargetUnitScalarArgumentSource,
         length: ValueId,

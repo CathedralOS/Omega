@@ -211,7 +211,7 @@ machine test_g4_ieee_float_proofs(cs: @mutable |chk|::CheckState) -> bool termin
         && p_tr.proved && !n_tr.proved && n_tr.err_code == |chk|::CHK_FLOAT_NEG_ZERO_TRANSP
 }
 
-// --- G5: --floor-only, Counterexample Synthesis & Trait Default-Arg Closure ---
+// --- G5: --floor-only, counterexample search & trait default-arg resolution ---
 
 machine test_g5_floor_cex_defaults(cs: @mutable |chk|::CheckState) -> bool terminates? {
     |chk|::reset_check_state(cs);
@@ -240,7 +240,7 @@ machine test_g5_floor_cex_defaults(cs: @mutable |chk|::CheckState) -> bool termi
         && !n_floor.proved && n_floor.err_code == |chk|::CHK_PROOF_FLOOR_ONLY
         && p_floor_rem.proved;
 
-    // Leaf-allocated CexRangeTable counterexample synthesis
+    // Leaf-allocated CexRangeTable counterexample search
     let mutable cex: |bp|::CexRangeTable;
     |bp|::reset_cex_table(@mutable cex);
     cex.var_count = 2;
@@ -252,7 +252,7 @@ machine test_g5_floor_cex_defaults(cs: @mutable |chk|::CheckState) -> bool termi
     let no_hit: bool = |bp|::synthesize_counterexample(cs, @mutable cex, |bp|::CEX_OP_SUM_LE, 0, 1, 20);
     let ok_cex: bool = hit && cex.witness[0] == 10 && cex.witness[1] == 7 && cs.cex_synthesized == 1 && !no_hit;
 
-    // Trait default-argument closure: <T, U = T, V = 42> called with [99] -> [99, 99, 42]
+    // Trait default-argument resolution: <T, U = T, V = 42> called with [99] -> [99, 99, 42]
     let spec: |bp|::TraitDefaultSpec = |bp|::TraitDefaultSpec {
         param_count: 3,
         def_kind: [|bp|::DEF_KIND_NONE, |bp|::DEF_KIND_PARAM, |bp|::DEF_KIND_CONST, 0, 0, 0, 0, 0],
@@ -318,7 +318,7 @@ machine test_g6_verify_install() -> bool terminates? {
     let r_reent: |vinst|::InstallVerifyResult = |vinst|::verify_installation_admission(@tbl);
     tbl.sim_mask[0] = 2;
 
-    // Negative twin 3: unadmitted X86InterruptDelivery assumption
+    // Negative twin 3: unapproved X86InterruptDelivery assumption
     tbl.admitted_assumptions = |vinst|::ASSUMP_BOOTSTRAP;
     let r_assump: |vinst|::InstallVerifyResult = |vinst|::verify_installation_admission(@tbl);
 
@@ -352,7 +352,7 @@ machine test_g7_verify_provider() -> bool terminates? {
     let r_seal: |vprov|::ProviderVerifyResult = |vprov|::verify_provider_admission(@req);
     req.issuer_seal = 987654321u64;
 
-    // Negative twin 2: unadmitted authority leaf
+    // Negative twin 2: unapproved permission leaf
     req.leaf_authority_bit[1] = 8;
     let r_leaf: |vprov|::ProviderVerifyResult = |vprov|::verify_provider_admission(@req);
     req.leaf_authority_bit[1] = 4;

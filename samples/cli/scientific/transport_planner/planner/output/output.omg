@@ -5,23 +5,23 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // Fixed signed four-digit objective keeps the table machine-readable. All
 // digit output is through the ordinary selected Console provider.
-public machine emit_integer(value: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput
+public machine emit_integer(value: i32 in |numeric_policy|::Wrapping) terminates? reaches |process_authority|::StandardOutput
 invokes |console|::Console
 {
     transition value < 0 {
         true -> negative(0 - value),
         false -> positive(value)
     }
-    machine negative(value: i32 in |numeric_policy|::Wrapping) {
+    machine negative(value: i32 in |numeric_policy|::Wrapping) terminates? {
         |console|::Console::write_byte(45);
-        transition { _ -> digits(value, 1000) }
+        transition { _ -> digits(value, 1000 as + |numeric_policy|::Wrapping) }
     }
-    machine positive(value: i32 in |numeric_policy|::Wrapping) {
+    machine positive(value: i32 in |numeric_policy|::Wrapping) terminates? {
         |console|::Console::write_byte(43);
-        transition { _ -> digits(value, 1000) }
+        transition { _ -> digits(value, 1000 as + |numeric_policy|::Wrapping) }
     }
     machine digits(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping)
-    requires divisor > 0
+    terminates? requires divisor > 0
     {
         let digit: i32 in |numeric_policy|::Wrapping = value / divisor % 10 + 48;
         |console|::Console::write_byte(digit as - |numeric_policy|::Wrapping);
@@ -32,18 +32,18 @@ invokes |console|::Console
     }
     machine finish() { |console|::Console::write_byte(10); }
 }
-public machine emit_plan(plan: @|solver|::TransportPlan) reaches |process_authority|::StandardOutput
+public machine emit_plan(plan: @|solver|::TransportPlan) terminates? reaches |process_authority|::StandardOutput
 invokes |console|::Console
 {
     |console|::Console::write_line("OPTIMAL: shipments");
     transition { _ -> cell(plan, 0) }
-    machine cell(plan: @|solver|::TransportPlan, index: u64) {
+    machine cell(plan: @|solver|::TransportPlan, index: u64) terminates? {
         transition index < 9 {
             true -> write_cell(plan, index),
             false -> total(plan)
         }
     }
-    machine write_cell(plan: @|solver|::TransportPlan, index: u64) {
+    machine write_cell(plan: @|solver|::TransportPlan, index: u64) terminates? {
         let digit: i32 in |numeric_policy|::Wrapping = (plan.shipments[index] as i32 + |numeric_policy|::Wrapping) + 48;
         |console|::Console::write_byte(digit as - |numeric_policy|::Wrapping);
         transition index % 3 == 2 {
@@ -51,15 +51,15 @@ invokes |console|::Console
             false -> space(plan, index)
         }
     }
-    machine newline(plan: @|solver|::TransportPlan, index: u64) {
+    machine newline(plan: @|solver|::TransportPlan, index: u64) terminates? {
         |console|::Console::write_byte(10);
         transition { _ -> cell(plan, index + 1) }
     }
-    machine space(plan: @|solver|::TransportPlan, index: u64) {
+    machine space(plan: @|solver|::TransportPlan, index: u64) terminates? {
         |console|::Console::write_byte(32);
         transition { _ -> cell(plan, index + 1) }
     }
-    machine total(plan: @|solver|::TransportPlan) {
+    machine total(plan: @|solver|::TransportPlan) terminates? {
         |console|::Console::write("total_cost ");
         emit_integer(plan.total);
     }

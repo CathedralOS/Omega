@@ -1,4 +1,4 @@
-// Expected exit: 0
+// Expected native admission rejection: the consumer selects its own carrier, so its component calling application differs from the producer's.
 // Closed nested Inert carrier transport preserves libc host numbers 66051 and 513 and replacement 1027 while retaining the disjoint sibling.
 use {omega}/language/core/representation.omg;
 use {producer}/main.omg as producer;

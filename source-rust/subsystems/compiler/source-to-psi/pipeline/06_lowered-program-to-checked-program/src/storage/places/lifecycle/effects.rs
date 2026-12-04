@@ -57,13 +57,13 @@ impl<'a> Storage<'a> {
             OperationKind::StructuralByteViewFieldStore { source, .. } => {
                 Ok(vec![self.stored_at(*source, &[], concerns)?])
             }
-            // A byte is read through the view's descriptor, so the whole
+            // A byte is read through the view's descriptor, so the projected
             // descriptor is read where its byte is.
             OperationKind::ByteSequenceRead { source, .. }
             | OperationKind::ByteSequenceWrite {
                 destination: source,
                 ..
-            } => Ok(vec![self.stored_at(*source, &[], concerns)?]),
+            } => Ok(vec![self.argument(source, concerns)?]),
             OperationKind::StructuralByteSequenceFieldRead {
                 source,
                 path,
@@ -199,6 +199,24 @@ impl<'a> Storage<'a> {
             && self.native_write_ceiling(operation, concerns)?.0;
         let is_call = operation.kind.declared_invocation().is_some()
             || operation.kind.callable_invocation().is_some();
+        let lenders = if is_call {
+            operation
+                .kind
+                .structural_arguments()
+                .iter()
+                .map(|argument| Ok((argument.access, self.argument(argument, concerns)?)))
+                .collect::<Checked<Vec<_>>>()?
+        } else {
+            Vec::new()
+        };
+        // Only the write-only arguments of this call lend the destination.
+        let write_only = |destination: &Lineage| {
+            let mut covering = lenders.iter().filter(|(_, place)| {
+                place.root == destination.root && destination.segments.starts_with(&place.segments)
+            });
+            covering.clone().next().is_some()
+                && covering.all(|(access, _)| *access == StructuralAccess::WriteOnlyBorrow)
+        };
         let mut changes: Vec<_> = self
             .log
             .iter()
@@ -226,7 +244,12 @@ impl<'a> Storage<'a> {
                         && row.destination.segments.starts_with(&payload.segments)
                 }) {
                     StorageEffect::Payload(row.destination.clone())
-                } else if is_call && matches!(row.stored, Stored::Established) {
+                } else if is_call
+                    && matches!(
+                        row.stored,
+                        Stored::Established | Stored::IdentityTransfer(_)
+                    )
+                {
                     StorageEffect::CallWrite {
                         place: row.destination.clone(),
                         backing: row.backing.clone(),
@@ -236,6 +259,8 @@ impl<'a> Storage<'a> {
                                     && place == &row.destination
                             }) {
                             CallWriteAccess::BorrowUpgrade
+                        } else if write_only(&row.destination) {
+                            CallWriteAccess::WriteOnly
                         } else {
                             CallWriteAccess::Ordinary
                         },
@@ -260,11 +285,9 @@ impl<'a> Storage<'a> {
         if let OperationKind::ByteSequenceWrite { destination, .. } = &operation.kind {
             // The payload changes even though the descriptor has no store
             // row. Retained loans protect that backing against this write.
-            changes.push(StorageEffect::Payload(self.stored_at(
-                *destination,
-                &[],
-                concerns,
-            )?));
+            changes.push(StorageEffect::Payload(
+                self.argument(destination, concerns)?,
+            ));
         }
         for argument in operation
             .kind
@@ -404,6 +427,20 @@ impl<'a> Storage<'a> {
         operation: &Operation,
     ) -> Checked<Vec<StorageEffect>> {
         let payloads = self.call_payload_arguments(operation)?;
+        // A write-only argument lends storage the callee cannot observe.
+        let mut unread = if operation.kind.declared_invocation().is_some()
+            || operation.kind.callable_invocation().is_some()
+        {
+            operation
+                .kind
+                .structural_arguments()
+                .iter()
+                .filter(|argument| argument.access == StructuralAccess::WriteOnlyBorrow)
+                .map(|argument| self.argument(argument, Construct::Operation(operation.id)))
+                .collect::<Checked<Vec<_>>>()?
+        } else {
+            Vec::new()
+        };
         let indexed = matches!(
             operation.kind,
             OperationKind::ByteSequenceRead { .. }
@@ -414,6 +451,13 @@ impl<'a> Storage<'a> {
         Ok(self
             .operation_uses(operation)?
             .into_iter()
+            .filter(|place| {
+                let Some(at) = unread.iter().position(|unread| unread == place) else {
+                    return true;
+                };
+                unread.swap_remove(at);
+                false
+            })
             .map(|place| {
                 if indexed || payloads.iter().any(|(_, payload)| payload == &place) {
                     StorageEffect::Payload(place)

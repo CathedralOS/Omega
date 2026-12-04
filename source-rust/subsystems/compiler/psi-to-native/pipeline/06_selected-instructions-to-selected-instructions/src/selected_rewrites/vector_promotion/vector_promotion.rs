@@ -343,9 +343,31 @@ struct ExtLoad8Origin {
 
 #[derive(Clone, Copy)]
 struct FoldedExtLoadGroup {
-    lo_id: SelectedInstructionId,
-    hi_id: Option<SelectedInstructionId>,
+    old_ids: [Option<SelectedInstructionId>; 4],
     replacement_id: SelectedInstructionId,
+}
+
+impl FoldedExtLoadGroup {
+    fn from_pair(
+        lo_id: SelectedInstructionId,
+        hi_id: Option<SelectedInstructionId>,
+        replacement_id: SelectedInstructionId,
+    ) -> Self {
+        Self {
+            old_ids: [Some(lo_id), hi_id, None, None],
+            replacement_id,
+        }
+    }
+
+    fn from_quad(
+        ids: [SelectedInstructionId; 4],
+        replacement_id: SelectedInstructionId,
+    ) -> Self {
+        Self {
+            old_ids: [Some(ids[0]), Some(ids[1]), Some(ids[2]), Some(ids[3])],
+            replacement_id,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -964,6 +986,25 @@ fn promote_function(
     if function.blocks.is_empty() {
         return Ok(());
     }
+    let has_foreign_call = function.blocks.iter().any(|b| {
+        b.instructions.iter().any(|inst| {
+            matches!(
+                inst.kind,
+                SelectedInstructionKind::NormalizedForeignCall { .. }
+            )
+        })
+    });
+    let has_packed_op = function.blocks.iter().any(|b| {
+        b.instructions
+            .iter()
+            .any(|inst| packed_op_spec(&inst.kind).is_some())
+    });
+    if has_foreign_call && !has_packed_op {
+        if insert_late_vzeroupper(function, environment, keys) {
+            renumber_function(function);
+        }
+        return Ok(());
+    }
 
     let multi_def_vregs_pre = collect_multi_def_vregs(function);
     cleanup::fold_scalar_immediates(function, environment, keys, &multi_def_vregs_pre);
@@ -1190,8 +1231,12 @@ fn promote_function(
             materialized_indexed_base: HashMap::new(),
             ext_store8_info: HashMap::new(),
             ext_load8_origin: HashMap::new(),
+            ext_load4_origin: HashMap::new(),
             ext_load_pair_vec: HashMap::new(),
             ext_load_single_vec: HashMap::new(),
+            ext_load4_quad_vec: HashMap::new(),
+            ext_load4_splat_vec: HashMap::new(),
+            bits_to_f32_origin: HashMap::new(),
             clmul_origin: HashMap::new(),
             bit_and_origin: HashMap::new(),
             bit_andnot_origin: HashMap::new(),
@@ -1444,9 +1489,22 @@ fn promote_function(
 
     function.virtual_registers.extend(new_vregs);
 
+    scalar_float_promotion::promote_scalar_floats(
+        function,
+        environment,
+        keys,
+        packed_keys,
+        vec128_class,
+        &multi_def_vregs,
+        &mut next_inst_id,
+        &mut next_vreg_id,
+        &mut next_value_id,
+        &mut folded_ext_load_groups,
+    );
+
     let folded_ext_load_ids: HashSet<SelectedInstructionId> = folded_ext_load_groups
         .iter()
-        .flat_map(|g| std::iter::once(g.lo_id).chain(g.hi_id))
+        .flat_map(|g| g.old_ids.into_iter().flatten())
         .collect();
 
     // Fixpoint CopyI64 alias propagation, pure DCE, and cross-block dead local-store elision.
@@ -1458,6 +1516,9 @@ fn promote_function(
         &multi_def_vregs,
         &folded_ext_load_ids,
     );
+
+    // Hoist loop-invariant constants and bit-transfers out of call-free natural loops.
+    licm::hoist_loop_invariants(function, &multi_def_vregs);
 
     // AArch64 NEON register-level fusion (mla.4s, sqrshrn/sqrshrn2) runs after
     // dead local stores are eliminated so promoted vregs have single-use counts.
@@ -1486,7 +1547,7 @@ fn promote_function(
             if !surviving_insts.contains(&group.replacement_id) {
                 continue;
             }
-            for old_id in [Some(group.lo_id), group.hi_id].into_iter().flatten() {
+            for old_id in group.old_ids.into_iter().flatten() {
                 if surviving_insts.contains(&old_id)
                     || mem_remap.contains_key(&old_id)
                     || mem_delete.contains(&old_id)
@@ -1512,14 +1573,106 @@ fn promote_function(
     // ensuring every VirtualRegisterOrigin instruction still exists before renumber_function.
     prune_dead_metadata(function);
 
+    // Late vzeroupper placement (x86-64 only): if any surviving VirtualRegister uses VECTOR256,
+    // clear upper YMM halves immediately before every call and every Return terminator.
+    insert_late_vzeroupper(function, environment, keys);
+
     renumber_function(function);
     Ok(())
+}
+
+fn insert_late_vzeroupper(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+) -> bool {
+    if environment.physical().model().architecture != target::Architecture::X86_64 {
+        return false;
+    }
+    let Some(vzeroupper_key) = keys.vzeroupper else {
+        return false;
+    };
+    let Some(vzeroupper_row) = environment.constraint(vzeroupper_key) else {
+        return false;
+    };
+    let Some(vec256_class) = keys
+        .packed_copy_256_reg
+        .and_then(|key| environment.constraint(key))
+        .and_then(|row| row.operands.first())
+        .map(|op| op.class)
+    else {
+        return false;
+    };
+    if !function
+        .virtual_registers
+        .iter()
+        .any(|vr| vr.class == vec256_class)
+    {
+        return false;
+    }
+
+    let mut next_inst_id = function
+        .blocks
+        .iter()
+        .flat_map(|b| {
+            b.instructions
+                .iter()
+                .map(|i| i.id.0)
+                .chain(std::iter::once(terminator_instruction(&b.terminator).id.0))
+        })
+        .max()
+        .unwrap_or(0)
+        .saturating_add(1);
+    let make_vzeroupper = |id: &mut u32| {
+        let inst = SelectedInstruction {
+            id: SelectedInstructionId(*id),
+            kind: SelectedInstructionKind::VZeroUpper,
+            constraint: vzeroupper_key,
+            operands: Vec::new(),
+            implicit_uses: vzeroupper_row.implicit_uses.clone(),
+            implicit_defs: vzeroupper_row.implicit_defs.clone(),
+            clobbers: vzeroupper_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        *id = id.saturating_add(1);
+        inst
+    };
+
+    let mut inserted = false;
+    for block in &mut function.blocks {
+        let mut out = Vec::with_capacity(block.instructions.len() + 2);
+        for inst in block.instructions.drain(..) {
+            let needs_before = is_call_like_inst(&inst.kind)
+                || matches!(
+                    inst.kind,
+                    SelectedInstructionKind::NormalizedForeignCall { .. }
+                );
+            if needs_before
+                && out.last().map(|prev: &SelectedInstruction| prev.kind)
+                    != Some(SelectedInstructionKind::VZeroUpper)
+            {
+                out.push(make_vzeroupper(&mut next_inst_id));
+                inserted = true;
+            }
+            out.push(inst);
+        }
+        if matches!(block.terminator, SelectedTerminator::Return { .. })
+            && out.last().map(|prev| prev.kind) != Some(SelectedInstructionKind::VZeroUpper)
+        {
+            out.push(make_vzeroupper(&mut next_inst_id));
+            inserted = true;
+        }
+        block.instructions = out;
+    }
+    inserted
 }
 
 mod block_promotion;
 mod block_state;
 mod cleanup;
 mod external_coalescing;
+mod licm;
+mod scalar_float_promotion;
 mod slot_analysis;
 
 use block_promotion::is_call_like_inst;

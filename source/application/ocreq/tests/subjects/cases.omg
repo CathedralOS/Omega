@@ -1,0 +1,123 @@
+use rows.omg;
+use {omega}/language/core/process_authority.omg as process;
+
+public data Snapshot [copy] { case Regular; case Reversed; case MissingParent; case InvalidSource; }
+
+machine app(snapshot: Snapshot) reaches |process|::StandardOutput {
+    let name: [u8; 3] = "app";
+    let source: @[u8] = "machine main() -> u8 { 40 + 2 }";
+    transition snapshot {
+        Snapshot::Reversed -> reversed(@name, source),
+        _ -> single(@name, source, snapshot)
+    }
+    machine reversed(name: @[u8; 3], source: @[u8]) {
+        |rows|::workspace(name, 2, 2);
+        |rows|::file("z.omg", source);
+        |rows|::file("a.omg", source);
+    }
+    machine single(name: @[u8; 3], source: @[u8], snapshot: Snapshot) {
+        |rows|::workspace(name, 2, 1);
+        transition snapshot {
+            Snapshot::MissingParent -> |rows|::file("nested/main.omg", source),
+            Snapshot::InvalidSource -> |rows|::file("main.omg", "machine main( -> {"),
+            _ -> |rows|::file("main.omg", source)
+        }
+    }
+}
+
+machine lib() reaches |process|::StandardOutput {
+    let name: [u8; 3] = "lib";
+    |rows|::workspace(@name, 1, 2);
+    |rows|::directory("src");
+    |rows|::file("src/helper.omg", "public machine one() -> u8 { 1 }");
+}
+
+public machine single(snapshot: Snapshot, role: u64, dangling: bool) reaches |process|::StandardOutput {
+    |rows|::word(1);
+    app(snapshot);
+    match dangling {
+        true -> {
+            |rows|::word(1);
+            |rows|::edge(0, "missing", 5);
+        },
+        false -> { |rows|::word(0); }
+    };
+    |rows|::root(0, role);
+}
+
+public data Graph [copy] { case Ordered; case Reversed; case Duplicate; case Cycle; case Unreachable; case BadEdges; }
+
+public machine graph(shape: Graph) reaches |process|::StandardOutput {
+    // Unsigned package-key order is lib (22fbf25d...) then app (a04abe6c...).
+    |rows|::word(2);
+    transition shape {
+        Graph::Duplicate -> duplicate(),
+        Graph::Reversed -> reversed(),
+        _ -> ordered(shape)
+    }
+    machine duplicate() {
+        app(Snapshot::Regular);
+        app(Snapshot::Regular);
+        |rows|::word(1);
+        |rows|::edge(0, "dup", 1);
+        |rows|::root(0, 2);
+    }
+    machine reversed() {
+        app(Snapshot::Regular);
+        lib();
+        |rows|::word(1);
+        |rows|::edge(0, "lib", 1);
+        |rows|::root(0, 2);
+    }
+    machine ordered(shape: Graph) {
+        lib();
+        app(Snapshot::Regular);
+        match shape {
+            Graph::Cycle -> {
+                |rows|::word(2);
+                |rows|::edge(0, "app", 1);
+                |rows|::edge(1, "lib", 0);
+            },
+            Graph::Unreachable -> { |rows|::word(0); },
+            Graph::BadEdges -> {
+                |rows|::word(2);
+                |rows|::edge(1, "z_dep", 0);
+                |rows|::edge(1, "a_dep", 0);
+            },
+            _ -> {
+                |rows|::word(1);
+                |rows|::edge(1, "lib", 0);
+            }
+        };
+        |rows|::root(1, 2);
+    }
+}
+
+public machine origins(reversed: bool) reaches |process|::StandardOutput {
+    |rows|::word(2);
+    transition reversed {
+        false -> ordered(), true -> backwards()
+    }
+    machine github() {
+        |rows|::github();
+        |rows|::file("main.omg", "machine main() -> u8 { 40 + 2 }");
+    }
+    machine ssh() {
+        |rows|::ssh();
+        |rows|::file("lib.omg", "public machine one() -> u8 { 1 }");
+    }
+    machine ordered() {
+        github();
+        ssh();
+        |rows|::word(1);
+        |rows|::edge(0, "dep", 1);
+        |rows|::root(0, 2);
+    }
+    machine backwards() {
+        ssh();
+        github();
+        |rows|::word(1);
+        |rows|::edge(1, "dep", 0);
+        |rows|::root(1, 2);
+    }
+}

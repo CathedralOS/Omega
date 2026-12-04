@@ -17,22 +17,22 @@ impl Program<'_> {
         module: &TerminalModule,
     ) -> Vec<RequirementReview> {
         // Read closed schemas from the primary form and generic declarations
-        // from their bodyless forms. Generic body instances can repeat headers
+        // from their bodyless forms: a requirement's own header, or the schema
+        // row its generic trait's check form reads because other forms defer
+        // the requirement to it. Generic body instances can repeat headers
         // and must not contribute a second account of the declaration.
-        let mut signatures: Vec<(SymbolHandle, &Signature, Option<MachineId>)> = if self.rigid {
-            Vec::new()
-        } else {
-            self.static_contracts
-                .schemas
-                .iter()
-                .flat_map(|schema| &schema.requirements)
-                .filter_map(|row| {
-                    row.signature
-                        .as_ref()
-                        .map(|signature| (row.declaration, signature, None))
-                })
-                .collect()
-        };
+        let mut signatures: Vec<(SymbolHandle, &Signature, Option<MachineId>)> = self
+            .static_contracts
+            .schemas
+            .iter()
+            .flat_map(|schema| &schema.requirements)
+            .filter(|row| !self.rigid || self.owned_schema_requirements.contains(&row.declaration))
+            .filter_map(|row| {
+                row.signature
+                    .as_ref()
+                    .map(|signature| (row.declaration, signature, None))
+            })
+            .collect();
         if !self.rigid || module.entry.is_none() {
             signatures.extend(self.declared_requirement_headers().filter_map(
                 |(declaration, machine)| {
@@ -190,7 +190,15 @@ impl Program<'_> {
         // such as `forward(value: Value) -> Value`. Returned borrows name only
         // place parameters, so with none the record is the same for every
         // instantiation; each closed use still forms its own frontier.
-        let groups = if let Some(groups) = published_groups {
+        // A bare type-parameter result, as in
+        // `last<T>(bytes: @[T; Count]) -> T`, is the same: with no named
+        // lifetime of its own, every place region is elided, and a type
+        // argument chosen by the caller cannot name one. A closed application
+        // such as `last<3, @'a Ticket>` keeps that template's record; its
+        // result's `'a` belongs to the caller, not to `bytes`.
+        let groups = if self.template_result_names_no_place(source) {
+            Vec::new()
+        } else if let Some(groups) = published_groups {
             groups.clone()
         } else {
             match self.declared_result_lifetimes(
@@ -300,24 +308,17 @@ impl Program<'_> {
                     .ok_or("an arithmetic policy needs a scalar carrier")?;
                 parameter_policies.push((position, carrier, Policy::domain(Some(policy))));
             }
-            let is_closed_application = self
-                .typed
-                .closed_requirement_application(source.symbol)
-                .is_some();
             for domain in qualification.domains.members() {
                 if structural {
-                    // Public structural preconditions carry nominal declarations;
-                    // closed applied requirements retain exact domain application
-                    // coordinates alongside their closed `parameter_types`.
-                    let definition = self.typed.domain_definition(domain.declaration).ok_or(
+                    // Public structural preconditions carry nominal declarations.
+                    // The exact application is in `parameter_types`: closed for
+                    // a closed applied requirement, and over the declaration's
+                    // own type parameters for an indexed domain such as
+                    // `Payload in Tagged<Value>` on a requirement of
+                    // `Identity<Value>`.
+                    self.typed.domain_definition(domain.declaration).ok_or(
                         "public requirement qualification lost its exact domain declaration",
                     )?;
-                    if !is_closed_application
-                        && (!definition.type_parameters.is_empty()
-                            || !definition.index_arguments.is_empty())
-                    {
-                        return Err("public requirement review needs its complete domain application arguments".to_owned());
-                    }
                 }
                 parameter_qualifications.push((position, domain));
             }
@@ -338,5 +339,35 @@ impl Program<'_> {
             admitted_same_stack_bytes: source.admitted_same_stack_bytes,
             terminates,
         })
+    }
+}
+
+impl Program<'_> {
+    // Whether the requirement, or the template of its closed application,
+    // returns exactly one of its own type parameters and names no lifetime
+    // a type argument could share with a place parameter.
+    fn template_result_names_no_place(&self, source: &StateSignature) -> bool {
+        let template = match self.typed.closed_requirement_application(source.symbol) {
+            Some(closed) => match self.typed.trait_machine_signature(closed.template) {
+                Some((_, template)) => template,
+                None => return false,
+            },
+            None => source,
+        };
+        template.lifetime_parameters.is_empty() && self.returns_own_type_parameter(template)
+    }
+
+    // Whether the declared result is exactly one of the requirement's type
+    // parameters, rather than a type built from it.
+    fn returns_own_type_parameter(&self, source: &StateSignature) -> bool {
+        let result = source.return_type;
+        self.typed.contains_type_reference(result)
+            && matches!(
+                self.typed.type_reference_table.type_reference(result),
+                crate::source_state::types::TypeReferenceNode::Named { symbol, .. }
+                    if self.typed.symbols.symbols().nodes().is_valid(*symbol)
+                        && self.typed.symbols.get(*symbol).kind
+                            == symbols::SymbolKind::TypeParameter
+            )
     }
 }

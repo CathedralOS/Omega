@@ -225,6 +225,10 @@ impl<'t> Program<'t> {
         // A nested helper can be named only from its declaring machine's
         // scope. An unchecked dependency body can hide a caller there, so
         // mark every lexical scope that still contains a deferred body.
+        let witness_subjects = match &self.local_summary_scope {
+            Some(crate::read::LocalSummaryScope::Witness(subjects)) => Some(subjects.as_slice()),
+            _ => None,
+        };
         let incomplete_scopes = &self.shared.incomplete_scopes;
         for (id, symbol) in self.symbols.iter() {
             if fixed.get(id) == Some(&true) {
@@ -233,7 +237,18 @@ impl<'t> Program<'t> {
             let Some(machine) = self.typed.machine_by_symbol(*symbol) else {
                 continue;
             };
-            if subjects.get(id) != Some(&true) {
+            let is_subject = subjects.get(id) == Some(&true)
+                || match witness_subjects {
+                    Some(scope_subjects) => crate::source_state::source_subjects::contains(
+                        self.typed,
+                        *symbol,
+                        scope_subjects,
+                        self.purpose,
+                    )
+                    .map_err(|reason| refuse_at(id, Unserved::Declaration(reason)))?,
+                    None => false,
+                };
+            if !is_subject {
                 let scope = self.typed.symbols.get(*symbol).parent;
                 if incomplete_scopes.contains_key(&scope)
                     || self
@@ -286,6 +301,13 @@ impl<'t> Program<'t> {
         };
         if targets.iter().any(|symbol| !symbol.is_valid()) {
             return Err(invalid());
+        }
+        // A conformance witness checks only one implementation's refinement of
+        // its requirement; sibling implementations that also call the same
+        // private helper are checked in the main closure (which still enforces
+        // `referenced_outside`) and in their own witnesses.
+        if witness_subjects.is_some() {
+            return Ok(private);
         }
         let lowered =
             crate::declare::references::LoweredSymbols::new(self.symbols.values().copied())

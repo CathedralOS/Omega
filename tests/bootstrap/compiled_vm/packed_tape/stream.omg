@@ -1,0 +1,125 @@
+use dictionary.omg;
+use input.omg;
+use instruction.omg;
+use {system}/console.omg;
+use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/process_exit.omg;
+
+public data Report { size: u64; branches: u64; }
+
+machine literal(row: @mutable |instruction|::Instruction, width: u64) blocks? terminates?
+reaches |process|::StandardInput + |process|::StandardError + |process_exit|::ProcessExit {
+    transition { _ -> blocks? read(row, width, 0u64, 11u64) }
+    machine read(row: @mutable |instruction|::Instruction, width: u64, index: u64, remaining: u64)
+    blocks? terminates? {
+        transition index < width && index < 11u64 && remaining > 0u64 {
+            true -> blocks? store(row, width, index, remaining),
+            _ -> done()
+        }
+    }
+    machine store(row: @mutable |instruction|::Instruction, width: u64, index: u64, remaining: u64)
+    requires index < 11u64, remaining > 0u64 blocks? terminates? {
+        let value: u8 = blocks? |input|::byte();
+        row.bytes[index] = value;
+        transition { _ -> blocks? read(row, width, index + 1u64, remaining - 1u64) }
+    }
+    machine done() {}
+}
+
+machine output(row: @|instruction|::Instruction, width: u64) reaches |process|::StandardOutput {
+    transition { _ -> write(row, width, 0u64, 11u64) }
+    machine write(row: @|instruction|::Instruction, width: u64, index: u64, remaining: u64)
+    terminates by remaining {
+        transition index < width && index < 11u64 && remaining > 0u64 {
+            true -> next(row, width, index, remaining),
+            _ -> done()
+        }
+    }
+    machine next(row: @|instruction|::Instruction, width: u64, index: u64, remaining: u64)
+    requires index < 11u64, remaining > 0u64 terminates by remaining {
+        |console|::Console::write_byte(row.bytes[index] as i32);
+        transition { _ -> write(row, width, index + 1u64, remaining - 1u64) }
+    }
+    machine done() {}
+}
+
+machine publish(row: @mutable |instruction|::Instruction, width: u64, end: u64, report: @mutable Report)
+reaches |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit {
+    let opcode: u8 = row.bytes[0];
+    let expected_width: u64 = |instruction|::width(opcode);
+    transition width == expected_width && width >= 1u64 && width <= 11u64 && report.size <= 0x08000000u64 && report.branches <= 0x08000000u64 && end >= 0x28000000u64 {
+        true -> extent(row, width, end, report, opcode),
+        _ -> |input|::reject("invalid expanded instruction")
+    }
+    machine extent(row: @mutable |instruction|::Instruction, width: u64, end: u64, report: @mutable Report, opcode: u8)
+    requires width <= 11u64, end >= 0x28000000u64, report.size <= 0x08000000u64, report.branches <= 0x08000000u64 {
+        transition report.size + width <= end - 0x28000000u64 {
+            true -> counted(row, width, end, report, opcode),
+            _ -> |input|::reject("instruction exceeds the expanded code interval")
+        }
+    }
+    machine counted(row: @mutable |instruction|::Instruction, width: u64, end: u64, report: @mutable Report, opcode: u8)
+    requires width <= 11u64, report.size <= 0x08000000u64, report.branches <= 0x08000000u64 {
+        report.size = report.size + width;
+        transition |instruction|::has_code_address(opcode) {
+            true -> address(row, width, end, report),
+            false -> output(row, width)
+        }
+    }
+    machine address(row: @mutable |instruction|::Instruction, width: u64, end: u64, report: @mutable Report)
+    requires report.branches <= 0x08000000u64 {
+        report.branches = report.branches + 1u64;
+        transition width >= 9u64 && width <= 11u64 {
+            true -> relocate(row, width, end),
+            _ -> |input|::reject("invalid address instruction width")
+        }
+    }
+    machine relocate(row: @mutable |instruction|::Instruction, width: u64, end: u64)
+    requires width >= 9u64 && width <= 11u64 {
+        let offset: u64 = width - 8u64;
+        let valid: bool = |instruction|::normalize(row, offset, end);
+        transition valid {
+            true -> output(row, width),
+            _ -> |input|::reject("unrelocated branch or call target")
+        }
+    }
+}
+
+public machine expand(dictionary: @|dictionary|::Dictionary, entries: u64, end: u64, stream: u64, report: @mutable Report)
+blocks? terminates?
+reaches |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit {
+    let mutable row: |instruction|::Instruction;
+    transition { _ -> blocks? scan(dictionary, entries, end, stream, report, @mutable row) }
+    machine scan(dictionary: @|dictionary|::Dictionary, entries: u64, end: u64, remaining: u64, report: @mutable Report, row: @mutable |instruction|::Instruction)
+    blocks? terminates? {
+        transition remaining > 0u64 { true -> blocks? token(dictionary, entries, end, remaining, report, row), _ -> done() }
+    }
+    machine token(dictionary: @|dictionary|::Dictionary, entries: u64, end: u64, remaining: u64, report: @mutable Report, row: @mutable |instruction|::Instruction)
+    requires remaining > 0u64 blocks? terminates? {
+        let code: u64 = (blocks? |input|::byte()) as u64;
+        let payload: u64 = remaining - 1u64;
+        transition {
+            code >= 1u64 && code <= 11u64 && code <= payload -> blocks? inline_instruction(dictionary, entries, end, payload, report, row, code),
+            code >= 16u64 && code <= 255u64 -> blocks? reference(dictionary, entries, end, remaining, report, row, code),
+            _ -> |input|::reject("invalid instruction token")
+        }
+    }
+    machine inline_instruction(dictionary: @|dictionary|::Dictionary, entries: u64, end: u64, remaining: u64, report: @mutable Report, row: @mutable |instruction|::Instruction, code: u64)
+    requires code <= remaining blocks? terminates? {
+        blocks? literal(row, code);
+        publish(row, code, end, report);
+        transition { _ -> blocks? scan(dictionary, entries, end, remaining - code, report, row) }
+    }
+    machine reference(dictionary: @|dictionary|::Dictionary, entries: u64, end: u64, remaining: u64, report: @mutable Report, row: @mutable |instruction|::Instruction, code: u64)
+    requires remaining > 0u64, code >= 16u64 && code <= 255u64 blocks? terminates? {
+        let index: u64 = code - 16u64;
+        transition index < entries && index <= 239u64 { true -> blocks? load(dictionary, entries, end, remaining, report, row, index), _ -> |input|::reject("invalid dictionary token") }
+    }
+    machine load(dictionary: @|dictionary|::Dictionary, entries: u64, end: u64, remaining: u64, report: @mutable Report, row: @mutable |instruction|::Instruction, index: u64)
+    requires remaining > 0u64, index <= 239u64 blocks? terminates? {
+        let width: u64 = |dictionary|::load(dictionary, row, index * 16u64);
+        publish(row, width, end, report);
+        transition { _ -> blocks? scan(dictionary, entries, end, remaining - 1u64, report, row) }
+    }
+    machine done() {}
+}

@@ -1069,7 +1069,7 @@ The decoder rejects their tags.
 | 4 | FloatMeaning | one clause row, below |
 | 5 | SelectedApplication | 32-byte selection commitment and counted `u32` positions of earlier arguments |
 
-A selected application's commitment is SHA-256 over the domain
+A selected application's commitment is BLAKE3 over the domain
 `omega.psi.selected-clause-operation.v1\0` followed by the canonical nominal
 identities of the supplying conformance, original public requirement and
 selected realization in that order. Each identity has its UTF-8 byte length
@@ -1196,7 +1196,7 @@ crossing id binding the call-side suspension demand; 0 records none).
 | 47 | ScalarStructuralField | source place id + scalar field carrier path + field id |
 | 50 | CallStructuralWithScalarArguments | callee machine id + counted value ids + scalar term list + proof term list + counted structural arguments + counted claim transfers + obligation id list + crash routes |
 | 55 | retired | whole-place ByteSequenceLength payload is rejected |
-| 56 | ByteSequenceRead | source place id + index value id + length value id + obligation id |
+| 56 | retired | whole-place ByteSequenceRead payload is rejected |
 | 57 | retired | whole-place ByteSequenceSubslice payload is rejected |
 | 58 | StructuralByteSequenceFieldStore | destination place id + structural path + field id + source place id + length value id + obligation id |
 | 59 | StructuralByteSequenceFieldLength | source place id + structural path + field id |
@@ -1204,7 +1204,7 @@ crossing id binding the call-side suspension demand; 0 records none).
 | 61 | retired | former primitive establishment without receiving evidence |
 | 117 | EstablishPrimitiveLocal | value id, optional receiving obligation id |
 | 62 | PrimitiveScalarRead | source place id; root-only form |
-| 63 | ByteSequenceWrite | destination place id + index value id + value id + length value id + obligation id |
+| 63 | retired | whole-place ByteSequenceWrite payload is rejected |
 | 64 | EstablishScalarArray | counted value ids |
 | 65 | IeeeFloatCompare | IEEE float relation + left value id + right value id |
 | 66 | StructuralCaseMembership | source place id + structural path + case id |
@@ -1278,9 +1278,11 @@ crossing id binding the call-side suspension demand; 0 records none).
 | 145 | BorrowAt | address value id; affine shared or mutable reference result specifies referent type and access |
 | 146 | UpgradeMutability | structural argument selecting the input shared reference or typed view; the affine mutable result preserves its referent or exact view geometry, extent and lifetime |
 | 147 | FixedArrayLength | shared structural argument naming the fixed array |
-| 148 | PackedFloatBinary | selector byte (0 AddF32x4, 1 SubF32x4, 2 MulF32x4), left and right structural arguments |
-| 149 | PackedFloatTernary | selector byte (0 FmaF32x4), a, b, and c structural arguments |
+| 148 | PackedFloatBinary | selector byte (0 AddF32x4, 1 SubF32x4, 2 MulF32x4, 3 Dot1F32x8), left and right structural arguments |
+| 149 | PackedFloatTernary | selector byte (0 FmaF32x4, 1 Dot1F32x64, 2 Dot4F32x1024x2048), a, b, and c structural arguments |
 | 150 | MachineAddress | machine id |
+| 151 | ByteSequenceRead | source place id + structural access + structural path + index value id + length value id + obligation id |
+| 152 | ByteSequenceWrite | destination place id + structural access + structural path + index value id + value id + length value id + obligation id |
 
 Tag 142 selects wrapping 16-bit addition (0), wrapping 16-bit subtraction
 (1), a two-input shuffle (2), wrapping 16-byte unsigned addition (3),
@@ -2078,6 +2080,11 @@ Proof-system marker 10 adds certificate tag 33, `StructuralCaseExhaustion`:
 a leaf concluding that a theorem's sum input is in one of its cases. Readers
 reject a certificate under marker 9 or earlier, so a saved program with one
 must be rebuilt; the semantic format marker is unchanged.
+Proof-system marker 11 adds certificate tag 34, `IntegerMultiplyOrder`:
+two child nodes (`nonnegative`, `relation`) concluding `a * b <= a * c` or
+`b * a <= c * a` over mathematical integers from `0 <= a` and `b <= c`.
+Readers reject a certificate under marker 10 or earlier; the semantic format
+marker is unchanged.
 
 Native record `OMGNTI39` also retains the classified `IntegerAggregate` ABI
 case for Darwin non-HFA composites. It distinguishes their whole-eight-byte

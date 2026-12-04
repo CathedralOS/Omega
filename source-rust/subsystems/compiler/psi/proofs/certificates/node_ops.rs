@@ -142,6 +142,10 @@ fn drain_rule_children(rule: &mut ProofRule, stack: &mut Vec<ProofRule>) {
             left_equals_middle: first,
             middle_equals_right: second,
         }
+        | ProofRule::IntegerMultiplyOrder {
+            nonnegative: first,
+            relation: second,
+        }
         | ProofRule::IntegerOrderAntisymmetry {
             forward: first,
             backward: second,
@@ -427,6 +431,16 @@ fn compare_rules_step<'a>(
             },
         )
         | (
+            ProofRule::IntegerMultiplyOrder {
+                nonnegative: left_a,
+                relation: left_b,
+            },
+            ProofRule::IntegerMultiplyOrder {
+                nonnegative: right_a,
+                relation: right_b,
+            },
+        )
+        | (
             ProofRule::IntegerOrderAntisymmetry {
                 forward: left_a,
                 backward: left_b,
@@ -621,6 +635,7 @@ enum CloneFrame {
     IntegerOrderWeakening,
     IntegerOrderDiscreteness,
     IntegerMathOrderTranslation { addend: IntegerMathTerm },
+    IntegerMultiplyOrder,
     IntegerOrderAntisymmetry,
     IntegerSubtractOrder,
     IntegerAddOrder,
@@ -782,6 +797,14 @@ fn run_clone<'a>(
                         addend: addend.clone(),
                     }));
                     work.push(CloneWork::VisitNode(relation));
+                }
+                ProofRule::IntegerMultiplyOrder {
+                    nonnegative,
+                    relation,
+                } => {
+                    work.push(CloneWork::Build(CloneFrame::IntegerMultiplyOrder));
+                    work.push(CloneWork::VisitNode(relation));
+                    work.push(CloneWork::VisitNode(nonnegative));
                 }
                 ProofRule::IntegerOrderAntisymmetry { forward, backward } => {
                     work.push(CloneWork::Build(CloneFrame::IntegerOrderAntisymmetry));
@@ -972,6 +995,14 @@ fn run_clone<'a>(
                 CloneFrame::IntegerMathOrderTranslation { addend } => {
                     let relation = Box::new(built_nodes.pop().expect("cloned relation"));
                     built_rules.push(ProofRule::IntegerMathOrderTranslation { relation, addend });
+                }
+                CloneFrame::IntegerMultiplyOrder => {
+                    let relation = Box::new(built_nodes.pop().expect("cloned relation"));
+                    let nonnegative = Box::new(built_nodes.pop().expect("cloned nonnegative"));
+                    built_rules.push(ProofRule::IntegerMultiplyOrder {
+                        nonnegative,
+                        relation,
+                    });
                 }
                 CloneFrame::IntegerOrderAntisymmetry => {
                     let backward = Box::new(built_nodes.pop().expect("cloned backward"));

@@ -1,4 +1,5 @@
 use {omega}/language/core/math.omg;
+use {omega}/language/core/nat.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
@@ -15,13 +16,13 @@ data Elements<const Count: u64> {
 
 machine amplitude<const Count: u64>(elements: @Elements<Count>) -> f64 {
     transition { _ -> walk(elements, 0, 0.0) }
-    machine walk(elements: @Elements<Count>, index: u64, total: f64) -> f64 {
+    machine walk(elements: @Elements<Count>, index: u64, total: f64) -> f64 terminates by index -> |nat|::Nat::IncreasingTo(Count) {
         transition index < Count {
             true -> step(elements, index, total),
             _ -> done(total)
         }
     }
-    machine step(elements: @Elements<Count>, index: u64, total: f64) -> f64 {
+    machine step(elements: @Elements<Count>, index: u64, total: f64) -> f64 terminates by index -> |nat|::Nat::IncreasingTo(Count) {
         let next: f64 = total + |math|::abs_f64(elements.weights[index]);
         transition { _ -> walk(elements, index + 1, next) }
     }
@@ -30,13 +31,13 @@ machine amplitude<const Count: u64>(elements: @Elements<Count>) -> f64 {
 
 machine parameter_amplitude<const Count: u64>(weights: @[f64; Count]) -> f64 {
     transition { _ -> walk(weights, 0, 0.0) }
-    machine walk(weights: @[f64; Count], index: u64, total: f64) -> f64 {
+    machine walk(weights: @[f64; Count], index: u64, total: f64) -> f64 terminates by index -> |nat|::Nat::IncreasingTo(Count) {
         transition Count > index {
             true -> step(weights, index, total),
             _ -> done(total)
         }
     }
-    machine step(weights: @[f64; Count], index: u64, total: f64) -> f64 {
+    machine step(weights: @[f64; Count], index: u64, total: f64) -> f64 terminates by index -> |nat|::Nat::IncreasingTo(Count) {
         let weight: f64 = weights[index];
         let next: f64 = total + |math|::abs_f64(weight);
         transition { _ -> walk(weights, index + 1, next) }

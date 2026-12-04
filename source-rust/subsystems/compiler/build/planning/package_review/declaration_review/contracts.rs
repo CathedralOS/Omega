@@ -15,6 +15,7 @@ use source_compiler::representations::source_state::expression::{
     UnaryOperator,
 };
 use source_compiler::representations::source_state::mathematical::MathematicalBody;
+use source_compiler::representations::source_state::static_applications::StaticMachineBindingValue;
 use source_compiler::representations::source_state::type_identity::builtin_type_identity;
 use source_compiler::representations::source_state::types::{
     TypeReferenceHandle, TypeReferenceNode, builtin_type_atom,
@@ -160,6 +161,31 @@ impl PolicySource<'_> {
         (typed.symbols.get(field.symbol).parent == scope.owner).then_some(field.type_reference)
     }
 
+    /// An unannotated float literal passed to a non-generic operator machine
+    /// takes the width of the formal it fills, as the checked call did.
+    fn operator_float_literal(
+        &self,
+        operator: SymbolHandle,
+        formal: TypeReferenceHandle,
+        literal: &numeric_literals::FloatLiteral,
+    ) -> Result<PackageReviewContractExpression, Vec<Diagnostic>> {
+        use numeric_literals::FloatFormat;
+        use review_evidence::record::PackageReviewFloatLiteral;
+        let formal = self.declared_type(operator, formal)?.canonical;
+        let format = if formal == builtin_type_identity(symbols::BuiltinTypeAtom::F32) {
+            FloatFormat::F32
+        } else if formal == builtin_type_identity(symbols::BuiltinTypeAtom::F64) {
+            FloatFormat::F64
+        } else {
+            return Err(unavailable("the checked width of a floating literal"));
+        };
+        let literal = literal.with_landing(format);
+        Ok(PackageReviewContractExpression::Float(match format {
+            FloatFormat::F32 => PackageReviewFloatLiteral::F32(literal.f32_bits()),
+            FloatFormat::F64 => PackageReviewFloatLiteral::F64(literal.landed_f64().to_bits()),
+        }))
+    }
+
     fn operand_type(
         &self,
         expression: ExpressionHandle,
@@ -274,7 +300,7 @@ impl PolicySource<'_> {
                     self.operand_type(binary.right, scope, match_subjects, depth + 1)?,
                 )
                 .map(Some)
-                .ok_or_else(|| unavailable("a computed contract operand's exact integer carrier"));
+                .ok_or_else(|| unavailable("a computed contract operand's integer type"));
             }
             ExpressionNode::Cast(cast) if cast.result_type.is_valid() => {
                 return Ok(Some(cast.result_type));
@@ -344,7 +370,7 @@ impl PolicySource<'_> {
                 symbols::BuiltinTypeAtom::Bool,
                 numerics::arithmetic::ArithmeticDomain::Exact,
             ),
-            _ => return Err(unavailable("a contract operand's retained type")),
+            _ => return Err(unavailable("a contract operand's recorded type")),
         };
         let reference = typed
             .symbols
@@ -354,7 +380,7 @@ impl PolicySource<'_> {
                     .type_reference_table
                     .find_arithmetic_result_type_reference(symbol, policy)
             })
-            .ok_or_else(|| unavailable("a contract operand's canonical declared carrier"))?;
+            .ok_or_else(|| unavailable("a contract operand's declared type"))?;
         Ok(Some(reference))
     }
 
@@ -668,7 +694,7 @@ impl PolicySource<'_> {
                 if !symbols.symbols().nodes().is_valid(case.symbol)
                     || symbols.get(case.symbol).kind != symbols::SymbolKind::Variant
                 {
-                    return Err(unavailable("the nominal declaration of a case test"));
+                    return Err(unavailable("the named declaration of a case test"));
                 }
                 Expression::CaseMembership {
                     subject: Box::new(self.scoped_expression_in(
@@ -714,8 +740,42 @@ impl PolicySource<'_> {
                     .symbols
                     .fixed_core_declaration_for_symbol(call.target_symbol)
                     == Some(symbols::FixedCoreDeclaration::Identity);
-                let has_nonempty_application =
-                    if call.authored_machine_application.is_valid() && !is_identity {
+                // A core policy operator such as `offset <= 8` over a
+                // `Trapping` offset is a call to a generic declaration of
+                // the bundled library, applied at the operand's carrier.
+                // Its type arguments are the whole application, so the
+                // record keeps them beside the declaration's identity.
+                let applied_types = if call.authored_machine_application.is_valid() && !is_identity
+                {
+                    let application = source
+                        .expression_table
+                        .static_machine_application(call.authored_machine_application);
+                    let bindings = source
+                        .expression_table
+                        .static_machine_application_bindings(call.authored_machine_application);
+                    let types = bindings
+                        .iter()
+                        .map(|binding| match binding.value {
+                            StaticMachineBindingValue::Type(reference) => Some(reference),
+                            _ => None,
+                        })
+                        .collect::<Option<Vec<_>>>();
+                    types.filter(|types| {
+                        !types.is_empty()
+                            && types.len() == application.arguments.len()
+                            && application.selected_machine_arguments.is_empty()
+                            && application.input_selections.is_empty()
+                            && application.lifetime_bindings.is_empty()
+                            && application.conformance_selection.is_none()
+                            && !application.callable_contract_source.is_valid()
+                            && application.source_record_receiver.is_none()
+                            && application.forwarded_machine_binders.is_empty()
+                    })
+                } else {
+                    None
+                };
+                let has_nonempty_application = applied_types.is_none()
+                    && if call.authored_machine_application.is_valid() && !is_identity {
                         let application = source
                             .expression_table
                             .static_machine_application(call.authored_machine_application);
@@ -749,6 +809,14 @@ impl PolicySource<'_> {
                         "the complete static, evidence or builtin arguments of this contract call",
                     ));
                 }
+                // A non-generic operator machine, such as the `f32` `==` that
+                // `Float::equal` declares, is selected by its operand types,
+                // which also give an unannotated float literal operand its width.
+                let operator_machine = source
+                    .machine_token_binding_by_symbol(call.target_symbol)
+                    .filter(|binding| {
+                        binding.spelling.is_some() && binding.type_parameters.is_empty()
+                    });
                 let mut static_arguments = Vec::new();
                 let target = if let Some(function) = source
                     .symbols
@@ -781,24 +849,72 @@ impl PolicySource<'_> {
                         name: String::from("Identity"),
                     }
                 } else {
-                    let binding = call
-                        .authored_call_binding
-                        .as_ref()
-                        .filter(|binding| {
-                            binding.selected == call.target_symbol
-                                && binding.original == binding.selected
-                        })
-                        .ok_or_else(|| {
-                            unavailable("the checked nominal target of a contract call")
-                        })?;
-                    let nominal = self.nominal(binding.selected)?;
-                    let retained = match source.symbols.get(binding.selected).kind {
-                        symbols::SymbolKind::MathematicalDefinition => {
-                            // The source commitment and declaration path identify the definition.
-                            // A package-owned definition would need its own review record.
+                    // A written call names its target, and the binding must
+                    // be that exact selection. An operator has no written
+                    // name: operator selection chose the applied copy, which
+                    // is the call's target.
+                    let selected = match call.authored_call_binding.as_ref() {
+                        Some(binding)
+                            if binding.selected == call.target_symbol
+                                && binding.original == binding.selected =>
+                        {
+                            binding.selected
+                        }
+                        None if applied_types.is_some()
+                            && source
+                                .symbols
+                                .get(call.target_symbol)
+                                .generated_from
+                                .is_valid() =>
+                        {
+                            call.target_symbol
+                        }
+                        // A non-generic operator machine, such as the `f32`
+                        // `==` that `Float::equal` declares, is selected by
+                        // its operand types alone; its symbol is the target.
+                        None if operator_machine.is_some() => call.target_symbol,
+                        _ => {
+                            return Err(unavailable("the checked named target of a contract call"));
+                        }
+                    };
+                    // For an applied generic, the selected symbol is the copy
+                    // made for these arguments; the record names the
+                    // declaration it was copied from.
+                    let generated = source.symbols.get(selected).generated_from;
+                    let declaration = if applied_types.is_some() && generated.is_valid() {
+                        generated
+                    } else {
+                        selected
+                    };
+                    let nominal = self.nominal(declaration)?;
+                    if let Some(types) = &applied_types {
+                        let retained =
                             matches!(nominal.owner, PackageReviewNominalOwner::ToolchainSource(_))
-                                && source.mathematical_definitions().iter().any(|definition| {
-                                    definition.symbol == binding.selected
+                                && source.machine(declaration).is_some_and(|machine| {
+                                    machine.is_public
+                                        && machine.type_parameters.len() == types.len()
+                                });
+                        if !retained {
+                            return Err(unavailable("a complete public contract-call signature"));
+                        }
+                        for &reference in types {
+                            static_arguments.push(
+                                review_evidence::record::PackageReviewContractStaticArgument::Type(
+                                    self.declared_type(scope.owner, reference)?,
+                                ),
+                            );
+                        }
+                    }
+                    let retained = applied_types.is_some()
+                        || match source.symbols.get(selected).kind {
+                            symbols::SymbolKind::MathematicalDefinition => {
+                                // The source commitment and declaration path identify the definition.
+                                // A package-owned definition would need its own review record.
+                                matches!(
+                                    nominal.owner,
+                                    PackageReviewNominalOwner::ToolchainSource(_)
+                                ) && source.mathematical_definitions().iter().any(|definition| {
+                                    definition.symbol == selected
                                         && definition.is_public
                                         && definition.binders.is_empty()
                                         && definition.parameters.len() == call.arguments.len()
@@ -807,23 +923,23 @@ impl PolicySource<'_> {
                                             MathematicalBody::Definition(_)
                                         )
                                 })
-                        }
-                        symbols::SymbolKind::State => {
-                            let parent = source.symbols.get(binding.selected).parent;
-                            source.machine(parent).is_some_and(|machine| {
-                                machine.is_public
-                                    && machine.type_parameters.is_empty()
-                                    && source
-                                        .machine_states
-                                        .span(machine.states)
-                                        .and_then(|states| states.as_array())
-                                        .is_some_and(|[state]| state.symbol == binding.selected)
-                            })
-                        }
-                        _ => source.machine(binding.selected).is_some_and(|machine| {
-                            machine.is_public && machine.type_parameters.is_empty()
-                        }),
-                    };
+                            }
+                            symbols::SymbolKind::State => {
+                                let parent = source.symbols.get(selected).parent;
+                                source.machine(parent).is_some_and(|machine| {
+                                    machine.is_public
+                                        && machine.type_parameters.is_empty()
+                                        && source
+                                            .machine_states
+                                            .span(machine.states)
+                                            .and_then(|states| states.as_array())
+                                            .is_some_and(|[state]| state.symbol == selected)
+                                })
+                            }
+                            _ => source.machine(selected).is_some_and(|machine| {
+                                machine.is_public && machine.type_parameters.is_empty()
+                            }),
+                        };
                     if !retained {
                         return Err(unavailable("a complete public contract-call signature"));
                     }
@@ -837,11 +953,29 @@ impl PolicySource<'_> {
                             .map(Box::new)
                     })
                     .transpose()?;
+                let formals = operator_machine
+                    .map(|binding| source.state_parameters.span_or_empty(binding.parameters));
                 let arguments = source
                     .expression_table
                     .expression_handles(call.arguments)
                     .iter()
-                    .map(|a| self.scoped_expression_in(*a, scope, match_subjects, depth + 1))
+                    .enumerate()
+                    .map(|(position, a)| {
+                        if let (Some(formals), ExpressionNode::Float(literal)) =
+                            (&formals, source.expression_table.expression(*a))
+                            && literal.landing().is_none()
+                        {
+                            let formal = formals.get(position).ok_or_else(|| {
+                                unavailable("the operator formal of a floating literal")
+                            })?;
+                            return self.operator_float_literal(
+                                call.target_symbol,
+                                formal.type_reference,
+                                literal,
+                            );
+                        }
+                        self.scoped_expression_in(*a, scope, match_subjects, depth + 1)
+                    })
                     .collect::<Result<_, _>>()?;
                 Expression::Call {
                     receiver,
@@ -924,7 +1058,7 @@ impl PolicySource<'_> {
                     BinaryOperator::ShiftRight => Output::ShiftRight,
                     BinaryOperator::Subtract => Output::Subtract,
                     BinaryOperator::CaseMembership => {
-                        return Err(unavailable("a nominal case test"));
+                        return Err(unavailable("a named case test"));
                     }
                 };
                 if binary.policy != numerics::arithmetic::ArithmeticDomain::Exact {

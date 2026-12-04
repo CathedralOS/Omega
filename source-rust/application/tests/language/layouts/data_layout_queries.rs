@@ -842,6 +842,8 @@ fn code_layout_selected_machine_agrees_native_and_retained_psi() {
             output_limits: None,
             standard_input: None,
             clock: None,
+            program_launch: Default::default(),
+            guest_arguments: Vec::new(),
             containment: None,
         },
         Some(native),

@@ -1,56 +1,53 @@
 # Rust compiler completion
 
-Finish the Rust reference compiler against the accepted language and toolchain
-contracts, then resume Omega self-hosting. All six gates below must pass on the
-same source revision across the six hosted targets. This document specifies the
-checks; it does not claim they pass.
+Finish the Rust reference compiler against the ratified language and toolchain
+specs before resuming Omega self-hosting. All six gates below must pass on the
+same revision across all six hosted targets. This document defines the checks;
+it does not claim they currently pass.
 
-This is release validation, not the test scope for every pull request. Routine
-repairs follow the focused [sample loop](../../../AGENTS.md#the-sample-loop).
-Use existing crate tests, kept fixtures and sample tooling. Do not recreate a
-fixture corpus, persistent results ledger or second task board.
+These are release gates, not per-PR checks. Day-to-day fixes follow the focused
+[sample loop](../../../AGENTS.md#the-sample-loop) using existing crate tests,
+fixtures, and sample tooling — do not rebuild a giant fixture corpus, results
+ledger, or second task board.
 
 ## Scope
 
-The product compiles authored `.omg` source through the lowered-form checker and
-Psi publication to hosted native execution on Linux x86-64, Linux AArch64,
-macOS AArch64, macOS x86-64, Windows x86-64 and Windows AArch64. The owner added
+The compiler builds `.omg` source through the lowered-form checker and Psi
+publication to native executables on Linux x86-64, Linux AArch64, macOS
+AArch64, macOS x86-64, Windows x86-64, and Windows AArch64. The owner added
 Windows AArch64 (`windows_arm64`) on 2026-11-23 (`TASKS.md`
 **WINDOWS-ARM64-TARGET**) and macOS x86-64 (`macos_x86_64`) on 2026-12-01.
 
-The accepted surface is defined by the [specification and guide](../../README.md),
-not whatever the compiler happens to accept. Unsupported constructs are honest
-implementation refusals, not a reduction in the promised completion surface.
-A narrower release scope requires an explicit owner decision. Unaccepted
-proposals are not required features.
+The [specification and guide](../../README.md) define the required language,
+not whatever the compiler happens to accept today. Returning an unsupported
+error is honest, not a reduction in release scope — narrowing scope needs an
+owner ruling. Unratified proposals are excluded.
 
-Freestanding EFI, optimization quality, the bootstrap chain and the Omega-written
-compiler are separate work. They cannot compensate for a failed hosted gate and
-do not silently become prerequisites for it. The Rust implementation remains an
-independent comparison compiler after self-hosting resumes.
+Freestanding EFI, optimization quality, the bootstrap chain, and the
+Omega-written compiler are separate tracks: they neither excuse a failing hosted
+gate nor block one. The Rust compiler stays as an independent reference after
+self-hosting resumes.
 
 ## Release matrix
 
 | Gate | Required result | Evidence source |
 | --- | --- | --- |
-| `RC-REPOSITORY` | Formatting, lint, compilation and architectural dependency rules pass. | Repository commands below. |
-| `RC-SOURCE-SEMANTICS` | Accepted features have exercising positive and negative tests. Valid source reaches its promised stage; invalid source fails at the intended obligation. | Workspace library and integration tests and the fixtures they actually read. Missing coverage remains open. |
-| `RC-BUILD-AND-PACKAGES` | Build, immutable inputs, package identity, review, resolution and compilation handoff agree without hidden authority or name-based reconstruction. | Package/build tests and the relevant workspace integration tests. |
-| `RC-NATIVE-MATRIX` | Required targets produce independently validated calling/ABI behavior and machine/object/image bytes, with matching-host native observations. | Target and independent-validator tests, plus native/Psi sample runs on each required host. |
-| `RC-DIAGNOSTICS` | Rejections report stable, actionable diagnostics rather than panic, an unrelated unsupported construct or accidental acceptance. | Diagnostic/rejection tests and the sample gate's pinned rejection results. |
-| `RC-REPRESENTATIVE-PROGRAMS` | Maintained samples check; authored hosted entries produce native products; documented deterministic exit/output oracles pass. | Unfiltered `sample-gate` on each required host, with result categories inspected. |
+| `RC-REPOSITORY` | Formatting, lint, compilation, and crate boundary rules pass. | Repository commands below. |
+| `RC-SOURCE-SEMANTICS` | Every ratified feature has positive and negative tests; valid source compiles and invalid source fails on the right obligation. | Workspace unit/integration tests and their fixtures (untested features remain open). |
+| `RC-BUILD-AND-PACKAGES` | Build, immutable inputs, package identity, review, resolution, and compiler handoff agree without hidden authority or name-based guessing. | Package/build and workspace integration tests. |
+| `RC-NATIVE-MATRIX` | All six targets pass independent ABI/calling and machine/object/image validators, with native execution verified on matching hosts. | Target/validator tests plus native/Psi sample runs on each host. |
+| `RC-DIAGNOSTICS` | Invalid inputs report clear, stable errors instead of panicking, blaming an unrelated unsupported feature, or compiling silently. | Diagnostic/rejection tests and pinned sample-gate rejections. |
+| `RC-REPRESENTATIVE-PROGRAMS` | Maintained samples check cleanly, hosted entries build native binaries, and deterministic exit/output oracles pass. | Unfiltered `sample-gate` on each host, inspecting every result category. |
 
-One run may supply several gates. Passing available tests does not establish a
-feature they never exercise. Add or repair focused coverage at its owner rather
-than creating another repository-wide inventory. Retain the actual commands and
-selected test sets with the release evidence; an empty or filtered run cannot
-stand in for full coverage.
+One test run can satisfy multiple gates, but passing existing tests never proves
+untested features. Add missing coverage in the owning crate rather than building
+another repo-wide inventory. Log the exact commands and test sets — empty or
+filtered runs never count as full release evidence.
 
 ## Commands
 
-Run from a clean checkout with the pinned toolchain and the host budget in
-[testing prerequisites](../../../AGENTS.md#commands). These are existing commands,
-not a new corpus runner.
+Run from a clean checkout with the pinned toolchain and host setup from
+[testing prerequisites](../../../AGENTS.md#commands).
 
 Repository checks:
 
@@ -67,95 +64,85 @@ Library and integration tests:
 mbx nextest run --workspace --no-fail-fast
 ```
 
-Do not limit the release run to `--lib`: compiler integration tests own source,
-publication and diagnostic controls too. Nextest does not run doctests. Package
-and Build checks, including the separate doctest run, are:
+Never restrict release runs to `--lib` (integration tests cover source,
+publication, and diagnostics), and remember nextest skips doctests. Run package
+and Build tests plus doctests with:
 
 ```text
 mbx nextest run -p build-declarations -p source-acquisition --no-fail-fast
 mbx test --doc -p build-declarations -p source-acquisition
 ```
 
-On each matching hosted runner:
+On each hosted target machine:
 
 ```text
 mbx xtask sample-gate
 ```
 
-Unset filters and retain the discovered sample set. The existing `--out` option
-may write a requested result file with that run's evidence. `checked`,
-`no-oracle` and `not-host-runnable` are not native execution passes. A library or
-check-only sample needs its declared check result; a runnable sample with an
-oracle needs actual execution. An intended-invalid program must reach its
-stated rejection, not just fail for some other reason.
-
-These commands exercise maintained coverage. They do not turn unexpected skips,
-unavailable validators or missing accepted features into successful evidence.
+Run unfiltered and record the full sample list (optionally saving with `--out`).
+`checked`, `no-oracle`, and `not-host-runnable` never count as native execution
+passes: check-only samples must hit their expected check result, runnable
+samples with oracles must actually execute, and invalid samples must fail with
+their intended error. Unexpected skips, missing validators, or unimplemented
+features stay open.
 
 ## Integration and trust checks
 
-Complete original customers rather than isolated demonstrations. Allocation and
-collection delivery must establish backing, create and lend elements, end loans,
-handle failed growth, dispose of contained values and return backing. The
+Finish full end-to-end use cases rather than toy demos. Allocation and
+collections must reserve backing, create and lend elements, end loans, handle
+failed growth, drop values, and return backing under the
 [allocation contract](../../spec/resources/allocation.md) and its existing task
-own this lifecycle; there is no second collection API here.
+(no second collection API).
 
-Early computations use the ordinary checked evaluation route with their actual
-dependencies. A syntax evaluator or convenient pass order cannot replace a
-missing constant, selected operation or target fact. See
-[semantic evaluation](../../spec/language/evaluation.md).
+Compile-time evaluation must use the checked evaluation path with its real
+dependencies — never a syntax-only evaluator or pass-order hack for missing
+constants, operations, or target facts
+([semantic evaluation](../../spec/language/evaluation.md)).
 
 The [automatic proof floor](../../spec/proofs/contracts.md#required-automatic-discharge)
-is part of source conformance. Its goals need no hint or increased search
-allowance. Exercise the specified `--floor-only` behavior; missing required
-reasoning or an unimplemented option leaves the relevant gate open.
+is mandatory: floor goals must discharge with no hints or extra search budget,
+and `--floor-only` must work as specified.
 
-Publication repairs exercise a separately consumed artifact without the
-producer's live source objects. Preserve exact applications, borrowed subjects,
-writes and evidence dependencies. Negative controls alter the relevant claim or
-association and fail at its owning boundary. Native/Psi agreement cannot detect
-source-meaning errors already shared by both routes; expected-result, rejection
-and applicable independent-validator tests remain necessary.
+Publication fixes must test a standalone consumer without live producer source
+objects, keeping exact applications, borrows, writes, and proof dependencies.
+Tamper tests must fail at the owning boundary. Because native/Psi agreement
+misses semantic bugs shared by both engines, keep expected-result, rejection,
+and independent-validator tests.
 
-A repair should generalize across ordinary uses of the same operation. Choose a
-small witness exposing the mechanism's assumption, such as a loan forwarded
-through a generic helper and a published contract. Do not make a separate
-producer or exhaustive placement matrix for every source shape.
+Generalize fixes across normal uses of an operation using small targeted tests
+(such as a loan forwarded through a generic helper and published contract)
+rather than adding special cases or huge placement matrices.
 
-Release-facing examples must agree with current rules and have owning tests for
-the behavior they advertise. Invalid examples need the advertised rejection.
-A documentation edit is not execution evidence.
+Release-facing examples must match current rules and have tests verifying both
+their positive behavior and advertised rejections; editing docs never replaces
+running tests.
 
 ## Required platform runs
 
 | Runner | Product identity | Required native observation |
 | --- | --- | --- |
 | Linux x86-64 | `linux_x86_64` | Execute emitted ELF x86-64 programs. |
-| Linux AArch64 | `linux_arm64` | Execute emitted ELF AArch64 programs. Permitted emulation must name the emulator and version. |
+| Linux AArch64 | `linux_arm64` | Execute emitted ELF AArch64 programs (if emulated, record emulator and version). |
 | macOS AArch64 | `macos_arm64` | Execute emitted Mach-O AArch64 programs. |
 | macOS x86-64 | `macos_x86_64` | Execute emitted Mach-O x86-64 programs. |
 | Windows x86-64 | `windows_x86_64` | Execute emitted PE x86-64 programs. |
 | Windows AArch64 | `windows_arm64` | Execute emitted PE AArch64 programs. |
 
-Cross-target byte generation does not replace matching-host execution. A
-platform-specific test may be inapplicable elsewhere; a missing runner,
-unavailable engine, unexpected ignored test, timeout or exhausted resources
-leaves a required result open. State expected exclusions beside the result,
-not in an averaged pass percentage.
+Generating bytes for another target never replaces executing on that target.
+Platform-specific tests may skip where inapplicable, but missing runners,
+unavailable engines, unexpected ignores, timeouts, and OOMs leave gates open.
+List expected exclusions beside results rather than hiding them in pass rates.
 
 ## Closure rule
 
-All six gates close only for one clean revision with the required hosted runs.
-Record the commit, pinned toolchain, OS/architecture, commands, selected tests,
-results, elapsed time and expected exclusions with that release's evidence.
-Keep measurements tied to their actual source and host. Git holds superseded
-runs and decisions, not current instructions.
+All six gates close only on one clean commit with all six hosted runs recorded
+(commit, pinned toolchain, OS/arch, commands, test sets, results, elapsed time,
+and exclusions). Keep results tied to their exact revision and host; Git history
+holds older runs.
 
-A regression reopens its gate. A prohibitively slow, flaky or routinely
-resource-exhausting gate stays open until repaired or replaced by equal or
-stronger deterministic coverage. Do not silently narrow the accepted surface,
-weaken a check or mark an unavailable check passed.
+Any regression reopens its gate, and chronically slow, flaky, or OOMing gates
+stay open until fixed or replaced with equal or stronger deterministic tests.
+Never narrow scope, weaken checks, or mark skipped checks as passed.
 
-Current work stays in [TASKS.md](../../../TASKS.md). Delete this temporary plan
-after closure, retaining the maintained tests and completed product's evidence
-with their owners.
+Track open work in [TASKS.md](../../../TASKS.md) and delete this plan once the
+release gates close.

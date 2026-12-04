@@ -286,6 +286,8 @@ impl<'a> Storage<'a> {
                 concerns,
             },
             renaming,
+            entry_reads: &[],
+            entry_reads_observable: true,
         })
     }
 
@@ -632,6 +634,49 @@ impl<'a> Storage<'a> {
             }
         }
         Ok(true)
+    }
+
+    /// A relation on an entry borrow describes the contents held at entry.
+    /// Writes to an overlapping element retire it before a later use.
+    pub(crate) fn entry_borrow_is_current(
+        &self,
+        subject: &semantic_vocabulary::ProjectedClauseInput,
+        point: ProgramPoint,
+    ) -> Checked<bool> {
+        let Some(formal) = self.lowered.structural_parameter(subject.root) else {
+            return Ok(true);
+        };
+        if formal.access != StructuralAccess::MutableBorrow {
+            return Ok(true);
+        }
+        let mut segments = Vec::with_capacity(subject.path.len());
+        for part in &subject.path {
+            use semantic_vocabulary::ScalarReadProjection as Projection;
+            let segment = match part {
+                Projection::Static(CanonicalStructuralPathSegment::Field(field)) => {
+                    Segment::Field(*field)
+                }
+                Projection::Static(CanonicalStructuralPathSegment::Case(case)) => {
+                    Segment::Case(*case)
+                }
+                Projection::Static(CanonicalStructuralPathSegment::FixedIndex(index)) => {
+                    Segment::FixedIndex(*index)
+                }
+                Projection::Index(term) => match term.as_ref() {
+                    ScalarTerm::Value { id, .. } => Segment::RuntimeIndex { selector: *id },
+                    _ => break,
+                },
+                // A pointer may lead outside its container. An entry premise
+                // cannot vouch for later observations through a changed backing.
+                _ => return Ok(self.log.is_empty()),
+            };
+            segments.push(segment);
+        }
+        let watched = Backing::direct(Lineage {
+            root: subject.root,
+            segments,
+        });
+        self.payloads_unchanged_at(&[watched], None, point)
     }
 
     /// Whether no logged write other than `invocation` touches `root`, either

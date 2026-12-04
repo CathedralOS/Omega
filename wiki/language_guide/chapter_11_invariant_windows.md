@@ -1,7 +1,8 @@
 # Chapter 11: Invariant windows
 
-Some updates take more than one write, and the data is invalid in between.
-Omega allows that, as long as nothing can see the invalid state.
+Some updates need more than one write, leaving a type's invariant temporarily
+broken in between. Omega allows that gap—an **invariant window**—as long as
+nothing else can observe the broken state.
 
 ```omega
 data Span
@@ -15,15 +16,15 @@ machine shift(span: @mutable Span, delta: u32)
 requires span.end <= 1000
 requires delta <= 1000
 {
-    span.start = span.start + delta;     // start may now exceed end
-    span.end = span.end + delta;         // valid again
+    span.start = span.start + delta; // start may now exceed end
+    span.end = span.end + delta;     // valid again
 }
 ```
 
-With `{ start: 2, end: 5 }` and `delta = 10`, the span is briefly
-`{ start: 12, end: 5 }`. That gap is an invariant window. It is permitted
-because `shift` holds the span exclusively, and it must be closed before
-anyone else relies on the span.
+With `{ start: 2, end: 5 }` and `delta = 10`, the span briefly holds
+`{ start: 12, end: 5 }`. Because `shift` holds exclusive access and restores
+`start <= end` before returning, the compiler accepts it. For small values, you
+can avoid a window altogether by constructing and returning a new `Span`.
 
 ## Close the window before handing the value on
 
@@ -37,61 +38,33 @@ requires span.end <= 1000
 requires delta <= 1000
 {
     span.start = span.start + delta;
-    let width_now: u32 = width(span);    // Rejected: the span may be invalid here.
+    let width_now: u32 = width(span); // Rejected: span may be invalid here.
     span.end = span.end + delta;
 }
 ```
 
-`width` is entitled to a valid `Span`, so the call has to move below the
-second write. Returning, including returning an error, also requires the
-window to be closed.
-
-A window only excuses the relationship between fields. Each write still has
-to be a valid write: no overflow, no out-of-bounds index.
-
-## Or build a new value
-
-```omega
-machine shifted(span: @Span, delta: u32) -> Span
-requires span.end <= 1000
-requires delta <= 1000
-{
-    Span {
-        start: span.start + delta,
-        end: span.end + delta,
-    }
-}
-```
-
-Nothing is ever invalid this way. Repair in place when the value is large or
-must stay where it is.
+`width` assumes a valid `Span`, so calling it while the window is open fails.
+Move `width(span)` after the second write.
 
 ## Split a repair across helpers
 
-A type's own `requires` always holds when another machine receives the value.
-There is no way to pass a `Span` with `start > end` to a helper, even one that
-is about to fix it. So decide where a property lives when you declare the
-type:
+A type's own `requires` must hold whenever another machine receives it—you
+cannot pass a broken `Span` to a helper, even one meant to fix it. That gives a
+simple design rule:
 
-- In the type's `requires` if it holds whenever anyone else can see the value.
-- In a named [domain](chapter_8_domains.md) if a helper needs to receive the
-  value while the property is false.
+- Put a property in the type's `requires` if every helper can assume it.
+- Put it in a [domain](chapter_8_domains.md) if helpers need to handle the value
+  while the property is false.
 
 ```omega
-data Pair {
-    low: u32;
-    high: u32;
-}
-
+data Pair { low: u32; high: u32; }
 domain Pair::Ordered requires self.low <= self.high;
 
 machine reset(pair: @mutable Pair, value: u32)
 ensures pair in Pair::Ordered
 {
     pair.low = value;
-    transition {
-        _ -> finish(pair, value)
-    }
+    transition { _ -> finish(pair, value) }
 
     machine finish(pair: @mutable Pair, value: u32)
     requires pair.low == value
@@ -102,34 +75,23 @@ ensures pair in Pair::Ordered
 }
 ```
 
-`finish` receives a plain `Pair`, which any two numbers satisfy, and
-establishes `Ordered`. A caller that stores a `Pair in Pair::Ordered` lends it
-out as `@mutable pair as -Pair::Ordered` and gets it back ordered.
+`finish` takes a plain `Pair` and proves `Ordered`. A caller holding a
+`Pair in Pair::Ordered` lends `@mutable pair as -Pair::Ordered` and gets it back
+ordered.
 
-| Guarantee | Must hold |
-| --- | --- |
-| The type's `requires` | Whenever another machine receives the value. |
-| A named domain on stored data | When the data is used under that domain or returned to its owner. |
-| A machine's `requires` | On entry. |
-| A machine's `ensures` | On return. |
+## Rules while a window is open
 
-## Calling other code inside a window
-
-A call is allowed while a window is open only if the callee provably cannot
-see or disturb the broken data. A helper that takes an unrelated counter is
-fine. A helper that takes the half-updated value is not, even if it promises
-not to write to it.
-
-## Failure
-
-An error return hands the value back to the caller, so restore the invariant
-on that path too. The simplest way is to do everything that can fail before
-the first of the coupled writes. See
-[Chapter 16](chapter_16_errors_traps_failure.md).
+- **Each write must still be safe.** A window suspends only the type's
+  invariant, not overflow or bounds checks.
+- **Unrelated calls are fine.** Calling a helper that cannot read or alias the
+  broken value works; any call that sees it is rejected.
+- **Every exit must close the window.** That includes error returns, so do
+  fallible work before the first coupled write
+  ([Chapter 16](chapter_16_errors_traps_failure.md)).
 
 ## Where next
 
-[Chapter 12](chapter_12_dependent_types.md) covers fields whose validity
-depends on other fields. The complete rules are in
-[invariant windows](../spec/language/dependent_values.md#invariant-windows)
-and [contract-based repair](../spec/language/dependent_values.md#contract-based-repair).
+[Chapter 12](chapter_12_dependent_types.md) covers fields whose validity depends
+on other fields. Complete rules live in
+[invariant windows](../spec/language/dependent_values.md#invariant-windows) and
+[contract-based repair](../spec/language/dependent_values.md#contract-based-repair).

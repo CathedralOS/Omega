@@ -98,6 +98,36 @@
       ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
       ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
       ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))
+    (let argument EpsilonExpression (epsilon_call_head_core expression)
+      (match (epsilon_delta_local_access context argument)
+        ((EpsilonDeltaDirectValue value)
+          (epsilon_delta_forward_argument context target parameters expression rest values store output value))
+        ((EpsilonDeltaStoredPlace place)
+          (epsilon_delta_evaluated_argument context target parameters expression rest values store output))))))
+
+; An immutable parameter is already an EpsilonRuntimeValue. A lifted state
+; that retains views also refers to the argument by its source coordinate.
+(def epsilon_delta_forward_argument ((context EpsilonDeltaContext)
+  (target EpsilonDeltaStoredCallTarget) (parameters EpsilonParameterList)
+  (expression EpsilonExpression) (rest EpsilonExpressionList) (values Bytes)
+  (store Bytes) (output Bytes) (value Bytes)) EpsilonDeltaCompilation
+  (if (epsilon_delta_stored_target_retains_views target)
+    (let name Bytes (epsilon_emit_generated "value" (epsilon_expression_start expression))
+      (match (epsilon_delta_stored_arguments context target parameters rest
+        (epsilon_emit_spaced values name) store output)
+        ((EpsilonDeltaCompiled next)
+          (EpsilonDeltaCompiled (epsilon_emit_call "let" (epsilon_emit_spaced
+            (epsilon_emit_spaced name "EpsilonRuntimeValue") (epsilon_emit_spaced value next)))))
+        ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
+        ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
+        ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))
+    (epsilon_delta_stored_arguments context target parameters rest
+      (epsilon_emit_spaced values value) store output)))
+
+(def epsilon_delta_evaluated_argument ((context EpsilonDeltaContext)
+  (target EpsilonDeltaStoredCallTarget) (parameters EpsilonParameterList)
+  (expression EpsilonExpression) (rest EpsilonExpressionList) (values Bytes)
+  (store Bytes) (output Bytes)) EpsilonDeltaCompilation
     (let coordinate Int (epsilon_expression_start expression)
       (match (epsilon_delta_stored_expression context expression store output)
         ((EpsilonDeltaCompiled text)
@@ -111,7 +141,7 @@
             ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))
         ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
         ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
-        ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))))
+        ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))))
 
 ; A checked parameter with no assignable place is an immutable view. Stored
 ; aggregates cannot contain views, including those passed by value.

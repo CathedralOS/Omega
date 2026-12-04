@@ -282,8 +282,8 @@ public machine prove_float_to_int_exact(
     }
 }
 
-// IEEE-754 `-0.0 == +0.0` is true, so transporting a sign/bit-sensitive fact across `==`
-// when either operand can be `-0.0` MUST fail closed with `CHK_FLOAT_NEG_ZERO_TRANSP`.
+// IEEE-754 `-0.0 == +0.0` is true, so carrying a sign/bit-sensitive fact across `==`
+// when either operand can be `-0.0` must reject with `CHK_FLOAT_NEG_ZERO_TRANSP`.
 public machine prove_float_eq_transport(
     cs: @mutable |chk|::CheckState,
     lhs_bits: u64,
@@ -322,7 +322,7 @@ public machine prove_float_eq_transport(
     }
 }
 
-// --- 4. Leaf-Allocated `CexRangeTable` Concrete Counterexample Witness Synthesis ---
+// --- 4. Leaf-allocated `CexRangeTable` concrete counterexample search ---
 
 public data CexRangeTable {
     var_count: u8;        // 0..=16
@@ -350,8 +350,8 @@ public machine reset_cex_table(tbl: @mutable CexRangeTable) terminates? {
     }
 }
 
-// Synthesize a concrete counterexample witness inside [var_lo, var_hi] that
-// falsifies the goal. Returns true iff a genuine violating witness was found.
+// Search [var_lo, var_hi] for concrete inputs that violate the goal.
+// Returns true if a violating counterexample is found.
 public machine synthesize_counterexample(
     cs: @mutable |chk|::CheckState,
     tbl: @mutable CexRangeTable,
@@ -454,7 +454,7 @@ public machine synthesize_counterexample(
     }
 }
 
-// --- 5. Trait Default-Argument Closure (`bind_default_trait_args`) ---
+// --- 5. Trait default-argument resolution (`bind_default_trait_args`) ---
 
 public const DEF_KIND_NONE: u8  = 0; // Required parameter (no default)
 public const DEF_KIND_CONST: u8 = 1; // Default is constant type/value ID `default_val`
@@ -473,9 +473,9 @@ public data TraitBoundArgs [copy] {
     err_code: u8;
 }
 
-// Close over trait default arguments: explicit args fill 0..explicit_count,
+// Fill trait default arguments: explicit args cover 0..explicit_count;
 // omitted trailing args resolve via `DEF_KIND_CONST` or `DEF_KIND_PARAM`
-// (strictly referencing earlier params `ref < i` to forbid forward/cyclic defaults).
+// (referencing only earlier params `ref < i` to prevent forward or cyclic defaults).
 public machine bind_default_trait_args(
     spec: TraitDefaultSpec,
     explicit_count: u8,
@@ -514,7 +514,7 @@ public machine bind_default_trait_args(
         }
     }
     machine step(spec: TraitDefaultSpec, i: u64, ec: u64, pc: u64, ea: [u32; 8], out: @mutable TraitBoundArgs) -> bool
-    requires pc <= 8, i < pc terminates? {
+    requires pc <= 8, i < pc, i < 8 terminates? {
         transition i < ec {
             true -> {
                 out.args[i] = ea[i];
@@ -524,7 +524,7 @@ public machine bind_default_trait_args(
         }
     }
     machine resolve_default(spec: TraitDefaultSpec, i: u64, ec: u64, pc: u64, ea: [u32; 8], out: @mutable TraitBoundArgs) -> bool
-    requires pc <= 8, i < pc terminates? {
+    requires pc <= 8, i < pc, i < 8 terminates? {
         let dk: u8 = spec.def_kind[i];
         transition dk == DEF_KIND_CONST {
             true -> {
@@ -535,24 +535,24 @@ public machine bind_default_trait_args(
         }
     }
     machine resolve_param(spec: TraitDefaultSpec, i: u64, ec: u64, pc: u64, ea: [u32; 8], out: @mutable TraitBoundArgs, dk: u8) -> bool
-    requires pc <= 8, i < pc terminates? {
+    requires pc <= 8, i < pc, i < 8 terminates? {
         let ref_idx: u64 = spec.def_val[i] as u64;
-        // Strict ref_idx < i guarantees acyclicity and already-bound closure!
+        // Requiring ref_idx < i prevents cycles and ensures the target is bound.
         transition dk == DEF_KIND_PARAM && ref_idx < i && ref_idx < 8 {
             true -> copy_ref(spec, i, ec, pc, ea, out, ref_idx),
             _ -> false
         }
     }
     machine copy_ref(spec: TraitDefaultSpec, i: u64, ec: u64, pc: u64, ea: [u32; 8], out: @mutable TraitBoundArgs, ref_idx: u64) -> bool
-    requires pc <= 8, i < pc, ref_idx < 8 terminates? {
+    requires pc <= 8, i < pc, i < 8, ref_idx < 8 terminates? {
         out.args[i] = out.args[ref_idx];
         walk(spec, i + 1, ec, pc, ea, out)
     }
 }
 
-// --- 6. Exact Wide-Integer / Bignum Overflow, `--floor-only` & Float Literal Bridge ---
-// Ready for `check.omg` to call directly for exact 1024-bit BigInt overflow discharge,
-// `--floor-only` gating, and exact IEEE-754 float literal verification.
+// --- 6. Exact wide-integer overflow, `--floor-only`, and float literal checks ---
+// Called by `check.omg` for 1024-bit BigInt overflow checks,
+// `--floor-only` gating, and exact IEEE-754 float literal checks.
 
 public const BP_OP_ADD: u8 = 0; // [a_lo, a_hi] + [b_lo, b_hi]
 public const BP_OP_SUB: u8 = 1; // [a_lo, a_hi] - [b_lo, b_hi]
@@ -618,10 +618,10 @@ machine bp_check_interval_fits(
     }
 }
 
-// Verify exact 1024-bit BigInt interval bounds:
+// Check exact 1024-bit BigInt interval bounds:
 //   op([a_lo, a_hi], [b_lo, b_hi]) subseteq [target_lo, target_hi].
-// Fails closed on overflow, inverted intervals, divisor intervals containing 0,
-// unknown opcodes, or any reachable result outside [target_lo, target_hi].
+// Rejects overflow, inverted intervals, divisor intervals containing 0,
+// unknown opcodes, or any result outside [target_lo, target_hi].
 public machine bp_verify_exact_bounds(
     cs: @mutable |chk|::CheckState,
     op: u8,
@@ -790,9 +790,9 @@ public machine bp_verify_width_bounds(
     }
 }
 
-// `--floor-only` gated overflow/underflow proof discharge for `check.omg`.
-// When `requires_beyond_floor` is true and `cs.floor_only_mode != 0`, fails closed
-// immediately with `CHK_PROOF_FLOOR_ONLY`. Otherwise proves exact non-overflow in BigInt.
+// `--floor-only` gated overflow/underflow check for `check.omg`.
+// If `requires_beyond_floor` is true and `cs.floor_only_mode != 0`, reject
+// immediately with `CHK_PROOF_FLOOR_ONLY`. Otherwise check non-overflow in BigInt.
 public machine bp_verify_floor_only_overflow(
     cs: @mutable |chk|::CheckState,
     op: u8,
@@ -833,12 +833,12 @@ public machine bp_verify_floor_only_overflow(
     }
 }
 
-// Verify an exact rational float literal `num / den` against IEEE-754 binary32/binary64 bits:
-//   - Rejects invalid rationals (`den == 0` / overflow) with `CHK_FLOAT_EXACTNESS`.
-//   - Rejects non-finite targets (NaN / Inf) with `CHK_FLOAT_NOT_FINITE`.
-//   - Verifies exact RNE bit-pattern match with `expected_bits`.
-//   - When `require_exact` is true, fails closed with `CHK_FLOAT_EXACTNESS` if rounding
-//     lost any precision (i.e. decoded IEEE value != exact rational `num / den`).
+// Check an exact rational float literal `num / den` against IEEE-754 binary32/binary64 bits:
+//   - Reject invalid rationals (`den == 0` / overflow) with `CHK_FLOAT_EXACTNESS`.
+//   - Reject non-finite targets (NaN / Inf) with `CHK_FLOAT_NOT_FINITE`.
+//   - Check exact RNE bit-pattern match with `expected_bits`.
+//   - When `require_exact` is true, reject with `CHK_FLOAT_EXACTNESS` if rounding
+//     lost precision (decoded IEEE value != exact rational `num / den`).
 public machine bp_verify_float_exact_lit(
     cs: @mutable |chk|::CheckState,
     num: |bn|::BigInt,

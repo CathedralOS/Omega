@@ -1,9 +1,9 @@
-//! The interrupt tables, entries, helpers and stack requirements retained for a
-//! program. Instruction selection reads these facts to emit installations and
-//! helper calls. Frame binding and image publication read the same records.
+//! Retained interrupt tables, handler entries, helper operations, and stack
+//! requirements for a program. Instruction selection, frame binding, and image
+//! publication all read these records.
 //!
-//! Provider admission issues the checked entries; installation admission joins
-//! them to a program and checks its measured stacks.
+//! Provider checks issue the entries; installation checks join them to a
+//! program and verify its measured stacks.
 
 use calling_conventions::{BoundaryEntryPlan, NativePlace, PrivateCallbackPlacements};
 use function_identity::MachineFunctionIdentity;
@@ -14,21 +14,20 @@ use std::sync::Arc;
 use target::NativeTarget;
 use terminal_psi::{StructuralArgument, TerminalPsiIdentity};
 
-/// Installation facts for one program, projected from provider and frame admission.
+/// Verified interrupt installation records for one program.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoundInstallations {
-    /// The program the installations were admitted for.
+    /// Program these installations were verified for.
     pub psi: TerminalPsiIdentity,
-    /// One row per admitted installation request.
+    /// One entry per accepted installation request.
     pub installations: Vec<Arc<BoundInterruptInstallation>>,
-    /// The handler entries every installation writes into its table.
+    /// Handler entries written into each installation's table.
     pub entries: Vec<BoundInterruptEntry>,
-    /// What admission answered for each arrival-token helper operation.
+    /// Check results for each arrival-token helper operation.
     pub helpers: Vec<BoundInterruptHelper>,
-    /// The installed entry this program runs as, when it is a handler body.
+    /// Installed entry this program runs as, when compiling a handler body.
     pub installed_entry: Option<BoundInstalledEntry>,
-    /// The measured stack each installed handler needs, one row per
-    /// `(operation, placement_index)`.
+    /// Measured stack needed per installed handler `(operation, placement_index)`.
     pub stack_requirements: Vec<InstalledInterruptStackRequirement>,
 }
 
@@ -116,7 +115,7 @@ impl BoundInterruptInstallation {
     }
 }
 
-/// A fatal handler entry an installation admits, and the gate it occupies.
+/// Fatal handler entry accepted by an installation and its gate offset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BoundFatalInterruptEntry {
     pub application: u32,
@@ -172,13 +171,12 @@ pub struct BoundInterruptEntry {
     pub placement_index: usize,
     pub application: u32,
     pub callback_function: MachineFunctionIdentity,
-    /// The table field the entry address is written to; `None` when the
-    /// entry is not materialized into a private table field.
+    /// Table field receiving the entry address, or `None` if not stored in a table field.
     pub table_placements: Option<PrivateCallbackPlacements>,
     pub callback: Arc<BoundCallbackEntry>,
 }
 
-/// The admitted callback body behind a handler entry.
+/// Accepted callback body behind a handler entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoundCallbackEntry {
     pub psi: TerminalPsiIdentity,
@@ -206,8 +204,7 @@ impl BoundCallbackEntry {
     }
 }
 
-/// Admission's answer for one arrival-token helper operation: the kind it
-/// was admitted as, and why it is refused when it is.
+/// Check result for one arrival-token helper: its accepted kind or refusal reason.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BoundInterruptHelper {
     pub machine: MachineId,
@@ -225,7 +222,7 @@ pub struct BoundInstalledEntry {
 }
 
 impl BoundInstallations {
-    /// No installations, for a program that installs no interrupt.
+    /// Empty installation set for a program with no interrupt installations.
     pub const fn empty(psi: TerminalPsiIdentity) -> Self {
         Self {
             psi,
@@ -237,7 +234,7 @@ impl BoundInstallations {
         }
     }
 
-    /// The single installation admitted for `operation`.
+    /// Returns the single installation accepted for `operation`.
     pub fn installation(
         &self,
         operation: (MachineId, OperationId),
@@ -252,7 +249,7 @@ impl BoundInstallations {
         }
     }
 
-    /// The handler entries admitted for `operation`, in application order.
+    /// Returns handler entries accepted for `operation` in application order.
     pub fn installation_entries(
         &self,
         operation: (MachineId, OperationId),
@@ -266,8 +263,7 @@ impl BoundInstallations {
         entries.into_iter()
     }
 
-    /// Accept `operation` as an arrival-token helper of `kind` only when
-    /// admission admitted it as exactly that.
+    /// Accepts `operation` as an arrival-token helper only if verified as `kind`.
     pub fn require(
         &self,
         operation: (MachineId, OperationId),
@@ -289,8 +285,7 @@ impl BoundInstallations {
         helper.refusal.map_or(Ok(()), Err)
     }
 
-    /// The measured stack requirement of one handler entry; `None` when it
-    /// has none or more than one.
+    /// Returns the unique measured stack requirement for a handler entry, if any.
     pub fn stack_requirement(
         &self,
         operation: (MachineId, OperationId),

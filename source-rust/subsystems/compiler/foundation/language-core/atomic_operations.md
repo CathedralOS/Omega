@@ -1,137 +1,42 @@
 # Atomic vocabulary and downstream admission
 
-Contract: [concurrency and atomic observation](../../../../../wiki/spec/language/concurrency.md).
-The [atomic vocabulary](src/atomic/atomic.rs) defines the shared atomic orderings. Access admission
-validates placed permissions, resident ownership and specialized requests.
+Contract: [concurrency and atomic observation](../../../../../wiki/spec/language/concurrency.md). The [atomic vocabulary](src/atomic/atomic.rs) defines shared atomic orderings. Access checks validate placed permissions, resident ownership, and specialized requests.
 
-Keep decisive/single-attempt and observing/non-observing independent. Recognizing an ordering or publishing a core outcome
-type does not accept the source operation, its result ownership, a Terminal
-event or a target realization. An unsupported single-attempt route must reject
-while preserving the distinct `Uncommitted` outcome.
-An observing decisive exchange on an unbounded integer cell returns
-`AtomicCompareExchangeOutcome<T>`.
-The lowered exchange returns the word observed by the instruction. Comparing
-that word with the evaluated expected operand constructs `Exchanged` or
-`Mismatched(observed)` without rereading the cell.
-Generic outcomes keep the payload's multiplicity; neither result shape nor
-zero initialization proves an event happened.
+Keep decisive vs. single-attempt and observing vs. non-observing axes independent. Recognizing an ordering or publishing a core outcome type does not accept the source operation, result ownership, Terminal event, or target lowering. Unsupported single-attempt paths must fail while preserving the `Uncommitted` outcome. An observing decisive exchange on an unbounded integer cell returns `AtomicCompareExchangeOutcome<T>`: lowering returns the word the instruction observed, then compares it with the evaluated expected value to produce `Exchanged` or `Mismatched(observed)` without rereading the cell. Generic outcomes preserve payload multiplicity; neither result shape nor zero initialization proves an event occurred.
 
-Every atomic operation takes shared access to its storage, recorded in the
-access-plan vocabulary as `AccessOperation::receiver_polarity`. The
-lowered-form checker grants shared access only to an authenticated atomic event
-on dedicated atomic storage; ordinary assignment still needs exclusive access.
+Every atomic operation takes shared access to its storage, recorded as `AccessOperation::receiver_polarity`. The lowered-form checker allows shared access only for an authenticated atomic event on dedicated atomic storage; ordinary assignment still requires exclusive access.
 
-The source checker, interpreter and native code must use the same operation
-and the prior value the instruction observed. A separately
-loaded prior is not a valid swap, fetch or exchange. Target retries still
-count as work when the source has one primitive event.
+The source checker, interpreter, and native backend must execute the same operation and use the prior value the instruction actually observed—a separate load is not a valid swap, fetch, or exchange. Target retries still count as work for a single source primitive event.
 
-For a decisive non-observing exchange, a mismatch returns the proposal and a
-commit returns the displaced value. Both cases use already evaluated operands
-from the same physical exchange. The checked result declaration fixes which
-value the caller can receive.
+In a decisive non-observing exchange, mismatch returns the proposal and commit returns the displaced value, both using already-evaluated operands from that physical exchange. The checked result declaration determines which value the caller receives.
 
 ## Serial producer route
 
-Typing resolves the selected cell member to an atomic operation. The lowered-form
-reader in `prepared-typed-trees-to-lowered-program/src/read/atomics.rs` checks
-its operands and result. A fetch or swap names the local receiving the prior
-value. An exchange carries its expected and proposed operands and the exact
-core outcome family. Lowering evaluates the place and operands once and emits
-one `AtomicAccess` with the complete rooted path.
+Typing resolves the cell member to an atomic operation, and `prepared-typed-trees-to-lowered-program/src/read/atomics.rs` checks its operands and result. Fetches and swaps name the local receiving the prior value; exchanges carry expected and proposed operands plus the exact core outcome family. Lowering evaluates place and operands once and emits one `AtomicAccess` with the full rooted path.
 
-The lowered-form checker verifies dedicated atomic storage, exact operand and
-result types, orderings and shared access. A modifying event invalidates its
-exact storage path's facts; it establishes no plain-value equation. Ordinary shared writes and competing exclusive loans stay forbidden.
-This route accepts unbounded builtin atomic loads and stores. Integer cells also
-support fetch operations, swap, and both decisive and single-attempt exchange
-families. A bounded resident requires a separately checked resident obligation.
+The lowered-form checker verifies dedicated atomic storage, exact operand and result types, orderings, and shared access. Modifying events invalidate facts on that exact storage path and establish no plain-value equation. Ordinary shared writes and competing exclusive loans remain forbidden. This route supports unbounded builtin atomic loads and stores, and for integer cells also fetch ops, swap, and both decisive and single-attempt exchanges. Bounded residents require a separately checked resident proof.
 
-The codec's independent operation verifier
-(`terminal-psi/wire/src/foundation_validation.rs`)
-and the interpreter consume that event. The verifier refuses illegal orderings,
-runtime-chosen locations, bounded writes that lack their checked resident
-obligation, mistyped operands or results, and events on ordinary scalar
-storage.
-`StructuralTypeShape::AtomicCell` keeps a whole cell's resident contract;
-`StructuralFieldType::Atomic` and `AtomicBoundedInteger` keep the same contract
-for inline fields. The shared endpoint query supplies resident type and
-bounds without inventing a containing field. Shared loans permit atomic events only,
-not stores or non-atomic snapshots. An exact typed atomic loan keeps
-that contract and never becomes a plain scalar reference. Interpreter backing
-selection and native layout use the same complete endpoint.
+The wire verifier (`terminal-psi/wire/src/foundation_validation.rs`) and interpreter consume that event. The verifier rejects illegal orderings, runtime-chosen locations, bounded writes missing their checked resident proof, mistyped operands or results, and events on plain scalar storage. `StructuralTypeShape::AtomicCell` records a whole cell's resident contract, while `StructuralFieldType::Atomic` and `AtomicBoundedInteger` do the same for inline fields. The shared endpoint query returns resident type and bounds without fabricating a containing field. Shared loans allow atomic events only—never plain stores or non-atomic snapshots—and typed atomic loans never degrade to plain scalar references. Interpreter backing lookup and native layout use the same endpoint query.
 
-The typed tree retains a single-attempt exchange's receiver, expected value and
-replacement in source order. Lowering binds its result directly to structural
-storage. The source checker requires the sealed core outcome for the exact
-resident. Terminal admission rechecks its three cases, multiplicity, operand
-types and orderings. Both single-attempt families share this event. The
-result contract separates observing failure payloads from non-observing
-proposal payloads, and from the displaced value a non-observing success
-returns. The result has its declared multiplicity: the observing scalar
-outcome is copyable, while the non-observing outcome stays affine (not
-copyable) even when the resident scalar is copyable.
+Typed trees keep a single-attempt exchange's receiver, expected value, and replacement in source order, and lowering binds its result directly to structural storage. The source checker requires the sealed core outcome for the exact resident; Terminal checking re-verifies its three cases, multiplicity, operand types, and orderings for both single-attempt families. The result separates observing failure payloads from non-observing proposal payloads and displaced commit values, keeping declared multiplicity: the observing scalar outcome is copyable, while the non-observing outcome stays affine even when the resident scalar is copyable.
 
-The non-observing scalar route uses the dedicated cell's builtin identity
-representation for its resident and comparison key; the receiving outcome
-type never supplies that correspondence. Custom keys,
-user-chosen encodings, affine residents and placed-only permissions need their
-own acceptance evidence; this scalar route must not infer them.
+The non-observing scalar route uses the cell's builtin identity encoding for its resident and comparison key; the receiving outcome type never supplies that mapping. Custom keys, custom encodings, affine residents, and placed-only permissions require their own checks and are never inferred here.
 
-Serial execution commits a matching attempt and invents no interference. Native instruction selection keeps the instruction's
-three-way tag: x86 CMPXCHG always decides the attempt, while an AArch64
-exclusive store may leave a matching attempt Uncommitted. The
-non-observing family returns the proposal on failure and the observed
-displaced value on commit. Equal key and prior value do not replace the
-commit tag.
+Serial execution commits matching attempts without inventing interference. Native instruction selection preserves the three-way tag: x86 CMPXCHG always decides the attempt, whereas an AArch64 exclusive store can leave a matching attempt Uncommitted. Non-observing exchanges return the proposal on failure and the observed displaced value on commit; an equal key and prior value never replace the commit tag.
 
-Omega's terminal-to-abstract lowering
-(`00_terminal-psi-to-abstract-operations/src/lowering_storage.rs`) keeps each
-Terminal event as one `AbstractOperation::AtomicEvent` at the same
-`AbstractAtomicLocation` (root place and complete cell path). It adds the
-`reads_from` and `modification_after` edges that the optimization unit's
-happens-before replay rechecks. A backward latest-write analysis follows
-the actual whole-storage edge bindings, so a state parameter keeps the same
-modification history under its own place identity. The independent unit
-checker rebuilds that relation from its current edges and rejects substituted
-backing, stale initial-residency claims and unknown storage.
-Different known paths keep a canonical list of all latest residencies,
-including the initial one and a prior iteration of the same event. Replay
-requires that exact list and grants no observed-value equality or
-cross-activation synchronization. A non-atomic write, or any call lending the
-atomic backing, between two events ends knowledge of the earlier writer.
-The next event may keep an `AfterEffect` boundary naming that exact latest
-operation on every path; replay rebuilds it without claiming which internal
-write supplied the resident or recovering an old value.
-Shared access does not prove an atomic resident unchanged. Source and
-Terminal proof composition each drop observations that shared calls may
-change; copied SSA values survive.
-The event keeps its block-local root and the ordinary shared receiver path,
-including crossings through stored references. Arrival and local declarations
-supply access and layout through target lowering and independent native
-selection. Ambiguous edge bindings still refuse rather than guess a storage
-identity.
+Terminal-to-abstract lowering (`00_terminal-psi-to-abstract-operations/src/lowering_storage.rs`) preserves each Terminal event as one `AbstractOperation::AtomicEvent` at the same `AbstractAtomicLocation` (root place and full cell path), adding `reads_from` and `modification_after` edges that the optimization unit's happens-before checker replays. Backward latest-write analysis follows whole-storage edge bindings so state parameters keep their modification history under their own place ID. The unit checker rebuilds that relation from current edges and rejects substituted backings, stale initial-residency claims, and unknown storage. Distinct paths keep a canonical list of all latest residencies, including the initial value and prior loop iterations; replay requires that exact list and grants neither value equality nor cross-activation synchronization. Any non-atomic write or call lending the atomic backing between two events breaks knowledge of earlier writers; the next event may carry an `AfterEffect` edge naming that latest operation on every path, which replay rebuilds without claiming which internal write produced the resident or recovering older values. Shared access never proves an atomic resident unchanged: source and Terminal proof composition drop observations that shared calls may mutate while keeping copied SSA values. Events keep their block-local root and shared receiver path (including reference crossings), with arrival and local declarations supplying access and layout through target lowering and instruction selection. Ambiguous edge bindings fail instead of guessing a storage ID.
 
 ## Portable fence route
 
-The sealed `core/atomic.omg` declaration supplies `Atomic::fence` and its
-copyable `FenceOrdering` cases. The checker selects one proved case from the
-argument's value when the operand completes; runtime-unknown or overwritten
-cases reject. Calls producing the ordering still run once. Only
-the exact sealed symbol and case handles invoke the primitive; an authored
-machine with the same spelling keeps its ordinary body.
+Sealed `core/atomic.omg` defines `Atomic::fence` and copyable `FenceOrdering` cases. The checker resolves a single proved case once the argument completes, rejecting runtime-unknown or overwritten cases while still running calls that produce the ordering once. Only the exact sealed symbol and case handles trigger the primitive; user machines with the same name run normally.
 
-Terminal `AtomicFence` keeps the ordering without a location, result or
-observation edge. Omega keeps it through abstract, target and legalized
-operations. Selection uses a register-free external-effect
-instruction, emitting `DMB SY` on AArch64 and `MFENCE` on x86-64 for all three
-orderings. These full barriers are at least as strong as requested; the
-effect catalog and independent byte decoder tell them apart from a no-op or
-storage access. The Terminal interpreter steps past the event without
-inventing concurrent participants or synchronization. A fence alone proves no
-publication.
+Terminal `AtomicFence` carries only the ordering—no location, result, or observation edge—through abstract, target, and legalized operations. Instruction selection emits a register-free external-effect instruction (`DMB SY` on AArch64, `MFENCE` on x86-64) for all three orderings. These full barriers are at least as strong as requested, and the effect catalog and byte decoder distinguish them from no-ops and storage accesses. The Terminal interpreter steps past fences without inventing concurrent threads or synchronization; a fence alone proves no publication.
 
-Instruction mappings and serial differential tests do not prove concurrent
-behavior. Complete memory-model and fence axioms, target-refinement proofs,
-coverage under real concurrent activations, and proof-scoped weaker
-acquire selection remain separate items in [TASKS.md](../../../../../TASKS.md).
+## Publication-sequence coverage
+
+The ratified publication-sequence rule (`concurrency.md#fences-and-participants`—consecutive successful atomic RMWs of any ordering continue a `Publish` release sequence, while a separate plain `NoOrdering` store breaks it) holds across both native encoders and the abstract-operations event checker:
+- **x86-64 (`isa-x86_64/src/selected_form_encoding/system/atomic.rs`)**: loads emit TSO-acquire `MOV`, stores emit `MOV + MFENCE`, and every RMW (`CompareExchange`, `CompareExchangeOnce`, `Swap`, `FetchAdd`/`FetchSub`, bitwise `Fetch*`) emits a `LOCK`-prefixed instruction or implicit-lock `XCHG`, preserving release sequences across consecutive RMWs at full `GlobalOrder` strength.
+- **AArch64 (`isa-aarch64/src/selected_form_encoding/operations/atomic.rs`)**: loads emit `LDAR`, stores emit `STLR`, and every RMW emits `DMB ISH; LDXR; ...; STXR; ...; DMB ISH`, preserving ARMv8 atomic RMW release sequences at full `GlobalOrder` strength.
+- **Event checker (`abstract-operations/src/atomic.rs`)**: `AbstractAtomicEvent::{heads_publication_sequence, extends_publication_sequence, receives_publication}` and `publication_synchronizes_with` enforce that consecutive RMWs of any ordering extend a publication sequence while a plain `NoOrdering` store breaks it.
+
+Instruction mappings and serial differential tests do not prove concurrent behavior. Full memory-model and fence axioms, target-refinement proofs, real concurrent test coverage, and proof-scoped weaker acquire lowering remain tracked in [TASKS.md](../../../../../TASKS.md).

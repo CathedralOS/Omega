@@ -9,7 +9,19 @@ use {omega}/language/core/reflect/reflect.omg as reflect;
 
 data Region [linear] dropped by drop_region { base: u64; length: u64; }
 
-domain Region::Owned access |layout|::IssuedBy<|reflect|::callable(issue)>;
+domain Region::Owned access |layout|::IssuedBy<|reflect|::callable(RegionRoots::grant)>;
+// Fresh `Owned` content enters only through this admitted provider, which the Build selects.
+boundary trait RegionRoots {
+    machine grant(root: Region) -> Region
+    reaches none
+    ensures result in Owned, result.base == root.base, result.length == root.length;
+}
+TestRegionRoots satisfies RegionRoots {
+    machine grant(root: Region) -> Region
+    reaches none
+    ensures result.base == root.base, result.length == root.length
+    { root }
+}
 
 machine Owned::content(region: @Region) -> |content|::IntervalSet<|nat|::Nat>
 satisfies |content|::Content<Region, |content|::IntervalSet<|nat|::Nat>>::project {
@@ -19,7 +31,7 @@ satisfies |content|::Content<Region, |content|::IntervalSet<|nat|::Nat>>::projec
 
 machine issue() -> Region in Owned
 ensures result.base == 10, result.length == 48
-{ Region { base: 10, length: 48 } as +Owned }
+{ RegionRoots::grant(Region { base: 10, length: 48 }) as +Owned }
 
 machine drop_region(region: Region) { let Region { base as _, length as _ } = move region; }
 
@@ -62,6 +74,7 @@ ensures result.base == whole.base, result.length == whole.length,
 machine merge(left: Region in Owned, right: Region in Owned) -> Region in Owned
 requires left.base <= 58 && left.length <= 58 - left.base
     && right.base == left.base + left.length && right.length <= 58 - right.base
+    && left.length <= 58 && right.length <= 58
 ensures result.base == left.base, result.length == left.length + right.length,
     |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
         separate(Owned::content(old(@left)), Owned::content(old(@right))),
@@ -116,7 +129,7 @@ requires region.base == 10 && region.length == 48
 }
 machine exercise(requested: u64) -> bool
 requires requested <= 48
-{ observe(rejoin(issue(), requested)) }
+{ observe(rejoin(issue(), requested) as +Owned) }
 
 machine main() crashes? Trap {
     let empty: bool = exercise(0);

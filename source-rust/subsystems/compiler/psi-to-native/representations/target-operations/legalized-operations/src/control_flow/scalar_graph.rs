@@ -1,13 +1,11 @@
-// Ordinary scalar and Unit instruction graphs, block parameters, and explicit control edges in
-// the legalized operation plan.
+// Scalar and Unit CFG instructions, block parameters, and control edges for
+// legalized target operations.
 //
-// `LegalizedScalarFunction` projects basic blocks 1-for-1 in strictly increasing `BlockId` order
-// from the validated optimization unit. Every instruction (`LegalizedScalarInstruction`) visits
-// its scalar operands in exact evaluation order (`visit_scalar_operands`): runtime-projected
-// stores and window copies visit their runtime index selectors before the stored scalar value,
-// and calls visit their target selector (if any) followed by arguments in positional order.
-// `get_structural_result` reports the structural result declaration owned by an instruction
-// without conferring producer admission or storage permission.
+// `LegalizedScalarFunction` keeps basic blocks in strictly increasing `BlockId`
+// order. `visit_scalar_operands` visits each instruction's scalar operands in
+// evaluation order: indexed stores and copies visit index operands before the
+// stored value, and calls visit the target selector (if any) before arguments.
+// `get_structural_result` returns an instruction's structural result declaration.
 
 use super::SaturatingCarrier;
 use calling_conventions::{CallPlan, ValuePlacement};
@@ -61,11 +59,9 @@ impl LegalizedScalarFunction {
         self.blocks.iter().flat_map(|block| &block.instructions)
     }
 
-    /// Every closed scalar type the function states: its parameters, block
-    /// arrivals, case payloads, instruction results, the operand types its
-    /// instructions carry, and its returned values. Preparation closed each
-    /// one against the accepted module; a validator walks them to check that
-    /// they still belong to it.
+    /// Visits every closed scalar type referenced in this function (parameters,
+    /// block args, case payloads, instruction operands/results, and returns)
+    /// so validators can verify each belongs to the accepted module.
     pub fn visit_closed_types(&self, mut visit: impl FnMut(ClosedScalarType)) {
         self.parameters
             .iter()
@@ -874,7 +870,7 @@ pub enum LegalizedScalarInstructionKind {
         tag_byte_size: u8,
         discriminant: calling_conventions::SumDiscriminantEncoding,
         indices: Vec<LegalizedRuntimeIndexOperand>,
-        /// Pointer words the target membership row already recorded.
+        /// Pointer slots recorded for this case membership check.
         pointer_slots: Vec<target_vocabulary::TargetCasePointerSlot>,
     },
     StructuralLeafCopy {
@@ -894,7 +890,7 @@ pub enum LegalizedScalarInstructionKind {
         shape: calling_conventions::ValueShape,
         indices: Vec<LegalizedRuntimeIndexOperand>, // Resolved operands for `RuntimeIndex` segments in path order.
     },
-    /// A checked custody partition; selection emits no machine instruction.
+    /// Checked ownership split; emits no machine code.
     DecomposeStructuralValue {
         subject: terminal_psi::StructuralArgument,
     },
@@ -917,8 +913,7 @@ pub enum LegalizedScalarInstructionKind {
     },
     HostedWriteByteI32 {
         boundary: semantic_vocabulary::BoundaryMachineId,
-        /// Who performs the write: the admitted provider or the compiler's
-        /// built-in host byte output. Emission publishes it with the settlement.
+        /// Selects whether an accepted provider or built-in host output runs the write.
         execution: target_vocabulary::BoundaryExecutionBinding,
         source: ValueId,
     },
@@ -948,7 +943,8 @@ pub enum LegalizedScalarInstructionKind {
         accepted_fact: optimization_core::AcceptedObligationFactIdentity,
     },
     ByteSequenceWrite {
-        destination: semantic_vocabulary::PlaceId,
+        destination: terminal_psi::StructuralArgument,
+        indices: Vec<LegalizedRuntimeIndexOperand>,
         index: ValueId,
         value: ValueId,
         length: ValueId,
@@ -956,7 +952,8 @@ pub enum LegalizedScalarInstructionKind {
         accepted_fact: optimization_core::AcceptedObligationFactIdentity,
     },
     ByteSequenceRead {
-        source: semantic_vocabulary::PlaceId,
+        source: terminal_psi::StructuralArgument,
+        indices: Vec<LegalizedRuntimeIndexOperand>,
         index: ValueId,
         length: ValueId,
         obligation: semantic_vocabulary::ObligationId,
@@ -1309,7 +1306,7 @@ impl LegalizedStructuralCaseSource {
     }
 }
 
-/// Pointer word carried forward from the target operation that projected it.
+/// Pointer slot carried from the target operation.
 pub type LegalizedCasePointerSlot = target_vocabulary::TargetCasePointerSlot;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1360,12 +1357,11 @@ pub enum LegalizedScalarTerminator {
         root_shape: calling_conventions::ValueShape,
         byte_offset: u32,
         layout: calling_conventions::ConventionalSumLayout,
-        /// Pointer words and referent-region size copied from the target case row.
+        /// Pointer slots and referent-region byte size from the target case row.
         ///
-        /// After a chase the region is the referent, so `region_byte_size` is
-        /// not `layout.shape.byte_size` when the sum is a field of a larger
-        /// pointed-to record. Selection borrows the chase and reads the size
-        /// only for that borrowed dispatch.
+        /// After dereferencing a pointer, `region_byte_size` is the pointed-to
+        /// record's size, which may exceed `layout.shape.byte_size` when the
+        /// sum is a nested field.
         pointer_slots: Vec<target_vocabulary::TargetCasePointerSlot>,
         region_byte_size: u32,
         cases: Vec<super::LegalizedStructuralCaseSuccessor>,

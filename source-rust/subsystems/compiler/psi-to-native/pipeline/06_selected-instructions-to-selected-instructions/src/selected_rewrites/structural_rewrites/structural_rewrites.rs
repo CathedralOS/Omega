@@ -221,6 +221,33 @@ impl StructuralRewriteRun {
     }
 }
 
+/// Run every selected structural rewrite over `program` without retaining
+/// intermediate plans for replay validation, dropping each prior plan as soon
+/// as the next rewrite completes.
+pub(crate) fn run_structural_rewrites_without_replay(
+    program: &SelectedProgram,
+    custody: StagedOptimizedCustodyCore,
+    environment: &ValidatedTargetRegisterEnvironment,
+    selections: &OptimizationSelections,
+) -> Result<Option<Arc<SelectedInstructionPlan>>, StructuralRewriteError> {
+    if custody.register_environment != environment.identity() {
+        return Err(StructuralRewriteError::custody_because(
+            "the register environment is not the one selection used",
+        ));
+    }
+    let rewrites = selected_structural_rewrites(selections);
+    if rewrites.is_empty() {
+        return Ok(None);
+    }
+    require_applicable(&rewrites, environment)?;
+    let mut current = Arc::clone(&program.plan);
+    for rewrite in rewrites {
+        let output = Arc::new(execute(rewrite, &current, environment)?);
+        current = output;
+    }
+    Ok(Some(current))
+}
+
 /// Run every selected structural rewrite over `program`, or nothing when the
 /// selection names none.
 pub(crate) fn run_structural_rewrites(

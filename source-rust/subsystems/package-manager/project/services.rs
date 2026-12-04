@@ -1,4 +1,4 @@
-//! Acquire the exact dependency occurrences requested by a suspended Build.
+//! Acquires the dependency occurrences requested by a suspended Build.
 use super::{PreparedRequest, SettledRegistration, SettledSource, SourceHost};
 use crate::PackageCommandError;
 use crate::resolution::source::{AcquiredBuildSource, AcquiredSourceSelection};
@@ -61,8 +61,8 @@ fn registered_uses(
 }
 
 impl SourceServices<'_, '_, '_> {
-    /// The selected Build runs once. Its settled source and deferred Product are available
-    /// both to this activation's suspension and to the subsequent final graph join.
+    /// Runs the selected Build once so its resolved source and deferred Product
+    /// are available to both this suspension and the final graph join.
     pub(super) fn dependency(
         &mut self,
         issued: &[IssuedBuildRequest],
@@ -147,7 +147,7 @@ impl SourceHost<'_, '_> {
     ) -> Result<ProductQueryDependency, CompileFailure> {
         let child_build_source = settled.build.evaluated().base_source_consumption_commitment;
         if purpose == DependencyPurpose::Product {
-            // Its Build has returned. The Product's consumer will choose its deployment.
+            // Build has returned; the Product's consumer chooses its deployment.
             return Ok(ProductQueryDependency {
                 max_reach,
                 alias,
@@ -264,8 +264,8 @@ impl SourceHost<'_, '_> {
                 super::require_programs(&registration.required_programs, &backing.programs)?;
                 return Ok(i);
             }
-            // An incoming library already carries the settled Product, including
-            // its frozen dependency closure. Forwarding it does not invoke its Build.
+            // An incoming library already holds the resolved Product and its
+            // frozen dependency closure, so forwarding it skips running its Build.
             if let Some(binding) = &backing.frozen {
                 let index = self.frozen_library(binding.library())?;
                 for registration in &self.settled[index].registrations {
@@ -391,11 +391,15 @@ impl PlanningServices for SourceServices<'_, '_, '_> {
             .iter()
             .filter(|settled| settled.declaration.identity() == handoff.package())
         {
-            let (product, formed) = products.dependency_handoff(
+            // A backing may live in an unimported module, so the provider's
+            // Product covers the whole package. The Build handoff commits to
+            // the sources read before that seeding, matching the library handoff.
+            let (product, formed) = products.handoff_product(
                 &settled.build,
                 handoff.purpose(),
                 handoff.target(),
                 &mut DependencyProducts::default(),
+                HandoffSubject::WholePackage,
             )?;
             if formed == *handoff {
                 return Ok(product);
@@ -405,6 +409,15 @@ impl PlanningServices for SourceServices<'_, '_, '_> {
             "Build provider source has no settled Product matching its library handoff",
         ))
     }
+}
+
+/// Which files of a dependency its handoff Product includes.
+#[derive(Clone, Copy)]
+enum HandoffSubject {
+    /// Entry, operands, and their transitive imports.
+    ImportedClosure,
+    /// Every module owned by the package, imported or not.
+    WholePackage,
 }
 
 pub(super) struct HandoffSources<'a> {
@@ -423,16 +436,15 @@ impl SourceHost<'_, '_> {
     }
 }
 
-/// The completed Build handoffs for one dependency traversal. A supplier Product stays
-/// with the exact occurrence that produced its handoff.
+/// Completed Build handoffs for one dependency walk. Each supplier Product
+/// stays tied to the occurrence that produced its handoff.
 #[derive(Default)]
 pub(super) struct DependencyProducts {
     by_package: BTreeMap<semantic_vocabulary::PackageKeyIdentity, Vec<CompletedDependency>>,
     independent_target: Option<target::TargetProfile>,
-    /// The measured Build work of every dependency Product opened for this traversal.
+    /// Measured Build timings for every dependency Product opened in this walk.
     timings: Option<artifacts::compile_timings::CompileTimings>,
-    /// Products opened in this traversal, in opening order, whose Build
-    /// rechecks may still be running.
+    /// Products opened in this walk, in opening order, with in-flight Build rechecks.
     pending: Vec<PendingDependency>,
 }
 
@@ -443,32 +455,30 @@ struct CompletedDependency {
 
 struct PendingDependency {
     product: project_build::PendingProduct,
-    /// The row that keeps this Product as a supplier, once its handoff formed.
+    /// Entry that stores this Product as a supplier once its handoff forms.
     supplier: Option<(semantic_vocabulary::PackageKeyIdentity, usize)>,
 }
 
-/// The Build rechecks of a Product and of the dependency Products it was
-/// opened from, still running while that Product is checked. [`Self::settle`]
-/// waits for them; the caller reports nothing about the Product before it does.
+/// In-flight Build rechecks for a Product and its dependency Products.
+/// Call [`Self::settle`] to wait for them before reporting anything about the Product.
 #[derive(Default)]
 #[must_use = "a Build recheck refuses the Product that it or its consumer opened"]
 pub struct DependencyRechecks {
-    /// In opening order, so the first refusal is the one a sequential
-    /// traversal would report: each dependency's, then the Product's own.
-    /// No dependency among them supplies a component.
+    /// In opening order (dependencies first, then the Product) so the first
+    /// refusal matches a sequential walk. None of these supplies a component.
     pending: Vec<project_build::OwedBuildRecheck>,
 }
 
 impl DependencyRechecks {
-    /// The recheck a root Product without dependencies still owes, if any.
+    /// Wraps the single recheck owed by a root Product with no dependencies.
     pub(super) fn own(recheck: Option<project_build::OwedBuildRecheck>) -> Self {
         Self {
             pending: recheck.into_iter().collect(),
         }
     }
 
-    /// Wait for every recheck in opening order and return the Build work
-    /// the rechecks measured, or the first refusal.
+    /// Waits for all rechecks in opening order and returns their combined Build
+    /// timings or the first refusal.
     pub fn settle(self) -> Result<artifacts::compile_timings::CompileTimings, CompileFailure> {
         project_build::with_build_rechecks(|| {
             let mut timings = artifacts::compile_timings::CompileTimings::default();
@@ -487,8 +497,8 @@ impl DependencyRechecks {
 }
 
 impl DependencyProducts {
-    /// Settle every Product this traversal opened, in opening order, so the
-    /// first refused recheck is the one a sequential traversal would report.
+    /// Waits for every opened Product in opening order so the first refusal
+    /// matches a sequential walk.
     fn settle(&mut self) -> Result<(), CompileFailure> {
         for pending in std::mem::take(&mut self.pending) {
             let product = pending.product.settle()?;
@@ -529,8 +539,8 @@ impl DependencyProducts {
 }
 
 impl HandoffSources<'_> {
-    /// A provider cut can come from the Build of any dependency fused into this
-    /// Product. Only a Product occurrence can ask us to retain native suppliers.
+    /// Any dependency Build fused into this Product can trigger a provider cut,
+    /// but only Product occurrences request retaining native suppliers.
     pub(super) fn deployment_products(
         &self,
         root: &project_build::SettledDependency,
@@ -562,16 +572,13 @@ impl HandoffSources<'_> {
         }
     }
 
-    /// Open the Product of `settled` after forming the handoffs of its dependencies.
-    /// Each dependency's Build is checked again on its Product's sources while
-    /// the traversal continues and this Product opens.
+    /// Opens `settled`'s Product after forming its dependency handoffs.
+    /// Dependency Build rechecks run concurrently while this Product opens.
     ///
-    /// With `alongside`, this Product's own Build recheck and those of
-    /// dependencies that supply no component may still be running when this
-    /// returns: the caller checks the Product while they finish and settles
-    /// them before reporting it. Otherwise, and whenever this Product fails to
-    /// open, every check finishes first. Either way a dependency's refusal is
-    /// reported before this Product's own.
+    /// When `alongside` is true, non-supplier dependency rechecks and this
+    /// Product's recheck may remain in flight; the caller checks the Product
+    /// concurrently and calls `settle` before reporting. Otherwise, or on open
+    /// failure, all rechecks finish first. Dependency refusals always report first.
     pub(super) fn dependency_product(
         &self,
         settled: &project_build::SettledDependency,
@@ -593,8 +600,7 @@ impl HandoffSources<'_> {
                     .iter()
                     .all(|pending| pending.supplier.is_none())
             {
-                // Rechecks settle in opening order: the dependencies', then
-                // this Product's own.
+                // Wait for rechecks in opening order: dependencies first, then this Product.
                 let mut pending = Vec::with_capacity(products.pending.len() + 1);
                 for dependency in std::mem::take(&mut products.pending) {
                     let (product, recheck) = dependency.product.release_for_check();
@@ -610,9 +616,8 @@ impl HandoffSources<'_> {
         })
     }
 
-    /// Open the Product of `settled` and form its Build handoff for `target`.
-    /// The handoff is formed while the dependency's Build is checked again on
-    /// the Product's sources, because neither reads what the other produces.
+    /// Opens `settled`'s Product and builds its handoff for `target` while the
+    /// dependency's Build recheck runs concurrently (neither reads the other).
     pub(super) fn dependency_handoff(
         &self,
         settled: &project_build::SettledDependency,
@@ -620,24 +625,49 @@ impl HandoffSources<'_> {
         target: target::TargetProfile,
         products: &mut DependencyProducts,
     ) -> Result<(project_build::PlannedProduct, PackageBuildHandoff), CompileFailure> {
+        self.handoff_product(
+            settled,
+            purpose,
+            target,
+            products,
+            HandoffSubject::ImportedClosure,
+        )
+    }
+
+    fn handoff_product(
+        &self,
+        settled: &project_build::SettledDependency,
+        purpose: DependencyPurpose,
+        target: target::TargetProfile,
+        products: &mut DependencyProducts,
+        subject: HandoffSubject,
+    ) -> Result<(project_build::PlannedProduct, PackageBuildHandoff), CompileFailure> {
         project_build::with_build_rechecks(|| {
             let opened = self
                 .dependency_inputs(settled, purpose, target, products)
                 .and_then(|inputs| {
-                    let pending = settled.open_pending_for_handoff(inputs)?;
+                    let pending = match subject {
+                        HandoffSubject::ImportedClosure => {
+                            settled.open_pending_for_handoff(inputs)?
+                        }
+                        HandoffSubject::WholePackage => settled.open_pending(
+                            inputs,
+                            project_build::DependencyCheck::DemandedClosure,
+                        )?,
+                    };
                     let handoff = pending.build_handoff(target);
                     Ok((pending, handoff))
                 });
             products.settle()?;
             let (pending, handoff) = opened?;
-            // A refused recheck is reported before a refused handoff.
+            // Report a failed recheck before a failed handoff.
             let product = pending.settle()?;
             Ok((product, handoff?))
         })
     }
 
-    /// Recursively form each package/purpose/target handoff once from that dependency's
-    /// original Build return and the handoffs of its own dependencies.
+    /// Recursively builds each package/purpose/target handoff once from the
+    /// dependency's Build result and its own dependency handoffs.
     fn dependency_inputs(
         &self,
         settled: &project_build::SettledDependency,
@@ -692,8 +722,8 @@ impl HandoffSources<'_> {
                 child.build.open_pending_for_handoff(child_inputs)?
             };
             let bundle = product.build_handoff(deployment);
-            // Keep the Product before its handoff can fail, so its recheck is
-            // settled, and reported first, either way.
+            // Track the Product before checking `bundle` so its recheck still
+            // completes and reports first on failure.
             let index = products.pending.len();
             products.pending.push(PendingDependency {
                 product,

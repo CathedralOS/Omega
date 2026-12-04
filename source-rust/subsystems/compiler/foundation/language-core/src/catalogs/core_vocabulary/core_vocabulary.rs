@@ -24,29 +24,21 @@ use std::path::Path;
 pub enum CoreVocabulary {
     /// The owner-defined resource projection trait in core `content.omg`.
     Content,
-    /// The two proof algebras the bundled Content trait admits.
+    /// Proof algebras accepted by the bundled Content trait.
     IntervalSet,
     CountedQuantity,
     /// The proof-natural constructor family in core nat.omg.
     ProofNatural,
-    /// Core nat.omg's `succ_of_sub_between`: a value above `k` and at most
-    /// `Succ k` is `Succ k`. A machine recursing at a computed natural cites
-    /// it in the law that its fuel suffices, so its body is demanded with
-    /// the naturals.
+    /// `succ_of_sub_between` in core nat.omg, cited by fuel sufficiency laws
+    /// for machines recursing on a computed natural.
     NaturalFuelBound,
-    /// Core nat.omg's lemmas the recursive equation of such a machine
-    /// cites: `not_succ_le_self` (a unit of fuel at the ranked argument
-    /// runs the body), `not_succ_le_zero` (with no fuel left no call is
-    /// reached) and `le_of_succ_le_succ` (a call below `Succ p` is within
-    /// `p` units of fuel).
+    /// Lemmas in core nat.omg cited by fuel-based recursive equations:
+    /// `not_succ_le_self`, `not_succ_le_zero`, and `le_of_succ_le_succ`.
     NaturalFuelGuard,
     NaturalFuelExhausted,
     NaturalFuelStep,
-    /// Core nat.omg's lemmas the induction on fuel of a law citing itself
-    /// at a computed natural cites: `sub_self` (the ranked argument is
-    /// fuel enough), `not_lt_of_le_zero` (with no fuel no call is reached)
-    /// and `le_of_lt_of_sub_between` (a call at a unit of fuel that runs
-    /// the body is within the rest).
+    /// Lemmas in core nat.omg cited by fuel induction proofs:
+    /// `sub_self`, `not_lt_of_le_zero`, and `le_of_lt_of_sub_between`.
     NaturalSubSelf,
     NaturalFuelInductionExhausted,
     NaturalFuelInductionStep,
@@ -110,7 +102,7 @@ pub enum CoreVocabulary {
     ExtentDomain(ExtentDomain),
     /// The `ProgramStorageEntry` arrival trait in `extent.omg`.
     ProgramStorageEntry,
-    /// Core `run.omg`'s dense storage carrier.
+    /// Core `run.omg`'s dense storage type.
     Run,
     /// Core `fixed_vec.omg`'s `FixedVec<T, N>` data.
     FixedVec,
@@ -118,13 +110,13 @@ pub enum CoreVocabulary {
     AssemblyEffect(AssemblyEffect),
     /// A native-binding vocabulary type in core `external_binding.omg`.
     ExternalBinding(ExternalBindingVocabulary),
-    /// Core `integer.omg`'s carrier metadata query or its result type.
+    /// Core `integer.omg`'s integer-type metadata query or result type.
     IntegerCarrier(IntegerCarrierDeclaration),
     /// Core `integer.omg`'s checked mathematical quotient or remainder.
     IntegerMath(IntegerMathDeclaration),
 }
 
-/// Specific Product opt-ins admitted by the memberless core Unsafe parent.
+/// Specific Product opt-ins under the memberless core `Unsafe` parent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub enum UnsafeAtom {
     RawMemoryRead,
@@ -165,14 +157,13 @@ impl FilesystemService {
     ];
 }
 
-/// The `integer.omg` declarations the carrier-family classification is read
-/// through (`wiki/spec/language/numeric_values.md`, "Integer carrier
-/// families"). The four family queries are ordinary machines over `Query`.
+/// Declarations in `integer.omg` for integer-family classification
+/// (`wiki/spec/language/numeric_values.md`, "Integer carrier families").
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum IntegerCarrierDeclaration {
-    /// `carrier<T>()`, answered from the type argument's carrier identity.
+    /// `carrier<T>()`, resolved from the type argument.
     Query,
-    /// `Carrier`, the record `carrier<T>()` describes a type with.
+    /// `Carrier`, the metadata record returned by `carrier<T>()`.
     Carrier,
 }
 
@@ -277,9 +268,7 @@ impl CoreVocabulary {
         matches!(self, Self::ExtentDomain(domain) if domain.name() == name)
     }
 
-    /// Whether this is one of core nat.omg's lemmas that the laws stated
-    /// for a machine on fuel cite, which no call names: their bodies are
-    /// demanded and read with the naturals.
+    /// Returns true for core nat.omg fuel lemmas read alongside the naturals.
     pub const fn is_natural_fuel_lemma(self) -> bool {
         matches!(
             self,
@@ -866,8 +855,7 @@ const ROWS: &[CoreVocabularyRow] = &[
         BundledFile::CoreExtent,
         CoreVocabulary::ExtentDomain(ExtentDomain::Vacant),
     ),
-    // The generic domain `Extent::Resident<P, T>` has the fixed carrier
-    // `Extent`, so its symbol's path keeps the carrier like the others.
+    // Generic `Extent::Resident<P, T>` uses `Extent` as its type, so its path matches.
     row(
         "extent.omg",
         "Extent::Resident",
@@ -1027,8 +1015,7 @@ impl CoreSource {
 pub struct CoreVocabularyCatalog;
 
 impl CoreVocabularyCatalog {
-    /// The receiver's bundled declaration, without reopening source. These
-    /// coordinates identify a catalog row; they grant no execution authority.
+    /// Returns the catalog coordinates for `vocabulary`; grants no execution permission.
     pub fn declaration(vocabulary: CoreVocabulary) -> Option<BundledDeclaration> {
         let row = ROWS.iter().find(|row| row.vocabulary == vocabulary)?;
         Some(BundledDeclaration {
@@ -1038,8 +1025,7 @@ impl CoreVocabularyCatalog {
         })
     }
 
-    /// Returns the vocabulary the site's declaration is, or `None` when no row
-    /// matches every part of the site.
+    /// Matches a file path, declaration path, and bundled source check to a vocabulary item.
     pub fn match_declaration(
         file: &Path,
         declaration: &str,
@@ -1054,8 +1040,7 @@ impl CoreVocabularyCatalog {
             .map(|row| row.vocabulary)
     }
 
-    /// Returns the vocabulary for a file already authenticated against its
-    /// exact bundled core path and bytes at source admission.
+    /// Classifies a declaration in a bundled core file already verified by source checks.
     pub fn classify_bundled(file: BundledFile, declaration: &str) -> Option<CoreVocabulary> {
         ROWS.iter()
             .find(|row| {
@@ -1077,7 +1062,7 @@ impl CoreVocabularyCatalog {
             .map(|(core, _, _)| *core)
     }
 
-    /// The core source for a file already authenticated at source admission.
+    /// Returns the `CoreSource` for a bundled file already verified by source checks.
     pub fn source_bundled(file: BundledFile) -> Option<CoreSource> {
         CORE_SOURCES
             .iter()

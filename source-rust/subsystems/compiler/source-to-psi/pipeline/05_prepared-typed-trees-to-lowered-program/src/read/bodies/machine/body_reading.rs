@@ -204,6 +204,41 @@ impl<'t> Program<'t> {
             };
         }
         let mut body = Vec::with_capacity(statements.len());
+        // A `mutable` parameter that holds a shared view is a working
+        // binding the body may replace (state_contracts.md, "Contract
+        // inputs and working values"). The formal's own slot names the
+        // caller's descriptor, which has no stored value to replace, so the
+        // body gets a local of the same name that starts as a copy of that
+        // view. Contracts were read against the formal and keep naming the
+        // supplied input. Stage 01 also marks an exclusive reference
+        // mutable; that formal names the caller's storage and gets no copy.
+        for (position, formal) in formals.iter().enumerate() {
+            if !formal.is_mutable
+                || slots[position].borrowed != Some(language_core::ReferenceAccess::Shared)
+            {
+                continue;
+            }
+            let value_type = slots[position].value_type;
+            body.push(Statement::Bind {
+                slot: slots.len(),
+                value: crate::Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Slot(position),
+                    result: Some(value_type),
+                    source: SourceOrigin::Unpositioned(crate::Unpositioned::MachineEntry),
+                },
+            });
+            slots.push(Slot {
+                symbol: formal.symbol,
+                value_type,
+                assignable: true,
+                homed: false,
+                erased: false,
+                borrowed: None,
+                borrowed_regions: crate::body::Regions::NONE,
+            });
+            slot_names.push(formal.name.as_str().to_owned());
+        }
         let mut completed = false;
         // Set once an arm whose guard closed type equations decide as true
         // has completed the machine: the arms after it are the branches of
@@ -212,6 +247,11 @@ impl<'t> Program<'t> {
         // false here (`threshold<u32>` still holds the arm that returns a
         // `u64`).
         let mut statically_completed = false;
+        // Set when a runtime-unconditional arm completed the machine. A later
+        // arm is an unreachable branch: accepted with a warning and never
+        // executed (state_contracts.md, "Unreachable branches"), so it is
+        // left unread like a statically completed one.
+        let mut unconditional_arm = None;
         self.static_truths.clear();
         let mut position = 0;
         while let Some(statement) = statements.get(position) {
@@ -244,6 +284,22 @@ impl<'t> Program<'t> {
                 };
                 self.completed_operators
                     .record_transition(machine.symbol, handle, read);
+                position += 1;
+                continue;
+            }
+            if let (Some(earlier), StatementNode::Transition(transition)) =
+                (unconditional_arm, statement)
+            {
+                self.completed_operators.record_transition(
+                    machine.symbol,
+                    handle,
+                    TransitionRead::None,
+                );
+                if let Some(names) = self.machine_names_mut(id) {
+                    names
+                        .shadowed_patterns
+                        .push((transition.source_span, earlier));
+                }
                 position += 1;
                 continue;
             }
@@ -408,13 +464,6 @@ impl<'t> Program<'t> {
                         state.statement_nodes.handles().skip(position),
                         signature.result,
                     )?;
-                    for arm in state.statement_nodes.handles().skip(position).take(taken) {
-                        self.completed_operators.record_transition(
-                            machine.symbol,
-                            arm,
-                            TransitionRead::GuardAndTarget,
-                        );
-                    }
                     completed = true;
                     position += taken.saturating_sub(1);
                     dispatch
@@ -456,6 +505,9 @@ impl<'t> Program<'t> {
                         (_, Some(condition)) => ArmGuard::When(condition),
                     };
                     completed = guard.closes_dispatch();
+                    if matches!(guard, ArmGuard::Always) && !statically_completed {
+                        unconditional_arm = Some(transition.source_span);
+                    }
                     Statement::Arm {
                         guard,
                         target,
@@ -468,12 +520,16 @@ impl<'t> Program<'t> {
             position += 1;
         }
         self.join_block_slots(&mut slots, &mut slot_names);
+        if !completed && signature.result.is_none() {
+            complete_with_final_unit_call(&mut body);
+        }
         if let Some(names) = self.machine_names_mut(id) {
             for statement in &body {
                 bindings(statement, &slot_names, &mut names.bindings);
                 value_exits(statement, &mut names.exits);
             }
         }
+        branch_on_conjunction_subjects(&mut body, &slot_names);
         self.admitted_bodies.include(machine.symbol);
         Ok(Body {
             assembly_target_requirement: machine.assembly_target_requirement,
@@ -491,6 +547,117 @@ impl Program<'_> {
             slots.push(slot);
             slot_names.push(name);
         }
+    }
+}
+
+/// A Unit machine whose last statement calls another Unit machine ends with
+/// that call: nothing runs after it, and its Unit result is the machine's.
+/// `step(v) { countdown(v - 1); }` therefore means `-> countdown(v - 1)`,
+/// a call in terminal position, and a recursive cycle through it lowers to
+/// a loop like any other tail call (`wiki/spec/language/termination.md`,
+/// "Calls and productive loops"). Left as an evaluated statement, the call
+/// looked like recursion whose result the caller still used, which runtime
+/// lowering must refuse. Only a statically named machine qualifies: an
+/// indirect call never forms a loop edge, and a discarded non-Unit result
+/// is not the caller's result.
+fn complete_with_final_unit_call(body: &mut [Statement]) {
+    let Some(last) = body.last_mut() else {
+        return;
+    };
+    let Statement::Evaluate {
+        expression,
+        discards_result: false,
+    } = last
+    else {
+        return;
+    };
+    if expression.result.is_some()
+        || !matches!(
+            &expression.kind,
+            ExpressionKind::Call {
+                callee: crate::body::CallTarget::Machine(_),
+                ..
+            }
+        )
+    {
+        return;
+    }
+    let expression = expression.clone();
+    *last = Statement::Arm {
+        guard: ArmGuard::Always,
+        source: expression.source,
+        target: Target::Value(expression),
+    };
+}
+
+/// A two-way Boolean transition whose subject is a conjunction tests the
+/// subject where the transition stands, operand by operand. Stage 02 binds
+/// every transition subject to a temporary first, which joins the operands
+/// into one value before the arms branch on it; the `true` arm was then
+/// reached by an edge no operand's block dominates, so what an operand
+/// evaluated (a call's guarantee, a read's equation) was not known in the
+/// arm it selected. The temporary has no other reader: its second arm takes
+/// every remaining arrival, as `_` or as the complementary `false`.
+fn branch_on_conjunction_subjects(body: &mut Vec<Statement>, slot_names: &[String]) {
+    fn tests(guard: &Expression, slot: usize, expected: bool) -> bool {
+        matches!(
+            &guard.kind,
+            ExpressionKind::Strict {
+                operation: crate::body::Strict::Equal,
+                left,
+                right,
+                ..
+            } if matches!(left.kind, ExpressionKind::Slot(tested) if tested == slot)
+                && matches!(right.kind, ExpressionKind::Boolean(value) if value == expected)
+        )
+    }
+    let mut at = 0;
+    while at + 2 < body.len() {
+        let subject = match (&body[at], &body[at + 1], &body[at + 2]) {
+            (
+                Statement::Bind { slot, value },
+                Statement::Arm {
+                    guard: ArmGuard::When(selected),
+                    ..
+                },
+                Statement::Arm {
+                    guard: remaining, ..
+                },
+            ) => {
+                slot_names
+                    .get(*slot)
+                    .is_some_and(|name| name.starts_with("__transition_subject#"))
+                    && matches!(
+                        value.kind,
+                        ExpressionKind::ShortCircuit {
+                            conjunction: true,
+                            ..
+                        }
+                    )
+                    && tests(selected, *slot, true)
+                    && match remaining {
+                        ArmGuard::Always => true,
+                        ArmGuard::When(guard) | ArmGuard::Final(guard) => {
+                            tests(guard, *slot, false)
+                        }
+                    }
+            }
+            _ => false,
+        };
+        if subject {
+            let Statement::Bind { value, .. } = body.remove(at) else {
+                unreachable!("the matched statement is the subject binding")
+            };
+            let Statement::Arm { guard, .. } = &mut body[at] else {
+                unreachable!("the matched statement is the `true` arm")
+            };
+            *guard = ArmGuard::When(value);
+            let Statement::Arm { guard, .. } = &mut body[at + 1] else {
+                unreachable!("the matched statement is the remaining arm")
+            };
+            *guard = ArmGuard::Always;
+        }
+        at += 1;
     }
 }
 
@@ -707,6 +874,10 @@ fn spans(expression: &Expression, binder: &Binder, out: &mut Vec<(SourceSpan, Bi
         | ExpressionKind::Cast(operand)
         | ExpressionKind::Requalify(operand)
         | ExpressionKind::NativeBorrow { operand, .. }
+        | ExpressionKind::EstablishActivationClaim {
+            committed: operand, ..
+        }
+        | ExpressionKind::ReleaseActivationClaim { claim: operand }
         | ExpressionKind::Referent(operand)
         | ExpressionKind::Establish { operand, .. }
         | ExpressionKind::RequireValueIndices { operand, .. } => {

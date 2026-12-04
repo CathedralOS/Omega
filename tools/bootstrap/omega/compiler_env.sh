@@ -17,10 +17,10 @@
 # bytes being materialized are the bound ones; it is not a proof that D
 # implements Omega. Changing a member or the manifest invalidates the
 # dependent evidence and must update every record.
-OMEGA_COMPILER_MANIFEST_SIZE=8819
-OMEGA_COMPILER_MANIFEST_SHA256=3c4c4cb92e8274f097c98364046ee78afd97f7af798784d4d34b9d0dfa308b56
-OMEGA_COMPILER_PACKED_SIZE=1624887
-OMEGA_COMPILER_PACKED_SHA256=5564ac146243f886ac5ab8073a58d240a178b96fae2adad36afc7f1e68c46e6a
+OMEGA_COMPILER_MANIFEST_SIZE=12130
+OMEGA_COMPILER_MANIFEST_SHA256=d3258d743f2c685b7d4181158551d3374e787b4e1e8a96813e41137d92436c99
+OMEGA_COMPILER_PACKED_SIZE=1855451
+OMEGA_COMPILER_PACKED_SHA256=236c8a993fad13af9d932f288b5de0a0129a3213838c369d415ef2d047d72457
 
 # Bound gate-local entries packed on top of the bound member bytes. Each
 # omega-* gate appends its own customer entry after the packed D closure —
@@ -32,8 +32,8 @@ OMEGA_COMPILER_PACKED_SHA256=5564ac146243f886ac5ab8073a58d240a178b96fae2adad36af
 # identity check on the entry source; it is not a proof of the gate's
 # judgment. Changing an entry changes the packed customer and must update
 # every record together.
-OMEGA_PARSER_ENTRY_SIZE=113285
-OMEGA_PARSER_ENTRY_SHA256=67a9848a939b2dcbf15bd4bf587a8c5b5eec424ea11d80606de550a2ef495aa1
+OMEGA_PARSER_ENTRY_SIZE=159459
+OMEGA_PARSER_ENTRY_SHA256=e80cf534ab48a88fcfe70b303c944b1f274659c7c3ba646a6c364f4ba2c93015
 OMEGA_OUTCOME_ENTRY_SIZE=19720
 OMEGA_OUTCOME_ENTRY_SHA256=d73f6c2f1b055119c3d401392d92a15ab60f304aa6b09d19553f0a8a42fe8482
 OMEGA_REQUEST_ENTRY_SIZE=4140
@@ -58,8 +58,8 @@ OMEGA_EXECUTABLE_CONTROLS_F_ENTRY_SIZE=4491
 OMEGA_EXECUTABLE_CONTROLS_F_ENTRY_SHA256=cf7dd51f28fcd56a3f0e18733bc01990e9a1acc439023fa48e15a651d59cffe7
 OMEGA_EXECUTABLE_CONTROLS_G_ENTRY_SIZE=3201
 OMEGA_EXECUTABLE_CONTROLS_G_ENTRY_SHA256=74a92e41fca2c8c7faf5b593752ed276fa25434058fcd4bfcf9f591bf637c97a
-OMEGA_EXECUTABLE_CONTROLS_H_ENTRY_SIZE=6474
-OMEGA_EXECUTABLE_CONTROLS_H_ENTRY_SHA256=5bf665a9c14a8f8cfb3925646fd9e19918302df98ea6920cc6713b91b864d178
+OMEGA_EXECUTABLE_CONTROLS_H_ENTRY_SIZE=7850
+OMEGA_EXECUTABLE_CONTROLS_H_ENTRY_SHA256=6dcb5b62b52096646664e1762e23052061c70e63fd4c704a93dc9a69cd636ba9
 OMEGA_EXECUTABLE_CONTROLS_I_ENTRY_SIZE=3780
 OMEGA_EXECUTABLE_CONTROLS_I_ENTRY_SHA256=8db11826d19b81e865a0be017c65ab986608152fa3c502ab0bb16147c1238f8a
 OMEGA_EXECUTABLE_CONTROLS_J_ENTRY_SIZE=5611
@@ -113,7 +113,7 @@ require_omega_parser_entry_identity() {
   require_bound_identity "main.epsilon" \
     "$OMEGA_PATH_OMEGA_PARSER_ENTRY" "$OMEGA_PARSER_ENTRY_SIZE" \
     "$OMEGA_PARSER_ENTRY_SHA256" \
-    "_recycling/tests/bootstrap/omega-parser/README.md"
+    "https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/bootstrap/omega-parser/README.md"
 }
 
 # require_omega_outcome_entry_identity : the outcome gate's main.epsilon is
@@ -122,7 +122,7 @@ require_omega_outcome_entry_identity() {
   require_bound_identity "main.epsilon" \
     "$OMEGA_PATH_OMEGA_OUTCOME_ENTRY" "$OMEGA_OUTCOME_ENTRY_SIZE" \
     "$OMEGA_OUTCOME_ENTRY_SHA256" \
-    "_recycling/tests/bootstrap/omega-outcome/README.md"
+    "https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/bootstrap/omega-outcome/README.md"
 }
 
 # require_omega_request_entry_identity : the request gate's main.epsilon is
@@ -132,7 +132,7 @@ require_omega_request_entry_identity() {
   require_bound_identity "main.epsilon" \
     "$OMEGA_PATH_OMEGA_REQUEST_ENTRY" "$OMEGA_REQUEST_ENTRY_SIZE" \
     "$OMEGA_REQUEST_ENTRY_SHA256" \
-    "_recycling/tests/bootstrap/omega-request/README.md"
+    "https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/bootstrap/omega-request/README.md"
 }
 
 # require_omega_request_fixture_identity : the request gate's canonical
@@ -141,7 +141,7 @@ require_omega_request_fixture_identity() {
   require_bound_identity "request.bin" \
     "$OMEGA_PATH_OMEGA_REQUEST_FIXTURE" "$OMEGA_REQUEST_FIXTURE_SIZE" \
     "$OMEGA_REQUEST_FIXTURE_SHA256" \
-    "_recycling/tests/bootstrap/omega-request/README.md"
+    "https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/bootstrap/omega-request/README.md"
 }
 
 # require_omega_executable_entries_identity : every entry the executable

@@ -308,7 +308,7 @@ pub(super) fn rewritten(
     ) {
         Ok(proof) => proof,
         Err(SearchError::NoProof | SearchError::Budget(_)) => return Ok(None),
-        Err(error) => return Err(format!("rewriting: {error:?}")),
+        Err(error) => return Err(format!("proof rewrite failed: {error:?}")),
     };
     // Innermost the last hypothesis, as the caller applies them in order.
     let mut proof = proof;

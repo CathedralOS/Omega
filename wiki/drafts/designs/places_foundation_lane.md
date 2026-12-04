@@ -1,24 +1,22 @@
 # Places foundation lane
 
-Staging plan, 2026-11-10, for the first lane after route one of
-[check on the lowered form](check_on_lowered_form.md).
-[What landed](check_on_lowered_form.md#started-before-the-gate-paused-and-resumed)
-is recorded there.
+Staging plan (2026-11-10) for the first lane after route one of
+[check on the lowered form](check_on_lowered_form.md). That document records
+[what landed](check_on_lowered_form.md#started-before-the-gate-paused-and-resumed).
 
-The new checker can only check programs whose values are plain integers and
-Booleans. Any program that builds a record, reads a field, matches a case or
-names a constant is refused. That covers almost every real program. This lane
-lets the checker hold storage: each exact place a program touches
-(`packet.count`, the payload of `Outcome::Ok`), the root that place belongs to,
-and a log of every write to it in program order. Each lane after this one
-needs those three tables, so this lane builds them once and the later lanes
-reuse them instead of each building their own.
+Right now, the new checker handles only plain integers and Booleans and refuses
+any program that builds a record, reads a field, matches a case, or uses a
+constant. That blocks almost every real program. This lane teaches the checker
+to track storage: each exact place a program touches (`packet.count`, the
+payload of `Outcome::Ok`), the root that place belongs to, and a log of every
+write in program order. Every later lane needs those three tables, so building
+them once here avoids duplicating them later.
 
-The lane does not add references, loans, windows or ownership transfer. Those
-belong to the first parallel group. The lane also proves nothing by a new
-method. Field bounds, data `requires` and payload access become obligations
-or structural checks over the tables, and the one route-one prover discharges
-them through `proof/admission`.
+This lane excludes references, loans, windows, and ownership transfer — those
+belong to the first parallel group. It adds no new proving method either. Field
+bounds, data `requires`, and payload access become obligations or structural
+checks over the tables, and the existing route-one prover discharges them
+through `proof/admission`.
 
 ## Scope
 
@@ -67,209 +65,202 @@ custody`, and the ownership lane serves it.
 | Byte views, representation views, wire schemas, layouts | | second group (`layouts`) |
 | Structural `==` between records or payload-bearing cases | The equality expansion needs synthesized structural comparison evidence ([structural predicates](../../spec/terminal-psi/structural_predicates.md)). Payload-less case `==` is in: it is a membership test. | proofs, evidence and quotients |
 
-Everything out is refused with `RefusalReason::Unsupported` and a detail
-naming the construct. Nothing is skipped.
+The checker refuses everything out of scope with `RefusalReason::Unsupported`
+and a detail naming the construct. It skips nothing.
 
 ## Table design
 
-The three tables already exist in `terminal-check-tables`
-(`bindings.rs`: `PlaceRow`, `PlaceOrigin`, `Segment`, `WriteRow`, `Content`)
-and are empty in the scalar spine. The lane fills them. It adds no table and
-no map: the lookups it needs are the derived columns the tables already
-provide (`roots`, `PlaceRow::children`, `PlaceRow::writes`).
+`terminal-check-tables` already defines the three tables (`bindings.rs`:
+`PlaceRow`, `PlaceOrigin`, `Segment`, `WriteRow`, `Content`), which are empty
+in the scalar spine. This lane populates them without adding new tables or maps;
+every needed lookup uses the existing derived columns (`roots`,
+`PlaceRow::children`, `PlaceRow::writes`).
 
 ### Places and roots
 
-- **Root.** Elaboration mints one Terminal `PlaceId` per structural formal,
-  local, call result and constant use, pushes a `PlaceRow` with
-  `PlaceOrigin::Root`, and records it in `MachineTables::roots`. A scalar
-  local stays an SSA value, as in route one. It becomes a root only when it
-  is declared without an initializer (below) or when a later lane lends it.
-- **Projection.** A place is interned when an operation first names it:
-  binary search of the parent's `children` by `Segment`, push if absent. So
-  `r.a` names one `ExactPlaceId` however often it is written. Fields resolve
-  once to `StructuralFieldId` against the type reached by the previous
-  segment ([ownership](../../spec/terminal-psi/ownership.md#claim-paths):
+- **Root.** Elaboration allocates one Terminal `PlaceId` per structural formal,
+  local, call result, and constant use, appends a `PlaceRow` with
+  `PlaceOrigin::Root`, and records it in `MachineTables::roots`. A scalar local
+  remains an SSA value, as in route one, becoming a root only when declared
+  without an initializer (below) or lent by a later lane.
+- **Projection.** The first operation to name a place interns it by binary
+  searching the parent's `children` by `Segment` and inserting it if missing.
+  Thus `r.a` maps to one `ExactPlaceId` no matter how many times code writes it.
+  Each field resolves once to `StructuralFieldId` against the type reached by
+  the prior segment ([ownership](../../spec/terminal-psi/ownership.md#claim-paths):
   "Resolve every segment against the type reached by the previous segment").
-  The Terminal path's `StructuralPathSegment::Field(TerminalIdentityIndex)`
-  is filled from the same resolution, so the two forms cannot disagree.
-- **Payload namespace.** A payload field is `Segment::Case(c)` followed by
+  `StructuralPathSegment::Field(TerminalIdentityIndex)` uses the same
+  resolution, so the two forms always agree.
+- **Payload namespace.** A payload field uses `Segment::Case(c)` followed by
   `Segment::Field(f)`. The case segment "adds neither physical storage nor an
   independent claim" ([ownership](../../spec/terminal-psi/ownership.md#claim-paths)).
-  Two different case identities under one parent overlap: "Variant payloads
-  overlay, so different case identities do not prove disjoint storage"
+  Different cases under one parent overlap: "Variant payloads overlay, so
+  different case identities do not prove disjoint storage"
   ([structural access](../../spec/terminal-psi/structural_access.md)).
 
-The overlap relation is one function, written once in this lane, over parent
-links: two places overlap when one is an ancestor of the other, or when they
-share a parent and their segments are both `Case`, or are equal. Unequal
-`Field` siblings are disjoint. Later lanes extend that function (runtime
-indices, referents). They do not add a second relation. This is the place
-relation `validation/src/places.rs` meant to be and nothing calls.
+One overlap function over parent links serves every lane: two places overlap if
+one is an ancestor of the other, or if they share a parent and their segments
+are equal or both `Case`. Distinct `Field` siblings never overlap. Later lanes
+extend this single function for runtime indices and referents instead of adding
+a second relation. This replaces the unused relation `validation/src/places.rs`
+was meant to provide.
 
 ### The forward write log
 
-Every store, construction into a root, whole replacement, and entry state
-pushes a `WriteRow { place, at, content }`. `at` is
-`ProgramPoint::AfterOperation`. Entry content of a formal's place is not a
-write. It is the value with `ValueOrigin::EntryContent { place }`, which the
-row type already has.
+Every store, root construction, whole replacement, and entry state appends a
+`WriteRow { place, at, content }` with `at` set to
+`ProgramPoint::AfterOperation`. A formal's entry content is not a write; it is
+already represented by `ValueOrigin::EntryContent { place }`.
 
-A read resolves its value as follows. Take the reaching writes to its place
-or to any overlapping place, on every path from entry. The result is one of
-three:
+To resolve a read, gather the reaching writes to its place or any overlapping
+place along every path from entry. Three outcomes are possible:
 
-- **One `Content::Value(v)` reaches, or the entry content does.** The read
-  gets a knowledge row, `read == v`, justified as
-  `OperationSemantics(read)`. [Fact validity](../../spec/terminal-psi/fact_validity.md):
-  "A primitive read may introduce an equality between its copied SSA result
-  and an exact reaching stored SSA value. Every actual predecessor must
-  supply that same value".
-- **Different values reach on different arrivals.** No equality is
-  introduced, and the read is still well formed. Joins in this lane come from
-  short-circuits and value `match`. Elaboration does not make the place's
-  content a block parameter. "A fact from one arm does not survive the join."
-- **No write and no entry content reaches on some path.** This is a program
-  error, not an unsupported construct. See [initialization](#initialization).
+- **One `Content::Value(v)` or the entry content reaches.** Record a knowledge
+  row `read == v` justified by `OperationSemantics(read)`
+  ([Fact validity](../../spec/terminal-psi/fact_validity.md): "A primitive read
+  may introduce an equality between its copied SSA result and an exact reaching
+  stored SSA value. Every actual predecessor must supply that same value").
+- **Different values reach on different paths.** Add no equality; the read is
+  still valid. Joins in this lane come from short-circuits and value `match`,
+  and elaboration does not turn place contents into block parameters:
+  "A fact from one arm does not survive the join."
+- **No write and no entry content reaches on some path.** Reject the program as
+  uninitialized rather than unsupported (see [initialization](#initialization)).
 
-A write never edits an earlier row. Knowledge about the old value stays true;
-the write changes only which value the place holds from `at` on. That is the
-correction to fact transport in [check on the lowered form](check_on_lowered_form.md#corrections-to-fact-transport).
+A write never mutates earlier rows. Facts about the old value stay true; the
+write only updates which value the place holds from `at` onward. That implements
+the fact-transport fix from
+[check on the lowered form](check_on_lowered_form.md#corrections-to-fact-transport).
 
-Before a write, a live equality between a field and an immutable value may
-be captured. [Structural access](../../spec/terminal-psi/structural_access.md#store-vocabulary):
+Before a write, facts can capture a live equality between a field and an
+immutable value ([Structural access](../../spec/terminal-psi/structural_access.md#store-vocabulary):
 "Before a write or mutating/consuming call invalidates current field facts, a
 live exact equality between a scalar field and an immutable SSA value may
-capture the affected scalar occurrences in those facts." In this model that
-needs no step: facts are already over values, never over the place.
+capture the affected scalar occurrences in those facts."). Because facts here
+always refer to values rather than places, this works automatically with no
+extra step.
 
 ### Initialization
 
 A root declared without an initializer is zero-constructed
-(`local-without-initializer`): it holds an established value when zero
-satisfies its type's default domain, which every builtin scalar's does, and
-is gated when it does not. The unestablished root is therefore one of gated
-type, or a view local, which this lane does not serve, and not a plain
-scalar. Each read, whole copy, call argument or return of such a root must be
-dominated, on every path, by a whole write to the place, or to every leaf
-beneath it. This is a
-structural judgment over the write log and the dominance graph
-(`06_terminal-psi-to-terminal-psi/src/graph.rs`). It is not a proposition, so it makes no
-certificate. A failure is a refusal with a new closed reason,
-`RefusalReason::Unestablished`, reported as a compile error. The reason is
-new because this is neither unsupported nor unproved. The lane reports this
-change to `terminal-check-tables` as a refusal reason, not a table.
+(`local-without-initializer`). It starts established whenever zero satisfies its
+type's default domain (true for every built-in scalar) and starts gated
+otherwise. An unestablished root here is therefore a gated type (or a view
+local, which this lane rejects), never a plain scalar. A whole write to the
+place — or writes to every leaf beneath it — must dominate every read, whole
+copy, call argument, or return of that root on every path. That check runs over
+the write log and dominance graph
+(`06_terminal-psi-to-terminal-psi/src/graph.rs`); because it is structural, it
+produces no certificate. Violations return a new closed refusal reason,
+`RefusalReason::Unestablished`, reported as a compile error (neither unsupported
+nor unproved). Report this addition to `terminal-check-tables` as a refusal
+reason, not a new table.
 
 ### Obligations
 
-The lane adds one obligation kind. It reuses one more.
+This lane adds one obligation kind and reuses one existing kind.
 
 | Kind | Family | Where | Goal | Discharged by |
 | --- | --- | --- | --- | --- |
 | `OperationSafety` (existing) | question | each `range_obligation` on `EstablishRecord`, `Establish*Case`, `StructuralScalarFieldStore`, `EstablishPrimitiveLocal`, `WriteOnlyPrimitiveStore` | the field's or local's declared integer range, on the operand value. Terminal semantics states the goal for the operation, as it does for exact arithmetic. | the route-one prover, one certificate, `verify_obligation` |
 | `DataDomain { operation, clause }` (new) | question | each clause of the owning data type's `requires`, at each construction and each field or whole store into a place of that type, and at each enclosing type on the path for a nested store | the clause with `self` replaced by the constructed or post-write field values. For a field store, the values of the other fields come from the write log at the store point. The goal never names the old value of the written field. | the same prover and certificate route |
 
-`DataDomain`'s doc comment quotes [data and literals](../../spec/language/data_and_literals.md):
-"Construction and every restoring write prove the owning default-domain
-clauses", and [structural access](../../spec/terminal-psi/structural_access.md#complete-record-construction):
-"The obligation binds the initializer or replacement SSA value, never the old
-field contents." A clause that tests a case (`self in S::C && self.p <= 9`)
-is stated over the `StructuralCaseMembership` value and the payload values,
-so it stays a proposition over values.
+`DataDomain`'s doc comment quotes [data and literals](../../spec/language/data_and_literals.md)
+("Construction and every restoring write prove the owning default-domain
+clauses") and [structural access](../../spec/terminal-psi/structural_access.md#complete-record-construction)
+("The obligation binds the initializer or replacement SSA value, never the old
+field contents."). A clause that tests a case (`self in S::C && self.p <= 9`)
+uses the `StructuralCaseMembership` value and payload values, keeping every
+proposition purely over values.
 
-**Payload access is not an obligation.** It is the structural judgment that
+**Payload access is not an obligation.** It is the structural check in
 [structural access](../../spec/terminal-psi/structural_access.md#store-vocabulary)
-describes: "A dominating membership test or dispatch supplies that fact."
-Elaboration emits a payload read or write only where one of three things
-holds:
+("A dominating membership test or dispatch supplies that fact."). Elaboration
+emits a payload read or write only when one of three conditions holds:
 
-- a `StructuralCase` edge for that case dominates the access with no
-  overlapping write between them;
+- a `StructuralCase` edge for that case dominates the access with no intervening
+  overlapping write;
 - the true edge of a `Conditional` on a `StructuralCaseMembership` value for
-  that place does;
-- the place was established as that case by a construction, and every
-  reaching write is that construction.
+  that place dominates it;
+- a construction established that case and every reaching write is that
+  construction.
 
-Any other access is refused as `RefusalReason::Unestablished` with the
-access as its construct. "Otherwise the case holds when every other declared
-case of that sum is refuted" needs proof about the other cases, so it stays
-out of this lane and is refused, not guessed. The dead-arm discharge in
-[patterns](../../spec/language/patterns.md) ("an explicit proof discharging
-the dead arm") is the same, and belongs to the proofs lane.
+Otherwise the checker refuses the access as `RefusalReason::Unestablished`.
+Checking "Otherwise the case holds when every other declared case of that sum is
+refuted" requires refutation proofs, so this lane refuses it instead of
+guessing. Dead-arm discharge in [patterns](../../spec/language/patterns.md)
+("an explicit proof discharging the dead arm") likewise belongs to the proofs
+lane.
 
 **Exhaustiveness is structural.** A `StructuralCase` terminator lists every
-declared case, or a default edge. Elaboration builds it from the declaration's
-case table, so a missing case is visible at elaboration. A missing case is a
-refusal, `Unestablished`, at the terminator.
+declared case or a default edge. Because elaboration builds it from the
+declaration's case table, any missing case fails immediately as `Unestablished`
+at the terminator.
 
-**Knowledge the lane adds** (as rows in the existing `knowledge` table, with
-the existing justifications):
+**Knowledge this lane adds** (using existing `knowledge` rows and
+justifications):
 
-- the read equation above, `OperationSemantics(read)`;
-- a data type's `requires` instantiated on a read's fresh value,
-  `OperationSemantics(read)`, when the read is of a place whose root holds an
-  established value of that type ("A validated field read ... instantiates
-  that invariant on its fresh scalar snapshot");
-- the membership value on each `StructuralCase` edge, as the existing
-  `BranchCondition` row of `#2305`, so case facts and branch facts use one
-  route.
+- the read equality above (`OperationSemantics(read)`);
+- the owning data type's `requires` instantiated on a read's fresh value
+  (`OperationSemantics(read)`) when the root holds an established value of that
+  type ("A validated field read ... instantiates that invariant on its fresh
+  scalar snapshot");
+- the membership value on each `StructuralCase` edge, using `#2305`'s
+  `BranchCondition` row so case facts and branch facts share one path.
 
 ### One route, no second carrier
 
-AGENTS.md stop rule 6 applies to every row above. In particular:
+AGENTS.md stop rule 6 applies to every row above:
 
-- Field bounds reuse `OperationSafety`. Terminal Psi already owns the
-  `range_obligation` slot, so a second "field range" kind would be a second
-  route for the same question.
-- `DataDomain` is one kind for record construction, case construction, field
-  store and whole store. It is not one kind per site.
-- Everything is decided by `prove.rs`, through `verify_obligation`. The
-  prover gains no field-aware path. It sees values and propositions. The
-  write log turns places into values before the prover starts.
-- The proposition form. `semantic_vocabulary::Proposition` has structural
-  variants that name storage by `PlaceId` plus a canonical path, beside this
-  crate's `ExactPlaceId` (`terminal-check-tables` README, "Open"). This lane
-  chooses **values only**. Knowledge never names a place. A storage
-  observation enters as the value its read produced. The lane uses no
-  structural `Proposition` variant, and it refuses a contract clause that
-  could only be stated as one. That keeps one form, and it closes the open
-  question for the later lanes.
+- Field bounds reuse `OperationSafety`. Terminal Psi already provides
+  `range_obligation`, so a separate "field range" kind would duplicate the same
+  check.
+- `DataDomain` covers record construction, case construction, field stores, and
+  whole stores with one kind instead of one per site.
+- `prove.rs` decides everything through `verify_obligation`. The prover stays
+  field-unaware, seeing only values and propositions after the write log
+  resolves places to values.
+- **Values-only propositions.** `semantic_vocabulary::Proposition` includes
+  structural variants naming `PlaceId` plus a canonical path alongside
+  `ExactPlaceId` (`terminal-check-tables` README, "Open"). This lane commits to
+  **values only**: knowledge never names a place, storage reads enter as their
+  resulting values, and the checker refuses any contract clause that requires a
+  structural `Proposition` variant. That keeps a single form and settles the
+  open question for later lanes.
 
 ## Measures and acceptance
 
-The lane is done when each of these holds.
+This lane finishes when all five criteria hold:
 
-1. **Kernel-checked evidence.** Every discharged `OperationSafety` and
-   `DataDomain` obligation carries a certificate `verify_obligation`
-   accepted. Report the count per kind, with its denominator and the core's
-   `Judged` / `Refused` split.
-2. **Decisions keyed on text: 0** in the lane's code. Field and case
-   identity come from `StructuralFieldId` / `StructuralCaseId`, resolved once.
-   A field or case that typed trees hold only as a spelling is refused as
-   `Unserved::Spelling`, and the repair goes upstream (standing rule:
-   identity is fixed before elaboration). This covers the constant whose
-   `EvaluatedConstant::Encoded(String)` is a text encoding: elaboration reads
-   `materialized_initializer`, never the encoded text.
-3. **Silent drops: 0.** Every refusal path returns `Checked`. The test
-   `every_obligation_has_exactly_one_verdict` extends to the new kind. A new
-   test asserts that every `PlaceRow` has a write or entry content reaching
-   every read of it, or a refusal.
-4. **Routes per obligation kind: 1.** One prover, one `verify_obligation`
-   path; payload access and initialization are one structural judgment each.
+1. **Kernel-checked evidence.** `verify_obligation` accepts a certificate for
+   every discharged `OperationSafety` and `DataDomain` obligation. Report counts
+   per kind with denominators and the core's `Judged` / `Refused` split.
+2. **Decisions keyed on text: 0.** Field and case identities come strictly from
+   `StructuralFieldId` / `StructuralCaseId`, resolved once. If typed trees carry
+   only a spelling, refuse with `Unserved::Spelling` and fix the upstream stage
+   (identity must be fixed before elaboration). For constants, read
+   `materialized_initializer` rather than the text in
+   `EvaluatedConstant::Encoded(String)`.
+3. **Silent drops: 0.** Every refusal path returns `Checked`. Extend
+   `every_obligation_has_exactly_one_verdict` to `DataDomain`, and add a test
+   verifying that every `PlaceRow` read either has reaching write/entry content
+   or produces a refusal.
+4. **Routes per obligation kind: 1.** One prover and one `verify_obligation` path;
+   one structural check each for initialization and payload access.
 5. **Lines added per construct.** Report lines added to
-   `typed-trees-to-terminal-psi`, `terminal-psi-to-terminal-psi` and `terminal-check-tables`
-   per row of the [in-scope table](#in). This is the number the design's
-   stop rule is about: a later construct should cost less than the one
-   before it. Route one's baseline is 7,618 lines for the three crates,
-   tests included (`#2305`). No target number is set before the first lane
-   measures one.
+   `typed-trees-to-terminal-psi`, `terminal-psi-to-terminal-psi`, and
+   `terminal-check-tables` for each row of the [in-scope table](#in). This
+   tracks the design's stop rule: later constructs should cost less code than
+   earlier ones. Route one's baseline is 7,618 lines across those three crates,
+   including tests (`#2305`); no target is fixed until this first lane measures
+   one.
 
 ### The split of `typed-trees-to-terminal-psi`
 
-The design calls for per-family modules after route one passes. On
-`#2307`'s head `read.rs` is 2,110 lines and `lower.rs` 1,051, each holding
-every family. The first commit of the lane moves code without changing
-behavior. The test suite, with no test edited, is the check.
+The design calls for per-family modules once route one passes. At `#2307`,
+`read.rs` is 2,110 lines and `lower.rs` is 1,051, each mixing every family. The
+lane's first commit splits them with no behavior change, verified by running the
+existing test suite untouched.
 
 | Module | From | Holds |
 | --- | --- | --- |
@@ -287,8 +278,8 @@ behavior. The test suite, with no test edited, is the check.
 | `lower/places.rs` (new) | | roots, interning, the write log, construction, stores, `StructuralCase` |
 | `outcome.rs`, `canonical.rs`, `body.rs` | unchanged | `body.rs` gains the place statement and expression kinds |
 
-`terminal-psi-to-terminal-psi` gains `places.rs` for the read equation, the case
-membership rows and the two structural judgments (initialization and payload
-access). `prove.rs` does not change unless a kernel rule is missing, and a
-missing rule is reported as a finding, not worked around.
+`terminal-psi-to-terminal-psi` adds `places.rs` for the read equality, case
+membership rows, and the initialization and payload-access checks. Leave
+`prove.rs` untouched unless a kernel rule is missing, and report any missing
+rule instead of working around it.
 

@@ -30,10 +30,10 @@ machine OmegaScalarCompiler::prove_literal_sum(
     }
 }
 
-// A bit-width upper bound proves a u64 sum or product fits before Alpha can
-// emit its single-word instruction. Unknown unsigned values occupy all 64 bits.
-machine OmegaScalarCompiler::check_exact_wide(
-    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32, row: OmegaBinaryExpressionSyntax
+// Both operands already have the requested carrier. Their proved bit widths
+// bound the exact result before Alpha emits a word addition or multiplication.
+machine OmegaScalarCompiler::check_exact_width(
+    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32, row: OmegaBinaryExpressionSyntax, width: i32
 ) -> i32 {
     let left: i32 = self.bounded_wide_bits(source, state_index, before, row.left);
     let right: i32 = self.bounded_wide_bits(source, state_index, before, row.right);
@@ -59,7 +59,7 @@ machine OmegaScalarCompiler::check_exact_wide(
         transition right == 1 { true -> retain(left) _ -> retain(left + right) }
     }
     machine retain(bits: i32) {
-        transition bits <= 64 { true -> proved(bits) _ -> unsupported() }
+        transition bits <= width { true -> proved(bits) _ -> unsupported() }
     }
     machine proved(bits: i32) {
         self.value_kinds[expression] = OmegaCheckedValueKind::WidthBoundArithmetic;
@@ -87,7 +87,7 @@ machine OmegaScalarCompiler::bounded_wide_bits(
         _ -> small(bits)
     }
     machine small(bits: i32) {
-        transition self.prove_ceiling(source, state_index, before, expression, 2147483647) {
+        transition self.prove_word_ceiling(source, state_index, before, expression, 2147483647, 0, self.value_guard.condition, self.value_guard.truth) {
             1 -> narrow(0, 31)
             _ -> return bits
         }
@@ -104,7 +104,7 @@ machine OmegaScalarCompiler::bounded_wide_bits(
         }
     }
     machine check(low: i32, high: i32, middle: i32, ceiling: i32) {
-        transition self.prove_ceiling(source, state_index, before, expression, ceiling) {
+        transition self.prove_word_ceiling(source, state_index, before, expression, ceiling, 0, self.value_guard.condition, self.value_guard.truth) {
             1 -> narrow(low, middle)
             _ -> narrow(middle + 1, high)
         }
@@ -127,7 +127,8 @@ machine OmegaScalarCompiler::wide_bits(@mutable self, expression: i32) -> i32 {
             OmegaBinaryOperatorKind::BitwiseAnd -> both(self.wide_bits(row.left), self.wide_bits(row.right))
             OmegaBinaryOperatorKind::BitwiseOr -> either(self.wide_bits(row.left), self.wide_bits(row.right))
             OmegaBinaryOperatorKind::BitwiseXor -> either(self.wide_bits(row.left), self.wide_bits(row.right))
-            OmegaBinaryOperatorKind::ShiftRight -> return self.wide_bits(row.left)
+            OmegaBinaryOperatorKind::ShiftRight -> return self.value_payloads[expression]
+            OmegaBinaryOperatorKind::ShiftLeft -> return self.value_payloads[expression]
             _ -> return 64
         }
     }
@@ -163,23 +164,141 @@ machine omega_unsigned_word_bits(value: i32) -> i32 {
     }
 }
 
-// A left shift also owes representability of the result. Even zero requires a
-// valid count. All bounds are on the original, checked unsigned operands.
-machine OmegaScalarCompiler::prove_exact_shift(
-    @mutable self, source: @[u8], state_index: i32, before: i32, row: OmegaBinaryExpressionSyntax
+// Return a proved upper bound on significant result bits, or -1. The count
+// must fit the carrier even for zero. A left shift must also fit the result.
+machine OmegaScalarCompiler::exact_shift_bits(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    row: OmegaBinaryExpressionSyntax, width: i32
 ) -> i32 {
     transition row.operator {
         OmegaBinaryOperatorKind::ShiftLeft -> left(self.bounded_wide_bits(source, state_index, before, row.left))
-        OmegaBinaryOperatorKind::ShiftRight -> count(63)
-        _ -> return 0
+        OmegaBinaryOperatorKind::ShiftRight -> right(self.wide_bits(row.left))
+        _ -> return -1
     }
     machine left(bits: i32) {
-        transition bits <= 1 { true -> count(63) _ -> count(64 - bits) }
+        transition bits >= width { true -> count(width, 0) _ -> left_limit(bits) }
     }
-    machine count(maximum: i32) {
-        transition (maximum == 63) && (self.wide_bits(row.right) <= 6) {
-            true -> return 1
-            _ -> return self.prove_ceiling(source, state_index, before, row.right, maximum)
+    machine left_limit(bits: i32) {
+        transition bits == 0 { true -> count(0, width - 1) _ -> count(bits, width - bits) }
+    }
+    machine right(bits: i32) {
+        transition bits > width { true -> count(width, width - 1) _ -> count(bits, width - 1) }
+    }
+    machine count(bits: i32, maximum: i32) {
+        transition self.value_kinds[row.right] {
+            OmegaCheckedValueKind::Literal -> literal(bits, maximum, self.value_payloads[row.right])
+            OmegaCheckedValueKind::WideLiteral -> return -1
+            _ -> count_carrier(bits, maximum)
         }
+    }
+    machine literal(bits: i32, maximum: i32, amount: i32) {
+        transition (amount >= 0) && (amount <= maximum) {
+            true -> result(bits, amount, amount)
+            _ -> return -1
+        }
+    }
+    machine count_carrier(bits: i32, maximum: i32) {
+        // A signed count needs an explicit lower bound as well as the ceiling.
+        transition self.cell_types[49152 + row.right] == 33 {
+            true -> proved(bits, maximum)
+            _ -> variable(bits, maximum, self.wide_bits(row.right))
+        }
+    }
+    machine variable(bits: i32, maximum: i32, count_bits: i32) {
+        transition count_bits <= 6 {
+            true -> bounded(bits, maximum, (1 << count_bits) - 1)
+            _ -> proved(bits, maximum)
+        }
+    }
+    machine bounded(bits: i32, maximum: i32, upper: i32) {
+        transition upper <= maximum { true -> result(bits, 0, upper) _ -> proved(bits, maximum) }
+    }
+    machine proved(bits: i32, maximum: i32) {
+        transition self.prove_bound(source, state_index, before, row.right, 0, maximum, self.value_guard.condition, self.value_guard.truth) {
+            1 -> result(bits, 0, maximum)
+            _ -> return -1
+        }
+    }
+    machine result(bits: i32, lower: i32, upper: i32) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::ShiftLeft -> grow(bits, upper)
+            _ -> shrink(bits, lower)
+        }
+    }
+    machine grow(bits: i32, upper: i32) {
+        transition bits == 0 { true -> return 0 _ -> return bits + upper }
+    }
+    machine shrink(bits: i32, lower: i32) {
+        transition bits <= lower { true -> return 0 _ -> return bits - lower }
+    }
+}
+
+// Divide an unsigned 32-bit ceiling by a nonzero 32-bit factor. Dividing
+// the top 31 bits first keeps the intermediate quotient and remainder signed.
+machine omega_word_quotient(limit: i32, factor: i32) -> i32 {
+    transition factor < 0 {
+        true -> return omega_word_at_most(factor, 0, limit, 0)
+        _ -> halves((limit >> 1) & 2147483647)
+    }
+    machine halves(half: i32) {
+        let remainder: i32 = half % factor;
+        let middle: i32 = factor / 2;
+        let extra: i32 = (remainder > middle) ||
+            ((remainder == middle) && (((factor & 1) == 0) || ((limit & 1) != 0)));
+        return ((half / factor) << 1) | extra;
+    }
+}
+
+// For a nonnegative factor k, x*k <= limit follows from x <= limit/k.
+// The expression's own guard and argument contracts supply that bound.
+machine OmegaScalarCompiler::scaled_word_fits(@mutable self, source: @[u8], state: i32, before: i32,
+    row: OmegaBinaryExpressionSyntax, limit: i32, guard: i32, truth: i32) -> i32 {
+    transition row.operator {
+        OmegaBinaryOperatorKind::Multiply -> factor(row.right, row.left, 1)
+        _ -> return 0
+    }
+    machine factor(candidate: i32, value: i32, retry: i32) {
+        let original: i32 = self.immutable_value_source(candidate);
+        transition self.value_kinds[original] {
+            OmegaCheckedValueKind::Literal -> bound(value, self.value_payloads[original])
+            _ -> swapped(retry)
+        }
+    }
+    machine swapped(retry: i32) {
+        transition retry { 1 -> factor(row.left, row.right, 0) _ -> return 0 }
+    }
+    machine bound(value: i32, scale: i32) {
+        transition scale == 0 {
+            true -> return 1
+            _ -> return self.prove_word_ceiling(source, state, before, value,
+                omega_word_quotient(limit, scale), 0, guard, truth)
+        }
+    }
+}
+
+// A bit-width bound on either addend leaves a concrete remaining capacity
+// for the other. Every accepted sum has both bounds proved on the same path.
+machine OmegaScalarCompiler::word_sum_fits(@mutable self, source: @[u8], state: i32, before: i32,
+    left: i32, right: i32, guard: i32, truth: i32) -> i32 {
+    transition true { true -> width(left, right, 1) }
+    machine width(value: i32, small: i32, retry: i32) {
+        let bits: i32 = self.bounded_wide_bits(source, state, before, small);
+        transition bits == 0 { true -> return 1 _ -> available(value, bits, retry) }
+    }
+    machine available(value: i32, bits: i32, retry: i32) {
+        transition bits < 32 {
+            true -> capacity(value, bits, retry)
+            _ -> swapped(retry)
+        }
+    }
+    machine capacity(value: i32, bits: i32, retry: i32) {
+        transition self.prove_word_ceiling(source, state, before, value,
+            omega_subword_ceiling(bits) ^ -1, 0, guard, truth) {
+            1 -> return 1
+            _ -> swapped(retry)
+        }
+    }
+    machine swapped(retry: i32) {
+        transition retry { 1 -> width(right, left, 0) _ -> return 0 }
     }
 }

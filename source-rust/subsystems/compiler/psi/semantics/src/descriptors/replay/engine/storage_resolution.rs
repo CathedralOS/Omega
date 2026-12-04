@@ -106,6 +106,19 @@ impl<'a> Replay<'a> {
             machine
                 .place_definition(*source)
                 .ok_or("captured storage source has no current declaration")?;
+            // A view the invocation's own region bounds is named by its
+            // descriptor's declared path, whatever its address lost.
+            let valid_within_region = || {
+                self.slot_kind.tracks_references()
+                    && projection.is_within_region_enclosing_storage()
+                    && projection.original_descriptor_path().is_some_and(|path| {
+                        path.is_empty()
+                            || crate::runtime_read_projection_tip(&*self.type_index, ty, path)
+                                .is_some()
+                            || crate::runtime_structural_field(&*self.type_index, ty, path)
+                                .is_some()
+                    })
+            };
             match projection.validate_captured_storage_address(|at| machine.flow.contains_key(&at))
             {
                 Ok(Some(path)) => {
@@ -130,7 +143,11 @@ impl<'a> Replay<'a> {
                                 "captured storage crossing needs reference-tracking replay",
                             );
                         }
-                        return Err("captured storage window has an unresolved reference crossing");
+                        if !valid_within_region() {
+                            return Err(
+                                "captured storage window has an unresolved reference crossing",
+                            );
+                        }
                     }
                 }
                 Err(error) => {
@@ -179,16 +196,7 @@ impl<'a> Replay<'a> {
                                     )
                                     .is_some()
                             });
-                    let valid_within_region = self.slot_kind.tracks_references()
-                        && projection.is_within_region_enclosing_storage()
-                        && projection.original_descriptor_path().is_some_and(|path| {
-                            path.is_empty()
-                                || crate::runtime_read_projection_tip(&*self.type_index, ty, path)
-                                    .is_some()
-                                || crate::runtime_structural_field(&*self.type_index, ty, path)
-                                    .is_some()
-                        });
-                    if !valid_element_reference && !valid_within_region {
+                    if !valid_element_reference && !valid_within_region() {
                         return Err(error);
                     }
                 }

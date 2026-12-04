@@ -1,5 +1,5 @@
-//! Close chosen provider bodies over accepted canonical declarations.
-//! ABI planning consumes these exact choices and cannot select replacements.
+//! Resolves chosen provider bodies against canonical declarations so ABI
+//! planning uses fixed choices and cannot pick replacements.
 
 mod fixed_image;
 
@@ -105,8 +105,8 @@ fn schema_is_demanded(
     Ok(false)
 }
 
-/// Identify the failed selection for diagnostics. The selector matches provider
-/// and owner IDs first, then compares the canonical requirement text within that group.
+/// Provider-selection failure; matches provider and owner IDs first, then
+/// compares canonical requirement names within that group.
 #[derive(Debug)]
 pub enum ProviderSelectionError {
     MissingSupplies {
@@ -168,9 +168,9 @@ pub struct ChosenProviderRow {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LogicalRealization {
-    /// Positions in the proved body-candidate table, including each closed application.
+    /// Indices into `provider_candidates` for each closed application.
     Checked(Vec<usize>),
-    /// Position in the checked external-conformance table of this exact module.
+    /// Index into this module's checked external-conformance table.
     External(usize),
 }
 
@@ -424,9 +424,8 @@ fn selected_logical_providers(
     Ok(selections)
 }
 
-/// Logical provider choices fixed by source settlement. These records contain
-/// exact canonical declarations and candidate coordinates, never source state.
-/// Native planning may attach ABI plans but cannot rerun logical selection.
+/// Fixed logical provider choices produced during source resolution, holding
+/// only canonical declarations and candidate indices for native ABI planning.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClosedLogicalProviders {
     program: terminal_psi::TerminalPsiIdentity,
@@ -436,9 +435,8 @@ pub struct ClosedLogicalProviders {
 }
 
 impl ClosedLogicalProviders {
-    /// Source settlement calls this while closing its body worklist. The caller
-    /// supplies the identity of the accepted module being settled; receiving
-    /// native admission checks that identity against its canonical input.
+    /// Builds fixed provider choices for an accepted module; native checks
+    /// verify that `program` matches their input.
     pub fn select(
         module: &TerminalModule,
         program: terminal_psi::TerminalPsiIdentity,

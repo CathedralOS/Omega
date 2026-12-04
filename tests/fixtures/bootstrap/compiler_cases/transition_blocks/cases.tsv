@@ -1,0 +1,15 @@
+branch-local	exit	42
+fallback-local	exit	42
+ordered-stores	exit	42
+skipped-store	exit	42
+subjectless	exit	42
+constant	exit	42
+sum	exit	42
+proved-result	exit	42
+scope-ends	refuse	1
+unselected-invalid-type	refuse	1
+bad-tail	refuse	1
+missing-tail	refuse	1
+immutable-store	refuse	1
+unselected-breaks-promise	refuse	1
+transfer-owes-proof	refuse	2

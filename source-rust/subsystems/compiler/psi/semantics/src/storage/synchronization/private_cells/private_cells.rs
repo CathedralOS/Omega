@@ -12,6 +12,7 @@ mod effects;
 pub use effects::NormalEffects;
 pub(super) use effects::{guard_locks, normal_effects};
 mod opaque_calls;
+mod operands;
 mod owned_steps;
 mod readiness;
 pub use readiness::{PausedCall, ProgressStart};
@@ -19,7 +20,7 @@ mod storage;
 mod successor;
 mod wait;
 
-use super::progress::{PrivateWaitFailure, ProgressFailure, ProgressScope, entry_scalars};
+use super::progress::{PrivateWaitFailure, ProgressFailure, ProgressScope};
 use super::selected::{SelectedCall, Summaries};
 use super::spin::{
     has_atomic_dependent_same_arg_cycle, may_any_machine_spin, may_spin, spin_observation,
@@ -90,12 +91,9 @@ pub fn private_wait_failure<'a>(
             Err(failure) => return Some(failure),
         }
     } else {
-        let mut root_bindings = Bindings {
-            values: entry_scalars(selected_entry),
-            ..Bindings::new(module, selected_entry)
-        };
+        let mut root_bindings = Bindings::entry(module, selected_entry);
         if crate::inhabitation::predicates_are_false_with(&selected_entry.requires, |value| {
-            root_bindings.values.get(&value)?.known_integer()
+            root_bindings.fact(&value)?.known_integer()
         }) {
             return None;
         }
@@ -280,12 +278,7 @@ fn entry_wait(
         bindings,
         memory,
         &arguments,
-        |index| {
-            bindings
-                .values
-                .get(&machine.parameters.get(index)?.id)
-                .copied()
-        },
+        |index| Some(machine.parameters.get(index)?.id),
         requirements,
         scope,
     )
@@ -405,7 +398,7 @@ fn advance<'m>(
                     &frame.bindings,
                     memory,
                     structural_arguments,
-                    |index| frame.bindings.values.get(arguments.get(index)?).copied(),
+                    |index| arguments.get(index).copied(),
                     requirements,
                     scope,
                 )
@@ -439,7 +432,7 @@ fn advance<'m>(
                         memory,
                         &frame.bindings,
                         structural_arguments,
-                        |index| frame.bindings.values.get(arguments.get(index)?).copied(),
+                        |index| arguments.get(index).copied(),
                         requirements,
                         scope,
                     );
@@ -467,7 +460,7 @@ fn advance<'m>(
                             let value = returned
                                 .filter(|fact| fact.ty() == dest.scalar_type)
                                 .unwrap_or_else(|| memory.observation(dest.scalar_type, false));
-                            frame.bindings.values.insert(dest.id, value);
+                            frame.bindings.bind_fact(dest.id, value);
                         }
                     })
                 }
@@ -520,8 +513,7 @@ fn advance<'m>(
                     if let Some(result) = op.result.as_scalar() {
                         frame
                             .bindings
-                            .values
-                            .insert(result.id, memory.observation(result.scalar_type, pending));
+                            .bind_fact(result.id, memory.observation(result.scalar_type, pending));
                     } else if let Some(result) = op.result.structural() {
                         // The caller receives a fresh value. Its tag and fields
                         // are unknown, and its checked type carries no borrowed storage.
@@ -624,9 +616,7 @@ fn advance<'m>(
                 ) => {
                     let output = match term {
                         Terminator::ReturnUnit { .. } => storage::Stored::Unknown,
-                        Terminator::Return { value, .. } => {
-                            frame.bindings.values.get(value).copied().into()
-                        }
+                        Terminator::Return { value, .. } => frame.bindings.contents(value),
                         Terminator::ReturnStructural { source, .. } => {
                             memory.get(frame.bindings.places.get(source)?)
                         }
@@ -645,7 +635,10 @@ fn advance<'m>(
                 (Destination::Unit, Terminator::ReturnUnit { .. }) => {}
                 (Destination::Scalar(dest), Terminator::Return { value, .. }) => {
                     if let Some(value) = frame.bindings.values.get(value) {
-                        Rc::make_mut(caller).bindings.values.insert(dest, *value);
+                        Rc::make_mut(caller)
+                            .bindings
+                            .values
+                            .insert(dest, value.clone());
                     }
                 }
                 (Destination::Structural(dest), Terminator::ReturnStructural { source, .. }) => {

@@ -54,6 +54,32 @@ impl<'a> Lowering<'a> {
         Ok((root, exact))
     }
 
+    /// The home of `let mutable x: T;` for a linear `T`. Zero is not a
+    /// linear value: a linear value exists only once something establishes
+    /// it, and uninitialized storage has no inferred zero or initialization
+    /// (state_contracts.md). The home starts vacant, as a moved-from home
+    /// does, so the first whole assignment fills it rather than replacing a
+    /// value that would then have to be discarded, and a read before that
+    /// assignment is refused as a use of unavailable storage.
+    fn establish_vacant(
+        &mut self,
+        value_type: ValueType,
+        source: SourceOrigin,
+    ) -> Checked<PlaceId> {
+        let reserve = self.operation_identity(source);
+        let (home, exact) = self.produce(
+            reserve,
+            value_type,
+            OperationKind::EstablishStructuralLocal {},
+        )?;
+        self.write(
+            exact,
+            ProgramPoint::AfterOperation(reserve),
+            Content::Vacated,
+        )?;
+        Ok(home)
+    }
+
     pub(in crate::lower) fn declare_local(
         &mut self,
         slot: usize,
@@ -63,6 +89,12 @@ impl<'a> Lowering<'a> {
         let bound = match self.slot_type(slot)? {
             ValueType::Rigid(_) => {
                 return Err(self.internal("a local of a rigid type is declared"));
+            }
+            value_type @ ValueType::Record(record, _, _)
+                if self.record_type(record)?.multiplicity
+                    == terminal_psi::StructuralMultiplicity::Linear =>
+            {
+                Bound::Record(self.establish_vacant(value_type, source)?)
             }
             value_type @ ValueType::Record(..) => {
                 Bound::Record(self.establish_zeroed(value_type, source)?.0)
@@ -121,12 +153,25 @@ impl<'a> Lowering<'a> {
         value: &Expression,
         source: SourceOrigin,
     ) -> Evaluation<()> {
+        // A byte of a view held directly by a binding keeps its descriptor
+        // through any right-hand side, which can only lend the view. A view
+        // held in a field can be replaced there by a call on the right-hand
+        // side, so that byte is captured through the element path below like
+        // any other view element.
         if let ExpressionKind::ByteElement {
             base,
             index,
             contract,
             ..
         } = &destination.kind
+            && !(matches!(base.kind, ExpressionKind::Field { .. })
+                && matches!(
+                    value.kind,
+                    ExpressionKind::Call { .. }
+                        | ExpressionKind::Applied { .. }
+                        | ExpressionKind::Block { .. }
+                        | ExpressionKind::Match { .. }
+                ))
         {
             return self.store_byte_element(base, index, contract, value, source);
         }
@@ -136,6 +181,13 @@ impl<'a> Lowering<'a> {
         let opened_type = projected.as_ref().and(destination.result);
         let (root, steps, place, expected) =
             continuing!(self.capture_place_as(destination, opened_type));
+        let (root, steps, place) = self.capture_stored_referent(
+            root,
+            steps,
+            place,
+            StructuralAccess::MutableBorrow,
+            source,
+        )?;
         let (root, steps, place) =
             self.capture_view_element(root, steps, place, StructuralAccess::MutableBorrow, source)?;
         self.name_passed_clauses(root, &steps)?;
@@ -321,11 +373,78 @@ impl<'a> Lowering<'a> {
             memberships,
             source,
         )?;
-        let suffix = steps[position + 1..].to_vec();
-        for step in &suffix {
+        // The rest of the path now starts at the captured element, so a
+        // later index names its collection beneath that element.
+        let mut suffix = steps[position + 1..].to_vec();
+        for step in &mut suffix {
+            if let Step::Index {
+                collection_place, ..
+            } = step
+            {
+                *collection_place = exact;
+            }
             exact = self.step(exact, *step)?;
         }
-        Ok((captured, suffix, exact))
+        // The captured element can hold another view that the rest of the
+        // path indexes, as `partitions[selected].records[position]` does.
+        // An inner view needs its own captured descriptor, so capture its
+        // element the same way, from the element just captured.
+        self.capture_view_element(captured, suffix, exact, access, source)
+    }
+
+    /// Capture the referent of a reference held in storage before later
+    /// operands execute, as `bundle.raw[0]` captures what `bundle.raw` names.
+    /// Rebinding that reference while the right-hand side evaluates does not
+    /// redirect the store (expressions.md: "Mutating a selector or reference
+    /// binding while evaluating the right-hand side does not redirect the
+    /// store"). A reference at the root is the binding itself and stays.
+    pub(super) fn capture_stored_referent(
+        &mut self,
+        root: PlaceId,
+        steps: Vec<Step>,
+        exact: ExactPlaceId,
+        access: StructuralAccess,
+        source: SourceOrigin,
+    ) -> Checked<(PlaceId, Vec<Step>, ExactPlaceId)> {
+        let Some(position) = steps
+            .iter()
+            .position(|step| matches!(step, Step::Referent { .. }))
+            .filter(|position| *position > 0)
+        else {
+            return Ok((root, steps, exact));
+        };
+        let Step::Referent { owner } = steps[position] else {
+            return Err(self.internal("a captured referent lost its reference step"));
+        };
+        let StorageShape::Reference { referent, .. } = self.record_type(owner)?.shape else {
+            return Err(self.internal("a captured referent has no reference type"));
+        };
+        let block = self.block(source);
+        let site = ExecutionSite::Block(self.current()?);
+        let path = self.storage_path(&steps[..=position], site, source)?;
+        let memberships = self.memberships(referent, Qualification::NONE)?;
+        let (captured, mut exact) = self.forward_borrow(
+            block,
+            StructuralArgument {
+                place: root,
+                path,
+                access,
+            },
+            referent,
+            memberships,
+            source,
+        )?;
+        let mut suffix = steps[position + 1..].to_vec();
+        for step in &mut suffix {
+            if let Step::Index {
+                collection_place, ..
+            } = step
+            {
+                *collection_place = exact;
+            }
+            exact = self.step(exact, *step)?;
+        }
+        self.capture_stored_referent(captured, suffix, exact, access, source)
     }
 
     /// The jump reborrows the same storage with the permission of the actual
@@ -378,22 +497,18 @@ impl<'a> Lowering<'a> {
         let ValueType::Record(record, _, _) = actual else {
             return Err(self.internal("a byte store has no descriptor type"));
         };
-        if !path.is_empty() {
-            return Err(refuse(
-                self.id,
-                Construct::Machine,
-                Unserved::Statement("byte store through a descriptor stored in a field"),
-            ));
-        }
         let writable = match self.record_type(record)?.shape {
             StorageShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView {
                 access: Some(StructuralAccess::MutableBorrow),
             }) => true,
             StorageShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView {
                 access: None,
-            }) => self
-                .root_loan_access(root)
-                .is_some_and(|access| StructuralAccess::WriteOnlyBorrow.admits(access)),
+            }) => {
+                path.is_empty()
+                    && self
+                        .root_loan_access(root)
+                        .is_some_and(|access| StructuralAccess::WriteOnlyBorrow.admits(access))
+            }
             _ => false,
         };
         if !writable {
@@ -407,11 +522,17 @@ impl<'a> Lowering<'a> {
                 .expect("u64 is valid"),
         );
         let measurement = self.operation_identity(source);
+        let measured_path =
+            self.storage_path(&path, ExecutionSite::Operation(measurement), source)?;
         let Value::Scalar(length) = self.emit(
             measurement,
             Some(count),
             OperationKind::ByteSequenceLength {
-                source: StructuralArgument::whole(root, StructuralAccess::SharedBorrow),
+                source: StructuralArgument {
+                    place: root,
+                    path: measured_path,
+                    access: StructuralAccess::SharedBorrow,
+                },
             },
         )?
         else {
@@ -419,6 +540,7 @@ impl<'a> Lowering<'a> {
         };
         let operation = self.operation_identity(source);
         let before = self.here()?;
+        let write_path = self.storage_path(&path, ExecutionSite::Operation(operation), source)?;
         let obligation = self
             .collection_requirement(
                 contract.clone(),
@@ -435,7 +557,11 @@ impl<'a> Lowering<'a> {
             operation,
             None,
             OperationKind::ByteSequenceWrite {
-                destination: root,
+                destination: StructuralArgument {
+                    place: root,
+                    path: write_path,
+                    access: StructuralAccess::MutableBorrow,
+                },
                 index: selector,
                 value: replacement,
                 length,

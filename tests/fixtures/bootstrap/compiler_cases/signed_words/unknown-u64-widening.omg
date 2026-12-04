@@ -1,0 +1,2 @@
+machine convert(value: u64) -> i64 { value as i64 }
+machine main() -> u8 { 42 }

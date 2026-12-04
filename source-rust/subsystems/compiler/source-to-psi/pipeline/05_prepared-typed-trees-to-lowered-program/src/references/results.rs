@@ -125,6 +125,9 @@ pub(crate) fn publish(
         )
     })();
     published.map_err(|mut refusal| {
+        if let Some(moved) = moved_use_behind(elaboration, &refusal) {
+            return moved;
+        }
         if refusal.source_span.is_none()
             && let terminal_check_tables::RefusalSite::Machine(
                 machine,
@@ -138,6 +141,57 @@ pub(crate) fn publish(
                 .and_then(|origin| origin.span());
         }
         refusal
+    })
+}
+
+/// The use after move behind an unsupported `refusal`, located at its source.
+///
+/// A reference read from a moved-from carrier, or a payload read in a case
+/// arm the subject does not select, has no descriptor origin: the value it
+/// would come from was transferred, so the descriptor analysis has nothing
+/// to account for and refuses the construct as not supported. The affine
+/// check finds that same use as a definite error, and the program must be
+/// refused for it rather than for a gap in the analysis. The use at the
+/// refused operation wins; otherwise the machine's first one.
+pub(crate) fn moved_use_behind(
+    elaboration: &crate::Elaboration,
+    refusal: &Refusal,
+) -> Option<Refusal> {
+    use terminal_check_tables::{RefusalReason, RefusalSite};
+    use terminal_semantics::plain_affine::{self, Site, UnavailableReason};
+
+    if refusal.reason != RefusalReason::Unsupported {
+        return None;
+    }
+    let RefusalSite::Machine(machine, refused_at) = refusal.site else {
+        return None;
+    };
+    let plan = plain_affine::plan_in(&elaboration.module, machine).ok()?;
+    let mut moved = plan
+        .unavailable
+        .iter()
+        .filter(|missing| missing.reason == UnavailableReason::Use);
+    let named = moved.clone().find(|missing| {
+        matches!(missing.site, Site::Operation(operation) if refused_at == Construct::Operation(operation))
+    });
+    let missing = named.or_else(|| moved.next())?;
+    let source = elaboration.sources.get(machine);
+    let (at, origin) = match missing.site {
+        Site::Operation(operation) => (
+            Construct::Operation(operation),
+            source.and_then(|source| source.operations.get(operation)),
+        ),
+        Site::Edge(edge) => (
+            Construct::Edge(edge),
+            source.and_then(|source| source.edges.get(edge)),
+        ),
+    };
+    Some(Refusal {
+        reason: RefusalReason::Unestablished,
+        site: RefusalSite::Machine(machine, at),
+        source_span: origin.and_then(|origin| origin.span()),
+        detail: missing.message().to_owned(),
+        obligation: None,
     })
 }
 
@@ -176,10 +230,13 @@ pub(crate) fn publish_requirements(
             .machine(requirement)
             .ok_or_else(|| unavailable(requirement, "requirement result lost its declaration"))?;
         if !machine.result.structural().is_some_and(|result| {
-            terminal_psi::structural_type_contains_reference_by(
-                |id| module.structural_type(id),
+            terminal_semantics::borrowed_result_leaves(
+                module.types.structural_types.iter(),
                 result.structural_type,
+                result.multiplicity,
+                0,
             )
+            .is_err()
         }) {
             continue;
         }
@@ -198,13 +255,20 @@ pub(crate) fn publish_requirements(
         let groups = program
             .requirement_result_lifetimes(requirement, signature, &module.types.structural_types)
             .map_err(|reason| unavailable(requirement, reason))?;
-        module
-            .machines
-            .iter_mut()
-            .find(|machine| machine.id == requirement)
-            .ok_or_else(|| unavailable(requirement, "requirement result declaration disappeared"))?
-            .contract
-            .result_lifetimes = groups;
+        if let Some(groups) = groups
+            && !groups.is_empty()
+            && groups.iter().all(|group| !group.inputs.is_empty())
+        {
+            module
+                .machines
+                .iter_mut()
+                .find(|machine| machine.id == requirement)
+                .ok_or_else(|| {
+                    unavailable(requirement, "requirement result declaration disappeared")
+                })?
+                .contract
+                .result_lifetimes = Some(groups);
+        }
     }
     Ok(())
 }

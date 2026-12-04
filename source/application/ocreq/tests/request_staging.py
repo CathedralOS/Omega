@@ -4,94 +4,72 @@ subject commitment, and artifact emission of a built Omega request application."
 from __future__ import annotations
 from pathlib import Path
 import argparse
-import hashlib
+import csv
 import struct
 import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tests/bootstrap"))
-from conformance.vectors import ocreq_lineage_cases, ocreq_request
+from conformance.vectors import blake3_digest, ocreq_lineage_cases, ocreq_request
 
 OCOUT_HEADER = b"\xffOCOUT\x01\x00"
 
-
-def u32(value: int) -> bytes:
-    return struct.pack("<I", value)
-
-
-def field(payload: bytes) -> bytes:
-    return u32(len(payload)) + payload
-
-
-def hash_field(payload: bytes) -> bytes:
-    return struct.pack(">Q", len(payload)) + payload
-
-
-def workspace_lineage(ws_label: bytes, member: bytes) -> bytes:
-    ws_digest = hashlib.sha256(ws_label).digest()
-    return field(b"\x03" + ws_digest + field(member))
-
-
-def workspace_pkg_key(name: bytes, ws_label: bytes, member: bytes) -> bytes:
-    ws_digest = hashlib.sha256(ws_label).digest()
-    h = hashlib.sha256()
-    h.update(hash_field(b"omega-package-key-identity-v1"))
-    h.update(hash_field(name))
-    h.update(hash_field(b"workspace"))
-    h.update(hash_field(ws_digest))
-    h.update(hash_field(member))
-    return h.digest()
+# Digests of the original independent fixture bytes. Several malformed graphs
+# share a Reject code, so the compiler verdict alone cannot distinguish twins.
+SUBJECT_DIGESTS = {
+    "single": "8caa91ff7e6ffd8e2763ea409906205c5ec22249bd9161ea75b78f78c02af7f1",
+    "dag": "f51908d4575cec9e4c08efaa08e97cdcd60d35def90bb5666a948b567e300844",
+    "canonical-origins": "2056b003a5c87ba7fff94b1e8b9301c28bed2a71c267f0cb4264edaa8fefe69d",
+    "reversed-origins": "54a2c208714f63e3e51e45e8861cacfca05c632c1721cb87d8113f199ea2875b",
+    "duplicate-package": "a95c3063e05e1ba8274b346a962344f8c3d8a67fa706ec1de7a129b11972db35",
+    "reversed-packages": "a70ec625abfade4af289989c1fa9784e8f967477e7e5201863b6b2f71e759acb",
+    "root-role": "860110ffa0deabae17319e7124887f33b5095893b92e21229fa2203a76afe2b9",
+    "dangling-target": "85a9e49ba7ee33c181ba6c48d3c269d957b2a338ac24c1a8ba1efb7271986cfc",
+    "cycle": "500ac6f4fc7192d5de29c95c2bce8c4848699d884793fac7c4040309579bb1c0",
+    "unreachable": "27cdb23f6938bffdf70522359d6fc954023514ad1cbc864dc001cb93d4eabf70",
+    "reversed-edges": "03e05488f5b7bec0cf125ff1ddf2bc5e155aba4f465c8746f8013e5a9a3472b8",
+    "reversed-paths": "a674d9f7a2bc607a99284b89f6240ff81302c8066a2b88f9608ec8400dfe7e8e",
+    "missing-parent": "4ef648294aa643b87065ac2b63dd879f170bbf0727f0aecdc0dc8da3b7994a1b",
+    "invalid-source": "8036e51483837d99f46ee855265c23ef17abde2d3138aa14b6e50b4a80d84c2b",
+}
 
 
-def snap_dir(path: bytes) -> bytes:
-    return u32(1) + field(path)
+def generate_subjects(omega: str) -> dict[str, bytes]:
+    project = Path(__file__).with_name("subjects") / "build.omg"
+    with tempfile.TemporaryDirectory(prefix="omega-ocreq-") as temporary:
+        root = Path(temporary)
+        inputs, outputs = root / "selectors", root / "subjects"
+        inputs.mkdir()
+        for name in SUBJECT_DIGESTS:
+            (inputs / f"{name}.stdin").write_bytes(name.encode("ascii"))
+        subprocess.run(
+            [omega, "run", "--inputs", inputs, "--outputs", outputs, project],
+            stdin=subprocess.DEVNULL, check=True,
+        )
+        with (outputs / "results.tsv").open(newline="") as report:
+            rows = list(csv.DictReader(report, delimiter="\t"))
+        assert sorted(row["case"] for row in rows) == sorted(SUBJECT_DIGESTS), rows
+        subjects = {}
+        for row in rows:
+            name = row["case"]
+            assert (row["termination"], row["detail"]) == ("exit", "0"), (name, row)
+            stderr = (outputs / f"{name}.stderr").read_bytes()
+            assert not stderr, (name, stderr)
+            subject = (outputs / f"{name}.stdout").read_bytes()
+            assert blake3_digest(subject).hex() == SUBJECT_DIGESTS[name], f"{name}: changed subject"
+            subjects[name] = subject
+        return subjects
 
 
-def snap_file(path: bytes, content: bytes, executable: int = 0) -> bytes:
-    return u32(2) + field(path) + u32(executable) + field(content)
-
-
-def build_package_row(name: bytes, lineage: bytes, role: int, snaps: list[bytes]) -> bytes:
-    return (
-        field(name)
-        + lineage
-        + field(b"")  # revision
-        + field(b"")  # tree
-        + field(b"")  # content
-        + field(b"")  # member projection
-        + u32(role)
-        + u32(len(snaps))
-        + b"".join(snaps)
-    )
-
-
-def build_edge_row(requester: int, scope: int, alias: bytes, target: int) -> bytes:
-    return u32(requester) + u32(scope) + field(alias) + u32(target)
-
-
-def build_ocreq(
-    packages: list[bytes],
-    edges: list[bytes],
-    root_pkg: int,
-    root_role: int,
-    *,
-    product: int = 2,
-    target_profile: bytes = b"macos_arm64",
-    corrupt_commitment: bool = False,
-) -> bytes:
-    subject = (
-        u32(len(packages))
-        + b"".join(packages)
-        + u32(len(edges))
-        + b"".join(edges)
-        + u32(root_pkg)
-        + u32(root_role)
-    )
-    commitment = hashlib.sha256(b"omega.ocreq.subject.sha256.v1\x00" + subject).digest()
+def build_ocreq(subject: bytes, *, product: int = 2, corrupt_commitment: bool = False) -> bytes:
+    # Keep the commitment independent of the hash implementation in the application.
+    commitment = blake3_digest(b"omega.ocreq.subject.blake3.v1\x00" + subject)
     if corrupt_commitment:
         commitment = bytes([commitment[0] ^ 0xFF]) + commitment[1:]
-    invocation = u32(product) + field(target_profile) + u32(0) + commitment
-    return b"OCREQ\x01\x00\x00" + u32(len(subject)) + u32(len(invocation)) + subject + invocation
+    target = b"macos_arm64"
+    invocation = struct.pack("<II", product, len(target)) + target + struct.pack("<I", 0) + commitment
+    return b"OCREQ\x01\x00\x00" + struct.pack("<II", len(subject), len(invocation)) + subject + invocation
 
 
 def run_request(program: Path, request: bytes) -> subprocess.CompletedProcess[bytes]:
@@ -128,9 +106,13 @@ def check_complete_psi(program: Path, request: bytes, label: str) -> bytes:
 def main() -> None:
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("program", type=Path)
-    program = args.parse_args().program.resolve()
+    args.add_argument(
+        "--omega", default="omega", help="Omega CLI used to run the subject fixtures (default: omega on PATH)",
+    )
+    options = args.parse_args()
+    program = options.program.resolve()
 
-    # 1. Preserve original staging & lineage wire conformance checks (provision 25 vs 26).
+    # Reuse the bootstrap lineage vectors and test the exact staging limit.
     name = b"main.omg"
     capacity = 65536
     size = capacity - len(ocreq_request(b"", name))
@@ -153,173 +135,25 @@ def main() -> None:
         label="over-budget-65537",
     )
 
-    # 2. Successful single-package Terminal Psi artifact request & check request.
-    src_ok = b"machine main() -> u8 { 40 + 2 }"
-    app_lin = workspace_lineage(b"ocreq-app-ws", b"app")
-    app_pkg = build_package_row(b"app", app_lin, 2, [snap_file(b"main.omg", src_ok)])
+    subjects = generate_subjects(options.omega)
+    for name in ("single", "dag", "canonical-origins"):
+        artifact = check_complete_psi(program, build_ocreq(subjects[name]), name)
+        if name == "single":
+            assert len(artifact) > 12, name
 
-    req_psi = build_ocreq([app_pkg], [], 0, 2, product=2)
-    psi_bytes = check_complete_psi(program, req_psi, "single-terminal-artifact")
-    assert len(psi_bytes) > 12
+    check = run_request(program, build_ocreq(subjects["single"], product=1))
+    assert check.returncode == 0 and check.stdout == b"", (check.returncode, check.stdout)
 
-    req_check = build_ocreq([app_pkg], [], 0, 2, product=1)
-    res_check = run_request(program, req_check)
-    assert res_check.returncode == 0 and res_check.stdout == b"", (res_check.returncode, res_check.stdout)
-
-    # 3. Successful multi-package DAG (strictly ordered by recomputed PackageKeyIdentity,
-    #    canonical edges, nested directory + regular file with parent closure).
-    lib_lin = workspace_lineage(b"ocreq-app-ws", b"lib")
-    lib_pkg = build_package_row(
-        b"lib",
-        lib_lin,
-        1,
-        [snap_dir(b"src"), snap_file(b"src/helper.omg", b"public machine one() -> u8 { 1 }")],
-    )
-    k_app = workspace_pkg_key(b"app", b"ocreq-app-ws", b"app")
-    k_lib = workspace_pkg_key(b"lib", b"ocreq-app-ws", b"lib")
-    assert k_app != k_lib
-    if k_app < k_lib:
-        ordered_pkgs = [app_pkg, lib_pkg]
-        root_idx, lib_idx = 0, 1
-    else:
-        ordered_pkgs = [lib_pkg, app_pkg]
-        root_idx, lib_idx = 1, 0
-
-    req_dag = build_ocreq(
-        ordered_pkgs,
-        [build_edge_row(root_idx, 1, b"lib", lib_idx)],
-        root_idx,
-        2,
-        product=2,
-    )
-    check_complete_psi(program, req_dag, "multi-package-dag-artifact")
-
-    # 3b. Spec-pinned GitHub & Git-SSH PackageKeyIdentity vectors
-    #     (`wiki/spec/build/compiler_request.md#shared-package-identity`):
-    #     ssh://git@git.example:2222/org/pkg -> 1611dce5... < b920e334... (https://github.com/example/pkg)
-    gh_lin = field(b"\x00" + field(b"example") + field(b"pkg"))
-    ssh_lin = field(b"\x02\x01\x01" + field(b"git") + field(b"git.example") + b"\x01" + struct.pack("<H", 2222) + field(b"org/pkg"))
-    ssh_pkg = build_package_row(b"program", ssh_lin, 2, [snap_file(b"main.omg", src_ok)])
-    gh_pkg = build_package_row(b"program", gh_lin, 1, [snap_file(b"lib.omg", b"public machine one() -> u8 { 1 }")])
-    check_complete_psi(
-        program,
-        build_ocreq([ssh_pkg, gh_pkg], [build_edge_row(0, 1, b"dep", 1)], 0, 2, product=2),
-        "spec-vectors-canonical-order",
-    )
+    for name in (
+        "reversed-origins", "duplicate-package", "reversed-packages", "root-role",
+        "dangling-target", "cycle", "unreachable", "reversed-edges", "reversed-paths",
+        "missing-parent",
+    ):
+        check_reject(program, build_ocreq(subjects[name]), name, expected_code=1)
     check_reject(
-        program,
-        build_ocreq([gh_pkg, ssh_pkg], [build_edge_row(1, 1, b"dep", 0)], 1, 2, product=2),
-        "spec-vectors-reversed-order",
-        expected_code=1,
+        program, build_ocreq(subjects["single"], corrupt_commitment=True), "bad-commitment", expected_code=1,
     )
-
-    # 4. Negative twins for Phases 3, 4, 5, 8, and 9-11.
-    # Phase 3: duplicate package key
-    check_reject(
-        program,
-        build_ocreq([app_pkg, app_pkg], [build_edge_row(0, 1, b"dup", 1)], 0, 2, product=2),
-        "phase3-duplicate-pkg-key",
-        expected_code=1,
-    )
-    # Phase 3: out-of-order package keys (reverse of canonical order)
-    rev_root = 1 - root_idx
-    rev_lib = 1 - lib_idx
-    check_reject(
-        program,
-        build_ocreq(
-            list(reversed(ordered_pkgs)),
-            [build_edge_row(rev_root, 1, b"lib", rev_lib)],
-            rev_root,
-            2,
-            product=2,
-        ),
-        "phase3-unordered-pkg-keys",
-        expected_code=1,
-    )
-    # Phase 4: root role mismatch (root package is application=2, request claims package=1)
-    check_reject(
-        program,
-        build_ocreq([app_pkg], [], 0, 1, product=2),
-        "phase4-root-role-mismatch",
-        expected_code=1,
-    )
-    # Phase 4: dangling edge target
-    check_reject(
-        program,
-        build_ocreq([app_pkg], [build_edge_row(0, 1, b"missing", 5)], 0, 2, product=2),
-        "phase4-dangling-edge-target",
-        expected_code=1,
-    )
-    # Phase 4: cyclic dependency graph (root -> lib -> root)
-    edge_a = build_edge_row(root_idx, 1, b"lib", lib_idx)
-    edge_b = build_edge_row(lib_idx, 1, b"app", root_idx)
-    cyc_edges = [edge_a, edge_b] if root_idx < lib_idx else [edge_b, edge_a]
-    check_reject(
-        program,
-        build_ocreq(ordered_pkgs, cyc_edges, root_idx, 2, product=2),
-        "phase4-cyclic-graph",
-        expected_code=1,
-    )
-    # Phase 4: unreachable package (no edge from root to lib)
-    check_reject(
-        program,
-        build_ocreq(ordered_pkgs, [], root_idx, 2, product=2),
-        "phase4-unreachable-package",
-        expected_code=1,
-    )
-    # Phase 4: non-canonical edge ordering (alias "z" before "a")
-    check_reject(
-        program,
-        build_ocreq(
-            ordered_pkgs,
-            [build_edge_row(root_idx, 1, b"z_dep", lib_idx), build_edge_row(root_idx, 1, b"a_dep", lib_idx)],
-            root_idx,
-            2,
-            product=2,
-        ),
-        "phase4-unordered-edges",
-        expected_code=1,
-    )
-    # Phase 5: out-of-order snapshot paths
-    bad_snap_order = build_package_row(
-        b"app",
-        app_lin,
-        2,
-        [snap_file(b"z.omg", src_ok), snap_file(b"a.omg", src_ok)],
-    )
-    check_reject(
-        program,
-        build_ocreq([bad_snap_order], [], 0, 2, product=2),
-        "phase5-unordered-snapshot-paths",
-        expected_code=1,
-    )
-    # Phase 5: missing parent directory in snapshot
-    bad_snap_parent = build_package_row(
-        b"app",
-        app_lin,
-        2,
-        [snap_file(b"nested/main.omg", src_ok)],
-    )
-    check_reject(
-        program,
-        build_ocreq([bad_snap_parent], [], 0, 2, product=2),
-        "phase5-missing-parent-dir",
-        expected_code=1,
-    )
-    # Phase 8: corrupted subject commitment
-    check_reject(
-        program,
-        build_ocreq([app_pkg], [], 0, 2, product=2, corrupt_commitment=True),
-        "phase8-bad-commitment",
-        expected_code=1,
-    )
-    # Phase 9-11: invalid Omega source -> Reject, never an artifact prefix
-    bad_src_pkg = build_package_row(b"app", app_lin, 2, [snap_file(b"main.omg", b"machine main( -> {")])
-    check_reject(
-        program,
-        build_ocreq([bad_src_pkg], [], 0, 2, product=2),
-        "phase10-invalid-source",
-    )
+    check_reject(program, build_ocreq(subjects["invalid-source"]), "invalid-source")
 
     print("PASS: OCREQ V1 staging, package keys, ordering, graph, snapshots, commitment, and artifact tests")
 

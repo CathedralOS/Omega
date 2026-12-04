@@ -111,7 +111,10 @@ fn an_operation_whose_safety_obligation_has_no_row_is_refused() {
         || lower(vec![add_of_formals(Vec::new())]).unwrap(),
         |elaboration| drop_last_obligations(entry_tables(elaboration), 1),
     );
-    assert_refused(verdict, "the lowered form owes an obligation with no row");
+    assert_refused(
+        verdict,
+        "internal compiler error: lowered program has a proof check with no table entry",
+    );
 }
 
 #[test]
@@ -150,7 +153,10 @@ fn a_return_whose_guarantee_has_no_row_is_refused() {
     let verdict = with_fault(program, |elaboration| {
         drop_last_obligations(entry_tables(elaboration), 2);
     });
-    assert_refused(verdict, "the lowered form owes an obligation with no row");
+    assert_refused(
+        verdict,
+        "internal compiler error: lowered program has a proof check with no table entry",
+    );
 }
 
 /// `make(v) requires v <= 255 -> Paired { neighbor: 17, value: v }`: the
@@ -191,7 +197,10 @@ fn a_call_whose_requirement_has_no_row_is_refused() {
         || lower(caller(Vec::new(), unsigned(20))).unwrap(),
         |elaboration| drop_last_obligations(entry_tables(elaboration), 1),
     );
-    assert_refused(verdict, "the lowered form owes an obligation with no row");
+    assert_refused(
+        verdict,
+        "internal compiler error: lowered program has a proof check with no table entry",
+    );
 }
 
 #[test]
@@ -356,7 +365,7 @@ fn an_invocation_row_with_another_callee_is_refused() {
     });
     assert_refused(
         verdict,
-        "invocation row and lowered call name different targets",
+        "internal compiler error: call site and call instruction name different targets",
     );
 }
 

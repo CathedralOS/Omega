@@ -20,7 +20,6 @@ aliasing predicate holds (`:UniqueApplicableChoice`). Alternatives tagged
 post-allocation optimization phase in `optimization.rs`.
 */
 
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use post_allocation_machine::{
@@ -32,8 +31,8 @@ use register_homes::{
     AllocatedProgramFacts, FunctionRegisterHomes, RegisterHomePlan, VirtualRegisterHome,
 };
 use register_model::{
-    PreparedRegisterConstraintCatalog, RegisterOperandAccess, TargetRegisterEnvironmentIdentity,
-    ValidatedPhysicalRegisterModel,
+    PreparedRegisterConstraintCatalog, RegisterOperandAccess, RegisterUnitList,
+    TargetRegisterEnvironmentIdentity, ValidatedPhysicalRegisterModel,
 };
 use selected_instructions::{
     BlockMachineEffects, InstructionMachineEffects, MachineAlternative,
@@ -141,7 +140,7 @@ pub(crate) fn compute_post_allocation_machine_plan(
     // `validate_roots` proved the effects plan names this selected program.
     Ok(PostAllocationMachinePlan {
         selected: Arc::clone(&allocation.effects.selected),
-        homes: Arc::clone(allocation.homes),
+        homes: register_homes::RegisterHomePlanHandle::of(allocation.homes),
         post_allocation_manifest: Arc::clone(allocation.publication.record()),
         target: selected_plan.target,
         register_environment: sources.register_environment,
@@ -172,8 +171,6 @@ fn validate_roots(sources: &PlanSources<'_>) -> Result<(), PostAllocationMachine
     let same_arc = |a: &Arc<SelectedInstructionPlan>, b: &SelectedInstructionPlan| {
         std::ptr::eq(Arc::as_ptr(a), b) || **a == *b
     };
-    let same_homes =
-        |a: &Arc<RegisterHomePlan>, b: &Arc<RegisterHomePlan>| Arc::ptr_eq(a, b) || **a == **b;
     if !same_arc(&effects.selected, selected.plan) || !same_arc(&ranges.selected, selected.plan) {
         return Err(PostAllocationMachineError::SelectedRootMismatch);
     }
@@ -202,15 +199,15 @@ fn validate_roots(sources: &PlanSources<'_>) -> Result<(), PostAllocationMachine
         return Err(PostAllocationMachineError::RegisterEnvironmentMismatch);
     }
     if manifest.target != selected.plan.target
-        || !same_arc(&manifest.selected, selected.plan)
-        || !same_homes(&manifest.homes, homes)
+        || !manifest.selected.names(selected.plan)
+        || !manifest.homes.names(homes)
         || manifest.register_environment != register_environment
     {
         return Err(PostAllocationMachineError::PostAllocationManifestMismatch);
     }
     let preservation = allocation.preservation;
-    if !same_arc(&preservation.selected, selected.plan)
-        || !same_homes(&preservation.homes, homes)
+    if !preservation.selected.names(selected.plan)
+        || !preservation.homes.names(homes)
         || (!Arc::ptr_eq(&preservation.post_allocation_manifest, manifest)
             && *preservation.post_allocation_manifest != **manifest)
         || preservation.register_environment != register_environment
@@ -412,16 +409,16 @@ fn build_instruction(
                 class: operand.class,
                 view: home.view,
                 access: operand.access,
-                storage_units: view.units.clone(),
+                storage_units: RegisterUnitList::from_slice(&view.units),
                 read_units: if reads {
-                    view.units.clone()
+                    RegisterUnitList::from_slice(&view.units)
                 } else {
-                    Vec::new()
+                    RegisterUnitList::new()
                 },
                 write_units: if writes {
-                    view.write_units.clone()
+                    RegisterUnitList::from_slice(&view.write_units)
                 } else {
-                    Vec::new()
+                    RegisterUnitList::new()
                 },
                 write_semantics: writes.then_some(view.write_semantics),
             })
@@ -429,91 +426,100 @@ fn build_instruction(
         .collect::<Result<Vec<_>, _>>()?;
     let alternative =
         choose_alternative(selected.id.0, &operands, &effects.alternatives, physical)?;
-    let mut unit_uses = effects.unit_uses.iter().copied().collect::<BTreeSet<_>>();
-    let mut unit_defs = effects.unit_defs.iter().copied().collect::<BTreeSet<_>>();
-    for operand in &operands {
-        unit_uses.extend(&operand.read_units);
-        unit_defs.extend(&operand.write_units);
-    }
+    let unit_uses = RegisterUnitList::from_sorted_dedup(
+        effects
+            .unit_uses
+            .iter()
+            .copied()
+            .chain(operands.iter().flat_map(|op| op.read_units.iter().copied())),
+    );
+    let unit_defs = RegisterUnitList::from_sorted_dedup(
+        effects.unit_defs.iter().copied().chain(
+            operands
+                .iter()
+                .flat_map(|op| op.write_units.iter().copied()),
+        ),
+    );
+    let address = match selected.kind {
+        Kind::Load64 { byte_offset } => Some(Address::Load64 {
+            base_operand: 0,
+            byte_offset,
+        }),
+        Kind::Load8 { byte_offset } => Some(Address::Load8 {
+            base_operand: 0,
+            byte_offset,
+        }),
+        Kind::Load16 { byte_offset } => Some(Address::Load16 {
+            base_operand: 0,
+            byte_offset,
+        }),
+        Kind::Load32 { byte_offset } => Some(Address::Load32 {
+            base_operand: 0,
+            byte_offset,
+        }),
+        Kind::LoadPacked { byte_offset, width } => Some(Address::LoadPacked {
+            base_operand: 0,
+            byte_offset,
+            width,
+        }),
+        Kind::StorePacked { byte_offset, width } => Some(Address::StorePacked {
+            base_operand: 0,
+            byte_offset,
+            width,
+        }),
+        Kind::Store {
+            byte_offset,
+            byte_size,
+        } => Some(Address::Store {
+            base_operand: 0,
+            byte_offset,
+            byte_size,
+        }),
+        Kind::AddressOffset { byte_offset } => Some(Address::AddressOffset {
+            base_operand: 0,
+            byte_offset,
+        }),
+        Kind::Store64 { slot, byte_offset } => Some(Address::Store64 { slot, byte_offset }),
+        Kind::FrameAddress { slot, byte_offset } => {
+            Some(Address::FrameAddress { slot, byte_offset })
+        }
+        kind @ (Kind::Load16Indexed | Kind::Load32Indexed | Kind::Load64Indexed) => {
+            Some(Address::LoadScaledIndex {
+                base_operand: 0,
+                index_operand: 1,
+                element_bytes: kind.indexed_load_bytes().expect("indexed width"),
+            })
+        }
+        Kind::Load8Indexed => Some(Address::Load8Indexed {
+            base_operand: 0,
+            index_operand: 1,
+        }),
+        Kind::AccessorScalarAccess {
+            form,
+            contract,
+            byte_offset,
+        } => Some(Address::AccessorScalarAccess {
+            base_operand: 0,
+            byte_offset,
+            form,
+            contract,
+        }),
+        Kind::HostedReadByte { slot } => Some(Address::HostedReadByte { slot }),
+        Kind::HostedWriteByteI32 { slot } => Some(Address::HostedWriteByteI32 { slot }),
+        Kind::SaveFloatingControl { slot } => Some(Address::SaveFloatingControl { slot }),
+        Kind::RestoreFloatingControl { slot } => Some(Address::RestoreFloatingControl { slot }),
+        _ => None,
+    };
     Ok(PostAllocationMachineInstruction {
         instruction: selected.id,
         alternative,
-        operands,
-        address: match selected.kind {
-            Kind::Load64 { byte_offset } => Some(Address::Load64 {
-                base_operand: 0,
-                byte_offset,
-            }),
-            Kind::Load8 { byte_offset } => Some(Address::Load8 {
-                base_operand: 0,
-                byte_offset,
-            }),
-            Kind::Load16 { byte_offset } => Some(Address::Load16 {
-                base_operand: 0,
-                byte_offset,
-            }),
-            Kind::Load32 { byte_offset } => Some(Address::Load32 {
-                base_operand: 0,
-                byte_offset,
-            }),
-            Kind::LoadPacked { byte_offset, width } => Some(Address::LoadPacked {
-                base_operand: 0,
-                byte_offset,
-                width,
-            }),
-            Kind::StorePacked { byte_offset, width } => Some(Address::StorePacked {
-                base_operand: 0,
-                byte_offset,
-                width,
-            }),
-            Kind::Store {
-                byte_offset,
-                byte_size,
-            } => Some(Address::Store {
-                base_operand: 0,
-                byte_offset,
-                byte_size,
-            }),
-            Kind::AddressOffset { byte_offset } => Some(Address::AddressOffset {
-                base_operand: 0,
-                byte_offset,
-            }),
-            Kind::Store64 { slot, byte_offset } => Some(Address::Store64 { slot, byte_offset }),
-            Kind::FrameAddress { slot, byte_offset } => {
-                Some(Address::FrameAddress { slot, byte_offset })
-            }
-            kind @ (Kind::Load16Indexed | Kind::Load32Indexed | Kind::Load64Indexed) => {
-                Some(Address::LoadScaledIndex {
-                    base_operand: 0,
-                    index_operand: 1,
-                    element_bytes: kind.indexed_load_bytes().expect("indexed width"),
-                })
-            }
-            Kind::Load8Indexed => Some(Address::Load8Indexed {
-                base_operand: 0,
-                index_operand: 1,
-            }),
-            Kind::AccessorScalarAccess {
-                form,
-                contract,
-                byte_offset,
-            } => Some(Address::AccessorScalarAccess {
-                base_operand: 0,
-                byte_offset,
-                form,
-                contract,
-            }),
-            Kind::HostedReadByte { slot } => Some(Address::HostedReadByte { slot }),
-            Kind::HostedWriteByteI32 { slot } => Some(Address::HostedWriteByteI32 { slot }),
-            Kind::SaveFloatingControl { slot } => Some(Address::SaveFloatingControl { slot }),
-            Kind::RestoreFloatingControl { slot } => Some(Address::RestoreFloatingControl { slot }),
-            _ => None,
-        },
+        operands: operands.into_boxed_slice(),
+        address: address.map(Box::new),
         implicit_unit_uses: effects.unit_uses.clone(),
         implicit_unit_defs: effects.unit_defs.clone(),
         implicit_unit_clobbers: effects.unit_clobbers.clone(),
-        unit_uses: unit_uses.into_iter().collect(),
-        unit_defs: unit_defs.into_iter().collect(),
+        unit_uses,
+        unit_defs,
         unit_clobbers: effects.unit_clobbers.clone(),
     })
 }
@@ -535,11 +541,11 @@ const fn writes(access: RegisterOperandAccess) -> bool {
 fn choose_alternative(
     instruction: u32,
     operands: &[PhysicalOperandFootprint],
-    alternatives: &[MachineAlternative],
+    alternatives: &[Arc<MachineAlternative>],
     physical: &ValidatedPhysicalRegisterModel,
-) -> Result<MachineAlternative, PostAllocationMachineError> {
+) -> Result<Arc<MachineAlternative>, PostAllocationMachineError> {
     // Every alternative is evaluated so a later applicability error still wins
-    // over ambiguity; only the single applicable row is cloned.
+    // over ambiguity; only the single applicable Arc handle is cloned.
     let mut chosen = None;
     let mut ambiguous = false;
     for alternative in alternatives {
@@ -551,7 +557,7 @@ fn choose_alternative(
         _ if ambiguous => {
             Err(PostAllocationMachineError::AmbiguousApplicableAlternatives { instruction })
         }
-        Some(alternative) => Ok(alternative.clone()),
+        Some(alternative) => Ok(Arc::clone(alternative)),
         None => Err(PostAllocationMachineError::NoApplicableAlternative { instruction }),
     }
 }
@@ -615,12 +621,14 @@ fn is_applicable(
 mod tests {
     use post_allocation_machine::PhysicalOperandFootprint;
     use register_model::{
-        RegisterClassId, RegisterOperandAccess, RegisterViewId, ValidatedPhysicalRegisterModel,
+        RegisterClassId, RegisterOperandAccess, RegisterUnitList, RegisterViewId,
+        ValidatedPhysicalRegisterModel,
     };
     use selected_instructions::{
         MachineAlternative, MachineAlternativeApplicability, MachineAlternativeFamily,
         MachineAlternativeKey, MachineLatencyKnowledge, MachineSizeKnowledge, VirtualRegisterId,
     };
+    use std::sync::Arc;
 
     use super::choose_alternative;
 
@@ -643,9 +651,9 @@ mod tests {
             } else {
                 RegisterOperandAccess::Use
             },
-            storage_units: Vec::new(),
-            read_units: Vec::new(),
-            write_units: Vec::new(),
+            storage_units: RegisterUnitList::new(),
+            read_units: RegisterUnitList::new(),
+            write_units: RegisterUnitList::new(),
             write_semantics: None,
         }
     }
@@ -653,8 +661,8 @@ mod tests {
     fn alternative(
         variant: u32,
         applicability: MachineAlternativeApplicability,
-    ) -> MachineAlternative {
-        MachineAlternative {
+    ) -> Arc<MachineAlternative> {
+        Arc::new(MachineAlternative {
             key: MachineAlternativeKey {
                 family: MachineAlternativeFamily::ExactSubtractI64,
                 variant,
@@ -666,10 +674,10 @@ mod tests {
                 vec![0, 1],
                 vec![2],
             ),
-        }
+        })
     }
 
-    fn subtract_alternatives() -> Vec<MachineAlternative> {
+    fn subtract_alternatives() -> Vec<Arc<MachineAlternative>> {
         vec![
             alternative(
                 0,
@@ -739,7 +747,7 @@ mod tests {
         let physical = physical();
         let rax = view(physical, "rax");
         let r12 = view(physical, "r12");
-        let add = MachineAlternative {
+        let add = Arc::new(MachineAlternative {
             key: MachineAlternativeKey {
                 family: MachineAlternativeFamily::ExactAddI64,
                 variant: 0,
@@ -754,7 +762,7 @@ mod tests {
                 vec![0, 1],
                 vec![2],
             ),
-        };
+        });
         let operands = [operand(0, r12), operand(1, r12), operand(2, rax)];
         assert_eq!(
             choose_alternative(8, &operands, std::slice::from_ref(&add), physical)

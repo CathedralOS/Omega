@@ -43,6 +43,12 @@ program of that form, and each rule here names its sentence:
   known: "A view of local storage does not [qualify], even when empty" under
   caller-chosen result lifetimes. It cannot establish an independently declared
   machine lifetime at any receiving position.
+- `wiki/spec/terminal-psi/loans.md`, "Reborrow lineage and access": a
+  shared ("Read") parent rejects a mutable child and a write-only child, and
+  "Attenuation never alters the parent's original access". So a shared
+  reference or shared view supplied where the destination declares mutable
+  or write-only access to the same referent is always an error: no local,
+  field, arm or result can hold more access than the value it receives.
 
 Every other rejection is made where its rule is checked (`casts`,
 `contracts`, a domain name nothing declares in `types`, an `invokes` row
@@ -136,6 +142,23 @@ impl Program<'_> {
                 ),
             );
         }
+        if let (Some((wanted, wanted_length)), Some((actual, actual_length))) = (
+            self.scalar_array_carrier(expected),
+            self.scalar_array_carrier(found),
+        ) && wanted != actual
+        {
+            return reject(
+                id,
+                at,
+                format!(
+                    "{} requires the array carrier `[{}; {wanted_length}]` but the supplied array has \
+                     carrier `[{}; {actual_length}]`: array elements do not undergo an implicit scalar conversion",
+                    destination.named(),
+                    scalar_named(wanted),
+                    scalar_named(actual),
+                ),
+            );
+        }
         if let (ValueType::Scalar(expected, _), ValueType::Scalar(found, _)) = (expected, found)
             && expected != found
         {
@@ -217,6 +240,18 @@ impl Program<'_> {
                 ),
             );
         }
+        if let Some(wanted) = self.widened_shared_access(expected, found) {
+            return reject(
+                id,
+                at,
+                format!(
+                    "this value grants only shared access and {} requires {wanted} access to \
+                     the same referent: a shared loan cannot supply a mutable or write-only \
+                     reference, and nothing widens the access a reference already has",
+                    destination.named(),
+                ),
+            );
+        }
         if expected.erased() == found.erased()
             && self.names_own_storage_as_declared_lifetime(id, expected, found)
         {
@@ -255,6 +290,47 @@ impl Program<'_> {
         refused
     }
 
+    /// The access `expected` declares when it is a mutable or write-only
+    /// reference or view and `found` is a shared reference or view of the same
+    /// referent. Both types must state their access: a bare slice formal
+    /// records its access on `Borrowed`, so this rule does not judge it.
+    fn widened_shared_access(&self, expected: ValueType, found: ValueType) -> Option<&'static str> {
+        use terminal_psi::StructuralAccess;
+        let reference = |value| {
+            let ValueType::Record(row, _, _) = value else {
+                return None;
+            };
+            match self.records.get(row)?.shape {
+                crate::StorageShape::Reference { referent, access } => {
+                    Some((Some(referent), None, access))
+                }
+                crate::StorageShape::ByteSequence(
+                    terminal_psi::ByteSequenceCarrier::BorrowedView {
+                        access: Some(access),
+                    },
+                ) => Some((None, None, access)),
+                crate::StorageShape::ElementView {
+                    element,
+                    qualification,
+                    access: Some(access),
+                } => Some((Some(element), Some(qualification), access)),
+                _ => None,
+            }
+        };
+        let (wanted_referent, wanted_qualification, wanted) = reference(expected)?;
+        let (referent, qualification, access) = reference(found)?;
+        if (wanted_referent, wanted_qualification) != (referent, qualification)
+            || access != StructuralAccess::SharedBorrow
+        {
+            return None;
+        }
+        match wanted {
+            StructuralAccess::MutableBorrow => Some("mutable"),
+            StructuralAccess::WriteOnlyBorrow => Some("write-only"),
+            StructuralAccess::Owned | StructuralAccess::SharedBorrow => None,
+        }
+    }
+
     /// Whether `value` is a slice view (`@[T]` or `@mutable [T]`, including a
     /// direct slice formal whose access is recorded on `Borrowed`), returning
     /// `(is_byte_view, typed_element, declared_access)`.
@@ -279,6 +355,34 @@ impl Program<'_> {
                 access,
             } => Some((false, Some((element, qualification)), access)),
             _ => None,
+        }
+    }
+
+    /// A fixed row of scalars whose element carrier and extent are closed.
+    /// Open widths may coincide after instantiation.
+    fn scalar_array_carrier(&self, value: ValueType) -> Option<(ScalarType, u64)> {
+        let ValueType::Record(row, _, _) = value else {
+            return None;
+        };
+        let crate::StorageShape::FixedArray {
+            element, length, ..
+        } = self.records.get(row)?.shape
+        else {
+            return None;
+        };
+        let crate::StorageShape::PrimitiveScalar { scalar_type, .. } =
+            self.records.get(element)?.shape
+        else {
+            return None;
+        };
+        match scalar_type {
+            ScalarType::Integer(integer)
+                if matches!(integer.width(), Some(IntegerWidth::Parameter(_))) =>
+            {
+                None
+            }
+            ScalarType::Callable(_) => None,
+            _ => Some((scalar_type, length.literal()?)),
         }
     }
 

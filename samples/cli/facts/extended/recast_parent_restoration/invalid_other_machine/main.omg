@@ -22,7 +22,7 @@ public machine inspect(pair: @mutable Pair)
     pair.marker = 11;
     let formed: @mutable u32 = @mutable pair.start as @mutable u32;
     let view: @mutable u32 = retain_view(formed);
-    restore(@mutable view, replacement);
+    restore(view, replacement);
     pair.end = 10;
 }
 machine main() crashes? Trap {

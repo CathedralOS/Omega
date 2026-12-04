@@ -14,6 +14,17 @@ impl Program<'_> {
         if !expression.is_valid() {
             return Err(unavailable("missing term"));
         }
+        // A parameter of a named proposition being read is the argument
+        // written for it where the proposition was applied, in every use: an
+        // operand with or without an expected type, a scalar, or a place.
+        if let ExpressionNode::Name(path) = table.expression(expression)
+            && !path.static_application.is_valid()
+            && !path.reserved_result_of.is_valid()
+            && table.name_path_members(path.members).len() == 1
+            && let Some(actual) = self.proposition_argument(path.symbol)
+        {
+            return self.clause_term(id, scope, actual, usage);
+        }
 
         // A constructed term forms every declared field under the callee's
         // argument bindings. The called machine checks the record invariant.
@@ -489,10 +500,48 @@ impl Program<'_> {
                         {
                             return Err(unavailable("extent without a structural subject"));
                         }
-                        let Some((root, path, receiver)) =
-                            self.projected(id, scope, member.receiver)?
+                        let Some((root, read_path, receiver)) =
+                            self.read_projection(id, scope, member.receiver, None)?
                         else {
                             return Err(unavailable("extent without an exact formal descriptor"));
+                        };
+                        // A descriptor beneath a runtime index, such as
+                        // `partitions[selected].records.length`, has no
+                        // static path. Its length is the same indexed
+                        // observation a scalar element read makes, ending
+                        // at the descriptor's extent.
+                        let Some(path) = static_read_path(&read_path) else {
+                            let Some(record) = self
+                                .opened(id, Some(receiver), Access::Read)?
+                                .map(crate::read::authority::Opened::record)
+                            else {
+                                return Err(unavailable("extent of non-collection storage"));
+                            };
+                            let shape = &self.data_type(id, record)?.shape;
+                            if shape.fixed_array_extent().is_some()
+                                || shape.length_operation().is_none()
+                            {
+                                return Err(unavailable(
+                                    "indexed extent of storage without a stored length",
+                                ));
+                            }
+                            let scalar_type = ScalarType::Integer(
+                                semantic_vocabulary::IntegerType::new(
+                                    semantic_vocabulary::IntegerSign::Unsigned,
+                                    64,
+                                )
+                                .expect("u64 is valid"),
+                            );
+                            let mut path = read_path;
+                            path.push(semantic_vocabulary::ScalarReadProjection::Extent);
+                            break 'read (
+                                ScalarTerm::StructuralRead {
+                                    root,
+                                    path,
+                                    scalar_type,
+                                },
+                                ValueType::plain(scalar_type),
+                            );
                         };
                         let Some(record) = self
                             .opened(id, Some(receiver), Access::Read)?
@@ -783,6 +832,54 @@ impl Program<'_> {
                     ExpressionNode::Member(_) => {
                         break 'read self
                             .clause_term(id, scope, read, ClauseUse::Value(None))?
+                            .scalar(id)?;
+                    }
+                    // A closed array value, such as the `[Base, Base + 4]`
+                    // a specialization substitutes for a const array
+                    // parameter, is no storage. A closed position selects
+                    // its element's own term, as a field of a constructed
+                    // record does (evaluation.md: a fixed array is a
+                    // canonical const atom).
+                    ExpressionNode::Indexed(indexed)
+                        if matches!(
+                            table.expression(indexed.collection),
+                            ExpressionNode::ArrayLiteral(_)
+                        ) =>
+                    {
+                        let ExpressionNode::ArrayLiteral(elements) =
+                            table.expression(indexed.collection)
+                        else {
+                            unreachable!("the guard matched an array literal")
+                        };
+                        let elements = table.expression_handles(*elements);
+                        let position = self
+                            .typed
+                            .closed_integer_expression_value_in(indexed.index, scope.owner)
+                            .ok_or_else(|| unavailable("array value index that is not closed"))?;
+                        let element = position
+                            .to_u64()
+                            .and_then(|position| usize::try_from(position).ok())
+                            .and_then(|position| elements.get(position).copied())
+                            .ok_or_else(|| {
+                                reject(
+                                    id,
+                                    SourceOrigin::of(table.source_span(indexed.index)),
+                                    format!(
+                                        "contract array index {position} is outside its fixed extent {}",
+                                        elements.len()
+                                    ),
+                                )
+                            })?;
+                        // The index is still the source's `[]`; complete it
+                        // as the builtin selection a storage read completes.
+                        let collection = table.constructed_value_type_reference(indexed.collection);
+                        let operands = [
+                            collection.is_valid().then_some(collection),
+                            self.collection_count_operand_type(id),
+                        ];
+                        self.complete_contract_operator(id, scope, read, operands)?;
+                        break 'read self
+                            .clause_term(id, scope, element, ClauseUse::Scalar(expected))?
                             .scalar(id)?;
                     }
                     ExpressionNode::Indexed(_) => {
@@ -1386,6 +1483,36 @@ impl Program<'_> {
                 .unfold_synthesized_comparison(id, scope, call, realization)
                 .map(ClauseTerm::Proposition);
         }
+        // A closed implementation's member, selected for a requirement that
+        // vouches for it, is the computation its body performs.
+        if matches!(usage, ClauseUse::Proposition)
+            && !self.mathematical
+            && let ExpressionNode::Call(call) = table.expression(expression)
+            && let Some(member) = self.realized_requirement_member(id, call)?
+        {
+            let source = table.source_span(expression);
+            let unfolded = self.unfold_machine(
+                id,
+                scope,
+                source,
+                table.expression_handles(call.arguments),
+                call,
+                member,
+            )?;
+            let term = self.within_clause_call(
+                id,
+                source,
+                unfolded,
+                true,
+                |program, callee, body, expected, actual_places| {
+                    let proposition = program.predicate_body(id, callee, body, expected)?;
+                    Self::rebind_clause_proposition(id, &proposition, actual_places)
+                        .map(ClauseTerm::Proposition)
+                },
+            )?;
+            self.record_realized_definition(id, member)?;
+            return Ok(term);
+        }
         let bodyless = match table.expression(expression) {
             ExpressionNode::Call(call) if !call.receiver.is_valid() => typed
                 .bodyless_machine_signature(call.target_symbol)
@@ -1474,14 +1601,6 @@ impl Program<'_> {
             _ => None,
         };
         if let Some((mut expected, values)) = operands {
-            // A parameter of a named proposition being read is the argument
-            // written for it where the proposition was applied.
-            if let ExpressionNode::Name(path) = table.expression(expression)
-                && let Some(expected) = expected
-                && let Some(actual) = self.proposition_argument(path.symbol)
-            {
-                return self.clause_term(id, scope, actual, ClauseUse::Operand(expected, values));
-            }
             let operand = match (table.expression(expression), expected) {
                 // The value a for-every definition being read binds.
                 (ExpressionNode::Name(path), _)
@@ -1664,6 +1783,81 @@ impl Program<'_> {
                             .collect::<Option<_>>()
                             .ok_or_else(|| unavailable("clause constructor misses a field"))?,
                     }
+                }
+                // An ordinary machine with a body that returns data is the
+                // value its body returns at these arguments, as a scalar
+                // call already is (`unfold`): `f(a)` in `Identity::<D>(f(a),
+                // f(b))` names what `f` returns for `a`. Its body is read
+                // as this operand in the callee's scope, and every input
+                // it names is then the caller's argument for that formal.
+                (ExpressionNode::Call(call), Some(written))
+                    if !abstract_application
+                        && !substituted_sibling
+                        && !self.mathematical
+                        && !call.receiver.is_valid()
+                        && matches!(written, ValueType::Record(..))
+                        && typed.symbols.symbols().nodes().is_valid(call.target_symbol)
+                        && matches!(
+                            typed.symbols.get(call.target_symbol).kind,
+                            SymbolKind::Machine | SymbolKind::State
+                        ) =>
+                {
+                    let source = table.source_span(expression);
+                    let unfolded = self.unfold(
+                        id,
+                        scope,
+                        source,
+                        table.expression_handles(call.arguments),
+                        call,
+                    )?;
+                    let first = values.len();
+                    let position = self.within_clause_call(
+                        id,
+                        source,
+                        unfolded,
+                        false,
+                        |program, callee, body, result, actual_places| {
+                            if result != written {
+                                return Err(unavailable(
+                                    "clause application result differs from the written carrier",
+                                ));
+                            }
+                            let body = body.ok_or_else(|| {
+                                unavailable("called value machine in a clause is not one expression")
+                            })?;
+                            let position = program
+                                .clause_term(id, callee, body, ClauseUse::Operand(result, values))?
+                                .operand(id)?;
+                            // The operands the body added name the callee's
+                            // formals; the caller's table holds them at the
+                            // caller's arguments.
+                            let added = values.split_off(first);
+                            if added.iter().any(|value| {
+                                matches!(value.operand, ClauseOperand::FloatMeaning(_))
+                            }) {
+                                return Err(unavailable(
+                                    "called value machine in a clause returns data through a float meaning",
+                                ));
+                            }
+                            let rebound = Self::rebind_clause_proposition(
+                                id,
+                                &Proposition::DeclarationIdentity(
+                                    semantic_vocabulary::ClauseIdentity {
+                                        values: added,
+                                        left: 0,
+                                        right: 0,
+                                    },
+                                ),
+                                actual_places,
+                            )?;
+                            let Proposition::DeclarationIdentity(rebound) = &rebound else {
+                                return Err(unavailable("clause operand lost its Identity table"));
+                            };
+                            values.extend(rebound.values.iter().cloned());
+                            Ok(position)
+                        },
+                    )?;
+                    return Ok(ClauseTerm::Operand(position));
                 }
                 (ExpressionNode::Call(call), carrier)
                     if abstract_application || carrier.is_none_or(|ty| ty.scalar().is_none()) =>

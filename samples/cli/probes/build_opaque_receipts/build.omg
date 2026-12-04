@@ -1,8 +1,13 @@
 // Opaque-property receipts under a freestanding multi-target check: two
 // boundary-data carriers with their representation satisfies declarations
-// authored in reverse order. Without ProgramEntry binds the check still
-// derives per-target admission receipts for both opaque types.
+// authored in reverse order. The package binds no ProgramEntry, and the
+// check still derives per-target admission receipts for both opaque types.
+
+use seal.omg;
+use token.omg;
 
 machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "build_opaque_receipts" };
+    builder.product = BuildProduct::Package { name: "build_opaque_receipts" };
+    Build::select_representation::<|token|::Token, |token|::TokenRepresentation>(builder);
+    Build::select_representation::<|seal|::Seal, |seal|::SealRepresentation>(builder);
 }

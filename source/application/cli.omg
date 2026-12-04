@@ -33,6 +33,7 @@ use {compiler_source_to_psi}/index.omg as index;
 use {compiler_source_to_psi}/mono.omg as mono;
 use {compiler_source_to_psi}/lower.omg as lower;
 use {compiler_source_to_psi}/check.omg as chk;
+use {compiler_source_to_psi}/psi_opt.omg as popt;
 use {compiler_source_to_psi}/driver/driver.omg as driver;
 use {omega_interpreter}/psi_wire.omg as psi;
 use {compiler_psi_to_native}/emit.omg as emit;
@@ -174,7 +175,8 @@ public machine validate_build_target(cfg: @BuildConfig, target: u8) -> u8 termin
 // --- `build.omg` Parser (`parse_build_file`) ---
 
 // Process one Build::* call at token `idx` (`Build` `::` `method`). Returns next token index or 0 on error.
-machine parse_build_call(src: @[u8], ts: @|lex|::TokenStream, idx: u64, cfg: @mutable BuildConfig, prov: @mutable |arena|::ProviderTable) -> u64 terminates? {
+machine parse_build_call(src: @[u8], ts: @|lex|::TokenStream, idx: u64, cfg: @mutable BuildConfig, prov: @mutable |arena|::ProviderTable) -> u64
+requires idx < 4096 terminates? {
     let s_bind: [u8; 4] = "bind";
     let s_sel: [u8; 15] = "select_provider";
     let s_nat: [u8; 11] = "bind_native";
@@ -612,7 +614,99 @@ public machine cli_run_loaded_prog_psi(
     }
 }
 
-// Lower, check, optionally optimize (`psi_opt`), and encode `.psi` wire bytes for an already-indexed `ProgramArena`.
+machine optimize_body_with_mask(
+    src: @[u8],
+    prog: @mutable |arena|::ProgramArena,
+    mt: @mutable |mono|::MonoTable,
+    did: u64,
+    ts: @mutable |lex|::TokenStream,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    disable_opt_mask: u64
+) -> bool
+requires did < 512 terminates? {
+    let mid: u64 = prog.decls[did].mono_id;
+    let sub: |mono|::TypeSubst = match mid > 0 {
+        true -> |mono|::load_subst(mt, mid),
+        _ -> |mono|::empty_subst()
+    };
+    |lower|::lower_machine_mono(src, prog, mt, did, @sub, 0, ts, ir)
+        && |popt|::psi_opt_run_with_mask(prog, ir, cs, disable_opt_mask).ok
+}
+
+// Lower, check, optionally optimize (`psi_opt` with per-pass disable mask), and encode `.psi` wire bytes for an already-indexed `ProgramArena`.
+public machine cli_emit_loaded_prog_psi_mask(
+    src: @[u8],
+    entry_fid: u64,
+    entry_name_s: u64,
+    entry_name_l: u64,
+    disable_opt_mask: u64,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    psi_mod: @mutable |psi|::PsiModule,
+    psi_buf: @mutable |psi|::PsiBuffer
+) -> bool terminates? {
+    |psi|::reset_psi_module(psi_mod);
+    let mutable mt: |mono|::MonoTable;
+    |mono|::reset_mono(@mutable mt);
+    let result: bool = match |driver|::prepare_private_progress(src, entry_fid, entry_name_s, entry_name_l, true, ts, prog, ir, cs) {
+        true -> walk(src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, ts, prog, @mutable mt, 1, 0, ir, cs, psi_mod, psi_buf), _ -> false
+    };
+    prog.private_progress_checked = false;
+    result
+    machine walk(
+        src: @[u8], efid: u64, ens: u64, enl: u64, disable_opt_mask: u64,
+        ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
+        mt: @mutable |mono|::MonoTable,
+        did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState,
+        psi_mod: @mutable |psi|::PsiModule, psi_buf: @mutable |psi|::PsiBuffer
+    ) -> bool terminates? {
+        transition did <= prog.decl_count && did < 512 {
+            true -> step(src, efid, ens, enl, disable_opt_mask, ts, prog, mt, did, main_id, ir, cs, psi_mod, psi_buf),
+            _ -> finish_encode(prog, main_id, psi_mod, psi_buf)
+        }
+    }
+    machine step(
+        src: @[u8], efid: u64, ens: u64, enl: u64, disable_opt_mask: u64,
+        ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
+        mt: @mutable |mono|::MonoTable,
+        did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState,
+        psi_mod: @mutable |psi|::PsiModule, psi_buf: @mutable |psi|::PsiBuffer
+    ) -> bool
+    requires did < 512 terminates? {
+        let d: |arena|::Decl = prog.decls[did];
+        let is_m: bool = |driver|::selects_body(prog, did, true);
+        let next_main: u64 = match is_m && |driver|::decl_matches_entry(src, d, efid, ens, enl) { true -> did, _ -> main_id };
+        let ok: bool = match is_m {
+            true -> lower_opt_append(src, disable_opt_mask, ts, prog, mt, did, ir, cs, psi_mod),
+            _ -> true
+        };
+        transition ok {
+            true -> walk(src, efid, ens, enl, disable_opt_mask, ts, prog, mt, did + 1, next_main, ir, cs, psi_mod, psi_buf),
+            _ -> false
+        }
+    }
+    machine lower_opt_append(
+        src: @[u8], disable_opt_mask: u64,
+        ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
+        mt: @mutable |mono|::MonoTable, did: u64,
+        ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState,
+        psi_mod: @mutable |psi|::PsiModule
+    ) -> bool
+    requires did < 512 terminates? {
+        optimize_body_with_mask(src, prog, mt, did, ts, ir, cs, disable_opt_mask) && |psi|::append_checked_ir_to_psi(ir, cs, psi_mod)
+    }
+    machine finish_encode(
+        prog: @|arena|::ProgramArena, main_id: u64,
+        psi_mod: @mutable |psi|::PsiModule, psi_buf: @mutable |psi|::PsiBuffer
+    ) -> bool terminates? {
+        psi_mod.entry_machine_id = main_id;
+        main_id > 0 && |psi|::encode_psi_module(prog, psi_mod, psi_buf) && psi_buf.ok
+    }
+}
+
 public machine cli_emit_loaded_prog_psi(
     src: @[u8],
     entry_fid: u64,
@@ -626,63 +720,8 @@ public machine cli_emit_loaded_prog_psi(
     psi_mod: @mutable |psi|::PsiModule,
     psi_buf: @mutable |psi|::PsiBuffer
 ) -> bool terminates? {
-    |psi|::reset_psi_module(psi_mod);
-    let mutable mt: |mono|::MonoTable;
-    |mono|::reset_mono(@mutable mt);
-    let result: bool = match |driver|::prepare_private_progress(src, entry_fid, entry_name_s, entry_name_l, true, ts, prog, ir, cs) {
-        true -> walk(src, entry_fid, entry_name_s, entry_name_l, disable_opt, ts, prog, @mutable mt, 1, 0, ir, cs, psi_mod, psi_buf), _ -> false
-    };
-    prog.private_progress_checked = false;
-    result
-    machine walk(
-        src: @[u8], efid: u64, ens: u64, enl: u64, disable_opt: bool,
-        ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
-        mt: @mutable |mono|::MonoTable,
-        did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState,
-        psi_mod: @mutable |psi|::PsiModule, psi_buf: @mutable |psi|::PsiBuffer
-    ) -> bool terminates? {
-        transition did <= prog.decl_count && did < 512 {
-            true -> step(src, efid, ens, enl, disable_opt, ts, prog, mt, did, main_id, ir, cs, psi_mod, psi_buf),
-            _ -> finish_encode(prog, main_id, psi_mod, psi_buf)
-        }
-    }
-    machine step(
-        src: @[u8], efid: u64, ens: u64, enl: u64, disable_opt: bool,
-        ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
-        mt: @mutable |mono|::MonoTable,
-        did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState,
-        psi_mod: @mutable |psi|::PsiModule, psi_buf: @mutable |psi|::PsiBuffer
-    ) -> bool
-    requires did < 512 terminates? {
-        let d: |arena|::Decl = prog.decls[did];
-        let is_m: bool = |driver|::selects_body(prog, did, true);
-        let next_main: u64 = match is_m && |driver|::decl_matches_entry(src, d, efid, ens, enl) { true -> did, _ -> main_id };
-        let ok: bool = match is_m {
-            true -> lower_opt_append(src, disable_opt, ts, prog, mt, did, ir, cs, psi_mod),
-            _ -> true
-        };
-        transition ok {
-            true -> walk(src, efid, ens, enl, disable_opt, ts, prog, mt, did + 1, next_main, ir, cs, psi_mod, psi_buf),
-            _ -> false
-        }
-    }
-    machine lower_opt_append(
-        src: @[u8], disable_opt: bool,
-        ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
-        mt: @mutable |mono|::MonoTable, did: u64,
-        ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState,
-        psi_mod: @mutable |psi|::PsiModule
-    ) -> bool
-    requires did < 512 terminates? {
-        |driver|::optimize_body(src, prog, mt, did, ts, ir, cs, disable_opt) && |psi|::append_checked_ir_to_psi(ir, cs, psi_mod)
-    }
-    machine finish_encode(
-        prog: @|arena|::ProgramArena, main_id: u64,
-        psi_mod: @mutable |psi|::PsiModule, psi_buf: @mutable |psi|::PsiBuffer
-    ) -> bool terminates? {
-        psi_mod.entry_machine_id = main_id;
-        main_id > 0 && |psi|::encode_psi_module(prog, psi_mod, psi_buf) && psi_buf.ok
-    }
+    let dmask: u64 = match disable_opt { true -> |popt|::OPT_ALL_MASK, _ -> 0 };
+    cli_emit_loaded_prog_psi_mask(src, entry_fid, entry_name_s, entry_name_l, dmask, ts, prog, ir, cs, psi_mod, psi_buf)
 }
 
 // Lower & check one target machine `did` into `psi_mod` for `omega psi inspect --machine <name>`.
@@ -717,7 +756,70 @@ public machine cli_inspect_loaded_machine_psi(
     }
 }
 
-// Lower, check, optionally optimize (`psi_opt`), and emit native code for an already-indexed multi-file `ProgramArena`.
+// Lower, check, optionally optimize (`psi_opt` with per-pass disable mask), and emit native code for an already-indexed multi-file `ProgramArena`.
+public machine cli_build_loaded_prog_emit_mask(
+    src: @[u8],
+    entry_fid: u64,
+    entry_name_s: u64,
+    entry_name_l: u64,
+    target: u8,
+    disable_opt_mask: u64,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer
+) -> u64 terminates? {
+    |emit|::reset_output(out);
+    let mutable mt: |mono|::MonoTable;
+    |mono|::reset_mono(@mutable mt);
+    let result: u64 = match target >= 1 && target <= 6 && |driver|::prepare_private_progress(src, entry_fid, entry_name_s, entry_name_l, true, ts, prog, ir, cs) {
+        true -> walk(src, entry_fid, entry_name_s, entry_name_l, target, disable_opt_mask, ts, prog, @mutable mt, 1, 0, ir, cs, out),
+        _ -> 0
+    };
+    prog.private_progress_checked = false;
+    result
+    machine walk(
+        src: @[u8], efid: u64, ens: u64, enl: u64, target: u8, disable_opt_mask: u64,
+        ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
+        mt: @mutable |mono|::MonoTable,
+        did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState,
+        out: @mutable |emit|::OutputBuffer
+    ) -> u64 terminates? {
+        transition did <= prog.decl_count && did < 512 {
+            true -> step(src, efid, ens, enl, target, disable_opt_mask, ts, prog, mt, did, main_id, ir, cs, out),
+            _ -> |native|::finish_program(target, main_id, out)
+        }
+    }
+    machine step(
+        src: @[u8], efid: u64, ens: u64, enl: u64, target: u8, disable_opt_mask: u64,
+        ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
+        mt: @mutable |mono|::MonoTable,
+        did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState,
+        out: @mutable |emit|::OutputBuffer
+    ) -> u64
+    requires did < 512 terminates? {
+        let d: |arena|::Decl = prog.decls[did];
+        let is_m: bool = |driver|::selects_body(prog, did, true);
+        let next_main: u64 = match is_m && |driver|::decl_matches_entry(src, d, efid, ens, enl) { true -> did, _ -> main_id };
+        let ok: bool = match is_m {
+            true -> emit_for_target(src, target, disable_opt_mask, ts, prog, mt, did, ir, cs, out),
+            _ -> true
+        };
+        transition ok {
+            true -> walk(src, efid, ens, enl, target, disable_opt_mask, ts, prog, mt, did + 1, next_main, ir, cs, out),
+            _ -> 0
+        }
+    }
+    machine emit_for_target(src: @[u8], target: u8, disable_opt_mask: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mono|::MonoTable, did: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> bool
+    requires did < 512 terminates? {
+        transition optimize_body_with_mask(src, prog, mt, did, ts, ir, cs, disable_opt_mask) {
+            true -> |native|::emit_body(target, prog, ir, cs, out),
+            _ -> false
+        }
+    }
+}
+
 public machine cli_build_loaded_prog_emit_opt(
     src: @[u8],
     entry_fid: u64,
@@ -731,54 +833,8 @@ public machine cli_build_loaded_prog_emit_opt(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> u64 terminates? {
-    |emit|::reset_output(out);
-    let mutable mt: |mono|::MonoTable;
-    |mono|::reset_mono(@mutable mt);
-    let result: u64 = match target >= 1 && target <= 6 && |driver|::prepare_private_progress(src, entry_fid, entry_name_s, entry_name_l, true, ts, prog, ir, cs) {
-        true -> walk(src, entry_fid, entry_name_s, entry_name_l, target, disable_opt, ts, prog, @mutable mt, 1, 0, ir, cs, out),
-        _ -> 0
-    };
-    prog.private_progress_checked = false;
-    result
-    machine walk(
-        src: @[u8], efid: u64, ens: u64, enl: u64, target: u8, disable_opt: bool,
-        ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
-        mt: @mutable |mono|::MonoTable,
-        did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState,
-        out: @mutable |emit|::OutputBuffer
-    ) -> u64 terminates? {
-        transition did <= prog.decl_count && did < 512 {
-            true -> step(src, efid, ens, enl, target, disable_opt, ts, prog, mt, did, main_id, ir, cs, out),
-            _ -> |native|::finish_program(target, main_id, out)
-        }
-    }
-    machine step(
-        src: @[u8], efid: u64, ens: u64, enl: u64, target: u8, disable_opt: bool,
-        ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
-        mt: @mutable |mono|::MonoTable,
-        did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState,
-        out: @mutable |emit|::OutputBuffer
-    ) -> u64
-    requires did < 512 terminates? {
-        let d: |arena|::Decl = prog.decls[did];
-        let is_m: bool = |driver|::selects_body(prog, did, true);
-        let next_main: u64 = match is_m && |driver|::decl_matches_entry(src, d, efid, ens, enl) { true -> did, _ -> main_id };
-        let ok: bool = match is_m {
-            true -> emit_for_target(src, target, disable_opt, ts, prog, mt, did, ir, cs, out),
-            _ -> true
-        };
-        transition ok {
-            true -> walk(src, efid, ens, enl, target, disable_opt, ts, prog, mt, did + 1, next_main, ir, cs, out),
-            _ -> 0
-        }
-    }
-    machine emit_for_target(src: @[u8], target: u8, disable_opt: bool, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mono|::MonoTable, did: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> bool
-    requires did < 512 terminates? {
-        transition |driver|::optimize_body(src, prog, mt, did, ts, ir, cs, disable_opt) {
-            true -> |native|::emit_body(target, prog, ir, cs, out),
-            _ -> false
-        }
-    }
+    let dmask: u64 = match disable_opt { true -> |popt|::OPT_ALL_MASK, _ -> 0 };
+    cli_build_loaded_prog_emit_mask(src, entry_fid, entry_name_s, entry_name_l, target, dmask, ts, prog, ir, cs, out)
 }
 
 public machine cli_build_loaded_prog_emit(
@@ -806,7 +862,7 @@ public machine cli_check_source(
     |driver|::check_source(src, ts, prog, ir, cs)
 }
 
-// Always lowers to canonical `.psi`, round-trips through `decode_psi_module`, and interprets via `run_psi_module`.
+// Always lowers to `.psi`, round-trips through `decode_psi_module`, and interprets via `run_psi_module`.
 public machine cli_run_source_psi(
     src: @[u8],
     budget: u64,
@@ -1344,7 +1400,7 @@ public machine build_dag_add_dep(dag: @mutable BuildDag, pkg: u8, dep: u8) -> bo
     }
 }
 
-// Deterministic Kahn sort (always picks lowest ready package ID). Fails closed with `CHK_BUILD_DEP_CYCLE` on cycles.
+// Deterministic Kahn sort (always picks lowest ready package ID). Rejects cycles with `CHK_BUILD_DEP_CYCLE`.
 public machine build_dag_kahn_sort(dag: @mutable BuildDag) -> u8 terminates? {
     let mutable indeg: [u8; 16];
     let mutable emitted: [u8; 16];
@@ -1449,7 +1505,7 @@ public machine build_dag_kahn_sort(dag: @mutable BuildDag) -> u8 terminates? {
 
 // --- Validated Host Filesystem Path Check & `{system}/filesystem.omg` CLI Read/Write Helpers ---
 
-// Fail-closed host path validation: rejects empty path, NUL bytes (0), or `..` traversal components.
+// Host path validation: rejects empty path, NUL bytes (0), or `..` traversal components.
 public machine validate_host_path(path: @[u8]) -> u8 terminates? {
     transition path.length > 0 && path.length <= 4096 {
         true -> walk(path, 0),

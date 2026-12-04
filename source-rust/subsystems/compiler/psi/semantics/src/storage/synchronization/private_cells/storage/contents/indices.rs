@@ -1,5 +1,5 @@
 //! Resolve a bounded runtime array selection against sparsely stored elements.
-use super::{Aggregate, Scalar, ScalarFact, Segment, Stored};
+use super::{Aggregate, BranchConditions, Scalar, ScalarFact, Segment, Stored};
 use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
 
 // In the sparse field table a range starting at an index holds the default for
@@ -122,14 +122,19 @@ impl Stored {
         result
     }
 
-    pub(in super::super) fn write(&mut self, path: &[Segment], new: &Self, weak: bool) {
+    pub(in super::super) fn write(
+        &mut self,
+        path: &[Segment],
+        new: &Self,
+        alternatives: Option<(BranchConditions, BranchConditions)>,
+    ) {
         let Some(position) = path
             .iter()
             .position(|part| matches!(part, Segment::FixedRange { .. }))
         else {
             let old = self.project_mut(path);
-            if weak {
-                old.join(new);
+            if let Some(paths) = alternatives {
+                old.join_on(new, paths);
             } else {
                 *old = new.clone();
             }
@@ -145,9 +150,13 @@ impl Stored {
             array.field_mut(&from_index(end));
         }
         for key in array.index_keys(start, end) {
-            array
-                .field_mut(&key)
-                .write(&path[position + 1..], new, true);
+            // Even on the selected arm, a range can write a different element.
+            let write_path = alternatives.map_or(BranchConditions::ANY, |(_, written)| written);
+            array.field_mut(&key).write(
+                &path[position + 1..],
+                new,
+                Some((BranchConditions::ANY, write_path)),
+            );
         }
     }
 }
@@ -163,7 +172,7 @@ mod tests {
         let mut array = Stored::ZERO;
         let held = Stored::Scalar(ScalarFact::Literal(Scalar::Boolean(true)));
         let element = Segment::FixedIndex(19);
-        array.write(std::slice::from_ref(&element), &held, false);
+        array.write(std::slice::from_ref(&element), &held, None);
         let all = Segment::FixedRange {
             start: 0,
             end: u64::MAX,
@@ -179,7 +188,7 @@ mod tests {
             )
         };
         assert_eq!(values(array.read(std::slice::from_ref(&all))), (true, true));
-        array.write(&[all], &held, false);
+        array.write(&[all], &held, None);
         assert_eq!(values(array.read(&[element])), (false, true));
         assert_eq!(values(array.read(&[Segment::FixedIndex(20)])), (true, true));
     }
@@ -188,8 +197,8 @@ mod tests {
         let mut left = Stored::ZERO;
         let mut right = Stored::ZERO;
         let held = Stored::Scalar(ScalarFact::Literal(Scalar::Boolean(true)));
-        left.write(&[Segment::FixedRange { start: 2, end: 5 }], &held, false);
-        right.write(&[Segment::FixedRange { start: 4, end: 7 }], &held, false);
+        left.write(&[Segment::FixedRange { start: 2, end: 5 }], &held, None);
+        right.write(&[Segment::FixedRange { start: 4, end: 7 }], &held, None);
         left.join(&right);
         let values = |i| {
             let mut can_be_held = false;

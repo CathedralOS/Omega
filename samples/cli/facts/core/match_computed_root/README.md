@@ -7,7 +7,8 @@ The counter starts at 0. `compute` increments it and returns index 0; the match
 selects `@mutable chosen[0]` when that element is 17. The consumer writes 41 through
 the selected loan. The runtime oracle checks the written value, `chosen[1] == 5`,
 `other[0] == 0` and `visits == 1`. The reject twin overwrites `chosen` while
-`selected` is live and must report ``while local borrow `selected` is still active``.
+`selected` is live and must report
+`storage is changed while a conflicting reference remains live (conflicting loans)`.
 
 The original programs assigned `counter = 1`, so running the computation twice
 could still leave the count at 1. Their passing runtime results do not prove single

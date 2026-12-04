@@ -17,6 +17,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("PROCESS_EXIT", &["process_exit.omg"]),
         ("PROCESS_EXIT_NATIVE", &["process_exit_native.omg"]),
         ("PROGRAM_IMAGE", &["program_image.omg"]),
+        ("PROGRAM_LAUNCH", &["program_launch.omg"]),
         ("REPLY", &["reply.omg"]),
         (
             "UEFI_HANDOFF_TERMINATION",

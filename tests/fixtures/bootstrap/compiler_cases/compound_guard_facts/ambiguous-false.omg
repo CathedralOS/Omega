@@ -1,0 +1,9 @@
+machine marker(p:u32) -> bool { p == 7 }
+machine use(x:u32) -> u8 { match x == 7 { true -> 42, _ -> 1 } }
+machine difference(end:u32, start:u32, tag:u32) -> u8 {
+    transition end <= start && marker(tag) {
+        true -> 0,
+        _ -> use(end - start)
+    }
+}
+machine main() -> u8 { difference(10, 3, 7) }

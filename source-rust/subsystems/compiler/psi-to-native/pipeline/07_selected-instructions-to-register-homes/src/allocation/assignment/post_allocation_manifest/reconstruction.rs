@@ -1,7 +1,6 @@
 use std::collections::BTreeSet;
-use std::sync::Arc;
 
-use selected_instructions::{SelectedInstructionPlan, StagedOptimizedCustodyCore};
+use selected_instructions::{SelectedInstructionPlanHandle, StagedOptimizedCustodyCore};
 
 use crate::allocation::AssignedRegisterHomes;
 use selected_instruction_analyses::{ValidatedAllocationLegality, ValidatedLiveRanges};
@@ -14,8 +13,8 @@ use super::{
 
 pub(crate) fn expected_record(
     upstream: StagedOptimizedCustodyCore,
-    selected_lowering_output: Option<Arc<SelectedInstructionPlan>>,
-    pre_allocation_output: Option<Arc<SelectedInstructionPlan>>,
+    selected_lowering_output: Option<SelectedInstructionPlanHandle>,
+    pre_allocation_output: Option<SelectedInstructionPlanHandle>,
     selected_transformations: &[PostAllocationSelectedTransformation],
     ranges: &ValidatedLiveRanges,
     legality: &ValidatedAllocationLegality,
@@ -65,13 +64,13 @@ pub(crate) fn expected_record(
         selection: upstream.selection,
         budget_per_pass: upstream.budget_per_pass,
         target: ranges.plan().target,
-        selected: Arc::clone(&ranges.plan().selected),
+        selected: SelectedInstructionPlanHandle::of(&ranges.plan().selected),
         selected_lowering_output,
         pre_allocation_output,
         selected_transformations: selected_transformations.to_vec(),
         register_environment: legality.receipt().register_environment(),
         allocator_availability: legality.receipt().allocator_availability(),
-        homes: homes.shared_plan(),
+        homes: register_homes::RegisterHomePlanHandle::of(&homes.shared_plan()),
         spills: if selected_transformations.iter().any(|transformation| {
             matches!(
                 transformation,

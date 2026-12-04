@@ -35,9 +35,10 @@ supply no proof to `inspect`'s earlier obligation.
 
 Each twin changes only zero to all-one restoration bits. The parameter twin
 changes its matching exact contract and both inputs together. All explicit
-entry contracts remain satisfied; the intended refusal is **cannot lend
-restricted field `start`**, with **normal-return guarantees do not preserve the
-field's standing predicate**. Unrelated formation refusals do not count.
+entry contracts remain satisfied. The all-one store leaves `Pair`'s first
+data requirement unproved when `inspect` uses the parent again. The twins
+pin both the open invariant window and the write that fails to preserve this
+requirement.
 
 Every positive declares exit 0 and all four hosted `ProgramEntry` bindings.
 Other-host execution remains unverified.

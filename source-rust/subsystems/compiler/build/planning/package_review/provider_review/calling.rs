@@ -90,7 +90,7 @@ pub(in crate::planning::package_review) fn project(
                 } = contract
                 else {
                     return Err(unavailable(
-                        "the calling application's nominal callback binder contract",
+                        "the calling application's named callback binder contract",
                     ));
                 };
                 matched = Some((
@@ -170,9 +170,7 @@ pub(in crate::planning::package_review) fn project(
                         &formal.name,
                     ) != parameter.identity
                     {
-                        return Err(unavailable(
-                            "the reviewed native parameter's exact authored name",
-                        ));
+                        return Err(unavailable("the reviewed native parameter's declared name"));
                     }
                     Ok(PackagePolicyNativeParameter {
                         name: formal.name.clone(),
@@ -204,16 +202,14 @@ pub(in crate::planning::package_review) fn project(
                         .iter()
                         .find(|cb| cb.native_ordinal == parameter.native_ordinal)
                         .ok_or_else(|| {
-                            unavailable("the reviewed native callback's authored parameter")
+                            unavailable("the reviewed native callback's declared parameter")
                         })?;
                     if calling_conventions::nominal_callback_native_parameter_id(
                         &application.requirement_identity,
                         &callback.name,
                     ) != parameter.identity
                     {
-                        return Err(unavailable(
-                            "the reviewed native callback's exact authored name",
-                        ));
+                        return Err(unavailable("the reviewed native callback's declared name"));
                     }
                     Ok(PackagePolicyNativeParameter {
                         name: callback.name.clone(),
@@ -224,9 +220,7 @@ pub(in crate::planning::package_review) fn project(
                         },
                     })
                 }
-                _ => Err(unavailable(
-                    "the reviewed native parameter's authored origin",
-                )),
+                _ => Err(unavailable("the reviewed native parameter's source origin")),
             }
         })
         .collect::<Result<Vec<_>, _>>()?;

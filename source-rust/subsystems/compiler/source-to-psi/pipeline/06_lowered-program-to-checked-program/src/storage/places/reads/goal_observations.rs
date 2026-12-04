@@ -217,7 +217,9 @@ impl Held<'_, '_> {
                                 return Ok(alternatives);
                             }
                         }
-                        Stored::MayChange(_) | Stored::Established => {
+                        Stored::MayChange(_)
+                        | Stored::Established
+                        | Stored::IdentityTransfer(_) => {
                             alternatives.push(zero_term);
                             alternatives.push(one_term);
                             alternatives.sort();

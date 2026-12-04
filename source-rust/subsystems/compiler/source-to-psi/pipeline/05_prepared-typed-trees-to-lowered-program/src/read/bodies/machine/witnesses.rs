@@ -1,10 +1,8 @@
 use super::*;
 
 impl<'t> Program<'t> {
-    /// The first machine of a conformance witness: the requirement's
-    /// signature and contract at `arguments`, the literals of its value
-    /// parameters, on a body the caller supplies. The second value says
-    /// whether that contract came from `expected` or from the
+    /// Reads the requirement signature for a conformance proof at `arguments`
+    /// and reports whether that contract came from `expected` or the
     /// implementation's own declarations.
     pub fn witnessed(
         &mut self,
@@ -31,9 +29,8 @@ impl<'t> Program<'t> {
                 );
         }
         let mut declared = self.declared_requirement(id, declaring_trait, requirement)?;
-        // An owning body's unique map is also the witness's application.
-        // Recover that same prepared contract rather than checking a bare
-        // generic declaration or borrowing another implementation's scope.
+        // Recover the prepared contract from the implementation's own mapping
+        // instead of checking a bare generic declaration or borrowing another scope.
         if let Some(machine) = self.typed.machine_by_symbol(implementation)
             && let Some((owner, applied)) = self.conformer_requirement(id, machine)?
         {
@@ -52,11 +49,8 @@ impl<'t> Program<'t> {
             })
             || (!self.rigid && !declared.type_parameters.is_empty())
         {
-            // A body a reference row selects (`Render::paint = red;`) owns
-            // no map, so the requirement it refines is the one the selecting
-            // conformance applies: `Red satisfies Render<u8>` applies
-            // `Render<u8>`. The selected call retains exactly that header.
-            // Without a call there is no application to read it at.
+            // A body selected by reference (`Render::paint = red;`) has no map of
+            // its own, so use the closed requirement header retained by the call.
             declared = expected
                 .filter(|applied| {
                     self.typed
@@ -85,8 +79,7 @@ impl<'t> Program<'t> {
                 Unserved::Machine("selected witness names another public declaration"),
             ));
         }
-        // The requirement applied by the implementation's map names that
-        // implementation's binders; its view is read for the implementation.
+        // Read the mapped requirement in the implementation's own binder scope.
         let owner = self
             .unapplied_map_body(implementation)
             .then_some(implementation)
@@ -137,8 +130,8 @@ impl<'t> Program<'t> {
         let ((signature, names), value_parameters) =
             self.with_boundary_provider_requirement(declared.symbol, |program| {
                 if program.rigid && arguments.is_empty() {
-                    // The witness receives each unspecialized const as a typed input,
-                    // just like the declaration whose contract it checks.
+                    // Pass each unspecialized `const` as a typed input, matching
+                    // the declaration being checked.
                     let parameters = program.requirement_value_sources(id, declared)?.len();
                     let header = program.applied_requirement_signature(
                         id,
@@ -152,9 +145,8 @@ impl<'t> Program<'t> {
             })?;
         self.retain_requirement_policy(id, declared, declared.symbol)?;
         self.admitted_declarations.include(declared.symbol);
-        // The owning-row query chooses the witness contract. A selected call
-        // must agree with it; the call cannot replace the body's requirement
-        // or supply a different public contract to make the witness pass.
+        // Verify that a selected call agrees with the independent contract
+        // instead of substituting a weaker contract to make the check pass.
         if let Some(expected_source) = expected.filter(|expected| *expected != declared) {
             let (mut expected, _) =
                 self.with_boundary_provider_requirement(expected_source.symbol, |program| {
@@ -168,18 +160,26 @@ impl<'t> Program<'t> {
                         },
                     )
                 })?;
-            // The two headers can introduce distinct names for the same
-            // lifetime parameters (including lifetimes supplied by the caller
-            // or enclosing conformance to a closed requirement application).
-            // Bidirectional substitution enforces a 1-to-1 renaming before we
-            // compare the rest of the contract.
-            let expected_free = self.closed_requirement_lifetimes(expected_source.symbol);
+            // Check 1-to-1 lifetime renaming in both directions before comparing
+            // the rest of the contract, since the two headers may pick different
+            // names for the same lifetime parameters.
+            let mut expected_free = self.closed_requirement_lifetimes(expected_source.symbol);
+            for identity in self.signature_parameter_lifetimes(&expected) {
+                if !expected_free.contains(&identity) {
+                    expected_free.push(identity);
+                }
+            }
             let mut declared_free = self.closed_requirement_lifetimes(declared.symbol);
             if let Some(conformance) = self.witness_conformance {
                 for identity in self.machine_lifetimes(conformance) {
                     if !declared_free.contains(&identity) {
                         declared_free.push(identity);
                     }
+                }
+            }
+            for identity in self.signature_parameter_lifetimes(&signature) {
+                if !declared_free.contains(&identity) {
+                    declared_free.push(identity);
                 }
             }
             if expected != signature
@@ -215,8 +215,7 @@ impl<'t> Program<'t> {
         })
     }
 
-    /// Read the supplied public contract as a distinct logical requirement.
-    /// The witness never reads or executes the supplied body.
+    /// Reads a public contract as a logical requirement without reading its body.
     #[cfg(any(test, feature = "test-support"))]
     pub fn callable_contract(
         &mut self,
@@ -234,7 +233,7 @@ impl<'t> Program<'t> {
         Ok(id)
     }
 
-    /// Read the headers of authored requirements in this check form.
+    /// Iterates over authored requirement headers recorded in this check form.
     pub(in crate::read) fn declared_requirement_headers(
         &self,
     ) -> impl Iterator<Item = (SymbolHandle, MachineId)> + '_ {
@@ -247,8 +246,8 @@ impl<'t> Program<'t> {
             })
     }
 
-    /// Read a template requirement as a bodyless machine with rigid inputs
-    /// so the checker judges its contract for every admitted application.
+    /// Reads a generic requirement as a bodyless machine with rigid parameters
+    /// so the checker checks its contract for all applications.
     pub(crate) fn generic_requirement(&mut self, declared: &StateSignature) -> Checked<MachineId> {
         let owner_parameters = self
             .typed
@@ -273,8 +272,7 @@ impl<'t> Program<'t> {
         self.rigid_requirement_header(declared)
     }
 
-    /// Static callables are checked in the receiving type scope in both an
-    /// open declaration and a generic caller's application of that declaration.
+    /// Reads a requirement header and its callback parameters in the active type scope.
     pub(super) fn rigid_requirement_header(
         &mut self,
         declared: &StateSignature,
@@ -324,8 +322,8 @@ impl<'t> Program<'t> {
         )
     }
 
-    /// A call uses the types supplied by its caller. Reading the requirement's
-    /// own template separately still checks its contract for every type.
+    /// Reads a requirement header at the caller's type arguments while the
+    /// template itself is still checked generically.
     pub(in crate::read) fn applied_requirement(
         &mut self,
         caller: MachineId,
@@ -356,13 +354,26 @@ impl<'t> Program<'t> {
         header
     }
 
-    /// A generic body calls the applied public contract, with its own binders
-    /// still rigid. Different receiving contracts must have distinct headers.
+    /// Reads an applied boundary service requirement with the generic caller's
+    /// own type parameters kept rigid.
     pub(in crate::read) fn applied_service_requirement(
         &mut self,
         caller: MachineId,
         target: SymbolHandle,
         scope: &crate::source_state::trait_definition::AppliedTraitScope<'t>,
+    ) -> Checked<MachineId> {
+        self.applied_service_requirement_at(caller, target, scope, Vec::new(), Vec::new())
+    }
+
+    /// Reads an applied boundary service requirement, binding its method type
+    /// parameters to `types` in declared order.
+    pub(in crate::read) fn applied_service_requirement_at(
+        &mut self,
+        caller: MachineId,
+        target: SymbolHandle,
+        scope: &crate::source_state::trait_definition::AppliedTraitScope<'t>,
+        types: Vec<ValueType>,
+        type_sources: Vec<(SymbolHandle, TypeReferenceHandle)>,
     ) -> Checked<MachineId> {
         let refused = |what| refuse_at(caller, Unserved::Call(what));
         let (owner, declared) = self
@@ -371,7 +382,14 @@ impl<'t> Program<'t> {
             .filter(|(owner, signature)| {
                 owner.is_boundary
                     && signature.symbol == target
-                    && signature.type_parameters.is_empty()
+                    && self
+                        .typed
+                        .state_signature_type_parameters(signature)
+                        .iter()
+                        .all(|parameter| {
+                            parameter.kind == crate::source_state::data::TypeParameterKind::Type
+                        })
+                    && self.typed.state_signature_type_parameters(signature).len() == types.len()
                     && signature.lifetime_parameters.is_empty()
             })
             .ok_or_else(|| refused("open service call needs its exact declared method"))?;
@@ -403,6 +421,36 @@ impl<'t> Program<'t> {
             .ok()
             .or(self.signature_view_owner);
         let outer_view = std::mem::replace(&mut self.signature_view_owner, view_owner);
+        // Bind method arguments to the applied header's own parameter symbols.
+        let binders = self
+            .typed
+            .state_signature_type_parameters(header)
+            .iter()
+            .map(|parameter| parameter.symbol)
+            .collect::<Vec<_>>();
+        if binders.len() != types.len() {
+            self.signature_view_owner = outer_view;
+            return Err(refused("open service call lost its method binder tuple"));
+        }
+        let bound = !types.is_empty();
+        let (outer_scope, outer_source) = if bound {
+            let source = self.extended_source_scope(
+                binders
+                    .iter()
+                    .zip(type_sources)
+                    .map(|(binder, (_, reference))| (*binder, reference))
+                    .collect(),
+            );
+            (
+                Some(std::mem::replace(
+                    &mut self.scope,
+                    binders.into_iter().zip(types).collect(),
+                )),
+                Some(std::mem::replace(&mut self.source_scope, source)),
+            )
+        } else {
+            (None, None)
+        };
         let applied = self.requirement_form(
             RequirementHeaderOrigin::AppliedService {
                 requirement: target,
@@ -411,11 +459,17 @@ impl<'t> Program<'t> {
             header,
             RequirementValues::Rigid,
         );
+        if let Some(scope) = outer_scope {
+            self.scope = scope;
+        }
+        if let Some(source) = outer_source {
+            self.source_scope = source;
+        }
         self.signature_view_owner = outer_view;
         applied
     }
 
-    /// Read the requirement for the exact literals supplied by a call.
+    /// Reads a requirement for the literal arguments supplied at a call.
     pub(in crate::read) fn requirement(
         &mut self,
         declared: &StateSignature,
@@ -428,16 +482,15 @@ impl<'t> Program<'t> {
         )
     }
 
-    /// Two callback parameters may promise the same requirement. Keep each
-    /// parameter as the identity of its call in the generic body.
+    /// Reads a callback parameter's requirement, keyed by `parameter` so two
+    /// callbacks with the same trait requirement stay distinct.
     pub(in crate::read) fn binder_requirement(
         &mut self,
         parameter: SymbolHandle,
         declared: &StateSignature,
         arguments: &[semantic_vocabulary::ScalarTerm],
     ) -> Checked<MachineId> {
-        // The selected trait member supplies its signature. Type arguments in
-        // that signature can refer to binders in the declaration that uses it.
+        // Evaluate type arguments in the signature using the enclosing owner's scope.
         let owner = self.typed.symbols.get(parameter).parent;
         let previous = self.signature_view_owner.replace(owner);
         let applied = self.requirement_form(
@@ -527,8 +580,7 @@ impl<'t> Program<'t> {
                         .map(|parameter| parameter.symbol),
                 );
             }
-            // The binder identifies this abstract call target. Its published
-            // checks and declaration selections belong to the requirement.
+            // Register the underlying requirement declaration for checks and selections.
             program.admitted_declarations.include(declared.symbol);
             Ok(MachineRow {
                 signature,
@@ -558,9 +610,7 @@ impl<'t> Program<'t> {
         }
     }
 
-    /// State clauses outside their formals' existing membership remain
-    /// unserved. The shared contract reader applies the same membership rule
-    /// when reading a machine or requirement's ordinary `requires` clauses.
+    /// Returns true if all state contracts only restate parameter domains.
     pub(super) fn contracts_restate_formal_domains(
         &self,
         state: &crate::source_state::state::State,

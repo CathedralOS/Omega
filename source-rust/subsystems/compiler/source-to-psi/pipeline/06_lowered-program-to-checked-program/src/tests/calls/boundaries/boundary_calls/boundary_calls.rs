@@ -829,7 +829,7 @@ fn a_source_boundary_requires_an_explicit_reach_ceiling() {
     };
     assert_eq!(
         refusal.message,
-        "boundary-trait machine requirement `Probe::read` must declare an explicit `reaches` ceiling; write `reaches none` for empty reach"
+        "boundary trait method `Probe::read` must declare an explicit `reaches` clause (use `reaches none` for pure methods)"
     );
     let elaboration = boundary("reaches none", 7).unwrap();
     assert_eq!(elaboration.module.interfaces.boundary_machines.len(), 1);
@@ -2504,7 +2504,7 @@ fn changed_boundary_effects_must_match_the_published_call_envelope() {
         assert_eq!(refusal.reason, RefusalReason::ForeignIdentity);
         assert_eq!(
             refusal.detail,
-            "published operational contract differs from its declared or inferred envelope"
+            "internal compiler error: exported operational contract differs from its declared or inferred signature"
         );
     }
 }

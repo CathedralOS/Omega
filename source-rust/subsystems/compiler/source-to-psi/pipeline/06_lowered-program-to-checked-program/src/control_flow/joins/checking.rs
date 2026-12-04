@@ -268,10 +268,11 @@ pub(crate) fn check<'a>(
                 machine.ranking_bindings,
             );
             let target_can_weaken = can_weaken_target(tables, target);
-            let is_identity = matches!(
-                &formed,
-                Ok(Proposition::DeclarationIdentity(clause)) if !clause.is_float_meaning()
-            );
+            let is_identity = match &formed {
+                Ok(Proposition::DeclarationIdentity(clause)) if !clause.is_float_meaning() => true,
+                Ok(goal) => crate::discharge::contains_non_integer_declaration_identity(goal),
+                Err(_) => false,
+            };
             let item = PendingArrival {
                 slot,
                 index,
@@ -321,10 +322,9 @@ pub(crate) fn check<'a>(
                         unreachable!("CacheOnly is not used when decided is Some")
                     }
                 });
-                *verdicts
-                    .get_mut(index)
-                    .ok_or_else(|| refuse("the obligation is past the end of the verdicts"))? =
-                    Some(verdict);
+                *verdicts.get_mut(index).ok_or_else(|| {
+                    refuse("internal compiler error: proof check index out of bounds for verdicts")
+                })? = Some(verdict);
             } else {
                 save_verdict(slot, index, verdict, &mut saved_verdicts);
             }
@@ -424,11 +424,15 @@ pub(crate) fn check<'a>(
                 target,
                 target_can_weaken,
                 verdict,
-                local_activity,
+                mut local_activity,
                 local_counterexamples,
             ) in item_results.into_iter().flatten()
             {
-                activity.merge(local_activity);
+                if verdict.is_err() && target_can_weaken {
+                    activity.record_continuation_work(&mut local_activity);
+                } else {
+                    activity.merge(local_activity);
+                }
                 if let Some(ce) = counterexamples.as_deref_mut() {
                     ce.extend(local_counterexamples);
                 }
@@ -452,6 +456,7 @@ pub(crate) fn check<'a>(
                 if will_weaken.contains(&item.target) {
                     continue;
                 }
+                let mut local_activity = item.target_can_weaken.then(|| activity.continuation());
                 let verdict = item.formed.and_then(|goal| {
                     let mut certify = |goal| {
                         let knowledge = match &mut knowledge {
@@ -462,6 +467,7 @@ pub(crate) fn check<'a>(
                                     .insert(crate::KnowledgeIndex::new(machine.graph, tables)?),
                             },
                         };
+                        let search_activity = local_activity.as_mut().unwrap_or(activity);
                         crate::decide_indexed_with_arrivals(
                             machine.context,
                             machine.graph,
@@ -475,7 +481,7 @@ pub(crate) fn check<'a>(
                             &machine.plan.verified_arrivals,
                             item.slot,
                             disposition,
-                            activity,
+                            search_activity,
                             counterexamples.as_deref_mut(),
                             want_diagnose && !item.target_can_weaken,
                         )
@@ -502,8 +508,70 @@ pub(crate) fn check<'a>(
                             .map(|identity| JoinVerdict::Discharged(Discharged::Identity(identity)))
                         });
                     }
+                    if matches!(goal, Proposition::Conjunction(_))
+                        && crate::discharge::contains_non_integer_declaration_identity(&goal)
+                    {
+                        let (identity_clauses, mut other_parts) =
+                            crate::discharge::split_mixed_identity_conjunction(&goal);
+                        let mut certificates = Vec::new();
+                        let mut identities = Vec::with_capacity(identity_clauses.len());
+                        for clause in identity_clauses {
+                            let discharged = crate::decide_identity(clause, &mut certify, || {
+                                crate::equality::discharge(
+                                    machine.module,
+                                    machine.lowered,
+                                    tables,
+                                    machine.graph,
+                                    machine.storage,
+                                    item.point,
+                                    item.obligation,
+                                    clause,
+                                    machine.law_instances.instances,
+                                    machine.law_instances.identities,
+                                    None,
+                                    &mut machine.storage.at_entry(references, tables),
+                                )
+                                .map(|identity| {
+                                    JoinVerdict::Discharged(Discharged::Identity(identity))
+                                })
+                            })?;
+                            match discharged {
+                                JoinVerdict::Discharged(Discharged::Identity(judgment)) => {
+                                    identities.push(judgment);
+                                }
+                                JoinVerdict::Discharged(Discharged::Certificate(evidence)) => {
+                                    certificates.push(evidence);
+                                }
+                                JoinVerdict::Cached { .. } => {}
+                                other => return Ok(other),
+                            }
+                        }
+                        if !other_parts.is_empty() {
+                            let scalar_goal = if other_parts.len() == 1 {
+                                other_parts.remove(0)
+                            } else {
+                                Proposition::Conjunction(other_parts)
+                            };
+                            if let JoinVerdict::Discharged(Discharged::Certificate(evidence)) =
+                                certify(scalar_goal)?
+                            {
+                                certificates.push(evidence);
+                            }
+                        }
+                        return Ok(JoinVerdict::Discharged(Discharged::MixedConjunction {
+                            certificates,
+                            identities,
+                        }));
+                    }
                     certify(goal)
                 });
+                if let Some(mut searched) = local_activity {
+                    if verdict.is_err() {
+                        activity.record_continuation_work(&mut searched);
+                    } else {
+                        activity.merge(searched);
+                    }
+                }
                 record_outcome(
                     item.slot,
                     item.index,

@@ -3,6 +3,7 @@ machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "dyn_dispatch_selector_payload_bound" };
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::arm_entry);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::arm_entry);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::arm_entry);
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
@@ -10,6 +11,7 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::SelectedCompute, |app|::X86Compute>(builder, windows_x86_64);
     Build::select_provider::<|app|::SelectedCompute, |app|::X86Compute>(builder, linux_x86_64);
     Build::select_provider::<|app|::SelectedCompute, |app|::ArmCompute>(builder, macos_arm64);
-    Build::select_provider::<|app|::SelectedCompute, |app|::ArmCompute>(builder, macos_x86_64);
+    Build::select_provider::<|app|::SelectedCompute, |app|::X86Compute>(builder, macos_x86_64);
     Build::select_provider::<|app|::SelectedCompute, |app|::ArmCompute>(builder, linux_arm64);
+    Build::select_provider::<|app|::SelectedCompute, |app|::ArmCompute>(builder, windows_arm64);
 }

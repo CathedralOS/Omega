@@ -1,0 +1,3 @@
+machine choose(a:bool,b:bool)->u8 {
+        transition a { true -> match (b) {true -> 42, _ -> 7}, _ -> 9 }
+    } machine main()->u8 {choose(true,true)}

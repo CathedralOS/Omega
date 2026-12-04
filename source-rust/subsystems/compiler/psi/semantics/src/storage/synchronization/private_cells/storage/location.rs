@@ -2,6 +2,7 @@
 //! borrow preserves the selection. Another choice over the same homes can
 //! independently select a different one.
 
+use super::conditions::{BranchConditions, Witness};
 use semantic_vocabulary::PlaceId;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
@@ -25,14 +26,23 @@ impl Allocation {
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Home {
-    pub allocation: Allocation,
-    pub path: Vec<Segment>,
+    allocation: Allocation,
+    path: Vec<Segment>,
+}
+
+/// Reading a choice joins the homes visited so far. A write can leave
+/// the old word in place on any path that selected a different home.
+#[derive(Clone, Copy)]
+pub(super) struct TargetBranches<'a> {
+    pub(super) earlier: BranchConditions<'a>,
+    pub(super) selected: BranchConditions<'a>,
+    pub(super) skipped: BranchConditions<'a>,
 }
 
 #[derive(Clone)]
 enum Root {
     Allocation(Allocation),
-    Choice(Rc<[Home]>),
+    Choice(Rc<[Witness<Home>]>),
 }
 
 impl PartialEq for Root {
@@ -121,41 +131,114 @@ impl Location {
     }
 
     pub(super) fn each_home(&self, mut visit: impl FnMut(Allocation, &[Segment])) {
+        self.each_candidate(|allocation, path, _| visit(allocation, path));
+    }
+
+    pub(super) fn each_candidate(
+        &self,
+        mut visit: impl FnMut(Allocation, &[Segment], Option<TargetBranches>),
+    ) {
         match &self.root {
-            Root::Allocation(n) => visit(*n, &self.path),
+            Root::Allocation(n) => visit(*n, &self.path, None),
             Root::Choice(homes) => {
-                for home in homes.iter() {
+                let mut start = 0;
+                for group in homes.chunk_by(|a, b| a.value == b.value) {
+                    let end = start + group.len();
+                    let paths = Some(TargetBranches {
+                        earlier: BranchConditions::Targets(&homes[..start], &[]),
+                        selected: BranchConditions::Targets(group, &[]),
+                        skipped: BranchConditions::Targets(&homes[..start], &homes[end..]),
+                    });
+                    let home = &group[0].value;
                     if self.path.is_empty() {
-                        visit(home.allocation, &home.path);
+                        visit(home.allocation, &home.path, paths);
                     } else {
                         let mut path = home.path.clone();
                         path.extend_from_slice(&self.path);
-                        visit(home.allocation, &path);
+                        visit(home.allocation, &path, paths);
                     }
+                    start = end;
                 }
             }
         }
     }
 
-    pub(in super::super) fn join(&mut self, other: &Self) {
+    pub(super) fn join_on(
+        &mut self,
+        other: &Self,
+        left: BranchConditions,
+        right: BranchConditions,
+    ) {
         if self == other {
             return;
         }
         let mut candidates = Vec::new();
-        for selection in [&*self, other] {
-            selection.each_home(|allocation, path| {
-                candidates.push(Home {
-                    allocation,
-                    path: path.to_vec(),
-                });
-            });
+        for (selection, arm, other_arm) in [(&*self, left, right), (other, right, left)] {
+            selection.collect_candidates(&mut candidates, arm, other_arm);
         }
+        self.replace_candidates(candidates);
+    }
+
+    /// Preserve the conditions that chose each index or slice when projecting its location.
+    pub(super) fn from_alternatives<T>(
+        values: &[Witness<T>],
+        mut element: impl FnMut(&T) -> Option<Self>,
+    ) -> Option<Self> {
+        let (first, rest) = values.split_first()?;
+        let mut result = element(&first.value)?;
+        if rest.is_empty() {
+            return Some(result);
+        }
+        let mut candidates = Vec::with_capacity(values.len());
+        result.collect_candidates(
+            &mut candidates,
+            BranchConditions::Edge(&first.when),
+            BranchConditions::ANY,
+        );
+        for row in rest {
+            element(&row.value)?.collect_candidates(
+                &mut candidates,
+                BranchConditions::Edge(&row.when),
+                BranchConditions::ANY,
+            );
+        }
+        result.replace_candidates(candidates);
+        Some(result)
+    }
+
+    fn collect_candidates(
+        &self,
+        candidates: &mut Vec<Witness<Home>>,
+        arm: BranchConditions,
+        other_arm: BranchConditions,
+    ) {
+        self.each_candidate(|allocation, path, paths| {
+            let selected = paths.map_or(BranchConditions::ANY, |branches| branches.selected);
+            selected.visit(|prior| {
+                arm.extend(prior, other_arm, |when| {
+                    Witness::include(
+                        candidates,
+                        Home {
+                            allocation,
+                            path: path.to_vec(),
+                        },
+                        when,
+                    );
+                })
+            });
+        });
+    }
+
+    fn replace_candidates(&mut self, mut candidates: Vec<Witness<Home>>) {
         self.indices.clear();
-        candidates.sort_unstable();
-        candidates.dedup();
-        if let [only] = candidates.as_slice() {
-            self.root = Root::Allocation(only.allocation);
-            self.path = only.path.clone();
+        candidates.sort_unstable_by(|left, right| left.value.cmp(&right.value));
+        if let Some(first) = candidates.first()
+            && candidates
+                .last()
+                .is_some_and(|last| first.value == last.value)
+        {
+            self.root = Root::Allocation(first.value.allocation);
+            self.path = first.value.path.clone();
         } else {
             self.root = Root::Choice(candidates.into());
             self.path.clear();

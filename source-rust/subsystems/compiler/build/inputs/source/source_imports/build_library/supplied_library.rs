@@ -156,7 +156,7 @@ impl SuppliedBuildLibrary {
     ) -> Result<Self, String> {
         if !max_reach.is_subset_of(self.max_reach()) {
             return Err(format!(
-                "forwarded binding `{}` exceeds its incoming reach ceiling",
+                "forwarded binding `{}` exceeds its allowed service set",
                 self.dependency.alias
             ));
         }

@@ -9,6 +9,7 @@ name = "encoding_admission"
 path = "src/validate_encoding.rs"
 
 [dependencies]
+optimization-core = { path = "../../optimization-records" }
 frame-admission = { path = "../frame-admission" }
 register-environment = { path = "../../../targets/register-environment" }
 optimization-selections = { path = "../../../../foundation/optimization-selections" }

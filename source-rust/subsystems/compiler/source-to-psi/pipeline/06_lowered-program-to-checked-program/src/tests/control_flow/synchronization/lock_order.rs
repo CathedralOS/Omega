@@ -581,37 +581,7 @@ machine build_entry() terminates? {
     acquire(@cell);
 }
 "#;
-    macro_rules! core {
-        ($file:literal) => {
-            (
-                $file,
-                "",
-                include_str!(concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/../../../../../../source/library/core/",
-                    $file
-                )),
-            )
-        };
-    }
-    let core = [
-        core!("access/access.omg"),
-        core!("algebra.omg"),
-        core!("assembly.omg"),
-        core!("content.omg"),
-        core!("conversion.omg"),
-        core!("device.omg"),
-        core!("extent.omg"),
-        core!("foundation.omg"),
-        core!("layout.omg"),
-        core!("nat.omg"),
-        core!("option.omg"),
-        core!("reflect/reflect.omg"),
-        core!("run.omg"),
-    ];
-    let verdict =
-        judge_build_published(source, &core, terminal_codec::TerminalPublication::Portable)
-            .unwrap();
+    let verdict = super::judge_with_atomic_layout(source);
     assert!(
         !matches!(verdict, RouteVerdict::Accepted(_)),
         "missing release with helper-mapped compare_exchange must be refused: {verdict:?}"

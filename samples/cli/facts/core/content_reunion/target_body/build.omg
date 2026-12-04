@@ -1,19 +1,29 @@
 use main.omg as app;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "content_reunion_through_target_body" };
+    Build::accept_boundary::<|app|::TestRegionRoots>(builder);
+    Build::select_provider::<|app|::RegionRoots, |app|::TestRegionRoots>(builder, linux_x86_64);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::x86_entry);
+    Build::select_provider::<|app|::RegionRoots, |app|::TestRegionRoots>(builder, linux_arm64);
+    Build::select_provider::<|app|::RegionRoots, |app|::TestRegionRoots>(builder, windows_arm64);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::arm_entry);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::arm_entry);
+    Build::select_provider::<|app|::RegionRoots, |app|::TestRegionRoots>(builder, macos_arm64);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::arm_entry);
+    Build::select_provider::<|app|::RegionRoots, |app|::TestRegionRoots>(builder, macos_x86_64);
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::x86_entry);
+    Build::select_provider::<|app|::RegionRoots, |app|::TestRegionRoots>(builder, windows_x86_64);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::x86_entry);
     Build::select_provider::<|app|::SelectedBodyCheck, |app|::X86BodyCheck>(builder, linux_x86_64);
     Build::select_provider::<|app|::SelectedRejoin, |app|::X86Rejoin>(builder, linux_x86_64);
     Build::select_provider::<|app|::SelectedBodyCheck, |app|::ArmBodyCheck>(builder, linux_arm64);
+    Build::select_provider::<|app|::SelectedBodyCheck, |app|::ArmBodyCheck>(builder, windows_arm64);
     Build::select_provider::<|app|::SelectedRejoin, |app|::ArmRejoin>(builder, linux_arm64);
+    Build::select_provider::<|app|::SelectedRejoin, |app|::ArmRejoin>(builder, windows_arm64);
     Build::select_provider::<|app|::SelectedBodyCheck, |app|::ArmBodyCheck>(builder, macos_arm64);
-    Build::select_provider::<|app|::SelectedBodyCheck, |app|::ArmBodyCheck>(builder, macos_x86_64);
+    Build::select_provider::<|app|::SelectedBodyCheck, |app|::X86BodyCheck>(builder, macos_x86_64);
     Build::select_provider::<|app|::SelectedRejoin, |app|::ArmRejoin>(builder, macos_arm64);
-    Build::select_provider::<|app|::SelectedRejoin, |app|::ArmRejoin>(builder, macos_x86_64);
+    Build::select_provider::<|app|::SelectedRejoin, |app|::X86Rejoin>(builder, macos_x86_64);
     Build::select_provider::<|app|::SelectedBodyCheck, |app|::X86BodyCheck>(builder, windows_x86_64);
     Build::select_provider::<|app|::SelectedRejoin, |app|::X86Rejoin>(builder, windows_x86_64);
 }

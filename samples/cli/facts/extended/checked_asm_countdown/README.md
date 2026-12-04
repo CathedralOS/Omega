@@ -143,3 +143,12 @@ linear hardware-effect retirement, transitive catalog plans, privileged port
 settlement, supplied-environment interpretation and interrupt/processor canaries
 remain open. Fresh focused observations and required independent review are
 retained with the qualification rather than replacing the original failure.
+
+## Loop ranking
+
+The machine promises termination, so each cyclic `asm machine` block ranks its
+loop with its own register: `terminates by eax -> |nat|::Nat::Descending` on
+x86-64 and `terminates by w0 -> |nat|::Nat::Descending` on AArch64
+([checked assembly, contracts and clobbers](../../../../../wiki/spec/language/assembly.md#contracts-and-clobbers)).
+Each backedge proves the register strictly smaller, from the block's
+`requires eax > 0` and the `sub`.

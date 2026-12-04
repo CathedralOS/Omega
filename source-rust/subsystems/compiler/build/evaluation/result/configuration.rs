@@ -202,7 +202,7 @@ impl ComputedBuildConfig {
                     .ok_or_else(|| {
                         vec![
                             diagnostics::Diagnostic::error(
-                                "selected build machine has no canonical callable identity",
+                                "internal compiler error: selected build machine has no resolved callable ID",
                             )
                             .with_refusal_kind(
                                 diagnostics::BuildRefusalKind::BuildEvaluationInvalid,

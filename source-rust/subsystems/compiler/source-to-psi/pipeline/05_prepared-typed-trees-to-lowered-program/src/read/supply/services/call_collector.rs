@@ -467,6 +467,10 @@ fn collect_expression<'a>(expression: &'a Expression, calls: &mut CallCollector<
             union_services(&mut calls.services, services);
             collect_expression(operand, calls);
         }
+        E::EstablishActivationClaim {
+            committed: operand, ..
+        }
+        | E::ReleaseActivationClaim { claim: operand } => collect_expression(operand, calls),
         E::RegisterAccess {
             inputs,
             source_service,

@@ -837,33 +837,36 @@ impl RawCandidateSlots {
                 let Some(summary) = function.blocks.block_slot_summary(block_index) else {
                     continue;
                 };
-                if let Some(non_load_slice) =
-                    summary.non_load_register_bits().get(first_owner_word..)
-                {
-                    for (offset, (&non_load_word, &owner_word)) in
-                        non_load_slice.iter().zip(active_owner_bits).enumerate()
-                    {
-                        let mut hit = non_load_word & owner_word;
-                        while hit != 0 {
-                            let bit = hit.trailing_zeros() as usize;
-                            hit &= hit - 1;
-                            let reg_idx = ((first_owner_word + offset) << 6) | bit;
-                            let owner = address_owner[reg_idx];
-                            if owner < MULTI_OWNER {
-                                invalid[owner as usize] = true;
-                            }
+                for &(word_idx, non_load_word) in summary.non_load_register_words() {
+                    let w = word_idx as usize;
+                    if w < first_owner_word {
+                        continue;
+                    }
+                    let Some(&owner_word) = active_owner_bits.get(w - first_owner_word) else {
+                        break;
+                    };
+                    let mut hit = non_load_word & owner_word;
+                    while hit != 0 {
+                        let bit = hit.trailing_zeros() as usize;
+                        hit &= hit - 1;
+                        let reg_idx = (w << 6) | bit;
+                        let owner = address_owner[reg_idx];
+                        if owner < MULTI_OWNER {
+                            invalid[owner as usize] = true;
                         }
                     }
                 }
-                let has_owner_load = summary
-                    .loads_register_bits()
-                    .get(first_owner_word..)
-                    .is_some_and(|load_slice| {
-                        load_slice
-                            .iter()
-                            .zip(active_owner_bits)
-                            .any(|(&load_w, &owner_w)| (load_w & owner_w) != 0)
-                    });
+                let has_owner_load =
+                    summary
+                        .loads_register_words()
+                        .iter()
+                        .any(|&(word_idx, load_w)| {
+                            let w = word_idx as usize;
+                            w >= first_owner_word
+                                && active_owner_bits
+                                    .get(w - first_owner_word)
+                                    .is_some_and(|&owner_w| (load_w & owner_w) != 0)
+                        });
                 if !has_owner_load {
                     continue;
                 }

@@ -391,13 +391,11 @@ impl<'a> AtCall<'_, 'a> {
     }
 }
 
-impl crate::Bindings for AtCall<'_, '_> {
-    type Error = crate::Unbound;
-
-    fn identity_input(
+impl AtCall<'_, '_> {
+    fn supplied_identity(
         &mut self,
         subject: &semantic_vocabulary::StructuralCaseSubject,
-    ) -> Result<semantic_vocabulary::StructuralCaseSubject, Self::Error> {
+    ) -> Result<semantic_vocabulary::ProjectedClauseInput, crate::Unbound> {
         let actual = self.actual(subject.root(), subject.path())?;
         let mut trace = self.storage.budget();
         trace.observations = Observations::WholeInput;
@@ -414,15 +412,16 @@ impl crate::Bindings for AtCall<'_, '_> {
             .map_err(crate::Unbound::Refused)?
         {
             Reached::Input(root) => {
-                return Ok(semantic_vocabulary::StructuralCaseSubject::new(
+                return Ok(semantic_vocabulary::ProjectedClauseInput {
                     root,
-                    Vec::new(),
-                ));
+                    path: Vec::new(),
+                });
             }
             Reached::InputProjection(exact) => {
                 lineage(self.storage.machine, &self.tables.places, exact)
                     .map_err(crate::Unbound::Refused)?
             }
+            Reached::Established(_) => actual,
             _ if actual.segments.is_empty() => actual,
             _ => {
                 return Err(crate::Unbound::Unproved(
@@ -430,18 +429,76 @@ impl crate::Bindings for AtCall<'_, '_> {
                 ));
             }
         };
-        let path = origin
-            .segments
-            .iter()
-            .map(canonical_segment)
-            .collect::<Option<Vec<_>>>()
+        let mut path = Vec::with_capacity(origin.segments.len());
+        for segment in &origin.segments {
+            let step = match *segment {
+                Segment::RuntimeIndex { selector } => {
+                    let value =
+                        self.tables
+                            .values
+                            .get(selector)
+                            .ok_or(crate::Unbound::Unsupported(
+                                "an identity operand has no typed index",
+                            ))?;
+                    semantic_vocabulary::ScalarReadProjection::Index(Box::new(ScalarTerm::value(
+                        selector,
+                        value.scalar_type,
+                    )))
+                }
+                _ => canonical_segment(segment)
+                    .ok_or(crate::Unbound::Unproved(
+                        "an identity operand has no input path",
+                    ))?
+                    .into(),
+            };
+            path.push(step);
+        }
+        Ok(semantic_vocabulary::ProjectedClauseInput {
+            root: origin.root,
+            path,
+        })
+    }
+}
+
+impl crate::Bindings for AtCall<'_, '_> {
+    type Error = crate::Unbound;
+
+    fn identity_input(
+        &mut self,
+        subject: &semantic_vocabulary::StructuralCaseSubject,
+    ) -> Result<semantic_vocabulary::StructuralCaseSubject, Self::Error> {
+        self.supplied_identity(subject)?
+            .static_subject()
             .ok_or(crate::Unbound::Unproved(
                 "an identity operand has no static input path",
-            ))?;
-        Ok(semantic_vocabulary::StructuralCaseSubject::new(
-            origin.root,
-            path,
-        ))
+            ))
+    }
+
+    fn projected_identity(
+        &mut self,
+        subject: &semantic_vocabulary::ProjectedClauseInput,
+    ) -> Result<semantic_vocabulary::ProjectedClauseInput, Self::Error> {
+        if let Some(fixed) = subject.static_subject() {
+            return self.supplied_identity(&fixed);
+        }
+        let formal = terminal_psi::StructuralParameterDeclaration::find_by_place(
+            self.callee_formals,
+            subject.root,
+        )
+        .ok_or(crate::Unbound::Unsupported(
+            "indexed identity has no formal",
+        ))?;
+        let actual = self.readable_actual(formal)?;
+        if self.storage.projection_type(actual, self.concerns) != Some(formal.structural_type) {
+            return Err(crate::Unbound::Unproved(
+                "indexed identity needs corresponding storage types",
+            ));
+        }
+        let mut input = self.supplied_identity(
+            &semantic_vocabulary::StructuralCaseSubject::new(subject.root, Vec::new()),
+        )?;
+        input.path.extend_from_slice(&subject.path);
+        Ok(input)
     }
     fn whole_input(&mut self, root: PlaceId) -> Result<PlaceId, Self::Error> {
         let actual = self.actual(root, &[])?;

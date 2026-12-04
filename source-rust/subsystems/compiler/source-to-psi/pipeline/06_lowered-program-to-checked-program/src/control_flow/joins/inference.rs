@@ -17,9 +17,8 @@ use crate::arrivals::{self, block};
 use crate::graph::Graph;
 use crate::{push_knowledge, refusal};
 
-/// The declared and inferred predicates available at block entries. Both
-/// ordinary discharge and private-input inference prepare the same rows;
-/// `check` verifies their arrivals before downstream obligations use them.
+/// Prepares declared and inferred block-entry predicates for both normal checking
+/// and private-input inference; `check` verifies every arrival before downstream use.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn prepare<'a>(
     plan: &JoinPlan,
@@ -80,10 +79,8 @@ pub(super) fn prepare<'a>(
     Ok(declared)
 }
 
-/// Records an inferred scalar join predicate as `BlockInvariant` knowledge
-/// at its entry. `check` must run before any other obligation reads it. A
-/// declared predicate keeps its own scope and gains incoming facts expressed
-/// in that scope.
+/// Records inferred scalar join predicates as `BlockInvariant` knowledge at block
+/// entries. `check` verifies arrivals first; declared predicates keep their scope.
 #[allow(clippy::too_many_arguments)]
 fn infer<'a>(
     plan: &JoinPlan,
@@ -102,7 +99,13 @@ fn infer<'a>(
         let join = &lowered.blocks[candidate.position];
         let snapshots = &candidate.snapshots;
         let byte_predicates = storage.byte_arrival_predicates(join)?;
-        if join.parameters.is_empty() && snapshots.is_empty() && byte_predicates.is_empty() {
+        let view_extents =
+            forwarded_view_extents(storage.module(), lowered, tables, join, snapshots);
+        if join.parameters.is_empty()
+            && snapshots.is_empty()
+            && byte_predicates.is_empty()
+            && view_extents.is_empty()
+        {
             continue;
         }
         let declared = predicate_row(tables, join.id);
@@ -115,9 +118,8 @@ fn infer<'a>(
                 == Some(&Proposition::Truth)
         });
         let dominating_facts = (declared.is_none() || !candidate.cyclic).then_some(graph);
-        // A qualification edge (declaring Truth) with a single forward arrival
-        // binds its supplied values even inside a larger loop, without
-        // republishing dominating facts across declared loop states.
+        // Single-arrival qualification edges (declaring Truth) still bind supplied values
+        // inside outer loops without copying dominating facts across declared loop states.
         let binding_scope = dominating_facts
             .or_else(|| (declared_is_truth && candidate.edges.len() == 1).then_some(graph));
         let skip = candidate.skip;
@@ -127,6 +129,20 @@ fn infer<'a>(
                 .iter()
                 .any(|parameter| matches!(parameter.scalar_type, ScalarType::Integer(_)));
         let incoming = &plan.incoming[candidate.edges.clone()];
+        // Top-of-join reads whose place differs across arrivals have no equation of their own;
+        // each arrival binds what the read sees, just like a block parameter.
+        let mut entry_reads = Vec::new();
+        if !skip && !candidate.cyclic && incoming.len() >= 2 {
+            for read in storage.entry_reads(join)? {
+                if storage
+                    .read_equation(references, tables, &join.operations[read.position])?
+                    .is_none()
+                {
+                    entry_reads.push(read);
+                }
+            }
+        }
+        let entry_read_values: Vec<ValueId> = entry_reads.iter().map(|read| read.value).collect();
         if !skip && !incoming.is_empty() && dom_index.is_none() {
             dom_index = Some(DominanceRowIndex::new(graph, tables)?);
         }
@@ -225,11 +241,10 @@ fn infer<'a>(
             let (_, arguments) = arrival(&lowered.blocks[source].terminator, edge)
                 .expect("the prepared arrival belongs to this body");
             let at_edge = ProgramPoint::Edge(edge);
-            // A later backedge or dispatch arm discards the whole predicate.
-            // Keep validating the preceding snapshot arrivals even in that case,
-            // without spending work building a disjunct that will be discarded.
+            // Even when a later backedge or dispatch drops the predicate, still validate
+            // snapshot arrivals without building unused disjuncts.
             let mut snapshot_bindings = Vec::new();
-            if !snapshots.is_empty() {
+            if !snapshots.is_empty() || !entry_reads.is_empty() {
                 let concerns = Construct::Edge(edge);
                 let (target, _, structural) = storage.arrival(edge, concerns)?;
                 if target != join.id || arguments.len() != join.parameters.len() {
@@ -265,6 +280,19 @@ fn infer<'a>(
                         Err(crate::Unbound::Refused(refused)) => return Err(refused),
                     }
                 }
+                // Edge cleanup can write after the edge point, invalidating entry-read bindings.
+                if !storage.edge_cleanup_writes(edge) {
+                    for read in &entry_reads {
+                        match inputs.entry_read(read) {
+                            Ok(actual) => snapshot_bindings.push(Proposition::Equal(
+                                ScalarTerm::value(read.value, read.scalar_type),
+                                actual,
+                            )),
+                            Err(crate::Unbound::Unproved(_) | crate::Unbound::Unsupported(_)) => {}
+                            Err(crate::Unbound::Refused(refused)) => return Err(refused),
+                        }
+                    }
+                }
             }
             if skip {
                 continue;
@@ -294,23 +322,26 @@ fn infer<'a>(
                 binding_scope,
                 arguments,
                 snapshot_bindings,
+                &entry_read_values,
                 bounds,
             )?);
         }
         let predicate = if skip || disjuncts.is_empty() {
-            if !candidate.recurrence {
+            let recurrence = candidate
+                .recurrence
+                .then(|| recurrence_input_invariant(lowered, join))
+                .flatten();
+            if recurrence.is_none() && view_extents.is_empty() {
                 continue;
             }
-            let Some(candidate) = recurrence_input_invariant(lowered, join) else {
-                continue;
-            };
-            candidate
+            connective(recurrence.into_iter().chain(view_extents).collect(), true)
         } else {
-            // Qualifications are conclusions at the destination. The arrival
-            // obligation checks them on their actual incoming values.
+            // Append byte predicates and forwarded view lengths as destination
+            // conclusions checked on each arrival.
             connective(
                 std::iter::once(joined_predicate(disjuncts))
                     .chain(byte_predicates)
+                    .chain(view_extents)
                     .collect(),
                 true,
             )
@@ -361,11 +392,9 @@ fn infer<'a>(
     Ok(())
 }
 
-/// Keep only the part of an inferred join predicate that fits within the proof
-/// kernel's predicate evaluation budget alongside any authored `base`
-/// invariant. Nobody authored the inferred conjuncts, so omitting an oversized
-/// disjunction only weakens the inferred invariant; `base` itself is never
-/// altered.
+/// Trims an inferred join predicate to fit the kernel's evaluation budget alongside
+/// any written `base` invariant. Dropping oversized inferred parts only weakens it;
+/// `base` is never changed.
 pub(crate) fn fit_inferred_predicate(
     base: Option<&Proposition>,
     inferred: Proposition,
@@ -375,7 +404,7 @@ pub(crate) fn fit_inferred_predicate(
     }
     let within_budget = |candidate: &Proposition| match base {
         Some(declared) => {
-            // Mirror `connective(vec![previous, fitted], true)` in flattened form.
+            // Match `connective(vec![previous, fitted], true)` in flattened form.
             let combined = connective(vec![declared.clone(), candidate.clone()], true);
             proof_admission::check_predicate_evaluation_size(std::iter::once(&combined)).is_ok()
         }
@@ -404,8 +433,7 @@ pub(crate) fn fit_inferred_predicate(
             _ => common.push(part),
         }
     }
-    // Budget check for a slice of conjuncts plus two sentinel nodes to account
-    // for the outer `Conjunction` wrapper(s).
+    // Include two sentinel nodes for the outer `Conjunction` wrapper(s).
     let slack = [Proposition::Truth, Proposition::Truth];
     let slice_fits = |items: &[Proposition]| {
         proof_admission::check_predicate_evaluation_size(
@@ -413,8 +441,7 @@ pub(crate) fn fit_inferred_predicate(
         )
         .is_ok()
     };
-    // Common non-disjunction facts are shared by every arrival; test them
-    // together first so an oversized disjunction is dropped in one pass.
+    // Test shared non-disjunction facts together first so oversized disjunctions drop cleanly.
     let mut kept = if !common.is_empty() && slice_fits(&common) {
         common
     } else {
@@ -433,7 +460,7 @@ pub(crate) fn fit_inferred_predicate(
             kept.pop();
         }
     }
-    // Verify exact final shape (including depth after wrapping in `Conjunction`).
+    // Verify exact final size and depth after wrapping in `Conjunction`.
     while !kept.is_empty() {
         let candidate = connective(kept.clone(), true);
         if within_budget(&candidate) {
@@ -444,9 +471,213 @@ pub(crate) fn fit_inferred_predicate(
     Proposition::Truth
 }
 
-/// A tail call can change each input while preserving the expression on the
-/// input side of a return guarantee. Propose that equality on the recursive
-/// head. Its initial binding and every recursive arrival must prove it.
+/// A borrowed slice that a loop passes along whole keeps the length it entered
+/// with. Each state of the loop receives the slice as its own block parameter,
+/// and a backedge may pass another state's parameter rather than its own, so
+/// trace every arrival back to the machine's formal. When all arrivals of a
+/// parameter lead to one formal, propose `len(parameter) == len(formal)`, so an
+/// exit `ensures` over the formal's length can use a bound stated over the
+/// parameter. Every arrival still proves the equation before the block may
+/// assume it.
+fn forwarded_view_extents(
+    module: &terminal_psi::TerminalModule,
+    machine: &TerminalMachine,
+    tables: &MachineTables,
+    join: &terminal_psi::Block,
+    snapshots: &[(ValueId, ScalarType)],
+) -> Vec<Proposition> {
+    use semantic_vocabulary::PlaceId;
+    // Places are dense per machine, so rows are indexed by place.
+    let slot = |place: PlaceId| {
+        usize::try_from(place.get().checked_sub(1)?)
+            .ok()
+            .filter(|at| *at < machine.structural_places.len())
+    };
+    let is_view = |ty| {
+        module.structural_type(ty).is_some_and(|ty| {
+            matches!(
+                ty.shape,
+                terminal_psi::StructuralTypeShape::ElementView { .. }
+            )
+        })
+    };
+    if !join
+        .structural_parameters
+        .iter()
+        .any(|param| is_view(param.structural_type))
+    {
+        return Vec::new();
+    }
+    // Every view-typed block parameter, with the places its arrivals pass.
+    let mut arrivals: Vec<Option<Vec<Option<PlaceId>>>> =
+        vec![None; machine.structural_places.len()];
+    for block in &machine.blocks {
+        for param in &block.structural_parameters {
+            if is_view(param.structural_type)
+                && let Some(at) = slot(param.place)
+            {
+                arrivals[at] = Some(Vec::new());
+            }
+        }
+    }
+    // A whole copy of a view descriptor names the same window, so it keeps
+    // the length of its source.
+    for block in &machine.blocks {
+        for operation in &block.operations {
+            if let terminal_psi::OperationKind::StructuralLeafCopy { source, path } =
+                &operation.kind
+                && let Some(result) = operation.result.as_structural()
+                && is_view(result.structural_type)
+                && let Some(at) = slot(result.place)
+            {
+                arrivals[at]
+                    .get_or_insert_with(Vec::new)
+                    .push(path.is_empty().then_some(*source));
+            }
+        }
+    }
+    for block in &machine.blocks {
+        let mut record = |target: semantic_vocabulary::BlockId,
+                          actuals: &[terminal_psi::StructuralArgument]| {
+            let Some(destination) = machine.block(&target) else {
+                return;
+            };
+            for (param, actual) in destination.structural_parameters.iter().zip(actuals) {
+                if let Some(rows) = slot(param.place).and_then(|at| arrivals[at].as_mut()) {
+                    rows.push(actual.path.is_empty().then_some(actual.place));
+                }
+            }
+            for param in destination.structural_parameters.iter().skip(actuals.len()) {
+                if let Some(rows) = slot(param.place).and_then(|at| arrivals[at].as_mut()) {
+                    rows.push(None);
+                }
+            }
+        };
+        match &block.terminator {
+            terminal_psi::Terminator::Jump {
+                target,
+                structural_arguments,
+                ..
+            } => record(*target, structural_arguments),
+            terminal_psi::Terminator::Conditional {
+                when_true,
+                when_false,
+                ..
+            } => {
+                record(when_true.target, &when_true.structural_arguments);
+                record(when_false.target, &when_false.structural_arguments);
+            }
+            _ => {}
+        }
+    }
+    // Optimistic fixpoint: a parameter keeps the one formal all of its known
+    // arrivals lead to; any whole-place mismatch, projection or unknown
+    // source removes it.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Root {
+        Unknown,
+        Formal(PlaceId),
+        None,
+    }
+    let mut roots: Vec<Option<Root>> = arrivals
+        .iter()
+        .map(|rows| rows.as_ref().map(|_| Root::Unknown))
+        .collect();
+    loop {
+        let mut changed = false;
+        for (place, rows) in arrivals.iter().enumerate() {
+            let Some(rows) = rows else {
+                continue;
+            };
+            let mut found = Root::Unknown;
+            for row in rows {
+                let source = match row {
+                    None => Root::None,
+                    Some(actual) => match slot(*actual).and_then(|at| roots[at]) {
+                        Some(root) => root,
+                        None if machine.signature_structural_parameter(*actual).is_some() => {
+                            Root::Formal(*actual)
+                        }
+                        None => Root::None,
+                    },
+                };
+                found = match (found, source) {
+                    (_, Root::None) | (Root::None, _) => Root::None,
+                    (current, Root::Unknown) => current,
+                    (Root::Unknown, formal) => formal,
+                    (Root::Formal(left), Root::Formal(right)) if left == right => found,
+                    _ => Root::None,
+                };
+            }
+            if rows.is_empty() {
+                found = Root::None;
+            }
+            if roots[place] != Some(found) {
+                roots[place] = Some(found);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    // The parameter's length is named by its entry snapshot, the value its
+    // `requires` and its reads see; each arrival rebinds it to the length
+    // that edge passes.
+    let snapshot = |param: PlaceId| {
+        snapshots.iter().find_map(|(value, scalar_type)| {
+            let row = tables.values.get(*value)?;
+            let terminal_check_tables::values::ValueOrigin::StorageContent { place, after: None } =
+                row.origin
+            else {
+                return None;
+            };
+            use terminal_check_tables::bindings::{PlaceOrigin, Segment};
+            let PlaceOrigin::Projection {
+                parent,
+                segment: Segment::Extent,
+            } = tables.places.get(place)?.origin
+            else {
+                return None;
+            };
+            matches!(tables.places.get(parent)?.origin, PlaceOrigin::Root(root) if root == param)
+                .then(|| ScalarTerm::value(*value, *scalar_type))
+        })
+    };
+    // The formal's length is named by the value the entry block reads from
+    // it; an arrival can state the parameter's length, but not a raw formal
+    // extent, as a scalar.
+    let entry_length = |formal: PlaceId| {
+        machine
+            .block(&machine.entry)?
+            .operations
+            .iter()
+            .find_map(|operation| match &operation.kind {
+                terminal_psi::OperationKind::ElementViewLength { source }
+                    if source.place == formal && source.path.is_empty() =>
+                {
+                    let result = operation.result.as_scalar()?;
+                    Some(ScalarTerm::value(result.id, result.scalar_type))
+                }
+                _ => None,
+            })
+    };
+    join.structural_parameters
+        .iter()
+        .filter_map(|param| {
+            let root = slot(param.place).and_then(|at| roots[at])?;
+            match root {
+                Root::Formal(formal) if formal != param.place => Some(Proposition::Equal(
+                    snapshot(param.place)?,
+                    entry_length(formal)?,
+                )),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// Proposes loop-head invariants preserved across tail calls (verified on entry and backedges).
 fn recurrence_input_invariant(
     machine: &TerminalMachine,
     head: &terminal_psi::Block,
@@ -462,17 +693,17 @@ fn recurrence_input_invariant(
         return None;
     }
     let mut candidates = Vec::new();
-    // A loop-invariant scalar parameter (entry passes machine formal `m`, every
-    // other incoming edge forwards the head parameter `p` unchanged) preserves
-    // `p == m`, allowing `ensures` clauses that reference `m` to discharge at
-    // loop exits. Every arrival still proves the equality via the kernel.
+    // A loop-invariant scalar parameter (entry passes `m`, backedges pass `p` or `m`)
+    // preserves `p == m` for loop-exit `ensures` and const-generic extents.
     for (pos, (param, &entry_arg)) in head.parameters.iter().zip(arguments).enumerate() {
         let forwarded_everywhere = machine.blocks.iter().all(|block| match &block.terminator {
             terminal_psi::Terminator::Jump {
                 target: dst,
                 arguments: args,
                 ..
-            } if *dst == head.id && block.id != machine.entry => args.get(pos) == Some(&param.id),
+            } if *dst == head.id && block.id != machine.entry => {
+                args.get(pos) == Some(&param.id) || args.get(pos) == Some(&entry_arg)
+            }
             terminal_psi::Terminator::Conditional {
                 when_true,
                 when_false,
@@ -481,6 +712,7 @@ fn recurrence_input_invariant(
                 succ.target != head.id
                     || block.id == machine.entry
                     || succ.arguments.get(pos) == Some(&param.id)
+                    || succ.arguments.get(pos) == Some(&entry_arg)
             }),
             _ => true,
         });
@@ -492,9 +724,7 @@ fn recurrence_input_invariant(
         }
     }
     for clause in &machine.ensures {
-        // A contract call retains its argument-formation terms as the
-        // premise of an implication. Its conclusion can suggest an invariant:
-        // entry and every backedge must still establish the candidate.
+        // Strip reflexive `a == a` call-argument premises before extracting candidate equalities.
         let mut candidate = &clause.proposition;
         while let Proposition::Implication {
             premise,
@@ -561,19 +791,10 @@ fn recurrence_input_invariant(
     (!candidates.is_empty()).then(|| connective(candidates, true))
 }
 
-/// The literal range of each integer argument an arrival passes, stated on
-/// the destination parameter it binds. The parameter's equation keeps the
-/// argument's definition, but a definition the integer rules bound only
-/// through its own result equations, such as `(x & 32) as u8 as u64`, says
-/// nothing once it is unfolded into a block assumption: an assumption is no
-/// operation axiom, so neither the mask's endpoint step nor the cast's bound
-/// transport can cite it. The arrival still has those axioms, so its range is
-/// found there, by the prover the arrival obligation itself is decided with,
-/// and crosses as an inclusive range conjunct ("Inclusive integer ranges are
-/// ordinary conjunction predicates in this same roster", control_flow.md).
-/// Every arrival proves it again with the rest of the predicate. A bound that
-/// is only the carrier's, or an arrival whose hypotheses cannot be read, adds
-/// nothing.
+/// Computes literal integer bounds for each incoming argument and states them on its
+/// join parameter. Unfolding expressions like `(x & 32) as u8 as u64` into block
+/// assumptions loses their operation axioms, so we derive inclusive bounds at the edge
+/// with the same prover (`control_flow.md`) and re-verify them on every arrival.
 #[allow(clippy::too_many_arguments)]
 fn argument_bounds(
     id: MachineId,
@@ -631,9 +852,8 @@ fn argument_bounds(
     bounds
 }
 
-/// The goal of `ArrivalInvariant { edge }`: its destination's predicate with
-/// each parameter replaced by the argument this edge passes. `Truth` when the
-/// destination has no predicate.
+/// Builds the `ArrivalInvariant { edge }` goal by substituting edge arguments into the
+/// destination predicate (or `Truth` if none).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn arrival_goal<'a>(
     lowered: &TerminalMachine,
@@ -710,15 +930,25 @@ pub(crate) fn arrival_goal<'a>(
         .map(|parameter| parameter.id)
         .zip(arguments.iter().copied())
         .collect();
-    let mut bindings = storage.at_join(
-        references,
-        tables,
-        &join.structural_parameters,
-        structural,
-        &renaming,
-        ProgramPoint::Edge(edge),
-        concerns,
-    )?;
+    // Bind any top-of-join read named in the predicate to its edge value unless cleanup writes it.
+    let mut entry_reads = Vec::new();
+    for read in storage.entry_reads(join)? {
+        if predicate.any_value_id(|value| value == read.value) {
+            entry_reads.push(read);
+        }
+    }
+    let observable = !storage.edge_cleanup_writes(edge);
+    let mut bindings = storage
+        .at_join(
+            references,
+            tables,
+            &join.structural_parameters,
+            structural,
+            &renaming,
+            ProgramPoint::Edge(edge),
+            concerns,
+        )?
+        .reading(&entry_reads, observable);
     let explain = |error: crate::Unbound| {
         let mut refused = error.refusal(id, concerns);
         refused.detail = format!(
@@ -738,15 +968,13 @@ pub(crate) fn arrival_goal<'a>(
         };
         crate::substitute_goal(&predicate, &mut with_erased).map_err(explain)?
     };
-    // The original contract remains an arrival goal after its header's
-    // storage observations have been stated over exact logical values.
+    // Keep the original declared invariant as an arrival goal alongside substituted facts.
     let original = invariants
         .iter()
         .find(|row| row.machine == id && row.header == target);
     if let Some(original) = original {
-        // The entry-to-head transfer can forward a whole requirement even
-        // when no scalar read names one of its fields. On any changed input,
-        // the ordinary binders must reestablish the contract at this edge.
+        // Entry-to-head edges can forward an unchanged `requires` directly; changed inputs
+        // must re-prove it through normal bindings.
         let forwarded = if erased_bindings.is_empty()
             && structural.iter().all(|actual| {
                 actual.path.is_empty()

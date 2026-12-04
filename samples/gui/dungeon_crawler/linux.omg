@@ -2,6 +2,8 @@ use main.omg as app;
 use {dungeon_core}/configuration/configuration.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
+use {system}/calling.omg as abi;
+use {system}/posix_byte_view_calling.omg as byte_views;
 
 // Pure X11 wire-protocol Linux host over Unix domain sockets (/tmp/.X11-unix/X*).
 // Uses direct Linux syscalls so the same checked host works on both linux_x86_64
@@ -29,6 +31,54 @@ public boundary trait LinuxX11Syscall {
 ;
     machine close(fd: i32) -> i64 reaches WindowManagement;
     machine clock_gettime(clock_id: u32, tp: @mutable LinuxTimespec) -> i64 reaches ClockObservation;
+}
+
+// Direct syscalls enter the kernel through `syscall` or `svc`, which need a
+// supervisor-call calling policy (calling_plans.md: `Syscall` needs
+// `SupervisorCall` entry control). Each Linux target binds its own raw
+// syscall trait, and a provider per target supplies `LinuxX11Syscall`.
+boundary trait LinuxX86X11Syscall: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
+    machine socket(domain: i32, kind: i32, protocol: i32) -> i64 reaches WindowManagement;
+    machine connect(fd: i32, addr: @[u8; 110], addrlen: u64) -> i64 reaches WindowManagement;
+    machine read(fd: i32, buf: @mutable [u8; 4096], count: u64) -> i64 reaches WindowEventObservation;
+    machine write_small(fd: i32, buf: @[u8; 256], count: u64) -> i64 reaches SurfacePresentation;
+    machine write_strip(fd: i32, buf: @[u8; 65560], count: u64) -> i64 reaches SurfacePresentation;
+    machine ppoll(fds: @mutable LinuxPollFd, nfds: u64, timeout: @LinuxTimespec, sigmask: u64, sigsetsize: u64) -> i64 reaches ExecutionDelay;
+    machine close(fd: i32) -> i64 reaches WindowManagement;
+    machine clock_gettime(clock_id: u32, tp: @mutable LinuxTimespec) -> i64 reaches ClockObservation;
+}
+
+boundary trait LinuxArm64X11Syscall: |abi|::Calling<|byte_views|::LinuxArm64ByteViewCalling> {
+    machine socket(domain: i32, kind: i32, protocol: i32) -> i64 reaches WindowManagement;
+    machine connect(fd: i32, addr: @[u8; 110], addrlen: u64) -> i64 reaches WindowManagement;
+    machine read(fd: i32, buf: @mutable [u8; 4096], count: u64) -> i64 reaches WindowEventObservation;
+    machine write_small(fd: i32, buf: @[u8; 256], count: u64) -> i64 reaches SurfacePresentation;
+    machine write_strip(fd: i32, buf: @[u8; 65560], count: u64) -> i64 reaches SurfacePresentation;
+    machine ppoll(fds: @mutable LinuxPollFd, nfds: u64, timeout: @LinuxTimespec, sigmask: u64, sigsetsize: u64) -> i64 reaches ExecutionDelay;
+    machine close(fd: i32) -> i64 reaches WindowManagement;
+    machine clock_gettime(clock_id: u32, tp: @mutable LinuxTimespec) -> i64 reaches ClockObservation;
+}
+
+public LinuxX86X11 satisfies LinuxX11Syscall {
+    machine socket(domain: i32, kind: i32, protocol: i32) -> i64 reaches WindowManagement { LinuxX86X11Syscall::socket(domain, kind, protocol) }
+    machine connect(fd: i32, addr: @[u8; 110], addrlen: u64) -> i64 reaches WindowManagement { LinuxX86X11Syscall::connect(fd, addr, addrlen) }
+    machine read(fd: i32, buf: @mutable [u8; 4096], count: u64) -> i64 reaches WindowEventObservation { LinuxX86X11Syscall::read(fd, buf, count) }
+    machine write_small(fd: i32, buf: @[u8; 256], count: u64) -> i64 reaches SurfacePresentation { LinuxX86X11Syscall::write_small(fd, buf, count) }
+    machine write_strip(fd: i32, buf: @[u8; 65560], count: u64) -> i64 reaches SurfacePresentation { LinuxX86X11Syscall::write_strip(fd, buf, count) }
+    machine ppoll(fds: @mutable LinuxPollFd, nfds: u64, timeout: @LinuxTimespec, sigmask: u64, sigsetsize: u64) -> i64 reaches ExecutionDelay { LinuxX86X11Syscall::ppoll(fds, nfds, timeout, sigmask, sigsetsize) }
+    machine close(fd: i32) -> i64 reaches WindowManagement { LinuxX86X11Syscall::close(fd) }
+    machine clock_gettime(clock_id: u32, tp: @mutable LinuxTimespec) -> i64 reaches ClockObservation { LinuxX86X11Syscall::clock_gettime(clock_id, tp) }
+}
+
+public LinuxArm64X11 satisfies LinuxX11Syscall {
+    machine socket(domain: i32, kind: i32, protocol: i32) -> i64 reaches WindowManagement { LinuxArm64X11Syscall::socket(domain, kind, protocol) }
+    machine connect(fd: i32, addr: @[u8; 110], addrlen: u64) -> i64 reaches WindowManagement { LinuxArm64X11Syscall::connect(fd, addr, addrlen) }
+    machine read(fd: i32, buf: @mutable [u8; 4096], count: u64) -> i64 reaches WindowEventObservation { LinuxArm64X11Syscall::read(fd, buf, count) }
+    machine write_small(fd: i32, buf: @[u8; 256], count: u64) -> i64 reaches SurfacePresentation { LinuxArm64X11Syscall::write_small(fd, buf, count) }
+    machine write_strip(fd: i32, buf: @[u8; 65560], count: u64) -> i64 reaches SurfacePresentation { LinuxArm64X11Syscall::write_strip(fd, buf, count) }
+    machine ppoll(fds: @mutable LinuxPollFd, nfds: u64, timeout: @LinuxTimespec, sigmask: u64, sigsetsize: u64) -> i64 reaches ExecutionDelay { LinuxArm64X11Syscall::ppoll(fds, nfds, timeout, sigmask, sigsetsize) }
+    machine close(fd: i32) -> i64 reaches WindowManagement { LinuxArm64X11Syscall::close(fd) }
+    machine clock_gettime(clock_id: u32, tp: @mutable LinuxTimespec) -> i64 reaches ClockObservation { LinuxArm64X11Syscall::clock_gettime(clock_id, tp) }
 }
 
 const CLIENT_WIDTH: u32 = |configuration|::FRAME_WIDTH * (|configuration|::WINDOW_SCALE as u32);

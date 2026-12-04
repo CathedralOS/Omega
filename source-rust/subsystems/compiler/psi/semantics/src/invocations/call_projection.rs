@@ -191,6 +191,51 @@ fn walk<T: Clone>(
             }
             FixedIndex(index) if payload.is_none() => {
                 if let (
+                    StructuralTypeShape::ByteSequence(left_carrier),
+                    StructuralTypeShape::ByteSequence(right_carrier),
+                ) = (&left.shape, &right.shape)
+                {
+                    let view_compatible =
+                        |left_access, right_access| match (left_access, right_access) {
+                            (None, None) => true,
+                            (None, Some(actual)) => actual != StructuralAccess::WriteOnlyBorrow,
+                            (Some(StructuralAccess::SharedBorrow), None) => true,
+                            (Some(formal), Some(actual)) => access_compatible(formal, actual),
+                            _ => false,
+                        };
+                    let compatible = position + 1 == path.len()
+                        && match (left_carrier, right_carrier) {
+                            (
+                                terminal_psi::ByteSequenceCarrier::BorrowedView {
+                                    access: left_access,
+                                },
+                                terminal_psi::ByteSequenceCarrier::BorrowedView {
+                                    access: right_access,
+                                },
+                            ) => view_compatible(*left_access, *right_access),
+                            (
+                                terminal_psi::ByteSequenceCarrier::BoundedView {
+                                    capacity: left_capacity,
+                                    access: left_access,
+                                },
+                                terminal_psi::ByteSequenceCarrier::BoundedView {
+                                    capacity: right_capacity,
+                                    access: right_access,
+                                },
+                            ) => {
+                                index < *left_capacity
+                                    && index < *right_capacity
+                                    && view_compatible(*left_access, *right_access)
+                            }
+                            _ => false,
+                        };
+                    if !compatible {
+                        return None;
+                    }
+                    translated.push(rebuild(FixedIndex(index))?);
+                    continue;
+                }
+                if let (
                     FixedArray {
                         length: left_length,
                         ..

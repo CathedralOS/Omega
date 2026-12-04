@@ -456,8 +456,7 @@ fn a_named_provider_selection_needs_no_edge_on_its_machine() {
     let routed = narrowed.replace("Service::go(3)", "Service::go(7)");
     let rejection = supplied(&routed, "Service").unwrap_err();
     assert!(
-        rejection
-            .starts_with("part 0 rejected: cannot prove requires clause 1 of the called machine."),
+        rejection.starts_with("part 0 rejected: cannot prove requires clause 1 of `go`."),
         "{rejection}"
     );
 }
@@ -736,5 +735,140 @@ machine entry() {{
     assert!(
         refused.contains("call that gives one lifetime two regions"),
         "a provider callback tying its result to an outer method lifetime instead of its invocation lifetime must be refused: {refused}"
+    );
+}
+
+/// A provider that states `requires $chosen == 17` forwards to a private
+/// helper, and the helper's read needs that fact. The provider's refinement
+/// witness reads the helper's body again, and must give it the caller's fact
+/// as the whole-program check does. The twin's helper selects the other
+/// reference, about which no caller says anything.
+#[test]
+fn a_provider_passes_its_requirement_to_a_private_helper() {
+    let text = r#"
+boundary trait Service {
+    machine go(chosen: @i64, spare: @i64) -> i64 requires $chosen == 17 reaches none;
+}
+Native satisfies Service {
+    machine go(chosen: @i64, spare: @i64) -> i64 requires $chosen == 17 reaches none {
+        apply(chosen, spare)
+    }
+}
+machine choose() -> bool ensures result == true { true }
+machine read_through(place: @i64) -> i64 requires $place == 17 { $place }
+machine apply(chosen: @i64, spare: @i64) -> i64 {
+    let joined: @i64 = match choose() {
+        true -> chosen,
+        false -> spare
+    };
+    read_through(joined)
+}
+machine entry() {
+    let chosen: i64 = 17;
+    let spare: i64 = 5;
+    let reply: i64 = Service::go(@chosen, @spare);
+}
+"#;
+    // The helper is private only in a package the compilation checks whole.
+    let subjects = [Some(crate::tests::build_purpose::package())];
+    supplied_with_subjects(text, "Service", &subjects)
+        .expect("every call of the helper passes a reference to 17");
+    let other = text
+        .replace("true -> chosen,", "true -> spare,")
+        .replace("false -> spare", "false -> chosen");
+    let refused = supplied_with_subjects(&other, "Service", &subjects)
+        .expect_err("no caller establishes `$spare == 17`");
+    assert!(refused.contains("rejected"), "{refused}");
+}
+
+#[test]
+fn a_provider_conformance_witness_infers_private_helper_inputs() {
+    let source = |native_body: &str, sibling_body: &str| {
+        format!(
+            r#"
+machine compute(counter: @mutable u64) -> u64
+requires $counter == 0
+{{
+    $counter = $counter + 1;
+    0
+}}
+machine apply(chosen: @mutable [i64; 2], other: @mutable [i64; 2], visits: @mutable u64) -> i64 {{
+    let selected: @mutable i64 = match chosen[compute(visits)] {{
+        17 -> @mutable chosen[0],
+        _ -> @mutable other[0]
+    }};
+    $selected = 41;
+    $selected
+}}
+boundary trait ComputedRootWrite {{
+    machine write(chosen: @mutable [i64; 2], other: @mutable [i64; 2], visits: @mutable u64) -> i64
+    requires $visits == 0
+    reaches none;
+}}
+Native satisfies ComputedRootWrite {{
+    machine write(chosen: @mutable [i64; 2], other: @mutable [i64; 2], visits: @mutable u64) -> i64
+    requires $visits == 0
+    reaches none {{
+        {native_body}
+    }}
+}}
+OtherTarget satisfies ComputedRootWrite {{
+    machine write(chosen: @mutable [i64; 2], other: @mutable [i64; 2], visits: @mutable u64) -> i64
+    requires $visits == 0
+    reaches none {{
+        {sibling_body}
+    }}
+}}
+machine entry() {{
+    let mutable chosen: [i64; 2] = [17, 5];
+    let mutable other: [i64; 2] = [0, 8];
+    let mutable visits: u64 = 0;
+    let _written: i64 = ComputedRootWrite::write(@mutable chosen, @mutable other, @mutable visits);
+}}
+"#
+        )
+    };
+
+    let subjects = [Some(crate::tests::build_purpose::package())];
+    let accepted = supplied_with_subjects(
+        &source(
+            "apply(chosen, other, visits)",
+            "apply(chosen, other, visits)",
+        ),
+        "ComputedRootWrite",
+        &subjects,
+    )
+    .expect(
+        "provider conformance witness should infer private helper inputs from its implementation",
+    );
+    assert!(
+        accepted.iter().any(|machine| machine == "apply"),
+        "{accepted:?}"
+    );
+
+    let broken_active = supplied_with_subjects(
+        &source(
+            "$visits = 1; apply(chosen, other, visits)",
+            "apply(chosen, other, visits)",
+        ),
+        "ComputedRootWrite",
+        &subjects,
+    );
+    assert!(
+        broken_active.is_err(),
+        "provider breaking the helper's required condition must be rejected: {broken_active:?}"
+    );
+
+    let broken_sibling = supplied_with_subjects(
+        &source(
+            "apply(chosen, other, visits)",
+            "$visits = 1; apply(chosen, other, visits)",
+        ),
+        "ComputedRootWrite",
+        &subjects,
+    );
+    assert!(
+        broken_sibling.is_err(),
+        "sibling provider breaking the shared helper's required condition must be rejected: {broken_sibling:?}"
     );
 }

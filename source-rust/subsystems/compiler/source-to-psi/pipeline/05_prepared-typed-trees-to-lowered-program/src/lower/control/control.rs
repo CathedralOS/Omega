@@ -87,12 +87,10 @@ impl Lowering<'_> {
     }
 
     pub(super) fn terminate(&mut self, terminator: Terminator) -> Checked<()> {
-        // A runtime index in a terminator's storage path is owed by the
-        // terminator, so its safety obligation sits at the terminator's own
-        // point: after the block's last operation. The path may have been
-        // built earlier (a tail transfer captures its arguments before the
-        // successor ranking emits its observations), so anchor each such
-        // obligation here, where the block closes.
+        // A terminator owns any runtime index in its storage paths, so each
+        // bounds check sits at the block's end after the last operation. Tail
+        // jumps build argument paths before emitting ranking checks, so we
+        // re-anchor those bounds checks here when the block closes.
         let point = self.here()?;
         for projection in terminator.storage_uses() {
             for segment in projection.path {
@@ -157,12 +155,10 @@ impl Lowering<'_> {
         })
     }
 
-    /// Arrive at a loop head with the same scalar and storage arguments a
-    /// call would pass. Staged values are captured before their old homes
-    /// retire, and a header invariant is proved for every arrival.
-    /// control_flow.md: "Every arrival proves the predicate under
-    /// simultaneous destination-parameter to actual-argument substitution,
-    /// before destination hypotheses become available."
+    /// Jumps to a loop head with the same scalar and storage arguments a call
+    /// passes. Capture staged values before retiring old homes; every arrival
+    /// proves the header invariant under parameter-to-argument substitution
+    /// before destination assumptions take effect (`control_flow.md`).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn arrive(
         &mut self,
@@ -233,14 +229,13 @@ impl Lowering<'_> {
                     source: node,
                 });
         }
-        // The edge's `ArrivalInvariant` is minted with every other arrival's
-        // (`Lowering::arrivals`), which also lists it on the head's
-        // invariant row.
+        // `Lowering::arrivals` creates this edge's `ArrivalInvariant` and adds
+        // it to the head's invariant row.
         Ok(())
     }
 
-    /// The member and arguments of a call in terminal position whose callee
-    /// lies in this machine's call component: such a call is a jump back.
+    /// Returns the callee and arguments if a tail call targets a machine in
+    /// this call component (making it a loop jump).
     fn loops<'e>(
         &self,
         expression: &'e Expression,
@@ -258,7 +253,7 @@ impl Lowering<'_> {
         }
     }
 
-    /// One `NormalGuarantee` per `ensures` clause on this normal exit.
+    /// Emits one `NormalGuarantee` check per `ensures` clause on a normal exit.
     fn guarantee(&mut self, exit: EdgeId, source: SourceOrigin) -> Checked<()> {
         for (position, published) in self.published.clone().into_iter().enumerate() {
             let clause = self.position(position)?;
@@ -275,9 +270,8 @@ impl Lowering<'_> {
         Ok(())
     }
 
-    /// A return or tail arrival leaves every enclosing computed match.
-    /// Retain their real owner roots until the result/arguments are captured;
-    /// the ordinary affine partition disposes only the unmoved remainder.
+    /// Retires temporary roots from enclosing computed matches after a return
+    /// or tail jump captures its result or arguments.
     fn selected_temporary_cleanup(&self) -> Vec<terminal_psi::TerminalAffineCleanupAction> {
         let mut homes = Vec::new();
         for home in self
@@ -306,20 +300,17 @@ impl Lowering<'_> {
         self.guarantee(edge, source)
     }
 
-    /// A record result returns the root that holds it.
-    /// `wiki/spec/terminal-psi/calls_and_outcomes.md`, "Normal results":
-    /// a structural result is one place, apart from the scalar lane. The
-    /// plain record holds no claim, so none is returned.
+    /// Returns a record result by naming the root that holds it, separate from
+    /// the scalar return lane (`wiki/spec/terminal-psi/calls_and_outcomes.md`).
     pub(super) fn return_record(
         &mut self,
         source_root: PlaceId,
         source: SourceOrigin,
     ) -> Checked<()> {
         let no_normal_value = self.empty_owned_value(source_root);
-        // Keep the actual structural expression. Its impossible owned value
-        // supplies no normal result, whatever type the destination expects,
-        // so this edge owes no normal-return guarantee or receiver value.
-        // The checker reconstructs that classification from the real root.
+        // Keep the real structural root. An uninhabited owned value produces
+        // no normal return, so this edge needs no return guarantee or value;
+        // the checker derives that from the root.
         let edge = self.edge(
             if no_normal_value {
                 Destination::NoNormal
@@ -634,8 +625,8 @@ impl Lowering<'_> {
                 *source,
             ),
             Statement::Bind { slot, value } => {
-                // A loan or a write inside a branch may require this scalar
-                // to live in storage. Later assignments update the same place.
+                // A borrow or branch write can force this scalar into storage;
+                // later assignments write to that same place.
                 if matches!(*self.slot_mut(*slot)?, Some(Bound::Home(_))) {
                     let destination = Expression {
                         call_context: None,
@@ -731,10 +722,9 @@ impl Lowering<'_> {
                 expression,
                 discards_result,
             } => {
-                // effects.md: a proved non-returning call has no result to
-                // discard. Use the actual once-only evaluation, including its
-                // published contract, rather than predicting that from syntax
-                // or treating an inhabited result as disposable.
+                // A non-returning call produces no value to discard
+                // (`effects.md`). Rely on evaluating the expression and its
+                // contract instead of guessing from syntax.
                 match self.expression(expression)? {
                     Reached::Ended(origin) => Ok(Reached::Ended(origin)),
                     Reached::Value(_) if expression.result.is_none() || *discards_result => {
@@ -815,9 +805,8 @@ impl Lowering<'_> {
     }
 
     fn complete_value(&mut self, expression: &Expression) -> Checked<()> {
-        // A block that completes the invocation runs its statements, then
-        // completes with its value: a return, a terminal call or Unit. Its
-        // locals end with the invocation, as the body's do.
+        // A tail block runs its statements, then finishes with its value (a
+        // return, tail call, or Unit). Its locals live until the call exits.
         if let ExpressionKind::Block {
             statements, value, ..
         } = &expression.kind
@@ -838,9 +827,8 @@ impl Lowering<'_> {
             default,
         } = &expression.kind
         {
-            // The selected arm completes this invocation. Reuse the ordinary
-            // match dispatch, then transfer/clean up that arm directly rather
-            // than create a continuation after its recursive call.
+            // Finish directly inside the chosen arm instead of building a
+            // continuation block after a tail recursive call.
             let bound = self.slots.clone();
             self.dispatch_match(
                 subjects,
@@ -877,8 +865,7 @@ impl Lowering<'_> {
                 forwarded_binders,
             );
         }
-        // An arm whose every path ends at a call that never returns is
-        // complete there. Other values use their ordinary return transfer.
+        // Non-returning paths end at their call; normal values return here.
         match self.expression(expression)? {
             Reached::Ended(_) => Ok(()),
             Reached::Value(Value::Scalar(value)) => self.return_value(value, expression.source),
@@ -887,8 +874,7 @@ impl Lowering<'_> {
         }
     }
 
-    /// One branch decision on the path: the branch value equal to the Boolean
-    /// its edge took.
+    /// Builds the fact `condition == taken` for a branch edge.
     fn decision(&self, condition: ValueId, taken: bool) -> Checked<Proposition> {
         canonical::equal(
             ScalarTerm::Value {
@@ -900,19 +886,13 @@ impl Lowering<'_> {
         )
     }
 
-    /// The edge of a terminator with no normal successor, with the fate of
-    /// each conserved obligation live on it. A crash abandons them
-    /// (effects.md: "Crashes have explicit no-successor abandonment, not a
-    /// missing cleanup list"), process exit abandons them
-    /// (`Fate::Abandoned`), and a no-normal invocation consumes the loans
-    /// it carries (`dispositions`, from `invoke_no_normal`).
+    /// Creates a terminator edge with no normal successor, recording what
+    /// happens to live conserved requirements: crashes and process exits
+    /// abandon them (`Fate::Abandoned`), while non-returning calls consume
+    /// their passed borrows (`dispositions` from `invoke_no_normal`).
     ///
-    /// A `Loan` is the one conserved kind the subset mints. Every other
-    /// loan was formed for one call that returned and ended when it did, so
-    /// none but the ones in `dispositions` is live here. This lowering does
-    /// not track which obligations of any other conserved kind are live, so
-    /// one existing in the machine is refused rather than given a guessed
-    /// fate.
+    /// Only `Loan` is tracked here; any other conserved requirement in the
+    /// machine is refused rather than assigned a guessed fate.
     pub(super) fn no_successor_edge(
         &mut self,
         dispositions: Vec<Disposition>,
@@ -944,14 +924,13 @@ impl Lowering<'_> {
         Ok(edge)
     }
 
-    /// `crash Cause;`: one `CrashCoverage` obligation for this site and
-    /// cause, then the no-successor terminator. Its frontier lower bound is
-    /// empty because the subset holds no claims.
+    /// Lowers `crash Cause;` by adding a `CrashCoverage` check and a
+    /// no-successor terminator. `frontier_lower_bound` stays empty without
+    /// active claims.
     fn crash(&mut self, cause: CrashCause, source: SourceOrigin) -> Checked<()> {
-        // The site guard is the conjunction of the branch decisions before
-        // the crash, each a value equal to a Boolean. Which case a dispatch
-        // selected is not a value, so inside an arm the guard cannot be
-        // exact and the crash is refused rather than given a wider guard.
+        // The site guard conjoins prior branch decisions (`value == bool`).
+        // A case dispatch choice is not a scalar value, so we refuse crashes
+        // inside case arms rather than emit an over-broad guard.
         if !self.selected.is_empty() {
             return Err(refuse(
                 self.id,
@@ -983,8 +962,8 @@ impl Lowering<'_> {
         })
     }
 
-    /// Both outcomes carry the same sum type through the ordinary structural
-    /// join. The discriminant and payloads are already evaluated SSA values.
+    /// Joins two branches that build variants of the same sum type from
+    /// already-evaluated SSA values.
     pub(super) fn select_cases(
         &mut self,
         condition: ValueId,
@@ -1006,12 +985,9 @@ impl Lowering<'_> {
         self.join(arrivals, Some(ValueType::record(record)), source, before)
     }
 
-    /// Continuing match arms supply one value to the same block telescope.
-    /// Structural values use its ordinary ownership transfer; scalar values
-    /// use its scalar lane. An arm that ends at a nonreturning call supplies
-    /// no arrival, so it creates neither a result nor a cleanup successor.
-    /// A `result_type` of `None` is a Unit match, whose arms all complete
-    /// with Unit.
+    /// Lowers a value-producing `match` whose continuing arms jump to one join
+    /// block (or complete with Unit when `result_type` is `None`). Non-returning
+    /// arms end at their call and add no join edge.
     pub(super) fn match_value(
         &mut self,
         subjects: &[crate::body::MatchOperand],
@@ -1034,10 +1010,9 @@ impl Lowering<'_> {
         )
     }
 
-    /// Lower the selected leaves into the caller's continuation. A nested
-    /// match in scalar or Unit tail position has the same continuation as
-    /// its enclosing arm. Each leaf then delivers its value and its own
-    /// reaching storage writes on one actual incoming edge.
+    /// Lowers match arms directly into the caller's join block. Nested scalar
+    /// or Unit matches share that join so each leaf supplies its own incoming
+    /// edge and storage writes.
     fn match_arrivals(
         &mut self,
         subjects: &[crate::body::MatchOperand],
@@ -1064,9 +1039,9 @@ impl Lowering<'_> {
         )? {
             arrivals.ended = Some(call);
         }
-        // A final nonreturning arm can leave no current block even if an
-        // earlier leaf continued. An enclosing case dispatch inspects this
-        // state when retaining invalidations from its selected arm.
+        // A final non-returning arm clears `self.current` even when an earlier
+        // arm continued. Restore the last continuing block so an enclosing case
+        // dispatch keeps its invalidations.
         if let Some(&(block, point, _)) = arrivals.values[first..].last() {
             self.current = Some(block);
             self.point = Some(point);
@@ -1074,9 +1049,8 @@ impl Lowering<'_> {
         Ok(())
     }
 
-    /// Evaluate the selector once and enter each authored arm with its exact
-    /// case/decision facts. The caller owns whether that arm joins a value or
-    /// completes the invocation; dispatch itself introduces no continuation.
+    /// Evaluates match subjects once and enters each arm with its branch facts.
+    /// The `finish` callback decides whether arms join or return.
     fn dispatch_match(
         &mut self,
         subjects: &[crate::body::MatchOperand],
@@ -1086,9 +1060,14 @@ impl Lowering<'_> {
         mut finish: impl FnMut(&mut Self, &Expression, &[PlaceId]) -> Checked<()>,
     ) -> Evaluation<()> {
         if let [subject] = subjects
-            && arms
+            && (arms
                 .iter()
                 .any(|(selector, _)| matches!(selector, Selector::Case(_)))
+                // A record match left with no arm still dispatches on its
+                // tag: each case it cannot exclude must be refused by name.
+                || (arms.is_empty()
+                    && default.is_none()
+                    && matches!(subject.value.result, Some(ValueType::Record(..)))))
         {
             let cases = arms
                 .iter()
@@ -1149,11 +1128,9 @@ impl Lowering<'_> {
         result
     }
 
-    /// Select a tag before touching its payload, then test that case's
-    /// alternatives in authored order. Alternatives for other tags cannot
-    /// match, so their tests are neither evaluated nor copied into this block.
-    /// A failed predicate retains the subject and falls through; only the
-    /// selected target transfers or retires it.
+    /// Branches on the sum tag first, then tests only that tag's guarded arms
+    /// in source order. Failed guards keep the subject live and fall through;
+    /// only the matching arm moves or retires it.
     fn case_decisions<'a, T: 'a>(
         &mut self,
         subject: &Expression,
@@ -1268,10 +1245,8 @@ impl Lowering<'_> {
                         obligation: None,
                     });
                 };
-                // Every false arrival reaches the same authored wildcard.
-                // No payload parameter or ownership transfer crosses this
-                // join: normal guards update the existing homes, and the
-                // captured subject remains the same live storage.
+                // Failed guards jump to the shared wildcard block without
+                // moving ownership; the captured subject stays live in place.
                 for (retained, incoming) in fallback_selected.iter_mut().zip(&self.selected) {
                     retained.retain_invalidation(incoming);
                 }
@@ -1309,9 +1284,8 @@ impl Lowering<'_> {
         Ok(ended.map_or(Reached::Value(()), Reached::Ended))
     }
 
-    /// Scalar values and Boolean conditions retain their authored order and decisions. A pattern
-    /// that ends control preserves any earlier completed arms through the
-    /// caller's ordinary value-arrival or invocation-completion owner.
+    /// Lowers scalar and guard arms in source order. A non-returning guard
+    /// leaves earlier completed arms intact in the caller.
     fn ordered_match(
         &mut self,
         tested: Option<(ValueId, ScalarType)>,
@@ -1380,9 +1354,8 @@ impl Lowering<'_> {
             if final_arm {
                 let here = self.current()?;
                 self.establish_final_test(condition, pattern.source)?;
-                // The final test proves coverage on arrivals left by the
-                // preceding decision. Record where those arrivals first
-                // become impossible so the authored arm retains its warning.
+                // Record the prior decision block so unreachable-arm warnings
+                // point to where the remaining paths first became impossible.
                 let (entry, decision) = match decided_in {
                     Some(previous) => (here, previous),
                     None => (self.current()?, here),
@@ -1436,8 +1409,8 @@ impl Lowering<'_> {
         Ok(Reached::Value(()))
     }
 
-    /// Establish each conjunct on the remaining arrivals before inspecting
-    /// the next one, including payload reads that require a selected case.
+    /// Proves each `and`-clause in order so later clauses can rely on earlier
+    /// ones (such as case-tag checks before payload reads).
     fn establish_final_guard(&mut self, guard: &Expression) -> Evaluation<()> {
         for test in logical_operands(guard, true) {
             let condition = continuing!(self.scalar(test));
@@ -1447,8 +1420,7 @@ impl Lowering<'_> {
         Ok(Reached::Value(()))
     }
 
-    /// Prove the final Boolean test on its incoming edge. A value pattern's
-    /// test is the equality result, whose carrier can differ from the pattern's.
+    /// Proves the final Boolean guard is true on the incoming edge.
     fn establish_final_test(&mut self, condition: ValueId, source: SourceOrigin) -> Checked<()> {
         let Some(row) = self.tables.values.get(condition) else {
             return Err(self.internal("final dispatch test has no value"));
@@ -1470,9 +1442,8 @@ impl Lowering<'_> {
         Ok(())
     }
 
-    /// Records an authored arm's entry and the decision point preceding it.
-    /// A shared wildcard may have several arrivals from that dispatch; the
-    /// checker compares facts before the decision and at the joined entry.
+    /// Records an arm's entry block and its preceding decision block so the
+    /// checker can detect dead branches.
     fn authored_arm(
         &mut self,
         block: BlockId,
@@ -1491,11 +1462,11 @@ impl Lowering<'_> {
         });
     }
 
-    /// One arm of a value-position `match`, lowered in the open block: its
-    /// value and where it arrives from, or the call at which it ended.
+    /// Lowers one value-producing `match` arm and records its arrival or
+    /// non-returning call in `arrivals`.
     fn arm(&mut self, value: &Expression, arrivals: &mut Arrivals) -> Checked<()> {
-        // A structural result has an ownership transfer of its own.
-        // Scalar and Unit results can go directly to the enclosing join.
+        // Structural results need their own ownership transfer; scalar and
+        // Unit arms can flatten directly into the enclosing join.
         let mut value = value;
         if matches!(value.result, None | Some(ValueType::Scalar(..))) {
             while let ExpressionKind::Block {
@@ -1528,16 +1499,15 @@ impl Lowering<'_> {
         }
         match self.expression(value)? {
             Reached::Value(value) => {
-                // This leaf completed every enclosing tail match. Retire its
-                // computed subjects from the innermost to the outermost, on
-                // their own normal edges, before observing shared storage.
+                // Retire temporary match subjects from innermost to outermost
+                // before jumping to the join block.
                 for &(home, source) in arrivals.temporaries.iter().rev() {
                     self.retire_homes(&[home], source)?;
                 }
                 let block = self.current()?;
                 if !self.tables.mutable_omission_constructions.is_empty() {
-                    // A block may bind an existing owner under another name.
-                    // Only storage introduced after the split can end here.
+                    // Only retire storage created inside this arm, not outer
+                    // owners rebound under a new name.
                     let start = self.tables.omission_scope_exits.len();
                     for bound in self.slots.iter().flatten() {
                         if let Bound::Record(place) = bound
@@ -1555,10 +1525,8 @@ impl Lowering<'_> {
         Ok(())
     }
 
-    /// Each returning match arm passes its result into this block. A Unit
-    /// match has no result parameter. An immediate read of storage written
-    /// in the arms can pass another scalar value into the join. Nonreturning
-    /// arms end at their call, and a match with no returning arm has no join.
+    /// Creates the join block for returning match arms and jumps each arm into
+    /// it. Returns `Reached::Ended` if no arm continues.
     fn join(
         &mut self,
         arrivals: Arrivals,
@@ -1594,8 +1562,8 @@ impl Lowering<'_> {
                     },
                     record,
                 )?;
-                // Every arm delivers the match's one type, domains included;
-                // the checker holds each arrival to them.
+                // Every arm must match this type and its domains; the checker
+                // verifies each arrival.
                 let (qualifications, projected_qualifications) =
                     self.memberships(record, qualification)?;
                 let parameter = StructuralParameterDeclaration {
@@ -1623,12 +1591,9 @@ impl Lowering<'_> {
                     })?
                     .structural_parameters
                     .push(parameter);
-                // Name what the joined value holds at the join, so the
-                // checker relates each of its leaves, such as a view's
-                // length, to what every arm delivered (`joins::infer`). A
-                // copy of the joined value into a local, which an affine
-                // view needs, then reads those names rather than an
-                // arrival-dependent producer.
+                // Name the joined value's leaves (such as view lengths) so
+                // `joins::infer` relates them to every incoming arm and later
+                // copies read those joined names.
                 let named = self.exact_root(place)?;
                 self.name_contents(named, ValueType::record(record))?;
                 Value::Record(place)
@@ -1670,16 +1635,10 @@ impl Lowering<'_> {
         Ok(Reached::Value(result))
     }
 
-    /// Prove a cast's conditions before continuing in a block that records
-    /// them. Domain addition and exact carrier conversion share this step;
-    /// the block parameter keeps the operand's existing value. control_flow.md:
-    /// "Every arrival proves the predicate under simultaneous
-    /// destination-parameter to actual-argument substitution, before
-    /// destination hypotheses become available." The edge is therefore
-    /// where the cast's obligation is owed (domains.md: "Has predicates |
-    /// Prove them for this value."), and the block is where the result is
-    /// known to satisfy them. Nothing is computed: the parameter is the
-    /// operand's value.
+    /// Jumps to a new block whose invariant proves `clauses` for `operand` on
+    /// the incoming edge and assumes them on entry (`control_flow.md`,
+    /// `domains.md`). Used for domain casts and exact conversions; no runtime
+    /// work runs because the block parameter receives `operand` unchanged.
     pub(super) fn establish_predicates(
         &mut self,
         operand: ValueId,
@@ -1706,10 +1665,9 @@ impl Lowering<'_> {
         );
         self.parameter(established, result, scalar_type)?;
         let original = self.declared_qualification(operand)?;
-        // A predicate-free qualification removal or arithmetic-policy change
-        // passes the same value without adding a domain predicate or issuance
-        // obligation. Keep it in ordinary join scope so the dominating
-        // operand's facts remain available at the result.
+        // Dropping a domain or changing arithmetic policy adds no new proof
+        // check; keep it in normal join scope so prior facts on the operand
+        // remain available on the result.
         let preserves_value_scope =
             original != qualification && qualification.domains.is_subset_of(&original.domains);
         let mut actuals = Vec::with_capacity(1 + const_values.len());
@@ -1740,8 +1698,8 @@ impl Lowering<'_> {
                 .scalar_sets_differ(id, scalar_type, original, qualification)?;
         self.control_scalar_uses.push((scalar_type, original));
         self.control_scalar_uses.push((scalar_type, qualification));
-        // A logical predicate needs an ordinary same-value edge. Publish a
-        // membership coercion only when the declared membership set changes.
+        // Record a membership coercion only when the declared domain set
+        // actually changes.
         if sets_differ {
             self.coercions
                 .push(terminal_psi::ScalarQualificationCoercion {
@@ -1756,7 +1714,10 @@ impl Lowering<'_> {
         Ok(result)
     }
 
-    fn declared_qualification(&self, value: ValueId) -> Checked<crate::body::Qualification> {
+    pub(in crate::lower) fn declared_qualification(
+        &self,
+        value: ValueId,
+    ) -> Checked<crate::body::Qualification> {
         self.value_qualifications
             .get((value.get() - 1) as usize)
             .copied()
@@ -1786,9 +1747,9 @@ impl Lowering<'_> {
         Ok(())
     }
 
-    /// A chain of one connective shares its result join. Each short-circuit
-    /// edge passes the deciding operand, so the continuing edge retains its
-    /// guard facts until the next operand is evaluated.
+    /// Lowers a chain of `and` or `or` into one join block. Short-circuit
+    /// edges pass the deciding value while continuing paths keep its branch
+    /// fact for the next operand.
     pub(super) fn short_circuit(
         &mut self,
         conjunction: bool,
@@ -1826,7 +1787,7 @@ impl Lowering<'_> {
             };
             self.branch(decided, when_true, when_false, decision_source)?;
             self.enter(evaluate_right);
-            // A nonreturning operand ends only its continuing path.
+            // A non-returning operand ends only the continuing path.
             let Reached::Value(value) = self.scalar(operand)? else {
                 break;
             };
@@ -1849,8 +1810,8 @@ impl Lowering<'_> {
     }
 }
 
-/// Visit the operands of one connective in source order. Other connectives
-/// are values in this chain and retain their own short-circuit evaluation.
+/// Yields operands of a flattened `and` or `or` chain in source order; nested
+/// chains of the opposite connective stay intact.
 fn logical_operands(root: &Expression, conjunction: bool) -> impl Iterator<Item = &Expression> {
     let mut first = Some(root);
     let mut pending = Vec::new();
@@ -1870,9 +1831,8 @@ fn logical_operands(root: &Expression, conjunction: bool) -> impl Iterator<Item 
     })
 }
 
-/// The arms of a value-position `match` lowered so far: for each that
-/// arrives, its open block, program point and value; and the last call at
-/// which an arm ended instead.
+/// Tracks lowered arms of a value-producing `match`: continuing arms and the
+/// last non-returning call, if any.
 #[derive(Default)]
 struct Arrivals {
     outer_roots: usize,

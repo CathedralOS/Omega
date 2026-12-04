@@ -1,4 +1,10 @@
-# Omega
+<p align="center">
+  <img alt="Omega — High Performance · Proof-Checked · Systems Language" src="wiki/assets/readme/hero-dark.svg#gh-dark-mode-only" width="900"><img alt="Omega — High Performance · Proof-Checked · Systems Language" src="wiki/assets/readme/hero-light.svg#gh-light-mode-only" width="900">
+</p>
+
+<p align="center">
+<a href="wiki/language_guide/language_guide.md#gh-dark-mode-only"><img alt="Language Guide" src="wiki/assets/readme/nav-guide-dark.svg" width="126"></a><a href="wiki/language_guide/language_guide.md#gh-light-mode-only"><img alt="Language Guide" src="wiki/assets/readme/nav-guide-light.svg" width="126"></a>&nbsp;<a href="wiki/README.md#gh-dark-mode-only"><img alt="Specification" src="wiki/assets/readme/nav-spec-dark.svg" width="126"></a><a href="wiki/README.md#gh-light-mode-only"><img alt="Specification" src="wiki/assets/readme/nav-spec-light.svg" width="126"></a>&nbsp;<a href="samples#gh-dark-mode-only"><img alt="Examples" src="wiki/assets/readme/nav-samples-dark.svg" width="126"></a><a href="samples#gh-light-mode-only"><img alt="Examples" src="wiki/assets/readme/nav-samples-light.svg" width="126"></a>&nbsp;<a href="https://cathedralos.github.io/Omega/status/#gh-dark-mode-only"><img alt="Compiler Status" src="wiki/assets/readme/nav-status-dark.svg" width="126"></a><a href="https://cathedralos.github.io/Omega/status/#gh-light-mode-only"><img alt="Compiler Status" src="wiki/assets/readme/nav-status-light.svg" width="126"></a>&nbsp;<a href="wiki/drafts/measurements/README.md#gh-dark-mode-only"><img alt="Measurements" src="wiki/assets/readme/nav-metrics-dark.svg" width="126"></a><a href="wiki/drafts/measurements/README.md#gh-light-mode-only"><img alt="Measurements" src="wiki/assets/readme/nav-metrics-light.svg" width="126"></a>&nbsp;<a href="tools/vscode-omega/README.md#gh-dark-mode-only"><img alt="IDE Extension" src="wiki/assets/readme/nav-vscode-dark.svg" width="126"></a><a href="tools/vscode-omega/README.md#gh-light-mode-only"><img alt="IDE Extension" src="wiki/assets/readme/nav-vscode-light.svg" width="126"></a>
+</p>
 
 Omega is a systems language built around explicit state machines, mathematical proofs, and ownership of memory and resources. Its design aims to rule out classes of bugs while delivering C-level performance.
 
@@ -20,17 +26,14 @@ Additionally, Omega can serve as a native language, interpreted language, or emb
 - Pull in Omega as a package to embed it as a scripting language
 
 **Pre-Alpha.** The Rust compiler is under active development. The language
-design is ahead of its implementation; native support is not finished.
+design is ahead of its implementation; native support is not finished. ([Contributing](#development))
 
-[Language guide](wiki/language_guide/language_guide.md) ·
-[Specification](wiki/README.md#current-specification-subjects) ·
-[Examples](samples) ·
-[Compiler status](https://cathedralos.github.io/Omega/status/) ·
-[Measurements](wiki/drafts/measurements/README.md) ·
-[VS Code extension](tools/vscode-omega/README.md) ·
-[Contributing](#development)
+<a id="language-overview"></a>
+<p align="center">
+  <img alt="Part I — Language Overview" src="wiki/assets/readme/part-overview-dark.svg#gh-dark-mode-only" width="900"><img alt="Part I — Language Overview" src="wiki/assets/readme/part-overview-light.svg#gh-light-mode-only" width="900">
+</p>
 
-## Failures Omega addresses
+### Failures Omega addresses &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
 
 These are design guarantees, within the stated trust boundaries:
 
@@ -51,7 +54,7 @@ These guarantees rely on the contracts of external code and hardware. Calling
 from Omega does not make safe a foreign function that lies about its memory
 access, or an OS that breaks its contract.
 
-## Machines
+### Machines &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
 
 A machine defines behavior, its inputs, and its contract. It can look like an
 ordinary function, but its contract is checked across calls. Here division may
@@ -106,7 +109,8 @@ tail loops carry values and ownership without growing the call stack.
 [Machines](wiki/language_guide/chapter_3_machines.md)
 [Nested machines and transitions](wiki/language_guide/chapter_4_nested_machines_transitions.md)
 
-## Data
+### Data &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
+
 The `data` keyword is the only way to describe data in Omega. A declaration
 holds fields or cases, never both. Common fields belong in a record holding
 a sum:
@@ -150,7 +154,7 @@ Nesting `Operation` scopes its name; the `op` field stores its value. See
 [data decomposition](wiki/spec/language/patterns.md#data-and-case-decomposition)
 and [irrefutable bindings](wiki/spec/language/patterns.md#irrefutable-data-bindings).
 
-## Domains and invariants
+### Domains and invariants &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
 
 The data declaration's `requires` keeps every valid player's health
 between 0 and 100. Named domains describe further facts: a player may respawn only
@@ -206,9 +210,10 @@ implementation.
 [Invariant windows](wiki/language_guide/chapter_11_invariant_windows.md) ·
 [Mathematical proofs](wiki/language_guide/chapter_10_compile_time_proofs.md)
 
-## Advanced Data
+### Advanced Data &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
 
 Suppose commands are sent as data. GetUser should produce a User, CountUsers a u64, and DeleteUser a bool indicating whether a user was deleted. A more complex declaration adds common metadata, stable identities for serialization, and GADT (generalized algebraic data type) constraints tying each command to its result type:
+
 ```omega
 data Command<T>
 requires
@@ -273,7 +278,7 @@ let user_c: CLayout<User>;
 The numbered Command schema with its nested sum is not automatically eligible for that C-record policy. A library can instead encode it as protobuf using explicit byte storage and checked encode and decode operations; variable-length encoding is not just a fixed C-style layout.
 [Layouts](wiki/spec/layouts/plans.md) · [Codecs](wiki/spec/layouts/codecs.md)
 
-## Reach Reporting
+### Reach Reporting &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
 
 A save-game operation needs to write its supplied file. It does not need to
 upload the save or launch another process:
@@ -300,7 +305,7 @@ control to its executor. Dropping `?` (`blocks` or `suspends`) asserts the
 operation always blocks or suspends on every normal path, while omitting them
 promises neither happens. Neither grants extra service access.
 
-## Trust Boundaries
+### Trust Boundaries &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
 
 Omega can check calls into a foreign library, but it cannot prove that the
 library obeys its declared contract.
@@ -350,7 +355,7 @@ controls what it can do. [Windows requirement](source/library/system/targets/win
 See [foreign bindings](wiki/spec/build/foreign_bindings.md#build-owned-native-binding)
 and [reach contracts](wiki/spec/language/effects.md).
 
-## Checked Inline Assembly
+### Checked Inline Assembly &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
 
 Omega supports checkable inline assembly. You may only write assembly that the
 compiler can prove is safe.
@@ -401,7 +406,7 @@ leaves an unproved memory access.
 `jmp` branches. Both targets of a conditional jump are explicit, and register
 clobbers are inferred.
 
-## Hardware access
+### Hardware access &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
 
 Memory of the same size does not always allow the same operations.
 Assume the platform's `DeviceRegisters` domain selects a policy for a
@@ -447,28 +452,7 @@ and [provider selection under build policy](wiki/language_guide/chapter_19_capab
 [Device loans](wiki/spec/resources/device_access.md) ·
 [Concurrency](wiki/language_guide/chapter_18_concurrency.md)
 
-## Fleet orchestration
-
-Since an Omega Application can use the compiler as a library, a normal Omega app can orchestrate complex multi-binary build flows.
-
-For instance, an orchestrator can build a fleet of services while checking how they fit together. Each service owns its build. The release application owns the connections between services and the rules those connections must satisfy.
-
-Suppose the public API must be able to reach My Account, and every route there must pass through Authorization.
-
-```mermaid
-flowchart LR
-    api[Public API] --> auth[Authorization] --> account[My Account]
-    api -. direct bypass .-> account
-    api -.-> log[Logging] -. indirect bypass .-> account
-```
-
-The release application asks each checked build which outgoing operations its entry points can invoke, including calls through helpers, callbacks, and selected providers. It combines those answers with its endpoint bindings and checks two things: **a route to My Account exists**, and **removing Authorization leaves no route**. Disconnecting My Account entirely fails the first. Both illegal paths fail the second check.
-
-Of course, the guarantee depends on what each service can actually reach. If the API receives an unrestricted socket that can connect to My Account, the release application cannot rule out a bypass. If the installed transport confines the API to its declared peers, the check can use that guarantee.
-
-[Querying outgoing operations from a checked entry](wiki/spec/build/declarations.md#outgoing-operations-from-a-checked-entry)
-
-## Omega's big bets
+### Omega's big bets &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
 
 | The bet | How Omega helps |
 | --- | --- |
@@ -480,7 +464,81 @@ Of course, the guarantee depends on what each service can actually reach. If the
 | Coding intelligence becomes powerful and cheap. | Design around checking abundant generated code, not merely making it easier to write. |
 | Waste becomes unacceptable. | Stop treating garbage collection, emulation, and layers of bloat as unavoidable costs. |
 
-## Installation
+<a id="libraries-and-orchestration"></a>
+<p align="center">
+  <img alt="Part II — Libraries &amp; Orchestration" src="wiki/assets/readme/part-libraries-dark.svg#gh-dark-mode-only" width="900"><img alt="Part II — Libraries &amp; Orchestration" src="wiki/assets/readme/part-libraries-light.svg#gh-light-mode-only" width="900">
+</p>
+
+### Fleet orchestration &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
+
+Since an Omega Application can use the compiler as a library, a normal Omega app can orchestrate complex multi-binary build flows.
+
+For instance, an orchestrator can build a fleet of services while checking how they fit together. Each service owns its build. The release application owns the connections between services and the rules those connections must satisfy.
+
+Suppose the public API must be able to reach My Account, and every route there must pass through Authorization.
+
+<p align="center">
+  <img alt="Orchestration Reachability Proof: Public API to Authorization to My Account, with direct and Logging bypasses blocked" src="wiki/assets/readme/plate-fleet-dark.svg#gh-dark-mode-only" width="900"><img alt="Orchestration Reachability Proof: Public API to Authorization to My Account, with direct and Logging bypasses blocked" src="wiki/assets/readme/plate-fleet-light.svg#gh-light-mode-only" width="900">
+</p>
+
+The release application asks each checked build which outgoing operations its entry points can invoke, including calls through helpers, callbacks, and selected providers. It combines those answers with its endpoint bindings and checks two things: **a route to My Account exists**, and **removing Authorization leaves no route**. Disconnecting My Account entirely fails the first. Both illegal paths fail the second check.
+
+Of course, the guarantee depends on what each service can actually reach. If the API receives an unrestricted socket that can connect to My Account, the release application cannot rule out a bypass. If the installed transport confines the API to its declared peers, the check can use that guarantee.
+
+[Querying outgoing operations from a checked entry](wiki/spec/build/declarations.md#outgoing-operations-from-a-checked-entry)
+
+### Compiler Pipeline &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
+
+Omega checks source and publishes **Psi** in memory. The same compilation can
+pass that program directly to the native compiler or prepare it for the Psi
+interpreter. Use `--emit-psi` to save a portable `.psi` file for a later invocation.
+
+<p align="center">
+  <img alt="Omega Compiler Pipeline: Omega Source to Checked Psi to Native Code (Native Execution) and Interpreter (Sandboxed Execution)" src="wiki/assets/readme/plate-pipeline-dark.svg#gh-dark-mode-only" width="900"><img alt="Omega Compiler Pipeline: Omega Source to Checked Psi to Native Code (Native Execution) and Interpreter (Sandboxed Execution)" src="wiki/assets/readme/plate-pipeline-light.svg#gh-light-mode-only" width="900">
+</p>
+
+Psi is the portable output of source checking. A consumer reuses the checks a
+trusted compiler made on that exact artifact; the interpreter enforces
+operation safety and installed host permissions. When an artifact may run, and
+what future untrusted interpretation requires, are defined in the
+[product contract](wiki/spec/terminal-psi/product.md#publication-and-separate-consumption).
+The [Build test comparison contract](wiki/spec/build/testing.md#comparing-native-and-psi-tests)
+covers termination, stdout, stderr and outputs declared by the test.
+The compiler's transformations are still trusted; native/Psi agreement covers
+only the tested inputs and observations.
+[Follow the pipeline →](source-rust/subsystems/compiler/README.md)
+
+The separate [bootstrap chain](bootstrap/README.md) aims to build the compiler
+from a small auditable starting point. You do not need it to work on the Rust
+implementation.
+
+<a id="development"></a>
+<p align="center">
+  <img alt="Part III — Development" src="wiki/assets/readme/part-development-dark.svg#gh-dark-mode-only" width="900"><img alt="Part III — Development" src="wiki/assets/readme/part-development-light.svg#gh-light-mode-only" width="900">
+</p>
+
+Current work puts finishing the Rust compiler ahead of self-hosting and the
+bootstrap. The [compiler board](TASKS.md),
+[optimizer board](TASKS_OPTIMIZER.md), and
+[completion criteria](wiki/drafts/reference/rust_compiler_completion.md) describe the work.
+
+Read [repository conventions](AGENTS.md#conventions-and-workflow) before changing
+code. [Local testing](wiki/development/testing.md) covers focused checks and supported
+development hosts.
+
+### Explore &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
+
+| If you want to… | Start here |
+| --- | --- |
+| Learn the language | [Language guide](wiki/language_guide/language_guide.md) |
+| Look up an exact rule | [Language and toolchain specification](wiki/README.md) |
+| Explore programs and library code | [Samples](samples) · [Bundled library](source/library) |
+| Work on the current compiler | [Rust implementation](source-rust/README.md) |
+| Read the self-hosted compiler sources | [Product source](source/README.md) |
+| Understand bootstrap and trust | [Bootstrap](bootstrap/README.md) |
+| Discuss a language change | [Proposals](wiki/proposals/README.md) · [Open decisions](OWNER_QUESTIONS.md) |
+
+### Installation &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
 
 Published experimental bundles do not require Rust or a native linker.
 On Apple Silicon macOS or Linux with Homebrew:
@@ -493,7 +551,7 @@ Windows and other archive installs: [download a prerelease](https://github.com/C
 See [installation, a first native program, and upgrades](wiki/installation.md)
 for supported hosts and instructions. Initial releases are unsigned and experimental.
 
-## Building from source
+### Building from source &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
 
 Install Rust with `rustup`, clone this repository, and run from its root.
 The checked-in toolchain file selects the required Rust version.
@@ -535,61 +593,7 @@ Its instructions separate the intended result from current compiler
 limitations. The [command-line contract](wiki/spec/build/command_line.md) defines
 subsystem routing, optional source rewriting and independent validator selection.
 
-## Compiler Pipeline
-
-Omega checks source and publishes **Psi** in memory. The same compilation can
-pass that program directly to the native compiler or prepare it for the Psi
-interpreter. Use `--emit-psi` to save a portable `.psi` file for a later invocation.
-
-```mermaid
-flowchart LR
-    source["Omega source"] --> psi["Psi intermediate representation"]
-    psi --> native["Native code"]
-    psi --> interpret["Interpreter"]
-```
-
-Psi is the portable output of source checking. A consumer reuses the checks a
-trusted compiler made on that exact artifact; the interpreter enforces
-operation safety and installed host permissions. When an artifact may run, and
-what future untrusted interpretation requires, are defined in the
-[product contract](wiki/spec/terminal-psi/product.md#publication-and-separate-consumption).
-The [Build test comparison contract](wiki/spec/build/testing.md#comparing-native-and-psi-tests)
-covers termination, stdout, stderr and outputs declared by the test.
-The compiler's transformations are still trusted; native/Psi agreement covers
-only the tested inputs and observations.
-[Follow the pipeline →](source-rust/subsystems/compiler/README.md)
-
-The separate [bootstrap chain](bootstrap/README.md) aims to build the compiler
-from a small auditable starting point. You do not need it to work on the Rust
-implementation.
-
-## Explore
-
-| If you want to… | Start here |
-| --- | --- |
-| Learn the language | [Language guide](wiki/language_guide/language_guide.md) |
-| Look up an exact rule | [Language and toolchain specification](wiki/README.md) |
-| Explore programs and library code | [Samples](samples) · [Bundled library](source/library) |
-| Work on the current compiler | [Rust implementation](source-rust/README.md) |
-| Read the self-hosted compiler sources | [Product source](source/README.md) |
-| Understand bootstrap and trust | [Bootstrap](bootstrap/README.md) |
-| Discuss a language change | [Proposals](wiki/proposals/README.md) · [Open decisions](OWNER_QUESTIONS.md) |
-
-## Development
-
-Current work puts finishing the Rust compiler ahead of self-hosting and the
-bootstrap. The [compiler board](TASKS.md),
-[optimizer board](TASKS_OPTIMIZER.md), and
-[completion criteria](wiki/drafts/reference/rust_compiler_completion.md) describe the work.
-
-Read [repository conventions](AGENTS.md#conventions-and-workflow) before changing
-code. [Local testing](wiki/development/testing.md) covers focused checks and supported
-development hosts.
-
-Code kept for reference or piecemeal migration lives in the repository-root
-`_recycling/` directory, organized by its former owner. [Archive index](_recycling/README.md)
-
-## License
+### License &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
 
 Licensed under either of
 
@@ -601,3 +605,7 @@ at your option.
 Unless you explicitly state otherwise, any contribution intentionally submitted
 for inclusion in this repository shall be dual licensed as above, without any
 additional terms or conditions.
+
+<p align="center">
+  <img alt="Omega Cathedral Colonnade Footer" src="wiki/assets/readme/footer-portal-dark.svg#gh-dark-mode-only" width="900"><img alt="Omega Cathedral Colonnade Footer" src="wiki/assets/readme/footer-portal-light.svg#gh-light-mode-only" width="900">
+</p>

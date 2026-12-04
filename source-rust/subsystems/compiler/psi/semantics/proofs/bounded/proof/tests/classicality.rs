@@ -1,6 +1,6 @@
 use super::{AcceptedProofRule, ProofRuleFoundation};
 
-const ALL: [AcceptedProofRule; 37] = [
+const ALL: [AcceptedProofRule; 39] = [
     AcceptedProofRule::IeeeFloatOrderChain,
     AcceptedProofRule::FloatMeaningNormalization,
     AcceptedProofRule::FloatIntegerConversion,
@@ -21,6 +21,7 @@ const ALL: [AcceptedProofRule; 37] = [
     AcceptedProofRule::IntegerOrderWeakening,
     AcceptedProofRule::IntegerOrderDiscreteness,
     AcceptedProofRule::IntegerMathOrderTranslation,
+    AcceptedProofRule::IntegerMultiplyOrder,
     AcceptedProofRule::IntegerOrderAntisymmetry,
     AcceptedProofRule::IntegerSubtractOrder,
     AcceptedProofRule::IntegerAddOrder,
@@ -31,6 +32,7 @@ const ALL: [AcceptedProofRule; 37] = [
     AcceptedProofRule::IntegerAffineBound,
     AcceptedProofRule::IntegerRemainderWithinDividend,
     AcceptedProofRule::IntegerQuotientAtMostDividend,
+    AcceptedProofRule::IntegerBitwiseLiteralWithinPrefix,
     AcceptedProofRule::IntegerMultipleRemainder,
     AcceptedProofRule::IntegerExactAddDefinitionBound,
     AcceptedProofRule::IntegerExactSubtractDefinitionBound,
@@ -73,6 +75,7 @@ fn exactly_the_bound_rules_and_axiom_citation_carry_axiom_rosters() {
                     | AcceptedProofRule::IntegerAffineBound
                     | AcceptedProofRule::IntegerRemainderWithinDividend
                     | AcceptedProofRule::IntegerQuotientAtMostDividend
+                    | AcceptedProofRule::IntegerBitwiseLiteralWithinPrefix
                     | AcceptedProofRule::IntegerMultipleRemainder
                     | AcceptedProofRule::IntegerExactAddDefinitionBound
                     | AcceptedProofRule::IntegerExactSubtractDefinitionBound
@@ -91,8 +94,10 @@ fn only_rules_admitted_as_provisional_are_marked_so() {
             rule.is_provisional(),
             matches!(
                 rule,
-                AcceptedProofRule::IntegerRemainderWithinDividend
+                AcceptedProofRule::IntegerMultiplyOrder
+                    | AcceptedProofRule::IntegerRemainderWithinDividend
                     | AcceptedProofRule::IntegerQuotientAtMostDividend
+                    | AcceptedProofRule::IntegerBitwiseLiteralWithinPrefix
                     | AcceptedProofRule::IntegerMultipleRemainder
                     | AcceptedProofRule::IntegerPowerOfTwoOrder
                     | AcceptedProofRule::IeeeFloatOrderChain

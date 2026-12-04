@@ -1,7 +1,7 @@
 //! Resolve private scalar accesses to the allocation and element they observe. A
 //! byte field, a typed slice, and a direct array projection can select the same home.
-use super::{Bindings, Location, ScalarFact, Storage, Stored, field_location};
-use semantic_vocabulary::{IntegerValue, ValueId};
+use super::{Bindings, Location, Storage, Stored, field_location};
+use semantic_vocabulary::ValueId;
 use terminal_psi::{Operation, OperationKind, StructuralPathSegment};
 
 pub(super) enum Access {
@@ -27,7 +27,7 @@ pub(super) fn resolve(
         )
     };
     let element = |view: Option<Location>, index, path: &[StructuralPathSegment]| {
-        memory.view_element(&view?, bindings.values.get(index).copied(), path)
+        memory.view_element(&view?, bindings.contents(index), path)
     };
     use OperationKind::*;
     Some(match kind {
@@ -46,14 +46,21 @@ pub(super) fn resolve(
             ..
         } => Access::Write(place(*destination, path, Some(*field)), *value),
         ByteSequenceRead { source, index, .. } => {
-            Access::Read(element(place(*source, &[], None), index, &[]))
+            Access::Read(element(place(source.place, &source.path, None), index, &[]))
         }
         ByteSequenceWrite {
             destination,
             index,
             value,
             ..
-        } => Access::Write(element(place(*destination, &[], None), index, &[]), *value),
+        } => Access::Write(
+            element(
+                place(destination.place, &destination.path, None),
+                index,
+                &[],
+            ),
+            *value,
+        ),
         ElementViewRead {
             source,
             index,
@@ -117,13 +124,13 @@ impl Access {
     ) -> Option<()> {
         match self {
             Self::Write(location, value) => {
-                memory.set(&location?, bindings.values.get(&value).copied().into());
+                memory.set(&location?, bindings.contents(&value));
             }
             Self::Read(location) => {
                 let result = op.result.scalar()?;
                 if let Some(location) = location
                     && !location.includes_shared()
-                    && let Some(value) = memory.get(&location).scalar(result.scalar_type)
+                    && let Some(value) = memory.get(&location).scalar_snapshot(result.scalar_type)
                 {
                     bindings.values.insert(result.id, value);
                 }
@@ -131,13 +138,12 @@ impl Access {
             Self::Length(location) => {
                 let result = op.result.scalar()?;
                 if let Some(location) = location
-                    && let Stored::View { start, end, .. } = memory.get(&location)
+                    && let Stored::View(views) = memory.get(&location)
                 {
-                    let value = IntegerValue::Unsigned((end - start).into());
-                    bindings.values.insert(
-                        result.id,
-                        ScalarFact::from_integer(result.scalar_type, value)?,
-                    );
+                    let length = memory.unsigned_extent(result.scalar_type, &views)?;
+                    bindings
+                        .values
+                        .insert(result.id, views.length_value(length));
                 }
             }
         }

@@ -5,18 +5,18 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 public data Parsed [copy] { mask: u64 in |numeric_policy|::Wrapping; duplicates: u64 in |numeric_policy|::Wrapping; valid: bool; }
 
-public machine power(gene: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
-    transition { _ -> step(gene, 1) }
-    machine step(left: u64 in |numeric_policy|::Wrapping, value: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
+public machine power(gene: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping terminates? {
+    transition { _ -> step(gene, 1 as + |numeric_policy|::Wrapping) }
+    machine step(left: u64 in |numeric_policy|::Wrapping, value: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping terminates? {
         transition left == 0 { true -> value,
  false -> step(left - 1, value * 2)
  }
     }
 }
 
-public machine member(mask: u64 in |numeric_policy|::Wrapping, gene: u64 in |numeric_policy|::Wrapping) -> bool {
+public machine member(mask: u64 in |numeric_policy|::Wrapping, gene: u64 in |numeric_policy|::Wrapping) -> bool terminates? {
     transition { _ -> step(mask, gene) }
-    machine step(mask: u64 in |numeric_policy|::Wrapping, gene: u64 in |numeric_policy|::Wrapping) -> bool {
+    machine step(mask: u64 in |numeric_policy|::Wrapping, gene: u64 in |numeric_policy|::Wrapping) -> bool terminates? {
         transition gene == 0 {
             true -> (mask % 2 == 1),
             false -> step(mask / 2, gene - 1)
@@ -24,71 +24,71 @@ public machine member(mask: u64 in |numeric_policy|::Wrapping, gene: u64 in |num
     }
 }
 
-public machine size(mask: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
-    transition { _ -> step(mask, 0) }
-    machine step(left: u64 in |numeric_policy|::Wrapping, count: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
+public machine size(mask: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping terminates? {
+    transition { _ -> step(mask, 0 as + |numeric_policy|::Wrapping) }
+    machine step(left: u64 in |numeric_policy|::Wrapping, count: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping terminates? {
         transition left == 0 { true -> count,
  false -> step(left / 2, count + left % 2)
  }
     }
 }
 
-public machine intersection(left: u64 in |numeric_policy|::Wrapping, right: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
-    transition { _ -> step(left, right, 1, 0) }
-    machine step(left: u64 in |numeric_policy|::Wrapping, right: u64 in |numeric_policy|::Wrapping, weight: u64 in |numeric_policy|::Wrapping, mask: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
+public machine intersection(left: u64 in |numeric_policy|::Wrapping, right: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping terminates? {
+    transition { _ -> step(left, right, 1 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping) }
+    machine step(left: u64 in |numeric_policy|::Wrapping, right: u64 in |numeric_policy|::Wrapping, weight: u64 in |numeric_policy|::Wrapping, mask: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping terminates? {
         transition left == 0 { true -> mask,
  false -> add(left, right, weight, mask)
  }
     }
-    machine add(left: u64 in |numeric_policy|::Wrapping, right: u64 in |numeric_policy|::Wrapping, weight: u64 in |numeric_policy|::Wrapping, mask: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
+    machine add(left: u64 in |numeric_policy|::Wrapping, right: u64 in |numeric_policy|::Wrapping, weight: u64 in |numeric_policy|::Wrapping, mask: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping terminates? {
         let bit: u64 in |numeric_policy|::Wrapping = (left % 2) * (right % 2);
         transition { _ -> step(left / 2, right / 2, weight * 2, mask + bit * weight) }
     }
 }
 
 // Newline terminates each row; at most 63 IDs precede it. EOF and any other byte reject.
-public machine read_set() -> Parsed reaches |process_authority|::StandardInput
+public machine read_set() -> Parsed terminates? reaches |process_authority|::StandardInput
 invokes |console|::Console
 blocks?
 crashes? Trap
 {
-    transition { _ -> scan(0, 0, 0) }
-    machine scan(mask: u64 in |numeric_policy|::Wrapping, duplicates: u64 in |numeric_policy|::Wrapping, count: u64 in |numeric_policy|::Wrapping) -> Parsed {
-        transition count < 64 { true -> read(mask, duplicates, count),
+    transition { _ -> blocks? scan(0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping) }
+    machine scan(mask: u64 in |numeric_policy|::Wrapping, duplicates: u64 in |numeric_policy|::Wrapping, count: u64 in |numeric_policy|::Wrapping) -> Parsed terminates? blocks? {
+        transition count < 64 { true -> blocks? read(mask, duplicates, count),
  false -> invalid()
  }
     }
-    machine read(mask: u64 in |numeric_policy|::Wrapping, duplicates: u64 in |numeric_policy|::Wrapping, count: u64 in |numeric_policy|::Wrapping) -> Parsed blocks? {
+    machine read(mask: u64 in |numeric_policy|::Wrapping, duplicates: u64 in |numeric_policy|::Wrapping, count: u64 in |numeric_policy|::Wrapping) -> Parsed terminates? blocks? {
         let byte: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition byte {
             |console|::ByteRead::Error -> invalid(),
             |console|::ByteRead::Eof -> invalid(),
-            |console|::ByteRead::Byte { value } -> decode(mask, duplicates, count, value)
+            |console|::ByteRead::Byte { value } -> blocks? decode(mask, duplicates, count, value)
         }
     }
-    machine decode(mask: u64 in |numeric_policy|::Wrapping, duplicates: u64 in |numeric_policy|::Wrapping, count: u64 in |numeric_policy|::Wrapping, value: i32) -> Parsed {
+    machine decode(mask: u64 in |numeric_policy|::Wrapping, duplicates: u64 in |numeric_policy|::Wrapping, count: u64 in |numeric_policy|::Wrapping, value: i32) -> Parsed terminates? blocks? {
         transition value == 10 {
             true -> Parsed { mask: mask, duplicates: duplicates, valid: true },
-            false -> validate(mask, duplicates, count, value)
+            false -> blocks? validate(mask, duplicates, count, value)
         }
     }
-    machine validate(mask: u64 in |numeric_policy|::Wrapping, duplicates: u64 in |numeric_policy|::Wrapping, count: u64 in |numeric_policy|::Wrapping, value: i32) -> Parsed {
+    machine validate(mask: u64 in |numeric_policy|::Wrapping, duplicates: u64 in |numeric_policy|::Wrapping, count: u64 in |numeric_policy|::Wrapping, value: i32) -> Parsed terminates? blocks? {
         transition value >= 65 && value <= 74 {
-            true -> insert(mask, duplicates, count, (value - 65) as u64 + |numeric_policy|::Wrapping),
+            true -> blocks? insert(mask, duplicates, count, (value - 65) as u64 + |numeric_policy|::Wrapping),
             false -> invalid()
         }
     }
-    machine insert(mask: u64 in |numeric_policy|::Wrapping, duplicates: u64 in |numeric_policy|::Wrapping, count: u64 in |numeric_policy|::Wrapping, gene: u64 in |numeric_policy|::Wrapping) -> Parsed {
+    machine insert(mask: u64 in |numeric_policy|::Wrapping, duplicates: u64 in |numeric_policy|::Wrapping, count: u64 in |numeric_policy|::Wrapping, gene: u64 in |numeric_policy|::Wrapping) -> Parsed terminates? blocks? {
         let weight: u64 in |numeric_policy|::Wrapping = power(gene);
         transition member(mask, gene) {
-            true -> scan(mask, duplicates + 1, count + 1),
-            false -> scan(mask + weight, duplicates, count + 1)
+            true -> blocks? scan(mask, duplicates + 1, count + 1),
+            false -> blocks? scan(mask + weight, duplicates, count + 1)
         }
     }
-    machine invalid() -> Parsed { Parsed { mask: 0, duplicates: 0, valid: false } }
+    machine invalid() -> Parsed { Parsed { mask: 0 as + |numeric_policy|::Wrapping, duplicates: 0 as + |numeric_policy|::Wrapping, valid: false } }
 }
 
-public machine end_input() -> bool reaches |process_authority|::StandardInput
+public machine end_input() -> bool terminates? reaches |process_authority|::StandardInput
 invokes |console|::Console
 blocks?
 crashes? Trap

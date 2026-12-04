@@ -41,7 +41,7 @@ impl Proposition {
                     }
                     Self::DeclarationIdentity(clause) => {
                         for value in &mut clause.values {
-                            if let crate::ClauseOperand::Scalar(source) = &mut value.operand {
+                            for source in value.operand.scalar_inputs_mut() {
                                 source.remap_value_ids(&mut map);
                             }
                         }

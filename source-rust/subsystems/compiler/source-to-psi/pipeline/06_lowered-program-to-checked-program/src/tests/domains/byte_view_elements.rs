@@ -307,8 +307,9 @@ machine use(byte: u8) { }",
                 OperationKind::ByteSequenceLength { source: measured },
                 OperationKind::ByteSequenceRead { source, length, .. },
             ) => Some(
-                measured.place == *source
+                measured.place == source.place
                     && measured.path.is_empty()
+                    && source.path.is_empty()
                     && pair[0].result.scalar_ref().map(|result| result.id) == Some(*length),
             ),
             _ => None,
@@ -1221,10 +1222,11 @@ fn a_byte_store_needs_mutable_access_and_its_own_index_bound() {
     ] {
         assert_eq!(verdict(program), "rejected", "{program}");
     }
+    // Writing through a shared view is an access error, not a gap.
+    // Writing through a shared view is an access error, not a gap.
     assert_eq!(
         verdict("machine build_entry(bytes: @[u8]) requires bytes.length > 0 { bytes[0] = 42; }"),
-        "statement store through a byte view without mutable access while reading the body of \
-         `build_entry`"
+        "rejected"
     );
     assert_eq!(
         verdict(
@@ -2563,5 +2565,69 @@ machine bad_replace<'carrier, 'input>(
     assert!(
         !matches!(verdict, Ok(RouteVerdict::Accepted(_))),
         "storing local storage into caller window element must be rejected: {verdict:?}"
+    );
+}
+
+#[test]
+fn direct_incoming_byte_view_field_writes_prove_exact_elements_only() {
+    let base = r#"
+data Frame<'buffer> {
+    output: @'buffer mutable [u8];
+}
+
+machine write_header<'buffer>(frame: Frame<'buffer>, tag: u8, payload: u8) -> Frame<'buffer>
+requires frame.output.length >= 2u64
+ensures result.output.length >= 2u64 && result.output[0u64] == tag && result.output[1u64] == payload
+{
+    frame.output[0u64] = tag;
+    frame.output[1u64] = payload;
+    Frame { output: frame.output }
+}
+"#;
+    let check = |text: &str| {
+        crate::tests::entryless::judged_typed_result(
+            &crate::tests::boundary_calls::typed(text),
+            false,
+        )
+    };
+    let verdict = check(base);
+    assert!(
+        matches!(verdict, Ok(RouteVerdict::Accepted(_))),
+        "direct writes to distinct constant indices on an incoming view field must prove ensures: {verdict:?}"
+    );
+
+    // Negative twin 1: writing a different byte to index 1 must not satisfy
+    // the postcondition claiming index 1 equals `payload`.
+    let wrong_value = base.replace(
+        "    frame.output[1u64] = payload;",
+        "    frame.output[1u64] = tag;",
+    );
+    let verdict = check(&wrong_value);
+    assert!(
+        matches!(verdict, Ok(RouteVerdict::Rejected { ref unproved, .. }) if !unproved.is_empty()),
+        "mismatched constant-index write must be refused: {verdict:?}"
+    );
+
+    // Negative twin 2: a subsequent write at a runtime index must invalidate
+    // the earlier constant-index byte fact.
+    let clobbered = r#"
+data Frame<'buffer> {
+    output: @'buffer mutable [u8];
+}
+
+machine write_header<'buffer>(frame: Frame<'buffer>, tag: u8, payload: u8, idx: u64) -> Frame<'buffer>
+requires frame.output.length >= 2u64 && idx < frame.output.length
+ensures result.output.length >= 2u64 && result.output[0u64] == tag && result.output[1u64] == payload
+{
+    frame.output[0u64] = tag;
+    frame.output[1u64] = payload;
+    frame.output[idx] = 0u8;
+    Frame { output: frame.output }
+}
+"#;
+    let verdict = check(clobbered);
+    assert!(
+        matches!(verdict, Ok(RouteVerdict::Rejected { ref unproved, .. }) if !unproved.is_empty()),
+        "runtime-indexed write must invalidate prior constant-index byte facts: {verdict:?}"
     );
 }

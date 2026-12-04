@@ -142,20 +142,20 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
         &mut self,
         subject: &semantic_vocabulary::StructuralCaseSubject,
     ) -> Result<semantic_vocabulary::StructuralCaseSubject, Self::Error> {
-        if let Some((declared, formal_type, actual)) = self.structural.as_ref()
-            && *declared == subject.root()
+        if let Some((declared, formal_type, actual)) = self.structural.clone()
+            && declared == subject.root()
         {
             let translated = if subject.path().is_empty() {
                 Vec::new()
             } else {
-                let actual_type = self.storage.projection_type(actual, self.concerns).ok_or(
+                let actual_type = self.storage.projection_type(&actual, self.concerns).ok_or(
                     crate::Unbound::Unsupported(
                         "a contract projection has no corresponding field on the actual storage",
                     ),
                 )?;
                 terminal_semantics::call_projection::translate(
                     self.storage.types,
-                    *formal_type,
+                    formal_type,
                     actual_type,
                     subject.path(),
                 )
@@ -163,6 +163,45 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
                     "a contract projection has no corresponding field on the actual storage",
                 ))?
             };
+            let projected = extended(actual.clone(), &translated)?;
+            let (block, up_to) = self
+                .storage
+                .graph
+                .locate(self.point)
+                .map_err(crate::Unbound::Refused)?;
+            let mut trace = self.storage.budget();
+            trace.observations = Observations::WholeInput;
+            match self.storage.reaching(
+                self.inputs.references(),
+                self.tables,
+                Asked::Contents(&projected),
+                (block, up_to),
+                &mut trace,
+                self.concerns,
+            ) {
+                Ok(Reached::Input(origin)) => {
+                    return Ok(semantic_vocabulary::StructuralCaseSubject::new(
+                        origin,
+                        Vec::new(),
+                    ));
+                }
+                Ok(Reached::InputProjection(exact)) => {
+                    let origin = lineage(self.storage.machine, &self.tables.places, exact)
+                        .map_err(crate::Unbound::Refused)?;
+                    if let Some(path) = origin
+                        .segments
+                        .iter()
+                        .map(super::call_observations::canonical_segment)
+                        .collect::<Option<Vec<_>>>()
+                    {
+                        return Ok(semantic_vocabulary::StructuralCaseSubject::new(
+                            origin.root,
+                            path,
+                        ));
+                    }
+                }
+                _ => {}
+            }
             return Ok(semantic_vocabulary::StructuralCaseSubject::new(
                 self.whole_input(subject.root())?,
                 translated,
@@ -170,6 +209,23 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
         }
         self.formal_access(subject.root())?;
         self.inputs.identity_input(subject)
+    }
+    fn projected_identity(
+        &mut self,
+        subject: &semantic_vocabulary::ProjectedClauseInput,
+    ) -> Result<semantic_vocabulary::ProjectedClauseInput, Self::Error> {
+        if self
+            .structural
+            .as_ref()
+            .is_some_and(|(result, _, _)| *result == subject.root)
+        {
+            let fixed = subject.static_subject().ok_or(crate::Unbound::Unproved(
+                "no indexed correspondence on the returned storage",
+            ))?;
+            return self.identity_input(&fixed).map(Into::into);
+        }
+        self.formal_access(subject.root)?;
+        self.inputs.projected_identity(subject)
     }
     fn whole_input(&mut self, root: PlaceId) -> Result<PlaceId, Self::Error> {
         if let Some((declared, _, actual)) = self.structural.clone()
@@ -389,6 +445,75 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
 }
 
 impl<'a> Storage<'a> {
+    /// Body-derived facts about the extent of a returned element view at one
+    /// normal exit: its literal length, or that it is as long as a scalar
+    /// formal or a view formal (`result.length == selected.length`). A
+    /// helper that returns a view it was given, or a window of literal
+    /// extent, lets its caller keep that length across the call. Each fact
+    /// is checked like `structural_return_facts`.
+    pub(crate) fn view_return_extent_facts(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
+        exit: EdgeId,
+        declared_place: PlaceId,
+        declared_type: StructuralTypeId,
+    ) -> Checked<Vec<Proposition>> {
+        let concerns = Construct::Edge(exit);
+        let is_view = |structural_type| {
+            self.declaration(structural_type, concerns)
+                .is_ok_and(|declaration| {
+                    matches!(declaration.shape, StructuralTypeShape::ElementView { .. })
+                })
+        };
+        if !is_view(declared_type) {
+            return Ok(Vec::new());
+        }
+        let view_formals: Vec<PlaceId> = self
+            .lowered
+            .structural_parameters
+            .iter()
+            .filter(|formal| formal.place != declared_place && is_view(formal.structural_type))
+            .map(|formal| formal.place)
+            .collect();
+        let count =
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                .expect("u64 is valid");
+        let name = |root| ScalarTerm::ViewExtent {
+            root,
+            path: Vec::new(),
+            scalar_type: count,
+        };
+        let mut returned = self.at_return(references, tables, exit, concerns)?;
+        let Ok(extent) = crate::Bindings::extent(&mut returned, declared_place, &[], count) else {
+            return Ok(Vec::new());
+        };
+        let mut facts = Vec::new();
+        match &extent {
+            ScalarTerm::Integer { .. } => {
+                facts.push(Proposition::Equal(name(declared_place), extent.clone()));
+            }
+            ScalarTerm::Value { id, scalar_type }
+                if self
+                    .lowered
+                    .parameters
+                    .iter()
+                    .any(|formal| formal.id == *id && formal.scalar_type == *scalar_type) =>
+            {
+                facts.push(Proposition::Equal(name(declared_place), extent.clone()));
+            }
+            _ => {}
+        }
+        for formal in view_formals {
+            if crate::Bindings::extent(&mut returned, formal, &[], count)
+                .is_ok_and(|formal_extent| formal_extent == extent)
+            {
+                facts.push(Proposition::Equal(name(declared_place), name(formal)));
+            }
+        }
+        Ok(facts)
+    }
+
     /// Body-derived facts about a returned record/sum or exclusive-borrow
     /// formal at one normal exit, stated on `declared_place` and the machine's
     /// scalar formals. Each fact is later checked by `NormalGuarantee` and

@@ -43,6 +43,7 @@ use resolved_layout::ResolvedFunctionLayout;
 use std::sync::Arc;
 
 mod entry_layout;
+mod jump_threading;
 #[cfg(test)]
 mod order_suite;
 mod ordinary;
@@ -51,6 +52,7 @@ mod settled;
 #[cfg(test)]
 mod validation_tests;
 mod x86_branch_relaxation;
+mod x86_fallthrough;
 
 pub use entry_layout::BridgePlacementError;
 pub use settled::ResolvedLayoutOptimizationError;
@@ -194,11 +196,12 @@ fn compute(
         return Err(OptimizedResolvedSelectedFormLayoutError::RootMismatch);
     }
 
-    let machine_root = Arc::clone(&input.machine);
+    let machine_root = input.machine.clone();
     let pre_layout_root = machine_code::SelectedFormEncodingHandle::of(pre_layout);
     let target = input.target;
     Ok(ResolvedMachineLayout {
         machine: machine_root,
+        selected: input.selected.clone(),
         pre_layout: pre_layout_root,
         target,
         policy,

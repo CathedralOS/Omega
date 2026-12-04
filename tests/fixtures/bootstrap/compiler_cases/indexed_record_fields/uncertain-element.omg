@@ -1,0 +1,7 @@
+data Leaf [copy] { left: u32; right: u32; }
+data Record [copy] { before: u32; slots: [Leaf; 2]; after: u32; }
+machine mutate(batch:@mutable [Record;3], i:u32) requires i<3 { batch[i].after = 42; }
+machine main() -> u8 {
+    let mutable batch: [Record; 3];
+    mutate(@mutable batch,1); 42
+}

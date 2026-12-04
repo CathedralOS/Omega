@@ -76,8 +76,7 @@ fn prepare_inner(
     let mut inferred_locals = Vec::new();
     let mut unlanded = Vec::new();
     let mut pending_destinations = Vec::new();
-    // Values this pass cannot land, each with the request its holder
-    // carries instead (`defer_to_holders`).
+    // Expressions this pass cannot land, paired with the deferred refusal (`defer_to_holders`).
     let mut deferred = Vec::<(ExpressionHandle, DeferredRequest)>::new();
 
     for (handle, expression) in program
@@ -125,15 +124,14 @@ fn prepare_inner(
                             destinations.push((argument, *ty, definition.symbol));
                             continue;
                         }
-                        // A mathematical call with a known result can be
-                        // checked at the dependent formal by stage 05.
+                        // Stage 05 can check a mathematical call with a known result at the formal.
                         if !matches!(program.expression_table.expression(argument),
                             ExpressionNode::Call(actual)
                             if program.symbols.fixed_core_declaration_for_symbol(actual.target_symbol)
                                 == Some(symbols::FixedCoreDeclaration::Identity)
                                 || (program.symbols.symbols().nodes().is_valid(actual.target_symbol)
                                     && matches!(program.symbols.get(actual.target_symbol).kind,
-                                        symbols::SymbolKind::MathematicalDefinition | symbols::SymbolKind::Proposition)))
+                                        symbols::SymbolKind::MathematicalDefinition | symbols::SymbolKind::Proposition | symbols::SymbolKind::PropositionParameter)))
                         {
                             deferred.push((argument, DeferredRequest::MathematicalCallDestination));
                         }
@@ -206,17 +204,15 @@ fn prepare_inner(
                     }
                     StatementNode::Assignment(assignment) => {
                         if needs_destination(program, assignment.value) {
-                            // One declared-place query supplies the exact
-                            // constructor application. Bounds, access and
-                            // establishment remain lowered judgments.
+                            // Query the declared place type; bounds and access check later.
                             match assigned_place_type(program, state, assignment.target) {
                                 Some(receiving) => {
                                     destinations.push((assignment.value, receiving, machine.symbol))
                                 }
                                 None => {
                                     pending_destinations.push(assignment.value);
-                                    // A cast can determine the type of a generated local
-                                    // between passes. Only the final lookup can refuse it.
+                                    // Casts can resolve generated local types between passes;
+                                    // refuse only on the final pass.
                                     if final_pass {
                                         unlanded.push((
                                             machine.symbol,
@@ -290,9 +286,8 @@ fn prepare_inner(
         }
     }
 
-    // Operator selection can supply an initializer's type only after all
-    // declarations are available. Publish each result in statement order
-    // so later locals can read the type of an earlier operand.
+    // Publish inferred local types in statement order after operator selection so
+    // later locals see them.
     for (handle, machine, owner, initializer) in inferred_locals {
         if let Some(reference) =
             crate::types::typing_queries::declared_expression_type(program, owner, initializer)
@@ -419,9 +414,7 @@ fn prepare_inner(
             for (value, destination, lifetime_owner) in destinations {
                 receiving.land_one(program, value, destination, lifetime_owner)?;
             }
-            // A child constructor may get its complete application from an
-            // enclosing field. Land explicit receiving contexts first; querying
-            // every child before its parent would discard that application.
+            // Land explicit destinations first so nested constructors inherit their field type.
             for value in constructors {
                 let position = value.arena_index() as usize;
                 if receiving
@@ -453,9 +446,7 @@ fn prepare_inner(
                         data.type_parameters.is_empty() && data.generic_instance.is_none()
                     });
                 if !known_application && !monomorphic {
-                    // Keep the unresolved constructor intact. The checked reader
-                    // refuses it if demanded without an exact receiving tuple;
-                    // its payload cannot infer a different application here.
+                    // Leave unresolved generic constructors intact; Stage 05 refuses if demanded.
                     continue;
                 }
                 let fields = program
@@ -495,11 +486,7 @@ fn prepare_inner(
     Ok(cast_destinations)
 }
 
-/// The type a constructor's field is built at, or `None` when typing does
-/// not select it. The usual reason is a constructor of generic data
-/// applied at arguments: its fields have the types of that application,
-/// which exists once the data is specialized, and typing specializes
-/// nothing.
+/// Returns a constructor field's type, or `None` if typing has not specialized it yet.
 fn selected_field_type(
     program: &TypedTrees,
     constructor: ExpressionHandle,
@@ -509,13 +496,8 @@ fn selected_field_type(
     selected_construction_field_type(program, constructor, literal, field).ok()
 }
 
-/// Records each value this pass could not land on the declaration that
-/// holds it, under the request that names why. This pass sees the
-/// program with every bundled library, so a value in a declaration the
-/// program never reaches must not stop the program; the value keeps the
-/// form it was written with, and its declaration is refused where it is
-/// demanded. One that no declaration owns has no reader to raise it and
-/// refuses here.
+/// Attaches unlanded-value refusals to their owning declarations so unused library code
+/// does not fail the build; refuses immediately if no declaration owns the expression.
 fn defer_to_holders(
     program: &mut TypedTrees,
     cohort: &crate::lowerer::TypingCohort<'_>,
@@ -564,12 +546,8 @@ fn assigned_place_type(
     {
         carrier = *base_type;
     }
-    // A literal written through a reference binding is built at its
-    // referent's type. A projected field instead replaces the value
-    // stored there, including a reference descriptor. Slice views also
-    // retain their descriptor type. This supplies only the constructor's
-    // carrier; the assignment reader still checks write access and the
-    // destination's complete qualification.
+    // Unwrap reference bindings to their referent type for whole-binding writes (except slices);
+    // field writes replace the stored value directly. Write access and domains check later.
     let binding = matches!(program.expression_table.expression(target),
         ExpressionNode::Name(path)
             if program.expression_table.name_path_members(path.members).len() == 1);
@@ -670,6 +648,17 @@ fn collect_cohort_const_destinations(
         {
             destinations.push((
                 constant.authored_initializer,
+                constant.declared_type,
+                constant.symbol,
+            ));
+        }
+        // Land the materialized initializer too so payloadless generic cases get their type.
+        if constant.declared_type.is_valid()
+            && constant.materialized_initializer != constant.authored_initializer
+            && needs_destination(program, constant.materialized_initializer)
+        {
+            destinations.push((
+                constant.materialized_initializer,
                 constant.declared_type,
                 constant.symbol,
             ));
@@ -837,10 +826,7 @@ fn collect_call_destinations(
     arguments: &[ExpressionHandle],
     calls: &mut Vec<ConstructionCall>,
 ) {
-    // Compiler operations have their own operand rules, not a declared
-    // machine parameter list. Their typing and admission checks still
-    // validate the operands; asking here would reject embed(old(value))
-    // before those checks can interpret its nested call.
+    // Built-in operations use custom operand rules (e.g. `embed(old(value))`), not formals.
     if program
         .symbols
         .builtin_function_for_symbol(target_symbol)
@@ -877,16 +863,14 @@ fn needs_destination(program: &TypedTrees, value: ExpressionHandle) -> bool {
             | ExpressionNode::String(_)
             | ExpressionNode::ArrayLiteral(_)
             | ExpressionNode::Match(_) => true,
-            // A block delivers its final value.
+            // A block delivers its tail expression.
             ExpressionNode::Block(block) => needs_destination(program, block.tail),
             ExpressionNode::Cast(cast) => cast.form.entry().is_some(),
             _ => false,
         }
 }
 
-/// An array literal's receiving carrier and element type. This is the
-/// common type-formation question for a possible call and a selected
-/// constructor destination; it does not land elements or prove domains.
+/// Resolves an array literal's receiving array/slice type and element type.
 pub(crate) fn array_literal_destination(
     program: &TypedTrees,
     value: ExpressionHandle,
@@ -993,9 +977,7 @@ impl<'a> DestinationPreparation<'a> {
         }
     }
 
-    /// A domain-only cast (`call() as =Keep -Remove +Add`) names its operand's
-    /// complete input domain set with `=` and `-` even when the cast itself sits
-    /// in an expression without an outer receiving type (such as `==`).
+    /// Lands domain-only casts (`call() as =Keep -Remove +Add`) with no outer receiving type.
     fn land_unreceived_domain_casts(
         &mut self,
         program: &mut TypedTrees,
@@ -1049,9 +1031,7 @@ impl<'a> DestinationPreparation<'a> {
         program: &mut TypedTrees,
         calls: &[ExpressionHandle],
     ) -> Result<(), Diagnostic> {
-        // An explicit receiving occurrence can be pending while a cast on
-        // its place settles. It is not an absent context: only genuinely
-        // unreceived calls may request the default empty domain set.
+        // Skip pending or landed calls; only truly unreceived calls default to empty domains.
         for value in calls {
             if !self
                 .contexts
@@ -1090,9 +1070,7 @@ impl<'a> DestinationPreparation<'a> {
             )
             .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect));
         }
-        // A receiving occurrence includes its complete type handle and lexical
-        // region owner. Revisit a different context, but do not walk the same
-        // descendants again through another root or the constructor census.
+        // Deduplicate by `(destination, lifetime_owner)` so each context walks descendants once.
         let position = value.arena_index() as usize;
         if self
             .contexts
@@ -1168,16 +1146,13 @@ impl<'a> DestinationPreparation<'a> {
             }
             return Ok(landed);
         }
-        // An expected type supplies a literal's carrier, never its domains.
-        // Retain the destination at the complete cast, not at its operand:
-        // accounting still checks every written addition, keep and removal.
+        // Record the destination on the cast itself so domain accounting checks all deltas.
         if program
             .expression_table
             .cast_node(value)
             .is_some_and(|cast| cast.form.entry().is_some())
         {
-            // Expression handles are dense. Keep lookup independent of the
-            // number of casts in a compiler-sized source cohort.
+            // Index directly by dense expression handle for O(1) cast lookup.
             let index = value.arena_index() as usize;
             if self.cast_destinations.len() <= index {
                 self.cast_destinations
@@ -1206,9 +1181,7 @@ impl<'a> DestinationPreparation<'a> {
         if let ExpressionNode::StructLiteral(literal) =
             program.expression_table.expression(value).clone()
         {
-            // A value index is a type argument like a `const` one: this
-            // type-only landing names the application, and construction
-            // still owes the declaration's `requires` at it.
+            // Value indices land like `const` arguments; construction still checks `requires`.
             let layout = program.layout_storage_arguments(carrier);
             let semantic = layout.map_or(carrier, |storage| storage.semantic_type);
             let exact_template = matches!(program.type_reference_table.type_reference(semantic),
@@ -1240,8 +1213,7 @@ impl<'a> DestinationPreparation<'a> {
             } else {
                 carrier
             };
-            // Normalization is complete before landing. Reuse its exact view;
-            // only a fresh receiving occurrence needs another metadata row.
+            // Reuse normalized metadata; only prepare rows for fresh receiving occurrences.
             if program.data_application_definition(carrier).is_none() {
                 typed_trees::data_applications::prepare(program, carrier).map_err(|reason| {
                     Diagnostic::error(reason)
@@ -1254,9 +1226,7 @@ impl<'a> DestinationPreparation<'a> {
                     .set_construction_required_type_reference(value, carrier);
                 mutated = true;
             }
-            // Inference can already have supplied the semantic record's type.
-            // A fresh literal of that exact record constructs the destination's
-            // storage directly, including when it has an authored layout.
+            // Let fresh literals of an inferred semantic record construct the destination layout.
             let forms_layout = layout.is_some() && {
                 let identity = |reference| {
                     let supplied = program

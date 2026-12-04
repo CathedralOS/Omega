@@ -1,24 +1,19 @@
-
-; A projection of a live place reads the current store. A projection of an
-; ordinary value reads its captured snapshot and cannot become assignable.
+; A field immediately follows evaluation of its base, so its value and
+; optional place belong to this same store. Preserve the place for subsequent
+; mutation without rereading its entire path.
 (def epsilon_evaluator_project_value ((value EpsilonRuntimeValue)
   (place EpsilonRuntimeOptionalPlace) (projection EpsilonRuntimeProjection)
   (typeValue EpsilonType) (store EpsilonRuntimeStore)
   (output Bytes)) EpsilonEvaluatorOutcome
-  (match place
-    (NoEpsilonRuntimePlace
-      (match (epsilon_runtime_project value projection)
-        (NoEpsilonRuntimeValue (EpsilonEvaluatorInternal 0))
-        ((SomeEpsilonRuntimeValue projected)
-          (EpsilonEvaluatorValue projected NoEpsilonRuntimePlace store output))))
-    ((SomeEpsilonRuntimePlace basePlace)
-      (let projectedPlace EpsilonRuntimePlace
-        (epsilon_runtime_project_place basePlace projection typeValue)
-        (match (epsilon_runtime_read projectedPlace store)
-          (NoEpsilonRuntimeValue (EpsilonEvaluatorInternal 0))
-          ((SomeEpsilonRuntimeValue projected)
-            (EpsilonEvaluatorValue projected
-              (SomeEpsilonRuntimePlace projectedPlace) store output)))))))
+  (match (epsilon_runtime_project value projection)
+    (NoEpsilonRuntimeValue (EpsilonEvaluatorInternal 0))
+    ((SomeEpsilonRuntimeValue projected)
+      (EpsilonEvaluatorValue projected
+        (match place
+          (NoEpsilonRuntimePlace NoEpsilonRuntimePlace)
+          ((SomeEpsilonRuntimePlace basePlace)
+            (SomeEpsilonRuntimePlace (epsilon_runtime_project_place basePlace projection typeValue))))
+        store output))))
 
 (def epsilon_evaluator_array_length ((value EpsilonRuntimeValue)
   (store EpsilonRuntimeStore) (output Bytes)) EpsilonEvaluatorOutcome

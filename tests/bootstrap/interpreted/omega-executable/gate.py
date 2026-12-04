@@ -3,30 +3,30 @@
 # Every customer entry the harness may select is bound: the packed D closure
 # plus exactly one of these gate-local files forms the evaluated customer.
 ENTRY_IDENTITIES = {
-    "main.epsilon": (1757,
-                     "c0af3126f13c8c511d04f224e630f60f3316c0f9fa6e310e72f66779c7c3ce9e"),
-    "main_ocreq.epsilon": (19043,
-                           "bff0a5aa5df1c4fa0f47ab267d05fa91c48238c81674be5a525435b73e0f668e"),
-    "controls.epsilon": (3539,
-                           "16a4915fedac6e95a50cb2b9405c988d995935146d0552606b698d3f52be8740"),
-    "controls_b.epsilon": (2804,
-                           "28701862d665951b2e432c58c77b7b1bcbc9d2b8ae53417f95bc76fa19908c6e"),
-    "controls_c.epsilon": (2834,
-                           "1ec2b16b0d97631bc88f23c0d39c417e6184875c1178913fba4629b815fc3465"),
-    "controls_d.epsilon": (2852,
-                           "b54adbcd30b9f192217b89b96efd3b548443a6e9426bb7891c98845fa89e8adb"),
-    "controls_e.epsilon": (2795,
-                           "881feab7746fe17185dfa163629b13c788274891f43c9ab7d72d1f07a3272d72"),
-    "controls_f.epsilon": (4465,
-                           "17c38612a596bd23ec8bee9f48a43e9bf6591595ba7ec819122acd9692033fc2"),
-    "controls_g.epsilon": (3175,
-                           "c3fb524c98a52ad999832af0b7525e75f98900ec69b6f6ac965348a3a20da137"),
-    "controls_h.epsilon": (6474,
-                           "5bf665a9c14a8f8cfb3925646fd9e19918302df98ea6920cc6713b91b864d178"),
-    "controls_i.epsilon": (3754,
-                           "5b1181c8e56caf2e1ff5ca4d1a7f4b61f0f16ba4488a645418985a73b8b9c6f4"),
-    "controls_j.epsilon": (5585,
-                           "d0fe765d9d0efa6aab8ab8b0444e87571b005b25d657572753b3e06bc915c4af"),
+    "main.epsilon": (1773,
+                     "b00055a485ceea91c7a9da3d2f67300781cd2b26f0622d6f06b4605b74d58610"),
+    "main_ocreq.epsilon": (19153,
+                           "60bf9cecc88d541ed7772c5d20dc4c8327192479aa05a3cd0c7b56957e226538"),
+    "controls.epsilon": (3565,
+                           "4cfbf5e948782e914c31b30655cf78ca79bb9353024261b61402b1bb0f6c6fac"),
+    "controls_b.epsilon": (2830,
+                           "92beaa488636420bc7596f7415384839c3701c30d4bdbcdbe033b8c9166a3f07"),
+    "controls_c.epsilon": (2860,
+                           "4e23cb403427b9e96c395315e7a1f9d167214669c0fce07faf66f92478b84399"),
+    "controls_d.epsilon": (2878,
+                           "a75723d53d4366d8eba8b86ee9ce6401b01c82418cadb5f5fae64c1e2353dd08"),
+    "controls_e.epsilon": (2821,
+                           "9a4d7838d911e30847c8cc22af663b3a03cb2482088dc528faee25b9400fa690"),
+    "controls_f.epsilon": (4491,
+                           "cf7dd51f28fcd56a3f0e18733bc01990e9a1acc439023fa48e15a651d59cffe7"),
+    "controls_g.epsilon": (3201,
+                           "74a92e41fca2c8c7faf5b593752ed276fa25434058fcd4bfcf9f591bf637c97a"),
+    "controls_h.epsilon": (7850,
+                           "6dcb5b62b52096646664e1762e23052061c70e63fd4c704a93dc9a69cd636ba9"),
+    "controls_i.epsilon": (3780,
+                           "8db11826d19b81e865a0be017c65ab986608152fa3c502ab0bb16147c1238f8a"),
+    "controls_j.epsilon": (5611,
+                           "42f1efcdf9f86ac7432e7ee8da79410ae3cdfe04304c57a0f164c37354acc145"),
 }
 
 import argparse
@@ -94,14 +94,14 @@ def main():
     require_identity("execution adapter", adapter, 2150,
                      "ab79416b4278d3b132a4fd432485f1b90e868c0549af96e604e2e8da570d1baa")
     epsilon = (directory / "epsilon_compiler.delta").read_bytes()
-    require_identity("Epsilon", epsilon, 618447,
-                     "3bac50d1fe8ec170de0eeb3dad0dbfeec130e5eb334846628746914b7c3aef51")
+    require_identity("Epsilon", epsilon, 622547,
+                     "ea40be3725182119158e0a8ecd72ff72dcba5aa42be2488cd6cb0503b7f55639")
     delta_compiler = (directory / "delta_compiler.gamma").read_bytes()
     require_identity("Delta compiler", delta_compiler, 152411,
                      "cfa4f2a6f75352d819a83486169bd517ab48ecf90246c561e47a809309ccc25f")
     compiler = (directory / "omega_compiler.epsilon").read_bytes()
-    require_identity("D", compiler, 1624887,
-                     "5564ac146243f886ac5ab8073a58d240a178b96fae2adad36afc7f1e68c46e6a")
+    require_identity("D", compiler, 1855451,
+                     "236c8a993fad13af9d932f288b5de0a0129a3213838c369d415ef2d047d72457")
     subject = epsilon + adapter
     support = (directory / "support.bin").read_bytes()
     request = (b"DCREQ\x01\x00\x00" + struct.pack("<II", 1, len(subject))

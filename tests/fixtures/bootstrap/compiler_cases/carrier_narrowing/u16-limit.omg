@@ -1,0 +1,1 @@
+machine fit(n:u64)->u16{transition n<65536u64{true->(n as u16),_->0}} machine main()->u8{match fit(65535u64)==65535u16{true->42,_->7}}

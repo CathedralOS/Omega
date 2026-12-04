@@ -1,8 +1,9 @@
 use main.omg as app;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "owned_extraction" };
-    Build::accept_boundary::<|app|::ExtractionProvider>(builder);
+    Build::accept_boundary::<|app|::Extract>(builder);
     Build::select_provider::<|app|::ExtractionProvider<u64, u32>, |app|::Extract>(builder, linux_arm64);
+    Build::select_provider::<|app|::ExtractionProvider<u64, u32>, |app|::Extract>(builder, windows_arm64);
     Build::select_provider::<|app|::ExtractionProvider<u64, u32>, |app|::Extract>(builder, linux_x86_64);
     Build::select_provider::<|app|::ExtractionProvider<u64, u32>, |app|::Extract>(builder, macos_arm64);
     Build::select_provider::<|app|::ExtractionProvider<u64, u32>, |app|::Extract>(builder, macos_x86_64);
@@ -16,4 +17,5 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
 }

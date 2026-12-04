@@ -1,0 +1,1 @@
+use {records}/api.omg;data Both{padding:u32;right:|api|::Packet;}machine main()->u8{let mutable both:Both;both.right.length=2;checked(@both,1)}machine checked(both:@Both,i:u32)->u8{transition i<both.right.length{true->|api|::select(@both.right,i),_->7}}

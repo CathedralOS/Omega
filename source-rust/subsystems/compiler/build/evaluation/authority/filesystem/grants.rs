@@ -280,7 +280,7 @@ impl FilesystemMetadataLayout {
                 .ne(FilesystemMetadataField::ALL)
         {
             return Err(
-                "filesystem metadata layout must contain each canonical field exactly once"
+                "internal compiler error: filesystem metadata layout must contain each standard field exactly once"
                     .to_owned(),
             );
         }
@@ -289,7 +289,7 @@ impl FilesystemMetadataLayout {
                 || field.stored_width_bits > field.field.semantic_width_bits()
             {
                 return Err(format!(
-                    "filesystem metadata field {:?} has invalid stored width {}",
+                    "internal compiler error: filesystem metadata field {:?} has invalid stored width {}",
                     field.field, field.stored_width_bits
                 ));
             }
@@ -302,7 +302,7 @@ impl FilesystemMetadataLayout {
             })?;
             if end > record_size {
                 return Err(format!(
-                    "filesystem metadata field {:?} ends at {end}, beyond record size {record_size}",
+                    "internal compiler error: filesystem metadata field {:?} ends at {end}, past record size {record_size}",
                     field.field
                 ));
             }
@@ -313,7 +313,7 @@ impl FilesystemMetadataLayout {
                 let right_end = right.offset + usize::from(right.stored_width_bits / 8);
                 if left.offset < right_end && right.offset < left_end {
                     return Err(format!(
-                        "filesystem metadata fields {:?} and {:?} overlap",
+                        "internal compiler error: filesystem metadata fields {:?} and {:?} overlap",
                         left.field, right.field
                     ));
                 }

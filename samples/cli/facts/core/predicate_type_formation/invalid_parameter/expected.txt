@@ -1,2 +1,1 @@
-literal violates the default domain
-cannot prove the case constraint
+cannot prove requires clause 1 of a data type

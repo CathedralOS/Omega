@@ -18,6 +18,7 @@ struct FormedSubject {
     selector: String,
     subject: RootGrantSubject,
     package: Option<semantic_vocabulary::PackageKeyIdentity>,
+    declaration: SymbolHandle,
 }
 
 fn subject(
@@ -49,7 +50,7 @@ fn subject(
                 request,
                 DriverRefusalKind::BuildRequestOperandInvalid,
                 format!(
-                    "root grant subject `{}` must name one visible provider or admitted machine declaration",
+                    "root grant `{}` must name a visible provider or allowed machine declaration",
                     operand.path
                 ),
             )
@@ -147,14 +148,19 @@ fn subject(
         selector: application.unwrap_or_else(|| typed.symbols.display_path(declaration, "::")),
         subject,
         package: typed.symbols.symbol_package_identity(declaration),
+        declaration,
     }))
 }
 
+/// A grant names a provider the Build selects; when every row that selects
+/// it is keyed to a target, the grant records those targets, so a target the
+/// provider is not selected for neither uses nor refuses it.
 pub fn collect_product_root_grants(
     typed: &TypedTrees,
     activation: Option<SymbolHandle>,
     declared: &[Arc<ProductDeclarationRequest>],
     executed: &[ExecutedProductSelection],
+    selections: &[crate::compile_product::provider_declarations::ProviderSelection],
 ) -> Result<Vec<AuthoredRootGrant>, Vec<Diagnostic>> {
     if !has_operation(declared, executed, BuildOperation::BoundaryAcceptance) {
         return Ok(Vec::new());
@@ -196,12 +202,28 @@ pub fn collect_product_root_grants(
                 "executed root grant has no complete subject application",
             )
         })?;
+        let mut selected_targets = Vec::new();
+        if matches!(selector.subject, RootGrantSubject::Provider { .. }) {
+            for selection in selections
+                .iter()
+                .filter(|selection| selection.provider_type.symbol == selector.declaration)
+            {
+                let Some(target) = selection.target else {
+                    selected_targets.clear();
+                    break;
+                };
+                selected_targets.push(target.canonical_name().to_owned());
+            }
+            selected_targets.sort_unstable();
+            selected_targets.dedup();
+        }
         grants.push(AuthoredRootGrant {
             selector: selector.selector,
             subject: selector.subject,
             subject_package: selector.package,
             selecting_machine: author,
             source_span: typed.symbols.rejoin_product_occurrence(request.source_span),
+            selected_targets,
         });
     }
     Ok(grants)
@@ -320,12 +342,13 @@ public machine build_selection_receiver<'a>(builder: @'a mutable Build) -> @'a m
             static_environment: None,
         };
         assert!(
-            collect_product_root_grants(&typed, None, &declared, &[])
+            collect_product_root_grants(&typed, None, &declared, &[], &[])
                 .unwrap()
                 .is_empty()
         );
         let events = [event];
-        let grants = collect_product_root_grants(&typed, Some(author), &declared, &events).unwrap();
+        let grants =
+            collect_product_root_grants(&typed, Some(author), &declared, &events, &[]).unwrap();
         assert_eq!(grants.len(), 1);
         assert_eq!(grants[0].selecting_machine, author);
         assert_eq!(grants[0].subject_package, Some(package));
@@ -348,8 +371,8 @@ public machine build_selection_receiver<'a>(builder: @'a mutable Build) -> @'a m
                 DriverRefusalKind::BuildRequestOccurrenceMissing,
             ),
         ] {
-            let refused =
-                collect_product_root_grants(&typed, activation, requests, &events).unwrap_err();
+            let refused = collect_product_root_grants(&typed, activation, requests, &events, &[])
+                .unwrap_err();
             assert_eq!(
                 refused[0].refusal_kind,
                 Some(diagnostics::RefusalKind::Driver(expected)),

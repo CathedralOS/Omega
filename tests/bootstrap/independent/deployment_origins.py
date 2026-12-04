@@ -1,9 +1,11 @@
 """Verify standalone construction sources against package roots in a fixed Git tree."""
 import argparse
+import os
 import re
 import struct
 import subprocess
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 
 def canonical_path(raw):
@@ -12,10 +14,62 @@ def canonical_path(raw):
                                and re.fullmatch(rb'[A-Za-z0-9_.-]+', part) for part in parts)
 
 
-def verify(snapshot, revision, roots, wire):
-    """Return the external root table only after checking every supplied source byte."""
+def read_source_rows(wire, reader):
+    result = subprocess.run([reader], input=wire, capture_output=True)
+    if result.returncode:
+        raise ValueError(result.stderr.decode('utf-8', 'replace').strip() or
+                         f'deployment reader exited {result.returncode}')
+    packages, arena_size = struct.unpack_from('<II', result.stdout)
+    arena = memoryview(wire)[len(wire) - arena_size:]
+    return packages, arena, struct.iter_unpack('<5I', memoryview(result.stdout)[8:])
+
+
+def build_reader(omega, directory):
+    project = Path(__file__).with_name('deployment_source_rows') / 'build.omg'
+    subprocess.run([omega, 'build', '--build-dir', str(directory), '--build-input', 'build.omg',
+                    '--build-input', 'main.omg', '--build-input', 'stream.omg', str(project)],
+                   check=True, stdout=subprocess.DEVNULL)
+    return directory / ('omega-program.exe' if os.name == 'nt' else 'omega-program')
+
+
+def git_object(snapshot, *arguments):
+    return subprocess.check_output(['git', '--no-replace-objects', '-C', str(snapshot), *arguments])
+
+
+def check_revision(snapshot, revision):
     if not re.fullmatch('[0-9a-f]{40}|[0-9a-f]{64}', revision):
         raise ValueError('select an exact immutable Git commit')
+    if git_object(snapshot, 'cat-file', '-t', revision).strip() != b'commit':
+        raise ValueError('deployment revision must name a commit')
+
+
+def package_blobs(snapshot, revision, root):
+    """Return ordinary Omega source blobs and their package-relative paths."""
+    if not canonical_path(root):
+        raise ValueError('invalid package root')
+    inventory = {}
+    for record in git_object(snapshot, 'ls-tree', '-rz', revision, '--', root).split(b'\0'):
+        if not record:
+            continue
+        metadata, path = record.split(b'\t', 1)
+        mode, kind, oid = metadata.split()
+        if not path.startswith(root + b'/'):
+            raise ValueError('invalid package root')
+        if (mode, kind) not in ((b'100644', b'blob'), (b'100755', b'blob')):
+            raise ValueError(f'unsupported package entry mode: {path!r}')
+        relative = path[len(root) + 1:]
+        if relative.endswith(b'.omg'):
+            if not canonical_path(relative):
+                raise ValueError(f'invalid package source path: {path!r}')
+            inventory[relative] = oid
+    if not inventory:
+        raise ValueError(f'empty package source inventory at {root!r}')
+    return inventory
+
+
+def verify(snapshot, revision, roots, wire, *, reader=None, omega="omega"):
+    """Return the external root table only after checking every supplied source byte."""
+    check_revision(snapshot, revision)
     roots = [root.encode('ascii') for root in roots]
     if len(roots) != len(set(roots)) or not all(map(canonical_path, roots)):
         raise ValueError('package roots must be distinct canonical relative paths')
@@ -23,53 +77,27 @@ def verify(snapshot, revision, roots, wire):
     if any(other.startswith(root + b'/') for root in roots for other in roots):
         raise ValueError('overlapping package roots require a separate package inventory')
 
-    def git(*args):
-        return subprocess.check_output(['git', '--no-replace-objects', '-C', str(snapshot), *args])
-
-    if git('cat-file', '-t', revision).strip() != b'commit':
-        raise ValueError('deployment revision must name a commit')
-    if len(wire) < 40:
-        raise ValueError('truncated source request')
-    zero, version, packages, edges, units, _, _, _, size, builds = struct.unpack_from('<10I', wire)
-    if (zero, version, packages) != (0, 2, len(roots)) or not (0 < packages <= 64 and edges <= 256
-                                                               and 0 < units <= 512 and 0 < builds <= 512):
-        raise ValueError('unsupported deployment header')
-    unit_table = 40 + 12 * packages + 16 * edges
-    build_table = unit_table + 20 * units + 8 * packages
-    arena_start = build_table + 20 * builds
-    if arena_start + size != len(wire):
-        raise ValueError('deployment frame length differs from its header')
-    arena = memoryview(wire)[arena_start:]
+    if reader is None:
+        with TemporaryDirectory(prefix='omega-deployment-reader-') as temporary:
+            package_count, arena, rows = read_source_rows(wire, build_reader(omega, Path(temporary)))
+    else:
+        package_count, arena, rows = read_source_rows(wire, reader)
+    if package_count != len(roots):
+        raise ValueError('package roots differ from the deployment package count')
     supplied = [{} for _ in roots]
-    for start, count in ((unit_table, units), (build_table, builds)):
-        for row in range(count):
-            owner, lo, hi, path_lo, path_hi = struct.unpack_from('<5I', wire, start + 20 * row)
-            if owner >= packages or not (lo <= hi <= size and path_lo < path_hi <= size):
-                raise ValueError('invalid source row')
-            path = bytes(arena[path_lo:path_hi])
-            if not canonical_path(path) or path in supplied[owner]:
-                raise ValueError('duplicate or invalid package source path')
-            supplied[owner][path] = arena[lo:hi]
+    for owner, lo, hi, path_lo, path_hi in rows:
+        path = bytes(arena[path_lo:path_hi])
+        if not canonical_path(path) or path in supplied[owner]:
+            raise ValueError('duplicate or invalid package source path')
+        supplied[owner][path] = arena[lo:hi]
 
     for root, expected in zip(roots, supplied):
-        inventory = set()
-        for record in git('ls-tree', '-rz', revision, '--', root).split(b'\0'):
-            if not record:
-                continue
-            metadata, path = record.split(b'\t', 1)
-            mode, kind, oid = metadata.split()
-            if not path.startswith(root + b'/'):
-                raise ValueError('invalid package root')
-            relative = path[len(root) + 1:]
-            if (mode, kind) not in ((b'100644', b'blob'), (b'100755', b'blob')):
-                raise ValueError(f'unsupported package entry mode: {path!r}')
-            if not relative.endswith(b'.omg'):
-                continue
-            if relative not in expected or git('cat-file', 'blob', oid) != expected[relative]:
-                raise ValueError(f'package source differs at {path!r}')
-            inventory.add(relative)
-        if not inventory or inventory != expected.keys():
+        inventory = package_blobs(snapshot, revision, root)
+        if inventory.keys() != expected.keys():
             raise ValueError(f'package source inventory differs at {root!r}')
+        for path, oid in inventory.items():
+            if git_object(snapshot, 'cat-file', 'blob', oid) != expected[path]:
+                raise ValueError(f'package source differs at {root!r}/{path!r}')
     return b''.join(root + b'\0' for root in roots)
 
 
@@ -81,13 +109,18 @@ def main():
     parser.add_argument('output', type=Path)
     parser.add_argument('roots', nargs='+', help='package roots in the externally selected deployment order')
     parser.add_argument('--embedding', type=Path, help='also write the exact Epsilon constructor for this verified deployment')
+    tools = parser.add_mutually_exclusive_group()
+    tools.add_argument('--omega', default='omega', help='Omega compiler for the hosted source-row reader')
+    tools.add_argument('--reader', type=Path, help='use an already-built source-row reader')
     args = parser.parse_args()
     wire = args.request.read_bytes()
-    roots = verify(args.snapshot, args.revision, args.roots, wire)
+    try:
+        roots = verify(args.snapshot, args.revision, args.roots, wire, reader=args.reader, omega=args.omega)
+    except (ValueError, OSError, subprocess.CalledProcessError) as error:
+        parser.exit(1, f"{parser.prog}: {error}\n")
     args.output.write_bytes(roots)
     if args.embedding:
         from process_domain import embedding, pack
-        from tempfile import TemporaryDirectory
         with TemporaryDirectory() as temporary:
             library = pack('bootstrap/omega/compiler/omega_compiler.epsilon.sources', Path(temporary) / 'library.epsilon')
             args.embedding.write_bytes(embedding(library, wire, roots))

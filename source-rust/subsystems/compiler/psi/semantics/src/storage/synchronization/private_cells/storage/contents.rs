@@ -3,7 +3,8 @@
 
 mod indices;
 
-use super::{Assumption, CaseEffect, Location};
+use super::conditions::{ActiveConditions, BranchConditions, Witness, compatible};
+use super::{Assumption, CaseEffect, Location, Storage};
 use crate::synchronization::Scalar;
 use crate::synchronization::progress::ScalarFact;
 use crate::synchronization::spin::{AtomicWordUpdate, CellUpdate};
@@ -17,7 +18,6 @@ pub(in super::super) enum Stored {
     Scalar(ScalarFact),
     Alternatives {
         pending_provider: bool,
-        includes_zero: bool,
         values: Vec<ScalarWitness>,
     },
     /// Reading the associated result tag can narrow this scalar. Ordinary
@@ -29,11 +29,7 @@ pub(in super::super) enum Stored {
     /// Immutable backing for a byte literal. Subviews share the same allocation.
     LiteralBytes(Rc<[u8]>),
     Reference(Location),
-    View {
-        backing: Location,
-        start: u64,
-        end: u64,
-    },
+    View(super::Views),
     Ready {
         worker: terminal_psi::TerminalPreparedActivationEntry,
         argument: Location,
@@ -47,35 +43,43 @@ pub(in super::super) enum Stored {
     Unknown,
 }
 
-/// Facts are attached to the particular incoming scalar. Merging arrivals
-/// of the same scalar retains only requirements true on every such arrival.
-#[derive(Clone)]
-pub(in super::super) struct ScalarWitness {
-    value: ScalarFact,
-    when: Vec<Assumption>,
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in super::super) enum Resident {
+    Zero,
+    Value(ScalarFact),
 }
+
+impl Resident {
+    fn scalar(self, ty: ScalarType) -> Option<ScalarFact> {
+        match self {
+            Self::Zero => Scalar::zero(ty).map(ScalarFact::Literal),
+            Self::Value(value) => (value.ty() == ty).then_some(value),
+        }
+    }
+}
+
+type ScalarWitness = Witness<Resident>;
 
 impl ScalarWitness {
     fn record(
         values: &mut Vec<Self>,
-        value: ScalarFact,
+        value: Resident,
         prior: &[Assumption],
         path: &[Assumption],
+        other_path: BranchConditions,
     ) {
-        let relevant = |fact: &Assumption| value.literal().is_none() && fact.mentions(value);
-        if let Some(existing) = values.iter_mut().find(|candidate| candidate.value == value) {
-            existing
-                .when
-                .retain(|fact| prior.contains(fact) || path.contains(fact));
-        } else {
-            let mut when = prior.to_vec();
-            for &condition in path.iter().filter(|fact| relevant(fact)) {
-                if !when.contains(&condition) {
-                    when.push(condition);
-                }
-            }
-            values.push(Self { value, when });
+        if !compatible(prior, path) {
+            return;
         }
+        let mut when = prior.to_vec();
+        for &condition in path {
+            let constrains_value = matches!(value, Resident::Value(v) if v.literal().is_none() && condition.mentions(v));
+            if (constrains_value || !other_path.requires(&condition)) && !when.contains(&condition)
+            {
+                when.push(condition);
+            }
+        }
+        Self::include(values, value, when);
     }
 }
 
@@ -146,10 +150,11 @@ impl Stored {
         match self {
             Self::Uniform(fill) => *fill,
             Self::Alternatives {
-                includes_zero: true,
                 pending_provider: true,
                 values,
-            } if values.is_empty() => FieldDefault::PendingOrZero,
+            } if matches!(values.as_slice(), [zero] if zero.value == Resident::Zero) => {
+                FieldDefault::PendingOrZero
+            }
             Self::Aggregate(record) => record.fill,
             _ => FieldDefault::Unknown,
         }
@@ -276,15 +281,24 @@ impl Stored {
     // Identical cells keep all values established at incoming edges. Zero
     // remains untyped until a checked operation supplies its scalar type.
     pub(in super::super) fn join(&mut self, other: &Self) {
-        self.join_with(other, &mut Location::join, &[], &[]);
+        self.join_on(other, (BranchConditions::ANY, BranchConditions::ANY));
+    }
+
+    pub(super) fn join_on(&mut self, other: &Self, paths: (BranchConditions, BranchConditions)) {
+        self.join_with(
+            other,
+            &mut |left, right| left.join_on(right, paths.0, paths.1),
+            paths,
+            None,
+        );
     }
 
     pub(super) fn join_with(
         &mut self,
         other: &Self,
         borrow: &mut impl FnMut(&mut Location, &Location),
-        left_facts: &[Assumption],
-        right_facts: &[Assumption],
+        paths: (BranchConditions, BranchConditions),
+        arrival: Option<&Storage>,
     ) {
         // Arrivals retain the correlation only if both refer to the same
         // dynamic attempt. The scalar values themselves can still join.
@@ -295,7 +309,7 @@ impl Stored {
             } = other
                 && identity == incoming
             {
-                Rc::make_mut(value).join_with(right, borrow, left_facts, right_facts);
+                Rc::make_mut(value).join_with(right, borrow, paths, arrival);
                 return;
             }
             *self = value.as_ref().clone();
@@ -304,6 +318,7 @@ impl Stored {
             Self::Observed { value, .. } => value.as_ref(),
             other => other,
         };
+        let (left_facts, right_facts) = paths;
         match (&*self, other) {
             (Self::Unknown, _) => {}
             (Self::Uniform(left), Self::Uniform(right)) => {
@@ -311,25 +326,10 @@ impl Stored {
             }
             (Self::Scalar(a), Self::Scalar(b)) if a == b => {}
             (Self::LiteralBytes(a), Self::LiteralBytes(b)) if Rc::ptr_eq(a, b) || a == b => {}
-            (
-                Self::View {
-                    backing,
-                    start,
-                    end,
-                },
-                Self::View {
-                    backing: incoming,
-                    start: left,
-                    end: right,
-                },
-            ) if start == left && end == right => {
-                let mut joined = backing.clone();
-                borrow(&mut joined, incoming);
-                *self = Self::View {
-                    backing: joined,
-                    start: *start,
-                    end: *end,
-                };
+            (Self::View(left), Self::View(right)) => {
+                let mut views = left.clone();
+                views.join(right, borrow, paths, arrival);
+                *self = Self::View(views);
             }
             (Self::Guard(a), Self::Guard(b)) if a == b => {}
             (
@@ -409,7 +409,7 @@ impl Stored {
                     let value = match (admits(self), admits(other)) {
                         (true, true) => {
                             let mut value = self.field(&key).clone();
-                            value.join_with(other.field(&key), borrow, left_facts, right_facts);
+                            value.join_with(other.field(&key), borrow, paths, arrival);
                             value
                         }
                         (true, false) => self.field(&key).clone(),
@@ -437,42 +437,43 @@ impl Stored {
                 | Self::Alternatives { .. },
             ) => {
                 let mut pending_provider = false;
-                let mut includes_zero = false;
                 let mut values = Vec::new();
-                for (item, path) in [(&*self, left_facts), (other, right_facts)] {
+                for (item, path, other_path) in [
+                    (&*self, left_facts, right_facts),
+                    (other, right_facts, left_facts),
+                ] {
+                    let mut record = |value, prior: &[Assumption]| {
+                        path.visit(|edge| {
+                            ScalarWitness::record(&mut values, value, prior, edge, other_path)
+                        });
+                    };
                     match item {
-                        Self::Uniform(FieldDefault::Zero) => includes_zero = true,
+                        Self::Uniform(FieldDefault::Zero) => record(Resident::Zero, &[]),
                         Self::Uniform(FieldDefault::PendingProvider) => pending_provider = true,
                         Self::Uniform(FieldDefault::PendingOrZero) => {
                             pending_provider = true;
-                            includes_zero = true;
+                            record(Resident::Zero, &[]);
                         }
-                        Self::Scalar(value) => {
-                            ScalarWitness::record(&mut values, *value, &[], path)
-                        }
+                        Self::Scalar(value) => record(Resident::Value(*value), &[]),
                         Self::Alternatives {
-                            includes_zero: zero,
                             values: alternatives,
                             pending_provider: pending,
                         } => {
-                            includes_zero |= zero;
                             pending_provider |= pending;
                             for witness in alternatives {
-                                ScalarWitness::record(
-                                    &mut values,
-                                    witness.value,
-                                    &witness.when,
-                                    path,
-                                );
+                                record(witness.value, &witness.when);
                             }
                         }
                         _ => unreachable!(),
                     }
                 }
-                *self = Self::Alternatives {
-                    pending_provider,
-                    includes_zero,
-                    values,
+                *self = if values.is_empty() && !pending_provider {
+                    Self::Unknown
+                } else {
+                    Self::Alternatives {
+                        pending_provider,
+                        values,
+                    }
                 };
             }
             _ => *self = Self::Unknown,
@@ -526,12 +527,97 @@ impl Stored {
         Some(next)
     }
 
+    pub(in super::super) fn from_test(test: Assumption) -> Self {
+        let word = |answer| ScalarFact::Literal(Scalar::Boolean(answer));
+        if let Some(answer) = test.known_answer() {
+            return Self::Scalar(word(answer));
+        }
+        Self::Alternatives {
+            pending_provider: false,
+            values: [false, true]
+                .into_iter()
+                .map(|answer| ScalarWitness {
+                    value: Resident::Value(word(answer)),
+                    when: vec![test.selected(answer)],
+                })
+                .collect(),
+        }
+    }
+
+    pub(super) fn index_target(
+        &self,
+        element: impl Fn(Option<Resident>) -> Option<Location>,
+    ) -> Option<Location> {
+        match self {
+            Self::Observed { value, .. } => value.index_target(element),
+            Self::Uniform(FieldDefault::Zero) => element(Some(Resident::Zero)),
+            Self::Scalar(value) => element(Some(Resident::Value(*value))),
+            Self::Alternatives {
+                pending_provider: false,
+                values,
+            } if !values.is_empty() => {
+                Location::from_alternatives(values, |word| element(Some(*word)))
+            }
+            _ => element(None),
+        }
+    }
+
+    /// A provider can publish a single comparison for this boolean when both
+    /// answers establish opposite sides of that comparison.
+    pub(in super::super) fn predicate(&self) -> Option<Assumption> {
+        if let Some(word) = self.scalar(ScalarType::Boolean) {
+            return Assumption::boolean(word);
+        }
+        let Self::Alternatives {
+            pending_provider: false,
+            values,
+        } = self
+        else {
+            return None;
+        };
+        let answer = |w: &ScalarWitness| match w.value.scalar(ScalarType::Boolean)?.literal()? {
+            Scalar::Boolean(bit) => Some(bit),
+            _ => None,
+        };
+        let yes = values.iter().find(|w| answer(w) == Some(true))?;
+        values.iter().find(|w| answer(w) == Some(false))?;
+        yes.when.iter().copied().find(|guard| {
+            values
+                .iter()
+                .all(|w| answer(w).is_some_and(|bit| w.when.contains(&guard.selected(bit))))
+        })
+    }
+
+    pub(in super::super) fn scalar_when(value: ScalarFact, when: &[Assumption]) -> Self {
+        if when.is_empty() {
+            return Self::Scalar(value);
+        }
+        Self::Alternatives {
+            pending_provider: false,
+            values: vec![ScalarWitness {
+                value: Resident::Value(value),
+                when: when.to_vec(),
+            }],
+        }
+    }
+
     /// Apply the instruction's transfer independently to every admitted
     /// resident. A mismatch preserves the actual observed word.
     pub(in super::super::super) fn after_update(&self, update: CellUpdate<ScalarFact>) -> Self {
         let expected = match update {
             CellUpdate::Observe => return self.clone(),
-            CellUpdate::Replace(value) => return Self::Scalar(value),
+            CellUpdate::Replace(value) => {
+                // A selected compare-exchange case can exist on only one branch.
+                // Every possible prior in that case yields the proposed value.
+                return match self {
+                    Self::Observed { value: old, .. } => old.after_update(update),
+                    Self::Alternatives {
+                        pending_provider: false,
+                        ..
+                    } => self.map_scalars(value.ty(), |_| Some(value)),
+                    _ => Self::Scalar(value),
+                };
+            }
             CellUpdate::CompareExchange {
                 expected,
                 replacement,
@@ -550,24 +636,39 @@ impl Stored {
         ty: ScalarType,
         mut apply: impl FnMut(ScalarFact) -> Option<ScalarFact>,
     ) -> Self {
-        if let Self::Observed { value, .. } = self {
-            return value.map_scalars(ty, apply);
-        }
-        if matches!(self, Self::Uniform(FieldDefault::PendingProvider)) {
-            return Self::Uniform(FieldDefault::PendingProvider);
-        }
-        let mut result = self
-            .includes_pending_provider()
-            .then_some(Self::Uniform(FieldDefault::PendingProvider));
-        let mapped = self.visit_scalars(ty, |prior| {
-            let value = Self::from(apply(prior));
-            if let Some(existing) = &mut result {
-                existing.join(&value);
+        let pending_provider = match self {
+            Self::Observed { value, .. } => return value.map_scalars(ty, apply),
+            Self::Uniform(FieldDefault::PendingProvider) => return self.clone(),
+            Self::Uniform(FieldDefault::PendingOrZero) => true,
+            Self::Alternatives {
+                pending_provider, ..
+            } => *pending_provider,
+            _ => return self.scalar(ty).and_then(apply).into(),
+        };
+        let mut values = Vec::new();
+        let mut known = true;
+        let visited = self.visit_witnesses(ty, |prior, when| {
+            // Updating a word changes its bits on the path that supplied it.
+            if let Some(word) = apply(prior) {
+                ScalarWitness::record(
+                    &mut values,
+                    Resident::Value(word),
+                    when,
+                    &[],
+                    BranchConditions::ANY,
+                );
             } else {
-                result = Some(value);
+                known = false;
             }
         });
-        mapped.and(result).unwrap_or_default()
+        if known && visited.is_some() {
+            Self::Alternatives {
+                pending_provider,
+                values,
+            }
+        } else {
+            Self::Unknown
+        }
     }
 
     pub(in super::super) fn includes_pending_provider(&self) -> bool {
@@ -587,6 +688,7 @@ impl Stored {
 
     /// Visit the locally established alternatives, with the unresolved provider alternative
     /// counted separately by the caller.
+    #[cfg(test)]
     pub(in super::super) fn visit_scalars(
         &self,
         ty: ScalarType,
@@ -607,25 +709,76 @@ impl Stored {
         if let Self::Observed { value, .. } = self {
             return value.visit_witnesses(ty, visit);
         }
-        if let Self::Alternatives {
-            includes_zero,
-            values,
-            ..
-        } = self
-        {
-            if *includes_zero {
-                visit(ScalarFact::Literal(Scalar::zero(ty)?), &[]);
-            }
+        if let Self::Alternatives { values, .. } = self {
             for witness in values {
-                if witness.value.ty() != ty {
-                    return None;
-                }
-                visit(witness.value, &witness.when);
+                visit(witness.value.scalar(ty)?, &witness.when);
             }
         } else {
             visit(self.scalar(ty)?, &[]);
         }
         Some(())
+    }
+
+    /// A read on a selected branch can exclude values from its opposite arm.
+    pub(in super::super) fn under(mut self, path: &ActiveConditions) -> Self {
+        if path.unrestricted() {
+            return self;
+        }
+        match &mut self {
+            Self::Alternatives {
+                pending_provider,
+                values,
+            } => {
+                values.retain(|witness| path.permits(&witness.when));
+                if values.is_empty() && !*pending_provider {
+                    return Self::Unknown;
+                }
+            }
+            Self::Observed { value, .. } => {
+                if matches!(value.as_ref(), Self::Alternatives { .. }) {
+                    let resident = Rc::make_mut(value);
+                    *resident = std::mem::take(resident).under(path);
+                }
+            }
+            _ => {}
+        }
+        self
+    }
+
+    /// Keep every explanation that can select this edge. A symbolic boolean
+    /// can select either edge, and a pending provider can still supply either.
+    pub(in super::super) fn assume_boolean(&self, answer: bool, memory: &mut Storage) {
+        let Self::Alternatives {
+            pending_provider: false,
+            values,
+        } = self
+        else {
+            return;
+        };
+        let possible = values.iter().filter(|word| {
+            !matches!(word.value.scalar(ScalarType::Boolean).and_then(ScalarFact::literal),
+                Some(Scalar::Boolean(value)) if value != answer)
+        });
+        memory
+            .conditions
+            .select(possible.map(|word| word.when.as_slice()));
+    }
+
+    /// A scalar read copies every possible word and detaches it from later writes.
+    pub(in super::super) fn scalar_snapshot(&self, ty: ScalarType) -> Option<Self> {
+        if let Some(value) = self.scalar(ty) {
+            return Some(Self::Scalar(value));
+        }
+        match self {
+            Self::Observed { value, .. } => value.scalar_snapshot(ty),
+            Self::Alternatives {
+                pending_provider: false,
+                values,
+            } if !values.is_empty() && values.iter().all(|w| w.value.scalar(ty).is_some()) => {
+                Some(self.clone())
+            }
+            _ => None,
+        }
     }
 
     pub(in super::super) fn scalar(&self, ty: ScalarType) -> Option<ScalarFact> {
@@ -634,16 +787,13 @@ impl Stored {
             Self::Observed { value, .. } => value.scalar(ty),
             Self::Scalar(value) if value.ty() == ty => Some(*value),
             Self::Alternatives {
-                includes_zero,
                 values,
                 pending_provider: false,
             } => {
-                let value = if *includes_zero {
-                    ScalarFact::Literal(Scalar::zero(ty)?)
-                } else {
-                    values.first()?.value
-                };
-                (value.ty() == ty && values.iter().all(|candidate| candidate.value == value))
+                let value = values.first()?.value.scalar(ty)?;
+                values
+                    .iter()
+                    .all(|witness| witness.value.scalar(ty) == Some(value))
                     .then_some(value)
             }
             _ => None,

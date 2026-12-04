@@ -1,6 +1,6 @@
-//! A Build binding supplies one exact boundary without naming a nominal
-//! provider. Keep its evaluated receipt and full requirement schema together;
-//! the locator alone establishes neither behavior nor execution authority.
+//! Build bindings supply one exact boundary without naming a provider.
+//! Keep the evaluated receipt and full service schema together; a locator
+//! alone establishes neither behavior nor execution permission.
 
 #![forbid(unsafe_code)]
 
@@ -28,13 +28,38 @@ pub struct RetainedNativeBinding {
     pub schema: Arc<ServiceSchema>,
 }
 
+/// Accepted entry, handoff, or foreign export whose external caller supplies
+/// a borrowed function table under the entry's checked contract.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum EntryTableSupplier {
+    /// Target physical entry or handoff adapter (such as `ProgramEntry` or
+    /// `UefiPhysicalEntry`).
+    PhysicalEntry {
+        machine: semantic_vocabulary::MachineId,
+        boundary: Option<BoundaryMachineId>,
+    },
+    /// Foreign export created by `Build::export_native` (including callback slots
+    /// inside exported foreign data tables).
+    ForeignExport {
+        machine: semantic_vocabulary::MachineId,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RetainedNativeBindings {
     pub identities: Arc<TerminalIdentityTable>,
     pub rows: Vec<RetainedNativeBinding>,
+    pub entry_table_suppliers: Vec<EntryTableSupplier>,
 }
 
 impl RetainedNativeBindings {
+    pub fn with_entry_table_suppliers(mut self, mut suppliers: Vec<EntryTableSupplier>) -> Self {
+        suppliers.sort_unstable();
+        suppliers.dedup();
+        self.entry_table_suppliers = suppliers;
+        self
+    }
+
     pub fn inputs(&self) -> Vec<NativeBindingInput<'_>> {
         self.rows
             .iter()
@@ -55,6 +80,20 @@ impl RetainedNativeBindings {
             digest.u64(row.boundary.get());
             digest.raw(&row.binding.receipt().identity_digest());
             digest.raw(row.schema.identity_digest().as_bytes());
+        }
+        digest.u64(self.entry_table_suppliers.len() as u64);
+        for supplier in &self.entry_table_suppliers {
+            match *supplier {
+                EntryTableSupplier::PhysicalEntry { machine, boundary } => {
+                    digest.byte(1);
+                    digest.u64(machine.get());
+                    digest.u64(boundary.map_or(0, BoundaryMachineId::get));
+                }
+                EntryTableSupplier::ForeignExport { machine } => {
+                    digest.byte(2);
+                    digest.u64(machine.get());
+                }
+            }
         }
         digest.finish()
     }
@@ -92,6 +131,7 @@ impl RetainedNativeBindings {
         Ok(Self {
             identities: Arc::new(identities.build()),
             rows,
+            entry_table_suppliers: Vec::new(),
         })
     }
 }
@@ -137,7 +177,7 @@ pub fn validate_receipt(
     if reconstructed.identity_digest() != receipt.identity_digest() {
         return Err("native Build receipt does not match its retained evaluation".into());
     }
-    // Reconstruct the materialized mechanism as well as its receipt.
+    // Reconstruct and verify both the binding mechanism and its receipt.
     match binding {
         EvaluatedNativeBinding::FunctionField(field) => {
             build_providers::plans::EvaluatedFunctionField::from_retained_evidence(
@@ -174,7 +214,7 @@ fn validate_schema_declaration(schema: &ServiceSchema, checked: [u8; 32]) -> Res
     Ok(())
 }
 
-/// A retained Build binding joined to the exact declaration in the canonical Psi module.
+/// A Build binding verified against its declaration in the Psi module.
 pub struct CheckedNativeBinding<'input> {
     caller_stack_bytes: u64,
     row: &'input RetainedNativeBinding,
@@ -527,9 +567,8 @@ fn validate_native_calling(
 fn validate_native_calling_plan(
     application: &calling_conventions::BoundaryCallingApplication,
 ) -> Result<(), String> {
-    // Check placements against the declared value geometry. A plan can be
-    // internally valid and still use the wrong width for this requirement.
-    // Recovery already owns that correspondence and the complete commitment.
+    // Verify placements match declared value geometry; a plan can be internally
+    // valid yet use the wrong width for this requirement.
     calling_conventions::BoundaryCallingApplicationCandidate {
         abi: application.abi.clone(),
         calling_owner_application: application.calling_owner_application.clone(),
@@ -548,7 +587,7 @@ fn validate_native_calling_plan(
     Ok(())
 }
 
-/// Replay the evaluated mechanism as well as its contract and calling plan.
+/// Verifies the evaluated mechanism alongside its contract and calling plan.
 pub fn validate_native_binding_realization(
     row: &RetainedNativeBinding,
     retained: &RetainedNativeBindings,
@@ -752,8 +791,7 @@ fn validate_native_geometry(
                 if formal.access == terminal_psi::StructuralAccess::Owned {
                     owned(formal.structural_type, *root)?;
                 }
-                // Borrowed presentation is checked against the canonical foreign
-                // descriptor role by TerminalCallingTelescope.
+                // `TerminalCallingTelescope` checks borrowed parameters against foreign descriptors.
             }
         }
     }
@@ -781,11 +819,9 @@ fn validate_native_geometry(
     validate_opaque_applications(module, application, &matched_opaques)
 }
 
-/// Whether a foreign reference value has the calling shape its canonical
-/// type requires. A reference to a scalar is a 16-byte address-and-codec
-/// descriptor inside the program, but the foreign side passes only the
-/// address; the foreign call plan rebuilds the descriptor around it. Every
-/// other reference crosses with its canonical shape.
+/// Checks whether a foreign reference matches its required ABI shape. Scalar
+/// references cross as a raw address (rebuilt into a 16-byte descriptor inside);
+/// all other references keep their canonical shape.
 fn foreign_reference_matches(
     actual: &calling_conventions::BoundaryValueShape,
     referent: Option<&terminal_psi::StructuralTypeShape>,
@@ -818,8 +854,8 @@ fn validate_owned_aggregate(
     root: u16,
     matched_opaques: &mut Vec<layout::BoundaryOpaqueOccurrence>,
 ) -> Result<(), String> {
-    // Use the same public storage projection as the calling-plan producer.
-    // A retained ABI length cannot establish an unresolved semantic extent.
+    // Use the same storage projection as the calling plan; ABI length cannot
+    // stand in for an unresolved extent.
     let extents = |id| {
         Err(terminal_semantics::StorageGeometryError::UnresolvedExtent(
             id,
@@ -1544,8 +1580,7 @@ mod tests {
             published_synchronous_entries: Vec::new(),
         };
 
-        // Positive: both the nested opaque parameter (AddressBox) and direct
-        // opaque result (InternetAddress) pass geometry and custody checks.
+        // Positive: nested opaque parameter (AddressBox) and direct opaque result pass.
         validate_native_geometry(&module, profile, &boundary, &application).unwrap();
 
         // Negative twin 1: missing opaque application row rejects.
@@ -1574,5 +1609,1505 @@ mod tests {
         let error =
             validate_native_geometry(&unclosed, profile, &boundary, &application).unwrap_err();
         assert!(error.contains("selected representation"), "{error}");
+    }
+
+    #[test]
+    fn entry_table_provenance_admits_external_entries_and_rejects_unadmitted_routes() {
+        use semantic_vocabulary::{
+            BlockId, BoundaryCompletion, BoundaryMachineId, BoundaryRequirementKind,
+            DomainSemanticId, FieldInfoDescription, FunctionFieldBinding, IntegerType, MachineId,
+            ParameterDescription, PlaceId, ScalarType, StructuralDomainId, StructuralFieldId,
+            StructuralTypeId,
+        };
+        use terminal_psi::{
+            BoundaryDeclarationRole, BoundaryMachineDeclaration, BoundaryMachineResult,
+            BoundaryParameterKind, CheckedBoundaryCallable, CheckedBoundaryExecution,
+            CheckedMachineDeclaration, MachineContract, NominalDeclarationIdentity,
+            ProviderCandidateConformance, ProviderExportMember, ProviderRefinement,
+            ProviderSignature, StructuralAccess, StructuralDomainAccessPlan,
+            StructuralDomainDeclaration, StructuralEstablishmentRoute, StructuralFieldDeclaration,
+            StructuralFieldType, StructuralMultiplicity, StructuralParameterDeclaration,
+            StructuralPathQualification, StructuralPathSegment, StructuralRecordStorage,
+            StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex,
+            TerminalIdentityTableBuilder, TerminalMachine, TerminalMachineResult, TerminalModule,
+            TerminalProgramEntryContract, TerminalProviderExport, TerminalServiceSchema,
+        };
+
+        let profile = target::TargetProfile::LinuxX64;
+        let table_id = StructuralTypeId::new(1).unwrap();
+        let wrapper_id = StructuralTypeId::new(2).unwrap();
+        let field_id = StructuralFieldId::new(1).unwrap();
+        let wrapper_field_id = StructuralFieldId::new(2).unwrap();
+        let domain_id = StructuralDomainId::new(1).unwrap();
+        let semantic_domain = DomainSemanticId::new(1).unwrap();
+        let op_boundary_id = BoundaryMachineId::new(1).unwrap();
+        let export_boundary_id = BoundaryMachineId::new(2).unwrap();
+        let adapter_boundary_id = BoundaryMachineId::new(3).unwrap();
+        let handoff_boundary_id = BoundaryMachineId::new(4).unwrap();
+        let entry_machine_id = MachineId::new(1).unwrap();
+        let export_machine_id = MachineId::new(2).unwrap();
+        let adapter_machine_id = MachineId::new(3).unwrap();
+        let helper_machine_id = MachineId::new(4).unwrap();
+
+        let mut identities = TerminalIdentityTableBuilder::default();
+        let table_decl = identities.intern("pkg::Protocol");
+        let table_name = identities.intern("pkg::Protocol");
+        let wrapper_name = identities.intern("pkg::Gate");
+        let apply_field = identities.intern("pkg::Protocol::apply");
+        let low_field = identities.intern("low");
+        let domain_name = identities.intern("pkg::Protocol::Initialized");
+        let op_name = identities.intern("pkg::Operation::apply");
+        let export_trait = identities.intern("pkg::PluginEntry");
+        let export_req = identities.intern("pkg::PluginEntry::run");
+        let export_provider = identities.intern("pkg::PluginProvider");
+        let export_machine_name = identities.intern("pkg::PluginProvider::run");
+        let adapter_req = identities.intern("pkg::PhysicalEntry::enter");
+        let adapter_machine_name = identities.intern("pkg::BootAdapter::enter");
+        let handoff_req = identities.intern("pkg::HandoffEntry::enter");
+        let entry_machine_name = identities.intern("pkg::main");
+        let helper_machine_name = identities.intern("pkg::internal_helper");
+        let unit_type = identities.intern("()");
+
+        let make_checked_decl = |name: TerminalIdentityIndex| CheckedMachineDeclaration {
+            machine: NominalDeclarationIdentity::new(name),
+            state: NominalDeclarationIdentity::new(name),
+            semantic_declaration: name,
+            parameter_types: Vec::new(),
+            callable: name,
+            result_type: unit_type,
+            contract: [1; 32],
+            published_may_suspend: false,
+            published_may_block: false,
+            specialization: None,
+        };
+        let make_machine =
+            |id: MachineId,
+             name: TerminalIdentityIndex,
+             structural_parameters: Vec<StructuralParameterDeclaration>| {
+                TerminalMachine {
+                    call_formations: Vec::new(),
+                    assembly_target_requirement: Default::default(),
+                    id,
+                    attachment: None,
+                    ranked_scc: None,
+                    structural_places: Vec::new(),
+                    block_entry_claims: Vec::new(),
+                    loan_completions: Vec::new(),
+                    content_identity_reshuffles: Vec::new(),
+                    content_partition_compositions: Vec::new(),
+                    entry: BlockId::new(1).unwrap(),
+                    blocks: Vec::new(),
+                    contract: MachineContract {
+                        id: semantic_vocabulary::ContractId::new(id.get()).unwrap(),
+                        declaration: Some(make_checked_decl(name)),
+                        selected_application: None,
+                        parameters: Vec::new(),
+                        parameter_order: vec![
+                            BoundaryParameterKind::Structural;
+                            structural_parameters.len()
+                        ],
+                        structural_parameters,
+                        result: TerminalMachineResult::Unit,
+                        result_lifetimes: None,
+                        entry_claims: Vec::new(),
+                        declared_service_reach: None,
+                        declared_synchronous_entries: None,
+                        declared_crash_routes: None,
+                        declared_suspension: None,
+                        declared_blocking: None,
+                        declared_must_suspend: false,
+                        declared_must_block: false,
+                        declared_must_crash: false,
+                        published_may_suspend: false,
+                        published_may_block: false,
+                        closed_reach_application: None,
+                        published_service_ceiling: Vec::new(),
+                        published_synchronous_entries: Vec::new(),
+                        published_writes: Default::default(),
+                        termination: semantic_vocabulary::Termination::Terminates,
+                        content_entry_claims: Vec::new(),
+                        crash_routes: Vec::new(),
+                        erased_scalar_formals: Vec::new(),
+                        erased_proof_formals: Vec::new(),
+                        membership_requires: Vec::new(),
+                        membership_ensures: Vec::new(),
+                        requires: Vec::new(),
+                        source_checked_requires: Vec::new(),
+                        ensures: Vec::new(),
+                        outcome_specific_ensures: Vec::new(),
+                    },
+                }
+            };
+        let make_boundary =
+            |id: BoundaryMachineId,
+             name: TerminalIdentityIndex,
+             structural_parameters: Vec<StructuralParameterDeclaration>| {
+                BoundaryMachineDeclaration {
+                    id,
+                    declaration: Some(CheckedBoundaryCallable {
+                        source: make_checked_decl(name),
+                        service_declaration: [2; 32],
+                        execution: CheckedBoundaryExecution::Provider,
+                        method_arguments: Vec::new(),
+                    }),
+                    numeric_intrinsic: None,
+                    role: BoundaryDeclarationRole::Callable,
+                    kind: BoundaryRequirementKind::Trait,
+                    completion: BoundaryCompletion::NormalReturn,
+                    unconditional_termination: true,
+                    identity: name,
+                    owner: NominalDeclarationIdentity::new(name),
+                    attachment: None,
+                    parameter_order: vec![
+                        BoundaryParameterKind::Structural;
+                        structural_parameters.len()
+                    ],
+                    scalar_parameters: Vec::new(),
+                    crash_routes: Vec::new(),
+                    structural_parameters,
+                    result: BoundaryMachineResult::Unit,
+                    result_reference_regions: Vec::new(),
+                    result_lifetimes: None,
+                    requires: Vec::new(),
+                    normal_qualifications: Vec::new(),
+                    scalar_domain_requirements: Vec::new(),
+                    membership_requires: Vec::new(),
+                    membership_ensures: Vec::new(),
+                    scalar_requires: Vec::new(),
+                    scalar_ensures: Vec::new(),
+                    reference_outputs: Vec::new(),
+                    program_local_root_introductions: Vec::new(),
+                    content_guarantees: Vec::new(),
+                    fixed_service_reach: Vec::new(),
+                    service_reach_is_installation_bound: false,
+                    owning_service: None,
+                    published_service_ceiling: Vec::new(),
+                    published_synchronous_entries: Vec::new(),
+                }
+            };
+        let make_candidate = |boundary: BoundaryMachineId,
+                              req: TerminalIdentityIndex,
+                              candidate: MachineId,
+                              candidate_name: TerminalIdentityIndex| {
+            ProviderCandidateConformance {
+                boundary,
+                requirement_identity: req,
+                source_requirement_identity: req,
+                declaration_application: TerminalIdentityIndex::default(),
+                receiving_application: TerminalIdentityIndex::default(),
+                receiving_region_arguments: Vec::new(),
+                provider_declaration: NominalDeclarationIdentity::new(export_provider),
+                provider_identity: export_provider,
+                candidate,
+                candidate_identity: candidate_name,
+                source_candidate_identity: candidate_name,
+                source_candidate_package_identity: None,
+                signature: ProviderSignature {
+                    parameters: Vec::new(),
+                },
+                refinement: ProviderRefinement {
+                    positional_parameters: Vec::new(),
+                    required_domains: Vec::new(),
+                    realized_service_ceiling: Vec::new(),
+                },
+            }
+        };
+
+        let table_param = StructuralParameterDeclaration {
+            place: PlaceId::new(1).unwrap(),
+            position: 0,
+            structural_type: table_id,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            access: StructuralAccess::SharedBorrow,
+            qualifications: vec![domain_id],
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+        };
+        let projected_gate_param = StructuralParameterDeclaration {
+            place: PlaceId::new(1).unwrap(),
+            position: 0,
+            structural_type: wrapper_id,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            access: StructuralAccess::SharedBorrow,
+            qualifications: Vec::new(),
+            projected_qualifications: vec![StructuralPathQualification {
+                path: vec![StructuralPathSegment::Field(low_field)],
+                domain: domain_id,
+            }],
+            additional_input_qualifications: Vec::new(),
+        };
+
+        let selector = FunctionFieldBinding {
+            table: ParameterDescription {
+                requirement_identity: b"pkg::Operation::apply".to_vec(),
+                requirement_application: b"pkg::Operation::apply".to_vec(),
+                parameter_identity: b"table".to_vec(),
+                qualified_type: b"@Protocol".to_vec(),
+                declaration_position: 0,
+                source_revision: b"rev".to_vec(),
+            },
+            field: FieldInfoDescription {
+                owner_identity: b"pkg::Protocol".to_vec(),
+                owner_application: b"pkg::Protocol".to_vec(),
+                member_identity: b"pkg::Protocol::apply".to_vec(),
+                case_identity: Vec::new(),
+                name: b"apply".to_vec(),
+                qualified_type: b"address".to_vec(),
+                declaration_position: 0,
+                has_stable_number: false,
+                is_erased: false,
+                stable_number: 0,
+                source_revision: b"rev".to_vec(),
+            },
+        };
+        let mut receipt_ids = TerminalIdentityTableBuilder::default();
+        let req_id = receipt_ids.intern("pkg::Operation::apply");
+        let receipt = EvaluatedBindingReceipt::from_evaluation(
+            semantic_vocabulary::PackageKeyIdentity::from_digest([1; 32]),
+            "Build::build",
+            &mut receipt_ids,
+            EvaluatedBindingProducerClosureDigest::from_bytes([2; 32]).unwrap(),
+            1,
+            EvaluatedBindingUsage::from_evaluator(1, 1, 1, 100, 0, 0, 1, 0, 1, 0).unwrap(),
+            EvaluatedBindingEvaluationDigest::from_bytes([3; 32]).unwrap(),
+            1,
+            EvaluatedBindingMaterializationDigest::from_bytes([4; 32]).unwrap(),
+            EvaluatedFunctionField::identity_for(profile, &selector),
+        )
+        .unwrap()
+        .with_build_origin(
+            BuildNativeBindingOrigin {
+                requirement_identity: req_id,
+                source_occurrence_digest: [5; 32],
+                terminal_code: terminal_psi::TerminalPsiIdentity {
+                    vocabulary_marker: terminal_psi::VocabularyMarker::CURRENT,
+                    program_fingerprint: terminal_psi::SemanticFingerprint::from_bytes([6; 32]),
+                },
+                work_schedule: 1,
+                storage_schedule: 1,
+                observation_digest: [7; 32],
+            },
+            receipt_ids.as_table(),
+        )
+        .unwrap();
+        let evaluated =
+            EvaluatedFunctionField::from_retained_evidence(profile, Box::new(selector), receipt)
+                .unwrap();
+
+        let root_node = schema_reflection::SchemaNodeHandle::from_index(1);
+        let schema = schema_reflection::SemanticSchemaGraph::from_nodes(
+            vec![
+                schema_reflection::SchemaNode::Invalid,
+                schema_reflection::SchemaNode::Declaration(
+                    schema_reflection::DeclarationDescription {
+                        owner_identity: "pkg::Protocol".into(),
+                        identity_is_hermetic: true,
+                        name: "Protocol".into(),
+                        shape: schema_reflection::SchemaShape::Empty,
+                        supply: "Ordinary".into(),
+                        multiplicity: "Unrestricted".into(),
+                        type_parameters: Vec::new(),
+                        lifetime_parameters: Vec::new(),
+                        parameter_references: Vec::new(),
+                        application_identity: Some("pkg::Protocol".into()),
+                        members: Vec::new(),
+                        retired_identities: Vec::new(),
+                    },
+                ),
+            ],
+            root_node,
+            schema_reflection::SchemaQueryAuthority::OwningScope {
+                requester_identity: "pkg::Protocol".into(),
+            },
+            Vec::new(),
+        )
+        .unwrap();
+        let closed_plan = StructuralDomainAccessPlan {
+            schema,
+            issuance: Some(Vec::new()),
+            readers: Vec::new(),
+            writers: Vec::new(),
+            observations: Vec::new(),
+            reach: Default::default(),
+        };
+
+        let mut base = TerminalModule::declarations();
+        base.identities = identities.build();
+        base.types.structural_types = vec![
+            StructuralTypeDeclaration {
+                declaration_identity: table_decl,
+                quotient_carrier: None,
+                id: table_id,
+                identity: table_name,
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: false,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::Record {
+                    fields: vec![StructuralFieldDeclaration {
+                        declaration_identity: apply_field,
+                        inline_carrier: None,
+                        id: field_id,
+                        identity: apply_field,
+                        relevance: Default::default(),
+                        field_type: StructuralFieldType::Scalar(ScalarType::Integer(
+                            IntegerType::address(64).unwrap(),
+                        )),
+                        storage: None,
+                    }],
+                    storage: StructuralRecordStorage::Packed,
+                },
+                scalar_restriction: None,
+                requires: Vec::new(),
+            },
+            StructuralTypeDeclaration {
+                declaration_identity: wrapper_name,
+                quotient_carrier: None,
+                id: wrapper_id,
+                identity: wrapper_name,
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: false,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::Record {
+                    fields: vec![StructuralFieldDeclaration {
+                        declaration_identity: low_field,
+                        inline_carrier: None,
+                        id: wrapper_field_id,
+                        identity: low_field,
+                        relevance: Default::default(),
+                        field_type: StructuralFieldType::Structural(table_id),
+                        storage: None,
+                    }],
+                    storage: StructuralRecordStorage::Packed,
+                },
+                scalar_restriction: None,
+                requires: Vec::new(),
+            },
+        ];
+        base.types.structural_domains = vec![StructuralDomainDeclaration {
+            required_memberships: Some(Vec::new()),
+            complete_predicate_theory: true,
+            predicate: None,
+            id: domain_id,
+            semantic_domain,
+            identity: domain_name,
+            carrier: table_id,
+            subject_identity: table_name,
+            content_projection: None,
+            byte_predicate: None,
+            establishment_routes: Some(Vec::new()),
+            access_policy: Some(closed_plan),
+        }];
+        let op_boundary = make_boundary(op_boundary_id, op_name, vec![table_param.clone()]);
+        base.interfaces.boundary_machines = vec![op_boundary.clone()];
+        base.machines = vec![make_machine(
+            helper_machine_id,
+            helper_machine_name,
+            vec![table_param.clone()],
+        )];
+
+        let empty_retained = RetainedNativeBindings::default();
+
+        // Negative 1: an internal helper alone never establishes entry origin.
+        assert!(
+            function_field::check_table_issuers(
+                &base,
+                &op_boundary,
+                &evaluated,
+                &empty_retained,
+                profile,
+            )
+            .is_err()
+        );
+
+        let make_surface = |trait_name: &str, requirement: Option<&str>| {
+            let mut surface = ServiceSurface::default();
+            let trait_id = surface.identities.intern(trait_name);
+            surface.trait_name = trait_id;
+            let mut req_ids = Vec::new();
+            if let Some(req) = requirement {
+                let req_id = surface.identities.intern(req);
+                req_ids.push(req_id);
+                surface.methods.push(ServiceMethod {
+                    name: "run".into(),
+                    requirement_owner: trait_name.into(),
+                    requirement_identity: req_id,
+                    ..Default::default()
+                });
+            }
+            surface
+                .receiver_applications
+                .push(service_surface::ServiceReceiverApplication {
+                    application: trait_id,
+                    trait_name: trait_id,
+                    trait_package_identity: None,
+                    argument_identities: Vec::new(),
+                    lifetime_argument_identities: Vec::new(),
+                    requirement_identities: req_ids,
+                });
+            Arc::new(surface)
+        };
+
+        // Positive 1: physical entry contract recorded directly in `TerminalModule`.
+        let mut physical = base.clone();
+        physical.machines.push(make_machine(
+            entry_machine_id,
+            entry_machine_name,
+            vec![table_param.clone()],
+        ));
+        physical
+            .interfaces
+            .service_schemas
+            .push(TerminalServiceSchema {
+                declaration: export_trait,
+                application: export_trait,
+                surface: make_surface("pkg::PluginEntry", None),
+            });
+        physical
+            .interfaces
+            .program_entry_contracts
+            .push(TerminalProgramEntryContract {
+                target: profile.target_name().to_owned(),
+                entry: entry_machine_id,
+                schema_declaration: export_trait,
+                schema_application: export_trait,
+                physical_source_digest: [9; 32],
+            });
+        function_field::check_table_issuers(
+            &physical,
+            &op_boundary,
+            &evaluated,
+            &empty_retained,
+            profile,
+        )
+        .unwrap();
+
+        // Negative 2: missing access policy fails.
+        let mut unrun = physical.clone();
+        unrun.types.structural_domains[0].access_policy = None;
+        assert!(
+            function_field::check_table_issuers(
+                &unrun,
+                &op_boundary,
+                &evaluated,
+                &empty_retained,
+                profile,
+            )
+            .is_err()
+        );
+
+        // Negative 3: unrestricted predicate domain (`establishment_routes: None`) rejects.
+        let mut unrestricted = physical.clone();
+        unrestricted.types.structural_domains[0].establishment_routes = None;
+        assert!(
+            function_field::check_table_issuers(
+                &unrestricted,
+                &op_boundary,
+                &evaluated,
+                &empty_retained,
+                profile,
+            )
+            .is_err()
+        );
+
+        // Negative 4: ExactMachine route rejects even when an entry also carries the domain.
+        let mut exact_route = physical.clone();
+        exact_route.types.structural_domains[0].establishment_routes =
+            Some(vec![StructuralEstablishmentRoute::ExactMachine {
+                declaration: NominalDeclarationIdentity::new(entry_machine_name),
+                machine_identity: entry_machine_name,
+            }]);
+        assert!(
+            function_field::check_table_issuers(
+                &exact_route,
+                &op_boundary,
+                &evaluated,
+                &empty_retained,
+                profile,
+            )
+            .is_err()
+        );
+
+        // Positive 2: provider export supplying the table via a projected field
+        // (`Gate { low: Protocol in Initialized }`) passes.
+        let mut exported_component = base.clone();
+        exported_component
+            .interfaces
+            .service_schemas
+            .push(TerminalServiceSchema {
+                declaration: export_trait,
+                application: export_trait,
+                surface: make_surface("pkg::PluginEntry", Some("pkg::PluginEntry::run")),
+            });
+        exported_component
+            .interfaces
+            .boundary_machines
+            .push(make_boundary(
+                export_boundary_id,
+                export_req,
+                vec![projected_gate_param.clone()],
+            ));
+        exported_component.machines.push(make_machine(
+            export_machine_id,
+            export_machine_name,
+            vec![projected_gate_param.clone()],
+        ));
+        exported_component
+            .interfaces
+            .provider_candidates
+            .push(make_candidate(
+                export_boundary_id,
+                export_req,
+                export_machine_id,
+                export_machine_name,
+            ));
+        exported_component
+            .interfaces
+            .provider_exports
+            .push(TerminalProviderExport {
+                schema_declaration: export_trait,
+                schema_application: export_trait,
+                provider_declaration: export_provider,
+                provider_identity: export_provider,
+                members: vec![ProviderExportMember {
+                    boundary: export_boundary_id,
+                    machine: export_machine_id,
+                }],
+            });
+        function_field::check_table_issuers(
+            &exported_component,
+            &op_boundary,
+            &evaluated,
+            &empty_retained,
+            profile,
+        )
+        .unwrap();
+
+        // Positive 3: physical entry adapter (`EntryTableSupplier::PhysicalEntry { boundary: Some }`).
+        let mut physical_adapter = base.clone();
+        physical_adapter
+            .interfaces
+            .service_schemas
+            .push(TerminalServiceSchema {
+                declaration: export_trait,
+                application: export_trait,
+                surface: make_surface("pkg::PluginEntry", None),
+            });
+        physical_adapter.machines.push(make_machine(
+            entry_machine_id,
+            entry_machine_name,
+            Vec::new(),
+        ));
+        physical_adapter
+            .interfaces
+            .program_entry_contracts
+            .push(TerminalProgramEntryContract {
+                target: profile.target_name().to_owned(),
+                entry: entry_machine_id,
+                schema_declaration: export_trait,
+                schema_application: export_trait,
+                physical_source_digest: [9; 32],
+            });
+        physical_adapter
+            .interfaces
+            .boundary_machines
+            .push(make_boundary(
+                adapter_boundary_id,
+                adapter_req,
+                vec![table_param.clone()],
+            ));
+        physical_adapter.machines.push(make_machine(
+            adapter_machine_id,
+            adapter_machine_name,
+            vec![table_param.clone()],
+        ));
+        physical_adapter
+            .interfaces
+            .provider_candidates
+            .push(make_candidate(
+                adapter_boundary_id,
+                adapter_req,
+                adapter_machine_id,
+                adapter_machine_name,
+            ));
+        let adapter_retained = RetainedNativeBindings::default().with_entry_table_suppliers(vec![
+            EntryTableSupplier::PhysicalEntry {
+                machine: adapter_machine_id,
+                boundary: Some(adapter_boundary_id),
+            },
+        ]);
+        assert_ne!(
+            empty_retained.identity_digest(),
+            adapter_retained.identity_digest()
+        );
+        function_field::check_table_issuers(
+            &physical_adapter,
+            &op_boundary,
+            &evaluated,
+            &adapter_retained,
+            profile,
+        )
+        .unwrap();
+
+        // Negative 5: PhysicalEntry adapter without a checked provider candidate fails.
+        let mut unbacked_adapter = physical_adapter.clone();
+        unbacked_adapter.interfaces.provider_candidates.clear();
+        assert!(
+            function_field::check_table_issuers(
+                &unbacked_adapter,
+                &op_boundary,
+                &evaluated,
+                &adapter_retained,
+                profile,
+            )
+            .is_err()
+        );
+
+        // Positive 4: bodyless handoff BoundaryRequirement route with an entry passes.
+        let mut handoff = physical.clone();
+        handoff.interfaces.boundary_machines.push(make_boundary(
+            handoff_boundary_id,
+            handoff_req,
+            vec![table_param.clone()],
+        ));
+        handoff.types.structural_domains[0].establishment_routes =
+            Some(vec![StructuralEstablishmentRoute::BoundaryRequirement {
+                declaration: NominalDeclarationIdentity::new(handoff_req),
+                requirement_identity: handoff_req,
+            }]);
+        function_field::check_table_issuers(
+            &handoff,
+            &op_boundary,
+            &evaluated,
+            &empty_retained,
+            profile,
+        )
+        .unwrap();
+
+        // Negative 6: handoff route implemented by an Omega body fails because that
+        // body could mint lookalikes via `as +Domain`.
+        let mut forgeable_handoff = handoff.clone();
+        forgeable_handoff
+            .interfaces
+            .provider_candidates
+            .push(make_candidate(
+                handoff_boundary_id,
+                handoff_req,
+                helper_machine_id,
+                helper_machine_name,
+            ));
+        assert!(
+            function_field::check_table_issuers(
+                &forgeable_handoff,
+                &op_boundary,
+                &evaluated,
+                &empty_retained,
+                profile,
+            )
+            .is_err()
+        );
+
+        // Positive 5: Build-exported foreign shared-library entry (`ForeignExport`).
+        let foreign_retained = RetainedNativeBindings::default().with_entry_table_suppliers(vec![
+            EntryTableSupplier::ForeignExport {
+                machine: helper_machine_id,
+            },
+        ]);
+        function_field::check_table_issuers(
+            &base,
+            &op_boundary,
+            &evaluated,
+            &foreign_retained,
+            profile,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn view_extent_table_provenance_admits_granted_suppliers_and_rejects_unrelated_extents() {
+        use build_providers::plans::{
+            BuildNativeBindingOrigin, EvaluatedBindingEvaluationDigest,
+            EvaluatedBindingMaterializationDigest, EvaluatedBindingProducerClosureDigest,
+            EvaluatedBindingReceipt, EvaluatedBindingUsage, EvaluatedFunctionField,
+        };
+        use semantic_vocabulary::{
+            AuthoredRecordStorage, BlockId, BoundaryMachineId, BoundaryRequirementKind,
+            DomainSemanticId, FieldInfoDescription, FunctionFieldBinding, IntegerType, MachineId,
+            OperationId, ParameterDescription, PlaceId, ScalarType, StructuralDomainId,
+            StructuralFieldId, StructuralTypeId,
+        };
+        use service_surface::ServiceSurface;
+        use std::sync::Arc;
+        use target::TargetProfile;
+        use terminal_psi::{
+            Block, BoundaryCompletion, BoundaryDeclarationRole, BoundaryMachineDeclaration,
+            BoundaryMachineResult, BoundaryParameterKind, CheckedBoundaryCallable,
+            CheckedBoundaryExecution, CheckedMachineDeclaration, MachineContract,
+            NominalDeclarationIdentity, Operation, OperationKind, OperationResult,
+            StructuralAccess, StructuralArgument, StructuralDomainAccessPlan,
+            StructuralDomainDeclaration, StructuralEstablishmentRoute, StructuralFieldDeclaration,
+            StructuralFieldType, StructuralMultiplicity, StructuralOperationResult,
+            StructuralParameterDeclaration, StructuralRecordStorage, StructuralTypeDeclaration,
+            StructuralTypeShape, TerminalAccessLifecycleExecution,
+            TerminalAccessLifecycleOperation, TerminalAccessLifecyclePlan, TerminalAccessOwner,
+            TerminalAccessStorage, TerminalIdentityIndex, TerminalIdentityTableBuilder,
+            TerminalMachine, TerminalMachineResult, TerminalModule, TerminalProgramEntryContract,
+            TerminalServiceSchema, Terminator,
+        };
+
+        let profile = TargetProfile::from_canonical_target_name("linux_x86_64").unwrap();
+        let mut identities = TerminalIdentityTableBuilder::default();
+        let sys_table_name = identities.intern("pkg::EfiSystemTable");
+        let sys_domain_name = identities.intern("pkg::EfiSystemTable::Firmware");
+        let boot_table_name = identities.intern("pkg::EfiBootServicesTable");
+        let boot_domain_name = identities.intern("pkg::EfiBootServicesTable::Live");
+        let apply_field = identities.intern("pkg::EfiBootServicesTable::allocate");
+        let extent_name = identities.intern("core::Extent");
+        let extent_base_name = identities.intern("core::Extent::base");
+        let extent_len_name = identities.intern("core::Extent::length");
+        let granted_name = identities.intern("core::Extent::Granted");
+        let boot_extent_domain_name = identities.intern("pkg::BootServicesExtent");
+        let op_name = identities.intern("pkg::UefiBootServices::allocate");
+        let view_req_name = identities.intern("core::access::view_from_profile");
+        let policy_name = identities.intern("pkg::BootServicesPolicy");
+        let policy_plan_name = identities.intern("pkg::BootServicesPolicy::plan");
+        let project_machine_name = identities.intern("pkg::boot_services_extent");
+        let forge_machine_name = identities.intern("pkg::forge_unrelated_extent");
+        let entry_machine_name = identities.intern("pkg::efi_main");
+        let entry_trait = identities.intern("pkg::UefiPhysicalEntry");
+        let plain_record_name = identities.intern("pkg::PlainRecord");
+        let ref_boot_name = identities.intern("@pkg::EfiBootServicesTable");
+        let handoff_extent_req = identities.intern("core::extent::ProgramStorageEntry::enter");
+        let unit_type = identities.intern("()");
+
+        let sys_table_id = StructuralTypeId::new(1).unwrap();
+        let boot_table_id = StructuralTypeId::new(2).unwrap();
+        let extent_id = StructuralTypeId::new(3).unwrap();
+        let plain_record_id = StructuralTypeId::new(4).unwrap();
+        let ref_boot_id = StructuralTypeId::new(5).unwrap();
+
+        let boot_field_id = StructuralFieldId::new(1).unwrap();
+        let extent_base_field = StructuralFieldId::new(2).unwrap();
+        let extent_len_field = StructuralFieldId::new(3).unwrap();
+
+        let sys_domain_id = StructuralDomainId::new(1).unwrap();
+        let boot_domain_id = StructuralDomainId::new(2).unwrap();
+        let granted_domain_id = StructuralDomainId::new(3).unwrap();
+        let boot_extent_domain_id = StructuralDomainId::new(4).unwrap();
+
+        let op_boundary_id = BoundaryMachineId::new(1).unwrap();
+        let view_boundary_id = BoundaryMachineId::new(2).unwrap();
+        let handoff_extent_boundary_id = BoundaryMachineId::new(3).unwrap();
+
+        let entry_machine_id = MachineId::new(1).unwrap();
+        let project_machine_id = MachineId::new(2).unwrap();
+        let forge_machine_id = MachineId::new(3).unwrap();
+
+        let selector = FunctionFieldBinding {
+            table: ParameterDescription {
+                requirement_identity: b"pkg::UefiBootServices::allocate".to_vec(),
+                requirement_application: b"pkg::UefiBootServices::allocate".to_vec(),
+                parameter_identity: b"table".to_vec(),
+                qualified_type: b"@EfiBootServicesTable".to_vec(),
+                declaration_position: 0,
+                source_revision: b"rev".to_vec(),
+            },
+            field: FieldInfoDescription {
+                owner_identity: b"pkg::EfiBootServicesTable".to_vec(),
+                owner_application: b"pkg::EfiBootServicesTable".to_vec(),
+                member_identity: b"pkg::EfiBootServicesTable::allocate".to_vec(),
+                case_identity: Vec::new(),
+                name: b"allocate".to_vec(),
+                qualified_type: b"address".to_vec(),
+                declaration_position: 0,
+                has_stable_number: false,
+                is_erased: false,
+                stable_number: 0,
+                source_revision: b"rev".to_vec(),
+            },
+        };
+        let mut receipt_ids = TerminalIdentityTableBuilder::default();
+        let req_id = receipt_ids.intern("pkg::UefiBootServices::allocate");
+        let receipt = EvaluatedBindingReceipt::from_evaluation(
+            semantic_vocabulary::PackageKeyIdentity::from_digest([1; 32]),
+            "Build::build",
+            &mut receipt_ids,
+            EvaluatedBindingProducerClosureDigest::from_bytes([2; 32]).unwrap(),
+            1,
+            EvaluatedBindingUsage::from_evaluator(1, 1, 1, 100, 0, 0, 1, 0, 1, 0).unwrap(),
+            EvaluatedBindingEvaluationDigest::from_bytes([3; 32]).unwrap(),
+            1,
+            EvaluatedBindingMaterializationDigest::from_bytes([4; 32]).unwrap(),
+            EvaluatedFunctionField::identity_for(profile, &selector),
+        )
+        .unwrap()
+        .with_build_origin(
+            BuildNativeBindingOrigin {
+                requirement_identity: req_id,
+                source_occurrence_digest: [5; 32],
+                terminal_code: terminal_psi::TerminalPsiIdentity {
+                    vocabulary_marker: terminal_psi::VocabularyMarker::CURRENT,
+                    program_fingerprint: terminal_psi::SemanticFingerprint::from_bytes([6; 32]),
+                },
+                work_schedule: 1,
+                storage_schedule: 1,
+                observation_digest: [7; 32],
+            },
+            receipt_ids.as_table(),
+        )
+        .unwrap();
+        let evaluated =
+            EvaluatedFunctionField::from_retained_evidence(profile, Box::new(selector), receipt)
+                .unwrap();
+
+        let make_param = |structural_type, qualifications: Vec<StructuralDomainId>| {
+            StructuralParameterDeclaration {
+                place: PlaceId::new(1).unwrap(),
+                position: 0,
+                structural_type,
+                access: StructuralAccess::SharedBorrow,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                qualifications,
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+            }
+        };
+        let make_checked_decl = |name: TerminalIdentityIndex| CheckedMachineDeclaration {
+            machine: NominalDeclarationIdentity::new(name),
+            state: NominalDeclarationIdentity::new(name),
+            semantic_declaration: name,
+            parameter_types: Vec::new(),
+            callable: name,
+            result_type: unit_type,
+            contract: [1; 32],
+            published_may_suspend: false,
+            published_may_block: false,
+            specialization: None,
+        };
+        let make_boundary =
+            |id: BoundaryMachineId,
+             name: TerminalIdentityIndex,
+             structural_parameters: Vec<StructuralParameterDeclaration>| {
+                BoundaryMachineDeclaration {
+                    id,
+                    declaration: Some(CheckedBoundaryCallable {
+                        source: make_checked_decl(name),
+                        service_declaration: [2; 32],
+                        execution: CheckedBoundaryExecution::Provider,
+                        method_arguments: Vec::new(),
+                    }),
+                    numeric_intrinsic: None,
+                    role: BoundaryDeclarationRole::Callable,
+                    kind: BoundaryRequirementKind::Trait,
+                    completion: BoundaryCompletion::NormalReturn,
+                    unconditional_termination: true,
+                    identity: name,
+                    owner: NominalDeclarationIdentity::new(name),
+                    attachment: None,
+                    parameter_order: vec![
+                        BoundaryParameterKind::Structural;
+                        structural_parameters.len()
+                    ],
+                    scalar_parameters: Vec::new(),
+                    crash_routes: Vec::new(),
+                    structural_parameters,
+                    result: BoundaryMachineResult::Unit,
+                    result_reference_regions: Vec::new(),
+                    result_lifetimes: None,
+                    requires: Vec::new(),
+                    normal_qualifications: Vec::new(),
+                    scalar_domain_requirements: Vec::new(),
+                    membership_requires: Vec::new(),
+                    membership_ensures: Vec::new(),
+                    scalar_requires: Vec::new(),
+                    scalar_ensures: Vec::new(),
+                    reference_outputs: Vec::new(),
+                    program_local_root_introductions: Vec::new(),
+                    content_guarantees: Vec::new(),
+                    fixed_service_reach: Vec::new(),
+                    service_reach_is_installation_bound: false,
+                    owning_service: None,
+                    published_service_ceiling: Vec::new(),
+                    published_synchronous_entries: Vec::new(),
+                }
+            };
+        let make_machine =
+            |id: MachineId,
+             name: TerminalIdentityIndex,
+             structural_parameters: Vec<StructuralParameterDeclaration>| {
+                TerminalMachine {
+                    call_formations: Vec::new(),
+                    assembly_target_requirement: Default::default(),
+                    id,
+                    attachment: None,
+                    ranked_scc: None,
+                    structural_places: Vec::new(),
+                    block_entry_claims: Vec::new(),
+                    loan_completions: Vec::new(),
+                    content_identity_reshuffles: Vec::new(),
+                    content_partition_compositions: Vec::new(),
+                    entry: BlockId::new(1).unwrap(),
+                    blocks: Vec::new(),
+                    contract: MachineContract {
+                        id: semantic_vocabulary::ContractId::new(id.get()).unwrap(),
+                        declaration: Some(make_checked_decl(name)),
+                        selected_application: None,
+                        parameters: Vec::new(),
+                        parameter_order: vec![
+                            BoundaryParameterKind::Structural;
+                            structural_parameters.len()
+                        ],
+                        structural_parameters,
+                        result: TerminalMachineResult::Unit,
+                        result_lifetimes: None,
+                        entry_claims: Vec::new(),
+                        declared_service_reach: None,
+                        declared_synchronous_entries: None,
+                        declared_crash_routes: None,
+                        declared_suspension: None,
+                        declared_blocking: None,
+                        declared_must_suspend: false,
+                        declared_must_block: false,
+                        declared_must_crash: false,
+                        published_may_suspend: false,
+                        published_may_block: false,
+                        closed_reach_application: None,
+                        published_service_ceiling: Vec::new(),
+                        published_synchronous_entries: Vec::new(),
+                        published_writes: Default::default(),
+                        termination: semantic_vocabulary::Termination::Terminates,
+                        content_entry_claims: Vec::new(),
+                        crash_routes: Vec::new(),
+                        erased_scalar_formals: Vec::new(),
+                        erased_proof_formals: Vec::new(),
+                        membership_requires: Vec::new(),
+                        membership_ensures: Vec::new(),
+                        requires: Vec::new(),
+                        source_checked_requires: Vec::new(),
+                        ensures: Vec::new(),
+                        outcome_specific_ensures: Vec::new(),
+                    },
+                }
+            };
+        let closed_plan = |identity: &str| {
+            let root_node = schema_reflection::SchemaNodeHandle::from_index(1);
+            let schema = schema_reflection::SemanticSchemaGraph::from_nodes(
+                vec![
+                    schema_reflection::SchemaNode::Invalid,
+                    schema_reflection::SchemaNode::Declaration(
+                        schema_reflection::DeclarationDescription {
+                            owner_identity: identity.into(),
+                            identity_is_hermetic: true,
+                            name: "Table".into(),
+                            shape: schema_reflection::SchemaShape::Empty,
+                            supply: "Ordinary".into(),
+                            multiplicity: "Unrestricted".into(),
+                            type_parameters: Vec::new(),
+                            lifetime_parameters: Vec::new(),
+                            parameter_references: Vec::new(),
+                            application_identity: Some(identity.into()),
+                            members: Vec::new(),
+                            retired_identities: Vec::new(),
+                        },
+                    ),
+                ],
+                root_node,
+                schema_reflection::SchemaQueryAuthority::OwningScope {
+                    requester_identity: identity.into(),
+                },
+                Vec::new(),
+            )
+            .unwrap();
+            StructuralDomainAccessPlan {
+                schema,
+                issuance: Some(Vec::new()),
+                readers: Vec::new(),
+                writers: Vec::new(),
+                observations: Vec::new(),
+                reach: Default::default(),
+            }
+        };
+        let make_surface = |trait_name: &str| {
+            let mut surface = ServiceSurface::default();
+            let trait_id = surface.identities.intern(trait_name);
+            surface.trait_name = trait_id;
+            surface
+                .receiver_applications
+                .push(service_surface::ServiceReceiverApplication {
+                    application: trait_id,
+                    trait_name: trait_id,
+                    trait_package_identity: None,
+                    argument_identities: Vec::new(),
+                    lifetime_argument_identities: Vec::new(),
+                    requirement_identities: Vec::new(),
+                });
+            Arc::new(surface)
+        };
+        let make_view_plan = |boundary, operation, execution| TerminalAccessLifecyclePlan {
+            boundary,
+            target: Some(terminal_psi::TargetLayoutInput {
+                target: profile.target_name().to_owned(),
+                pointer_size: 8,
+                pointer_alignment: 8,
+                case_tag_size: 4,
+                case_tag_alignment: 4,
+                little_endian: true,
+            }),
+            operation,
+            execution,
+            storage: TerminalAccessStorage {
+                carrier: extent_id,
+                owner: TerminalAccessOwner::Extent,
+                base: extent_base_field,
+                length: extent_len_field,
+                granted: granted_domain_id,
+                vacant: None,
+                resident: None,
+            },
+            schema: boot_table_id,
+            image_fields: Vec::new(),
+            policy_identity: policy_name,
+            policy_plan_machine_identity: policy_plan_name,
+            schema_identity: boot_table_name,
+            placement: access_admission::test_support::uart_access_plan(),
+        };
+
+        let mut base = TerminalModule::declarations();
+        base.identities = identities.build();
+        base.types.structural_types = vec![
+            StructuralTypeDeclaration {
+                declaration_identity: sys_table_name,
+                quotient_carrier: None,
+                id: sys_table_id,
+                identity: sys_table_name,
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: false,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::Record {
+                    fields: Vec::new(),
+                    storage: StructuralRecordStorage::Packed,
+                },
+                scalar_restriction: None,
+                requires: Vec::new(),
+            },
+            StructuralTypeDeclaration {
+                declaration_identity: boot_table_name,
+                quotient_carrier: None,
+                id: boot_table_id,
+                identity: boot_table_name,
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: false,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::Record {
+                    fields: vec![StructuralFieldDeclaration {
+                        declaration_identity: apply_field,
+                        inline_carrier: None,
+                        id: boot_field_id,
+                        identity: apply_field,
+                        relevance: Default::default(),
+                        field_type: StructuralFieldType::Scalar(ScalarType::Integer(
+                            IntegerType::address(64).unwrap(),
+                        )),
+                        storage: None,
+                    }],
+                    storage: StructuralRecordStorage::Packed,
+                },
+                scalar_restriction: None,
+                requires: Vec::new(),
+            },
+            StructuralTypeDeclaration {
+                declaration_identity: extent_name,
+                quotient_carrier: None,
+                id: extent_id,
+                identity: extent_name,
+                owns_linear_claim: true,
+                multiplicity: StructuralMultiplicity::Linear,
+                no_code_affine_cleanup: false,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::Record {
+                    fields: vec![
+                        StructuralFieldDeclaration {
+                            declaration_identity: extent_base_name,
+                            inline_carrier: None,
+                            id: extent_base_field,
+                            identity: extent_base_name,
+                            relevance: Default::default(),
+                            field_type: StructuralFieldType::Scalar(ScalarType::Integer(
+                                IntegerType::address(64).unwrap(),
+                            )),
+                            storage: None,
+                        },
+                        StructuralFieldDeclaration {
+                            declaration_identity: extent_len_name,
+                            inline_carrier: None,
+                            id: extent_len_field,
+                            identity: extent_len_name,
+                            relevance: Default::default(),
+                            field_type: StructuralFieldType::Scalar(ScalarType::Integer(
+                                IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                                    .unwrap(),
+                            )),
+                            storage: None,
+                        },
+                    ],
+                    storage: StructuralRecordStorage::Packed,
+                },
+                scalar_restriction: None,
+                requires: Vec::new(),
+            },
+            StructuralTypeDeclaration {
+                declaration_identity: plain_record_name,
+                quotient_carrier: None,
+                id: plain_record_id,
+                identity: plain_record_name,
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: false,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::Record {
+                    fields: Vec::new(),
+                    storage: StructuralRecordStorage::Packed,
+                },
+                scalar_restriction: None,
+                requires: Vec::new(),
+            },
+            StructuralTypeDeclaration {
+                declaration_identity: ref_boot_name,
+                quotient_carrier: None,
+                id: ref_boot_id,
+                identity: ref_boot_name,
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: false,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::Reference {
+                    referent: boot_table_id,
+                    access: StructuralAccess::SharedBorrow,
+                },
+                scalar_restriction: None,
+                requires: Vec::new(),
+            },
+        ];
+        base.types.structural_domains = vec![
+            StructuralDomainDeclaration {
+                required_memberships: Some(Vec::new()),
+                complete_predicate_theory: true,
+                predicate: None,
+                id: sys_domain_id,
+                semantic_domain: DomainSemanticId::new(1).unwrap(),
+                identity: sys_domain_name,
+                carrier: sys_table_id,
+                subject_identity: sys_table_name,
+                content_projection: None,
+                byte_predicate: None,
+                establishment_routes: Some(Vec::new()),
+                access_policy: Some(closed_plan("pkg::EfiSystemTable")),
+            },
+            StructuralDomainDeclaration {
+                required_memberships: Some(Vec::new()),
+                complete_predicate_theory: true,
+                predicate: None,
+                id: boot_domain_id,
+                semantic_domain: DomainSemanticId::new(2).unwrap(),
+                identity: boot_domain_name,
+                carrier: boot_table_id,
+                subject_identity: boot_table_name,
+                content_projection: None,
+                byte_predicate: None,
+                establishment_routes: Some(vec![
+                    StructuralEstablishmentRoute::BoundaryRequirement {
+                        declaration: NominalDeclarationIdentity::new(view_req_name),
+                        requirement_identity: view_req_name,
+                    },
+                ]),
+                access_policy: None,
+            },
+            StructuralDomainDeclaration {
+                required_memberships: Some(Vec::new()),
+                complete_predicate_theory: true,
+                predicate: None,
+                id: granted_domain_id,
+                semantic_domain: DomainSemanticId::new(3).unwrap(),
+                identity: granted_name,
+                carrier: extent_id,
+                subject_identity: extent_name,
+                content_projection: None,
+                byte_predicate: None,
+                establishment_routes: Some(vec![StructuralEstablishmentRoute::ExactMachine {
+                    declaration: NominalDeclarationIdentity::new(forge_machine_name),
+                    machine_identity: forge_machine_name,
+                }]),
+                access_policy: None,
+            },
+            StructuralDomainDeclaration {
+                required_memberships: Some(Vec::new()),
+                complete_predicate_theory: true,
+                predicate: None,
+                id: boot_extent_domain_id,
+                semantic_domain: DomainSemanticId::new(4).unwrap(),
+                identity: boot_extent_domain_name,
+                carrier: extent_id,
+                subject_identity: extent_name,
+                content_projection: None,
+                byte_predicate: None,
+                establishment_routes: Some(vec![StructuralEstablishmentRoute::ExactMachine {
+                    declaration: NominalDeclarationIdentity::new(project_machine_name),
+                    machine_identity: project_machine_name,
+                }]),
+                access_policy: None,
+            },
+        ];
+
+        let op_boundary = make_boundary(
+            op_boundary_id,
+            op_name,
+            vec![make_param(boot_table_id, vec![boot_domain_id])],
+        );
+        let view_boundary = make_boundary(
+            view_boundary_id,
+            view_req_name,
+            vec![make_param(
+                extent_id,
+                vec![granted_domain_id, boot_extent_domain_id],
+            )],
+        );
+        base.interfaces.boundary_machines = vec![op_boundary.clone(), view_boundary];
+        base.interfaces.service_schemas.push(TerminalServiceSchema {
+            declaration: entry_trait,
+            application: entry_trait,
+            surface: make_surface("pkg::UefiPhysicalEntry"),
+        });
+        base.interfaces
+            .program_entry_contracts
+            .push(TerminalProgramEntryContract {
+                target: profile.target_name().to_owned(),
+                entry: entry_machine_id,
+                schema_declaration: entry_trait,
+                schema_application: entry_trait,
+                physical_source_digest: [7; 32],
+            });
+        base.machines = vec![
+            make_machine(
+                entry_machine_id,
+                entry_machine_name,
+                vec![make_param(sys_table_id, vec![sys_domain_id])],
+            ),
+            make_machine(
+                project_machine_id,
+                project_machine_name,
+                vec![make_param(sys_table_id, vec![sys_domain_id])],
+            ),
+            make_machine(
+                forge_machine_id,
+                forge_machine_name,
+                vec![make_param(plain_record_id, Vec::new())],
+            ),
+        ];
+        base.access.access_lifecycle_plans.push(make_view_plan(
+            view_boundary_id,
+            TerminalAccessLifecycleOperation::View,
+            TerminalAccessLifecycleExecution::CompilerPrimitive {
+                profile_type: None,
+                profile_requirements: Vec::new(),
+            },
+        ));
+        let empty_retained = RetainedNativeBindings::default();
+
+        // Positive 1: view_extent over Extent in Granted & BootServicesExtent
+        // issued from the entry-supplied EfiSystemTable::Firmware passes.
+        function_field::check_table_issuers(
+            &base,
+            &op_boundary,
+            &evaluated,
+            &empty_retained,
+            profile,
+        )
+        .unwrap();
+
+        // Negative 1: unrelated extent (dropping BootServicesExtent leaves only
+        // Extent::Granted, whose route is forge_unrelated_extent over PlainRecord).
+        let mut unrelated_extent = base.clone();
+        unrelated_extent.interfaces.boundary_machines[1].structural_parameters[0].qualifications =
+            vec![granted_domain_id];
+        assert!(
+            function_field::check_table_issuers(
+                &unrelated_extent,
+                &op_boundary,
+                &evaluated,
+                &empty_retained,
+                profile,
+            )
+            .is_err()
+        );
+
+        // Negative 2: extent issuer taking an unsealed PlainRecord rejects.
+        let mut unsealed_parent = base.clone();
+        unsealed_parent.machines[1].contract.structural_parameters =
+            vec![make_param(plain_record_id, Vec::new())];
+        assert!(
+            function_field::check_table_issuers(
+                &unsealed_parent,
+                &op_boundary,
+                &evaluated,
+                &empty_retained,
+                profile,
+            )
+            .is_err()
+        );
+
+        // Negative 3: arbitrary ordinary record formal without a sealed domain
+        // rejects even when a valid view_extent lifecycle plan exists for it.
+        let unqualified_op = make_boundary(
+            op_boundary_id,
+            op_name,
+            vec![make_param(boot_table_id, Vec::new())],
+        );
+        assert!(
+            function_field::check_table_issuers(
+                &base,
+                &unqualified_op,
+                &evaluated,
+                &empty_retained,
+                profile,
+            )
+            .is_err()
+        );
+
+        // Negative 4: cyclic provenance (BootServicesExtent issued from
+        // BootServicesTable::Live, which is issued by view_from_profile) rejects.
+        let mut cyclic = base.clone();
+        cyclic.machines[1].contract.structural_parameters =
+            vec![make_param(boot_table_id, vec![boot_domain_id])];
+        assert!(
+            function_field::check_table_issuers(
+                &cyclic,
+                &op_boundary,
+                &evaluated,
+                &empty_retained,
+                profile,
+            )
+            .is_err()
+        );
+
+        // Negative 5: non-View lifecycle (Initialize) or SelectedProvider rejects.
+        let mut wrong_op = base.clone();
+        wrong_op.access.access_lifecycle_plans[0].operation =
+            TerminalAccessLifecycleOperation::Initialize;
+        assert!(
+            function_field::check_table_issuers(
+                &wrong_op,
+                &op_boundary,
+                &evaluated,
+                &empty_retained,
+                profile,
+            )
+            .is_err()
+        );
+        let mut selected_provider = base.clone();
+        selected_provider.access.access_lifecycle_plans[0].execution =
+            TerminalAccessLifecycleExecution::SelectedProvider;
+        assert!(
+            function_field::check_table_issuers(
+                &selected_provider,
+                &op_boundary,
+                &evaluated,
+                &empty_retained,
+                profile,
+            )
+            .is_err()
+        );
+
+        // Positive 2: AccessView table carrier produced solely by view_extent
+        // over a handoff-supplied Extent::Granted passes without a separate
+        // table domain, and rejects if any machine locally establishes it.
+        let mut access_view = base.clone();
+        if let StructuralTypeShape::Record { storage, .. } =
+            &mut access_view.types.structural_types[1].shape
+        {
+            *storage = StructuralRecordStorage::AccessView(AuthoredRecordStorage {
+                byte_size: 8,
+                byte_alignment: 8,
+            });
+        }
+        access_view.interfaces.boundary_machines[1].structural_parameters[0].qualifications =
+            vec![granted_domain_id];
+        access_view.types.structural_domains[2].establishment_routes =
+            Some(vec![StructuralEstablishmentRoute::BoundaryRequirement {
+                declaration: NominalDeclarationIdentity::new(handoff_extent_req),
+                requirement_identity: handoff_extent_req,
+            }]);
+        access_view.interfaces.boundary_machines.push(make_boundary(
+            handoff_extent_boundary_id,
+            handoff_extent_req,
+            vec![make_param(extent_id, vec![granted_domain_id])],
+        ));
+        access_view.machines[0].contract.structural_parameters =
+            vec![make_param(extent_id, vec![granted_domain_id])];
+        function_field::check_table_issuers(
+            &access_view,
+            &unqualified_op,
+            &evaluated,
+            &empty_retained,
+            profile,
+        )
+        .unwrap();
+
+        let mut local_access_view = access_view.clone();
+        let mut block = Block::plain(
+            BlockId::new(1).unwrap(),
+            Vec::new(),
+            Terminator::ReturnUnit {
+                edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+                cleanup_actions: Vec::new(),
+            },
+        );
+        block.operations.push(Operation::unsuspended(
+            OperationId::new(1).unwrap(),
+            OperationResult::Structural(StructuralOperationResult {
+                place: PlaceId::new(2).unwrap(),
+                structural_type: ref_boot_id,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+                qualification_establishments: Vec::new(),
+                claims: Vec::new(),
+            }),
+            OperationKind::EstablishAccessReference {
+                source: StructuralArgument::whole(
+                    PlaceId::new(1).unwrap(),
+                    StructuralAccess::SharedBorrow,
+                ),
+                resident: None,
+            },
+        ));
+        local_access_view.machines[2].blocks.push(block);
+        assert!(
+            function_field::check_table_issuers(
+                &local_access_view,
+                &unqualified_op,
+                &evaluated,
+                &empty_retained,
+                profile,
+            )
+            .is_err()
+        );
     }
 }

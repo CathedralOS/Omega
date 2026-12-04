@@ -1,0 +1,8 @@
+slice-guard-conjunction	exit	42
+slice-guard-reversed-conjunction	exit	42
+slice-guard-nested-conjunction	exit	42
+slice-guard-disjunction	refuse	2	0	read
+slice-guard-wrong-slice	refuse	2	0	read
+slice-guard-false-arm	refuse	2	0	read
+slice-guard-empty-right	exit	0
+slice-guard-wrong-index	refuse	2	0	read

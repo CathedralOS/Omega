@@ -443,14 +443,18 @@ fn operation_owned_nested_loops_execute_without_semantic_edges() {
                     codec(byte_offset).write(builder, row, home, next)
                 };
                 let preceding = OperationId::new(70).unwrap();
-                builder.pending_provenance = SelectedInstructionProvenance {
-                    operations: vec![preceding],
-                    work: vec![operation_evidence::provenance::WorkSettlement {
-                        site: operation_evidence::provenance::PsiProvenance::Operation(preceding),
-                        units: 3,
-                    }],
-                    ..Default::default()
-                };
+                builder.pending_provenance = SelectedInstructionProvenance::from_data(
+                    selected_instructions::SelectedInstructionProvenanceData {
+                        operations: vec![preceding],
+                        work: vec![operation_evidence::provenance::WorkSettlement {
+                            site: operation_evidence::provenance::PsiProvenance::Operation(
+                                preceding,
+                            ),
+                            units: 3,
+                        }],
+                        ..Default::default()
+                    },
+                );
                 operation_control::while_nonzero(
                     builder,
                     row,

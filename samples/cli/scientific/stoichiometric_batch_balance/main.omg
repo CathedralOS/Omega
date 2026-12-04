@@ -19,28 +19,28 @@ data Input {
     status: i32;
 }
 
-machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let produced: |model|::Signature = |balance|::signature_of(3, 2, 1, 2, 1);
+machine main(context: @mutable Main) blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+    let produced: |model|::Signature = |balance|::signature_of(3 as + |numeric_policy|::Wrapping, 2 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping, 2 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping);
     let local_fourth: i64 in |numeric_policy|::Wrapping = produced.fourth;
     transition { _ -> blocks? hold(context, produced, local_fourth) }
-    machine hold(context: @mutable Main, parameter: |model|::Signature, local_fourth: i64 in |numeric_policy|::Wrapping) blocks? {
+    machine hold(context: @mutable Main, parameter: |model|::Signature, local_fourth: i64 in |numeric_policy|::Wrapping) terminates? blocks? {
         transition parameter.active == 3 && parameter.fourth == 0 && local_fourth == 0 {
             true -> blocks? store(context, parameter),
             false -> signature_mismatch(context)
         }
     }
-    machine store(context: @mutable Main, parameter: |model|::Signature) blocks? {
+    machine store(context: @mutable Main, parameter: |model|::Signature) terminates? blocks? {
         context.signature = parameter;
-        let called: |model|::Signature = |balance|::signature_of(4, 1, 1, 1, 1);
+        let called: |model|::Signature = |balance|::signature_of(4 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping);
         transition context.signature.active == 3 && context.signature.fourth == 0 && called.active == 4 && called.fourth == 1 {
             true -> blocks? rows(context),
             false -> signature_mismatch(context)
         }
     }
-    machine rows(context: @mutable Main) blocks? {
-        let first: [i64 in |numeric_policy|::Wrapping; 4] = [2, 0, 1, 0];
-        let second: [i64 in |numeric_policy|::Wrapping; 4] = [0, 1, 0, 0];
-        let third: [i64 in |numeric_policy|::Wrapping; 4] = [0, 0, 0, 1];
+    machine rows(context: @mutable Main) terminates? blocks? {
+        let first: [i64 in |numeric_policy|::Wrapping; 4] = [2 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping];
+        let second: [i64 in |numeric_policy|::Wrapping; 4] = [0 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping];
+        let third: [i64 in |numeric_policy|::Wrapping; 4] = [0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping];
         let selected: @[i64 in |numeric_policy|::Wrapping; 4] = |balance|::axis(@first, @second, @third, 0);
         let held: |model|::Held = |model|::Held { row: selected };
         let via_parameter: i64 in |numeric_policy|::Wrapping = |balance|::read_axis(selected);
@@ -50,8 +50,8 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
             false -> signature_mismatch(context)
         }
     }
-    machine windows(context: @mutable Main) blocks? {
-        let mutable coefficients: [i64 in |numeric_policy|::Wrapping; 4] = [0, 0, 0, 0];
+    machine windows(context: @mutable Main) terminates? blocks? {
+        let mutable coefficients: [i64 in |numeric_policy|::Wrapping; 4] = [0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping];
         let reactants_mut: @mutable [i64 in |numeric_policy|::Wrapping] = |balance|::mutable_reactant_window(@mutable coefficients, 0);
         |balance|::write_reactants(reactants_mut);
         let reactants: @[i64 in |numeric_policy|::Wrapping] = |balance|::reactant_window(@coefficients, 0);
@@ -63,7 +63,7 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
             false -> signature_mismatch(context)
         }
     }
-    machine consume(context: @mutable Main) blocks? {
+    machine consume(context: @mutable Main) terminates? blocks? {
         let mutable input: Input;
         blocks? read(context, @mutable input);
         transition input.status == 0 && input.count == 19 {
@@ -71,7 +71,7 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
             false -> invalid(context)
         }
     }
-    machine declare(context: @mutable Main, input: @Input) {
+    machine declare(context: @mutable Main, input: @Input) terminates? {
         let mutable reaction: |model|::Reaction;
         reaction.species = input.values[0];
         reaction.bound = input.values[1];
@@ -97,20 +97,20 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
             false -> invalid(context)
         }
     }
-    machine atoms(context: @mutable Main, reaction: @|model|::Reaction, input: @Input, index: u64) {
+    machine atoms(context: @mutable Main, reaction: @|model|::Reaction, input: @Input, index: u64) terminates? {
         transition index < 14 {
             true -> atom(context, reaction, input, index),
             false -> nonempty(context, reaction)
         }
     }
     machine atom(context: @mutable Main, reaction: @|model|::Reaction, input: @Input, index: u64)
-    requires index < 14 {
+    terminates? requires index < 14 {
         transition input.values[index] <= 16 {
             true -> atoms(context, reaction, input, index + 1),
             false -> invalid(context)
         }
     }
-    machine nonempty(context: @mutable Main, reaction: @|model|::Reaction) {
+    machine nonempty(context: @mutable Main, reaction: @|model|::Reaction) terminates? {
         let first: i64 in |numeric_policy|::Wrapping = reaction.first[0] + reaction.second[0] + reaction.third[0];
         let second: i64 in |numeric_policy|::Wrapping = reaction.first[1] + reaction.second[1] + reaction.third[1];
         let third: i64 in |numeric_policy|::Wrapping = reaction.first[2] + reaction.second[2] + reaction.third[2];
@@ -120,13 +120,13 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
             false -> invalid(context)
         }
     }
-    machine fourth_species(context: @mutable Main, reaction: @|model|::Reaction, fourth: i64 in |numeric_policy|::Wrapping) {
+    machine fourth_species(context: @mutable Main, reaction: @|model|::Reaction, fourth: i64 in |numeric_policy|::Wrapping) terminates? {
         transition (reaction.species == 4 && fourth > 0) || (reaction.species == 3 && fourth == 0 && reaction.stock[3] == 0) {
             true -> balance(context, reaction),
             false -> invalid(context)
         }
     }
-    machine balance(context: @mutable Main, reaction: @|model|::Reaction) {
+    machine balance(context: @mutable Main, reaction: @|model|::Reaction) terminates? {
         let mutable result: |model|::Balance;
         |balance|::solve(reaction, @mutable result);
         transition result.solutions > 0 && result.coefficients[0] > 0 && result.coefficients[1] > 0 {
@@ -135,7 +135,7 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
         }
     }
     machine batch(context: @mutable Main, reaction: @|model|::Reaction, balance: @|model|::Balance)
-    requires balance.coefficients[0] > 0 && balance.coefficients[1] > 0 {
+    terminates? requires balance.coefficients[0] > 0 && balance.coefficients[1] > 0 {
         let mutable result: |model|::Batch;
         |inventory|::process(reaction, balance, @mutable result);
         transition result.overflow {
@@ -143,7 +143,7 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
             false -> verify(context, reaction, balance, @result)
         }
     }
-    machine verify(context: @mutable Main, reaction: @|model|::Reaction, balance: @|model|::Balance, batch: @|model|::Batch) {
+    machine verify(context: @mutable Main, reaction: @|model|::Reaction, balance: @|model|::Balance, batch: @|model|::Batch) terminates? {
         let before_first: i64 in |numeric_policy|::Wrapping = |model|::element_total(@reaction.first, @reaction.stock);
         let before_second: i64 in |numeric_policy|::Wrapping = |model|::element_total(@reaction.second, @reaction.stock);
         let before_third: i64 in |numeric_policy|::Wrapping = |model|::element_total(@reaction.third, @reaction.stock);
@@ -155,7 +155,7 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
             false -> corrupt(context)
         }
     }
-    machine report(context: @mutable Main, balance: @|model|::Balance, batch: @|model|::Batch, first: i64 in |numeric_policy|::Wrapping, second: i64 in |numeric_policy|::Wrapping, third: i64 in |numeric_policy|::Wrapping) {
+    machine report(context: @mutable Main, balance: @|model|::Balance, batch: @|model|::Batch, first: i64 in |numeric_policy|::Wrapping, second: i64 in |numeric_policy|::Wrapping, third: i64 in |numeric_policy|::Wrapping) terminates? {
         |console|::Console::write_line("BALANCED");
         |console|::Console::write("coefficients ");
         |report|::line_four(@balance.coefficients);
@@ -190,7 +190,7 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
         |console|::Console::write_line("NO_BALANCE_WITHIN_BOUND");
         |process_exit|::ProcessExit::exit_process(65);
     }
-    machine overflow(context: @mutable Main, result: @|model|::Batch) {
+    machine overflow(context: @mutable Main, result: @|model|::Batch) terminates? {
         |console|::Console::write_line("OVERFLOW_REFUSED");
         |console|::Console::write("inventory ");
         |report|::line_four(@result.inventory);
@@ -206,11 +206,11 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
 // ASCII decimal fields, whitespace separated, finite input <=1024 bytes.
 // Refuse malformed, oversized and extra fields before exposing any reaction.
 // Accumulation multiplies only values <=INT32_MAX, hence fits comfortably in i64.
-machine read(context: @mutable Main, input: @mutable Input) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput {
+machine read(context: @mutable Main, input: @mutable Input) blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput {
     input.count = 0;
     input.status = 0;
-    transition { _ -> blocks? scan(context, input, 0, false, 0) }
-    machine scan(context: @mutable Main, input: @mutable Input, value: i64 in |numeric_policy|::Wrapping, digits: bool, consumed: i64 in |numeric_policy|::Wrapping) blocks? {
+    transition { _ -> blocks? scan(context, input, 0 as + |numeric_policy|::Wrapping, false, 0 as + |numeric_policy|::Wrapping) }
+    machine scan(context: @mutable Main, input: @mutable Input, value: i64 in |numeric_policy|::Wrapping, digits: bool, consumed: i64 in |numeric_policy|::Wrapping) terminates? blocks? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Error -> invalid(input),
@@ -218,19 +218,19 @@ machine read(context: @mutable Main, input: @mutable Input) reaches |process_exi
             |console|::ByteRead::Byte { value as byte } -> blocks? byte_value(context, input, value, digits, consumed, byte)
         }
     }
-    machine byte_value(context: @mutable Main, input: @mutable Input, value: i64 in |numeric_policy|::Wrapping, digits: bool, consumed: i64 in |numeric_policy|::Wrapping, byte: i32) blocks? {
+    machine byte_value(context: @mutable Main, input: @mutable Input, value: i64 in |numeric_policy|::Wrapping, digits: bool, consumed: i64 in |numeric_policy|::Wrapping, byte: i32) terminates? blocks? {
         transition consumed < 1024 {
             true -> blocks? classify(context, input, value, digits, consumed + 1, byte),
             false -> invalid(input)
         }
     }
-    machine classify(context: @mutable Main, input: @mutable Input, value: i64 in |numeric_policy|::Wrapping, digits: bool, consumed: i64 in |numeric_policy|::Wrapping, byte: i32) blocks? {
+    machine classify(context: @mutable Main, input: @mutable Input, value: i64 in |numeric_policy|::Wrapping, digits: bool, consumed: i64 in |numeric_policy|::Wrapping, byte: i32) terminates? blocks? {
         transition byte >= 48 && byte <= 57 {
             true -> blocks? digit(context, input, value, consumed, byte),
             false -> blocks? separator(context, input, value, digits, consumed, byte)
         }
     }
-    machine digit(context: @mutable Main, input: @mutable Input, value: i64 in |numeric_policy|::Wrapping, consumed: i64 in |numeric_policy|::Wrapping, byte: i32) blocks? {
+    machine digit(context: @mutable Main, input: @mutable Input, value: i64 in |numeric_policy|::Wrapping, consumed: i64 in |numeric_policy|::Wrapping, byte: i32) terminates? blocks? {
         let wide: i64 in |numeric_policy|::Wrapping = |numeric_conversion|::widen_i32_to_i64(byte) as i64 + |numeric_policy|::Wrapping;
         let next: i64 in |numeric_policy|::Wrapping = value * 10 + wide - 48;
         transition next <= 2147483647 {
@@ -238,19 +238,19 @@ machine read(context: @mutable Main, input: @mutable Input) reaches |process_exi
             false -> invalid(input)
         }
     }
-    machine separator(context: @mutable Main, input: @mutable Input, value: i64 in |numeric_policy|::Wrapping, digits: bool, consumed: i64 in |numeric_policy|::Wrapping, byte: i32) blocks? {
+    machine separator(context: @mutable Main, input: @mutable Input, value: i64 in |numeric_policy|::Wrapping, digits: bool, consumed: i64 in |numeric_policy|::Wrapping, byte: i32) terminates? blocks? {
         transition byte == 9 || byte == 10 || byte == 13 || byte == 32 {
             true -> blocks? whitespace(context, input, value, digits, consumed),
             false -> invalid(input)
         }
     }
-    machine whitespace(context: @mutable Main, input: @mutable Input, value: i64 in |numeric_policy|::Wrapping, digits: bool, consumed: i64 in |numeric_policy|::Wrapping) blocks? {
+    machine whitespace(context: @mutable Main, input: @mutable Input, value: i64 in |numeric_policy|::Wrapping, digits: bool, consumed: i64 in |numeric_policy|::Wrapping) terminates? blocks? {
         transition digits {
             true -> blocks? commit(context, input, value, consumed),
-            false -> blocks? scan(context, input, 0, false, consumed)
+            false -> blocks? scan(context, input, 0 as + |numeric_policy|::Wrapping, false, consumed)
         }
     }
-    machine commit(context: @mutable Main, input: @mutable Input, value: i64 in |numeric_policy|::Wrapping, consumed: i64 in |numeric_policy|::Wrapping) blocks? {
+    machine commit(context: @mutable Main, input: @mutable Input, value: i64 in |numeric_policy|::Wrapping, consumed: i64 in |numeric_policy|::Wrapping) terminates? blocks? {
         let index: u64 = input.count;
         transition index < 19 {
             true -> blocks? store(context, input, value, consumed, index),
@@ -258,10 +258,10 @@ machine read(context: @mutable Main, input: @mutable Input) reaches |process_exi
         }
     }
     machine store(context: @mutable Main, input: @mutable Input, value: i64 in |numeric_policy|::Wrapping, consumed: i64 in |numeric_policy|::Wrapping, index: u64)
-    requires index < 19 blocks? {
+    terminates? requires index < 19 blocks? {
         input.values[index] = value;
         input.count = index + 1;
-        transition { _ -> blocks? scan(context, input, 0, false, consumed) }
+        transition { _ -> blocks? scan(context, input, 0 as + |numeric_policy|::Wrapping, false, consumed) }
     }
     machine end(context: @mutable Main, input: @mutable Input, value: i64 in |numeric_policy|::Wrapping, digits: bool) {
         transition digits {
@@ -286,7 +286,7 @@ machine read(context: @mutable Main, input: @mutable Input) reaches |process_exi
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

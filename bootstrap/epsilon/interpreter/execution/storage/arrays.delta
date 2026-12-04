@@ -35,29 +35,15 @@
     ((EpsilonNamedType start end name) NoEpsilonRuntimeValue)
     ((EpsilonViewType start end element) NoEpsilonRuntimeValue)))
 
-(def epsilon_runtime_array_updated_value ((typeValue EpsilonType) (extent Int)
-  (update EpsilonRuntimeArrayUpdate)) EpsilonRuntimeValueLookup
-  (match update
-    (EpsilonRuntimeArrayInvalid NoEpsilonRuntimeValue)
-    ((EpsilonRuntimeArrayUpdated tree)
-      (SomeEpsilonRuntimeValue
-        (EpsilonRuntimeAggregate typeValue
-          (EpsilonRuntimeIndexedChildren extent tree))))))
-
-(def epsilon_runtime_write_array_child ((typeValue EpsilonType) (index Int)
-  (value EpsilonRuntimeValue) (children EpsilonRuntimeChildren))
-  EpsilonRuntimeValueLookup
-  (let extent Int (epsilon_runtime_array_extent typeValue)
-    (if (epsilon_runtime_array_index_valid extent index)
-      (match children
-        (NoEpsilonRuntimeChildren
-          (epsilon_runtime_array_updated_value typeValue extent
-            (epsilon_runtime_array_insert index value 0 extent
-              EmptyEpsilonRuntimeArrayTree)))
-        ((EpsilonRuntimeRecordChildren fields) NoEpsilonRuntimeValue)
-        ((EpsilonRuntimeIndexedChildren storedExtent tree)
-          (if (eq extent storedExtent)
-            (epsilon_runtime_array_updated_value typeValue extent
-              (epsilon_runtime_array_insert index value 0 extent tree))
-            NoEpsilonRuntimeValue)))
-      NoEpsilonRuntimeValue)))
+(def epsilon_runtime_rebuild_array_child ((typeValue EpsilonType) (index Int)
+  (value EpsilonRuntimeValue) (children EpsilonRuntimeChildren)) EpsilonRuntimeValueLookup
+  (match children
+    ((EpsilonRuntimeRecordChildren fields) NoEpsilonRuntimeValue)
+    (NoEpsilonRuntimeChildren
+      (SomeEpsilonRuntimeValue (EpsilonRuntimeAggregate typeValue
+        (EpsilonRuntimeIndexedChildren (epsilon_runtime_array_extent typeValue)
+          (LeafEpsilonRuntimeArrayTree index value)))))
+    ((EpsilonRuntimeIndexedChildren extent tree)
+      (SomeEpsilonRuntimeValue (EpsilonRuntimeAggregate typeValue
+        (EpsilonRuntimeIndexedChildren extent
+          (epsilon_runtime_array_insert index value 0 extent tree)))))))

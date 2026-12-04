@@ -1,25 +1,24 @@
 use {omega}/language/core/foundation.omg as proof;
 
-// Only this bundled declaration permits structural equality synthesis.
-// Named implementations still supply ordinary checked comparison machines.
+// Standard equality trait (`==`). Only this core trait supports compiler-
+// derived structural equality; custom implementations write normal machines.
 public trait Equatable<T> {
     machine equals(left: @T, right: @T) -> bool;
 }
 
-// Evidence that the selected comparison relates only identical values. Its
-// `equals` is the inherited `Equatable` row, so the law is about exactly the
-// comparison `==` selects. A satisfier's `equals` must be written
-// `reaches none crashes none terminates`, which makes it admissible in this
-// and any other proof clause.
+// Proves that `equals(left, right)` holds only when `left` and `right` are
+// identical (`Identity<T>`). Implementations must declare `equals` as pure
+// and terminating (`reaches none crashes none terminates`) so proofs can
+// call it.
 public trait EqualImpliesIdentity<T>: Equatable<T> {
     machine identity_of_equal(left: T, right: T)
     requires equals(@left, @right)
     ensures |proof|::Identity::<T>(left, right);
 }
 
-// Evidence that the selected comparison holds of identical values. A
-// comparison may satisfy this without `EqualImpliesIdentity`, as one that
-// ignores letter case does.
+// Proves that identical values always compare equal (`equals(value, value)`).
+// A comparison can satisfy this without `EqualImpliesIdentity` (for example,
+// case-insensitive string equality).
 public trait IdentityImpliesEqual<T>: Equatable<T> {
     machine equal_of_identity(left: T, right: T)
     requires |proof|::Identity::<T>(left, right)

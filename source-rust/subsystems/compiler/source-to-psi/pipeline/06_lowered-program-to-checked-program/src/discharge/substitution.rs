@@ -54,6 +54,7 @@ pub(crate) fn published(
                 Discharged::Certificate(_)
                 | Discharged::Identity(_)
                 | Discharged::Identities(_)
+                | Discharged::MixedConjunction { .. }
                 | Discharged::Law(_)
                 | Discharged::ConservedContent(_),
             ))) => exits.push(obligation),
@@ -366,6 +367,36 @@ pub(crate) fn substitute_observed_premise(
         }
         result => result,
     }
+    .map(without_reflexive_premises)
+}
+
+/// A clause that calls a one-expression machine, such as `requires
+/// bounded(self.value)`, arrives as `parameter == argument` implying the
+/// machine's body. Once the observed value stands for both, that premise is
+/// `value == value`, and a reader should learn the body outright: the prover
+/// does not discharge a hypothesis's premise by reflexivity. Float equality
+/// is not reflexive, so only integer and Boolean terms qualify.
+fn without_reflexive_premises(mut proposition: Proposition) -> Proposition {
+    while let Proposition::Implication {
+        premise,
+        conclusion,
+    } = &proposition
+    {
+        let reflexive = |part: &Proposition| {
+            matches!(part, Proposition::Equal(left, right)
+                if left == right
+                    && matches!(left.scalar_type(), ScalarType::Integer(_) | ScalarType::Boolean))
+        };
+        let holds = match premise.as_ref() {
+            Proposition::Conjunction(parts) => parts.iter().all(reflexive),
+            part => reflexive(part),
+        };
+        if !holds {
+            break;
+        }
+        proposition = conclusion.as_ref().clone();
+    }
+    proposition
 }
 
 #[derive(Clone, Copy)]
@@ -535,6 +566,12 @@ impl Bindings for ErasedTerms<'_> {
     type Error = Unbound;
     fn whole_input(&mut self, root: PlaceId) -> Result<PlaceId, Unbound> {
         self.runtime.whole_input(root)
+    }
+    fn projected_identity(
+        &mut self,
+        subject: &semantic_vocabulary::ProjectedClauseInput,
+    ) -> Result<semantic_vocabulary::ProjectedClauseInput, Unbound> {
+        self.runtime.projected_identity(subject)
     }
     fn identity_input(
         &mut self,

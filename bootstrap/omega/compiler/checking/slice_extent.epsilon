@@ -1,0 +1,339 @@
+// Keep the bound expression in the same term arena as unsigned equalities.
+// Its other endpoint is the length of one particular slice parameter.
+machine OmegaScalarCompiler::decode_slice_sum(@mutable self, source: @[u8], state: i32, cast: OmegaCastExpressionSyntax,
+    comparison: OmegaBinaryExpressionSyntax) -> i32 {
+    transition cast.kind { OmegaCastKind::Carrier -> target() _ -> unsupported() }
+    machine target() {
+        transition self.scalar_type(source, cast.target_type) == 64 {
+            true -> return self.decode_slice_extent(source, state, cast.value, comparison.right, comparison.operator,
+                32, comparison.operator_start)
+            _ -> unsupported()
+        }
+    }
+    machine unsupported() { self.record_incomplete(4, comparison.operator_start); return 0; }
+}
+
+machine OmegaScalarCompiler::decode_slice_extent(@mutable self, source: @[u8], state: i32,
+    expression: i32, endpoint: i32, operator: OmegaBinaryOperatorKind, width: i32, coordinate: i32) -> i32 {
+    let slot: i32 = self.slice_length_cell(source, state, 0, endpoint);
+    let first: i32 = self.state_first_parameter(state);
+    transition (self.bound_total < 16384) && (slot >= first) && (slot - first < self.state_parameter_count(state)) {
+        true -> subject(slot, self.capture_equation_term(source, state, expression, width, 0))
+        _ -> unsupported()
+    }
+    machine subject(slot: i32, term: i32) {
+        transition term >= 0 { true -> order(slot, term) _ -> unsupported() }
+    }
+    machine order(slot: i32, term: i32) {
+        transition operator {
+            OmegaBinaryOperatorKind::Less -> save(slot, term, OmegaSumRelation::Strict)
+            OmegaBinaryOperatorKind::LessEqual -> save(slot, term, OmegaSumRelation::AtMost)
+            _ -> unsupported()
+        }
+    }
+    machine save(slot: i32, term: i32, order: OmegaSumRelation) {
+        self.entry_bounds[self.bound_total].root = slot;
+        self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::SliceExtent(term, order, width);
+        self.bound_total = self.bound_total + 1;
+        return 1;
+    }
+    machine unsupported() { self.record_incomplete(4, coordinate); return 0; }
+}
+
+machine OmegaScalarCompiler::prove_slice_term(@mutable self, source: @[u8], state: i32, before: i32, term: i32,
+    slice: i32, relation: OmegaSumRelation, width: i32, first: i32, count: i32, target: i32, guard: i32, truth: i32, stable_only: i32) -> i32 {
+    transition stable_only { 0 -> strength() _ -> return 0 }
+    machine strength() {
+        transition relation { OmegaSumRelation::Strict -> endpoint(1) OmegaSumRelation::AtMost -> endpoint(0) _ -> return 0 }
+    }
+    machine endpoint(strict: i32) {
+        transition self.value_kinds[slice] {
+            OmegaCheckedValueKind::ForwardedReference -> forward(strict, self.value_payloads[slice])
+            _ -> length(strict, self.known_slice_length(source, slice))
+        }
+    }
+    machine length(strict: i32, extent: i32) {
+        transition extent >= strict { true -> value(extent - strict, self.evaluate_equation_term(term,first,count,target)) _ -> return 0 }
+    }
+    machine value(ceiling: i32, actual: i32) {
+        transition actual >= 0 { true -> return actual <= ceiling _ -> sum(ceiling, self.equation_terms[term]) }
+    }
+    machine sum(ceiling: i32, root: OmegaEquationTerm) {
+        transition root {
+            OmegaEquationTerm::Addition{left, right} -> parameters(ceiling, self.term_slot(left), self.term_slot(right))
+            _ -> return 0
+        }
+    }
+    machine parameters(ceiling: i32, a: i32, b: i32) {
+        transition (a >= 0) && (b >= 0) {
+            true -> actuals(ceiling, self.equation_argument(a, first, count, target), self.equation_argument(b, first, count, target))
+            _ -> return 0
+        }
+    }
+    machine actuals(ceiling: i32, a: i32, b: i32) {
+        return (a >= 0) && (b >= 0) && (self.prove_sum_ceiling(source, state, before, a, b, ceiling, guard, truth) == 1);
+    }
+    machine forward(strict: i32, slot: i32) {
+        let bindings: OmegaEquationBindings = OmegaEquationBindings::Call(first, count, target);
+        return (self.extent_fact(state, before, slot, relation, term, width, bindings) == 1) ||
+            (self.guard_implies(OmegaGuardGoal::SliceTerm(state, term, slot, bindings, width, strict), guard, truth) == 1);
+    }
+}
+
+// Substitute on the requested side. The available entry fact already names
+// cells of the current state.
+machine OmegaScalarCompiler::extent_fact(@mutable self, state: i32, before: i32, slot: i32, relation: OmegaSumRelation,
+    term: i32, width: i32, bindings: OmegaEquationBindings) -> i32 {
+    transition self.preserve_entry_place(state, before, slot, 8) { 1 -> next(0) _ -> return 0 }
+    machine next(index: i32) {
+        transition index < self.bound_count[state] {
+            true -> fact(index, self.entry_bounds[self.bound_first[state] + index])
+            _ -> return 0
+        }
+    }
+    machine fact(index: i32, bound: OmegaEntryBound) {
+        transition bound.kind {
+            OmegaEntryBoundKind::SliceExtent{other, order, fact_width} -> compare(index, bound.root, other, order, fact_width)
+            _ -> next(index + 1)
+        }
+    }
+    machine compare(index: i32, descriptor: i32, other: i32, order: OmegaSumRelation, fact_width: i32) {
+        transition (fact_width <= width) && (slot == descriptor) && (omega_sum_entails(order, relation) == 1) &&
+            (self.match_equation_term(state, term, OmegaEquationValue::Captured(other), bindings) == 1) {
+            true -> return 1
+            _ -> next(index + 1)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::extent_index_value(@mutable self, expression: i32, width: i32) -> i32 {
+    let subject: i32 = self.immutable_value_source(expression);
+    transition self.value_kinds[subject] {
+        OmegaCheckedValueKind::RepresentationCast -> checked(subject, self.value_payloads[subject])
+        _ -> direct(subject)
+    }
+    machine direct(subject: i32) {
+        transition (width == 64) && (self.cell_types[49152 + subject] == 64) { true -> return subject _ -> return -1 }
+    }
+    machine checked(subject: i32, value: i32) {
+        transition (self.cell_types[49152 + subject] == 64) && (self.cell_types[49152 + value] == 32) {
+            true -> return self.immutable_value_source(value)
+            _ -> return -1
+        }
+    }
+}
+
+machine OmegaScalarCompiler::guard_slice_term(@mutable self, state: i32, term: i32, slot: i32, bindings: OmegaEquationBindings,
+    width: i32, subject: i32, other: i32) -> i32 {
+    transition self.slice_length_operand(other, slot) {
+        1 -> value(self.extent_index_value(subject, width))
+        _ -> residual(self.immutable_value_source(other))
+    }
+    machine residual(expression: i32) {
+        transition self.value_kinds[expression] {
+            OmegaCheckedValueKind::ExactSubtraction -> difference(self.parser.binary_expressions[self.value_payloads[expression]])
+            _ -> return 0
+        }
+    }
+    machine difference(row: OmegaBinaryExpressionSyntax) {
+        transition (width == 64) && (self.slice_length_operand(row.left, slot) == 1) {
+            true -> terms(row.right)
+            _ -> return 0
+        }
+    }
+    machine terms(second: i32) {
+        transition self.equation_terms[term] {
+            OmegaEquationTerm::Addition{a, b} -> return
+                ((self.match_equation_term(state, a, OmegaEquationValue::Checked(subject), bindings) == 1) &&
+                 (self.match_equation_term(state, b, OmegaEquationValue::Checked(second), bindings) == 1)) ||
+                ((self.match_equation_term(state, b, OmegaEquationValue::Checked(subject), bindings) == 1) &&
+                 (self.match_equation_term(state, a, OmegaEquationValue::Checked(second), bindings) == 1))
+            _ -> return 0
+        }
+    }
+    machine value(expression: i32) {
+        return (expression >= 0) && (self.match_equation_term(state, term, OmegaEquationValue::Checked(expression), bindings) == 1);
+    }
+}
+
+machine OmegaScalarCompiler::slice_length_operand(@mutable self, expression: i32, slot: i32) -> i32 {
+    transition self.value_kinds[expression] {
+        OmegaCheckedValueKind::Place -> return (self.place_roots[expression] == slot) &&
+            (self.place_offsets[expression] == 8) && (self.place_fields[expression] < 0) &&
+            (self.place_types[expression] == 64) && (self.place_extent[expression] == 8) &&
+            (omega_slice_element(self.view_cell_type(slot)) > 0)
+        _ -> return 0
+    }
+}
+
+machine OmegaScalarCompiler::slice_term_proves_index(@mutable self, source: @[u8], state: i32, before: i32, slot: i32, expression: i32) -> i32 {
+    transition self.preserve_entry_place(state, before, slot, 8) { 1 -> subject(self.extent_index_value(expression, 64)) _ -> return 0 }
+    machine subject(value: i32) {
+        transition value >= 0 { true -> matched(value) _ -> return 0 }
+    }
+    machine matched(value: i32) {
+        transition self.equation_head(state, OmegaEquationValue::Checked(value)) {
+            OmegaEquationHead::Addition{left, right} -> add(value, self.parser.binary_expressions[self.parser.expressions[value].payload0])
+            _ -> next(value, 0)
+        }
+    }
+    machine add(value: i32, sum: OmegaBinaryExpressionSyntax) {
+        transition self.slice_sum_order(source, state, before, slot, self.sum_operand(state, sum.left),
+            self.sum_operand(state, sum.right), 64, 1) {
+            1 -> return 1
+            _ -> next(value, 0)
+        }
+    }
+    machine next(value: i32, index: i32) {
+        transition index < self.bound_count[state] {
+            true -> fact(value, index, self.entry_bounds[self.bound_first[state] + index])
+            _ -> return 0
+        }
+    }
+    machine fact(value: i32, index: i32, bound: OmegaEntryBound) {
+        transition bound.kind {
+            OmegaEntryBoundKind::SliceExtent{term, order, width} -> compare(value, index, bound.root, term, order)
+            _ -> next(value, index + 1)
+        }
+    }
+    machine compare(value: i32, index: i32, descriptor: i32, term: i32, order: OmegaSumRelation) {
+        transition (slot == descriptor) && (((omega_sum_entails(order, OmegaSumRelation::Strict) == 1) &&
+            (self.match_equation_term(state, term, OmegaEquationValue::Checked(value), OmegaEquationBindings::Current) == 1)) ||
+            (self.offset_index_fits(state, before, value, term, order) == 1)) {
+            true -> return 1
+            _ -> next(value, index + 1)
+        }
+    }
+}
+
+// An extent on base + limit admits base + offset when the latter is strictly
+// below the slice length. Both sides use the original value of the same base.
+machine OmegaScalarCompiler::offset_index_fits(@mutable self, state: i32, before: i32, value: i32,
+    term: i32, order: OmegaSumRelation) -> i32 {
+    transition self.equation_terms[term] {
+        OmegaEquationTerm::Addition{left, right} -> operands(left, right)
+        _ -> return 0
+    }
+    machine operands(left: i32, right: i32) {
+        transition self.equation_terms[right] {
+            OmegaEquationTerm::Constant{limit} -> live(self.term_slot(left), limit)
+            _ -> reverse(left, self.term_slot(right))
+        }
+    }
+    machine reverse(left: i32, base: i32) {
+        transition self.equation_terms[left] { OmegaEquationTerm::Constant{limit} -> live(base, limit) _ -> return 0 }
+    }
+    machine live(base: i32, limit: i32) {
+        transition (base >= 0) && (self.preserve_entry_place(state, before, base, 0) == 1) {
+            true -> index(base, limit, self.equation_head(state, OmegaEquationValue::Checked(value)))
+            _ -> return 0
+        }
+    }
+    machine index(base: i32, limit: i32, head: OmegaEquationHead) {
+        transition head {
+            OmegaEquationHead::Cell{slot} -> compare(base, slot, limit, 0)
+            OmegaEquationHead::Addition{left, right} -> add(base, limit, self.equation_head(state, left), self.equation_head(state, right))
+            _ -> return 0
+        }
+    }
+    machine add(base: i32, limit: i32, left: OmegaEquationHead, right: OmegaEquationHead) {
+        transition left {
+            OmegaEquationHead::Cell{slot} -> offset(base, slot, limit, right)
+            OmegaEquationHead::Constant{amount} -> other(base, limit, amount, right)
+            _ -> return 0
+        }
+    }
+    machine other(base: i32, limit: i32, amount: i32, item: OmegaEquationHead) {
+        transition item { OmegaEquationHead::Cell{slot} -> compare(base, slot, limit, amount) _ -> return 0 }
+    }
+    machine offset(base: i32, slot: i32, limit: i32, item: OmegaEquationHead) {
+        transition item { OmegaEquationHead::Constant{amount} -> compare(base, slot, limit, amount) _ -> return 0 }
+    }
+    machine compare(base: i32, slot: i32, limit: i32, amount: i32) {
+        return (base == slot) && ((amount < limit) ||
+            ((amount == limit) && (omega_sum_entails(order, OmegaSumRelation::Strict) == 1)));
+    }
+}
+
+machine OmegaScalarCompiler::term_slot(@mutable self, term: i32) -> i32 {
+    transition self.equation_terms[term] { OmegaEquationTerm::Parameter{slot} -> return slot _ -> return -1 }
+}
+
+// The exactness of a retained u32 expression extends to every subexpression.
+// Unresolved or mutable actuals have no slot identity and cannot match.
+machine OmegaScalarCompiler::term_contains_addends(@mutable self, term: i32, a: i32, b: i32) -> i32 {
+    transition (a >= 0) && (b >= 0) { true -> term_head(self.equation_terms[term]) _ -> return 0 }
+    machine term_head(node: OmegaEquationTerm) {
+        transition node {
+            OmegaEquationTerm::Addition{left, right} -> addition(left, right)
+            OmegaEquationTerm::Product{left, right} -> children(left, right)
+            _ -> return 0
+        }
+    }
+    machine addition(left: i32, right: i32) {
+        transition omega_addends_match(a, b, self.term_slot(left), self.term_slot(right)) {
+            1 -> return 1
+            _ -> children(left, right)
+        }
+    }
+    machine children(left: i32, right: i32) {
+        return (self.term_contains_addends(left, a, b) == 1) || (self.term_contains_addends(right, a, b) == 1);
+    }
+}
+
+// If x <= a and y <= b, a bound on a+b also bounds x+y. A strict
+// comparison at either operand or at the original endpoint makes it strict.
+machine OmegaScalarCompiler::slice_sum_order(@mutable self, source: @[u8], state: i32, before: i32,
+    descriptor: i32, x: i32, y: i32, width: i32, strict: i32) -> i32 {
+    transition (x >= 0) && (y >= 0) { true -> next(0) _ -> return 0 }
+    machine next(index: i32) {
+        transition index < self.bound_count[state] {
+            true -> fact(index, self.entry_bounds[self.bound_first[state] + index])
+            _ -> return 0
+        }
+    }
+    machine fact(index: i32, bound: OmegaEntryBound) {
+        transition bound.kind {
+            OmegaEntryBoundKind::SliceExtent{term, order, fact_width} -> endpoint(index, bound.root, term, order, fact_width)
+            _ -> next(index + 1)
+        }
+    }
+    machine endpoint(index: i32, slot: i32, term: i32, order: OmegaSumRelation, fact_width: i32) {
+        transition ((descriptor < 0) || (slot == descriptor)) && (fact_width <= width) {
+            true -> sum(index, self.equation_terms[term], strict - omega_sum_entails(order, OmegaSumRelation::Strict))
+            _ -> next(index + 1)
+        }
+    }
+    machine sum(index: i32, term: OmegaEquationTerm, need: i32) {
+        transition term {
+            OmegaEquationTerm::Addition{a, b} -> parameters(index, self.term_slot(a), self.term_slot(b), need)
+            _ -> next(index + 1)
+        }
+    }
+    machine parameters(index: i32, a: i32, b: i32, need: i32) {
+        transition (a >= 0) && (b >= 0) && ((self.sum_order_pair(source, state, before, x, y, a, b, need) == 1) ||
+            (self.sum_order_pair(source, state, before, x, y, b, a, need) == 1)) {
+            true -> return 1
+            _ -> next(index + 1)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::sum_order_pair(@mutable self, source: @[u8], state: i32, before: i32,
+    x: i32, y: i32, a: i32, b: i32, need: i32) -> i32 {
+    // Entry evidence follows unchanged addends. A later assignment to a or b
+    // would make comparing with their current values unsound.
+    transition (self.preserve_entry_place(state, before, a, 0) == 1) &&
+        (self.preserve_entry_place(state, before, b, 0) == 1) {
+        true -> compare()
+        _ -> return 0
+    }
+    machine compare() {
+        let guard: i32 = self.value_guard.condition;
+        let truth: i32 = self.value_guard.truth;
+        return (self.parameter_order(source, state, before, x, a, 0, guard, truth, 0) == 1) &&
+            (self.parameter_order(source, state, before, y, b, 0, guard, truth, 0) == 1) &&
+            ((need <= 0) || (self.parameter_order(source, state, before, x, a, 0, guard, truth, 1) == 1) ||
+             (self.parameter_order(source, state, before, y, b, 0, guard, truth, 1) == 1));
+    }
+}

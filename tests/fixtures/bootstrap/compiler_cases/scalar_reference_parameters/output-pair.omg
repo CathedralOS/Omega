@@ -1,0 +1,10 @@
+machine fill(first: @mutable u32, second: @mutable u32) {
+    $first = 9u32;
+    $second = 33u32;
+}
+machine main() -> u8 {
+    let mutable left: u32;
+    let mutable right: u32;
+    fill(@mutable left, @mutable right);
+    match left == 9u32 && right == 33u32 { true -> 42, _ -> 7 }
+}

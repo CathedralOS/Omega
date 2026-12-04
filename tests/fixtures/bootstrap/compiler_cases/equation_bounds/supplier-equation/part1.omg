@@ -1,0 +1,2 @@
+public machine accept(size:u32,count:u32,extra:u32)->u8
+requires size==(2*count)+extra {42}

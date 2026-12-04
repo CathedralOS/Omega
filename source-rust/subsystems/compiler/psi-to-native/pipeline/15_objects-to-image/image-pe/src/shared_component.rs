@@ -29,8 +29,8 @@ pub struct PeComponentExport {
 pub struct PeSharedComponentImage {
     image: FinalImage,
     exports: Vec<PeComponentExport>,
-    contents: Vec<u8>,
-    final_text_bytes: Vec<u8>,
+    contents: image::ImageBytes,
+    final_text_bytes: image::ImageBytes,
 }
 
 impl PeSharedComponentImage {
@@ -103,8 +103,8 @@ pub struct PeForeignSharedLibraryImage {
     image: FinalImage,
     library_name: Vec<u8>,
     exports: Vec<SharedLibraryExport>,
-    contents: Vec<u8>,
-    final_text_bytes: Vec<u8>,
+    contents: image::ImageBytes,
+    final_text_bytes: image::ImageBytes,
 }
 
 impl PeForeignSharedLibraryImage {

@@ -1,0 +1,10 @@
+[
+  {
+    "name": "app",
+    "files": [
+      "main.omg",
+      "result.omg",
+      "pair.omg"
+    ]
+  }
+]

@@ -297,7 +297,7 @@ pub fn stable_address_loans(
 ) -> Vec<LocalStorageSlotId> {
     function
         .instructions()
-        .filter_map(|instruction| match instruction.address {
+        .filter_map(|instruction| match instruction.address() {
             Some(post_allocation_machine::PhysicalAddressOperation::FrameAddress {
                 slot: FrameStorageSlotId::Local(slot),
                 ..
@@ -599,7 +599,10 @@ pub fn prepare_frame_demands(
 ) -> Result<machine_code::frame_demands::MachineFrameDemands, TargetFrameLayoutError> {
     use machine_code::frame_demands::*;
     Ok(MachineFrameDemands {
-        plan: Arc::clone(machine),
+        plan: post_allocation_machine::PostAllocationMachinePlanHandle::of(machine),
+        selected: selected_instructions::SelectedInstructionPlanHandle::of(&machine.selected),
+        homes: machine.homes.clone(),
+        post_allocation_manifest: Arc::clone(&machine.post_allocation_manifest),
         target: machine.target,
         register_environment: machine.register_environment,
         physical_register_model: machine.physical_register_model,
@@ -702,9 +705,9 @@ fn validate_frame_layout_plan(
     if current.target != environment.target()
         || current.register_environment != environment.identity()
         || current.physical_register_model != environment.physical().identity()
-        || required.selected != current.plan.selected
-        || required.homes != current.plan.homes
-        || required.post_allocation_manifest != current.plan.post_allocation_manifest
+        || required.selected != current.selected
+        || required.homes != current.homes
+        || required.post_allocation_manifest != current.post_allocation_manifest
         || required.register_environment != environment.identity()
         || required.physical_register_model != environment.physical().identity()
         || required.target != environment.target()

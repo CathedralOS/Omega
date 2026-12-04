@@ -1,0 +1,6 @@
+machine small(x:u32,y:u32)->u8 requires x<=32,y<=32 {42}
+        machine test(x:u32,y:u32)->u8 {
+
+            match x<=32 || y<=32 {true->small(x,y),_->7}
+        }
+        machine main()->u8 {test(4,8)}

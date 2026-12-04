@@ -11,7 +11,7 @@ mod package;
 mod tests;
 
 pub(crate) use call_selection::CallResultSelections;
-use call_selection::{CallInput, infer_call, select_call};
+use call_selection::{CallInput, infer_call, select_and_infer_call};
 use inference::{
     builtin, infer_operand_bindings, infer_recording, integer_argument, reference_formation_type,
 };
@@ -46,6 +46,21 @@ pub(crate) fn prepare_in_cohort(
         .iter_expressions_from(frontier + 1)
         .map(|(handle, _)| handle)
         .collect();
+    // A call written as another call's operand has no statement of its own,
+    // so its overload family is selected here, from its operand types.
+    let mut operands: Vec<u32> = expressions
+        .iter()
+        .filter_map(|&expression| program.expression_table.call_node(expression))
+        .flat_map(|call| {
+            program
+                .expression_table
+                .expression_handles(call.arguments)
+                .iter()
+                .map(|operand| operand.arena_index())
+        })
+        .collect();
+    operands.sort_unstable();
+    operands.dedup();
     let mut packages = Vec::new();
     let mut mutated_expressions = Vec::new();
     for expression in expressions {
@@ -151,7 +166,19 @@ pub(crate) fn prepare_in_cohort(
             continue;
         };
         let previous = (input.target, input.application);
-        let application = infer_call(program, &mut input, caller, &mut mutated_expressions)?;
+        let application = if !input.target.is_valid()
+            && operands.binary_search(&expression.arena_index()).is_ok()
+        {
+            select_and_infer_call(
+                source,
+                program,
+                &mut input,
+                caller,
+                &mut mutated_expressions,
+            )?
+        } else {
+            infer_call(program, &mut input, caller, &mut mutated_expressions)?
+        };
         if application.is_some() || input.target != previous.0 {
             mutated_expressions.push(expression);
         }
@@ -207,6 +234,11 @@ pub(crate) fn prepare_in_cohort(
                                     && call.installed_interrupt_operation.is_none()
                                     && call.machine_arguments.is_empty()
                                     && call.evidence_arguments.is_empty(),
+                                explicit_nominal: call.receiver.is_empty()
+                                    && !call.static_machine_parameter.is_valid()
+                                    && call.static_requirement_dispatch.is_none()
+                                    && call.installed_interrupt_operation.is_none()
+                                    && call.evidence_arguments.is_empty(),
                                 selection: call.authored_call_selection,
                                 source_span: call.source_span,
                                 expected_result: None,
@@ -248,6 +280,7 @@ pub(crate) fn prepare_in_cohort(
                                     ordinary: !path.receiver_symbol.is_valid()
                                         && !static_machine_parameter.is_valid()
                                         && evidence_arguments.is_empty(),
+                                    explicit_nominal: false,
                                     selection: *authored_call_selection,
                                     source_span: *source_span,
                                     expected_result: state
@@ -271,8 +304,8 @@ pub(crate) fn prepare_in_cohort(
     let mut statement_mutated = Vec::new();
     for (caller, handle, mut input) in statements {
         let previous = (input.target, input.application);
-        select_call(source, program, &mut input, caller, &mut statement_mutated)?;
-        let application = infer_call(program, &mut input, caller, &mut statement_mutated)?;
+        let application =
+            select_and_infer_call(source, program, &mut input, caller, &mut statement_mutated)?;
         let changed = application.is_some() || input.target != previous.0;
         if (input.target != previous.0 || application.is_some_and(|next| next != previous.1))
             && let Some(call) = program.statement_table.call_mut(handle)
@@ -295,8 +328,7 @@ pub(crate) fn prepare_in_cohort(
         if original.is_valid() || !input.ordinary {
             continue;
         }
-        select_call(source, program, &mut input, caller, &mut statement_mutated)?;
-        infer_call(program, &mut input, caller, &mut statement_mutated)?;
+        select_and_infer_call(source, program, &mut input, caller, &mut statement_mutated)?;
         if input.target != original
             && let crate::source_state::statement::TransitionTargetNode::Named { path, .. } =
                 program.statement_table.transition_target_mut(handle)

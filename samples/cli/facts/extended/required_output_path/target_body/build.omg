@@ -24,6 +24,7 @@ machine correct(builder: @mutable BuildPlan) {
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::SelectedEntry::enter);
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::SelectedEntry::enter);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::SelectedEntry::enter);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::SelectedEntry::enter);
 }
 machine wrong(builder: @mutable BuildPlan) {
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::RejectedEntry::enter);

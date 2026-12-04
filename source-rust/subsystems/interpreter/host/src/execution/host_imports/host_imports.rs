@@ -57,13 +57,14 @@ mod io;
 mod native_provider;
 mod numerics;
 mod process;
+pub(super) mod program_launch;
 mod storage;
 mod windows_gui;
 
 use io::{buffered_output, descriptor_io, descriptor_mode, network_address};
 use numerics::{
-    absolute_value, affine_transform, integer_division, integer_parsing, native_word, scalar_codec,
-    scalar_record,
+    affine_transform, c_integer_word, c_string_length, integer_division, integer_parsing,
+    native_word, scalar_codec, scalar_record,
 };
 use storage::{allocation, borrowed_storage};
 
@@ -233,7 +234,29 @@ pub(super) fn host_supplies_target(target: TargetProfile) -> bool {
     }
 }
 
+/// Whether the binding names the C library `symbol` of its target on a host
+/// that supplies that target. Use this for an import whose result depends on
+/// the host's own C library.
 pub(super) fn matches_platform_c_symbol(
+    binding: &target_vocabulary::NormalizedForeignCallBinding,
+    symbol: &[u8],
+    darwin_install_names: &[&[u8]],
+    windows_library: Option<&[u8]>,
+) -> Result<bool, TerminalRuntimeError> {
+    if !binding
+        .foreign_import_locator()
+        .is_some_and(|locator| host_supplies_target(locator.target()))
+    {
+        return Ok(false);
+    }
+    matches_c_library_symbol(binding, symbol, darwin_install_names, windows_library)
+}
+
+/// Whether the binding names the C library `symbol` of its target: glibc's
+/// versioned `libc.so.6` on Linux, one of `darwin_install_names` on macOS, or
+/// `windows_library` on Windows. An import that computes the same value on
+/// every host, such as `abs` or `strlen`, can serve any target.
+pub(super) fn matches_c_library_symbol(
     binding: &target_vocabulary::NormalizedForeignCallBinding,
     symbol: &[u8],
     darwin_install_names: &[&[u8]],
@@ -243,9 +266,6 @@ pub(super) fn matches_platform_c_symbol(
         return Ok(false);
     };
     let target = locator.target();
-    if !host_supplies_target(target) {
-        return Ok(false);
-    }
     let matches = |candidate| {
         target::normalize_foreign_locator(candidate, target)
             .map(|offered| offered == *locator)
@@ -297,6 +317,9 @@ pub struct HostContext<'host> {
     addresses: std::sync::Arc<std::sync::Mutex<network_address::AddressValues>>,
     native: native_provider::NativeContext,
     filesystem: filesystem::FilesystemContext,
+    mapped_directories: Option<platform_custody::directory_mappings::DirectoryMappings>,
+    program_launch: program_launch::TerminalProgramLaunchDelegation,
+    guest_arguments: Vec<String>,
     allocations: std::sync::Arc<std::sync::Mutex<allocation::AllocationValues>>,
 }
 impl<'host> HostContext<'host> {
@@ -305,6 +328,19 @@ impl<'host> HostContext<'host> {
         limits: Option<super::TerminalOutputLimits>,
     ) -> Self {
         self.output.limits = limits;
+        self
+    }
+
+    pub(crate) fn with_program_launch(
+        mut self,
+        program_launch: program_launch::TerminalProgramLaunchDelegation,
+    ) -> Self {
+        self.program_launch = program_launch;
+        self
+    }
+
+    pub(crate) fn with_guest_arguments(mut self, guest_arguments: Vec<String>) -> Self {
+        self.guest_arguments = guest_arguments;
         self
     }
 
@@ -348,6 +384,10 @@ impl<'host> HostContext<'host> {
             }
             command
         });
+        let mapped_directories = match &filesystem {
+            super::TerminalFilesystemDelegation::Mapped(mappings) => Some(mappings.clone()),
+            _ => None,
+        };
         let allocations = std::sync::Arc::new(std::sync::Mutex::new(
             allocation::AllocationValues::default(),
         ));
@@ -358,6 +398,9 @@ impl<'host> HostContext<'host> {
                 std::sync::Arc::clone(&allocations),
             ),
             filesystem: filesystem::FilesystemContext::new(filesystem)?,
+            mapped_directories,
+            program_launch: program_launch::TerminalProgramLaunchDelegation::Unprovided,
+            guest_arguments: Vec::new(),
             output: buffered_output::BufferedStreams::new(None),
             input: input.map(|reader| std::sync::Arc::new(std::sync::Mutex::new(reader))),
             clock: clock.map(|snapshot| std::sync::Arc::new(std::sync::Mutex::new(snapshot))),
@@ -483,7 +526,19 @@ pub(super) fn bind<'host>(
             emulates_allocation |= allocation::emulates_allocation(binding)?;
         }
     }
+    let linux_cmdline_cursor = std::sync::Arc::new(std::sync::Mutex::new(None));
     for slot in imports {
+        if let Some(declaration) = instance.import(*slot)
+            && let Some(adapter) = program_launch::ProgramLauncherImport::admit(
+                program,
+                declaration,
+                &context.program_launch,
+                context.mapped_directories.as_ref(),
+            )?
+        {
+            instance.bind_import(*slot, adapter)?;
+            continue;
+        }
         let provision = provisions
             .and_then(|provisions| {
                 provisions
@@ -550,6 +605,21 @@ pub(super) fn bind<'host>(
                     &[][..],
                     TerminalRuntimeHostProvisions::borrowed_storage_layouts,
                 );
+                bind_admitted!(process::LinuxCommandLineImport::admit(
+                    program,
+                    declaration,
+                    binding,
+                    layouts,
+                    &context.guest_arguments,
+                    std::sync::Arc::clone(&linux_cmdline_cursor),
+                ));
+                bind_admitted!(process::MacosCommandLineImport::admit(
+                    program,
+                    declaration,
+                    binding,
+                    layouts,
+                    &context.guest_arguments,
+                ));
                 bind_admitted!(filesystem::linux::LinuxFilesystemImport::admit(
                     &context.filesystem,
                     program,
@@ -602,7 +672,7 @@ pub(super) fn bind<'host>(
                     instance.bind_import(*slot, adapter)?;
                     continue;
                 }
-                bind_admitted!(absolute_value::AbsoluteValueImport::admit(
+                bind_admitted!(c_integer_word::CIntegerWordImport::admit(
                     program,
                     declaration,
                     binding,
@@ -650,6 +720,12 @@ pub(super) fn bind<'host>(
                     binding,
                     layouts,
                 ));
+                bind_admitted!(c_string_length::CStringLengthImport::admit(
+                    program,
+                    declaration,
+                    binding,
+                    layouts,
+                ));
                 bind_admitted!(network_address::NetworkAddressImport::admit(
                     declaration,
                     binding,
@@ -675,6 +751,7 @@ pub(super) fn bind<'host>(
                     declaration,
                     binding,
                     layouts,
+                    &context.guest_arguments,
                 ));
                 bind_admitted!(native_provider::NativeImport::admit(
                     program,

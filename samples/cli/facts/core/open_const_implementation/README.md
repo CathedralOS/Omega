@@ -17,7 +17,7 @@ and [another target body](target_body/main.omg). Each has `invalid/main.omg`
 beside it. Every twin changes only the construct's nested `Selected<Base + 4>`
 to `Selected<Base + 3>`; the required minimum, construct guarantee, and consuming
 subtraction remain unchanged. The [root](main.omg) retains its original source.
-Each positive binds all four hosted `ProgramEntry` targets and expects exit 0.
+Each positive binds all six hosted `ProgramEntry` targets and expects exit 0.
 
 The [field place](field/main.omg) surrounds the carried value with nonzero
 neighbor canaries and checks both neighbors after projection. The
@@ -191,6 +191,15 @@ oracle are unchanged. The entry wrapper and each implementation check a tag
 Linux x86-64 native and Terminal Psi agreement for the positive and source
 rejection for the twin; the other hosted targets keep their authored rows,
 unexecuted here.
+
+## Windows x86-64 qualification
+
+At `4d3a189e8425`, the Windows x86-64 sample gate ran both open-const
+families. In this family all ten positive projects had native/Psi agreement,
+including the target-body program that checks the x86 tag 17. All nine
+invalid twins matched their pinned diagnostics. The entire family directory
+at that revision matches the current sample inputs, including both target
+Builds and every rejection file. [Windows run](https://github.com/CathedralOS/Omega/pull/8335)
 
 ## macOS x86_64 qualification
 

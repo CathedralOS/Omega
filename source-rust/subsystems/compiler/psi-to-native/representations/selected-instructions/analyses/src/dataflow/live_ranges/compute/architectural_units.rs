@@ -224,11 +224,7 @@ pub(super) fn architectural_units(
                             sel_inst.clobbers.as_slice(),
                         )
                     } else {
-                        (
-                            instruction.unit_uses.as_slice(),
-                            instruction.unit_defs.as_slice(),
-                            instruction.unit_clobbers.as_slice(),
-                        )
+                        (&[][..], &[][..], &[][..])
                     };
                     if unit_defs.is_empty() && unit_clobbers.is_empty() && unit_uses.is_empty() {
                         continue;
@@ -310,11 +306,7 @@ pub(super) fn architectural_units(
                             sel_inst.clobbers.as_slice(),
                         )
                     } else {
-                        (
-                            instruction.unit_uses.as_slice(),
-                            instruction.unit_defs.as_slice(),
-                            instruction.unit_clobbers.as_slice(),
-                        )
+                        (&[][..], &[][..], &[][..])
                     };
                     let before = before_point(function_index, instruction.position)?;
                     let after = after_point(function_index, instruction.position)?;

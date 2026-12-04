@@ -5,14 +5,15 @@ Showcases `case` member types with `[copy]` property, case-value
 dispatch in transitions, and accumulated scalar state across multiple machine
 calls. Runs to exit **70**.
 
+Run the sample directly with its Build entry, or verify all five programs on
+native and Psi from the repository root.
+
 ```sh
-omega run samples/cli/simulation/traffic_light/main.omg < samples/cli/simulation/traffic_light/input.txt
+omega run samples/cli/simulation/traffic_light/build.omg < samples/cli/simulation/traffic_light/input.txt
+mbx xtask sample-gate --filter samples/cli/simulation/traffic_light
 ```
 
-To compare the published native program with the interpreter, run
-`mbx xtask sample-gate --filter samples/cli/simulation/traffic_light` from the repository root.
-
-The machine starts in `Red` (zero-initialized) and calls `advance(main)` four
+The machine starts in `Red` (zero-initialized) and calls `advance(@mutable light)` four
 times. The third advance must return the light to `Red` or the sample exits 73.
 After the fourth advance it checks the count (exit 71 on failure) and the final
 `Green` phase (exit 72 on failure) before exiting 70.
@@ -20,8 +21,8 @@ After the fourth advance it checks the count (exit 71 on failure) and the final
 Features exercised:
 - `data Phase [copy] { case Red; case Green; case Yellow; }`
 - `data Light [copy]` holding a `Phase` field
-- `transition main.light.phase { Phase::Green -> ... _ -> ... }`
-- Repeated `advance(main)` calls mutate the explicit `main: @mutable Main` context
+- `transition light.phase { Phase::Green -> ... _ -> ... }`
+- Repeated calls to `advance` update the borrowed light
 
 ## Scalar contract migration
 
@@ -43,10 +44,10 @@ premise for forming the addition; the desired result is not its own premise.
 
 ## Phase and failure controls
 
-Run `bash samples/cli/simulation/traffic_light/check_controls.sh` from the
-repository root to run the sample and its four controls on native and Psi.
-Each fixture patches a temporary copy of the sample, uses the same newline
-input and empty stderr fixture, and pins its complete stdout and exit.
+The sample gate command above discovers the four Omega programs in `controls/`
+alongside the sample. Each uses the same phase transitions and exit checks in
+`cycle/main.omg`. The controls observe or change the light between advances.
+Each pins its complete stdout, empty stderr and exit with one newline of input.
 
 | Control | Expected observation | Exit |
 | --- | --- | ---: |

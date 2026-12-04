@@ -63,8 +63,8 @@ public data RegAllocPlan {
     place_flags: [u8; 128];      // 128 B: PF_* bitflags
     place_first_use: [u16; 128]; // 256 B: first inst touching Place
     place_last_use: [u16; 128];  // 256 B: last inst touching Place
-    block_start: [u16; 256];     // 256 B: first inst idx of block
-    block_end: [u16; 256];       // 256 B: last inst idx of block
+    block_start: [u16; 512];     // 1024 B: first inst idx of block
+    block_end: [u16; 512];       // 1024 B: last inst idx of block
     backedge_src: [u16; 8];      // 16 B: jump/branch/self-tail inst idx
     backedge_dst: [u16; 8];      // 16 B: target loop header inst idx
     param_places: [u8; 8];       // 8 B: PlaceId of non-erased params 0..7
@@ -729,13 +729,13 @@ public machine plan_regalloc(
         transition { _ -> clear_places(plan, i + 1, lim) }
     }
     machine clear_blocks(plan: @mutable RegAllocPlan, i: u64, lim: u64) terminates? {
-        transition i <= lim && i < 256 {
+        transition i <= lim && i < 512 {
             true -> do_cb(plan, i, lim),
             _ -> {}
         }
     }
     machine do_cb(plan: @mutable RegAllocPlan, i: u64, lim: u64)
-    requires i < 256 terminates? {
+    requires i < 512 terminates? {
         plan.block_start[i] = 0;
         plan.block_end[i] = 0;
         transition { _ -> clear_blocks(plan, i + 1, lim) }
@@ -811,13 +811,13 @@ public machine plan_regalloc(
         walk_b(prog, ir, arch, self_sret, 1, plan);
     }
     machine walk_b(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, self_sret: bool, bi: u64, plan: @mutable RegAllocPlan) terminates? {
-        transition bi <= ir.block_count && bi < 256 {
+        transition bi <= ir.block_count && bi < 512 {
             true -> step_b(prog, ir, arch, self_sret, bi, plan),
             _ -> {}
         }
     }
     machine step_b(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, self_sret: bool, bi: u64, plan: @mutable RegAllocPlan)
-    requires bi < 256 terminates? {
+    requires bi < 512 terminates? {
         let b: |fir|::Block = ir.blocks[bi];
         let s: u64 = match b.first_inst < 1024 { true -> b.first_inst, _ -> 0 };
         let c: u64 = match b.inst_count <= 1024 { true -> b.inst_count, _ -> 0 };
@@ -1225,13 +1225,13 @@ public machine plan_regalloc(
         }
     }
     machine walk_fc(ir: @|fir|::FlatIR, bi: u64, plan: @mutable RegAllocPlan) terminates? {
-        transition bi <= ir.block_count && bi < 256 {
+        transition bi <= ir.block_count && bi < 512 {
             true -> step_fc(ir, bi, plan),
             _ -> {}
         }
     }
     machine step_fc(ir: @|fir|::FlatIR, bi: u64, plan: @mutable RegAllocPlan)
-    requires bi < 256 terminates? {
+    requires bi < 512 terminates? {
         let b: |fir|::Block = ir.blocks[bi];
         let fi: u64 = b.first_inst;
         let ic: u64 = b.inst_count;

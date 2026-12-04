@@ -343,7 +343,7 @@ machine g4_activation_claims(
     x64_ok && a64_ok && neg_lifo && neg_esc && neg_bnd
 }
 
-// --- G5: Run<P, T> init/split/merge/extract/ZST custody & OOB/non-adjacent/leak refusals ---
+// --- G5: Run<P, T> init/split/merge/extract/ZST ownership & OOB/non-adjacent/leak refusals ---
 
 machine g5_typed_runs(
     prog: @mutable |arena|::ProgramArena,
@@ -672,16 +672,16 @@ machine g10_entry_stacks(
     cs: @mutable |chk|::CheckState
 ) -> bool terminates? {
     |arena|::reset_program(prog);
-    // Realization 1 (positive): Enter(64) -> Body(128 + 256 body_wcsu = 384) -> Exit(64), Nestable(2) => max = 768 <= 1024
+    // Case 1 (positive): Enter(64) -> Body(128 + 256 body_wcsu = 384) -> Exit(64), Nestable(2) => max = 768 <= 1024
     let e1: u64 = |arena|::push_entry_stack_epoch(prog, |arena|::EPOCH_ENTER, |arena|::EDOM_INTERRUPTED, |arena|::NEST_NESTABLE, 64, 0);
     _ = |arena|::push_entry_stack_epoch(prog, |arena|::EPOCH_BODY, |arena|::EDOM_PROVISIONED_BASE, |arena|::NEST_NESTABLE, 128, 0);
     _ = |arena|::push_entry_stack_epoch(prog, |arena|::EPOCH_EXIT, |arena|::EDOM_INTERRUPTED, |arena|::NEST_NESTABLE, 64, 0);
     let r1: u64 = |arena|::push_entry_stack_realization(prog, 1, (e1 & 63) as u16, 3, |arena|::NEST_NESTABLE, 2, 256, 0);
 
-    // Realization 2 (negative): Nestable(0) rejects!
+    // Case 2 (negative): Nestable(0) rejects
     let r2: u64 = |arena|::push_entry_stack_realization(prog, 2, (e1 & 63) as u16, 3, |arena|::NEST_NESTABLE, 0, 256, 0);
 
-    // Realization 3 (negative): missing Body epoch (Enter + Exit only)
+    // Case 3 (negative): missing Body epoch (Enter + Exit only)
     let e4: u64 = |arena|::push_entry_stack_epoch(prog, |arena|::EPOCH_ENTER, |arena|::EDOM_INTERRUPTED, |arena|::NEST_MASKED, 64, 0);
     _ = |arena|::push_entry_stack_epoch(prog, |arena|::EPOCH_EXIT, |arena|::EDOM_INTERRUPTED, |arena|::NEST_MASKED, 64, 0);
     let r3: u64 = |arena|::push_entry_stack_realization(prog, 3, (e4 & 63) as u16, 2, |arena|::NEST_MASKED, 1, 256, 0);

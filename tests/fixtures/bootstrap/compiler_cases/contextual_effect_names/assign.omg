@@ -1,0 +1,1 @@
+machine main()->u8 {let mutable block:u8=7; block=42; block}

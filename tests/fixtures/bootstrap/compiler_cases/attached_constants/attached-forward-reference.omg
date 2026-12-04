@@ -1,0 +1,1 @@
+const FINAL:u8=Size::VALUE;data Size [copy]{n:u8;} const Size::VALUE:u8=42; machine main()->u8{FINAL}

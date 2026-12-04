@@ -348,7 +348,7 @@ machine sha256_init_k4_m(k4: @mutable Sha256K4) {
     splat4_m(@mutable k4.c3.k14, 3204031479); splat4_m(@mutable k4.c3.k15, 3329325298);
 }
 
-machine expand_16_4way_m(wb: @mutable Sha256W4) {
+machine expand_16_4way_lo(wb: @mutable Sha256W4) {
     let mutable t0: [u32; 4]; let mutable t1: [u32; 4];
     let mutable t2: [u32; 4]; let mutable t3: [u32; 4];
     let mutable t4: [u32; 4]; let mutable t5: [u32; 4];
@@ -430,22 +430,30 @@ machine expand_16_4way_m(wb: @mutable Sha256W4) {
     wb.w5[0] = nw1[0]; wb.w5[1] = nw1[1]; wb.w5[2] = nw1[2]; wb.w5[3] = nw1[3];
     wb.w6[0] = nw2[0]; wb.w6[1] = nw2[1]; wb.w6[2] = nw2[2]; wb.w6[3] = nw2[3];
     wb.w7[0] = nw3[0]; wb.w7[1] = nw3[1]; wb.w7[2] = nw3[2]; wb.w7[3] = nw3[3];
+}
+
+machine expand_16_4way_hi(wb: @mutable Sha256W4) {
+    let mutable t0: [u32; 4]; let mutable t1: [u32; 4];
+    let mutable t2: [u32; 4]; let mutable t3: [u32; 4];
+    let mutable t4: [u32; 4]; let mutable t5: [u32; 4];
+    let mutable nw0: [u32; 4]; let mutable nw1: [u32; 4];
+    let mutable nw2: [u32; 4]; let mutable nw3: [u32; 4];
 
     asm {
         vpsrld t0, wb.w9, 7;   vpslld t1, wb.w9, 25;  vpor_u32x4 t2, t0, t1;
         vpsrld t0, wb.w9, 18;  vpslld t1, wb.w9, 14;  vpor_u32x4 t3, t0, t1;
         vpxor_u32x4 t4, t2, t3; vpsrld t0, wb.w9, 3;  vpxor_u32x4 t2, t4, t0;
-        vpsrld t0, nw2, 17;    vpslld t1, nw2, 15;    vpor_u32x4 t3, t0, t1;
-        vpsrld t0, nw2, 19;    vpslld t1, nw2, 13;    vpor_u32x4 t4, t0, t1;
-        vpxor_u32x4 t5, t3, t4; vpsrld t0, nw2, 10;   vpxor_u32x4 t3, t5, t0;
+        vpsrld t0, wb.w6, 17;  vpslld t1, wb.w6, 15;  vpor_u32x4 t3, t0, t1;
+        vpsrld t0, wb.w6, 19;  vpslld t1, wb.w6, 13;  vpor_u32x4 t4, t0, t1;
+        vpxor_u32x4 t5, t3, t4; vpsrld t0, wb.w6, 10; vpxor_u32x4 t3, t5, t0;
         vpaddd t4, wb.w8, t2;  vpaddd t5, wb.w1, t3;  vpaddd nw0, t4, t5;
 
         vpsrld t0, wb.w10, 7;  vpslld t1, wb.w10, 25; vpor_u32x4 t2, t0, t1;
         vpsrld t0, wb.w10, 18; vpslld t1, wb.w10, 14; vpor_u32x4 t3, t0, t1;
         vpxor_u32x4 t4, t2, t3; vpsrld t0, wb.w10, 3; vpxor_u32x4 t2, t4, t0;
-        vpsrld t0, nw3, 17;    vpslld t1, nw3, 15;    vpor_u32x4 t3, t0, t1;
-        vpsrld t0, nw3, 19;    vpslld t1, nw3, 13;    vpor_u32x4 t4, t0, t1;
-        vpxor_u32x4 t5, t3, t4; vpsrld t0, nw3, 10;   vpxor_u32x4 t3, t5, t0;
+        vpsrld t0, wb.w7, 17;  vpslld t1, wb.w7, 15;  vpor_u32x4 t3, t0, t1;
+        vpsrld t0, wb.w7, 19;  vpslld t1, wb.w7, 13;  vpor_u32x4 t4, t0, t1;
+        vpxor_u32x4 t5, t3, t4; vpsrld t0, wb.w7, 10; vpxor_u32x4 t3, t5, t0;
         vpaddd t4, wb.w9, t2;  vpaddd t5, wb.w2, t3;  vpaddd nw1, t4, t5;
 
         vpsrld t0, wb.w11, 7;  vpslld t1, wb.w11, 25; vpor_u32x4 t2, t0, t1;
@@ -506,6 +514,11 @@ machine expand_16_4way_m(wb: @mutable Sha256W4) {
     wb.w13[0] = nw1[0]; wb.w13[1] = nw1[1]; wb.w13[2] = nw1[2]; wb.w13[3] = nw1[3];
     wb.w14[0] = nw2[0]; wb.w14[1] = nw2[1]; wb.w14[2] = nw2[2]; wb.w14[3] = nw2[3];
     wb.w15[0] = nw3[0]; wb.w15[1] = nw3[1]; wb.w15[2] = nw3[2]; wb.w15[3] = nw3[3];
+}
+
+machine expand_16_4way_m(wb: @mutable Sha256W4) {
+    expand_16_4way_lo(wb);
+    expand_16_4way_hi(wb);
 }
 
 machine rounds_16_4way_m(st: @mutable Sha256State4, wb: @Sha256W4, kc: @Sha256K16) {
@@ -2751,7 +2764,8 @@ public machine emit_macho64_arm64_linked(
             _ -> false
         }
     }
-    machine hash_one_view(img: @mutable |slab|::ImageView, b: @mutable [u8], p_off: u64, dst: u64) -> bool terminates? {
+    machine hash_one_view(img: @mutable |slab|::ImageView, b: @mutable [u8], p_off: u64, dst: u64) -> bool
+    requires dst <= 1073741824 terminates? {
         let mutable st: Sha256State;
         let ok: bool = sha256_slice_page(@b[..], p_off, @mutable st);
         ok && macho_put_u32_be_view(img, b, dst,      st.h[0])
@@ -2763,7 +2777,8 @@ public machine emit_macho64_arm64_linked(
            && macho_put_u32_be_view(img, b, dst + 24, st.h[6])
            && macho_put_u32_be_view(img, b, dst + 28, st.h[7])
     }
-    machine put_zero_sha256_view(img: @mutable |slab|::ImageView, b: @mutable [u8], dst: u64) -> bool terminates? {
+    machine put_zero_sha256_view(img: @mutable |slab|::ImageView, b: @mutable [u8], dst: u64) -> bool
+    requires dst <= 1073741824 terminates? {
         macho_put_u32_be_view(img, b, dst,      2910825650)
             && macho_put_u32_be_view(img, b, dst + 4,  1483720425)
             && macho_put_u32_be_view(img, b, dst + 8,  1723860183)

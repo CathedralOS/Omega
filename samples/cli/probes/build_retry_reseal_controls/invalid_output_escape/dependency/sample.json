@@ -2,6 +2,6 @@
   "role": "intended-invalid",
   "entry": "build.omg",
   "rejection_contains": [
-    "Build path is not a canonical relative path"
+    "Build path must be a normalized relative path"
   ]
 }

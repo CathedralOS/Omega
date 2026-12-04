@@ -1,15 +1,20 @@
 //! Known contents of activation-local storage. A by-value copy gets a new
 //! home. References inside the copy still select the original allocation.
 
+mod conditions;
 mod contents;
 mod join;
 mod location;
+mod views;
+use conditions::ActiveConditions;
 pub(super) use join::Arrivals;
 use location::Allocation;
 pub(super) use location::Location;
+pub(super) use views::Views;
 
 use super::super::facts::BranchFacts;
 use crate::synchronization::progress::condition::Assumption;
+use contents::Resident;
 pub(super) use contents::Stored;
 use semantic_vocabulary::{PlaceId, StructuralCaseId};
 use std::cell::Cell;
@@ -21,7 +26,7 @@ pub(super) struct Storage {
     // Shared by forked executions. This supplier of fresh names is excluded
     // from joins and worklist keys; frame/control visitation bounds the calls.
     next_identity: Rc<Cell<usize>>,
-    pub(super) conditions: Rc<Vec<Assumption>>,
+    pub(super) conditions: ActiveConditions,
     contents: BranchFacts<usize, Stored>,
     pub(super) after_opaque_return: bool,
     /// A write through a selected reference establishes its value even
@@ -45,14 +50,12 @@ impl Storage {
     pub(super) fn forget_storage(&mut self) {
         self.contents = BranchFacts::default();
         self.selected = Rc::default();
-        self.conditions = Rc::default();
+        self.conditions = ActiveConditions::default();
         self.after_opaque_return = true;
     }
 
     pub(super) fn assume(&mut self, condition: Assumption) {
-        if !self.conditions.contains(&condition) {
-            Rc::make_mut(&mut self.conditions).push(condition);
-        }
+        self.conditions.assume(condition);
     }
 
     pub(super) fn join(&mut self, other: &Self, mut arrivals: Arrivals<'_>) {
@@ -70,10 +73,7 @@ impl Storage {
         self.contents
             .union(&other.contents, |left, right| arrivals.value(left, right));
         arrivals.record(self);
-        if !Rc::ptr_eq(&self.conditions, &other.conditions) {
-            Rc::make_mut(&mut self.conditions)
-                .retain(|condition| other.conditions.contains(condition));
-        }
+        self.conditions.join(&other.conditions);
     }
 
     pub(super) fn allocate(&mut self, contents: Stored) -> Location {
@@ -94,6 +94,34 @@ impl Storage {
             scalar_type,
             pending_provider,
         }
+    }
+
+    pub(super) fn unsigned_extent(
+        &self,
+        scalar_type: semantic_vocabulary::ScalarType,
+        views: &Views,
+    ) -> Option<super::super::progress::ScalarFact> {
+        use super::super::progress::ScalarFact;
+        if !matches!(scalar_type, semantic_vocabulary::ScalarType::Integer(ty)
+            if ty.sign() == semantic_vocabulary::IntegerSign::Unsigned && ty.bits() == Some(64))
+        {
+            return None;
+        }
+        let (min, max) = views.lengths();
+        if min == max {
+            return ScalarFact::from_integer(
+                scalar_type,
+                semantic_vocabulary::IntegerValue::Unsigned(min.into()),
+            );
+        }
+        Some(ScalarFact::BoundedUnsigned {
+            occurrence: views
+                .length_identity()
+                .unwrap_or_else(|| self.fresh_identity()),
+            scalar_type,
+            min,
+            max,
+        })
     }
 
     fn fresh_identity(&self) -> usize {
@@ -171,19 +199,15 @@ impl Storage {
         let mut location = bindings.places.get(&root)?.clone();
         for (i, segment) in path.iter().enumerate() {
             if let Segment::RuntimeIndex { index, .. } = segment {
-                let operand = bindings.values.get(index).copied();
-                location = if let Stored::View {
-                    backing,
-                    start,
-                    end,
-                } = self.get(&location)
-                {
-                    Self::index_in(backing, operand, start..end)?
+                let operand = bindings.contents(index).under(&self.conditions);
+                location = if let Stored::View(views) = self.get(&location) {
+                    operand.index_target(|word| views.element(word))?
                 } else {
                     let root_type = bindings.machine.structural_place_type(root)?;
                     let extent =
                         super::super::spin::fixed_extent(bindings.module, root_type, &path[..i])?;
-                    Self::index(location, operand, extent)?
+                    operand
+                        .index_target(|word| Self::index_in(location.clone(), word, 0..extent))?
                 };
             } else {
                 location = self.project(location, std::slice::from_ref(segment))?;
@@ -195,18 +219,16 @@ impl Storage {
     pub(super) fn view_element(
         &self,
         view: &Location,
-        index: Option<super::super::progress::ScalarFact>,
+        index: Stored,
         path: &[Segment],
     ) -> Option<Location> {
-        let Stored::View {
-            backing,
-            start,
-            end,
-        } = self.get(view)
-        else {
+        let Stored::View(views) = self.get(view) else {
             return None;
         };
-        self.project(Self::index_in(backing, index, start..end)?, path)
+        let location = index
+            .under(&self.conditions)
+            .index_target(|word| views.element(word))?;
+        self.project(location, path)
     }
 
     pub(super) fn index(
@@ -214,22 +236,26 @@ impl Storage {
         operand: Option<super::super::progress::ScalarFact>,
         extent: u64,
     ) -> Option<Location> {
-        Self::index_in(location, operand, 0..extent)
+        Self::index_in(location, operand.map(Resident::Value), 0..extent)
     }
 
     /// The index is relative to the checked window. Translate it back to the
     /// backing allocation so overlapping views read and write the same element.
     fn index_in(
         mut location: Location,
-        operand: Option<super::super::progress::ScalarFact>,
+        operand: Option<Resident>,
         window: std::ops::Range<u64>,
     ) -> Option<Location> {
         if window.is_empty() {
             return None;
         }
-        let index = match operand.and_then(|value| value.literal()) {
-            Some(value) => {
-                let offset = super::super::progress::ScalarFact::Literal(value).index()?;
+        let offset = match operand {
+            Some(Resident::Zero) => Some(0),
+            Some(Resident::Value(word)) if word.literal().is_some() => Some(word.index()?),
+            _ => None,
+        };
+        let index = match offset {
+            Some(offset) => {
                 let index = window.start.checked_add(offset)?;
                 if index >= window.end {
                     return None;
@@ -239,7 +265,9 @@ impl Storage {
             None if window.end - window.start == 1 => window.start,
             None => {
                 let id = operand.and_then(|value| match value {
-                    super::super::progress::ScalarFact::EntryInput(input) => Some(input.id),
+                    Resident::Value(super::super::progress::ScalarFact::EntryInput(input)) => {
+                        Some(input.id)
+                    }
                     _ => None,
                 });
                 location.select(window, id);
@@ -255,18 +283,8 @@ impl Storage {
             match segment {
                 Segment::Field(_) => location.path.push(segment.clone()),
                 Segment::FixedIndex(index) => {
-                    if let Stored::View {
-                        backing,
-                        start,
-                        end,
-                    } = self.get(&location)
-                    {
-                        let physical = start.checked_add(*index)?;
-                        if physical >= end {
-                            return None;
-                        }
-                        location = backing;
-                        location.path.push(Segment::FixedIndex(physical));
+                    if let Stored::View(views) = self.get(&location) {
+                        location = views.fixed_element(*index)?;
                     } else {
                         location.path.push(segment.clone());
                     }
@@ -290,23 +308,24 @@ impl Storage {
     }
 
     pub(super) fn get(&self, location: &Location) -> Stored {
-        let mut result = None;
+        let mut result: Option<Stored> = None;
         if location.tracks_selection() {
             for (home, stored) in self.selected.iter() {
                 if let Some(path) = home.suffix(location) {
-                    return stored.read(path);
+                    return stored.read(path).under(&self.conditions);
                 }
             }
         }
-        location.each_home(|allocation, path| {
+        location.each_candidate(|allocation, path, branches| {
             let value = allocation
                 .local_id()
                 .and_then(|id| self.contents.get(&id))
                 .unwrap_or(&Stored::Unknown)
                 .read(path);
-            match &mut result {
-                Some(prior) => Stored::join(prior, &value),
-                None => result = Some(value),
+            if let (Some(prior), Some(branches)) = (&mut result, branches) {
+                prior.join_on(&value, (branches.earlier, branches.selected));
+            } else {
+                result = Some(value);
             }
         });
         let mut value = result.unwrap_or_default();
@@ -317,7 +336,7 @@ impl Storage {
                 }
             }
         }
-        value
+        value.under(&self.conditions)
     }
 
     /// A caller can account for an unknown incoming value. It cannot
@@ -357,15 +376,16 @@ impl Storage {
             }
             !home.may_be_written_by(location)
         });
-        let weak = location.is_choice();
         if location.tracks_selection() && !contained && !shared {
             choices.push((location.clone(), new.clone()));
         }
-        location.each_home(|allocation, path| {
+        location.each_candidate(|allocation, path, alternatives| {
             if let Some(id) = allocation.local_id() {
-                self.contents
-                    .get_or_insert_with(id, Stored::default)
-                    .write(path, &new, weak);
+                self.contents.get_or_insert_with(id, Stored::default).write(
+                    path,
+                    &new,
+                    alternatives.map(|branches| (branches.skipped, branches.selected)),
+                );
             }
         });
     }

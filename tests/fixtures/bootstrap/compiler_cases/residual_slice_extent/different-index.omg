@@ -1,0 +1,13 @@
+
+machine read(bytes:@[u8],start:u64,count:u64,index:u64)->u8
+requires start<=bytes.length, count<=bytes.length-start, index<count {
+    bytes[start+count]
+}
+
+machine route(bytes:@[u8],other:@[u8],start:u64,count:u64,index:u64)->u8 {
+    transition start<=bytes.length && count<=bytes.length-start && index<count {
+        true -> read(bytes,start,count,index),
+        _ -> 7
+    }
+}
+machine main()->u8 {route("ab*","",1,2,1)}

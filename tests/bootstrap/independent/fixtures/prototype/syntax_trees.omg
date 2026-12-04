@@ -1,0 +1,954 @@
+use representations/source_files/source.omg;
+
+use representations/tokens/numeric.omg;
+
+public data IdentifierSpan [copy] {
+    source_span: |source|::SourceSpan;
+}
+
+public data FileSelector [copy] {
+    alias: IdentifierSpan;
+    declaration: IdentifierSpan;
+    start: u64 in Trapping;
+}
+
+public data UseItem [copy] {
+    rooted: bool;
+    alias: IdentifierSpan;
+    first_member: u64 in Trapping;
+    member_count: u64 in Trapping;
+    source_span: |source|::SourceSpan;
+}
+
+public data TypeReferenceKind [copy] {
+    case Named;
+    case Reference;
+    case Array;
+    case Slice;
+    case Literal;
+}
+
+public data ReferenceAccess [copy] {
+    case Shared;
+    case Mutable;
+    // `@write T`: exclusive mutation without observation
+    // (wiki/spec/language/ownership.md#borrows-and-aliases).
+    case WriteOnly;
+}
+
+public data TypeReference [copy] {
+    kind: TypeReferenceKind;
+    name: IdentifierSpan;
+    has_domain: bool;
+    domain: IdentifierSpan;
+    has_domain_owner: bool;
+    domain_owner: IdentifierSpan;
+    access: ReferenceAccess;
+    inner: u64 in Trapping;
+    length: u64 in Trapping;
+    first_argument: u64 in Trapping;
+    argument_count: u64 in Trapping;
+    // A reference's lifetime tag `@'tag T`, and an applied name's lifetime
+    // arguments `Name<'tag, ...>`, a run in `type_lifetimes`
+    // (wiki/spec/language/lifetimes.md#binders-and-source-applications).
+    has_lifetime: bool;
+    lifetime: IdentifierSpan;
+    first_lifetime: u64 in Trapping;
+    lifetime_count: u64 in Trapping;
+    literal: u64 in Trapping;
+    first_row: u64 in Trapping;
+    source_span: |source|::SourceSpan;
+}
+
+public data IntegerLiteral [copy] {
+    magnitude: u64 in Wrapping;
+    exact: bool;
+    empty_digits: bool;
+    suffix: |numeric|::IntegerSuffix;
+}
+
+public machine static_integer_is_valid(value: IntegerLiteral) -> bool {
+    value.exact && !value.empty_digits && value.suffix == |numeric|::IntegerSuffix::None
+}
+
+public machine same_type_form(syntax: @SyntaxTrees, left: TypeReference, right: TypeReference) -> bool
+crashes Trap
+{
+    transition {
+        left.kind != right.kind || left.access != right.access || left.argument_count != right.argument_count -> different(),
+        left.kind == TypeReferenceKind::Literal -> integers(syntax, left, right),
+        _ -> equal()
+    }
+
+    machine integers(syntax: @SyntaxTrees, left: TypeReference, right: TypeReference) -> bool {
+        let a: IntegerLiteral = syntax_trees_integer_literal(syntax, left.literal);
+        let b: IntegerLiteral = syntax_trees_integer_literal(syntax, right.literal);
+        static_integer_is_valid(a) && static_integer_is_valid(b) && a.magnitude == b.magnitude
+    }
+
+    machine different() -> bool { false }
+    machine equal() -> bool { true }
+}
+
+public data DataField [copy] {
+    name: IdentifierSpan;
+    has_identity: bool;
+    identity: |source|::SourceSpan;
+    identity_literal: u64 in Trapping;
+    type_reference: u64 in Trapping;
+    source_span: |source|::SourceSpan;
+}
+
+public data DataCase [copy] {
+    name: IdentifierSpan;
+    has_identity: bool;
+    identity: |source|::SourceSpan;
+    identity_literal: u64 in Trapping;
+    first_payload_field: u64 in Trapping;
+    payload_field_count: u64 in Trapping;
+    first_clause: u64 in Trapping;
+    clause_count: u64 in Trapping;
+    source_span: |source|::SourceSpan;
+}
+
+public data DataMemberKind [copy] {
+    case Field;
+    case Case;
+}
+
+public data DataMember [copy] {
+    kind: DataMemberKind;
+    item_index: u64 in Trapping;
+    source_span: |source|::SourceSpan;
+}
+
+public data RetiredIdentityOwner [copy] {
+    case Declaration;
+    case Payload;
+}
+
+public data RetiredIdentity [copy] {
+    owner_kind: RetiredIdentityOwner;
+    owner: u64 in Trapping;
+    identity: |source|::SourceSpan;
+    identity_literal: u64 in Trapping;
+    source_span: |source|::SourceSpan;
+}
+
+public data DataMultiplicity [copy] {
+    case Affine;
+    case Unrestricted;
+    case Linear;
+}
+
+public data GenericParameterKind [copy] {
+    case Lifetime;
+    case Type;
+    case Const;
+    case Value;
+    case Machine;
+    case Proposition;
+    case Evidence;
+}
+
+public data GenericParameter [copy] {
+    kind: GenericParameterKind;
+    name: IdentifierSpan;
+    has_type_reference: bool;
+    type_reference: u64 in Trapping;
+    bounds: DataMultiplicity;
+    source_span: |source|::SourceSpan;
+}
+
+public data DataItem [copy] {
+    name: IdentifierSpan;
+    first_generic_parameter: u64 in Trapping;
+    generic_parameter_count: u64 in Trapping;
+    first_member: u64 in Trapping;
+    member_count: u64 in Trapping;
+    first_field: u64 in Trapping;
+    field_count: u64 in Trapping;
+    first_case: u64 in Trapping;
+    case_count: u64 in Trapping;
+    first_clause: u64 in Trapping;
+    clause_count: u64 in Trapping;
+    multiplicity: DataMultiplicity;
+    // `boundary data` leaves its representation to a crossing: it declares
+    // no members and no `requires` facts.
+    is_boundary: bool;
+    is_public: bool;
+    source_span: |source|::SourceSpan;
+}
+
+public data ErasedBindingKind [copy] {
+    case Parameter;
+    case Field;
+    case PayloadField;
+    case Local;
+}
+
+public data ErasedBinding [copy] {
+    kind: ErasedBindingKind;
+    handle: u64 in Trapping;
+    source_span: |source|::SourceSpan;
+}
+
+public data Parameter [copy] {
+    name: IdentifierSpan;
+    type_reference: u64 in Trapping;
+    // `mutable name: Type`: the body may assign the parameter.
+    is_mutable: bool;
+    source_span: |source|::SourceSpan;
+}
+
+public data ExpressionKind [copy] {
+    case Name;
+    case Path;
+    case Integer;
+    case Float;
+    case Boolean;
+    case String;
+    case Field;
+    case Index;
+    case Unary;
+    case Apply;
+    case Binary;
+    case Cast;
+    case Call;
+    case Construct;
+    case Membership;
+    case Match;
+    case Range;
+    case Array;
+}
+
+public data OperatorKind [copy] {
+    case None;
+    case Or;
+    case And;
+    case Equal;
+    case NotEqual;
+    case Less;
+    case LessEqual;
+    case Greater;
+    case GreaterEqual;
+    case BitOr;
+    case BitXor;
+    case BitAnd;
+    case ShiftLeft;
+    case ShiftRight;
+    case Add;
+    case Subtract;
+    case Multiply;
+    case Divide;
+    case Modulo;
+    case Not;
+    case Negate;
+    case BitNot;
+    case Borrow;
+    case BorrowMutable;
+    case Suspend;
+    case Block;
+    case SuspendBlock;
+    case BorrowWrite;
+    case Dereference;
+}
+
+public data Expression [copy] {
+    kind: ExpressionKind;
+    operator: OperatorKind;
+    left: u64 in Trapping;
+    right: u64 in Trapping;
+    first: u64 in Trapping;
+    count: u64 in Trapping;
+    flag: bool;
+    name: IdentifierSpan;
+    type_reference: u64 in Trapping;
+    first_row: u64 in Trapping;
+    literal: u64 in Trapping;
+    source_span: |source|::SourceSpan;
+}
+
+public data ConstructField [copy] {
+    name: IdentifierSpan;
+    value: u64 in Trapping;
+    source_span: |source|::SourceSpan;
+}
+
+public data CrashCause [copy] {
+    case Trap;
+    case Abort;
+}
+
+public data StatementKind [copy] {
+    case Let;
+    case Assign;
+    case Expression;
+    case Tail;
+    case Crash;
+    case Transition;
+    case Discard;
+}
+
+public data ArmPatternKind [copy] {
+    case Guard;
+    case Wildcard;
+    case Literal;
+    case Case;
+    // A bare identifier takes the whole subject of its arm.
+    case Binder;
+}
+
+public data ArmTargetKind [copy] {
+    case Call;
+    case Value;
+    case Unit;
+}
+
+public data TransitionArm [copy] {
+    // A braced structural pattern checks field completeness unless it
+    // explicitly ends in `..`; a bare case path tests only its tag.
+    has_fields: bool;
+    has_rest: bool;
+    kind: ArmPatternKind;
+    pattern: u64 in Trapping;
+    first_field: u64 in Trapping;
+    field_count: u64 in Trapping;
+    // `pattern if guard -> target`: the arm is selected only while its
+    // guard holds (wiki/spec/language/patterns.md#coverage-and-domain-tests).
+    has_guard: bool;
+    guard: u64 in Trapping;
+    target_kind: ArmTargetKind;
+    target: u64 in Trapping;
+    source_span: |source|::SourceSpan;
+}
+
+public data PatternField [copy] {
+    name: IdentifierSpan;
+    has_value: bool;
+    value: u64 in Trapping;
+    has_rename: bool;
+    rename: IdentifierSpan;
+    is_waived: bool;
+    source_span: |source|::SourceSpan;
+}
+
+public data Statement [copy] {
+    kind: StatementKind;
+    name: IdentifierSpan;
+    is_mutable: bool;
+    type_reference: u64 in Trapping;
+    has_value: bool;
+    value: u64 in Trapping;
+    target: u64 in Trapping;
+    cause: CrashCause;
+    first_arm: u64 in Trapping;
+    arm_count: u64 in Trapping;
+    source_span: |source|::SourceSpan;
+}
+
+public data ClauseKind [copy] {
+    case Reaches;
+    case Invokes;
+    case Suspends;
+    case Blocks;
+    case Crashes;
+    case CrashesNone;
+    case Requires;
+    case Ensures;
+    case Satisfies;
+    case Terminates;
+}
+
+public data ClauseOwner [copy] {
+    case Machine;
+    case TraitMember;
+    case Contract;
+    case Refinement;
+    case Data;
+    case DataCase;
+    case Domain;
+}
+
+public data Clause [copy] {
+    kind: ClauseKind;
+    first_member: u64 in Trapping;
+    member_count: u64 in Trapping;
+    cause: CrashCause;
+    expression: u64 in Trapping;
+    has_expression: bool;
+    first_argument: u64 in Trapping;
+    argument_count: u64 in Trapping;
+    has_label: bool;
+    label: IdentifierSpan;
+    // A `terminates by` witness's rank range `in lower..=upper`
+    // (wiki/spec/language/termination.md#ranking): a `Range` expression
+    // whose `flag` is its inclusiveness.
+    has_range: bool;
+    range: u64 in Trapping;
+    source_span: |source|::SourceSpan;
+}
+
+public data MachineContainer [copy] {
+    case Root;
+    case Trait;
+    case Conformance;
+    case Refinement;
+    // `measure Owner::Name(subject: T) -> R { body }` or `measure
+    // Owner::Name lexicographic { fields }`: a package-private ranking view
+    // declared like a root machine but never called
+    // (wiki/spec/language/termination.md#ranking). A lexicographic measure
+    // has no parameters or body; its `component_count` field names of its
+    // owner follow `first_component` in `SyntaxTrees::members`.
+    case Measure;
+}
+
+public data OperatorToken [copy] {
+    case None;
+    case Add;
+    case Subtract;
+    case Multiply;
+    case Divide;
+    case Modulo;
+    case Equal;
+    case NotEqual;
+    case Less;
+    case LessEqual;
+    case Greater;
+    case GreaterEqual;
+    case Index;
+    case Range;
+}
+
+public data MachineItem [copy] {
+    has_owner: bool;
+    owner: IdentifierSpan;
+    name: IdentifierSpan;
+    first_generic_parameter: u64 in Trapping;
+    generic_parameter_count: u64 in Trapping;
+    first_parameter: u64 in Trapping;
+    parameter_count: u64 in Trapping;
+    has_return_type: bool;
+    return_type: u64 in Trapping;
+    first_clause: u64 in Trapping;
+    clause_count: u64 in Trapping;
+    first_statement: u64 in Trapping;
+    statement_count: u64 in Trapping;
+    // Lexical declaration parent, machine handle plus one; zero at package/container scope.
+    parent: u64 in Trapping;
+    has_body: bool;
+    first_expression: u64 in Trapping;
+    expression_count: u64 in Trapping;
+    has_target: bool;
+    target: IdentifierSpan;
+    is_boundary: bool;
+    container: MachineContainer;
+    is_public: bool;
+    operator: OperatorToken;
+    token: IdentifierSpan;
+    first_contract: u64 in Trapping;
+    contract_count: u64 in Trapping;
+    every_requirement: bool;
+    first_component: u64 in Trapping;
+    component_count: u64 in Trapping;
+    source_span: |source|::SourceSpan;
+}
+
+public data ContractKind [copy] {
+    case Machine;
+    case Proposition;
+}
+
+public data Contract [copy] {
+    kind: ContractKind;
+    name: IdentifierSpan;
+    first_generic_parameter: u64 in Trapping;
+    generic_parameter_count: u64 in Trapping;
+    first_parameter: u64 in Trapping;
+    parameter_count: u64 in Trapping;
+    has_return_type: bool;
+    return_type: u64 in Trapping;
+    first_clause: u64 in Trapping;
+    clause_count: u64 in Trapping;
+    // Direct requirements of this callable, excluding descendants. A nested
+    // requirement binds in this signature's scope, never a neighboring one.
+    first_contract: u64 in Trapping;
+    contract_count: u64 in Trapping;
+    source_span: |source|::SourceSpan;
+}
+
+public data NamePath [copy] {
+    first_member: u64 in Trapping;
+    member_count: u64 in Trapping;
+    first_argument: u64 in Trapping;
+    argument_count: u64 in Trapping;
+    source_span: |source|::SourceSpan;
+}
+
+public data TraitItem [copy] {
+    name: IdentifierSpan;
+    first_generic_parameter: u64 in Trapping;
+    generic_parameter_count: u64 in Trapping;
+    first_parent: u64 in Trapping;
+    parent_count: u64 in Trapping;
+    first_machine: u64 in Trapping;
+    machine_count: u64 in Trapping;
+    is_boundary: bool;
+    is_public: bool;
+    first_contract: u64 in Trapping;
+    contract_count: u64 in Trapping;
+    is_refinement: bool;
+    base: u64 in Trapping;
+    source_span: |source|::SourceSpan;
+}
+
+public data ConformanceItem [copy] {
+    name: IdentifierSpan;
+    first_generic_parameter: u64 in Trapping;
+    generic_parameter_count: u64 in Trapping;
+    trait_type: u64 in Trapping;
+    first_machine: u64 in Trapping;
+    machine_count: u64 in Trapping;
+    is_public: bool;
+    source_span: |source|::SourceSpan;
+}
+
+public data DomainItem [copy] {
+    carrier: u64 in Trapping;
+    name: IdentifierSpan;
+    first_argument: u64 in Trapping;
+    argument_count: u64 in Trapping;
+    first_generic_parameter: u64 in Trapping;
+    generic_parameter_count: u64 in Trapping;
+    has_subject: bool;
+    subject: IdentifierSpan;
+    first_clause: u64 in Trapping;
+    clause_count: u64 in Trapping;
+    first_route: u64 in Trapping;
+    route_count: u64 in Trapping;
+    is_alias: bool;
+    first_constituent: u64 in Trapping;
+    constituent_count: u64 in Trapping;
+    is_public: bool;
+    source_span: |source|::SourceSpan;
+}
+
+public data ConstantItem [copy] {
+    has_owner: bool;
+    owner: IdentifierSpan;
+    name: IdentifierSpan;
+    type_reference: u64 in Trapping;
+    value: u64 in Trapping;
+    is_public: bool;
+    source_span: |source|::SourceSpan;
+}
+
+public data PropositionBody [copy] {
+    case Primitive;
+    case Evidence;
+    case Transparent;
+}
+
+public data PropositionItem [copy] {
+    name: IdentifierSpan;
+    first_generic_parameter: u64 in Trapping;
+    generic_parameter_count: u64 in Trapping;
+    first_parameter: u64 in Trapping;
+    parameter_count: u64 in Trapping;
+    body: PropositionBody;
+    evidence: u64 in Trapping;
+    fact: u64 in Trapping;
+    is_public: bool;
+    source_span: |source|::SourceSpan;
+}
+
+public data DefinitionItem [copy] {
+    name: IdentifierSpan;
+    first_generic_parameter: u64 in Trapping;
+    generic_parameter_count: u64 in Trapping;
+    first_parameter: u64 in Trapping;
+    parameter_count: u64 in Trapping;
+    result_type: u64 in Trapping;
+    has_term: bool;
+    term: u64 in Trapping;
+    is_boundary: bool;
+    is_public: bool;
+    source_span: |source|::SourceSpan;
+}
+
+public data RootItemKind [copy] {
+    case Use;
+    case Data;
+    case Machine;
+    case Trait;
+    case Conformance;
+    case Domain;
+    case Constant;
+    case Proposition;
+    case Definition;
+}
+
+public data RootItem [copy] {
+    kind: RootItemKind;
+    item_index: u64 in Trapping;
+    source_span: |source|::SourceSpan;
+}
+
+public data ParseDiagnosticCode [copy] {
+    case None;
+    case LexicalInputRejected;
+    case UnsupportedRootItem;
+    case ExpectedPathMember;
+    case ExpectedPathSeparatorOrSemicolon;
+    case RootCapacityExceeded;
+    case UseCapacityExceeded;
+    case PathMemberCapacityExceeded;
+    case TokenInputCapacityExceeded;
+    case ExpectedItemAfterPub;
+    case ExpectedDataName;
+    case ExpectedDataBody;
+    case ExpectedDataFieldColon;
+    case ExpectedDataFieldType;
+    case ExpectedDataFieldEnd;
+    case DataCapacityExceeded;
+    case DataFieldCapacityExceeded;
+    case TypeReferenceCapacityExceeded;
+    case ExpectedDataProperty;
+    case ExpectedDataPropertyEnd;
+    case ExpectedDataCaseName;
+    case ExpectedDataCaseEnd;
+    case DataMemberCapacityExceeded;
+    case DataCaseCapacityExceeded;
+    case ExpectedDataCasePayloadField;
+    case ExpectedDataCasePayloadFieldColon;
+    case ExpectedDataCasePayloadFieldType;
+    case ExpectedDataCasePayloadSeparatorOrEnd;
+    case DataCasePayloadFieldCapacityExceeded;
+    case DuplicateDataMultiplicity;
+    case ConflictingDataMultiplicity;
+    case ExpectedTypeQualifierDomain;
+    case ExpectedGenericParameter;
+    case ExpectedGenericParameterName;
+    case ExpectedGenericParameterColon;
+    case ExpectedGenericParameterType;
+    case ExpectedGenericParameterEnd;
+    case GenericParameterCapacityExceeded;
+    case GenericLifetimeOrdering;
+    case ExpectedLifetimeName;
+    // `lexicographic { fields }` without a field name, or unclosed.
+    case ExpectedMeasureComponent;
+    // `public measure`: declared measures are package-private.
+    case MeasureNotPublic;
+    // `in` after a witness's subjects without `lower..upper` or `lower..=upper`.
+    case ExpectedRankRange;
+    case ExpectedArmGuard;
+    case ExpectedErasedMarker;
+    case ErasedBindingCapacityExceeded;
+    case ExpectedMachineName;
+    case ExpectedMachineParameterOrEnd;
+    case ExpectedMachineParameter;
+    case ExpectedMachineParameterColon;
+    case ExpectedMachineParameterType;
+    case ExpectedMachineParameterEnd;
+    case ExpectedMachineReturnType;
+    case ExpectedMachineBody;
+    case ExpectedMachineBodyEnd;
+    case MachineCapacityExceeded;
+    case ParameterCapacityExceeded;
+    case ExpectedOperand;
+    case ExpectedExpressionPathMember;
+    case ExpectedFieldName;
+    case ExpectedGroupEnd;
+    case ExpectedIndexEnd;
+    case ExpectedCallArgument;
+    case ExpectedCallArgumentEnd;
+    case ExpectedCastType;
+    case ExpectedStructLiteralFieldOrEnd;
+    case ExpectedStructLiteralFieldColon;
+    case ExpectedStructLiteralValue;
+    case ExpectedStructLiteralFieldEnd;
+    case ExpressionCapacityExceeded;
+    case ExpressionNestingExceeded;
+    case ArgumentCapacityExceeded;
+    case ConstructFieldCapacityExceeded;
+    case ExpectedLocalDataName;
+    case ExpectedLocalDataColon;
+    case ExpectedLocalDataType;
+    case ExpectedLocalDataInitialValue;
+    case ExpectedLocalDataEnd;
+    case ExpectedAssignmentValue;
+    case ExpectedAssignmentSemicolon;
+    case ExpectedStatementEnd;
+    case ExpectedCrashCause;
+    case ConflictingCrashCeiling;
+    case ExpectedCrashEnd;
+    case StatementCapacityExceeded;
+    case ExpectedTransitionSubject;
+    case ExpectedTransitionArm;
+    case ExpectedTransitionArrow;
+    case ExpectedTransitionTarget;
+    case ExpectedTransitionTargetOpen;
+    case ExpectedTransitionTargetClose;
+    case ExpectedPatternField;
+    case ExpectedPatternFieldEnd;
+    case ArmCapacityExceeded;
+    case PatternFieldCapacityExceeded;
+    case ExpectedReachService;
+    case ExpectedInvokesBinding;
+    case ExpectedClauseEnd;
+    case ExpectedClauseFact;
+    case ClauseCapacityExceeded;
+    case ExpectedArrayElementType;
+    case ExpectedArraySeparatorOrEnd;
+    case ExpectedArrayLength;
+    case ExpectedArrayEnd;
+    case ExpectedStaticArgument;
+    case ExpectedStaticArgumentEnd;
+    case TypeNestingCapacityExceeded;
+    case TypeArgumentCapacityExceeded;
+    case ClauseNotAdmitted;
+    case DuplicateCallAcknowledgement;
+    case CallAcknowledgementOrder;
+    case ExpectedStableIdentity;
+    case ExpectedBoundaryDeclaration;
+    case RetiredBoundaryRequirement;
+    case RetiredOperatorDeclaration;
+    case ExpectedTargetScopedMachine;
+    case ExpectedBoundaryDataEnd;
+    case ExpectedTraitName;
+    case ExpectedTraitParent;
+    case ExpectedTraitBody;
+    case ExpectedTraitMember;
+    case ExpectedTraitRequirementEnd;
+    case TraitCapacityExceeded;
+    case TraitParentCapacityExceeded;
+    case ExpectedConformanceSatisfies;
+    case ExpectedConformanceTrait;
+    case ExpectedConformanceBody;
+    case ExpectedConformanceMember;
+    case ConformanceCapacityExceeded;
+    case ExpectedDomainCarrier;
+    case ExpectedDomainSeparator;
+    case ExpectedDomainName;
+    case ExpectedDomainSubject;
+    case ExpectedDomainSubjectEnd;
+    case ExpectedDomainConstituent;
+    case ExpectedEstablishedBy;
+    case ExpectedDomainRoute;
+    case ExpectedDomainEnd;
+    case DomainCapacityExceeded;
+    case NamePathCapacityExceeded;
+    case ExpectedConstantName;
+    case ExpectedConstantColon;
+    case ExpectedConstantType;
+    case ExpectedConstantEquals;
+    case ExpectedConstantValue;
+    case ExpectedConstantEnd;
+    case ConstantCapacityExceeded;
+    case ExpectedPropositionName;
+    case ExpectedPropositionBody;
+    case ExpectedPropositionEvidence;
+    case ExpectedPropositionFact;
+    case ExpectedPropositionEnd;
+    case PropositionCapacityExceeded;
+    case ExpectedConformanceMachineBody;
+    case ExpectedSatisfiesTrait;
+    case ExpectedSatisfiedRequirement;
+    case ExpectedSatisfiesLabel;
+    case ExpectedSatisfiesBinding;
+    case ExpectedTerminationSubject;
+    case ExpectedTerminationSubjectEnd;
+    case ExpectedTerminationView;
+    case UnknownOperatorToken;
+    case OperatorTokenNotAdmitted;
+    case ExpectedContractName;
+    case ExpectedContractEnd;
+    case ContractCapacityExceeded;
+    case ExpectedMembershipDomain;
+    case MixedDomainConnectives;
+    case UnsupportedDomainArguments;
+    case ExpectedMatchSubject;
+    case ExpectedMatchArms;
+    case ExpectedMatchPattern;
+    case ExpectedMatchArrow;
+    case ExpectedMatchValue;
+    case EmptyMatch;
+    case ExpectedPatternRename;
+    case ExpectedEvidenceTrait;
+    case RankedSubjectCapacityExceeded;
+    case MatchArmCapacityExceeded;
+    case ExpectedRefinementBase;
+    case ExpectedRefinementRequirement;
+    case ExpectedRefinementAxis;
+    case ExpectedDefinitionName;
+    case ExpectedDefinitionColon;
+    case ExpectedDefinitionType;
+    case ExpectedDefinitionTerm;
+    case ExpectedDefinitionEnd;
+    case DefinitionCapacityExceeded;
+    case IntegerLiteralCapacityExceeded;
+    // `..=` with no end before the index's `]`.
+    case ExpectedRangeEnd;
+    case ExpectedArrayElement;
+    case ExpectedArrayElementEnd;
+    case MissingBoundaryReachCeiling;
+    // `where` in a clause position; `requires` replaced it.
+    case RetiredWhereClause;
+    case RetiredDomainSubject;
+    case RetiredCasePredicate;
+    case RetiredCastQualifier;
+    case InvalidCarrierCastEntry;
+    case ExpectedCastDomain;
+    case UnsupportedCastEntries;
+    case ExpectedFileAlias;
+    case FileSelectorCapacityExceeded;
+    case DuplicateFileAlias;
+    case BuiltinFileAlias;
+}
+
+public data ParseDiagnostic [copy] {
+    code: ParseDiagnosticCode;
+    source_span: |source|::SourceSpan;
+}
+
+public data SyntaxTrees
+requires
+    root_count <= 4096,
+    use_count <= 4096,
+    file_selector_count <= 65536,
+    member_count <= 32000,
+    data_count <= 256,
+    generic_parameter_count <= 256,
+    field_count <= 1024,
+    data_member_count <= 2048,
+    retired_identity_count <= 2048,
+    case_count <= 1536,
+    payload_field_count <= 1024,
+    type_reference_count <= 65536,
+    type_argument_count <= 1024,
+    type_lifetime_count <= 1024,
+    machine_count <= 10240,
+    parameter_count <= 32768,
+    erased_binding_count <= 1024,
+    expression_count <= 131072,
+    argument_count <= 65536,
+    construct_field_count <= 4096,
+    statement_count <= 16384,
+    arm_count <= 8192,
+    pattern_field_count <= 2048,
+    clause_count <= 2048,
+    name_path_count <= 2048,
+    trait_count <= 256,
+    trait_parent_count <= 512,
+    conformance_count <= 256,
+    domain_count <= 256,
+    constant_count <= 512,
+    proposition_count <= 256,
+    contract_count <= 256,
+    match_arm_count <= 1024,
+    definition_count <= 256,
+    integer_literal_count <= 65536,
+{
+    roots: [RootItem; 4096];
+    root_count: u64;
+    uses: [UseItem; 4096];
+    use_count: u64;
+    file_selectors: [FileSelector; 65536];
+    file_selector_count: u64;
+    members: [IdentifierSpan; 32000];
+    member_count: u64;
+    data_items: [DataItem; 256];
+    data_count: u64;
+    generic_parameters: [GenericParameter; 256];
+    generic_parameter_count: u64;
+    fields: [DataField; 1024];
+    field_count: u64;
+    data_members: [DataMember; 2048];
+    data_member_count: u64;
+    retired_identities: [RetiredIdentity; 2048];
+    retired_identity_count: u64;
+    cases: [DataCase; 1536];
+    case_count: u64;
+    payload_fields: [DataField; 1024];
+    payload_field_count: u64;
+    type_references: [TypeReference; 65536];
+    type_reference_count: u64;
+    type_arguments: [u64 in Trapping; 1024];
+    type_argument_count: u64;
+    // The lifetime arguments of applied names, each run named by its row.
+    type_lifetimes: [IdentifierSpan; 1024];
+    type_lifetime_count: u64;
+    machines: [MachineItem; 10240];
+    machine_count: u64;
+    parameters: [Parameter; 32768];
+    parameter_count: u64;
+    erased_bindings: [ErasedBinding; 1024];
+    erased_binding_count: u64;
+    expressions: [Expression; 131072];
+    expression_count: u64;
+    arguments: [u64 in Trapping; 65536];
+    argument_count: u64;
+    construct_fields: [ConstructField; 4096];
+    construct_field_count: u64;
+    statements: [Statement; 16384];
+    statement_count: u64;
+    arms: [TransitionArm; 8192];
+    arm_count: u64;
+    pattern_fields: [PatternField; 2048];
+    pattern_field_count: u64;
+    clauses: [Clause; 2048];
+    clause_count: u64;
+    name_paths: [NamePath; 2048];
+    name_path_count: u64;
+    traits: [TraitItem; 256];
+    trait_count: u64;
+    trait_parents: [u64 in Trapping; 512];
+    trait_parent_count: u64;
+    conformances: [ConformanceItem; 256];
+    conformance_count: u64;
+    domains: [DomainItem; 256];
+    domain_count: u64;
+    constants: [ConstantItem; 512];
+    constant_count: u64;
+    propositions: [PropositionItem; 256];
+    proposition_count: u64;
+    contracts: [Contract; 256];
+    contract_count: u64;
+    match_arms: [TransitionArm; 1024];
+    match_arm_count: u64;
+    definitions: [DefinitionItem; 256];
+    definition_count: u64;
+    integer_literals: [IntegerLiteral; 65536];
+    integer_literal_count: u64;
+    diagnostic: ParseDiagnostic;
+    accepted: bool;
+}
+
+public machine syntax_trees_integer_literal(syntax_trees: @SyntaxTrees, handle: u64 in Trapping) -> IntegerLiteral
+crashes Trap
+{
+    transition handle < syntax_trees.integer_literal_count {
+        true -> read(syntax_trees, handle),
+        _ -> invalid()
+    }
+
+    machine read(syntax_trees: @SyntaxTrees, handle: u64 in Trapping) -> IntegerLiteral {
+        syntax_trees.integer_literals[handle as -Trapping]
+    }
+
+    machine invalid() -> IntegerLiteral {
+        crash Trap;
+    }
+}
+
+public data JoinedValues [copy] {
+    arms: bool;
+    first: u64 in Trapping;
+    count: u64 in Trapping;
+}
+
+public data ArmRange [copy] {
+    matched: bool;
+    first: u64 in Trapping;
+    count: u64 in Trapping;
+}

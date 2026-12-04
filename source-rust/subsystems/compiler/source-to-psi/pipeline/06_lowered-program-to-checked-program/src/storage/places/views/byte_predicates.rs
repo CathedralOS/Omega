@@ -1,5 +1,16 @@
 use super::super::*;
 
+/// What an earlier evaluation of a byte predicate says at a later point.
+enum SavedBytePredicate {
+    /// The saved Boolean still equals the predicate over the current bytes.
+    Current(ScalarTerm),
+    /// An evaluation of the exact descriptor dominates the point, but a write
+    /// that may overlap its bytes, or a rebinding, followed on some path.
+    Retired,
+    /// No evaluation of the exact descriptor dominates the point.
+    Absent,
+}
+
 impl<'a> Storage<'a> {
     /// Judge primitive byte-domain establishment from the exact source.
     /// Cast edges, copies and moves owe their new qualifications at their
@@ -80,8 +91,7 @@ impl<'a> Storage<'a> {
                         None => Err(self.unsupported(
                             concerns,
                             &format!(
-                                "a byte view stored into a field of a byte domain has no \
-                                 reconstructed source predicates: {source:?}",
+                                "internal compiler error: byte view stored in a byte-domain field is missing source predicates: {source:?}",
                             ),
                         )),
                     };
@@ -128,8 +138,7 @@ impl<'a> Storage<'a> {
             return Err(self.unsupported(
                 concerns,
                 &format!(
-                    "byte literal qualifications do not name exact pure primitive byte domains: \
-                     carrier {structural_type:?}, domains {qualifications:?}",
+                    "internal compiler error: byte literal qualifications are not pure primitive byte domains: type {structural_type:?}, domains {qualifications:?}",
                 ),
             ));
         }
@@ -289,6 +298,38 @@ impl<'a> Storage<'a> {
         concerns: Construct,
         position: (BlockId, usize),
     ) -> Result<ScalarTerm, crate::Unbound> {
+        match self
+            .byte_source_from_contents(references, tables, predicate, actual, concerns, position)
+        {
+            Err(crate::Unbound::Unsupported(_) | crate::Unbound::Unproved(_)) => {
+                match self
+                    .saved_byte_predicate(references, predicate, actual, concerns, position)
+                    .map_err(crate::Unbound::Refused)?
+                {
+                    SavedBytePredicate::Current(term) => Ok(term),
+                    SavedBytePredicate::Retired => Err(crate::Unbound::Unproved(
+                        "a write that may overlap the bytes retired the saved byte predicate",
+                    )),
+                    SavedBytePredicate::Absent => Err(crate::Unbound::Unsupported(
+                        "a byte result has no admitted predicate source",
+                    )),
+                }
+            }
+            source => source,
+        }
+    }
+
+    /// Resolve the predicate from what the descriptor's bytes are known to
+    /// hold: literal contents, a shared input or a producer's established domain.
+    fn byte_source_from_contents(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
+        predicate: semantic_vocabulary::ByteSequencePredicate,
+        actual: &Lineage,
+        concerns: Construct,
+        position: (BlockId, usize),
+    ) -> Result<ScalarTerm, crate::Unbound> {
         if !actual.segments.is_empty() {
             // Follow the selected descriptor through field stores and copies.
             // A different value on any arrival prevents a common answer.
@@ -326,6 +367,103 @@ impl<'a> Storage<'a> {
             return Ok(ScalarTerm::Boolean(true));
         }
         self.byte_source(predicate, actual.root, concerns)
+    }
+
+    /// A byte predicate evaluated earlier over this exact descriptor still
+    /// describes its bytes when no write that may overlap them, and no rebinding
+    /// of the descriptor, happens on any path from that evaluation to
+    /// `position` (byte_views.md, evaluated content predicates). The answer is
+    /// the saved Boolean itself, so a branch on that Boolean proves the
+    /// predicate. Unknown backing never proves the bytes unchanged.
+    fn saved_byte_predicate(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        predicate: semantic_vocabulary::ByteSequencePredicate,
+        actual: &Lineage,
+        concerns: Construct,
+        position: (BlockId, usize),
+    ) -> Checked<SavedBytePredicate> {
+        let (block, before) = position;
+        let operations = &self.block(block)?.operations;
+        let used = match before.min(operations.len()).checked_sub(1) {
+            Some(last) => ProgramPoint::AfterOperation(operations[last].id),
+            None => ProgramPoint::BlockEntry(block),
+        };
+        let mut saved: Option<(OperationId, ValueId)> = None;
+        let mut retired = false;
+        for candidate_block in &self.lowered.blocks {
+            for (index, operation) in candidate_block.operations.iter().enumerate() {
+                let OperationKind::ByteSequencePredicate {
+                    operand,
+                    predicate: evaluated,
+                } = &operation.kind
+                else {
+                    continue;
+                };
+                if *evaluated != predicate {
+                    continue;
+                }
+                let at = Construct::Operation(operation.id);
+                let Ok(source) = self.byte_operand_argument(operand, at) else {
+                    continue;
+                };
+                if self.argument(&source, at)? != *actual
+                    || !self
+                        .graph
+                        .dominates(ProgramPoint::AfterOperation(operation.id), used)?
+                {
+                    continue;
+                }
+                let Some(evaluated_at) = self.descriptor_position((candidate_block.id, index))
+                else {
+                    continue;
+                };
+                let origins = match self.payload_backings(references, actual, evaluated_at, at) {
+                    Ok(origins) if !origins.is_empty() => origins,
+                    Ok(_) => continue,
+                    Err(refused) if refused.reason == RefusalReason::Unsupported => continue,
+                    Err(refused) => return Err(refused),
+                };
+                let mut watched = vec![Backing::direct(actual.clone())];
+                watched.extend(
+                    origins
+                        .iter()
+                        .map(|origin| Backing::direct(origin.place().clone())),
+                );
+                if !self.payloads_unchanged_at(
+                    &watched,
+                    Some((candidate_block.id, index + 1)),
+                    used,
+                )? {
+                    retired = true;
+                    continue;
+                }
+                let result = operation
+                    .result
+                    .scalar_ref()
+                    .ok_or_else(|| self.foreign(concerns, "a byte predicate has no scalar result"))?
+                    .id;
+                // Of two current evaluations, keep the later one: the
+                // program branches on the one closest to its use.
+                let later = match saved {
+                    None => true,
+                    Some((earlier, _)) => self.graph.dominates(
+                        ProgramPoint::AfterOperation(earlier),
+                        ProgramPoint::AfterOperation(operation.id),
+                    )?,
+                };
+                if later {
+                    saved = Some((operation.id, result));
+                }
+            }
+        }
+        Ok(match saved {
+            Some((_, result)) => {
+                SavedBytePredicate::Current(ScalarTerm::value(result, ScalarType::Boolean))
+            }
+            None if retired => SavedBytePredicate::Retired,
+            None => SavedBytePredicate::Absent,
+        })
     }
 
     pub(in crate::storage::places) fn byte_source(

@@ -68,7 +68,7 @@ public const PSI_ERR_SUMMARY_ABI: u8     = 8;  // M20 Section 6 ABI hash mismatc
 public const PSI_ERR_SUMMARY_HASH: u8    = 9;  // M20 Section 6 content SHA-256 mismatch
 public const PSI_ERR_LINK_UNRESOLVED: u8 = 10; // M20 Cross-package linker unresolved symbol
 
-// --- Canonical `encoding.md` Operation Tags ---
+// --- `encoding.md` operation tags ---
 
 public const P_OP_INT_CONST: u8   = 1;
 public const P_OP_BOOL_CONST: u8  = 2;
@@ -117,14 +117,14 @@ public const P_OP_SIMD_LOAD: u8        = 149;
 public const P_OP_SIMD_STORE: u8       = 150;
 public const P_OP_SIMD_SHUFFLE: u8     = 151;
 public const P_OP_SIMD_LANE: u8        = 152;
-// M16 Canonical `encoding.md` tags (122, 123, 138, 139, 141, 147):
+// M16 `encoding.md` tags (122, 123, 138, 139, 141, 147):
 public const P_OP_CODE_LAYOUT: u8      = 122;
 public const P_OP_STORAGE_ADDR: u8     = 123;
 public const P_OP_SELECT_MACHINE: u8   = 138;
 public const P_OP_CALL_MACHINE: u8     = 139;
 public const P_OP_STORAGE_ALIGN: u8    = 141;
 public const P_OP_FIXED_ARR_LEN: u8    = 147;
-// M17 Canonical `encoding.md` tags (125..=130) + owned activation (131):
+// M17 `encoding.md` tags (125..=130) and owned activation (131):
 public const P_OP_TRANSFORM_CONTENT: u8 = 125;
 public const P_OP_REGISTER_OBS: u8      = 126;
 public const P_OP_EST_ACT_CLAIM: u8     = 127;
@@ -132,7 +132,7 @@ public const P_OP_REL_ACT_CLAIM: u8     = 128;
 public const P_OP_SPLIT_ACT_CLAIM: u8   = 129;
 public const P_OP_MERGE_ACT_CLAIM: u8   = 130;
 public const P_OP_OWNED_ACT: u8         = 131; // sub-tag in (imm>>8)&255: 0=Park,2=Prepare,3=StepFixed,4=Resume,5=StepSplit; 1 REJECTED!
-// M18 Canonical `encoding.md` tags (36, 119, 121, 133..=137, 145, 146) + modeled halt/foreign (153, 154):
+// M18 `encoding.md` tags (36, 119, 121, 133..=137, 145, 146) and modeled halt/foreign (153, 154):
 public const P_OP_PORT_WRITE: u8        = 36;
 public const P_OP_ATOMIC_ACCESS: u8     = 93;
 public const P_OP_ATOMIC_FENCE: u8      = 119;
@@ -170,7 +170,7 @@ public const PSI_ADDR_STORAGE_NS: u64 = 9223372036854775808u64;  // 0x8000_0000_
 public const PSI_ADDR_NS_MASK: u64    = 13835058055282163712u64; // 0xC000_0000_0000_0000
 public const PSI_ADDR_AGG_TAG: u64    = 1152921504606846976u64;  // 0x1000_0000_0000_0000 (by-value aggregate handle)
 
-// --- Canonical `encoding.md` Terminator Tags ---
+// --- `encoding.md` terminator tags ---
 
 public const P_TERM_RETURN: u8      = 2;
 public const P_TERM_CRASH: u8       = 4;
@@ -475,7 +475,7 @@ machine w_u64(buf: @mutable PsiBuffer, v: u64) -> bool terminates? {
     }
 }
 
-// --- Low-level wire readers (fail-closed) ---
+// --- Checked low-level wire readers ---
 
 data ReadU8 [copy]  { ok: bool; val: u8; }
 data ReadU16 [copy] { ok: bool; val: u16; }
@@ -1038,7 +1038,7 @@ public machine append_checked_ir_to_psi(ir: @|fir|::FlatIR, cs: @|chk|::CheckSta
     }
 }
 
-// --- Canonical `PSITERM\0` Wire Encoder ---
+// --- `PSITERM\0` Wire Encoder ---
 
 // The checked flat operation already has a place containing a reference to
 // the exact cell. Encode that one referent segment and the source ordering.
@@ -1294,7 +1294,7 @@ public machine encode_psi_module(prog: @|arena|::ProgramArena, m: @PsiModule, ou
     }
 }
 
-// --- Fail-Closed `PSITERM\0` Wire Decoder ---
+// --- Checked `PSITERM\0` Wire Decoder ---
 
 machine decode_op_row(buf: @mutable PsiBuffer, m: @mutable PsiModule) -> bool terminates? {
     let oid: ReadU64 = r_u64(buf);
@@ -2574,11 +2574,16 @@ public machine ieee_f64_to_int(a: u64, dst_ty: u16, pol: u64) -> F2IRes terminat
             _ -> F2IRes { ok: false, val: 0 }
         },
         exp_r < 1023 -> F2IRes { ok: true, val: 0 },
-        exp_r - 1023 >= 64 -> match pol == |fir|::ARITH_SAT {
-            true -> F2IRes { ok: true, val: match sign == 1 { true -> min_s_bits, _ -> match is_sig { true -> max_s, _ -> max_u } } },
-            _ -> F2IRes { ok: false, val: 0 }
-        },
-        _ -> fin(sign, exp_r - 1023, frac, is_sig, pol, max_u, max_s, min_s_mag, min_s_bits)
+        _ -> fin_hi(sign, exp_r - 1023, frac, is_sig, pol, max_u, max_s, min_s_mag, min_s_bits)
+    }
+    machine fin_hi(sign: u64, e: u64, frac: u64, is_sig: bool, pol: u64, max_u: u64, max_s: u64, min_s_mag: u64, min_s_bits: u64) -> F2IRes terminates? {
+        transition e >= 64 {
+            true -> match pol == |fir|::ARITH_SAT {
+                true -> F2IRes { ok: true, val: match sign == 1 { true -> min_s_bits, _ -> match is_sig { true -> max_s, _ -> max_u } } },
+                _ -> F2IRes { ok: false, val: 0 }
+            },
+            _ -> fin(sign, e, frac, is_sig, pol, max_u, max_s, min_s_mag, min_s_bits)
+        }
     }
     machine fin(sign: u64, e: u64, frac: u64, is_sig: bool, pol: u64, max_u: u64, max_s: u64, min_s_mag: u64, min_s_bits: u64) -> F2IRes
     requires e < 64 terminates? {
@@ -2638,6 +2643,12 @@ requires f < 1024, oidx < 2048 terminates? {
     let v1: u64 = get_val(st, f, a1);
     let v2: u64 = get_val(st, f, imm);
     let pv: u64 = get_place(st, f, a0);
+    transition tag <= 95 {
+        true -> eval_lo(m, st, f, tag, rty, dst, a0, a1, imm, v0, v1, v2, pv),
+        _ -> eval_hi(m, st, f, tag, rty, dst, a0, a1, imm, v0, v1, v2, pv)
+    }
+    machine eval_lo(m: @PsiModule, st: @mutable PsiExecState, f: u64, tag: u8, rty: u16, dst: u64, a0: u64, a1: u64, imm: u64, v0: u64, v1: u64, v2: u64, pv: u64) -> bool
+    requires f < 1024 terminates? {
     transition tag {
         1  -> do_set(st, f, dst, mask_carrier(rty, imm)),
         2  -> do_set(st, f, dst, imm & 1),
@@ -2647,6 +2658,38 @@ requires f < 1024, oidx < 2048 terminates? {
         46 -> do_field_write(st, f, dst, rty, v0, imm),
         47 -> do_field_read(st, f, dst, rty, a0, imm),
         66 -> do_get_tag(st, f, dst, a0, imm),
+        44 -> do_set(st, f, dst, imm),
+        45 -> do_ffma(st, f, dst, rty, v0, v1, v2),
+        65 -> do_fcmp(st, f, dst, v0, v1, imm),
+        93 -> atomic(st, f, dst, a1, pv, v1, rty, imm),
+        3  -> do_add_wrap(st, f, dst, rty, v0, v1),
+        5  -> do_sub_wrap(st, f, dst, rty, v0, v1),
+        24 -> do_add_trap(st, f, dst, rty, v0, v1, imm),
+        25 -> do_sub_trap(st, f, dst, rty, v0, v1, imm),
+        26 -> do_mul_trap(st, f, dst, rty, v0, v1, imm),
+        27 -> do_div_trap(st, f, dst, rty, v0, v1),
+        28 -> do_mod_trap(st, f, dst, rty, v0, v1),
+        69 -> { let addr: u64 = place_addr(st, f, a0); do_set(st, f, dst, addr) },
+        56 -> do_slice_read(st, f, dst, rty, a0, v1),
+        63 -> do_slice_write(st, f, dst, rty, v0, v1),
+        11 -> do_set(st, f, dst, match v0 == v1 { true -> 1, _ -> 0 }),
+        12 -> do_cmp_lt(st, f, dst, v0, v1, imm),
+        13 -> do_cmp_le(st, f, dst, v0, v1, imm),
+        14 -> do_set(st, f, dst, mask_carrier(rty, v0 & v1)),
+        15 -> do_set(st, f, dst, mask_carrier(rty, v0 | v1)),
+        16 -> do_set(st, f, dst, mask_carrier(rty, v0 ^ v1)),
+        9  -> do_set(st, f, dst, match v0 == 0 { true -> 1, _ -> 0 }),
+        19 -> do_set(st, f, dst, mask_carrier(rty, ~v0)),
+        20 -> do_set(st, f, dst, mask_carrier(rty, v0)),
+        21 -> do_set(st, f, dst, mask_carrier(rty, v0)),
+        22 -> do_shr(st, f, dst, rty, v0, v1),
+        23 -> do_shl(st, f, dst, rty, v0, v1),
+        _  -> false
+    }
+    }
+    machine eval_hi(m: @PsiModule, st: @mutable PsiExecState, f: u64, tag: u8, rty: u16, dst: u64, a0: u64, a1: u64, imm: u64, v0: u64, v1: u64, v2: u64, pv: u64) -> bool
+    requires f < 1024 terminates? {
+    transition tag {
         155 -> do_set(st, f, dst, match v0 != v1 { true -> 1, _ -> 0 }),
         156 -> do_set(st, f, dst, match v0 != 0 && v1 != 0 { true -> 1, _ -> 0 }),
         157 -> do_set(st, f, dst, match v0 != 0 || v1 != 0 { true -> 1, _ -> 0 }),
@@ -2663,9 +2706,6 @@ requires f < 1024, oidx < 2048 terminates? {
         168 -> do_deref_field_read(st, f, dst, rty, pv, imm),
         169 -> do_deref_field_write(st, f, dst, rty, v0, imm),
         170 -> do_make_record(m, st, f, dst, a0, a1),
-        44 -> do_set(st, f, dst, imm),
-        45 -> do_ffma(st, f, dst, rty, v0, v1, v2),
-        65 -> do_fcmp(st, f, dst, v0, v1, imm),
         99 -> do_fpol(st, f, dst, rty, v0, v1, imm),
         101 -> do_fcvt_or_class(st, f, dst, rty, v0, imm),
         142 -> do_simd_bin(st, f, dst, rty, a0, a1, v0, v1, imm),
@@ -2675,7 +2715,6 @@ requires f < 1024, oidx < 2048 terminates? {
         150 -> do_simd_store(st, f, dst, a1, v1),
         151 -> do_simd_shuffle(st, f, dst, rty, a0, a1, v0, v1, imm),
         152 -> do_simd_lane(st, f, dst, rty, a0, v0, v1, imm),
-        93 -> atomic(st, f, dst, a1, pv, v1, rty, imm),
         122 -> false, // EstablishNativeCodeLayout faults in pure Psi (counts_and_addresses.md)
         123 -> do_set(st, f, dst, PSI_ADDR_STORAGE_NS | ((f + 1) << 16) | (a0 & 65535)),
         138 -> do_select_machine(m, st, f, dst, a0),
@@ -2687,30 +2726,9 @@ requires f < 1024, oidx < 2048 terminates? {
         128 -> true,                                   // ReleaseActivationClaim
         129 -> do_set(st, f, dst, a1),                 // SplitActivationClaim
         130 -> do_set(st, f, dst, a0),                 // MergeActivationClaim
-        3  -> do_add_wrap(st, f, dst, rty, v0, v1),
-        5  -> do_sub_wrap(st, f, dst, rty, v0, v1),
-        24 -> do_add_trap(st, f, dst, rty, v0, v1, imm),
-        25 -> do_sub_trap(st, f, dst, rty, v0, v1, imm),
-        26 -> do_mul_trap(st, f, dst, rty, v0, v1, imm),
-        27 -> do_div_trap(st, f, dst, rty, v0, v1),
-        28 -> do_mod_trap(st, f, dst, rty, v0, v1),
-        69 -> { let addr: u64 = place_addr(st, f, a0); do_set(st, f, dst, addr) },
         115 -> do_slice_len(st, f, dst, a0, imm),
-        56 -> do_slice_read(st, f, dst, rty, a0, v1),
-        63 -> do_slice_write(st, f, dst, rty, v0, v1),
-        11 -> do_set(st, f, dst, match v0 == v1 { true -> 1, _ -> 0 }),
-        12 -> do_cmp_lt(st, f, dst, v0, v1, imm),
-        13 -> do_cmp_le(st, f, dst, v0, v1, imm),
-        14 -> do_set(st, f, dst, mask_carrier(rty, v0 & v1)),
-        15 -> do_set(st, f, dst, mask_carrier(rty, v0 | v1)),
-        16 -> do_set(st, f, dst, mask_carrier(rty, v0 ^ v1)),
-        9  -> do_set(st, f, dst, match v0 == 0 { true -> 1, _ -> 0 }),
-        19 -> do_set(st, f, dst, mask_carrier(rty, ~v0)),
-        20 -> do_set(st, f, dst, mask_carrier(rty, v0)),
-        21 -> do_set(st, f, dst, mask_carrier(rty, v0)),
-        22 -> do_shr(st, f, dst, rty, v0, v1),
-        23 -> do_shl(st, f, dst, rty, v0, v1),
         _  -> false
+    }
     }
     machine atomic(st: @mutable PsiExecState, f: u64, dst: u64, operand: u64, addr: u64,
         replacement: u64, rty: u16, imm: u64) -> bool requires f < 1024 terminates? {
@@ -3025,7 +3043,8 @@ requires f < 1024, oidx < 2048 terminates? {
                 _ -> U128 { hi: hi, lo: lo }
             }
         }
-        machine step_f(lo: u64, hi: u64, sv: u64, n: u64, eb: u64, i: u64) -> U128 terminates? {
+        machine step_f(lo: u64, hi: u64, sv: u64, n: u64, eb: u64, i: u64) -> U128
+        requires i < 16 terminates? {
             let u: U128 = set_lane_128(lo, hi, i, eb, sv);
             fill(u.lo, u.hi, sv, n, eb, i + 1)
         }
@@ -3078,7 +3097,8 @@ requires f < 1024, oidx < 2048 terminates? {
                 _ -> U128 { hi: ohi, lo: olo }
             }
         }
-        machine step_w(llo: u64, lhi: u64, rlo: u64, rhi: u64, olo: u64, ohi: u64, n: u64, eb: u64, ety: u16, sub: u64, i: u64) -> U128 terminates? {
+        machine step_w(llo: u64, lhi: u64, rlo: u64, rhi: u64, olo: u64, ohi: u64, n: u64, eb: u64, ety: u16, sub: u64, i: u64) -> U128
+        requires i < 16 terminates? {
             let lv: u64 = get_lane_128(llo, lhi, i, eb);
             let rv: u64 = get_lane_128(rlo, rhi, i, eb);
             let ov: u64 = eval_lane_bin(lv, rv, eb, ety, sub);
@@ -3120,7 +3140,8 @@ requires f < 1024, oidx < 2048 terminates? {
                 _ -> U128 { hi: ohi, lo: olo }
             }
         }
-        machine step_u(slo: u64, shi: u64, olo: u64, ohi: u64, n: u64, sub: u64, param: u64, i: u64) -> U128 terminates? {
+        machine step_u(slo: u64, shi: u64, olo: u64, ohi: u64, n: u64, sub: u64, param: u64, i: u64) -> U128
+        requires i < 16 terminates? {
             let v16: u64 = get_lane_128(slo, shi, i, 16);
             let s16: i64 = match (v16 & 32768) != 0 { true -> ((v16 & 65535) as i64) - 65536, _ -> (v16 & 65535) as i64 };
             let sh_amt: u64 = match param < 16 { true -> param, _ -> 0 };
@@ -3164,7 +3185,8 @@ requires f < 1024, oidx < 2048 terminates? {
                 _ -> U128 { hi: ohi, lo: olo }
             }
         }
-        machine step_s(llo: u64, lhi: u64, rlo: u64, rhi: u64, olo: u64, ohi: u64, n: u64, eb: u64, packed: u64, i: u64) -> U128 terminates? {
+        machine step_s(llo: u64, lhi: u64, rlo: u64, rhi: u64, olo: u64, ohi: u64, n: u64, eb: u64, packed: u64, i: u64) -> U128
+        requires i < 8 terminates? {
             let sel: u64 = (packed >> (i * 8)) & 255;
             let lv: u64 = match sel < n { true -> get_lane_128(llo, lhi, sel, eb), _ -> get_lane_128(rlo, rhi, sel - n, eb) };
             let u: U128 = set_lane_128(olo, ohi, i, eb, lv);
@@ -3650,7 +3672,7 @@ public machine psi_act_resume(
     }
 }
 
-// --- M18 Leaf-allocated PsiTargetEnv (fail-closed refusal on unsupported native DLL/table/syscall) ---
+// --- M18 leaf-allocated PsiTargetEnv (rejects unsupported native DLLs, tables, and syscalls) ---
 
 public data PsiTargetEnv [copy] {
     target_id: u8;          // 0 = portable/bare, 1 = Win64, 2 = SysV64, 3 = UEFI
@@ -3690,7 +3712,7 @@ public machine run_psi_module_with_env(m: @PsiModule, env: PsiTargetEnv, budget:
     }
 }
 
-// --- M19 `psi-execution-admission`, Pre-Opt History Retention & Structural Predicates ---
+// --- M19 `psi-execution-admission`, pre-opt history, and structural predicates ---
 
 public const PSI_ADMIT_TRUSTED: u8   = 1;
 public const PSI_ADMIT_UNTRUSTED: u8 = 2;
@@ -3700,11 +3722,11 @@ public const PSI_USE_INTERPRET: u8 = 1;
 public const PSI_USE_NATIVE: u8    = 2;
 public const PSI_USE_INSPECT: u8   = 3;
 
-// Ratified `psi-execution-admission` matrix (`wiki/spec/terminal-psi/product.md`):
-// - Trusted + Interpret|Native: requires host-supplied trust witness & exact digest match.
-// - Untrusted + Interpret: admitted for contained interpretation.
-// - Untrusted + Native: ALWAYS REFUSED!
-// - Inspect: structural validation only; refuses Interpret and Native.
+// `psi-execution-admission` rules (`wiki/spec/terminal-psi/product.md`):
+// - Trusted + Interpret|Native: requires host trust proof and exact digest match.
+// - Untrusted + Interpret: allowed for sandboxed interpretation.
+// - Untrusted + Native: always rejected.
+// - Inspect: validates structure only; rejects Interpret and Native.
 public machine admit_psi_execution(
     admit_kind: u8,
     use_kind: u8,
@@ -3719,8 +3741,8 @@ public machine admit_psi_execution(
     }
 }
 
-// Verify pre-opt retained history covers executable body's contributions (`product.md#semantic-boundary`).
-// Missing history supplies no absence evidence and fails closed.
+// Check that pre-opt history covers everything in the executable body (`product.md#semantic-boundary`).
+// Missing history proves nothing and is rejected.
 public machine psi_verify_preopt_history(
     history_retained: bool,
     preopt_ops_mask: u64,
@@ -3729,7 +3751,7 @@ public machine psi_verify_preopt_history(
     history_retained && ((exec_ops_mask & (~preopt_ops_mask)) == 0)
 }
 
-// Verify canonical `Equatable` structural predicate expansion (`structural_predicates.md`).
+// Check standard `Equatable` structural predicate expansion (`structural_predicates.md`).
 public machine psi_validate_struct_pred_canon(
     shape_kind: u8,
     canon_order: bool,
@@ -3765,7 +3787,7 @@ public data PsiPublicDeclSummary [copy] {
 public data PsiInterfaceSummary {
     pkg_name_hash: u64;
     abi_hash: u64;
-    content_sha256: [u8; 32];
+    content_blake3: [u8; 32];
     decl_count: u64;
     decls: [PsiPublicDeclSummary; 64];
     err_code: u8;
@@ -3787,7 +3809,7 @@ public machine reset_psi_summary(s: @mutable PsiInterfaceSummary) terminates? {
     }
     machine step_z(s: @mutable PsiInterfaceSummary, i: u64)
     requires i < 32 terminates? {
-        s.content_sha256[i] = 0;
+        s.content_blake3[i] = 0;
         transition { _ -> zero_hash(s, i + 1) }
     }
 }
@@ -3841,7 +3863,7 @@ public machine encode_psi_with_summary(
     }
     machine step_sha(summary: @PsiInterfaceSummary, i: u64, out: @mutable PsiBuffer) -> bool
     requires i < 32 terminates? {
-        transition w_u8(out, summary.content_sha256[i]) {
+        transition w_u8(out, summary.content_blake3[i]) {
             true -> write_sha(summary, i + 1, out),
             _ -> false
         }
@@ -3880,8 +3902,8 @@ public machine encode_psi_with_summary(
     }
 }
 
-// Load upstream `.psi` artifact's Section 6 Package Interface Summary with zero re-lexing / re-checking.
-// Fails closed with `PSI_ERR_SUMMARY_ABI` if `expected_abi_hash != 0 && abi_hash != expected_abi_hash`.
+// Load an upstream `.psi` Section 6 package summary without re-lexing or re-checking.
+// Reject with `PSI_ERR_SUMMARY_ABI` if `expected_abi_hash != 0 && abi_hash != expected_abi_hash`.
 public machine load_psi_interface_summary(
     buf: @mutable PsiBuffer,
     max_input_bytes: u64,
@@ -3951,7 +3973,7 @@ public machine load_psi_interface_summary(
     }
     machine put_rsha(buf: @mutable PsiBuffer, i: u64, v: u8, out_summary: @mutable PsiInterfaceSummary) -> bool
     requires i < 32 terminates? {
-        out_summary.content_sha256[i] = v;
+        out_summary.content_blake3[i] = v;
         transition { _ -> read_sha(buf, i + 1, out_summary) }
     }
     machine read_cnt(buf: @mutable PsiBuffer, out_summary: @mutable PsiInterfaceSummary) -> bool terminates? {
@@ -4443,7 +4465,7 @@ public machine run_psi_build_module(
         st.frame_blk[0] = fblk;
         st.frame_pc[0] = 0;
         st.frame_ret_dst[0] = 0;
-        // Seed entry parameter 1 (`builder` handle) with the unforgeable activation ticket:
+        // Pass the unforgeable activation token as entry parameter 1 (`builder` handle):
         set_place(st, 0, 1, ticket);
         set_val(st, 0, 1, ticket);
         step_check(m, budget, st, host)
@@ -4522,7 +4544,7 @@ public machine run_psi_build_module(
     }
 }
 
-// --- Track 3: Live Psi Host Service Bridge Primitives (HOST_SVC_* = 2001..=2019) ---
+// --- Track 3: Psi host service callbacks (HOST_SVC_* = 2001..=2019) ---
 
 public const HOST_SVC_MIN: u64                  = 2001;
 public const HOST_SVC_CONSOLE_WRITE_STDOUT: u64 = 2001;
@@ -4615,15 +4637,16 @@ public machine psi_exec_init_host(
 
 // Execute one step of `m`, intercepting `HOST_SVC_*` calls before `exec_one_step`.
 public machine psi_exec_step_or_host(m: @PsiModule, st: @mutable PsiExecState) -> PsiHostStep terminates? {
+    let cur_steps: u64 = st.steps;
     transition {
         st.frame_depth == 0 -> PsiHostStep { status: PSI_OUTCOME_FAULTED, exit_code: 0, frame: 0, oidx: 0, cid: 0 },
-        st.steps >= st.work_budget -> PsiHostStep { status: PSI_OUTCOME_PAUSED, exit_code: 0, frame: 0, oidx: 0, cid: 0 },
-        st.frame_depth <= 1024 -> run_step(m, st),
+        cur_steps >= st.work_budget || cur_steps >= 18446744073709551615u64 -> PsiHostStep { status: PSI_OUTCOME_PAUSED, exit_code: 0, frame: 0, oidx: 0, cid: 0 },
+        st.frame_depth <= 1024 -> run_step(m, st, cur_steps),
         _ -> PsiHostStep { status: PSI_OUTCOME_FAULTED, exit_code: 0, frame: 0, oidx: 0, cid: 0 }
     }
-    machine run_step(m: @PsiModule, st: @mutable PsiExecState) -> PsiHostStep
-    requires st.frame_depth >= 1, st.frame_depth <= 1024 terminates? {
-        st.steps = st.steps + 1;
+    machine run_step(m: @PsiModule, st: @mutable PsiExecState, cur_steps: u64) -> PsiHostStep
+    requires st.frame_depth >= 1, st.frame_depth <= 1024, cur_steps < 18446744073709551615u64 terminates? {
+        st.steps = cur_steps + 1;
         let f: u64 = st.frame_depth - 1;
         let bslot: u64 = st.frame_blk[f];
         let pc: u64 = st.frame_pc[f];

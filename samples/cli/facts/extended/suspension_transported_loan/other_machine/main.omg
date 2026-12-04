@@ -15,7 +15,7 @@ machine transport() -> i32 suspends? reaches Scheduler {
     suspends? Scheduler::park();
     read(message)
 }
-machine main() reaches Scheduler crashes? Trap {
+machine main() reaches Scheduler suspends? crashes? Trap {
     let observed: i32 = suspends? transport();
     transition observed == 73 { true -> done(), _ -> bad() }
     machine done() {}

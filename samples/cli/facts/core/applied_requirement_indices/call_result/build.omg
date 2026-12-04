@@ -6,8 +6,10 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
-    Build::accept_boundary::<|app|::Identity>(builder);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
+    Build::accept_boundary::<|app|::Provider>(builder);
     Build::select_provider::<|app|::Identity<|app|::Word>, |app|::Provider>(builder, linux_arm64);
+    Build::select_provider::<|app|::Identity<|app|::Word>, |app|::Provider>(builder, windows_arm64);
     Build::select_provider::<|app|::Identity<|app|::Word>, |app|::Provider>(builder, linux_x86_64);
     Build::select_provider::<|app|::Identity<|app|::Word>, |app|::Provider>(builder, macos_arm64);
     Build::select_provider::<|app|::Identity<|app|::Word>, |app|::Provider>(builder, macos_x86_64);

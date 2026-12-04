@@ -1,145 +1,175 @@
 # Foreign storage and lifetime
 
-Safe parameter/result contracts own foreign access and custody.
+Safe parameter and result contracts govern foreign access and custody.
 [Calling plans](calling_plans.md) describe representation, not permission or
 lifetime. [Content conservation](../resources/content_custody.md#call-conservation)
-and [structural access](../terminal-psi/structural_access.md) apply across native
-boundaries without exceptions. Native support is separate from these contracts;
-unsupported backing and lifetime routes reject.
+and [structural access](../terminal-psi/structural_access.md) apply across
+native boundaries without exception. Native support is separate from these
+contracts; unsupported backing and lifetime routes reject.
 
 ## Inert addresses and marshaling
 
-`address` is numerical address data. `Ptr<T>` is a sealed, inert ABI carrier whose
-type parameter supplies representation/pointee shape. Neither grants authority;
-ordinary code cannot dereference, index, or manufacture a reference from it.
-A binding materializes a pointer only from established storage claims after
-validating marshaling and calling policies. Inbound pointers become checked
-views only through an authorized establishment route.
+`address` is raw numerical address data. `Ptr<T>` is a sealed, inert ABI carrier
+whose type parameter describes representation and pointee shape. Neither grants
+authority: ordinary code cannot dereference, index, or construct a reference
+from them. A binding materializes a pointer only from established storage claims
+after validating marshaling and calling policies. Inbound pointers become
+checked views only through an authorized establishment route.
 
-Policies explicitly associate native pointer/count pairs or descriptor graphs
-with semantic extents. The compiler does not guess that association. A policy
-defining a native slice ABI derives the ordinary reference case; several separate
-native arguments are not equivalent to a record containing them. See
-[boundary shapes](boundary_shapes.md). Raw data validation and encoding follow
-[format codecs](../layouts/codecs.md), not stronger facts invented by a cast.
+Policies explicitly pair native pointers with counts or descriptor graphs to
+define semantic extents—the compiler never guesses. A policy defining a native
+slice ABI derives the ordinary reference case; separate native arguments are not
+equivalent to a record containing them (see
+[boundary shapes](boundary_shapes.md)). Raw data validation and encoding follow
+[format codecs](../layouts/codecs.md), never stronger facts invented by casts.
 
 ## Outbound custody
 
 | Disposition | Required contract |
 | --- | --- |
 | Call-scoped | `@T`, `@[T]`, `@write T`, `@write [T]`, `@mutable T`, or `@mutable [T]` grants only its exact access until return. |
-| Retained after return | A linear protocol result owns stable backing, an explicitly lifetime-parameterized result retains a checked loan, or a permitted semantic snapshot uses private stable backing. |
-| Process-lifetime | Authority moves into an already-established static/process-lifetime root. There is no general permanent-custodian spelling. |
+| Retained after return | A linear protocol result owns stable backing, a lifetime-parameterized result keeps a checked loan, or a permitted semantic snapshot uses private stable backing. |
+| Process-lifetime | Authority moves into an existing static/process-lifetime root. There is no general permanent-custodian spelling. |
 
-A retained claim owns keepalive and reclamation authority, not necessarily its
-bytes inline. It may lend lexical views only over rights the foreign side does
-not hold. Read-only foreign use may preserve semantic facts and permit Omega
-read views. Foreign writes invalidate facts over exactly the writable extent;
-terminal completion establishes the promised resulting facts. Partial release
+A retained claim owns keepalive and reclamation authority, not necessarily
+inline bytes. It may lend lexical views only over rights the foreign side does
+not hold. Read-only foreign use can preserve semantic facts and permit Omega
+read views; foreign writes invalidate facts across the exact writable extent,
+and terminal completion establishes promised output facts. Partial release
 splits an exact separated subextent from the remainder still in flight.
 
-Published results and ordinary conservation determine whether use survives
-return. Consuming `Buffer` into `PendingWrite` can transfer its content;
+Published results and ordinary conservation decide whether use outlives return.
+Consuming `Buffer` into `PendingWrite` transfers its content;
 `submit(@buffer) -> PendingWrite` cannot create owned retention. An explicit
-`PendingWrite<'a>` may instead retain a compatible checked loan for `'a`.
-Infer unambiguous consumed-input-to-result mappings; an ambiguous mapping needs
-an ordinary postcondition establishing the exact correspondence. Unsupported
-mappings reject. Qualified content uses its owner-unique `Content<Owner, A>` projection,
-not a foreign-only extent algebra or annotation.
+`PendingWrite<'a>` may instead hold a compatible checked loan for `'a`. The
+compiler infers unambiguous consumed-input-to-result mappings; ambiguous
+mappings need an ordinary postcondition naming the exact correspondence, and
+unsupported mappings reject. Qualified content uses its owner-unique
+`Content<Owner, A>` projection rather than a foreign-only extent algebra or
+annotation.
 
 Every retained native pointer slot needs exact stable-root, range, access,
-lifetime, and revision/lease provenance. Unknown provenance rejects unless an
+lifetime, and revision/lease provenance; unknown provenance rejects unless an
 admitted provider route establishes it. Embedded layouts have finite structural
-closure. Recursive or dynamically sized pointer graphs retain one arena/extent
-root covering the graph; the compiler does not traverse runtime pointers to
+closure. Recursive or dynamically sized pointer graphs retain one arena or
+extent root covering the graph—the compiler never walks runtime pointers to
 discover custody.
 
-Private snapshots require an explicit semantic contract permitting independent
-copying, with neither identity preservation nor unchecked write-back. They do
-not change the separately compiled public result type. Requirements publish
-unavoidable caller lifetimes/custody; realizations validate their concrete
-backing recipes. Concurrent native and Omega access is External placed backing.
-Exclusive foreign mutation may instead move storage into the protocol and return
-it with preserved, invalidated, or outcome-dependent qualifications.
+Private snapshots require an explicit contract allowing independent copying,
+with no identity preservation or unchecked write-back, and without changing the
+separately compiled public result type. Requirements publish unavoidable caller
+lifetimes and custody; realizations validate concrete backing recipes.
+Concurrent native and Omega access uses External placed backing. Exclusive
+foreign mutation may instead move storage into the protocol and return it with
+preserved, invalidated, or outcome-dependent qualifications.
 
-Snapshot bytes count as persistent demand per live occurrence. Bounding aggregate
-demand also requires finite live-occurrence capacity: success transfers the exact
+Snapshot bytes count as persistent demand per live occurrence. Bounding total
+demand also requires finite live-occurrence capacity: success transfers that
 capacity into the registration, rejection returns it unchanged, and successful
-unregister returns the same occurrence. A consumable lifetime budget is distinct.
-Static thunk storage is bounded by distinct admitted callback identities, not
-live-registration count. [Callback registration](private_callbacks.md#registration-and-lifetime)
-separately owns the code/component lease.
+unregister returns the same occurrence. Consumable lifetime budgets are
+separate. Static thunk storage scales with distinct admitted callback
+identities, not live registrations.
+[Callback registration](private_callbacks.md#registration-and-lifetime) owns the
+code and component lease separately.
 
 ## Provider-owned views and completion
 
-Admission of a complete, applied safe boundary contract is the trust point for
-provider-established references. When the contract promises a reference result
-or a reference written into an output slot, its promised outcome establishes
-valid backing, the declared access and stability for the permitted lifetime.
-The referent may be provider-owned storage outside every input object. No
-additional provider-root annotation or validity token is required solely because
-the reference crosses a foreign boundary.
+Admitting a complete, applied safe boundary contract is the trust point for
+provider-established references. When that contract promises a reference result
+or writes a reference into an output slot, the promised outcome establishes
+valid backing, declared access, and stability for the permitted lifetime. The
+referent may live in provider-owned storage outside any input object; crossing a
+foreign boundary requires no extra provider-root annotation or validity token.
 
-The compiler retains the exact admitted provider invocation and resulting
-referent's provenance, access and lifetime, then checks subsequent uses,
-replacement and invalidation against that contract. It does not prove opaque
-provider compliance or infer spatial containment from an input's lifetime.
-Admission of a locator or ABI alone remains insufficient; an inert address
-remains inert. Ordinary checked code still has to establish its references.
+The compiler records the exact admitted invocation and resulting referent's
+provenance, access, and lifetime, then checks later uses, replacement, and
+invalidation against that contract. It neither proves opaque provider compliance
+nor infers spatial containment from an input's lifetime. Admitting a locator or
+ABI alone is insufficient—inert addresses stay inert, and checked code must
+still establish its references.
 
 A view whose invalidators all require exclusive access to one receiver is an
-ordinary borrow from that receiver. More precise protocols use a linear validity
-claim that every invalidating operation consumes. Global, thread-local, or
+ordinary borrow of that receiver. Finer protocols use a linear validity claim
+consumed by every invalidating operation. Global, thread-local, or
 asynchronously invalidated storage must be copied, mediated by such a claim, or
-accepted under an admitted stability promise. A claim cannot prevent an opaque
-provider from invalidating through an unmodeled route.
+accepted under an admitted stability promise. Claims cannot stop an opaque
+provider from invalidating storage through an unmodeled route.
 
-For example, an admitted firmware call may populate an output with a view of
-loaded-image metadata stored separately from its services table. The table can
-anchor the validity interval without containing those bytes. Replacement ends
-the overwritten view's loans and installs the new view's exact provenance;
-equal lifetime names do not preserve the old pointer or its input relationship.
-Independently retained views keep their own loans.
-The admitted stability promise must cover the permitted use interval, including
-any relevant firmware invalidation. This establishes the declared view, not
-ownership of the executable image or authority over ranges described by fields
-inside the metadata.
+For example, an admitted firmware call may write a view of loaded-image metadata
+stored outside its services table; the table anchors the validity interval
+without containing those bytes. Replacing a view ends loans on the old view and
+installs the new view's provenance—matching lifetime names preserve neither the
+old pointer nor its input link. Independently held views keep their own loans.
+The stability promise must cover the permitted use interval, including firmware
+invalidation. This establishes only the declared view—not image ownership or
+authority over ranges named in metadata fields.
 
-Completion correlates one event with one live claim through a unique/nonreused
-identity, generation-checked identity, or exclusively ordered channel. Progress
-releases nothing unless it returns an exact separated subclaim. Cancellation
-releases nothing until terminal acknowledgement. Tokens need generations when
-stale foreign copies may survive reuse.
+Completion matches one event to one live claim via a unique nonreused ID, a
+generation-checked ID, or an exclusively ordered channel. Progress releases
+nothing unless it returns a separated subclaim; cancellation releases nothing
+until terminal acknowledgement. Tokens need generations whenever stale foreign
+copies can survive reuse.
 
-[Boundary completion receipts](../terminal-psi/ownership.md#claim-paths) bind the
+[Boundary completion receipts](../terminal-psi/ownership.md#claim-paths) bind
 exact operation, boundary, argument position, and complete consumed claim set.
-Interpretation and native realization join them to the admitted provider
-execution. Rejected provider completion commits no receipt or custody transfer;
-that does not undo effects already performed by native code.
+Interpretation and native realization join them to admitted provider execution.
+Rejected completion commits neither a receipt nor custody transfer, though it
+does not undo effects already performed by native code.
 
-A provider-created handle or pending operation pins the exact era whose state
-gives it meaning. A replaceable provider slot names an installed route and does not itself
-pin an era. Pins prevent reclamation, not teardown execution: the old era remains
-callable while discharging its roots, then waits for application-held claims,
-quiescence, and unload. Static custodians discharge outlives relationships at
-build time without runtime ledger entries. See
-[component publication](component_publication.md).
+A provider-created handle or pending operation pins the era whose state gives it
+meaning; replaceable provider slots name installed routes without pinning eras.
+Pins block reclamation, not teardown: the old era stays callable while
+discharging its roots, then waits for application claims, quiescence, and
+unload. Static custodians discharge outlives edges at build time without runtime
+ledgers. See [component publication](component_publication.md).
+
+<a id="freestanding-table-views"></a>
+
+## Freestanding table views
+
+Freestanding programs such as `uefi_x86_64::PhysicalEntry` images arrive with
+borrowed firmware tables whose embedded pointer fields (`boot_services`,
+`console_out`, `runtime_services`, `configuration_table`, or ACPI and PCI table
+pointers) are inert `address` or `Ptr<T>` values. Omega does not add a
+`PointerFieldBinding` native locator, target-specific compiler builtins for
+table pointer fields, or `Unsafe` in `system` to turn those fields into checked
+views (ratified 2026-12-03).
+
+Instead, projecting an embedded foreign data-pointer field into a checked `@T`
+view routes through Omega's existing storage-view path:
+
+1. An explicitly admitted, domain-gated establishment route issues an
+   `Extent in Granted` backed by the validated pointer field under the owning
+   table's domain, live phase proof (such as `@EfiBootSession in Active`), and
+   field preconditions (such as nonzero and header checks). The owning domain
+   seals issuance with `Issuance::Only` in its `AccessPlan`, so ordinary code
+   cannot manufacture the extent from raw address bits.
+2. Checked code passes that qualified extent to `|access|::view_extent` with a
+   Build-selected `ResourceProfileSupply<Role>` whose policy checks size,
+   alignment, and representation compatibility for that exact range, producing
+   the checked `@T` view while retaining the storage loan and issuer provenance.
+
+When that `@T` view supplies the table formal of a
+[function-table binding](foreign_bindings.md#function-table-bindings), native
+binding verification traces the view through `|access|::view_extent` back to the
+admitted `Extent in Granted` supplier and its phase or entry provenance. An
+unrelated extent, a raw address, or an ordinary record with matching address
+bits still rejects.
 
 ## Write-only foreign access
 
-The ordinary [write-only rules](../terminal-psi/structural_access.md#write-only-authority)
-govern `@write T`: an existing valid referent, no observation or access widening,
-discardable displaced content, validity after replacement, and exact outcome
-write frames. Checked providers enforce these through their call closure; opaque
-compliance requires admitted evidence unless isolation enforces it.
+Ordinary
+[write-only rules](../terminal-psi/structural_access.md#write-only-authority)
+govern `@write T`: an existing valid referent, no reading or access widening,
+discardable displaced content, validity after replacement, and exact write
+frames. Checked providers enforce these across their call closure; opaque
+providers need admitted evidence unless hardware isolation enforces them.
 
-A byte-producing outcome names its exact modified prefix or other footprint;
-facts over the untouched complement survive. Its returned count cannot establish
-a value absent at entry. Write-only access transfers no durable custody.
-Identity-only retention is a stable keepalive claim lending no view. Typed
-construction into storage with no live `T` is a separate feature, not another
-interpretation of `@write`.
+Byte-producing outcomes name their modified prefix or footprint so facts on the
+untouched complement survive. A returned count cannot prove a value existed at
+entry. Write-only access grants no durable custody; identity-only retention is a
+keepalive claim lending no view. Constructing typed values into storage with no
+live `T` is a separate feature, not another meaning of `@write`.
 
 No compiler-side runtime ledger substitutes for the selected provider's actual
-retention and completion contract for lifetime-borrowed, moved and
-permitted-snapshot dispositions.
+retention and completion contract for borrowed, moved, or snapshot dispositions.

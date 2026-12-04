@@ -1,0 +1,4 @@
+data Cell {value:u8;}
+        machine main()->u8 {let mutable c:Cell; _ = write(@mutable c); c.value
+            machine write(c:@mutable Cell)->u16 {c.value=42; 513u16}
+        }

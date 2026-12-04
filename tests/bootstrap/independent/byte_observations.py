@@ -61,6 +61,12 @@ refusals = [
     ("uncatalogued-file", packet(driver, path="other.omg"), 1),
     ("uncatalogued-owner", packet(driver, role=0), 1),
     ("authored-bodyless", "machine innocent()->u8; machine main()->u8{42}", 1),
+    ("authored-bodyless-contract", "machine unknown(x:u8)->u8 ensures result==x; "
+     "machine main()->u8 {unknown(42)}", 1),
+    ("predicate-missing-operand", "boundary trait Fetch { machine get(x:u8)->u8 requires x < ; } "
+     "machine main()->u8 {42}", 1),
+    ("predicate-missing-after-comma", "boundary trait Fetch { machine get(x:u8)->u8 requires x < 5,; } "
+     "machine main()->u8 {42}", 1),
 ]
 
 if __name__ == "__main__":

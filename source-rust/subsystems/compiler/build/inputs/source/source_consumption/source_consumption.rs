@@ -67,7 +67,7 @@ pub fn derive_source_consumption_commitment(
     if consumed_units.is_empty() {
         return Err(vec![
             Diagnostic::error(
-                "package source consumption commitment requires retained frontend source metadata",
+                "internal compiler error: package source consumption record is missing saved frontend source metadata",
             )
             .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
         ]);
@@ -160,7 +160,7 @@ pub(crate) fn derive_consumed_source_units<'source>(
     if units.is_empty() {
         return Err(vec![
             Diagnostic::error(
-                "consumed-source projection requires retained frontend source metadata",
+                "internal compiler error: consumed-source projection is missing saved frontend source metadata",
             )
             .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
         ]);
@@ -171,11 +171,12 @@ pub(crate) fn derive_consumed_source_units<'source>(
         .windows(2)
         .any(|pair| same_source_coordinate(&pair[0], &pair[1]))
     {
-        return Err(
-            vec![Diagnostic::error(
-            "final checked closure contains distinct sources at duplicate canonical coordinates",
-        ).with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid)],
-        );
+        return Err(vec![
+            Diagnostic::error(
+                "internal compiler error: checked build contains duplicate source IDs",
+            )
+            .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+        ]);
     }
     Ok(units)
 }

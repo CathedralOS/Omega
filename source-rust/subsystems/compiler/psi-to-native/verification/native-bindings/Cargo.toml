@@ -20,3 +20,7 @@ target-vocabulary = { path = "../../representations/target-operations/target-voc
 terminal-psi = { path = "../../../psi" }
 terminal-semantics = { path = "../../../psi/semantics" }
 wire = { path = "../../../../../foundation/wire" }
+
+[dev-dependencies]
+access-admission = { path = "../../../psi/access/validated-placements", features = ["test-support"] }
+schema-reflection = { path = "../../../psi/types/reflection" }

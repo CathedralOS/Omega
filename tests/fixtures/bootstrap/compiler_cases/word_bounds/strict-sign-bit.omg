@@ -1,0 +1,2 @@
+machine call(v:u64)->u64 requires v<2147483648 {v}
+        machine main()->u8 {match call(2147483647)==2147483647u64 {true->42,_->7}}

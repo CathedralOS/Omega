@@ -49,7 +49,7 @@ pub(crate) fn parse_binding_type_reference<'tokens, 'source>(
         Step::EnterType {
             position: TypePosition::BindingAnnotation,
         },
-        Vec::new(),
+        take_type_frames(input),
     )
 }
 
@@ -63,7 +63,7 @@ pub(crate) fn parse_type_reference_handle<'tokens, 'source>(
         Step::EnterType {
             position: TypePosition::Ordinary,
         },
-        Vec::new(),
+        take_type_frames(input),
     )
 }
 
@@ -77,7 +77,7 @@ pub(crate) fn parse_cast_target_type_reference_handle<'tokens, 'source>(
         Step::EnterType {
             position: TypePosition::WithoutDomainSuffix,
         },
-        Vec::new(),
+        take_type_frames(input),
     )
 }
 
@@ -94,7 +94,7 @@ pub(crate) fn parse_named_type_reference<'tokens, 'source>(
             base_name,
             position,
         },
-        Vec::new(),
+        take_type_frames(input),
     )
 }
 
@@ -102,7 +102,12 @@ pub(crate) fn parse_static_argument_reference<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, TypeReferenceHandle> {
-    run_type_parser(syntax_trees, input, Step::StaticArg, Vec::new())
+    run_type_parser(
+        syntax_trees,
+        input,
+        Step::StaticArg,
+        take_type_frames(input),
+    )
 }
 
 pub(crate) fn parse_domain_argument_handles<'tokens, 'source>(
@@ -137,7 +142,7 @@ pub(crate) fn parse_type_reference_handle_allowing_borrow<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, TypeReferenceHandle> {
-    let mut frames = Vec::new();
+    let mut frames = take_type_frames(input);
     let input = if input.at_punctuation(PunctuationKind::At) {
         let ((lifetime, access), rest) = parse_borrow_prefix(input)?;
         frames.push(TypeFrame::Borrow { lifetime, access });
@@ -191,7 +196,13 @@ enum Step {
     Unwind(TypeReferenceHandle),
 }
 
-enum TypeFrame<'tokens, 'source> {
+fn take_type_frames<'tokens, 'source>(
+    input: Input<'tokens, 'source>,
+) -> Vec<TypeFrame<'tokens, 'source>> {
+    input.file.map(|file| file.types.take()).unwrap_or_default()
+}
+
+pub(crate) enum TypeFrame<'tokens, 'source> {
     RestoreDepth {
         outer_depth: u16,
         outer_constant: bool,
@@ -244,7 +255,7 @@ fn finish_named_type<'tokens, 'source>(
 ) -> ParseResult<'tokens, 'source, Step> {
     if input.at_punctuation(PunctuationKind::LeftBracket) {
         return Err(input.error_here(
-            "type brackets are retired; express scalar bounds in the owning data or machine `requires` clause, result `ensures` clause, or the value's established facts",
+            "type brackets were removed; express scalar bounds in `requires` or `ensures` clauses instead",
         ));
     }
     let step = if position != TypePosition::WithoutDomainSuffix && input.at_contextual("in") {
@@ -575,6 +586,9 @@ fn run_type_parser<'tokens, 'source>(
             },
             Step::Unwind(mut current) => {
                 let Some(frame) = frames.pop() else {
+                    if let Some(file) = input.file {
+                        file.types.set(frames);
+                    }
                     return Ok((current, input));
                 };
                 match frame {

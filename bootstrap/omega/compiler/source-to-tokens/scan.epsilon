@@ -155,10 +155,9 @@ machine OmegaLexScan::classify_keyword(
         }
     }
 
-    // Identifier is the result for every unlisted spelling. Only spellings of
-    // the exact token length can replace it with a keyword.
+    // Length and leading bytes select at most one spelling. The full
+    // comparison still owns exact, case-sensitive keyword identity.
     machine classify() {
-        self.emit(OmegaTokenKind::Identifier, self.token_end);
         transition self.token_end - self.token_start {
             2 -> two()
             3 -> three()
@@ -168,75 +167,92 @@ machine OmegaLexScan::classify_keyword(
             7 -> seven()
             8 -> eight()
             10 -> ten()
-            18 -> eighteen()
-            _ -> return
+            18 -> keyword("calling_convention", OmegaKeywordKind::CallingConvention)
+            _ -> identifier()
         }
     }
-
     machine two() {
-        self.keyword_if(source, "as", OmegaKeywordKind::As);
-        self.keyword_if(source, "if", OmegaKeywordKind::If);
+        transition source[self.token_start] {
+            'a' -> keyword("as", OmegaKeywordKind::As)
+            'i' -> keyword("if", OmegaKeywordKind::If)
+            _ -> identifier()
+        }
     }
-
     machine three() {
-        self.keyword_if(source, "let", OmegaKeywordKind::Let);
-        self.keyword_if(source, "use", OmegaKeywordKind::Use);
+        transition source[self.token_start] {
+            'l' -> keyword("let", OmegaKeywordKind::Let)
+            'u' -> keyword("use", OmegaKeywordKind::Use)
+            _ -> identifier()
+        }
     }
-
     machine four() {
-        self.keyword_if(source, "Self", OmegaKeywordKind::SelfType);
-        self.keyword_if(source, "case", OmegaKeywordKind::Case);
-        self.keyword_if(source, "copy", OmegaKeywordKind::Copy);
-        self.keyword_if(source, "data", OmegaKeywordKind::Data);
-        self.keyword_if(source, "else", OmegaKeywordKind::Else);
-        self.keyword_if(source, "enum", OmegaKeywordKind::Enum);
-        self.keyword_if(source, "host", OmegaKeywordKind::Host);
-        self.keyword_if(source, "loop", OmegaKeywordKind::Loop);
-        self.keyword_if(source, "owns", OmegaKeywordKind::Owns);
-        self.keyword_if(source, "self", OmegaKeywordKind::SelfValue);
-        self.keyword_if(source, "true", OmegaKeywordKind::True);
-        self.keyword_if(source, "when", OmegaKeywordKind::When);
+        transition source[self.token_start] {
+            'S' -> keyword("Self", OmegaKeywordKind::SelfType)
+            'c' -> keyword("case", OmegaKeywordKind::Case)
+            'd' -> keyword("data", OmegaKeywordKind::Data)
+            'e' -> four_e()
+            'h' -> keyword("host", OmegaKeywordKind::Host)
+            'l' -> keyword("loop", OmegaKeywordKind::Loop)
+            'o' -> keyword("owns", OmegaKeywordKind::Owns)
+            's' -> keyword("self", OmegaKeywordKind::SelfValue)
+            't' -> keyword("true", OmegaKeywordKind::True)
+            'w' -> keyword("when", OmegaKeywordKind::When)
+            _ -> identifier()
+        }
     }
-
+    machine four_e() {
+        transition source[self.token_start + 1] {
+            'l' -> keyword("else", OmegaKeywordKind::Else)
+            'n' -> keyword("enum", OmegaKeywordKind::Enum)
+            _ -> identifier()
+        }
+    }
     machine five() {
-        self.keyword_if(source, "false", OmegaKeywordKind::False);
-        self.keyword_if(source, "match", OmegaKeywordKind::Match);
-        self.keyword_if(source, "while", OmegaKeywordKind::While);
+        transition source[self.token_start] {
+            'f' -> keyword("false", OmegaKeywordKind::False)
+            'm' -> keyword("match", OmegaKeywordKind::Match)
+            'w' -> keyword("while", OmegaKeywordKind::While)
+            _ -> identifier()
+        }
     }
-
     machine six() {
-        self.keyword_if(source, "public", OmegaKeywordKind::Pub);
-        self.keyword_if(source, "return", OmegaKeywordKind::Return);
-        self.keyword_if(source, "struct", OmegaKeywordKind::Struct);
-        self.keyword_if(source, "target", OmegaKeywordKind::Target);
+        transition source[self.token_start] {
+            'p' -> keyword("public", OmegaKeywordKind::Pub)
+            'r' -> keyword("return", OmegaKeywordKind::Return)
+            's' -> keyword("struct", OmegaKeywordKind::Struct)
+            't' -> keyword("target", OmegaKeywordKind::Target)
+            _ -> identifier()
+        }
     }
-
     machine seven() {
-        self.keyword_if(source, "foreign", OmegaKeywordKind::Foreign);
-        self.keyword_if(source, "library", OmegaKeywordKind::Library);
-        self.keyword_if(source, "machine", OmegaKeywordKind::Machine);
+        transition source[self.token_start] {
+            'f' -> keyword("foreign", OmegaKeywordKind::Foreign)
+            'l' -> keyword("library", OmegaKeywordKind::Library)
+            'm' -> keyword("machine", OmegaKeywordKind::Machine)
+            _ -> identifier()
+        }
     }
-
     machine eight() {
-        self.keyword_if(source, "contains", OmegaKeywordKind::Contains);
-        self.keyword_if(source, "platform", OmegaKeywordKind::Platform);
+        transition source[self.token_start] {
+            'c' -> keyword("contains", OmegaKeywordKind::Contains)
+            'p' -> keyword("platform", OmegaKeywordKind::Platform)
+            _ -> identifier()
+        }
     }
-
     machine ten() {
-        self.keyword_if(source, "capability", OmegaKeywordKind::Capability);
-        self.keyword_if(source, "transition", OmegaKeywordKind::Transition);
+        transition source[self.token_start] {
+            'c' -> keyword("capability", OmegaKeywordKind::Capability)
+            't' -> keyword("transition", OmegaKeywordKind::Transition)
+            _ -> identifier()
+        }
     }
-
-    machine eighteen() {
-        self.keyword_if(source, "calling_convention", OmegaKeywordKind::CallingConvention);
+    machine keyword(spelling: @[u8], kind: OmegaKeywordKind) {
+        transition self.span_equals(source, self.token_start, self.token_end, spelling) {
+            1 -> self.set_keyword(kind)
+            _ -> identifier()
+        }
     }
-}
-
-machine OmegaLexScan::keyword_if(@mutable self, source: @[u8], spelling: @[u8], kind: OmegaKeywordKind) {
-    transition self.span_equals(source, self.token_start, self.token_end, spelling) {
-        1 -> self.set_keyword(kind)
-        _ -> return
-    }
+    machine identifier() { self.emit(OmegaTokenKind::Identifier, self.token_end); }
 }
 
 machine OmegaLexScan::scan_whitespace(

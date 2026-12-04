@@ -208,11 +208,13 @@ pub(crate) fn returned(
         } else {
             &[]
         },
-        SelectedInstructionProvenance {
-            edges: vec![returned.edge],
-            work: returned.work.clone(),
-            ..Default::default()
-        },
+        SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                edges: vec![returned.edge],
+                work: returned.work.clone(),
+                ..Default::default()
+            },
+        ),
     )?;
     Ok(())
 }

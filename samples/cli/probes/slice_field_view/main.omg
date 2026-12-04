@@ -36,7 +36,7 @@ machine inspect_values(values: @[i32]) -> bool {
 }
 
 machine collect(merged: @mutable Counts) -> u64 {
-    let copy: Counts = clone(@mutable merged);
+    let copy: Counts = clone(merged);
     copy.tally
 }
 
