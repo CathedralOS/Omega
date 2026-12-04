@@ -1608,6 +1608,16 @@ machine configure_uefi_boot_services<'selection>(builder: @mutable BuildPlan) {
         field: |reflect|::field(|uefi_tables|::EfiBootServicesFields::get_memory_map),
     };
     Build::bind_native::<|uefi_handoff|::UefiBootServices::get_memory_map>(builder, uefi_x86_64, get_memory_map);
+    let allocate_pool: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|uefi_handoff|::UefiBootServices::allocate_pool::this),
+        field: |reflect|::field(|uefi_tables|::EfiBootServicesFields::allocate_pool),
+    };
+    Build::bind_native::<|uefi_handoff|::UefiBootServices::allocate_pool>(builder, uefi_x86_64, allocate_pool);
+    let free_pool: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|uefi_handoff|::UefiBootServices::free_pool::this),
+        field: |reflect|::field(|uefi_tables|::EfiBootServicesFields::free_pool),
+    };
+    Build::bind_native::<|uefi_handoff|::UefiBootServices::free_pool>(builder, uefi_x86_64, free_pool);
     let exit_boot_services: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
         table: |reflect|::parameter(|uefi_handoff|::UefiBootServices::exit_boot_services::this),
         field: |reflect|::field(|uefi_tables|::EfiBootServicesFields::exit_boot_services),

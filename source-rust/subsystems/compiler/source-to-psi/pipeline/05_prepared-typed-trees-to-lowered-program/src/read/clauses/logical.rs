@@ -1135,6 +1135,24 @@ impl Inputs {
                 });
                 observed_through
             }
+            TypeReferenceNode::Generic { .. }
+                if typed.layout_storage_arguments(reference).is_some() =>
+            {
+                let storage = typed
+                    .layout_storage_arguments(reference)
+                    .expect("layout storage arguments checked above");
+                self.input_type(
+                    typed,
+                    machine,
+                    storage.semantic_type,
+                    subject,
+                    origin,
+                    observed_through,
+                    model,
+                    member_arena,
+                    expanding,
+                )?
+            }
             _ => {
                 return Err(refuse_at(machine, Unserved::Type("logical input shape")));
             }
@@ -1330,8 +1348,12 @@ pub(crate) fn projected_arrival(
         ));
     }
     let mut program = Program::with_captures(typed, false, purpose, captures);
-    if program.result_type(entry, required.return_type)?.is_some()
-        || program.result_type(callee, state.return_type)?.is_some()
+    let required_result = program.result_type(entry, required.return_type)?;
+    let actual_result = program.result_type(callee, state.return_type)?;
+    if required_result != actual_result
+        || (required_result.is_some()
+            && typed.normalized_type_identity(required.return_type)
+                != typed.normalized_type_identity(state.return_type))
     {
         return Err(refuse_at(
             entry,
@@ -1364,9 +1386,11 @@ pub(crate) fn projected_arrival(
                     Unserved::Contract("logical interface needs its complete invocation telescope"),
                 ));
             }
-            if program
-                .result_type(callee, signature.return_type)?
-                .is_some()
+            let interface_result = program.result_type(callee, signature.return_type)?;
+            if interface_result != required_result
+                || (interface_result.is_some()
+                    && typed.normalized_type_identity(signature.return_type)
+                        != typed.normalized_type_identity(required.return_type))
             {
                 return Err(refuse_at(
                     callee,

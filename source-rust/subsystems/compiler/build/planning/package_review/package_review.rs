@@ -205,7 +205,7 @@ fn entry_contract_services(
             let Some(contract) = &target.entry_contract else {
                 return false;
             };
-            target.boundary_schema == Some(path.as_str())
+            target.owns_boundary_schema(path.as_str())
                 && file.package_identity == contract.package_owner
                 && file.package_root == contract.installed_root
                 && file.path.strip_prefix(&file.package_root).ok()

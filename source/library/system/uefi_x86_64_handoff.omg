@@ -53,6 +53,17 @@ public boundary trait UefiBootServices: |abi|::Calling<|uefi_calling|::UefiBootS
     ) -> u64
         reaches UefiBootServices
 ;
+    machine allocate_pool(
+        this: @|tables|::EfiBootServicesTable,
+        pool_type: u32,
+        size: u64,
+        buffer: @mutable u64
+    ) -> u64
+        reaches UefiBootServices
+;
+    machine free_pool(this: @|tables|::EfiBootServicesTable, buffer: u64) -> u64
+        reaches UefiBootServices
+;
     machine exit_boot_services(this: @|tables|::EfiBootServicesTable, image: u64, map_key: u64) -> u64
         reaches UefiBootServices
 ;
