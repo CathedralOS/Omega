@@ -1,0 +1,7 @@
+data Cell requires length <= 2, { bytes: [u8; 2]; length: u64; }
+        machine combine(first: u8, second: u8) -> u8 { second }
+        machine victim(cell: @mutable Cell) -> u8 requires cell.length < 2 {
+            combine(mutate(cell), cell.bytes[cell.length])
+            machine mutate(cell: @mutable Cell) -> u8 { cell.length = 2; 0 }
+        }
+        machine main() -> u8 { 0 }

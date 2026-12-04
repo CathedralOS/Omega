@@ -5325,17 +5325,21 @@ public machine resolve_layout_storage_type(src: @[u8], prog: @mutable |arena|::P
 }
 
 public machine resolve_layouts(src: @[u8], prog: @mutable |arena|::ProgramArena) -> bool terminates? {
+    resolve_layouts_ex(src, prog, false)
+}
+
+machine resolve_layouts_ex(src: @[u8], prog: @mutable |arena|::ProgramArena, continue_on_err: bool) -> bool terminates? {
     transition prog.type_count < 31 {
-        true -> seed_and_walk(src, prog),
-        _ -> walk(src, prog, 1)
+        true -> seed_and_walk(src, prog, continue_on_err),
+        _ -> walk(src, prog, 1, continue_on_err)
     }
-    machine seed_and_walk(src: @[u8], prog: @mutable |arena|::ProgramArena) -> bool terminates? {
+    machine seed_and_walk(src: @[u8], prog: @mutable |arena|::ProgramArena, continue_on_err: bool) -> bool terminates? {
         |arena|::seed_builtin_types(prog);
-        walk(src, prog, 1)
+        walk(src, prog, 1, continue_on_err)
     }
-    machine walk(src: @[u8], prog: @mutable |arena|::ProgramArena, did: u64) -> bool terminates? {
+    machine walk(src: @[u8], prog: @mutable |arena|::ProgramArena, did: u64, continue_on_err: bool) -> bool terminates? {
         transition did <= prog.decl_count && did < 512 {
-            true -> step(src, prog, did),
+            true -> step(src, prog, did, continue_on_err),
             _ -> finish_rl(prog)
         }
     }
@@ -5343,7 +5347,7 @@ public machine resolve_layouts(src: @[u8], prog: @mutable |arena|::ProgramArena)
         prog.mods.active_fid = 0;
         true
     }
-    machine step(src: @[u8], prog: @mutable |arena|::ProgramArena, did: u64) -> bool
+    machine step(src: @[u8], prog: @mutable |arena|::ProgramArena, did: u64, continue_on_err: bool) -> bool
     requires did < 512 terminates? {
         let d: |arena|::Decl = prog.decls[did];
         prog.mods.active_fid = d.file_id;
@@ -5361,8 +5365,14 @@ public machine resolve_layouts(src: @[u8], prog: @mutable |arena|::ProgramArena)
                 }
             }
         };
-        transition ok {
-            true -> walk(src, prog, did + 1),
+        transition {
+            ok -> walk(src, prog, did + 1, continue_on_err),
+            continue_on_err -> {
+                prog.ok = true;
+                prog.err_kind = 0;
+                prog.err_pos = 0;
+                walk(src, prog, did + 1, continue_on_err)
+            },
             _ -> fail_rl(prog)
         }
     }
@@ -9723,7 +9733,7 @@ public machine begin_stream_file_batch(
 }
 
 public machine resolve_batch_layouts(src: @[u8], prog: @mutable |arena|::ProgramArena) -> bool terminates? {
-    resolve_layouts(src, prog)
+    resolve_layouts_ex(src, prog, true)
 }
 
 public machine finish_stream_file_batch(

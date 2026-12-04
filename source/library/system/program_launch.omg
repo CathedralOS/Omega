@@ -27,6 +27,9 @@ public data CapturedRunResult [copy] {
     stderr_len: u64;
     stdout_truncated: bool;
     stderr_truncated: bool;
+    elapsed_ns: u64;
+    cpu_ns: u64;
+    peak_rss_bytes: u64;
 }
 
 public data GrantPath [copy] {

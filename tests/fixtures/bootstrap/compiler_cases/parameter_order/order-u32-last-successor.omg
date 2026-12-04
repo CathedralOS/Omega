@@ -1,0 +1,1 @@
+machine pass(unit:u32,limit:u32)->u32{transition unit<limit{true->step(unit,limit),_ ->0}machine step(unit:u32,limit:u32)->u32 requires unit<limit{unit+1}}machine main()->u8{let next:u32=pass(4294967294,4294967295);transition next==4294967295{true->42,_ ->7}}

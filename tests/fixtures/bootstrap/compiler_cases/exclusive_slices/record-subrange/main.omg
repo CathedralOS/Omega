@@ -1,0 +1,8 @@
+use part1.omg; use part2.omg;
+machine main()->u8 {
+    let mutable rows:[|part2|::Row;3];
+    rows[0]=|part2|::Row{first:12,value:7};
+    rows[2]=|part2|::Row{first:19,value:8};
+    |part1|::call_set(@mutable rows[1..2], |part2|::Row{first:101,value:42});
+    match rows[0].first==12 && rows[2].value==8 && rows[1].first==101 {true->rows[1].value,_->0}
+}

@@ -9,7 +9,7 @@ machine OmegaScalarCompiler::check_store_value(@mutable self, source: @[u8], own
 }
 machine OmegaScalarCompiler::check_store_operands(@mutable self, source: @[u8], owner: i32, state: i32,
     before: i32, target: i32, value: i32, at: i32) -> i32 {
-    transition self.check_place(source, state, before, target) { 1 -> access() _ -> return 0 }
+    transition self.check_place(source, state, before, target, 1) { 1 -> access() _ -> return 0 }
     machine access() {
         transition self.place_writable[target] == 1 { true -> available() _ -> reject() }
     }

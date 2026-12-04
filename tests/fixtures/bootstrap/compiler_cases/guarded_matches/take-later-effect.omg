@@ -1,0 +1,7 @@
+data Cell { visited:bool; }
+    machine mark(cell:@mutable Cell)->bool {cell.visited = true;true}
+    machine main()->u8 {
+        let mutable cell:Cell;
+        let choice:u8 = match {false -> 41, mark(@mutable cell) -> 42, _ -> 1};
+        match cell.visited {true -> choice, _ -> 7}
+    }

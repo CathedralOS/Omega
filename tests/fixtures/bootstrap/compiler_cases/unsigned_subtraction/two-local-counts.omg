@@ -1,0 +1,7 @@
+machine identity(n:u32)->u32 {n}
+        machine pop(n:u32)->u32 requires n<=128 {n}
+        machine slice(high:u32,low:u32)->u32 {
+            let count:u32=identity(low);let end:u32=identity(high);
+            transition count<=end && end<=128 {true->pop(end-count),_->0}
+        }
+        machine main()->u8 {match slice(46,4)==42 {true->42,_->7}}

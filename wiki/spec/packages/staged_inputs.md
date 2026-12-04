@@ -167,12 +167,16 @@ let allowed: [BoundaryServiceReference; 1] = [Build::service::<Sensor<17u32>>(bu
 _ = |dependency|::add(build, telemetry, @allowed[..]);
 ```
 
-`Build::service::<S>(build)` reflects the concrete boundary application
-selected in the current Build scope, and copies preserve its identity. The
-array has set semantics: admission checks that transitive reach from this use
-is a subset of the normalized allowed set. Updating a source literal leaves the
-array untouched. Full audits may still highlight custom critical services even
-when they fit the edge ceiling.
+`Build::service::<S>(build)` takes a designated product operand
+([product-reference selection](../build/scoped_execution.md#selecting-product-declarations-without-executing-them)),
+reflecting the concrete boundary application in the Product's dependency scope
+without importing or executing the dependency's code in the Build. A single
+Build can therefore register a dependency and state a `max_reach` ceiling naming
+that dependency's own boundary service without a separate preparing stage, and
+copies preserve its identity. The array has set semantics: admission checks that
+transitive reach from this use is a subset of the normalized allowed set.
+Updating a source literal leaves the array untouched. Full audits may still
+highlight custom critical services even when they fit the edge ceiling.
 
 An update may add new behavior within an existing ceiling; the check answers
 whether the candidate meets the current contract. Reporting a historical change

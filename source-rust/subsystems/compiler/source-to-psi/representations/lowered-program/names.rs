@@ -56,6 +56,11 @@ pub struct MachineNames {
     /// has no `MachineNames` of its own, such as `SelectedForward::forward`.
     /// A call through a callable value names no declaration and has none.
     pub callees: Vec<(SourceSpan, String)>,
+    /// The span of each call to a boundary requirement and that
+    /// requirement's formals and `requires` texts, in the canonical order of
+    /// its signature, so a refused requirement can be stated over the call's
+    /// actuals like an ordinary callee's.
+    pub callee_requires: Vec<(SourceSpan, Vec<String>, Vec<ClauseText>)>,
     /// The span of each call that lends storage, the position among the
     /// call's runtime actuals of each argument that is a loan, and the
     /// binding at the root of the lent place as authored.
@@ -184,6 +189,15 @@ impl MachineNames {
             .iter()
             .find(|(span, _)| *span == site)
             .map(|(_, name)| name.as_str())
+    }
+
+    /// The formals and `requires` texts of the boundary requirement called
+    /// at `site`.
+    pub fn callee_requires(&self, site: SourceSpan) -> Option<(&[String], &[ClauseText])> {
+        self.callee_requires
+            .iter()
+            .find(|(span, _, _)| *span == site)
+            .map(|(_, formals, requires)| (formals.as_slice(), requires.as_slice()))
     }
 
     /// The argument texts of the call at `site`.

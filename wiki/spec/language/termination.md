@@ -128,6 +128,13 @@ Wrapping and saturating operators keep their authored meaning, including at
 carrier boundaries. Every recursive transfer still owes the comparison demanded
 by its view.
 
+An ordinary machine's `terminates by` subject may name only ordinary value
+bindings in that machine's header scope—never ISA registers from an inner `asm`
+block. A loop inside checked assembly instead puts `terminates by` on its cyclic
+`asm machine` block, where registers are in scope and each backedge proves
+descent against that block's register measure
+([checked assembly](assembly.md#contracts-and-clobbers)).
+
 To use mathematical arithmetic, embed operands before operating: `embed(K + n)`
 still checks the Exact carrier bound on the addition, whereas
 `embed(K) + embed(n)` performs mathematical addition. Either way, the resulting

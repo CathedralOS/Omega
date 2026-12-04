@@ -1,0 +1,47 @@
+use {system}/console.omg;
+use {omega}/language/core/process_authority.omg as process;
+
+// EOF and a failed read retain distinct values while scanning the transcript.
+public machine next() -> i32 reaches |process|::StandardInput blocks? terminates? {
+    let result: |console|::ByteRead = blocks? |console|::Console::read_byte();
+    transition result {
+        |console|::ByteRead::Byte { value } -> value,
+        |console|::ByteRead::Eof -> -1,
+        |console|::ByteRead::Error -> -2
+    }
+}
+
+public machine horizontal(byte: i32) -> bool {
+    byte == 32 || byte == 9
+}
+
+public machine skip_space(byte: i32) -> i32 reaches |process|::StandardInput blocks? terminates? {
+    transition horizontal(byte) {
+        true -> blocks? skip_space(blocks? next()),
+        false -> byte
+    }
+}
+
+public machine literal(bytes: @[u8]) -> bool reaches |process|::StandardInput blocks? terminates? {
+    transition bytes.length > 0 {
+        true -> blocks? check(bytes[0], bytes[1..]),
+        false -> true
+    }
+    machine check(expected: u8, tail: @[u8]) -> bool blocks? terminates? {
+        let observed: i32 = blocks? next();
+        transition observed == (expected as i32) {
+            true -> blocks? literal(tail),
+            false -> false
+        }
+    }
+}
+
+public machine line_end(byte: i32) -> i32 reaches |process|::StandardInput blocks? terminates? {
+    transition byte == 13 {
+        true -> blocks? after_cr(blocks? next()),
+        false -> byte
+    }
+    machine after_cr(byte: i32) -> i32 {
+        transition byte == 10 { true -> 10, false -> -3 }
+    }
+}

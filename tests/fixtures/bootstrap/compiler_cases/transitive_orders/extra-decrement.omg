@@ -1,0 +1,1 @@
+machine copy(i:u32,needed:u32,fp:u32,other:u32)->u32 requires i<needed,needed<=fp{((fp-1)-i)-1}machine main()->u8{match copy(1,2,4,2)==2{true->42,_->7}}

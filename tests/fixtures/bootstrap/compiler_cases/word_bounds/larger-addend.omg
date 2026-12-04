@@ -1,0 +1,2 @@
+machine bump(v:u32)->u32 requires v<4294967295 {v+2}
+        machine main()->u8 {42}

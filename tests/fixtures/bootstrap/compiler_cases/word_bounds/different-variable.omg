@@ -1,0 +1,2 @@
+machine bump(a:u64,b:u64)->u64 requires a<18446744073709551615 {b+1}
+        machine main()->u8 {42}

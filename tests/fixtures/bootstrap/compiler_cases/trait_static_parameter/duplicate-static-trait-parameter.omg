@@ -1,0 +1,1 @@
+trait Calling<const Policy: A, const Policy: B> {} machine main()->u8{42}

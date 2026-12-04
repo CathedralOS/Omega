@@ -1,3 +1,3 @@
 machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "linear_ack_arms" };
+    builder.product = BuildProduct::Package { name: "linear_ack_arms" };
 }

@@ -76,7 +76,7 @@ conformance suite and the `alpha_bootstrap` provider + Gen1 → Gen2 → Gen3
 self-rebuild and repeat-output suite:
 
 ```sh
-./target/debug/omega --build-dir target/construction-bin source/application/construction/build.omg < /dev/null
+./target/debug/omega build --build-dir target/construction-bin source/application/construction/build.omg < /dev/null
 python3 source/application/construction/tests/authored_build_sources.py \
   --omega ./target/debug/omega \
   --binary target/construction-bin/omega-program
@@ -84,3 +84,14 @@ python3 source/application/construction/tests/alpha_self_rebuild.py \
   --omega ./target/debug/omega \
   --binary target/construction-bin/omega-program
 ```
+
+The authored Build suite generates its 16 named packets with the independent
+Omega writer in [tests/authored_packets](tests/authored_packets). Send a case name on stdin to save a single packet.
+
+```sh
+printf '%s\n' valid_authored_build | ./target/debug/omega run source/application/construction/tests/authored_packets/build.omg > valid_authored_build.stdin
+```
+
+The Python driver supplies those bytes to both engines and checks each exit,
+stdout and stderr. The Alpha self-rebuild test still constructs its compiler
+input independently of the hosted fixture writer.

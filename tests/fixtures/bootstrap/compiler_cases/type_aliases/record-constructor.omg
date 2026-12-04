@@ -1,0 +1,1 @@
+data Number [copy]{value:u8;} data Alias=Number;machine use_number(n:Number)->u8{n.value} machine main()->u8{use_number(Alias{value:42})}

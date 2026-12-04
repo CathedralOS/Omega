@@ -1,0 +1,1 @@
+machine accept(bytes:@[u8],start:u64,count:u64)->u8 requires count<bytes.length-start {42}machine main()->u8 {accept("abc",1,2)}

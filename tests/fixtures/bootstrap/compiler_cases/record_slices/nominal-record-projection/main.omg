@@ -1,0 +1,6 @@
+use part1.omg; use part2.omg;
+machine main()->u8 {
+    let mutable rows:[|part2|::Row;3];
+    rows[1]=|part2|::Row{first:101,second:202,tag:42};
+    |part1|::last(@rows[..],1)
+}

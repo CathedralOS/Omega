@@ -1,0 +1,3 @@
+use part2.omg;
+public machine last(rows:@[|part2|::Row],index:u64)->u8
+    requires index<rows.length {rows[index].tag}

@@ -1,0 +1,5 @@
+machine main() -> u8 {
+        transition { _ -> start() }
+        machine start() -> u8 { helper() }
+        machine helper() -> u8 { 42 }
+    }

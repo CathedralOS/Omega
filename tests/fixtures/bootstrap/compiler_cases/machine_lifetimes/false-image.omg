@@ -1,0 +1,1 @@
+machine main()->u8{first(label("x"))}machine first(s:@[u8])->u8{transition s.length>0{true->read(s),_->0}machine read(s:@[u8])->u8 requires s.length>0{s[0]}}machine label<'name>(scratch:@[u8])->@'name [u8]{scratch}

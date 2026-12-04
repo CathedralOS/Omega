@@ -1,0 +1,1 @@
+machine byte(h:u32)->u32 { h >> 3 } machine main()->u8 { match byte(336) == 42 { true -> 42, _ -> 7 } }

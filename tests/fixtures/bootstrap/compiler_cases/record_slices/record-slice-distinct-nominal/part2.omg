@@ -1,0 +1,1 @@
+public data Row [copy] { first:u64; second:u64; tag:u8; }public data Other [copy] { first:u64; second:u64; tag:u8; }

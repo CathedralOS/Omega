@@ -18,6 +18,23 @@ pub(crate) fn patch_branches(
             let Some(branch) = row.branch.as_mut() else {
                 continue;
             };
+            if row.bytes.is_empty() {
+                let FunctionFragmentBranchEvidence::Jump(jump) = branch.as_mut() else {
+                    return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
+                };
+                if architecture != Architecture::X86_64
+                    || block_offsets.get(&jump.target_block) != Some(&row.offset)
+                {
+                    return Err(
+                        FunctionFragmentFrameApplicationError::BranchFallthroughMismatch(
+                            row.instruction,
+                        ),
+                    );
+                }
+                jump.target_offset = row.offset;
+                jump.byte_displacement = 0;
+                continue;
+            }
             let template = controls
                 .get(row.instruction)
                 .and_then(|forms| forms.matching(row.alternative, row.bytes.len()))

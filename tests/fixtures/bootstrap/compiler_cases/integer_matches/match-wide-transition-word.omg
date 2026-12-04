@@ -1,0 +1,1 @@
+machine choose(code:u64)->u8 {match code {0->7,4294967296->42,_->8}} machine main()->u8 {choose(4294967296)}

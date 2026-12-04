@@ -1,0 +1,22 @@
+use {kernel}/levels.omg;
+
+machine main()->u8 terminates? {
+    let mutable arena:|levels|::LevelArena;
+    let a:u16=|levels|::level_const(@mutable arena,3);
+    let b:u16=|levels|::level_const(@mutable arena,7);
+    let folded:u16=|levels|::level_max(@mutable arena,a,b);
+    let p:u16=|levels|::level_param(@mutable arena,9);
+    let same:u16=|levels|::level_max(@mutable arena,p,p);
+    let s:|levels|::LevelRes=|levels|::level_succ(@mutable arena,p);
+    let pair:u16=|levels|::level_max(@mutable arena,b,s.handle);
+    let cached:u16=|levels|::level_max(@mutable arena,b,s.handle);
+    let extreme:u16=|levels|::level_param(@mutable arena,4294967295);
+    let count:u32=|levels|::level_param_arity(@arena,pair);
+    let saturated:u32=|levels|::level_param_arity(@arena,extreme);
+    let unknown:u8=|levels|::level_check(@arena,9,pair);
+    let known:u8=|levels|::level_check(@arena,10,pair);
+    match a!=b && folded==b && same==p && s.err==|levels|::ERR_OK && pair==cached
+        && arena.tag[4]==|levels|::LVL_MAX && arena.left[4]==b && arena.right[4]==s.handle
+        && count==10u32 && saturated==4294967295u32 &&
+        unknown==|levels|::ERR_UNBOUND_LEVEL_PARAM && known==|levels|::ERR_OK {true->42,_->7}
+}

@@ -31,9 +31,14 @@ use semantic_vocabulary::{BlockId, IntegerSign, IntegerType, MachineId, Operatio
 use std::collections::{BTreeSet, HashMap};
 use target_vocabulary::{CallSiteOwner, NativeCallOrigin};
 
-const MAX_INLINED_CALLEE_INSTRUCTIONS: usize = 16384;
-const MAX_INLINED_CALLEE_BLOCKS: usize = 1024;
-const MAX_CALLER_INSTRUCTIONS_AFTER_INLINE: usize = 65536;
+const MAX_INLINED_CALLEE_INSTRUCTIONS: usize = 512;
+const MAX_INLINED_CALLEE_BLOCKS: usize = 32;
+const MAX_CALLER_INSTRUCTIONS_AFTER_INLINE: usize = 4096;
+// Prevent inlining large-frame callees (e.g. struct zero-initializers) from
+// accumulating non-overlapping `LocalStorageSlotId::Inlined` slots and
+// overflowing 1 MiB / 512 KiB host threads (DAW main/worker stacks).
+const MAX_INLINED_CALLEE_LOCAL_BYTES: u64 = 4096;
+const MAX_CALLER_LOCAL_BYTES_AFTER_INLINE: u64 = 16384;
 
 struct InlineEnv<'a> {
     copy_row: &'a RegisterInstructionConstraint,
@@ -105,6 +110,11 @@ pub(crate) fn inline_and_simplify(
     let (order, in_cycle) = compute_bottom_up_order(functions, &machines);
 
     for caller_idx in order {
+        // Preserve Stage 09 foreign-call return-transport spans in callers that make
+        // normalized foreign calls (inlining/edge-folding can alter copy chains around them).
+        if !functions[caller_idx].normalized_foreign_calls.is_empty() {
+            continue;
+        }
         let mut next_call_site: u32 = functions[caller_idx]
             .local_storage_slots
             .iter()
@@ -153,6 +163,8 @@ pub(crate) fn inline_and_simplify(
         }
         fold_edge_transfer_chains(&mut functions[caller_idx], copy_row)?;
         merge_single_predecessor_blocks(&mut functions[caller_idx]);
+        cancel_float_bit_roundtrips(&mut functions[caller_idx]);
+        selected_instructions::compaction::prune_dead_metadata(&mut functions[caller_idx]);
         renumber_function(&mut functions[caller_idx]);
     }
     Ok(())
@@ -685,9 +697,20 @@ fn check_inline_eligibility(
     env: &InlineEnv<'_>,
 ) -> Option<InlinedPlan> {
     let callee_inst_count = total_instructions(callee);
+    let callee_local_bytes: u64 = callee
+        .local_storage_slots
+        .iter()
+        .fold(0u64, |acc, s| acc.saturating_add(u64::from(s.byte_size)));
+    let caller_local_bytes: u64 = caller
+        .local_storage_slots
+        .iter()
+        .fold(0u64, |acc, s| acc.saturating_add(u64::from(s.byte_size)));
     if callee_inst_count > MAX_INLINED_CALLEE_INSTRUCTIONS
         || callee.blocks.len() > MAX_INLINED_CALLEE_BLOCKS
         || total_instructions(caller) + callee_inst_count > MAX_CALLER_INSTRUCTIONS_AFTER_INLINE
+        || callee_local_bytes > MAX_INLINED_CALLEE_LOCAL_BYTES
+        || caller_local_bytes.saturating_add(callee_local_bytes)
+            > MAX_CALLER_LOCAL_BYTES_AFTER_INLINE
     {
         return None;
     }
@@ -1182,6 +1205,7 @@ fn instruction_is_inline_safe(
     match inst.kind {
         SelectedInstructionKind::SaveFloatingControl { .. }
         | SelectedInstructionKind::RestoreFloatingControl { .. }
+        | SelectedInstructionKind::NormalizedForeignCall { .. }
         | SelectedInstructionKind::HostedReadByte { .. }
         | SelectedInstructionKind::HostedWriteByteI32 { .. }
         // Stage 14 resolves `ImageAddress` byte literals against the owning
@@ -2288,6 +2312,294 @@ fn merge_single_predecessor_blocks(function: &mut SelectedFunction) {
 
     if removed.iter().any(|&r| r) {
         remove_blocks(&mut function.blocks, &removed);
+    }
+}
+
+/// Eliminate redundant intra-block `Float32ToBits(BitsToFloat32(g))` /
+/// `BitsToFloat32(Float32ToBits(f))` (and f64 equivalents) introduced when
+/// nested `f32`/`f64` callees are inlined.
+fn cancel_float_bit_roundtrips(function: &mut SelectedFunction) {
+    if !function.normalized_foreign_calls.is_empty() {
+        return;
+    }
+    for _ in 0..16 {
+        let mut def_counts: HashMap<VirtualRegisterId, usize> = HashMap::new();
+        let mut reg_class: HashMap<VirtualRegisterId, RegisterClassId> = HashMap::new();
+        for reg in &function.virtual_registers {
+            reg_class.insert(reg.id, reg.class);
+            if matches!(
+                reg.origin,
+                VirtualRegisterOrigin::EntryParameter { .. }
+                    | VirtualRegisterOrigin::StructuralParameter { .. }
+                    | VirtualRegisterOrigin::BlockParameter { .. }
+            ) {
+                *def_counts.entry(reg.id).or_default() += 1;
+            }
+        }
+        for block in &function.blocks {
+            for inst in block
+                .instructions
+                .iter()
+                .chain(std::iter::once(terminator_instruction(&block.terminator)))
+            {
+                for op in &inst.operands {
+                    if matches!(
+                        op.access,
+                        RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                    ) {
+                        *def_counts.entry(op.virtual_register).or_default() += 1;
+                    }
+                }
+            }
+        }
+
+        let mut aliases: HashMap<VirtualRegisterId, VirtualRegisterId> = HashMap::new();
+        for block in &function.blocks {
+            let mut f32_to_bits: HashMap<VirtualRegisterId, VirtualRegisterId> = HashMap::new();
+            let mut bits_to_f32: HashMap<VirtualRegisterId, VirtualRegisterId> = HashMap::new();
+            let mut f64_to_bits: HashMap<VirtualRegisterId, VirtualRegisterId> = HashMap::new();
+            let mut bits_to_f64: HashMap<VirtualRegisterId, VirtualRegisterId> = HashMap::new();
+            for inst in &block.instructions {
+                if inst.operands.len() != 2
+                    || inst.operands[0].access != RegisterOperandAccess::Use
+                    || inst.operands[1].access != RegisterOperandAccess::Def
+                    || inst.operands[0].fixed_view.is_some()
+                    || inst.operands[1].fixed_view.is_some()
+                    || inst.operands[1].early_clobber
+                {
+                    continue;
+                }
+                let src = inst.operands[0].virtual_register;
+                let dst = inst.operands[1].virtual_register;
+                if def_counts.get(&src).copied().unwrap_or(0) != 1
+                    || def_counts.get(&dst).copied().unwrap_or(0) != 1
+                {
+                    continue;
+                }
+                match inst.kind {
+                    SelectedInstructionKind::CopyI64 => {
+                        if let Some(&f) = f32_to_bits.get(&src) {
+                            f32_to_bits.insert(dst, f);
+                        }
+                        if let Some(&f) = f64_to_bits.get(&src) {
+                            f64_to_bits.insert(dst, f);
+                        }
+                    }
+                    SelectedInstructionKind::Float32ToBits => {
+                        if let Some(&g_orig) = bits_to_f32.get(&src)
+                            && reg_class.get(&g_orig) == reg_class.get(&dst)
+                        {
+                            aliases.insert(dst, g_orig);
+                        } else {
+                            f32_to_bits.insert(dst, src);
+                        }
+                    }
+                    SelectedInstructionKind::BitsToFloat32 => {
+                        if let Some(&f_orig) = f32_to_bits.get(&src)
+                            && reg_class.get(&f_orig) == reg_class.get(&dst)
+                        {
+                            aliases.insert(dst, f_orig);
+                        } else {
+                            bits_to_f32.insert(dst, src);
+                        }
+                    }
+                    SelectedInstructionKind::Float64ToBits => {
+                        if let Some(&g_orig) = bits_to_f64.get(&src)
+                            && reg_class.get(&g_orig) == reg_class.get(&dst)
+                        {
+                            aliases.insert(dst, g_orig);
+                        } else {
+                            f64_to_bits.insert(dst, src);
+                        }
+                    }
+                    SelectedInstructionKind::BitsToFloat64 => {
+                        if let Some(&f_orig) = f64_to_bits.get(&src)
+                            && reg_class.get(&f_orig) == reg_class.get(&dst)
+                        {
+                            aliases.insert(dst, f_orig);
+                        } else {
+                            bits_to_f64.insert(dst, src);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        if aliases.is_empty() {
+            break;
+        }
+
+        let resolve = |mut v: VirtualRegisterId| -> VirtualRegisterId {
+            for _ in 0..32 {
+                if let Some(&next) = aliases.get(&v) {
+                    if next == v {
+                        break;
+                    }
+                    v = next;
+                } else {
+                    break;
+                }
+            }
+            v
+        };
+
+        let mut changed = false;
+        for block in &mut function.blocks {
+            for inst in &mut block.instructions {
+                for op in &mut inst.operands {
+                    if op.access == RegisterOperandAccess::Use {
+                        let r = resolve(op.virtual_register);
+                        if r != op.virtual_register {
+                            op.virtual_register = r;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            for op in &mut terminator_instruction_mut(&mut block.terminator).operands {
+                if op.access == RegisterOperandAccess::Use {
+                    let r = resolve(op.virtual_register);
+                    if r != op.virtual_register {
+                        op.virtual_register = r;
+                        changed = true;
+                    }
+                }
+            }
+            for succ in terminator_successors_mut(&mut block.terminator) {
+                for binding in &mut succ.bindings {
+                    if let SelectedValueTransport::Registers { argument, .. } =
+                        &mut binding.transport
+                    {
+                        let r = resolve(*argument);
+                        if r != *argument {
+                            *argument = r;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut used: std::collections::HashSet<VirtualRegisterId> =
+            std::collections::HashSet::new();
+        for block in &function.blocks {
+            for inst in block
+                .instructions
+                .iter()
+                .chain(std::iter::once(terminator_instruction(&block.terminator)))
+            {
+                for op in &inst.operands {
+                    if matches!(
+                        op.access,
+                        RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
+                    ) {
+                        used.insert(op.virtual_register);
+                    }
+                }
+            }
+            for succ in terminator_successors(&block.terminator) {
+                for binding in &succ.bindings {
+                    if let SelectedValueTransport::Registers { argument, .. } = binding.transport {
+                        used.insert(argument);
+                    }
+                }
+            }
+        }
+
+        let mut origin_refs: HashMap<SelectedInstructionId, Vec<VirtualRegisterId>> =
+            HashMap::new();
+        for reg in &function.virtual_registers {
+            if let VirtualRegisterOrigin::InstructionScratch { instruction, .. } = reg.origin {
+                origin_refs.entry(instruction).or_default().push(reg.id);
+            }
+        }
+        let settlement_blocks: std::collections::HashSet<SelectedBlockId> = function
+            .boundary_settlements
+            .iter()
+            .map(|s| s.block)
+            .collect();
+        let mut deleted_insts: std::collections::HashSet<SelectedInstructionId> =
+            std::collections::HashSet::new();
+        for block in &mut function.blocks {
+            if settlement_blocks.contains(&block.id) {
+                continue;
+            }
+            let mut new_insts = Vec::with_capacity(block.instructions.len());
+            for inst in block.instructions.drain(..) {
+                let dst = inst.operands.get(1).map(|o| o.virtual_register);
+                let origin_ok = dst.is_some_and(|d| {
+                    origin_refs
+                        .get(&inst.id)
+                        .is_none_or(|vs| vs.iter().all(|&v| v == d))
+                });
+                let is_dead_xfer = matches!(
+                    inst.kind,
+                    SelectedInstructionKind::Float32ToBits
+                        | SelectedInstructionKind::BitsToFloat32
+                        | SelectedInstructionKind::Float64ToBits
+                        | SelectedInstructionKind::BitsToFloat64
+                ) && inst.operands.len() == 2
+                    && inst.operands[0].fixed_view.is_none()
+                    && inst.operands[1].fixed_view.is_none()
+                    && origin_ok
+                    && def_counts
+                        .get(&inst.operands[1].virtual_register)
+                        .copied()
+                        .unwrap_or(0)
+                        == 1
+                    && !used.contains(&inst.operands[1].virtual_register);
+                if is_dead_xfer {
+                    deleted_insts.insert(inst.id);
+                    changed = true;
+                } else {
+                    new_insts.push(inst);
+                }
+            }
+            block.instructions = new_insts;
+        }
+
+        if !deleted_insts.is_empty() {
+            let mut referenced_vregs: std::collections::HashSet<VirtualRegisterId> =
+                std::collections::HashSet::new();
+            for block in &function.blocks {
+                for inst in block
+                    .instructions
+                    .iter()
+                    .chain(std::iter::once(terminator_instruction(&block.terminator)))
+                {
+                    for op in &inst.operands {
+                        referenced_vregs.insert(op.virtual_register);
+                    }
+                }
+                for succ in terminator_successors(&block.terminator) {
+                    for binding in &succ.bindings {
+                        if let SelectedValueTransport::Registers {
+                            argument,
+                            parameter,
+                        } = binding.transport
+                        {
+                            referenced_vregs.insert(argument);
+                            referenced_vregs.insert(parameter);
+                        }
+                    }
+                }
+            }
+            function.virtual_registers.retain(|r| {
+                if referenced_vregs.contains(&r.id) {
+                    return true;
+                }
+                !matches!(
+                    r.origin,
+                    VirtualRegisterOrigin::InstructionScratch { instruction, .. }
+                        if deleted_insts.contains(&instruction)
+                )
+            });
+        }
+
+        if !changed {
+            break;
+        }
     }
 }
 

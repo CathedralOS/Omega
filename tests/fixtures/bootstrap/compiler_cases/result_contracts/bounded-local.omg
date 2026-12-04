@@ -1,0 +1,1 @@
+machine main()->u8 ensures result < 43 {let answer:u8 = 42;answer}

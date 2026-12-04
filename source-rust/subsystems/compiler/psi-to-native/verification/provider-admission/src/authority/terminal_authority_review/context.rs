@@ -46,6 +46,7 @@ pub(super) struct ReviewContext<'a> {
     mechanisms: BTreeMap<BoundaryMachineId, AdmittedMechanismRow<'a>>,
     pub(super) installed_candidates: &'a [terminal_psi::ProviderCandidateConformance],
     target_profile: target::TargetProfile,
+    pub(super) engine: crate::ExecutionEngine,
     components: &'a [crate::NativeProviderSettlement<'a>],
     pub(super) installed_interrupts: &'a crate::AdmittedInstalledInterruptCohort,
 }
@@ -53,6 +54,7 @@ pub(super) struct ReviewContext<'a> {
 impl<'a> ReviewContext<'a> {
     pub(super) fn new(
         target_profile: target::TargetProfile,
+        engine: crate::ExecutionEngine,
         input: &'a crate::AdmissionSource<'a>,
         graph: AuthorityGraph<'a>,
         selected: &'a SelectedProviderPlanFacts,
@@ -162,6 +164,7 @@ impl<'a> ReviewContext<'a> {
             mechanisms: mechanism_map,
             installed_candidates,
             target_profile,
+            engine,
             components,
             installed_interrupts,
         })

@@ -32,6 +32,8 @@ pub(crate) struct BoundarySource {
     pub owning_service: Option<semantic_vocabulary::ServiceId>,
     pub declaration: crate::declare::BoundaryDeclarationSource,
     pub accessor: Option<GeneratedAccessorBoundary>,
+    /// The requirement's formals and clause texts, for diagnostics only.
+    pub names: crate::MachineNames,
 }
 #[derive(Debug, Clone, Default)]
 pub(crate) struct BoundaryNamespace {

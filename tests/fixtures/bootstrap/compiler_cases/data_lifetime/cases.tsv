@@ -1,0 +1,10 @@
+local-type-binder-lifetime-arity	refuse	2	1	region
+valid-field-lifetime-application	refuse	2	1	a,
+repeated-field-lifetime-argument	refuse	2	1	a,
+undeclared-payload-lifetime	refuse	1	1	unbound
+too-few-field-lifetimes	refuse	1	1	|
+too-many-field-lifetimes	refuse	1	1	|
+omitted-field-lifetimes	refuse	1	1	|
+scalar-with-field-lifetimes	refuse	1	1	bool
+undeclared-reference-lifetime	refuse	1	1	missing
+duplicate-data-lifetime	refuse	1	1	a>

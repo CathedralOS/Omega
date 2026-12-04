@@ -1,0 +1,10 @@
+machine head(part:@[u8])->u16 {
+        transition part.length>0 {true->read(part),_->0}
+        machine read(part:@[u16])->u16 requires part.length>0 {part[0]}
+    }
+    machine cut(source:@[u16],lo:u64,hi:u64)->u16
+        requires lo<=hi && hi<=source.length { head(@source[lo..hi]) }
+    machine main()->u8 {
+        let mutable values:[u16;3]; values[0]=8; values[1]=513; values[2]=7;
+        match cut(@values[..],1,2)==513u16 {true->42,_->7}
+    }

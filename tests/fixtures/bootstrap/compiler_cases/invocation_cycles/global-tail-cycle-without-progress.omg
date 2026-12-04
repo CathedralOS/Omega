@@ -1,0 +1,2 @@
+machine first()->u8 {transition {_->second()}}
+        machine second()->u8 {transition {_->first()}}machine main()->u8 {42}

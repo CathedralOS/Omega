@@ -1,0 +1,1 @@
+machine accept(s:@[u8],n:u64)->u8 requires n==s.length {42}machine main()->u8 {accept("",4294967296)}

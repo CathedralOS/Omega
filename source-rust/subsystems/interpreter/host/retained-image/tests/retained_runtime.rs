@@ -67,6 +67,8 @@ fn retained_execution_preserves_identity_and_resumes_without_decoding() {
         output_limits: None,
         standard_input: None,
         clock: None,
+        program_launch: Default::default(),
+        guest_arguments: Vec::new(),
         containment: None,
     };
     // Debug sections leave semantic code intact but change the canonical

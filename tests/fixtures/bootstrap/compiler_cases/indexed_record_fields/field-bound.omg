@@ -1,0 +1,6 @@
+data Leaf [copy] requires left <= 10 { left: u32; right: u32; }
+data Record [copy] { before: u32; slots: [Leaf; 2]; after: u32; }
+machine main() -> u8 {
+    let mutable batch: [Record; 3];
+    batch[1].slots[1].left = 42; 42
+}

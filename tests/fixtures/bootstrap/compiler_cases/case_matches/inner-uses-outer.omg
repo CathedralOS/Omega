@@ -1,0 +1,8 @@
+data Choice [copy] {case Empty;case Item(code:u8,tag:u8);}
+        machine select(left:Choice,right:Choice)->u8 {
+            match left {Choice::Item {code as outer,tag as _} -> match right {
+                Choice::Item {code as inner,tag as _} -> match outer==42 {true->inner,_->1},
+                Choice::Empty -> outer
+            },Choice::Empty->9}
+        }
+        machine main()->u8 {select(Choice::Item {code:42,tag:7},Choice::Empty)}

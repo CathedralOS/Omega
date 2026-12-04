@@ -1,0 +1,10 @@
+use {kernel}/levels.omg;
+
+machine main()->u8 {
+    let mutable arena:|levels|::LevelArena;
+    arena.dirty=true; arena.count=13;
+    arena.const_has[0]=1; arena.param_has[7]=1; arena.val[12]=513;
+    |levels|::level_arena_reset(@mutable arena);
+    match !arena.dirty && arena.count==0u16 && arena.const_has[0]==0
+        && arena.param_has[7]==0 && arena.val[12]==513u32 {true->42,_->7}
+}

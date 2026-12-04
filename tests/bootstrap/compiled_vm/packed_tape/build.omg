@@ -1,0 +1,21 @@
+use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/process_exit.omg;
+
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Application { name: "packed_alpha" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let streams: [BoundaryServiceReference; 4] = [
+        Build::service::<|process|::StandardInput>(plan),
+        Build::service::<|process|::StandardOutput>(plan),
+        Build::service::<|process|::StandardError>(plan),
+        Build::service::<|process_exit|::ProcessExit>(plan)
+    ];
+    _ = |dependency|::add(plan, system, @streams[..]);
+    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(plan, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(plan, macos_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, windows_x86_64::ProgramEntry, |app|::main);
+}

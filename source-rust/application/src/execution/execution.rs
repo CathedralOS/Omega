@@ -17,6 +17,8 @@ const DEFAULT_PSI_WORK_ALLOWANCE: u64 = 10_000_000;
 
 pub struct RunRequest {
     pub run_directories: platform_custody::directory_mappings::DirectoryMappings,
+    pub program_launch: terminal_runtime::TerminalProgramLaunchDelegation,
+    pub guest_arguments: Vec<String>,
     pub build_snapshot: Option<BuildSnapshotRequest>,
     pub private_entry_ram: Vec<psi_entry_memory::PrivateEntryRamInitialization>,
     pub root_path: PathBuf,
@@ -115,6 +117,8 @@ pub fn run_project(
         Some(Box::new(std::io::stdin())),
         psi_work_budget,
         request.run_directories,
+        request.program_launch,
+        request.guest_arguments,
     ));
     if request.keep_artifacts
         && let TerminalOutcome::Completed(observation) = &outcome

@@ -10,9 +10,10 @@ it to the same prover and kernel as an authored requirement. Describing an
 arrival is inference, never evidence: the final discharge checks all calls,
 body operations and joins before anything can be accepted.
 
-Only facts about exact actuals cross here. Scalar inputs and the current
-values of fields under structural inputs have names in the callee, and so
-does the case a sum input holds when the callee's entry names it. A written
+Only facts about exact actuals cross here. Scalar inputs, the scalar a
+reference such as `@i64` refers to, and the current values of fields under
+structural inputs have names in the callee, and so does the case a sum input
+holds when the callee's entry names it. A written
 boundary stops caller inference, while its own declared facts can justify calls
 within its body.
 */

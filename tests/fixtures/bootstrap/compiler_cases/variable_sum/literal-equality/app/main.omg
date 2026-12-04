@@ -1,0 +1,1 @@
+use {bounds}/api.omg;machine main()->u8{|api|::accept(30,12,42)}

@@ -1,0 +1,13 @@
+choose-second	exit	42
+result-image	exit	42
+exact-backing	exit	42
+no-result-borrow	exit	42
+nested-binder	exit	42
+wrong-input	refuse	1
+false-image	refuse	1
+borrow-conflict	refuse	1
+unbound-parameter	refuse	1
+unbound-result	refuse	1
+duplicate-binder	refuse	1
+two-inputs-one-region	refuse	2
+type-specialization	refuse	2
