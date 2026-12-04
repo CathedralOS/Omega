@@ -63,7 +63,7 @@ machine marked_ordered(path: @write u32) -> u32 crashes? Trap ensures result == 
     $path = 1;
     SelectedOrdered::ordered(37)
 }
-machine joined(branch: bool, path: @write u32) -> u32 ensures result == 37 {
+machine joined(branch: bool, path: @write u32) -> u32 crashes? Trap ensures result == 37 {
     match branch { true -> marked_ordered(path), false -> SelectedOrdered::ordered(37) }
 }
 machine main() crashes? Trap {
