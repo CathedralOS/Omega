@@ -50,6 +50,7 @@ fn local_storage_regions(
             continue;
         }
         let mut next = Vec::new();
+        let mut external = false;
         for (carrier, mut prefix) in cursors {
             prefix.extend_from_slice(&path[segment_start..position]);
             let root = source_contract(function, live, carrier)
@@ -77,7 +78,8 @@ fn local_storage_regions(
                         target_operations::TargetReferenceOriginBase::IncomingContents { .. }
                             | target_operations::TargetReferenceOriginBase::NativeAddress { .. }
                     ) {
-                        return Ok(None);
+                        external = true;
+                        continue;
                     }
                     let cursor = storage_cursor(function, types, live, origin, leaf.referent)?;
                     if !next.contains(&cursor) {
@@ -88,6 +90,15 @@ fn local_storage_regions(
                     }
                 }
             }
+        }
+        if external {
+            // A local alternative may carry a storage interpretation of its own.
+            // Its metadata must agree with every other arrival before copying.
+            return if next.is_empty() {
+                Ok(None)
+            } else {
+                Err(LoweringError::unsupported_control_flow(function.machine))
+            };
         }
         cursors = next;
         segment_start = position + 1;
