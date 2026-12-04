@@ -2,7 +2,7 @@
 // caller applies the caller's open `T` to the requirement's formals, so the provider's write of
 // `label` into `hits` is observed after the call.
 // Place: local.
-// Expected exit: 0
+// Expected rejection: the borrowed u64 label cannot supply the open type parameter T.
 boundary trait Mark {
     machine record<T>(value: @T, label: u64, hits: @mutable u64) reaches none;
 }
@@ -17,12 +17,12 @@ machine notify<T>(value: @T, label: u64, hits: @mutable u64) {
 }
 
 machine main() crashes? Trap {
-    let subject: i32 = 7;
-    let other: u8 = 3;
+    let subject: u64 = 7;
+    let other: u64 = 3;
     let mutable first: u64 = 0;
     let mutable second: u64 = 0;
-    notify::<i32>(@subject, 9, @mutable first);
-    notify::<u8>(@other, 5, @mutable second);
+    notify::<u64>(@subject, 9, @mutable first);
+    notify::<u64>(@other, 5, @mutable second);
     transition first == 9 && second == 5 { true -> done(), false -> bad() }
     machine done() {}
     machine bad() crashes Trap { crash Trap; }
