@@ -755,6 +755,7 @@ impl<'a> Storage<'a> {
                 | OperationKind::ElementViewRead { .. }
                 | OperationKind::ScalarStructuralField { .. }
                 | OperationKind::BooleanStructuralField { .. }
+                | OperationKind::AtomicAccess { .. }
         ) {
             return Ok(Vec::new());
         }
@@ -1470,6 +1471,55 @@ impl<'a> Storage<'a> {
                 _ => Ok(None),
             };
         };
+        if let (ScalarType::Integer(from), ScalarType::Integer(to)) = (*stored_scalar, result_type)
+            && from != to
+            && !from.is_address()
+            && !to.is_address()
+            && from.bits().is_some()
+            && from.bits() == to.bits()
+        {
+            // An equal-width integer view reads the held value itself
+            // whenever that value fits the view's carrier.
+            let underlying = Lineage {
+                root: single.root,
+                segments: prefix.to_vec(),
+            };
+            let mut budget = self.snapshot_budget();
+            let reached = self.reaching(
+                references,
+                tables,
+                Asked::Contents(&underlying),
+                point,
+                &mut budget,
+                concerns,
+            )?;
+            let Some((held, held_type)) = self.reached_scalar_term(tables, reached, concerns)?
+            else {
+                return Ok(None);
+            };
+            if held_type != *stored_scalar {
+                return Ok(None);
+            }
+            let cast = ScalarTerm::IntegerExactCast {
+                source_type: from,
+                target_type: to,
+                operand: Box::new(held),
+            };
+            let Ok(Some(goal)) = terminal_semantics::CanonicalScalarGoal::for_term(&cast) else {
+                return Ok(None);
+            };
+            let Ok(fits) = goal.kernel_proposition() else {
+                return Ok(None);
+            };
+            let equal = Proposition::Equal(ScalarTerm::value(result_id, result_type), cast);
+            return Ok(Some(Proposition::Disjunction(vec![
+                Proposition::Conjunction(vec![fits.clone(), equal]),
+                Proposition::Implication {
+                    premise: Box::new(fits),
+                    conclusion: Box::new(Proposition::Falsehood),
+                },
+            ])));
+        }
         let Some(pair) =
             terminal_semantics::ScalarRepresentationViewPair::classify(*stored_scalar, result_type)
         else {

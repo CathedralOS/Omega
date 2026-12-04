@@ -82,7 +82,7 @@ The corpus gate over the 24 fixtures (`--filter named_const_callable_family`, jo
 
 ## What remains open
 
-- The checker refuses every program of this family: `measure` declares static parameters and `CountedCallback<Count>` declares none, so the binder match fails. Whether a generic machine may fill such a binder by instantiation is [owner question 4](../../../../OWNER_QUESTIONS.md#open-questions).
+- The checker refuses every program of this family: `measure` declares static parameters and `CountedCallback<Count>` declares none, so the binder match fails. Whether a generic machine may fill such a binder by instantiation is [the open callback-instantiation question](../../../../../OWNER_QUESTIONS.md#generic-machine-callback-instantiation).
 - A caller still cannot read the result of an evidence-dispatched call directly
   (`hold(picked)` with `requires picked == 7` is refused even for
   `choose<Seven>(1, 2)` where `Seven::pick` returns 7).

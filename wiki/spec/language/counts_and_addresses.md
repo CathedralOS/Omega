@@ -15,11 +15,17 @@ Zero is a valid numeric `address` on every target, so the proof checker knows
 implies `n > 0`. The target's address model sets the upper bound. Numeric bounds
 grant no memory access.
 
-Omega has no `usize` or `isize` carriers, and no global width equality or
-ordering links counts to addresses. A count can exceed a target's address space,
-or an address can be wider than `u64`. Treating a count as address geometry
-requires a site-specific fit proof; unrelated magnitudes need no address
-interpretation.
+Omega has no `usize` or `isize` carriers, and `address` remains a distinct type
+from integer counts with no implicit coercion. At compile time, the selected
+compilation route supplies `address`'s concrete carrier width (`2^64` on 64-bit
+targets, `2^32` on a 32-bit target, and so on), and ordinary `as` fit proofs
+check directly against that route's carrier endpoints: `u64 as address` and
+`address as u64` need no `requires address::Bound == ...` premise on 64-bit
+targets, whereas narrowing (`address as u32`, signed sources, `u128`, or
+`u64 as address` on a narrower target) still requires a site-specific fit proof
+at the cast. Writing an explicit `requires address::Bound == ...` remains
+permitted when a package wants to pin a specific address model. Unrelated
+magnitudes need no address interpretation.
 
 Compiler-facing nonnegative schema sizes, lengths, counts, and indices likewise
 use `u64`, never signed integers or `address`; signed offsets and addends stay

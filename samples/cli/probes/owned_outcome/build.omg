@@ -1,10 +1,13 @@
 use main.omg as app;
 use {omega}/build/dependency.omg;
+use {omega}/language/core/process_exit.omg;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "owned_outcome" };
-    let system_registration: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Bundled { name: "system" }));
-    Build::accept_boundary::<|app|::Issuer>(builder);
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let system_reach: [BoundaryServiceReference; 1] = [Build::service::<|process_exit|::ProcessExit>(builder)];
+    _ = |dependency|::add(builder, system, @system_reach[..]);
+    Build::accept_boundary::<|app|::Provider>(builder);
     Build::select_provider::<|app|::Issuer, |app|::Provider>(builder, linux_arm64);
     Build::select_provider::<|app|::Issuer, |app|::Provider>(builder, linux_x86_64);
     Build::select_provider::<|app|::Issuer, |app|::Provider>(builder, macos_arm64);

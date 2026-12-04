@@ -26,7 +26,7 @@ A reader should be able to tell what changed, what still fails, and how to check
 | How fast was it? | Use a release-profile compiler and runtime-input workloads for throughput claims (not constant-input optimizer subjects). Name the timed operation, build profile, host and cache conditions, and separate a compiler build, compiling the program and running the native binary. |
 | Can another reader repeat it? | Exact revision, repository commands (`mbx xtask sample-gate`, `omega build --compare-tests`, `omega-bench`), inputs, raw evidence location and digest. For a speedup, measure both revisions on the same workload and host, check output each time and report the paired differences. |
 
-The [benchmark runner](../../../tools/benchmark/README.md) can chart a completed comparison directly from its journal. Keep the summary in a dated folder here and share raw outputs separately.
+The standardized pure-Omega Psi compiler benchmark runner lives in [tools/bench/README.md](../../../tools/bench/README.md) (`suite/v1`, two-pass OS wall/CPU/RSS + `--timings-tsv` stage throughput and `diff`). For paired A/B executable comparisons and HTML charts from retained journals, see [tools/benchmark/README.md](../../../tools/benchmark/README.md). Keep the summary in a dated folder here and share raw outputs separately.
 
 - [Public compiler report (2026-12-01, `macos_arm64`)](public_compiler_report_2026_12_01/README.md):
   release-profile compiler and runtime-input measurements, Stage 06 view-index

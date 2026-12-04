@@ -1514,6 +1514,9 @@ fn promote_function(
         &folded_ext_load_ids,
     );
 
+    // Hoist loop-invariant constants and bit-transfers out of call-free natural loops.
+    licm::hoist_loop_invariants(function, &multi_def_vregs);
+
     // AArch64 NEON register-level fusion (mla.4s, sqrshrn/sqrshrn2) runs after
     // dead local stores are eliminated so promoted vregs have single-use counts.
     if cleanup::fuse_neon_reg_ops(function, environment, packed_keys, &multi_def_vregs) {
@@ -1575,6 +1578,7 @@ mod block_promotion;
 mod block_state;
 mod cleanup;
 mod external_coalescing;
+mod licm;
 mod scalar_float_promotion;
 mod slot_analysis;
 

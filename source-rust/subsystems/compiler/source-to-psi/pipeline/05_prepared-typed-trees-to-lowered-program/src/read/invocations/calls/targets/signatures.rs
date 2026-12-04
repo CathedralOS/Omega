@@ -535,6 +535,33 @@ impl<'t> Program<'t> {
             if !free.is_empty()
                 && let Some(actual) = read.last().and_then(|argument| argument.result)
             {
+                // A by-value record argument: a borrowed formal's regions
+                // were already matched against the loan above.
+                if borrowed.is_none()
+                    && let Some((callee_lifetime, known, conflicting)) =
+                        self.conflicting_lifetime_parameters(&free, *declared, actual, &bound)
+                {
+                    let name = |parameter| {
+                        crate::source_state::type_identity::lifetime_parameter_name(
+                            self.typed, parameter,
+                        )
+                        .map_or_else(|| "_".to_owned(), |name| name.as_str().to_owned())
+                    };
+                    let argument = read.last().expect("the argument was just read");
+                    return Err(crate::reject(
+                        id,
+                        argument_source(argument),
+                        format!(
+                            "this call needs `{}`'s lifetime `'{}` to be both `'{}` and `'{}`, which are distinct lifetimes",
+                            self.typed
+                                .symbols
+                                .display_path(callee_lifetime.declaration, "::"),
+                            name(callee_lifetime).trim_start_matches('\''),
+                            name(known).trim_start_matches('\''),
+                            name(conflicting).trim_start_matches('\''),
+                        ),
+                    ));
+                }
                 self.unify(id, &free, *declared, actual, &mut bound)?;
             }
         }

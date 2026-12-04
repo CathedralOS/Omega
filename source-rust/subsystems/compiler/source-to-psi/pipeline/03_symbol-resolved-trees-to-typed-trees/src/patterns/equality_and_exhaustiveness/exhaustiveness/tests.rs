@@ -41,6 +41,25 @@ fn separately_evaluated_calls_do_not_prove_dispatch_coverage() {
 }
 
 #[test]
+fn a_case_its_default_domain_refutes_at_the_subject_type_needs_no_arm() {
+    // data_and_literals.md, "Case constraints": on `Value<bool>` the type
+    // equation leaves `Integer` impossible, so the dispatch is exhaustive.
+    let value = "data Value<T> requires ((self in Value::Integer) && T == i32) || ((self in Value::Boolean) && T == bool) { case Integer(value: T); case Boolean(value: T); }";
+    let program = resolve(&format!(
+        "{value} machine covered() {{ let v: Value<bool> = Value::Boolean {{ value: true }}; transition v {{ Value::Boolean {{ value }} -> {{}} }} }}"
+    ));
+    validate_case_dispatch_exhaustiveness_in(&program, &TypingCohort::default())
+        .expect("the refuted case owes no arm");
+    // The other instance keeps `Boolean` impossible but owes `Integer`.
+    let program = resolve(&format!(
+        "{value} machine uncovered() {{ let v: Value<i32> = Value::Integer {{ value: 1 }}; transition v {{ Value::Boolean {{ value }} -> {{}} }} }}"
+    ));
+    let error = validate_case_dispatch_exhaustiveness_in(&program, &TypingCohort::default())
+        .expect_err("the instance's own case still needs an arm");
+    assert!(error.message.contains("Value::Integer"), "{error:?}");
+}
+
+#[test]
 fn capturing_a_call_result_or_adding_a_wildcard_closes_coverage() {
     for text in [
         "machine flag() -> bool { false } machine covered() { let value: bool = flag(); transition { value == true -> {}, value == false -> {} } }",

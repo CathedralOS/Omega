@@ -192,6 +192,15 @@ Linux x86-64 native and Terminal Psi agreement for the positive and source
 rejection for the twin; the other hosted targets keep their authored rows,
 unexecuted here.
 
+## Windows x86-64 qualification
+
+At `4d3a189e8425`, the Windows x86-64 sample gate ran both open-const
+families. In this family all ten positive projects had native/Psi agreement,
+including the target-body program that checks the x86 tag 17. All nine
+invalid twins matched their pinned diagnostics. The entire family directory
+at that revision matches the current sample inputs, including both target
+Builds and every rejection file. [Windows run](https://github.com/CathedralOS/Omega/pull/8335)
+
 ## macOS x86_64 qualification
 
 Measured on `macos_x86_64` with the current-source release producer built from

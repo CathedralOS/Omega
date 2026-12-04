@@ -73,7 +73,7 @@ requires
     main.state.multiplier = m;
 }
 
-machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
     |console|::Console::write_line("nested_counters: mutating struct-in-struct fields across sub-machine calls");
     set_value(main, 10);
     set_bonus(main, 20);
@@ -88,56 +88,56 @@ machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |pro
         _ -> blocks? bad_value(main)
     }
 
-    machine bad_value(main: @mutable Main) blocks? {
+    machine bad_value(main: @mutable Main) blocks? terminates? {
         |console|::Console::write_line("FAIL: wrong nested value field (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(71);
     }
 
-    machine check_bonus(main: @mutable Main) blocks? {
+    machine check_bonus(main: @mutable Main) blocks? terminates? {
         transition main.state.inner.bonus == 20 {
             true -> blocks? check_count(main),
             _ -> blocks? bad_bonus(main)
         }
     }
 
-    machine bad_bonus(main: @mutable Main) blocks? {
+    machine bad_bonus(main: @mutable Main) blocks? terminates? {
         |console|::Console::write_line("FAIL: wrong nested bonus field (exit 72)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(72);
     }
 
-    machine check_count(main: @mutable Main) blocks? {
+    machine check_count(main: @mutable Main) blocks? terminates? {
         transition main.state.count == 2 {
             true -> blocks? check_multiplier(main),
             _ -> blocks? bad_count(main)
         }
     }
 
-    machine bad_count(main: @mutable Main) blocks? {
+    machine bad_count(main: @mutable Main) blocks? terminates? {
         |console|::Console::write_line("FAIL: wrong counter value (exit 73)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(73);
     }
 
-    machine check_multiplier(main: @mutable Main) blocks? {
+    machine check_multiplier(main: @mutable Main) blocks? terminates? {
         transition main.state.multiplier == 5 {
             true -> blocks? compute_result(main),
             _ -> blocks? bad_multiplier(main)
         }
     }
 
-    machine bad_multiplier(main: @mutable Main) blocks? {
+    machine bad_multiplier(main: @mutable Main) blocks? terminates? {
         |console|::Console::write_line("FAIL: wrong nested multiplier field (exit 75)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(75);
     }
 
-    machine compute_result(main: @mutable Main) blocks? {
+    machine compute_result(main: @mutable Main) blocks? terminates? {
         // result = inner.value + inner.bonus + count * multiplier
         //        = 40 + 20 + 2 * 5 = 70
         let result: i32 = main.state.inner.value + main.state.inner.bonus
@@ -148,14 +148,14 @@ machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |pro
         }
     }
 
-    machine bad_result(main: @mutable Main) blocks? {
+    machine bad_result(main: @mutable Main) blocks? terminates? {
         |console|::Console::write_line("FAIL: wrong combined result (exit 74)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(74);
     }
 
-    machine good(main: @mutable Main) blocks? {
+    machine good(main: @mutable Main) blocks? terminates? {
         |console|::Console::write_line("PASS: 40 + 20 + 2*5 = 70 from nested fields (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -164,7 +164,7 @@ machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |pro
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
     let mutable entry_storage: Main;
     blocks? exercise(@mutable entry_storage);
 }

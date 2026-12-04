@@ -587,14 +587,16 @@ public machine term_structurally_equal(la: @|lvl|::LevelArena, ta: @TermArena, l
         }
     }
     machine eq_cl_one(la: @|lvl|::LevelArena, ta: @TermArena, ls: u32, rs: u32, i: u32, n: u32) -> bool terminates? {
-        transition ls < MAX_CONST_LEVELS && rs < MAX_CONST_LEVELS && i < MAX_CONST_LEVELS && i < MAX_CONST_LEVELS - ls && i < MAX_CONST_LEVELS - rs {
+        transition ls < MAX_CONST_LEVELS && rs < MAX_CONST_LEVELS && i < MAX_CONST_LEVELS && i < MAX_CONST_LEVELS - ls && i < MAX_CONST_LEVELS - rs && ls + i < 4096 && rs + i < 4096 {
             true -> eq_cl_cmp(la, ta, ls, rs, i, n),
             _ -> false
         }
     }
     machine eq_cl_cmp(la: @|lvl|::LevelArena, ta: @TermArena, ls: u32, rs: u32, i: u32, n: u32) -> bool
-    requires ls < 4096, rs < 4096, i < 4096, i < 4096 - ls, i < 4096 - rs terminates? {
-        transition |lvl|::levels_equal(la, ta.const_levels[ls + i], ta.const_levels[rs + i]) {
+    requires ls < 4096, rs < 4096, i < 4096, ls + i < 4096, rs + i < 4096 terminates? {
+        let li: u32 = ls + i;
+        let ri: u32 = rs + i;
+        transition li < 4096 && ri < 4096 && |lvl|::levels_equal(la, ta.const_levels[li], ta.const_levels[ri]) {
             true -> eq_const_lvls(la, ta, ls, rs, i + 1, n),
             _ -> false
         }

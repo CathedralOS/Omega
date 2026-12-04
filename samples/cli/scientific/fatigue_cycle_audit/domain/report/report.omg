@@ -7,32 +7,32 @@ public data Report {}
 
 // Fixed-width decimal columns avoid floating projection and preserve exact
 // rational numerators. Every reachable number is below 10000.
-machine number(number: u64 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {
-    |console|::Console::write_byte(((number / 1000) % 10 + 48) as i32);
-    |console|::Console::write_byte(((number / 100) % 10 + 48) as i32);
-    |console|::Console::write_byte(((number / 10) % 10 + 48) as i32);
+machine number(number: u64 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput terminates? {
+    |console|::Console::write_byte(((number / 1000) % 10 + 48) as - |numeric_policy|::Wrapping as i32);
+    |console|::Console::write_byte(((number / 100) % 10 + 48) as - |numeric_policy|::Wrapping as i32);
+    |console|::Console::write_byte(((number / 10) % 10 + 48) as - |numeric_policy|::Wrapping as i32);
     |console|::Console::write_byte((number % 10 + 48) as - |numeric_policy|::Wrapping as i32);
 }
 
-public machine write(audit: @mutable |cycles|::Audit) reaches |process_authority|::StandardOutput {
+public machine write(audit: @mutable |cycles|::Audit) reaches |process_authority|::StandardOutput terminates? {
     |console|::Console::write_line("range,half_units,damage_numerator,damage_denominator,cumulative_numerator");
     audit.index = 0;
-    audit.current = 0;
+    audit.current = 0 as + |numeric_policy|::Wrapping;
     transition { _ -> loop(audit) }
-    machine loop(audit: @mutable |cycles|::Audit) {
+    machine loop(audit: @mutable |cycles|::Audit) terminates? {
         transition audit.index < audit.cycle_count && audit.index < 16 { true -> row(audit), false -> total(audit) }
     }
-    machine row(audit: @mutable |cycles|::Audit) {
+    machine row(audit: @mutable |cycles|::Audit) terminates? {
         audit.range = audit.ranges[audit.index];
         audit.weight = audit.weights[audit.index];
         audit.middle = audit.range * audit.weight;
         transition audit.exponent == 2 { true -> square(audit), false -> emit(audit) }
     }
-    machine square(audit: @mutable |cycles|::Audit) {
+    machine square(audit: @mutable |cycles|::Audit) terminates? {
         audit.middle = audit.middle * audit.range;
         transition { _ -> emit(audit) }
     }
-    machine emit(audit: @mutable |cycles|::Audit) {
+    machine emit(audit: @mutable |cycles|::Audit) terminates? {
         audit.current = audit.current + audit.middle;
         number(audit.range);
         |console|::Console::write_byte(44);
@@ -46,11 +46,11 @@ public machine write(audit: @mutable |cycles|::Audit) reaches |process_authority
         |console|::Console::write_byte(10);
         transition audit.index < 16 { true -> next(audit), false -> total(audit) }
     }
-    machine next(audit: @mutable |cycles|::Audit) {
+    machine next(audit: @mutable |cycles|::Audit) terminates? {
         audit.index = audit.index + 1;
         transition { _ -> loop(audit) }
     }
-    machine total(audit: @mutable |cycles|::Audit) {
+    machine total(audit: @mutable |cycles|::Audit) terminates? {
         |console|::Console::write("total,");
         number(audit.total);
         |console|::Console::write_byte(44);

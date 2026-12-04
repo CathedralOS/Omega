@@ -1,0 +1,18 @@
+machine OmegaScalarCompiler::emit_constant_image(@mutable self) -> i32 {
+    transition self.tape.begin_literal_span(self.constant_image.length) {
+        1 -> image()
+        _ -> return 0
+    }
+    machine image() {
+        self.constant_image.address = self.tape.length;
+        transition true { true -> copy(0, self.tape.length + self.constant_image.length) }
+    }
+    machine copy(index: i32, end: i32) {
+        transition self.tape.length < end { true -> write(index, end) _ -> return 1 }
+    }
+    machine write(index: i32, end: i32) {
+        self.tape.bytes[self.tape.length] = self.constant_image.bytes[index];
+        self.tape.length = self.tape.length + 1;
+        transition true { true -> copy(index + 1, end) }
+    }
+}

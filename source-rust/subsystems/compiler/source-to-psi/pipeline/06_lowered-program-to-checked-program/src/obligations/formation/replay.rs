@@ -576,6 +576,7 @@ impl ReplayScope<'_> {
     pub(crate) fn publish_crash_routes(
         &mut self,
         machine: MachineId,
+        narrowing: crate::crashes::Narrowing,
         routes: Vec<terminal_psi::CrashRouteBucket>,
         incoming: &crate::crashes::IncomingCalls,
         activity: &mut crate::ProofSearchActivity,
@@ -583,7 +584,14 @@ impl ReplayScope<'_> {
         // Crash route publication only updates `contract.crash_routes` and
         // caller `crash_continuations`. None of `MachineProofInputs`,
         // `JoinPlan`, or `ModuleAnalyses` depend on crash routes.
-        crate::crashes::publish(self.elaboration, machine, routes, incoming, activity)
+        crate::crashes::publish(
+            self.elaboration,
+            machine,
+            narrowing,
+            routes,
+            incoming,
+            activity,
+        )
     }
 
     pub(crate) fn require(

@@ -19,3 +19,4 @@ predicate-missing-comma	refuse	1	0	_
 predicate-unproved-coverage	refuse	2	0	->42
 predicate-checked-arrival	exit	42
 predicate-failed-guard-kills-entry-fact	refuse	2	0	machine choose
+boolean-subject-short-circuit	exit	42

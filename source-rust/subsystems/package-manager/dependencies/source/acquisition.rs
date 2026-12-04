@@ -46,8 +46,22 @@ impl LocalWorkspaceMembers {
     }
 }
 
+pub(super) enum AcquisitionStorage<'operation> {
+    Ready(&'operation SourceResolver),
+    Lazy(&'operation crate::dependencies::prepare_project::LazyProjectStorage),
+}
+
+impl<'operation> AcquisitionStorage<'operation> {
+    pub(super) fn get(&self) -> Result<&'operation SourceResolver, String> {
+        match self {
+            Self::Ready(storage) => Ok(storage),
+            Self::Lazy(lazy) => lazy.get(),
+        }
+    }
+}
+
 pub struct BuildSourceAcquisitions<'operation> {
-    pub(super) storage: &'operation SourceResolver,
+    pub(super) storage: AcquisitionStorage<'operation>,
     pub(super) options: GitResolutionOptions<'operation>,
     root_request: PackageRootSourceRequest,
     locked_source: Option<&'operation CanonicalSourceClosureSubject>,
@@ -83,6 +97,22 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
 
     pub(crate) fn new(
         storage: &'operation SourceResolver,
+        options: GitResolutionOptions<'operation>,
+        root_request: PackageRootSourceRequest,
+    ) -> Self {
+        Self::from_storage(AcquisitionStorage::Ready(storage), options, root_request)
+    }
+
+    pub(crate) fn with_lazy_storage(
+        storage: &'operation crate::dependencies::prepare_project::LazyProjectStorage,
+        options: GitResolutionOptions<'operation>,
+        root_request: PackageRootSourceRequest,
+    ) -> Self {
+        Self::from_storage(AcquisitionStorage::Lazy(storage), options, root_request)
+    }
+
+    fn from_storage(
+        storage: AcquisitionStorage<'operation>,
         options: GitResolutionOptions<'operation>,
         root_request: PackageRootSourceRequest,
     ) -> Self {
@@ -414,13 +444,11 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
             .options
             .exact_revision(request)
             .map_err(|error| error.to_string())?;
-        self.storage
+        let storage = self.storage.get()?;
+        storage
             .verify_path_identity()
             .map_err(|error| error.to_string())?;
-        let primary_git = self
-            .storage
-            .primary_git()
-            .map_err(|error| error.to_string())?;
+        let primary_git = storage.primary_git().map_err(|error| error.to_string())?;
         let source = if let Some(recorded) = recorded {
             resolve_git_source_at_revision_in_lane(
                 primary_git,
@@ -428,7 +456,7 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
                 &recorded.commit,
                 recorded.tree.as_ref(),
                 recorded.acquisition,
-                self.storage.git_sources(),
+                storage.git_sources(),
                 limits,
             )
         } else {
@@ -436,12 +464,12 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
                 primary_git,
                 request,
                 None,
-                self.storage.git_sources(),
+                storage.git_sources(),
                 limits,
             )
         }
         .map_err(|error| error.to_string())?;
-        self.storage
+        storage
             .verify_path_identity()
             .map_err(|error| error.to_string())?;
         self.git_sources.push((request.clone(), source.clone()));

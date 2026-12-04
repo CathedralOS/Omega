@@ -19,10 +19,20 @@ pub(crate) fn is_primitive_reference(
     parameter: &terminal_psi::StructuralParameterDeclaration,
     types: &StructuralLayouts<'_>,
 ) -> bool {
+    parameter.qualifications.is_empty()
+        && parameter.projected_qualifications.is_empty()
+        && is_primitive_referent(parameter, types)
+}
+
+/// A borrowed formal whose referent is one native primitive scalar, whatever
+/// domains it names. Domains are checked memberships with no representation,
+/// so a qualified formal still lends the scalar's own storage.
+pub(crate) fn is_primitive_referent(
+    parameter: &terminal_psi::StructuralParameterDeclaration,
+    types: &StructuralLayouts<'_>,
+) -> bool {
     parameter.multiplicity == StructuralMultiplicity::Unrestricted
         && parameter.access != StructuralAccess::Owned
-        && parameter.qualifications.is_empty()
-        && parameter.projected_qualifications.is_empty()
         && types
             .get(parameter.structural_type)
             .is_some_and(|declaration| {

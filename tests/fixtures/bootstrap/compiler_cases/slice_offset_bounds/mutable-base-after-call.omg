@@ -1,0 +1,11 @@
+machine reset(cell: @mutable u64) { $cell = 18446744073709551615u64; }
+machine changes(cell: @mutable u64) -> bool { reset(cell); false }
+machine read(cell: @mutable u64) -> u8 {
+    transition {
+        $cell >= 100 -> 7,
+        changes(cell) -> 9,
+        $cell + 1 < 100 -> 42,
+        _ -> 7
+    }
+}
+machine main() -> u8 {let mutable value: u64 = 1; read(@mutable value)}

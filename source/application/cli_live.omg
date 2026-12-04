@@ -43,6 +43,7 @@ use {omega_package_manager}/txn_journal.omg as ptxn;
 use {compiler_math_kernel}/levels.omg as mlvl;
 use {compiler_math_kernel}/certificate.omg as mcert;
 use cli.omg as cli;
+use executable_output.omg as executable_output;
 use cli_spec.omg as cli_spec;
 use diagnostics.omg as diag;
 use project_loader.omg as loader;
@@ -383,6 +384,7 @@ machine handle_build(
 reaches |process_authority|::StandardOutput
       + |fsauth|::FilesystemContentRead
       + |fsauth|::FilesystemContentWrite
+      + |fsauth|::FilesystemMetadataQuery
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation terminates? {
     let mutable out: |emit|::OutputBuffer;
@@ -403,6 +405,7 @@ reaches |process_authority|::StandardOutput
     reaches |process_authority|::StandardOutput
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         let pe_ok: bool = |pe64|::emit_pe64(out, main_id, img);
@@ -420,6 +423,7 @@ reaches |process_authority|::StandardOutput
     reaches |process_authority|::StandardOutput
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         transition |bytes|::no_nul(out_path) {
@@ -436,11 +440,12 @@ reaches |process_authority|::StandardOutput
     reaches |process_authority|::StandardOutput
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
-        let wr: |fs|::UnitResult = blocks? |cli|::cli_host_write_file(out_path as + |fshost|::Path, @img.bytes[0..img.len]);
-        transition wr {
-            |fs|::UnitResult::Ok -> ok_out(path, out_path),
+        let ok: bool = blocks? |executable_output|::write_image(out_path as + |fshost|::Path, @img.bytes[0..img.len]);
+        transition ok {
+            true -> ok_out(path, out_path),
             _ -> report_simple_fail("build", path, "io_write", "cannot write output file")
         }
     }
@@ -468,6 +473,7 @@ machine read_and_exec(
 reaches |process_authority|::StandardOutput
       + |fsauth|::FilesystemContentRead
       + |fsauth|::FilesystemContentWrite
+      + |fsauth|::FilesystemMetadataQuery
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation terminates? {
     transition |bytes|::no_nul(path) {
@@ -489,6 +495,7 @@ reaches |process_authority|::StandardOutput
     reaches |process_authority|::StandardOutput
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         let io_res: |fs|::IoResult = blocks? |cli|::cli_host_read_file(path as + |fshost|::Path, @mutable src_buf[..], CLI_SRC_CAP);
@@ -512,6 +519,7 @@ reaches |process_authority|::StandardOutput
     reaches |process_authority|::StandardOutput
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         transition count <= 65536 {
@@ -532,6 +540,7 @@ reaches |process_authority|::StandardOutput
     reaches |process_authority|::StandardOutput
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         transition cmd {
@@ -556,6 +565,7 @@ blocks?
 reaches |process_authority|::StandardOutput
       + |fsauth|::FilesystemContentRead
       + |fsauth|::FilesystemContentWrite
+      + |fsauth|::FilesystemMetadataQuery
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation terminates? {
     let raw_end: u64 = trim_end(line, raw_len);
@@ -580,6 +590,7 @@ reaches |process_authority|::StandardOutput
     reaches |process_authority|::StandardOutput
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         // Ignore comment lines starting with '#'.
@@ -602,6 +613,7 @@ reaches |process_authority|::StandardOutput
     reaches |process_authority|::StandardOutput
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         let raw_e0: u64 = scan_tok_end(line, s0, end_pos);
@@ -642,6 +654,7 @@ reaches |process_exit|::ProcessExit
       + |process_authority|::StandardOutput
       + |fsauth|::FilesystemContentRead
       + |fsauth|::FilesystemContentWrite
+      + |fsauth|::FilesystemMetadataQuery
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation {
     let mutable ts: |lex|::TokenStream;
@@ -671,6 +684,7 @@ reaches |process_exit|::ProcessExit
           + |process_authority|::StandardOutput
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation {
         let rr: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable line_buf[..]);
@@ -698,6 +712,7 @@ reaches |process_exit|::ProcessExit
           + |process_authority|::StandardOutput
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation {
         let len: u64 = match count <= 512 { true -> count, _ -> 512 };
@@ -723,6 +738,7 @@ reaches |process_exit|::ProcessExit
           + |process_authority|::StandardOutput
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation {
         transition count > 0 {
@@ -1948,6 +1964,7 @@ blocks?
 reaches |process_authority|::StandardError
       + |fsauth|::FilesystemContentRead
       + |fsauth|::FilesystemContentWrite
+      + |fsauth|::FilesystemMetadataQuery
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation terminates? {
     let eff_target: u8 = match target == |cli|::TGT_NONE {
@@ -1986,6 +2003,7 @@ reaches |process_authority|::StandardError
     reaches |process_authority|::StandardError
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         transition eff_target {
@@ -2013,6 +2031,7 @@ reaches |process_authority|::StandardError
     reaches |process_authority|::StandardError
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         let mutable img: |elf64|::Elf64Image;
@@ -2037,6 +2056,7 @@ reaches |process_authority|::StandardError
     reaches |process_authority|::StandardError
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         let mutable img: |elf64_arm64|::Elf64Arm64Image;
@@ -2061,6 +2081,7 @@ reaches |process_authority|::StandardError
     reaches |process_authority|::StandardError
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         let mutable img: |macho64_arm64|::MachO64Arm64Image;
@@ -2085,6 +2106,7 @@ reaches |process_authority|::StandardError
     reaches |process_authority|::StandardError
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         let mutable img: |macho64_arm64|::MachO64Arm64Image;
@@ -2109,6 +2131,7 @@ reaches |process_authority|::StandardError
     reaches |process_authority|::StandardError
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         let mutable img: |pe64|::Pe64Image;
@@ -2129,6 +2152,7 @@ reaches |process_authority|::StandardError
         reaches |process_authority|::StandardError
               + |fsauth|::FilesystemContentRead
               + |fsauth|::FilesystemContentWrite
+              + |fsauth|::FilesystemMetadataQuery
               + |fsauth|::FilesystemMetadataMutation
               + |fsauth|::FilesystemNamespaceMutation terminates? {
             let pe_ok: bool = |pe64|::emit_pe64(out, main_id, img);
@@ -2153,6 +2177,7 @@ reaches |process_authority|::StandardError
         reaches |process_authority|::StandardError
               + |fsauth|::FilesystemContentRead
               + |fsauth|::FilesystemContentWrite
+              + |fsauth|::FilesystemMetadataQuery
               + |fsauth|::FilesystemMetadataMutation
               + |fsauth|::FilesystemNamespaceMutation terminates? {
             let mutable view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 66560, 0);
@@ -2178,6 +2203,7 @@ reaches |process_authority|::StandardError
     reaches |process_authority|::StandardError
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         let mutable img: |pe64_arm64|::Pe64Arm64Image;
@@ -2201,6 +2227,7 @@ reaches |process_authority|::StandardError
     reaches |process_authority|::StandardError
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         let v_err: u8 = match validator_mask != 0 {
@@ -2224,6 +2251,7 @@ reaches |process_authority|::StandardError
     reaches |process_authority|::StandardError
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         transition |bytes|::no_nul(out_path) {
@@ -2244,11 +2272,12 @@ reaches |process_authority|::StandardError
     reaches |process_authority|::StandardError
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
-        let wr: |fs|::UnitResult = blocks? |cli|::cli_host_write_file(out_path as + |fshost|::Path, data);
-        transition wr {
-            |fs|::UnitResult::Ok -> 0,
+        let ok: bool = blocks? |executable_output|::write_image(out_path as + |fshost|::Path, data);
+        transition ok {
+            true -> 0,
             _ -> {
                 report_err_simple("build", out_path, "cannot write output file");
                 1
@@ -2273,6 +2302,7 @@ blocks?
 reaches |process_authority|::StandardError
       + |fsauth|::FilesystemContentRead
       + |fsauth|::FilesystemContentWrite
+      + |fsauth|::FilesystemMetadataQuery
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation terminates? {
     blocks? walk_targets(av, plan, path, src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, 1, ts, prog)
@@ -2294,6 +2324,7 @@ reaches |process_authority|::StandardError
     reaches |process_authority|::StandardError
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         transition tgt <= 6 {
@@ -2320,6 +2351,7 @@ reaches |process_authority|::StandardError
     reaches |process_authority|::StandardError
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         let want: bool = (plan.target_mask & (|cli|::target_bit(tgt) as u64)) != 0;
@@ -2347,6 +2379,7 @@ reaches |process_authority|::StandardError
     reaches |process_authority|::StandardError
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         let fname: @[u8] = match tgt {
@@ -2389,6 +2422,7 @@ reaches |process_authority|::StandardError
     reaches |process_authority|::StandardError
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         let mutable out_buf: [u8; 512];
@@ -2500,6 +2534,7 @@ reaches |process_authority|::StandardOutput
       + |process_authority|::StandardError
       + |fsauth|::FilesystemContentRead
       + |fsauth|::FilesystemContentWrite
+      + |fsauth|::FilesystemMetadataQuery
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation terminates? {
     // Leaf 1: compile & emit native executable, then verify on-disk executable header magic.
@@ -3729,6 +3764,7 @@ reaches |process_authority|::StandardOutput
       + |process_authority|::StandardError
       + |fsauth|::FilesystemContentRead
       + |fsauth|::FilesystemContentWrite
+      + |fsauth|::FilesystemMetadataQuery
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation
       + |time_host|::TimeHost terminates? {
@@ -4009,6 +4045,7 @@ reaches |process_authority|::StandardOutput
           + |process_authority|::StandardError
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         let is_scan: bool = plan.cmd == SCMD_LOCAL_SCAN;
@@ -4077,6 +4114,7 @@ reaches |process_authority|::StandardOutput
               + |process_authority|::StandardError
               + |fsauth|::FilesystemContentRead
               + |fsauth|::FilesystemContentWrite
+              + |fsauth|::FilesystemMetadataQuery
               + |fsauth|::FilesystemMetadataMutation
               + |fsauth|::FilesystemNamespaceMutation terminates? {
             let mutable st: |loader|::StreamPassStats;
@@ -4186,6 +4224,7 @@ reaches |process_authority|::StandardOutput
         reaches |process_authority|::StandardError
               + |fsauth|::FilesystemContentRead
               + |fsauth|::FilesystemContentWrite
+              + |fsauth|::FilesystemMetadataQuery
               + |fsauth|::FilesystemMetadataMutation
               + |fsauth|::FilesystemNamespaceMutation terminates? {
             let clen: u64 = out_view.len;
@@ -4207,16 +4246,16 @@ reaches |process_authority|::StandardOutput
         reaches |process_authority|::StandardError
               + |fsauth|::FilesystemContentRead
               + |fsauth|::FilesystemContentWrite
+              + |fsauth|::FilesystemMetadataQuery
               + |fsauth|::FilesystemMetadataMutation
               + |fsauth|::FilesystemNamespaceMutation terminates? {
-            let opened: |fs|::OpenResult = blocks? |fs|::Filesystem::create(out_path as + |fshost|::Path);
-            transition opened {
-                |fs|::OpenResult::Ok { file } -> {
-                    let ok1: bool = blocks? stream_write_all(file, part1, 0, part1.length);
-                    let ok2: bool = ok1 && blocks? stream_write_all(file, part2, 0, part2.length);
-                    let closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
-                    let close_ok: bool = match closed { |fs|::UnitResult::Ok -> true, _ -> false };
-                    match ok2 && close_ok {
+            let mutable stage: |executable_output|::StagedImage;
+            transition blocks? |executable_output|::begin(out_path as + |fshost|::Path, @mutable stage) {
+                true -> {
+                    let ok1: bool = blocks? |executable_output|::write_bytes(stage.file, part1);
+                    let ok2: bool = ok1 && blocks? |executable_output|::write_bytes(stage.file, part2);
+                    let published: bool = blocks? |executable_output|::finish(@stage, out_path as + |fshost|::Path, ok2);
+                    match published {
                         true -> 0,
                         _ -> { report_err_simple("build", out_path, "cannot write output file"); 1 }
                     }
@@ -4238,6 +4277,7 @@ reaches |process_authority|::StandardOutput
         reaches |process_authority|::StandardError
               + |fsauth|::FilesystemContentRead
               + |fsauth|::FilesystemContentWrite
+              + |fsauth|::FilesystemMetadataQuery
               + |fsauth|::FilesystemMetadataMutation
               + |fsauth|::FilesystemNamespaceMutation terminates? {
             let clen: u64 = out_view.len;
@@ -4292,6 +4332,7 @@ reaches |process_authority|::StandardOutput
         reaches |process_authority|::StandardError
               + |fsauth|::FilesystemContentRead
               + |fsauth|::FilesystemContentWrite
+              + |fsauth|::FilesystemMetadataQuery
               + |fsauth|::FilesystemMetadataMutation
               + |fsauth|::FilesystemNamespaceMutation terminates? {
             let clen: u64 = out_view.len;
@@ -4333,18 +4374,19 @@ reaches |process_authority|::StandardOutput
         reaches |process_authority|::StandardError
               + |fsauth|::FilesystemContentRead
               + |fsauth|::FilesystemContentWrite
+              + |fsauth|::FilesystemMetadataQuery
               + |fsauth|::FilesystemMetadataMutation
               + |fsauth|::FilesystemNamespaceMutation terminates? {
-            let opened: |fs|::OpenResult = blocks? |fs|::Filesystem::create(out_path as + |fshost|::Path);
-            transition opened {
-                |fs|::OpenResult::Ok { file } -> blocks? do_write_macho(out_path, file, lay, hdr_page, pref, code, sig_hdr),
+            let mutable stage: |executable_output|::StagedImage;
+            transition blocks? |executable_output|::begin(out_path as + |fshost|::Path, @mutable stage) {
+                true -> blocks? do_write_macho(out_path as + |fshost|::Path, @stage, lay, hdr_page, pref, code, sig_hdr),
                 _ -> { report_err_simple("build", out_path, "cannot create output file"); 1 }
             }
         }
 
         machine do_write_macho(
-            out_path: @[u8],
-            file: |fs|::File,
+            out_path: @[u8] in |fshost|::Path,
+            stage: @|executable_output|::StagedImage,
             lay: |macho64_arm64|::MachO64StreamLayout,
             hdr_page: @[u8; 4096],
             pref: @[u8; 16],
@@ -4353,26 +4395,29 @@ reaches |process_authority|::StandardOutput
         ) -> i32
         blocks?
         reaches |process_authority|::StandardError
-              + |fsauth|::FilesystemContentWrite terminates? {
+              + |fsauth|::FilesystemContentWrite
+              + |fsauth|::FilesystemMetadataQuery
+              + |fsauth|::FilesystemMetadataMutation
+              + |fsauth|::FilesystemNamespaceMutation terminates? {
+            let file: |fs|::File = stage.file;
             let mutable zpage: [u8; 4096];
             // 0x0000..0x1000: header page, 0x1000..0x4000: 3 zero pages
-            let ok1: bool = blocks? stream_write_all(file, @hdr_page[..], 0, 4096);
-            let ok2: bool = ok1 && blocks? stream_write_all(file, @zpage[..], 0, 4096)
-                && blocks? stream_write_all(file, @zpage[..], 0, 4096)
-                && blocks? stream_write_all(file, @zpage[..], 0, 4096);
+            let ok1: bool = blocks? |executable_output|::write_bytes(file, @hdr_page[..]);
+            let ok2: bool = ok1 && blocks? |executable_output|::write_bytes(file, @zpage[..])
+                && blocks? |executable_output|::write_bytes(file, @zpage[..])
+                && blocks? |executable_output|::write_bytes(file, @zpage[..]);
             // 0x4000..0x4010: _main stub; 0x4010..0x4010+code.length: user code
-            let ok3: bool = ok2 && blocks? stream_write_all(file, @pref[..], 0, 16)
-                && blocks? stream_write_all(file, code, 0, code.length);
+            let ok3: bool = ok2 && blocks? |executable_output|::write_bytes(file, @pref[..])
+                && blocks? |executable_output|::write_bytes(file, code);
             // Zero-pad __TEXT to 16 KiB boundary
             let ok4: bool = ok3 && blocks? stream_write_zeros(file, @zpage, lay.text_pad_len);
             // __LINKEDIT: 120-byte SuperBlob+CodeDirectory header + n_code_pages * 32B SHA-256 digests
-            let ok5: bool = ok4 && blocks? stream_write_all(file, @sig_hdr[..], 0, 120);
+            let ok5: bool = ok4 && blocks? |executable_output|::write_bytes(file, @sig_hdr[..]);
             let ok6: bool = ok5 && blocks? stream_macho_hashes(file, lay.n_code_pages, hdr_page, pref, code, 0);
-            let closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
-            let close_ok: bool = match closed { |fs|::UnitResult::Ok -> true, _ -> false };
-            transition ok6 && close_ok {
+            let published: bool = blocks? |executable_output|::finish(stage, out_path, ok6);
+            transition published {
                 true -> 0,
-                _ -> { report_err_simple("build", out_path, "cannot write output file"); 1 }
+                _ -> { report_err_simple("build", out_path as - |fshost|::Path, "cannot write output file"); 1 }
             }
         }
 
@@ -4388,8 +4433,9 @@ reaches |process_authority|::StandardOutput
             blocks?
             reaches |fsauth|::FilesystemContentWrite terminates? {
                 let n: u64 = match rem > 4096 { true -> 4096, _ -> rem };
-                transition blocks? stream_write_all(file, @zpage[0..n], 0, n) {
-                    true -> blocks? stream_write_zeros(file, zpage, rem - n),
+                let next_rem: u64 = match rem > 4096 { true -> rem - 4096, _ -> 0 };
+                transition blocks? |executable_output|::write_bytes(file, @zpage[0..n]) {
+                    true -> blocks? stream_write_zeros(file, zpage, next_rem),
                     _ -> false
                 }
             }
@@ -4422,7 +4468,7 @@ reaches |process_authority|::StandardOutput
             reaches |fsauth|::FilesystemContentWrite terminates? {
                 let mutable dig: [u8; 32];
                 let h_ok: bool = compute_page_hash(hdr_page, pref, code, p, @mutable dig);
-                let w_ok: bool = h_ok && blocks? stream_write_all(file, @dig[..], 0, 32);
+                let w_ok: bool = h_ok && blocks? |executable_output|::write_bytes(file, @dig[..]);
                 transition w_ok {
                     true -> blocks? stream_macho_hashes(file, n_pages, hdr_page, pref, code, p + 1),
                     _ -> false
@@ -4511,6 +4557,7 @@ reaches |process_authority|::StandardOutput
         reaches |process_authority|::StandardError
               + |fsauth|::FilesystemContentRead
               + |fsauth|::FilesystemContentWrite
+              + |fsauth|::FilesystemMetadataQuery
               + |fsauth|::FilesystemMetadataMutation
               + |fsauth|::FilesystemNamespaceMutation terminates? {
             let clen: u64 = out_view.len;
@@ -4566,18 +4613,19 @@ reaches |process_authority|::StandardOutput
         reaches |process_authority|::StandardError
               + |fsauth|::FilesystemContentRead
               + |fsauth|::FilesystemContentWrite
+              + |fsauth|::FilesystemMetadataQuery
               + |fsauth|::FilesystemMetadataMutation
               + |fsauth|::FilesystemNamespaceMutation terminates? {
-            let opened: |fs|::OpenResult = blocks? |fs|::Filesystem::create(out_path as + |fshost|::Path);
-            transition opened {
-                |fs|::OpenResult::Ok { file } -> blocks? write_chunks(out_path, file, hdr, prefix, code, pad_len, idata),
+            let mutable stage: |executable_output|::StagedImage;
+            transition blocks? |executable_output|::begin(out_path as + |fshost|::Path, @mutable stage) {
+                true -> blocks? write_chunks(out_path as + |fshost|::Path, @stage, hdr, prefix, code, pad_len, idata),
                 _ -> { report_err_simple("build", out_path, "cannot create output file"); 1 }
             }
         }
 
         machine write_chunks(
-            out_path: @[u8],
-            file: |fs|::File,
+            out_path: @[u8] in |fshost|::Path,
+            stage: @|executable_output|::StagedImage,
             hdr: @[u8],
             prefix: @[u8],
             code: @[u8],
@@ -4587,54 +4635,28 @@ reaches |process_authority|::StandardOutput
         requires pad_len < 512
         blocks?
         reaches |process_authority|::StandardError
-              + |fsauth|::FilesystemContentWrite terminates? {
+              + |fsauth|::FilesystemContentWrite
+              + |fsauth|::FilesystemMetadataQuery
+              + |fsauth|::FilesystemMetadataMutation
+              + |fsauth|::FilesystemNamespaceMutation terminates? {
+            let file: |fs|::File = stage.file;
             let mutable pad_buf: [u8; 512];
-            let ok1: bool = blocks? stream_write_all(file, hdr, 0, hdr.length);
-            let ok2: bool = ok1 && blocks? stream_write_all(file, prefix, 0, prefix.length);
-            let ok3: bool = ok2 && blocks? stream_write_all(file, code, 0, code.length);
+            let ok1: bool = blocks? |executable_output|::write_bytes(file, hdr);
+            let ok2: bool = ok1 && blocks? |executable_output|::write_bytes(file, prefix);
+            let ok3: bool = ok2 && blocks? |executable_output|::write_bytes(file, code);
             let ok4: bool = ok3 && match pad_len > 0 {
-                true -> blocks? stream_write_all(file, @pad_buf[0..pad_len], 0, pad_len),
+                true -> blocks? |executable_output|::write_bytes(file, @pad_buf[0..pad_len]),
                 _ -> true
             };
-            let ok5: bool = ok4 && blocks? stream_write_all(file, idata, 0, idata.length);
-            let closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
-            let close_ok: bool = match closed { |fs|::UnitResult::Ok -> true, _ -> false };
-            transition ok5 && close_ok {
+            let ok5: bool = ok4 && blocks? |executable_output|::write_bytes(file, idata);
+            let published: bool = blocks? |executable_output|::finish(stage, out_path, ok5);
+            transition published {
                 true -> 0,
-                _ -> { report_err_simple("build", out_path, "cannot write output file"); 1 }
+                _ -> { report_err_simple("build", out_path as - |fshost|::Path, "cannot write output file"); 1 }
             }
         }
 
-        machine stream_write_all(file: |fs|::File, data: @[u8], off: u64, total: u64) -> bool
-        requires total <= data.length && off <= total
-        blocks?
-        reaches |fsauth|::FilesystemContentWrite terminates? {
-            transition off < total {
-                true -> blocks? step_w(file, data, off, total),
-                _ -> true
-            }
-            machine step_w(file: |fs|::File, data: @[u8], off: u64, total: u64) -> bool
-            requires total <= data.length && off < total
-            blocks?
-            reaches |fsauth|::FilesystemContentWrite terminates? {
-                let rem: u64 = total - off;
-                let chunk: u64 = match rem > 65536 { true -> 65536, _ -> rem };
-                let wr: |fs|::IoResult = blocks? |fs|::Filesystem::write(file, @data[off .. off + chunk]);
-                transition wr {
-                    |fs|::IoResult::Ok { count } -> blocks? adv_w(file, data, off, total, count),
-                    _ -> false
-                }
-            }
-            machine adv_w(file: |fs|::File, data: @[u8], off: u64, total: u64, count: u64) -> bool
-            requires total <= data.length && off < total
-            blocks?
-            reaches |fsauth|::FilesystemContentWrite terminates? {
-                transition count > 0 && count <= total - off {
-                    true -> blocks? stream_write_all(file, data, off + count, total),
-                    _ -> false
-                }
-            }
-        }
+
     }
 
     machine do_project_cmd(
@@ -4652,6 +4674,7 @@ reaches |process_authority|::StandardOutput
           + |process_authority|::StandardError
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation
           + |time_host|::TimeHost terminates? {
@@ -4699,6 +4722,7 @@ reaches |process_authority|::StandardOutput
           + |process_authority|::StandardError
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation
           + |time_host|::TimeHost terminates? {
@@ -4718,8 +4742,9 @@ reaches |process_authority|::StandardOutput
         let cmd_rc: i32 = match use_stream_p2 {
             true -> blocks? os_handle_stream_cmd(plan, path, out_path, pool, sidx, ts, prog),
             _ -> {
-                match pool.streaming_mode {
-                    true -> |loader|::materialize_stream_stubs(@pool.buf[0..pool.len], prog, sidx, ts),
+                let plen: u64 = pool.len;
+                match pool.streaming_mode && plen <= |loader|::POOL_CAP {
+                    true -> |loader|::materialize_stream_stubs(@pool.buf[0..plen], prog, sidx, ts),
                     _ -> {}
                 };
                 blocks? dispatch_loaded(av, plan, path, out_path, budget, pool, ts, prog)
@@ -4931,14 +4956,16 @@ reaches |process_authority|::StandardOutput
             let cnt: u64 = fill_r(@mutable tmp, val, 0);
             emit_r(dst, pos, @tmp, cnt);
             machine fill_r(tmp: @mutable [u8; 20], v: u64, k: u64) -> u64
-            requires k <= 20 terminates? {
+            requires k <= 20
+            ensures result <= 20 terminates? {
                 transition k == 0 && v == 0 {
                     true -> { tmp[0] = 48; 1 },
                     _ -> loop_r(tmp, v, k)
                 }
             }
             machine loop_r(tmp: @mutable [u8; 20], v: u64, k: u64) -> u64
-            requires k <= 20 terminates? {
+            requires k <= 20
+            ensures result <= 20 terminates? {
                 transition v > 0 && k < 20 {
                     true -> { tmp[k] = (48 + (v % 10)) as u8; loop_r(tmp, v / 10, k + 1) },
                     _ -> k
@@ -5006,6 +5033,7 @@ reaches |process_authority|::StandardOutput
           + |process_authority|::StandardError
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation
           + |time_host|::TimeHost terminates? {
@@ -5059,10 +5087,11 @@ reaches |process_authority|::StandardOutput
       + |fsauth|::FilesystemNamespaceMutation terminates? {
     let mutable sidx: |arena|::StreamDeclIndex;
     let loaded: bool = blocks? |loader|::load_project_from_disk(path, pool, ts, prog, @mutable sidx);
-    let ok: bool = match loaded && pool.len <= |loader|::POOL_CAP {
+    let plen: u64 = pool.len;
+    let ok: bool = match loaded && plen <= |loader|::POOL_CAP {
         true -> match pool.streaming_mode {
             true -> blocks? check_stream_leaf(path, pool, @mutable sidx, ts, prog),
-            _ -> check_direct_leaf(path, @pool.buf[0..pool.len], ts, prog)
+            _ -> check_direct_leaf(path, @pool.buf[0..plen], ts, prog)
         },
         _ -> {
             emit_batch_line("FAIL", "load", pool.err_stage as u64, path);
@@ -5484,6 +5513,7 @@ reaches |process_exit|::ProcessExit
       + |process_authority|::StandardError
       + |fsauth|::FilesystemContentRead
       + |fsauth|::FilesystemContentWrite
+      + |fsauth|::FilesystemMetadataQuery
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation
       + |time_host|::TimeHost {
@@ -5528,6 +5558,7 @@ reaches |process_exit|::ProcessExit
           + |process_authority|::StandardError
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation
           + |time_host|::TimeHost {
@@ -5551,6 +5582,7 @@ reaches |process_exit|::ProcessExit
           + |process_authority|::StandardError
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation
           + |time_host|::TimeHost {
@@ -5588,6 +5620,7 @@ reaches |process_exit|::ProcessExit
           + |process_authority|::StandardError
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation
           + |time_host|::TimeHost {
@@ -5653,6 +5686,7 @@ reaches |process_exit|::ProcessExit
           + |process_authority|::StandardError
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation
           + |time_host|::TimeHost {
@@ -5691,6 +5725,7 @@ reaches |process_exit|::ProcessExit
           + |process_authority|::StandardError
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation
           + |time_host|::TimeHost {
@@ -5709,6 +5744,7 @@ reaches |process_exit|::ProcessExit
           + |process_authority|::StandardError
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation
           + |time_host|::TimeHost {
@@ -5734,6 +5770,7 @@ reaches |process_exit|::ProcessExit
           + |process_authority|::StandardError
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation
           + |time_host|::TimeHost {
@@ -5766,6 +5803,7 @@ reaches |process_exit|::ProcessExit
           + |process_authority|::StandardError
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation
           + |time_host|::TimeHost {

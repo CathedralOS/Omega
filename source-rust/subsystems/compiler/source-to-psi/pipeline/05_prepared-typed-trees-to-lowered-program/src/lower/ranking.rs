@@ -716,6 +716,32 @@ impl Lowering<'_> {
         }
     }
 
+    /// A ranked `asm machine` block observes its rank register's value on
+    /// entry, which is the block parameter every incoming edge binds.
+    pub(super) fn rank_assembly_block(
+        &mut self,
+        block: BlockId,
+        rank: TerminalIntegerRankValue,
+    ) -> Checked<()> {
+        let missing = self.internal("ranked assembly block has no construction row");
+        *self.block_ranks.get_mut(block).ok_or(missing)? = Some(vec![rank]);
+        Ok(())
+    }
+
+    /// An edge into a ranked `asm machine` block passes the register's
+    /// current value as the target's rank. A loop's backedge must make it
+    /// strictly smaller (assembly.md, "Contracts and clobbers").
+    pub(super) fn rank_assembly_transfer(
+        &mut self,
+        target: BlockId,
+        rank: TerminalIntegerRankValue,
+    ) -> Checked<()> {
+        let source = self.current()?;
+        self.assembly_rank_transfers
+            .push((source, target, vec![rank]));
+        Ok(())
+    }
+
     pub(super) fn publish_rankings(&mut self, machine: &mut TerminalMachine) -> Checked<()> {
         if self.block_ranks.values().all(Option::is_none) {
             return Ok(());
@@ -815,7 +841,14 @@ impl Lowering<'_> {
                         .get(target)
                         .and_then(Option::as_ref)
                         .ok_or_else(|| self.internal("cyclic target has no rank"))?;
-                    let successor = transferred.map_or(target_rank, |(_, _, values)| values);
+                    let assembly = self
+                        .assembly_rank_transfers
+                        .iter()
+                        .find(|(source, to, _)| *source == block.id && *to == target)
+                        .map(|(_, _, values)| values);
+                    let successor = assembly
+                        .or(transferred.map(|(_, _, values)| values))
+                        .unwrap_or(target_rank);
                     // A helper's inferred observation and its recursive actual
                     // may compute the same subtraction in distinct operations.
                     // Those edges preserve rank; different SSA identities alone
@@ -833,7 +866,7 @@ impl Lowering<'_> {
                                     &mut budget,
                                 )
                         });
-                    let comparison = if transferred.is_some() && !same {
+                    let comparison = if (transferred.is_some() || assembly.is_some()) && !same {
                         TerminalNaturalRankComparison::Strict
                     } else {
                         TerminalNaturalRankComparison::Preserving

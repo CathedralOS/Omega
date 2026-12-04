@@ -10,8 +10,8 @@ machine subtract_match_join(lhs: i64, rhs: i64, choose: bool) -> i32
     let a: i64 in |numeric_policy|::Saturating = lhs as + |numeric_policy|::Saturating;
     let b: i64 in |numeric_policy|::Saturating = rhs as + |numeric_policy|::Saturating;
     let diff: i64 = match choose {
-        true -> (a - b) as i64,
-        false -> (a - b) as i64
+        true -> (a - b) as - |numeric_policy|::Saturating,
+        false -> (a - b) as - |numeric_policy|::Saturating
     };
     let headroom: i64 = 100i64 - diff;
     let margin: i64 = diff - 40i64;

@@ -17,7 +17,7 @@ ensures result >= Base + 4
 }
 machine main() crashes? Trap {
     transition { _ -> consume(construct::<3>()) }
-    machine consume(value: u64)
+    machine consume(value: u64) crashes? Trap
     requires value >= 7
     {
         let difference: u64 = value - 7;

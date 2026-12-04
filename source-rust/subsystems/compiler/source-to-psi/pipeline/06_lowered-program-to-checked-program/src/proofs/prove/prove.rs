@@ -70,6 +70,7 @@ mod search;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use counterexample::{CallResultWitness, ResultWitness};
 pub(crate) use ordering::{CounterexampleSubject, OrderCounterexample};
 pub use search::ProofSearchActivity;
 #[cfg(test)]

@@ -6,7 +6,7 @@ machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::InterpretedBuild { entry: "configure.omg" };
 }
 
-machine register(plan: @mutable BuildPlan, alias: @[u8]) {
+machine register<'s>(plan: @mutable BuildPlan<'s>, alias: @'s [u8]) {
     let mutable package: DependencyDescription = |dependency|::from_source(Source::Path { location: "dependency" });
     |dependency|::with_alias(@mutable package, alias);
     _ = |dependency|::add(plan, package);

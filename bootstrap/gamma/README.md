@@ -14,3 +14,5 @@ and the encoded program in that same stamp. The decoder expands the program
 between the output buffer and pair heap, then runs it with the guest's stdin
 at its original position. The expanded code is bounded at 128 MiB and the
 complete tape must still fit the seed. [Format and replay](../../wiki/development/bootstrap/compiled-alpha.md#running-the-whole-omega-constructor-on-one-tape)
+
+The native Linux compiler can build long-running construction programs with a bounded live pair heap. Its default profile charges every allocation. Select the live-storage profile when constructing the compiler that emits the program. [Linux construction options](../../tests/bootstrap/linux_x86_64/README.md#pair-storage)

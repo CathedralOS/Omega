@@ -26,6 +26,12 @@ pub(crate) fn lower(
             .iter()
             .map(|expression| lower_statement_fact(lowerer, *expression))
             .collect::<Result<Vec<_>, _>>()?;
+        let ranking = declarations
+            .assembly_expressions
+            .span_or_empty(block.ranking)
+            .iter()
+            .map(|expression| lower_statement_fact(lowerer, *expression))
+            .collect::<Result<Vec<_>, _>>()?;
         let ensures = declarations
             .assembly_expressions
             .span_or_empty(block.ensures)
@@ -38,6 +44,12 @@ pub(crate) fn lower(
         body.extend(requires.into_iter().map(|fact| {
             StatementNode::AssemblyFact(TableAssemblyFact {
                 kind: AssemblyFactKind::Requires,
+                fact,
+            })
+        }));
+        body.extend(ranking.into_iter().map(|fact| {
+            StatementNode::AssemblyFact(TableAssemblyFact {
+                kind: AssemblyFactKind::Ranks,
                 fact,
             })
         }));

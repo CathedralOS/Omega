@@ -137,11 +137,12 @@ owes the callee's premises at the machines and arguments it passes. A named prop
 one formula is read where a clause of such a machine applies it: the formula,
 with each parameter standing for the argument written for it, whether the
 formula compares plain numbers or mathematical data. Its declaration
-adds nothing to the signature. A proposition declared without a formula or
-with `evidence` is refused: the specification excludes `proposition`
-declarations and names no replacement for those two forms, which is the open
-[owner question](../../../../../../OWNER_QUESTIONS.md#open-questions) on
-formula-less and evidence-carrying propositions. A quotient of mathematical data
+adds nothing to the signature. The parser rejects formula-less `proposition`
+declarations and declarations with `evidence` outputs. Predicate definitions
+use a `let` binding with a body.
+See [mathematical bindings](../../../../../../wiki/spec/proofs/mathematical_bindings.md#scope).
+
+A quotient of mathematical data
 (`data Sign = Representative % same_sign requires same_sign satisfies
 MereEquivalence<Representative, same_sign> as SameSign;`) is mathematical data
 too. The signature defines the relation on two representatives and forms the
@@ -1287,6 +1288,13 @@ code and that carries no conserved claim: cleanup hooks, linear data, fields
 holding references, moving out of borrowed storage, and joins where the
 arriving paths disagree on what has been moved are refused.
 
+A read through a moved-from reference, or a payload borrowed in a case arm
+the subject does not select, has no descriptor origin, because the value it
+would come from was transferred. When publishing reference results or the
+storage plan refuses such a read as not supported, `references::results::moved_use_behind`
+asks the custody replay for the use after move in that machine and refuses
+the program for it instead, at its own site.
+
 A declaration may state lifetime parameters, `data Outer<'a>`, and a field
 may apply such data at them, `inner: Inner<'a>`. A lifetime argument selects
 nothing a value is made of
@@ -2334,7 +2342,12 @@ worked around by adding to `terminal-check-tables`.
 38. **A final value counts as terminal position.** Stage 01 leaves a body's
     final expression as an expression, and the reader makes it the
     unguarded arm that completes the machine, so `machine f(n: u32) -> u32
-    { f(n) }` is a jump back like `transition { _ -> f(n) }`.
+    { f(n) }` is a jump back like `transition { _ -> f(n) }`. A Unit
+    machine whose last statement calls a named Unit machine ends the same
+    way (`complete_with_final_unit_call`): in `machine step(v: u64)
+    { countdown(v - 1); }` nothing runs after the call, so it is the arm
+    `-> countdown(v - 1)`. A statement after the call, or a discarded
+    non-Unit result, leaves it an ordinary call.
 
 Atomic fetch lowering reads the selected atomic member and its operand from
 the typed event. A fetch requires exactly one member that agrees with its

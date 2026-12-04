@@ -380,7 +380,7 @@ impl Program<'_> {
                         "zero supplies no byte-view backing",
                     )));
                 }
-                StorageShape::AtomicCell(_)
+                StorageShape::AtomicCell(..)
                 | StorageShape::ByteSequence(_)
                 | StorageShape::PrimitiveScalar { .. } => {}
             }
@@ -451,7 +451,7 @@ impl Program<'_> {
                 | StorageShape::BorrowingOpaque { .. }
                 | StorageShape::ElementView { .. }
                 | StorageShape::Reference { .. }
-                | StorageShape::AtomicCell(_)
+                | StorageShape::AtomicCell(..)
                 | StorageShape::ByteSequence(_)
                 | StorageShape::PrimitiveScalar { .. } => {}
             }

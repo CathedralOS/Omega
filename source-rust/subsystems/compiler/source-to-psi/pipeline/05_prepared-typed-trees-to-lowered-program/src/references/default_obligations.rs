@@ -60,7 +60,7 @@ pub(crate) fn install(
         .iter()
         .zip(&defaults)
         .filter(|(_, required)| {
-            required.needs_borrowed_storage() || required.has_borrowed_call_result()
+            required.needs_borrowed_storage() || required.has_borrowed_read_source()
         })
         .map(|(machine, _)| machine.id);
     let no_graph = |error: terminal_semantics::descriptor_results::DescriptorGraphError| {
@@ -97,7 +97,7 @@ pub(crate) fn install(
             let unavailable =
                 |detail| refuse(machine.id, Construct::Machine, Unserved::Machine(detail));
             let types = &module.types.structural_types;
-            let resolve_reads = required.has_borrowed_call_result();
+            let resolve_reads = required.has_borrowed_read_source();
             let mut extra_demands = Vec::new();
             let mut extra_clauses = Vec::new();
             let mut existing_contents: Option<Vec<bool>> = None;
