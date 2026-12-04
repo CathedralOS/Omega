@@ -1,52 +1,48 @@
 # Checked static semantics
 
-The `checking/` tree validates admitted source before lowering. Phase order is
-fixed by [pipeline.gamma](../pipeline.gamma): source envelope
-([source.gamma](source.gamma)), token admission ([lexical.gamma](lexical.gamma)),
-balanced parsing and grammatical roles ([syntax/](syntax/README.md)), the
-global identity census ([collection.gamma](collection.gamma)), declaration
-resolution ([declarations.gamma](declarations.gamma) and
-[declarations/](declarations)), body checking ([types.gamma](types.gamma) and
-[types/](types)), and selected-profile validation
-([profile.gamma](profile.gamma)). Scoped environments
-([environments.gamma](environments.gamma)) and the exact-name tries and cursors
-([names.gamma](names.gamma), [names/](names/README.md)) serve the census,
-parameter catalogs, match coverage, and lexical scopes.
+The `checking/` directory validates accepted Delta source before lowering.
+[pipeline.gamma](../pipeline.gamma) fixes the phase order: source byte check
+([source.gamma](source.gamma)), tokenization ([lexical.gamma](lexical.gamma)),
+balanced parsing and grammar roles ([syntax/](syntax/README.md)), global name
+collection ([collection.gamma](collection.gamma)), declaration resolution
+([declarations.gamma](declarations.gamma) and [declarations/](declarations)),
+body type checking ([types.gamma](types.gamma) and [types/](types)), and
+application-profile validation ([profile.gamma](profile.gamma)). Scoped
+environments ([environments.gamma](environments.gamma)) and exact-name tries and
+cursors ([names.gamma](names.gamma), [names/](names/README.md)) back global
+collection, parameter lists, match coverage, and local scopes.
 
 ## Traversal and rebuild pairs
 
 This audit charges every pair these phases allocate to an earlier-phase
-occurrence, in the same style as the
+occurrence, matching the style of the
 [normalization audit](../normalization/README.md#traversal-and-rebuild-pairs).
-It does not re-charge the parser or grammar worklist: their retained nodes,
-spines, and frames are preflighted under the
-[syntax provision](syntax/README.md#syntax-storage), which bounds them below
-2,857,368 pairs at 40 bytes each — already inside the 3,422,447,206-pair arena.
-Envelope and token admission, accessors, and token predicates allocate no
-pairs; each phase's `compiler_complete` or `compiler_failure` outcome is
-charged once in the tables below.
+Parser and grammar pairs are excluded because the
+[syntax storage limit](syntax/README.md#syntax-storage) already caps their
+nodes, spines, and frames below 2,857,368 pairs (40 bytes each), well inside the
+3,422,447,206-pair arena. Source-byte checking, lexing, accessors, and token
+predicates allocate no pairs; each phase's `compiler_complete` or
+`compiler_failure` result is charged once below.
 
-Quantities, each an earlier-phase measure bounded by the admitted source
-extent `N <= 4,194,304` bytes:
+All counts are bounded by the accepted source length `N <= 4,194,304` bytes:
 
-- `S` — retained syntax nodes, `S <= min(N, 714,342)` because each node costs
-  at least four syntax-ledger pairs.
-- `D`, `C`, `F`, `P`, `Fd` — data declarations, authored constructors,
-  functions, parameters, and constructor-field annotations.
+- `S` — retained syntax nodes, `S <= min(N, 714,342)` since each node costs at
+  least 4 syntax-ledger pairs.
+- `D`, `C`, `F`, `P`, `Fd` — data declarations, constructors, functions,
+  parameters, and constructor-field annotations.
 - `I`, `L`, `M`, `U`, `B`, `K`, `A` — `if`, `let`, `match`, arm,
-  pattern-binder, and application nodes plus checked argument edges.
+  pattern-binder, and call nodes plus checked argument edges.
 - `V`, `E_n`, `K_r`, `W_n`, `Q` — name-token occurrences, name events,
-  resolved-row replacements, total name-event bytes, and trie lookups, as
-  defined in the [name-trie audit](names/README.md#pair-accounting).
+  resolved-row replacements, total name-event bytes, and trie lookups, defined
+  in the [name-trie audit](names/README.md#pair-accounting).
 
-The disjoint occurrence classes sum to at most `S`; edge counts are at most
-`S` as well.
+Disjoint node classes sum to at most `S`; edge counts are also at most `S`.
 
 ### Global census
 
-[collection.gamma](collection.gamma) holds one cursor per global namespace.
-Raw rows carry only source coordinates and retained nodes; typed metadata is
-built during resolution.
+[collection.gamma](collection.gamma) keeps one cursor per global namespace. Raw
+rows store source coordinates and retained nodes; resolution builds typed
+metadata later.
 
 | Site | Pairs | Charged per |
 | --- | ---: | --- |
@@ -61,9 +57,9 @@ built during resolution.
 
 ### Declaration resolution
 
-[declarations/](declarations) replaces census rows with typed metadata in
-authored order. `identity_cursor_replace` preserves child edges and every
-earlier immutable root; lookups are charged through `Q`.
+[declarations/](declarations) replaces raw collection rows with typed metadata
+in authored order. `identity_cursor_replace` keeps child edges and earlier
+immutable roots intact; lookups are charged through `Q`.
 
 | Site | Pairs | Charged per |
 | --- | ---: | --- |
@@ -85,12 +81,11 @@ earlier immutable root; lookups are charged through `Q`.
 
 ### Body checking
 
-[types/](types) runs the explicit visit/resume machine. A continuation is
-`(pair kind (pair payload previous))`; payload owners are listed per row.
-Local and constructor name lookups (`local_environment_lookup`,
-`find_function_metadata`, `require_constructor_metadata`,
-`lookup_type_option`'s nominal find) are charged through `Q`, and every
-`local_environment_bind` insertion through the name-event terms.
+[types/](types) runs an explicit visit/resume loop. Each continuation frame is
+`(pair kind (pair payload previous))`. Name lookups (`local_environment_lookup`,
+`find_function_metadata`, `require_constructor_metadata`, and nominal lookup in
+`lookup_type_option`) are charged through `Q`; every `local_environment_bind`
+insert is charged through the name-event terms.
 
 | Site | Pairs | Charged per |
 | --- | ---: | --- |
@@ -109,7 +104,7 @@ Local and constructor name lookups (`local_environment_lookup`,
 
 ### Rollup
 
-Summing the site rows gives
+Summing the tables gives:
 
 ```text
 checking site pairs
@@ -118,18 +113,18 @@ checking site pairs
   <= 39*S + 36
 ```
 
-(plus the at-most-once `compiler_failure` value, five pairs).
+(plus at most one 5-pair `compiler_failure` value).
 
-Name-trie and cursor work is shared with lowering, so it is bounded once in
+Lowering shares the name-trie and cursor code, so its total is bounded once in
 the [name-trie audit](names/README.md#whole-compiler-rollup):
 
 ```text
 name pairs <= 10*S + 46*V + 12*N + 22
 ```
 
-These standalone envelopes are intentionally loose; the
+These standalone bounds are intentionally loose. The
 [cumulative pair containment proof](../boundary/execution_storage.md#cumulative-pair-containment)
-combines this single-spend per-construct accounting with source-byte
-disjointness and a Heavy-Light decomposition of the extraction-cut forest to
-bound every admitted profile-1 composition at most 3,092,641,319 pairs, inside
-the selected Gamma evaluator's 3,422,447,206-pair arena.
+combines this per-construct accounting with source-byte disjointness and a
+Heavy-Light decomposition of the extraction-cut forest to prove every accepted
+profile-1 program allocates at most 3,092,641,319 pairs, inside the Gamma
+evaluator's 3,422,447,206-pair arena.
