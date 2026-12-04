@@ -193,7 +193,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 - **SAMPLE-SECTOR-UNCLAIMED-HEAD.** 312 failing samples. A session claimed this sector (unclaimed part 1: the larger half of the unclaimed groups, re-measured at `a6ad2d70`) on 2026-12-04. The split and gate report are in the project files under `samples-unclaimed/`. Groups whose family another sector already works (`named_const_callable_family`, `reference_recast_backing_footprint`, `core_float_representation`, the `checked_asm_*` families) stay with that sector.
   - 19 samples: "root grant … must name a visible provider or allowed machine declaration". Families: `progress_selector` 9, `selected_value_application` 8, `write_only_reference_store` 1, `selected_crash_formal` 1.
   - 12 samples: "not supported yet: call a writable provider borrow needs its exact payload region". Families: `foreign_reference_result` 9, `computed_record_window` 2, `matched_field_windows` 1.
-  - 10 samples: "boundary requirement … has no provider on target …: the Build selects none and the target package declares no default". Families: `foreign_indirect_float_record_result` 10.
   - 10 samples: "machine … has an uncovered Trap crash; publish a same-cause … route whose guard covers this site. (no proof found from the facts available here: the g…". Families: `build_target_provider` 9, `inferred_record_equation_call` 1.
   - 10 samples: "not supported yet: boundary call needs its structural qualification proof". Families: `opaque_closed_carrier_exchange` 9, `linear_routed_label` 1.
   - 10 samples: "not supported yet: machine generic machine read without arguments: …". Families: `indexed_recoverable_replacement_window` 9, `probes/selector_once` 1.
@@ -266,7 +265,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 12 samples: "not supported yet: call a writable provider borrow needs its exact payload region". Families: `foreign_reference_result` 9, `computed_record_window` 2, `matched_field_windows` 1.
   - 11 samples: "the evaluated call operand is not a runtime callable". Families: `phase_change_calorimetry` 2, `conservative_advection` 1, `d_optimal_calibration_design` 1, `laboratory_protocol` 1, `metabolic_flux_analysis` 1, `microphone_delay_beamforming` 1, and 4 more.
   - 10 samples: "… has no field … for this pattern to name". Families: `foreign_nested_record_backing` 9, `foreign_retained_shared_borrow` 1.
-  - 10 samples: "boundary requirement … has no provider on target …: the Build selects none and the target package declares no default". Families: `foreign_indirect_float_record_result` 10.
   - 10 samples: "not supported yet: boundary call needs its structural qualification proof". Families: `opaque_closed_carrier_exchange` 9, `linear_routed_label` 1.
   - 10 samples: "not supported yet: cannot prove the entry requirement of assembly block … from the incoming register state". Families: `checked_asm_add_carry` 5, `checked_asm_flag_snapshot` 5.
   - 10 samples: "not supported yet: machine generic machine read without arguments: …". Families: `indexed_recoverable_replacement_window` 9, `selector_once` 1.
