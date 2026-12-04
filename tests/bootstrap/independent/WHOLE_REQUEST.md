@@ -145,6 +145,18 @@ unknown-declaration error. The 489,027-byte request (SHA-256
 844 CPU seconds. Linux and the independent Alpha interpreter both exited 42
 with empty output.
 
+The nine-file [quotient signature replay](kernel_quotient_signature.py) uses the
+production quotient declarations and signature checker in the same program.
+It checks all twenty declarations, verifies that transitivity has no assumptions,
+checks the lift computation law's assumption mask, and rejects an ill-typed
+extension. Its 557,748-byte request (SHA-256
+`07c7de99e144ea9b541a7137ee4f7cb501998adf878d6141b7cfcf7fbf3e1146`)
+produced a 1,638,004-byte Alpha tape (SHA-256
+`f30b1198fdf6153097e4a2c871ddfc43091a2df8dabf92bc5a18976bf92a5dce`).
+The Linux seed and independent Alpha interpreter both exited 42 with empty output.
+Under the same standard Gamma allocation limit, the earlier constructor exited
+252 before producing a tape.
+
 ## Earlier application runs
 
 On Linux x86-64 at `f1a146b07b5`, the seed-built Epsilon compiler produced

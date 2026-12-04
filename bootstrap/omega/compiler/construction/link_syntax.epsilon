@@ -170,6 +170,9 @@ machine OmegaParser::link_indexed_syntax(@mutable self, headers: OmegaParser, lo
 }
 
 machine OmegaParser::restore_construction_headers(@mutable self, headers: OmegaParser) {
+    // File identities are complete after discovery, including roots parsed
+    // after this local syntax was retained.
+    self.sources = headers.sources;
     self.machine_items = headers.machine_items;
     self.machine_parameters = headers.machine_parameters;
     self.data_items = headers.data_items;

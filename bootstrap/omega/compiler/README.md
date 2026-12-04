@@ -48,6 +48,10 @@ The [signature regression](../../../tests/bootstrap/independent/kernel_signature
 adds prefix signature checking. Its [driver](../../../tests/fixtures/bootstrap/kernel_terms/pass/signature/main.omg)
 checks the transitive assumption mask and rejects a declaration whose type
 refers to an unavailable declaration.
+The [quotient signature regression](../../../tests/bootstrap/independent/kernel_quotient_signature.py)
+builds eight production kernel files together. Its driver checks all twenty
+quotient declarations, reads the assumptions of two declarations, and requires
+the signature checker to reject an invalid extension.
 The [quotient regression](../../../tests/bootstrap/independent/kernel_quotient.py)
 constructs all twenty quotient declarations. It checks that each has a type and
 that exactly the seven axiom declarations omit a body.
@@ -148,10 +152,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,790,478 bytes with SHA-256
-`fee09a49dd637c93bc3bcd6c9ad865a50e3b46a833dbb7100b01c9daba52e90c`.
+The manifest materializes 1,792,365 bytes with SHA-256
+`2d1cd8566f1aaf22c03ded4c898970b50eb69cb98105dbd401fb3379bbcdbadc`.
 The manifest itself is 10,563 bytes, SHA-256
-`0f3c5c27f1ce62c8d22a22a77fe4928824066b2823f40b7ac1190c7286348dd9`;
+`389536bc97b27c365bccaba27826a47247b59e7af4da215cb45b6405ccb5b3f0`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -214,6 +218,10 @@ parsing after the last retained semicolon. The ordinary resolver checks the
 whole file, including aliases on either side of that point. The cache holds
 up to 8,192 imports and 32,768 member spans across the request. Once it fills,
 the parser reads the remaining source on each visit.
+When syntax exceeds the pooled arena, construction retains up to eight files
+with the largest source extents. Declarations keep their original ordinals
+whether a later pass reloads retained syntax or reparses a file. Releasing the
+syntax also releases the file-to-slot mapping.
 The parser admits at most 16,384 parameters in one file. A multi-file request
 can exceed that total. Machine roots keep permanent argument slots across
 files, and nested machines reuse the remaining slots while their file is
