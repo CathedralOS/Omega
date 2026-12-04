@@ -245,6 +245,12 @@ machine OmegaScalarCompiler::index_construction_units(@mutable self, source: @[u
         }
     }
     machine service_shape(unit: i32, index: i32, row: OmegaBoundaryTraitSyntax) {
+        transition row.static_parameter_count {
+            0 -> service_requirements(unit, index, row)
+            _ -> mark_ineligible(unit, self.parser.static_parameters[row.first_static_parameter].name.start)
+        }
+    }
+    machine service_requirements(unit: i32, index: i32, row: OmegaBoundaryTraitSyntax) {
         transition row.requirement_count {
             0 -> retain_service(unit, index, self.construction.total.service_count + index, row, 0)
             1 -> retain_service(unit, index, self.construction.total.service_count + index, row, 1)
