@@ -1,25 +1,23 @@
 # Loops, recursion and termination lane
 
-Staging plan, 2026-11-11, for one lane of the first parallel group of
+Staging plan (2026-11-11) for one lane of the first parallel group of
 [check on the lowered form](check_on_lowered_form.md). The owner authorized
-starting it ahead of route one's gate, paused it on 2026-11-11 and lifted the
-pause on 2026-11-12. Slice 1 is built (`#2367`); nothing else here is.
+starting ahead of route one's gate, paused it on 2026-11-11, and resumed it on
+2026-11-12. Slice 1 is built (`#2367`); the rest is still open.
 
-The new checker refuses every program in which a machine calls itself, directly
-or through other machines (`call recursion`). In Omega that is every loop: a
-loop is a machine whose transition arm calls it again. This lane lets the
-checker hold such programs. A call cycle becomes what the specification says
-it is on the lowered form, blocks with a jump back, and three things are then
-checked there: what holds each time the loop is entered, that a loop which
-promises to end has a measure that goes down, and what a machine may publish
-about ending.
+The new checker currently rejects every program where a machine calls itself
+directly or indirectly (`call recursion`). In Omega that blocks every loop,
+since a loop is a machine whose transition arm calls itself. This lane adds
+support for those cycles: lowering turns each call cycle into blocks with a
+back edge, as the spec specifies, and the checker verifies three things there:
+what holds on every loop entry, that a terminating loop decreases its rank, and
+what termination guarantee a machine can publish.
 
-The lane adds no proof method. A loop entry condition and a measure
-comparison are goals over values, and the one route-one prover discharges
-them through `proof/admission`. It adds no table either: the obligation
-kinds (`ArrivalInvariant`, `WellFoundedness`, `RankComparison`), the
-justification (`BlockInvariant`) and the summary term (`Termination`) it
-needs are already in `terminal-check-tables`, unused.
+No new proof method or table is needed. Loop entry conditions and rank
+comparisons are ordinary value goals discharged by route one's prover through
+`proof/admission`. The needed obligation kinds (`ArrivalInvariant`,
+`WellFoundedness`, `RankComparison`), justification (`BlockInvariant`), and
+summary term (`Termination`) already sit unused in `terminal-check-tables`.
 
 ## What the specification fixes
 
@@ -41,131 +39,119 @@ Quotations are verbatim.
 
 ## The lowered form
 
-A call component is a strongly connected set of machines in the call graph
-elaboration reads: one machine that calls itself, or several that reach each
-other. The lane serves a component when every call between its members
-stands in terminal position, where the call's result completes the caller.
+A call component is a strongly connected set of machines in the call graph: one
+self-calling machine, or several machines that call each other. This lane
+handles components where every internal call stands in terminal position (its
+result finishes the caller).
 
-Each machine keeps its own Terminal machine, as today. For a machine `M` in
-a component, that machine's graph holds the whole component:
+Each machine keeps its own Terminal machine, as today. For any member `M`, its
+CFG holds the whole component:
 
-- **Entry.** The entry block holds `M`'s formals as machine parameters and
+- **Entry.** The entry block takes `M`'s formals as machine parameters and
   jumps to `M`'s head block with them.
-- **Head blocks.** One block per member `N`, whose block parameters are
-  `N`'s scalar formals. `N`'s body is lowered once beneath it, its slots
-  bound to those parameters.
-- **Back edges.** A terminal call of member `N` evaluates its arguments left
-  to right and jumps to `N`'s head with them. No call operation and no
-  invocation row is made: the lowered form has no call there.
-- **Everything else** is lowered as it is today: a call of a machine outside
-  the component is a call operation, a return returns from `M`.
+- **Head blocks.** Each member `N` gets one head block whose block parameters
+  are `N`'s scalar formals. `N`'s body lowers once under that head, with its
+  slots bound to those parameters.
+- **Back edges.** A terminal call to member `N` evaluates its arguments
+  left-to-right and jumps to `N`'s head—no call op and no invocation row.
+- **Everything else** stays unchanged: calls outside the component stay call
+  ops, and returns return from `M`.
 
-So a component of `k` machines is lowered `k` times, once per member that can
-be entered from outside. Nothing is shared between those graphs, and
-identities never cross them.
+A component of `k` machines thus lowers `k` times, once per externally callable
+member, with nothing shared and no identities crossing between graphs.
 
-**`requires` at a head.** Member `N`'s `requires` clauses, with each formal
-replaced by the head's parameter, are that head's one `ScalarBlockInvariant`
-row (a conjunction when there are several). Elaboration mints one
-`ArrivalInvariant` obligation per edge into the head: the entry's jump for
-`M`'s own head, and every back edge. A head whose member has no `requires`
-gets no row; its arrivals are still minted, as on every edge that passes
-arguments, and their goal is `Truth`. The predicate is authored, never
-inferred; this lane infers no loop invariant.
+**`requires` at a head.** Member `N`'s `requires` clauses (substituting head
+parameters for formals, conjoined if multiple) become that head's single
+`ScalarBlockInvariant` row. Lowering creates one `ArrivalInvariant` obligation
+per incoming edge: the entry jump into `M`'s head and every back edge. A member
+with no `requires` gets no row, but its incoming edges still get
+`ArrivalInvariant` obligations with goal `Truth`. This lane never infers loop
+invariants; predicates are strictly written by the author.
 
-**What is known in a loop.** The checker adds one knowledge row per head row,
-the predicate over the head's parameters, available from the head's entry
-and justified as `Justification::BlockInvariant`. Knowledge stays what it is
-everywhere else on this route: a row over value identities, available where
-its point dominates. A head parameter is a fresh value on each arrival, so
-nothing known about an argument is known about the parameter, which is the
-specification's "prefix facts are discarded" in a model where facts name
-values. A row about a value evaluated before the loop stays true inside it:
-that value does not change. `M`'s own `requires` hold at the entry over the
-machine parameters and reach the head only by being proved on the entry's
-jump.
+**What is known in a loop.** The checker adds one knowledge row per head
+invariant over the head's parameters, available from head entry with
+justification `Justification::BlockInvariant`. Knowledge works the same way as
+elsewhere: facts name value IDs and hold wherever their point dominates. Since
+each head parameter is a fresh value on every entry, nothing known about a call
+argument carries over—implementing "prefix facts are discarded" directly. Facts
+about values evaluated before the loop stay true inside it because those values
+never change. `M`'s own `requires` hold at entry over the machine parameters
+and reach the head only when proved on the entry jump.
 
-**Termination.** A member that authors `terminates by subject` supplies the
-component's ranking. Elaboration writes the machine's `ranked_scc`: each
-head's rank value, and one edge row per jump inside the component, `Strict`
-or `Preserving`. It mints one `WellFoundedness` obligation for the component
-and one `RankComparison` per such edge, whose goal is `successor_rank <
-source_rank` or `<=` under the edge's argument substitution. The structural
-half, that removing the strict edges leaves no cycle, is a graph judgment
-with no certificate, like initialization in the places lane.
+**Termination.** A member writing `terminates by subject` supplies the
+component's ranking. Lowering fills `ranked_scc` with each head's rank value
+and one `Strict` or `Preserving` edge row per internal jump, plus one
+`WellFoundedness` obligation for the component and one `RankComparison` per
+jump, whose goal is `successor_rank <
+source_rank` or `<=` under edge argument substitution.
+The structural check—that dropping `Strict` edges leaves an acyclic graph—needs
+no certificate, just like initialization in the places lane.
 
-**What a machine publishes.** `Summary::termination` is `Terminates` for a
-machine whose graph has no cycle and whose callees all terminate, and for a
-member of a ranked component whose obligations are discharged; otherwise
-`NoGuarantee`. A machine that authors `terminates` and derives `NoGuarantee`
-is a program error.
+**What a machine publishes.** `Summary::termination` is `Terminates` when the
+machine has no cycle and all its callees terminate, or when it belongs to a
+ranked component whose obligations all pass; otherwise it is `NoGuarantee`.
+Writing `terminates` when the checker derives `NoGuarantee` is a compile error.
 
 ## Slices
 
-Each slice lands on its own, and each refuses
-the constructs of the later ones as `Unsupported` with a detail naming them.
+Each slice lands independently and rejects later slices' features as
+`Unsupported`, naming the missing feature.
 
 | Slice | Serves | Refuses until later |
 | --- | --- | --- |
-| 1. Productive cycles (built, `#2367`) | Self and mutual recursion in terminal position between scalar machines; head blocks, back edges, `requires` as the head's invariant, `ArrivalInvariant` proved on every arrival; outcomes (normal completion, crash routes) of a component as one fixed point | a call of a member outside terminal position; a record formal on a cycle; a termination promise on or over a cycle; an authored guarded crash route on a member; an `[erased]` binding or a value of a type parameter in a member |
-| 2. Witness by identity | A ranking witness reaches the typed trees twice: as text (`RankingWitness::subjects: Vec<String>`) and as typed expressions (`RankingExpressionCustody`, with the view as a `RankingViewId`). The reader takes subjects, view arguments and range from the custody only, and refuses a witness that has none as a spelling; it never resolves the text. If some witness form has no custody, the repair goes to the stage that dropped it (standing rule: identity is fixed upstream) | |
-| 3. Natural descent | `terminates by x` and `-> Nat::Descending` on a scalar formal; `ranked_scc`, `WellFoundedness`, `RankComparison`, the every-cycle-descends judgment; the published `Termination` term and a promise checked against it | other views, rank ranges, measures, lexicographic ranks |
-| 4. Guarantees across a cycle | `ensures` on members: each return in the fused graph proves the entered machine's clause, using a member's clause only where the specification lets a recursive contract be cited | |
+| 1. Productive cycles (built, `#2367`) | Self and mutual tail recursion between scalar machines; head blocks, back edges, `requires` as head invariant, `ArrivalInvariant` on every arrival; component outcomes (normal completion, crash routes) as one fixed point | non-tail calls to a member; record formals on a cycle; termination promises on or over a cycle; authored guarded crash routes on a member; `[erased]` bindings or type-parameter values in a member |
+| 2. Witness by identity | A ranking witness reaches typed trees both as text (`RankingWitness::subjects: Vec<String>`) and as typed expressions (`RankingExpressionCustody`, view as `RankingViewId`). The reader reads subjects, view args, and range only from custody and rejects any witness lacking it instead of parsing text. Missing custody is fixed upstream where it was dropped | |
+| 3. Natural descent | `terminates by x` and `-> Nat::Descending` on a scalar formal; `ranked_scc`, `WellFoundedness`, `RankComparison`, and the every-cycle-descends check; published `Termination` and checking a promise against it | other views, rank ranges, measures, lexicographic ranks |
+| 4. Guarantees across a cycle | `ensures` on members: every return in the fused graph proves the entered machine's clause, citing a member's clause only where the spec permits recursive contract citation | |
 | 5. Other views | `Nat::IncreasingTo`, `Nat::BoundedDistance` (control flow: "one exact subtraction over parameters and integer constants"), `in lower..=upper`, declared `measure`s, lexicographic products | `Slice::Length` (collections lane) |
-| 6. Storage across a back edge | Record formals on a cycle as structural block parameters; the write log across a back edge | references on a cycle (references lane) |
+| 6. Storage across a back edge | Record formals on a cycle as structural block parameters; write log across a back edge | references on a cycle (references lane) |
 
-A fused graph proves its entry machine's `ensures` at every normal return
-using the ordinary return obligations. Each member is also checked as its
-own entry. An internal jump contributes no guarantee to the proof. Citing
-a recursive contract as an induction hypothesis is a separate judgment
-and requires strict descent at the exact edge.
+A fused graph proves its entry machine's `ensures` at every normal return using
+normal return obligations, and each member is also checked as its own entry.
+Internal jumps add no guarantee. Citing a recursive contract as an induction
+hypothesis is a separate check requiring strict descent on that exact edge.
 
-Out of the lane altogether: non-tail recursion, which is "valid in
-proof/compile-time use and rejects runtime lowering" and belongs to the
-proofs lane; proof-only recursion components; progress profiles and
-provider premises; cross-package recursion, which the specification leaves
-unsupported.
+Out of scope for this lane: non-tail recursion ("valid in proof/compile-time
+use and rejects runtime lowering", owned by the proofs lane), proof-only
+recursion components, progress profiles and provider premises, and
+cross-package recursion (unsupported by spec).
 
 ## One route, no second carrier
 
-AGENTS.md stop rule 6 applies to every row above.
+AGENTS.md stop rule 6 governs every item above:
 
-- A loop entry condition is `ArrivalInvariant`, on every arrival alike. A
-  back edge does not get a `CallRequirement`, because the lowered form has
-  no call there, and the first arrival does not get a special kind.
-- `requires` of a member is stated once, as the head's row. The checker
-  reads the predicate from the module's `scalar_block_invariants`, never
-  from the member's contract a second time.
-- Every certificate goes through `prove.rs` and `verify_obligation`. If a
-  rank comparison needs a rule the kernel lacks, that is reported as a
-  finding, not worked around.
-- Acyclic joins (`terminal-psi-to-terminal-psi`, `joins`) were on `main` first: lowering
-  mints one `ArrivalInvariant` on every edge that passes arguments, and the
-  checker infers a join's predicate as a `BlockInvariant` knowledge row.
-  Slice 1 uses that one mechanism. A loop head's declared row becomes the
-  head's `BlockInvariant` knowledge after `arrivals::admit` checks it, and
-  `joins::arrival_goal` states every arrival's goal, at a head and at a
-  join alike. The one difference is the program's claim: a join whose
-  arrival fails has its inferred predicate weakened to `Truth`, and a head's
-  declared predicate is never weakened, so its failed arrival rejects.
+- Every loop entry uses `ArrivalInvariant`. Back edges do not get
+  `CallRequirement` (there is no lowered call), and entry jumps do not get a
+  special kind.
+- A member's `requires` appears once, as the head's row. The checker reads
+  `scalar_block_invariants` directly, never the member's contract a second time.
+- Every proof goes through `prove.rs` and `verify_obligation`. If the kernel
+  lacks a rule needed for a rank comparison, report it as a finding rather than
+  working around it.
+- Acyclic joins (`terminal-psi-to-terminal-psi`, `joins`) landed on `main` first:
+  lowering emits `ArrivalInvariant` on every edge passing arguments, and the
+  checker records an inferred join predicate as a `BlockInvariant` row. Slice 1
+  reuses this exact path: `arrivals::admit` checks a head's declared row before
+  adding its `BlockInvariant`, and `joins::arrival_goal` builds the goal for
+  heads and joins alike. The only difference is weakening: a failed join
+  arrival weakens its inferred predicate to `Truth`, whereas a head's declared
+  predicate is never weakened and fails compilation.
 
 ## Measures and acceptance
 
-Per slice:
+Track per slice:
 
-1. **Rejection diagnostics.** On every must-reject program of the slice, the
-   route's message names the failing obligation and stands at the source
-   construct. A failed head arrival is worded as the call requirement it is.
-   Slice 1 reports such a failure once per member whose graph holds the
-   cycle.
+1. **Rejection diagnostics.** Every must-reject test reports the failing
+   obligation at the right source construct. Failed head arrivals read as call
+   requirement errors; Slice 1 reports a failure once per member whose graph
+   contains the cycle.
 2. **Kernel-checked evidence** per obligation kind, with its denominator.
-3. **Decisions keyed on text: 0.** Slice 2 exists for this: the witness's
-   rendered subjects are never read.
-4. **Silent drops: 0.** Every edge into a head has an obligation; a test
-   asserts it over the edge table.
+3. **Decisions keyed on text: 0.** Slice 2 enforces this by never reading the
+   witness's text subjects.
+4. **Silent drops: 0.** Every edge into a head has an obligation, asserted by a
+   test over the edge table.
 5. **Routes per obligation kind: 1.**
-6. **Lines added**, production and test, per slice.
+6. **Lines added** (production and test) per slice.
 
-Must-reject programs are named per slice. A slice adds at most one focused
-positive/negative pair, kept beside the test that reads it under
-`tests/fixtures/`.
+Name must-reject programs per slice, adding at most one focused
+positive/negative pair beside its test under `tests/fixtures/`.
