@@ -1,3 +1,9 @@
 // Complete source: a fixed three-element event array cannot contain event 3.
 data Main { timestamps: [i32; 3]; }
 machine main(main: @mutable Main) -> i32 { main.timestamps[3] }
+
+// The entry owns ordinary local state; selection supplies no context.
+machine entry_start() {
+    let mutable entry_storage: Main;
+    let ignored: i32 = main(@mutable entry_storage);
+}

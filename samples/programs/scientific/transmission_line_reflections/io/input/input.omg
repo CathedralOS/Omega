@@ -12,57 +12,57 @@ public data Request [copy] {
 // Bytes are read through the documented Console provider; premature EOF and host read errors
 // are explicit rejection routes. No input can grow the simulation storage.
 public machine read_request() -> Request
-reaches |process_authority|::StandardInput
+terminates? reaches |process_authority|::StandardInput
 invokes |console|::Console
 blocks?
 crashes? Trap
 {
     let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
     transition observed {
-        |console|::ByteRead::Byte { value } -> identifier(value),
-        _ -> (Request { valid: false, identifier: 0, horizon: 0 })
+        |console|::ByteRead::Byte { value } -> blocks? identifier(value),
+        _ -> (Request { valid: false, identifier: 0 as + |numeric_policy|::Saturating, horizon: 0 as + |numeric_policy|::Saturating })
     }
-    machine identifier(value: i32) -> Request {
+    machine identifier(value: i32) -> Request blocks? terminates? {
         transition value >= 48 && value <= 53 {
-            true -> separator((value - 48) as u64 + |numeric_policy|::Saturating),
+            true -> blocks? separator((value - 48) as u64 + |numeric_policy|::Saturating),
             false -> invalid()
         }
     }
-    machine separator(identifier: u64 in |numeric_policy|::Saturating) -> Request blocks? {
+    machine separator(identifier: u64 in |numeric_policy|::Saturating) -> Request terminates? blocks? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
-            |console|::ByteRead::Byte { value: 32 } -> first(identifier),
+            |console|::ByteRead::Byte { value: 32 } -> blocks? first(identifier),
             _ -> invalid()
         }
     }
-    machine first(identifier: u64 in |numeric_policy|::Saturating) -> Request blocks? {
+    machine first(identifier: u64 in |numeric_policy|::Saturating) -> Request terminates? blocks? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
-            |console|::ByteRead::Byte { value } -> digit(identifier, value),
+            |console|::ByteRead::Byte { value } -> blocks? digit(identifier, value),
             _ -> invalid()
         }
     }
-    machine digit(identifier: u64 in |numeric_policy|::Saturating, value: i32) -> Request {
+    machine digit(identifier: u64 in |numeric_policy|::Saturating, value: i32) -> Request blocks? terminates? {
         transition value >= 49 && value <= 57 {
-            true -> second(identifier, (value - 48) as u64 + |numeric_policy|::Saturating),
+            true -> blocks? second(identifier, (value - 48) as u64 + |numeric_policy|::Saturating),
             false -> invalid()
         }
     }
-    machine second(identifier: u64 in |numeric_policy|::Saturating, horizon: u64 in |numeric_policy|::Saturating) -> Request blocks? {
+    machine second(identifier: u64 in |numeric_policy|::Saturating, horizon: u64 in |numeric_policy|::Saturating) -> Request terminates? blocks? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Byte { value: 10 } -> valid(identifier, horizon),
-            |console|::ByteRead::Byte { value } -> second_digit(identifier, horizon, value),
+            |console|::ByteRead::Byte { value } -> blocks? second_digit(identifier, horizon, value),
             _ -> invalid()
         }
     }
-    machine second_digit(identifier: u64 in |numeric_policy|::Saturating, horizon: u64 in |numeric_policy|::Saturating, value: i32) -> Request {
+    machine second_digit(identifier: u64 in |numeric_policy|::Saturating, horizon: u64 in |numeric_policy|::Saturating, value: i32) -> Request blocks? terminates? {
         transition value >= 48 && value <= 57 {
-            true -> newline(identifier, horizon * 10 + ((value - 48) as u64 + |numeric_policy|::Saturating)),
+            true -> blocks? newline(identifier, horizon * 10 + ((value - 48) as u64 + |numeric_policy|::Saturating)),
             false -> invalid()
         }
     }
-    machine newline(identifier: u64 in |numeric_policy|::Saturating, horizon: u64 in |numeric_policy|::Saturating) -> Request blocks? {
+    machine newline(identifier: u64 in |numeric_policy|::Saturating, horizon: u64 in |numeric_policy|::Saturating) -> Request terminates? blocks? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Byte { value: 10 } -> valid(identifier, horizon),
@@ -75,5 +75,5 @@ crashes? Trap
             false -> invalid()
         }
     }
-    machine invalid() -> Request { (Request { valid: false, identifier: 0, horizon: 0 }) }
+    machine invalid() -> Request { (Request { valid: false, identifier: 0 as + |numeric_policy|::Saturating, horizon: 0 as + |numeric_policy|::Saturating }) }
 }

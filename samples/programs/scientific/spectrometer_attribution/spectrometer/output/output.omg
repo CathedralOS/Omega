@@ -7,24 +7,24 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // Fixed-width decimal fields are emitted from computed values, with no string
 // carrier or UTF-8 assertion. Accepted coordinates times 1000 fit signed i32.
-machine print_integer(application: @mutable |model|::Spectrometer, value: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {
+machine print_integer(application: @mutable |model|::Spectrometer, value: i32 in |numeric_policy|::Wrapping) terminates? reaches |process_authority|::StandardOutput {
     transition value < 0 {
         true -> negative(application, value),
-        false -> digits(application, value, 100000000)
+        false -> digits(application, value, 100000000 as + |numeric_policy|::Wrapping)
     }
-    machine negative(application: @mutable |model|::Spectrometer, value: i32 in |numeric_policy|::Wrapping) {
+    machine negative(application: @mutable |model|::Spectrometer, value: i32 in |numeric_policy|::Wrapping) terminates? {
         |console|::Console::write_byte(45);
-        transition { _ -> digits(application, 0 - value, 100000000) }
+        transition { _ -> digits(application, 0 - value, 100000000 as + |numeric_policy|::Wrapping) }
     }
     machine digits(application: @mutable |model|::Spectrometer, value: i32 in |numeric_policy|::Wrapping,
-                 divisor: i32 in |numeric_policy|::Wrapping) {
+                 divisor: i32 in |numeric_policy|::Wrapping) terminates? {
         transition divisor > 0 {
             true -> emit(application, value, divisor),
             false -> finished()
         }
     }
     machine emit(application: @mutable |model|::Spectrometer, value: i32 in |numeric_policy|::Wrapping,
-               divisor: i32 in |numeric_policy|::Wrapping) {
+               divisor: i32 in |numeric_policy|::Wrapping) terminates? {
         let digit: i32 in |numeric_policy|::Wrapping = value / divisor;
         |console|::Console::write_byte((digit + 48) as - |numeric_policy|::Wrapping);
         transition { _ -> digits(application, value % divisor, divisor / 10) }
@@ -49,30 +49,30 @@ machine rounded_ratio_thousandths(numerator: f64, denominator: f64) -> i32 in |n
         converted as - |numeric_policy|::Saturating + |numeric_policy|::Wrapping
     }
 }
-public machine print_report(application: @mutable |model|::Spectrometer) reaches |process_authority|::StandardOutput
+public machine print_report(application: @mutable |model|::Spectrometer) terminates? reaches |process_authority|::StandardOutput
 invokes |console|::Console
 {
     let count: i32 in |numeric_policy|::Wrapping = application.regions.count;
     |console|::Console::write("regions=");
     print_integer(application, count);
     |console|::Console::write_line("");
-    transition { _ -> region(application, 0) }
-    machine region(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping) {
+    transition { _ -> region(application, 0 as + |numeric_policy|::Wrapping) }
+    machine region(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping) terminates? {
         transition index >= 0 && index < application.regions.count && index < 8 {
             true -> row(application, index),
             false -> finished()
         }
     }
-    machine row(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping) {
+    machine row(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping) terminates? requires index >= 0 && index < 8 {
         // Finish scalar reads before borrowing the whole receiver for output.
-        let start: i32 in |numeric_policy|::Wrapping = application.regions.starts[index];
-        let end: i32 in |numeric_policy|::Wrapping = application.regions.ends[index];
-        let area_milli: i32 in |numeric_policy|::Wrapping = rounded_ratio_thousandths(application.regions.area_fifteenths[index], 15.0);
-        let centroid_micro: i32 in |numeric_policy|::Wrapping = rounded_ratio_thousandths(application.regions.moment_fifteenths[index] +
-            application.spectrum.calibration * application.regions.area_fifteenths[index],
-            application.regions.area_fifteenths[index]);
-        let candidate_count: i32 in |numeric_policy|::Wrapping = application.regions.candidates[index];
-        let nearest: i32 in |numeric_policy|::Wrapping = application.regions.nearest[index];
+        let start: i32 in |numeric_policy|::Wrapping = application.regions.starts[index as - |numeric_policy|::Wrapping];
+        let end: i32 in |numeric_policy|::Wrapping = application.regions.ends[index as - |numeric_policy|::Wrapping];
+        let area_milli: i32 in |numeric_policy|::Wrapping = rounded_ratio_thousandths(application.regions.area_fifteenths[index as - |numeric_policy|::Wrapping], 15.0);
+        let centroid_micro: i32 in |numeric_policy|::Wrapping = rounded_ratio_thousandths(application.regions.moment_fifteenths[index as - |numeric_policy|::Wrapping] +
+            application.spectrum.calibration * application.regions.area_fifteenths[index as - |numeric_policy|::Wrapping],
+            application.regions.area_fifteenths[index as - |numeric_policy|::Wrapping]);
+        let candidate_count: i32 in |numeric_policy|::Wrapping = application.regions.candidates[index as - |numeric_policy|::Wrapping];
+        let nearest: i32 in |numeric_policy|::Wrapping = application.regions.nearest[index as - |numeric_policy|::Wrapping];
         |console|::Console::write("region start=");
         print_integer(application, start);
         |console|::Console::write(" end=");
@@ -91,40 +91,40 @@ invokes |console|::Console
             _ -> ambiguous(application, index)
         }
     }
-    machine missing(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping) {
+    machine missing(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping) terminates? requires index >= 0 && index < 8 {
         |console|::Console::write(" status=missing ids=");
-        transition { _ -> identifiers(application, index, 0) }
+        transition { _ -> identifiers(application, index, 0 as + |numeric_policy|::Wrapping) }
     }
-    machine unique(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping) {
+    machine unique(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping) terminates? requires index >= 0 && index < 8 {
         |console|::Console::write(" status=unique ids=");
-        transition { _ -> identifiers(application, index, 0) }
+        transition { _ -> identifiers(application, index, 0 as + |numeric_policy|::Wrapping) }
     }
-    machine ambiguous(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping) {
+    machine ambiguous(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping) terminates? requires index >= 0 && index < 8 {
         |console|::Console::write(" status=ambiguous ids=");
-        transition { _ -> identifiers(application, index, 0) }
+        transition { _ -> identifiers(application, index, 0 as + |numeric_policy|::Wrapping) }
     }
     machine identifiers(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping,
-                      reference: i32 in |numeric_policy|::Wrapping) {
+                      reference: i32 in |numeric_policy|::Wrapping) terminates? requires index >= 0 && index < 8 {
         transition reference >= 0 && reference < 4 {
             true -> candidate(application, index, reference),
             false -> next(application, index)
         }
     }
     machine candidate(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping,
-                    reference: i32 in |numeric_policy|::Wrapping) {
-        let distance: f64 = |math|::abs_f64(application.regions.centroids[index] - application.spectrum.lines[reference]);
+                    reference: i32 in |numeric_policy|::Wrapping) terminates? requires index >= 0 && index < 8 && reference >= 0 && reference < 4 {
+        let distance: f64 = |math|::abs_f64(application.regions.centroids[index as - |numeric_policy|::Wrapping] - application.spectrum.lines[reference as - |numeric_policy|::Wrapping]);
         transition distance <= application.spectrum.tolerance {
             true -> emit_id(application, index, reference),
             false -> identifiers(application, index, reference + 1)
         }
     }
     machine emit_id(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping,
-                  reference: i32 in |numeric_policy|::Wrapping) {
+                  reference: i32 in |numeric_policy|::Wrapping) terminates? requires index >= 0 && index < 8 && reference >= 0 && reference < 4 {
         print_integer(application, reference + 1);
         |console|::Console::write(",");
         transition { _ -> identifiers(application, index, reference + 1) }
     }
-    machine next(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping) {
+    machine next(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping) terminates? {
         |console|::Console::write_line("");
         transition { _ -> region(application, index + 1) }
     }

@@ -1,135 +1,135 @@
 use chronology/model/model.omg;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Immutable candidate storage keeps the three clock coordinates together.
-data Candidate { ticks: [i32; 3]; }
+data Candidate [copy] { ticks: [i32; 3]; }
 // Exact finite-domain search, independent of the host-side product oracle.
 // Candidate numbers encode A,B,C in decimal; every assignment is visited once.
-public machine reconcile(model: @|model|::Chronology, result: @mutable |model|::Reconciliation) {
-    result.count = 0;
+public machine reconcile(model: @|model|::Chronology, result: @mutable |model|::Reconciliation) terminates? {
+    result.count = 0 as + |numeric_policy|::Wrapping;
     result.lower = [9,9,9];
     result.upper = [0,0,0];
-    transition { _ -> candidate(model, result, 0) }
-    machine candidate(model: @|model|::Chronology, result: @mutable |model|::Reconciliation, code: i32 in |numeric_policy|::Wrapping) {
+    transition { _ -> candidate(model, result, 0 as + |numeric_policy|::Wrapping) }
+    machine candidate(model: @|model|::Chronology, result: @mutable |model|::Reconciliation, code: i32 in |numeric_policy|::Wrapping) terminates? {
         transition code < 1000 {
             true -> decode(model, result, code),
             false -> done()
         }
     }
-    machine decode(model: @|model|::Chronology, result: @mutable |model|::Reconciliation, code: i32 in |numeric_policy|::Wrapping) {
+    machine decode(model: @|model|::Chronology, result: @mutable |model|::Reconciliation, code: i32 in |numeric_policy|::Wrapping) terminates? {
         let times: Candidate = Candidate { ticks: [(code / 100) as - |numeric_policy|::Wrapping, (code / 10 % 10) as - |numeric_policy|::Wrapping, (code % 10) as - |numeric_policy|::Wrapping] };
-        transition { _ -> interval(model, result, code, @times, 0) }
+        transition { _ -> interval(model, result, code, times, 0 as + |numeric_policy|::Wrapping) }
     }
     machine interval(model: @|model|::Chronology, result: @mutable |model|::Reconciliation, code: i32 in |numeric_policy|::Wrapping,
-                   times: @Candidate, event: i32 in |numeric_policy|::Wrapping) {
+                   times: Candidate, event: i32 in |numeric_policy|::Wrapping) terminates? {
         transition event >= 0 && event < 3 {
             true -> inspect_interval(model, result, code, times, event),
-            false -> edge(model, result, code, times, 0)
+            false -> edge(model, result, code, times, 0 as + |numeric_policy|::Wrapping)
         }
     }
     machine inspect_interval(model: @|model|::Chronology, result: @mutable |model|::Reconciliation, code: i32 in |numeric_policy|::Wrapping,
-                           times: @Candidate, event: i32 in |numeric_policy|::Wrapping)
-    requires event >= 0
+                           times: Candidate, event: i32 in |numeric_policy|::Wrapping)
+    terminates? requires event >= 0
     requires event < 3
     {
-        let time: i32 = times.ticks[event];
-        transition time >= model.lower[event] && time <= model.upper[event] {
+        let time: i32 = times.ticks[event as - |numeric_policy|::Wrapping];
+        transition time >= model.lower[event as - |numeric_policy|::Wrapping] && time <= model.upper[event as - |numeric_policy|::Wrapping] {
             true -> interval(model, result, code, times, event + 1),
             false -> candidate(model, result, code + 1)
         }
     }
     machine edge(model: @|model|::Chronology, result: @mutable |model|::Reconciliation, code: i32 in |numeric_policy|::Wrapping,
-               times: @Candidate, index: i32 in |numeric_policy|::Wrapping) {
+               times: Candidate, index: i32 in |numeric_policy|::Wrapping) terminates? {
         transition index >= 0 && index < 4 {
             true -> active(model, result, code, times, index),
             false -> accept(model, result, code, times)
         }
     }
     machine active(model: @|model|::Chronology, result: @mutable |model|::Reconciliation, code: i32 in |numeric_policy|::Wrapping,
-                 times: @Candidate, index: i32 in |numeric_policy|::Wrapping)
-    requires index >= 0
+                 times: Candidate, index: i32 in |numeric_policy|::Wrapping)
+    terminates? requires index >= 0
     requires index < 4
     {
-        transition model.enabled[index] == 1 {
+        transition model.enabled[index as - |numeric_policy|::Wrapping] == 1 {
             true -> endpoints(model, result, code, times, index),
             false -> edge(model, result, code, times, index + 1)
         }
     }
     machine endpoints(model: @|model|::Chronology, result: @mutable |model|::Reconciliation, code: i32 in |numeric_policy|::Wrapping,
-                    times: @Candidate, index: i32 in |numeric_policy|::Wrapping)
-    requires index >= 0
+                    times: Candidate, index: i32 in |numeric_policy|::Wrapping)
+    terminates? requires index >= 0
     requires index < 4
     {
-        let source: i32 in |numeric_policy|::Wrapping = model.source[index] as i32 + |numeric_policy|::Wrapping;
-        let destination: i32 in |numeric_policy|::Wrapping = model.destination[index] as i32 + |numeric_policy|::Wrapping;
+        let source: i32 in |numeric_policy|::Wrapping = model.source[index as - |numeric_policy|::Wrapping] as i32 + |numeric_policy|::Wrapping;
+        let destination: i32 in |numeric_policy|::Wrapping = model.destination[index as - |numeric_policy|::Wrapping] as i32 + |numeric_policy|::Wrapping;
         transition source >= 0 && source < 3 && destination >= 0 && destination < 3 {
             true -> constraint(model, result, code, times, index, source, destination),
             false -> done()
         }
     }
     machine constraint(model: @|model|::Chronology, result: @mutable |model|::Reconciliation, code: i32 in |numeric_policy|::Wrapping,
-                     times: @Candidate, index: i32 in |numeric_policy|::Wrapping,
+                     times: Candidate, index: i32 in |numeric_policy|::Wrapping,
                      source: i32 in |numeric_policy|::Wrapping, destination: i32 in |numeric_policy|::Wrapping)
-    requires index >= 0
+    terminates? requires index >= 0
     requires index < 4
     requires source >= 0
     requires source < 3
     requires destination >= 0
     requires destination < 3
     {
-        let start: i32 in |numeric_policy|::Wrapping = times.ticks[source] as i32 + |numeric_policy|::Wrapping;
-        let finish: i32 in |numeric_policy|::Wrapping = times.ticks[destination] as i32 + |numeric_policy|::Wrapping;
-        let lag: i32 in |numeric_policy|::Wrapping = model.lag[index] as i32 + |numeric_policy|::Wrapping;
+        let start: i32 in |numeric_policy|::Wrapping = times.ticks[source as - |numeric_policy|::Wrapping] as i32 + |numeric_policy|::Wrapping;
+        let finish: i32 in |numeric_policy|::Wrapping = times.ticks[destination as - |numeric_policy|::Wrapping] as i32 + |numeric_policy|::Wrapping;
+        let lag: i32 in |numeric_policy|::Wrapping = model.lag[index as - |numeric_policy|::Wrapping] as i32 + |numeric_policy|::Wrapping;
         transition finish >= start + lag {
             true -> edge(model, result, code, times, index + 1),
             false -> candidate(model, result, code + 1)
         }
     }
     machine accept(model: @|model|::Chronology, result: @mutable |model|::Reconciliation, code: i32 in |numeric_policy|::Wrapping,
-                 times: @Candidate) {
+                 times: Candidate) terminates? {
         result.count = result.count + 1;
-        transition { _ -> range(model, result, code, times, 0) }
+        transition { _ -> range(model, result, code, times, 0 as + |numeric_policy|::Wrapping) }
     }
     machine range(model: @|model|::Chronology, result: @mutable |model|::Reconciliation, code: i32 in |numeric_policy|::Wrapping,
-                times: @Candidate, event: i32 in |numeric_policy|::Wrapping) {
+                times: Candidate, event: i32 in |numeric_policy|::Wrapping) terminates? {
         transition event >= 0 && event < 3 {
             true -> lower(model, result, code, times, event),
             false -> candidate(model, result, code + 1)
         }
     }
     machine lower(model: @|model|::Chronology, result: @mutable |model|::Reconciliation, code: i32 in |numeric_policy|::Wrapping,
-                times: @Candidate, event: i32 in |numeric_policy|::Wrapping)
-    requires event >= 0
+                times: Candidate, event: i32 in |numeric_policy|::Wrapping)
+    terminates? requires event >= 0
     requires event < 3
     {
-        transition times.ticks[event] < result.lower[event] {
+        transition times.ticks[event as - |numeric_policy|::Wrapping] < result.lower[event as - |numeric_policy|::Wrapping] {
             true -> store_lower(model, result, code, times, event),
             false -> upper(model, result, code, times, event)
         }
     }
     machine store_lower(model: @|model|::Chronology, result: @mutable |model|::Reconciliation, code: i32 in |numeric_policy|::Wrapping,
-                      times: @Candidate, event: i32 in |numeric_policy|::Wrapping)
-    requires event >= 0
+                      times: Candidate, event: i32 in |numeric_policy|::Wrapping)
+    terminates? requires event >= 0
     requires event < 3
     {
-        result.lower[event] = times.ticks[event];
+        result.lower[event as - |numeric_policy|::Wrapping] = times.ticks[event as - |numeric_policy|::Wrapping];
         transition { _ -> upper(model, result, code, times, event) }
     }
     machine upper(model: @|model|::Chronology, result: @mutable |model|::Reconciliation, code: i32 in |numeric_policy|::Wrapping,
-                times: @Candidate, event: i32 in |numeric_policy|::Wrapping)
-    requires event >= 0
+                times: Candidate, event: i32 in |numeric_policy|::Wrapping)
+    terminates? requires event >= 0
     requires event < 3
     {
-        transition times.ticks[event] > result.upper[event] {
+        transition times.ticks[event as - |numeric_policy|::Wrapping] > result.upper[event as - |numeric_policy|::Wrapping] {
             true -> store_upper(model, result, code, times, event),
             false -> range(model, result, code, times, event + 1)
         }
     }
     machine store_upper(model: @|model|::Chronology, result: @mutable |model|::Reconciliation, code: i32 in |numeric_policy|::Wrapping,
-                      times: @Candidate, event: i32 in |numeric_policy|::Wrapping)
-    requires event >= 0
+                      times: Candidate, event: i32 in |numeric_policy|::Wrapping)
+    terminates? requires event >= 0
     requires event < 3
     {
-        result.upper[event] = times.ticks[event];
+        result.upper[event as - |numeric_policy|::Wrapping] = times.ticks[event as - |numeric_policy|::Wrapping];
         transition { _ -> range(model, result, code, times, event + 1) }
     }
     machine done() { }
@@ -137,28 +137,28 @@ public machine reconcile(model: @|model|::Chronology, result: @mutable |model|::
 
 // Deletion is monotone: if removing an edge admits a solution now, removing
 // more edges cannot make that edge redundant later. One pass is irreducible.
-public machine contradiction(model: @mutable |model|::Chronology, result: @mutable |model|::Reconciliation) {
-    transition { _ -> edge(model, result, 0) }
-    machine edge(model: @mutable |model|::Chronology, result: @mutable |model|::Reconciliation, index: i32 in |numeric_policy|::Wrapping) {
+public machine contradiction(model: @mutable |model|::Chronology, result: @mutable |model|::Reconciliation) terminates? {
+    transition { _ -> edge(model, result, 0 as + |numeric_policy|::Wrapping) }
+    machine edge(model: @mutable |model|::Chronology, result: @mutable |model|::Reconciliation, index: i32 in |numeric_policy|::Wrapping) terminates? {
         transition index >= 0 && index < 4 {
             true -> active(model, result, index),
             false -> finish(model, result)
         }
     }
     machine active(model: @mutable |model|::Chronology, result: @mutable |model|::Reconciliation, index: i32 in |numeric_policy|::Wrapping)
-    requires index >= 0
+    terminates? requires index >= 0
     requires index < 4
     {
-        transition model.enabled[index] == 1 {
+        transition model.enabled[index as - |numeric_policy|::Wrapping] == 1 {
             true -> remove(model, result, index),
             false -> edge(model, result, index + 1)
         }
     }
     machine remove(model: @mutable |model|::Chronology, result: @mutable |model|::Reconciliation, index: i32 in |numeric_policy|::Wrapping)
-    requires index >= 0
+    terminates? requires index >= 0
     requires index < 4
     {
-        model.enabled[index] = 0;
+        model.enabled[index as - |numeric_policy|::Wrapping] = 0;
         reconcile(model, result);
         transition result.count == 0 {
             true -> edge(model, result, index + 1),
@@ -166,11 +166,11 @@ public machine contradiction(model: @mutable |model|::Chronology, result: @mutab
         }
     }
     machine restore(model: @mutable |model|::Chronology, result: @mutable |model|::Reconciliation, index: i32 in |numeric_policy|::Wrapping)
-    requires index >= 0
+    terminates? requires index >= 0
     requires index < 4
     {
-        model.enabled[index] = 1;
+        model.enabled[index as - |numeric_policy|::Wrapping] = 1;
         transition { _ -> edge(model, result, index + 1) }
     }
-    machine finish(model: @mutable |model|::Chronology, result: @mutable |model|::Reconciliation) { reconcile(model, result); }
+    machine finish(model: @mutable |model|::Chronology, result: @mutable |model|::Reconciliation) terminates? { reconcile(model, result); }
 }

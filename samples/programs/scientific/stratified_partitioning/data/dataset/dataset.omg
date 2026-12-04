@@ -7,82 +7,82 @@ public data Record [copy] {
 }
 public data Dataset {
     records: [Record; 16];
-    totals: [i32; 3] in |numeric_policy|::Saturating;
+    totals: [i32 in |numeric_policy|::Saturating; 3];
     count: i32 in |numeric_policy|::Saturating;
     numerator: i32 in |numeric_policy|::Saturating;
     denominator: i32 in |numeric_policy|::Saturating;
     valid: bool;
 }
-public machine load(data: @mutable Dataset, tokens: @|parser|::Tokens) {
-    data.numerator = |parser|::at(tokens, 0);
-    data.denominator = |parser|::at(tokens, 1);
-    data.count = |parser|::at(tokens, 2);
-    data.valid = false;
-    transition tokens.valid && data.count >= 2 && data.count <= 16 && data.numerator >= 1 && data.numerator < data.denominator && data.denominator <= 9 && tokens.count == 3 + 3 * data.count {
-        true -> row(data, tokens, 0),
-        _ -> done(data)
+public machine load(sample_data: @mutable Dataset, tokens: @|parser|::Tokens) terminates? {
+    sample_data.numerator = |parser|::at(tokens, 0 as + |numeric_policy|::Saturating);
+    sample_data.denominator = |parser|::at(tokens, 1 as + |numeric_policy|::Saturating);
+    sample_data.count = |parser|::at(tokens, 2 as + |numeric_policy|::Saturating);
+    sample_data.valid = false;
+    transition tokens.valid && sample_data.count >= 2 && sample_data.count <= 16 && sample_data.numerator >= 1 && sample_data.numerator < sample_data.denominator && sample_data.denominator <= 9 && tokens.count == 3 + 3 * sample_data.count {
+        true -> row(sample_data, tokens, 0 as + |numeric_policy|::Saturating),
+        _ -> done(sample_data)
     }
-    machine row(data: @mutable Dataset, tokens: @|parser|::Tokens, index: i32 in |numeric_policy|::Saturating) {
-        transition index < data.count && index >= 0 && index < 16 {
-            true -> read_row(data, tokens, index),
-            _ -> valid(data)
+    machine row(sample_data: @mutable Dataset, tokens: @|parser|::Tokens, index: i32 in |numeric_policy|::Saturating) terminates? {
+        transition index < sample_data.count && index >= 0 && index < 16 {
+            true -> read_row(sample_data, tokens, index),
+            _ -> valid(sample_data)
         }
     }
-    machine read_row(data: @mutable Dataset, tokens: @|parser|::Tokens, index: i32 in |numeric_policy|::Saturating)
-    requires index >= 0 && index < 16
+    machine read_row(sample_data: @mutable Dataset, tokens: @|parser|::Tokens, index: i32 in |numeric_policy|::Saturating)
+    terminates? requires index >= 0 && index < 16
     {
         let id: i32 in |numeric_policy|::Saturating = |parser|::at(tokens, 3 + 3 * index);
         let group: i32 in |numeric_policy|::Saturating = |parser|::at(tokens, 4 + 3 * index);
         let stratum: i32 in |numeric_policy|::Saturating = |parser|::at(tokens, 5 + 3 * index);
         transition id >= 1 && id <= 99 && group >= 1 && group <= 8 && stratum >= 1 && stratum <= 3 {
-            true -> unique(data, tokens, index, id, group, stratum, 0),
-            _ -> done(data)
+            true -> unique(sample_data, tokens, index, id, group, stratum, 0 as + |numeric_policy|::Saturating),
+            _ -> done(sample_data)
         }
     }
-    machine unique(data: @mutable Dataset, tokens: @|parser|::Tokens, index: i32 in |numeric_policy|::Saturating, id: i32 in |numeric_policy|::Saturating, group: i32 in |numeric_policy|::Saturating, stratum: i32 in |numeric_policy|::Saturating, previous: i32 in |numeric_policy|::Saturating) {
+    machine unique(sample_data: @mutable Dataset, tokens: @|parser|::Tokens, index: i32 in |numeric_policy|::Saturating, id: i32 in |numeric_policy|::Saturating, group: i32 in |numeric_policy|::Saturating, stratum: i32 in |numeric_policy|::Saturating, previous: i32 in |numeric_policy|::Saturating) terminates? {
         transition previous < index && previous >= 0 && previous < 16 {
-            true -> compare(data, tokens, index, id, group, stratum, previous),
-            _ -> put_guard(data, tokens, index, id, group, stratum)
+            true -> compare(sample_data, tokens, index, id, group, stratum, previous),
+            _ -> put_guard(sample_data, tokens, index, id, group, stratum)
         }
     }
-    machine compare(data: @mutable Dataset, tokens: @|parser|::Tokens, index: i32 in |numeric_policy|::Saturating, id: i32 in |numeric_policy|::Saturating, group: i32 in |numeric_policy|::Saturating, stratum: i32 in |numeric_policy|::Saturating, previous: i32 in |numeric_policy|::Saturating)
-    requires previous >= 0 && previous < 16
+    machine compare(sample_data: @mutable Dataset, tokens: @|parser|::Tokens, index: i32 in |numeric_policy|::Saturating, id: i32 in |numeric_policy|::Saturating, group: i32 in |numeric_policy|::Saturating, stratum: i32 in |numeric_policy|::Saturating, previous: i32 in |numeric_policy|::Saturating)
+    terminates? requires previous >= 0 && previous < 16
     {
-        transition data.records[previous].id == id {
-            true -> done(data),
-            _ -> unique(data, tokens, index, id, group, stratum, previous + 1)
+        transition sample_data.records[previous as - |numeric_policy|::Saturating].id == id {
+            true -> done(sample_data),
+            _ -> unique(sample_data, tokens, index, id, group, stratum, previous + 1)
         }
     }
-    machine put_guard(data: @mutable Dataset, tokens: @|parser|::Tokens, index: i32 in |numeric_policy|::Saturating, id: i32 in |numeric_policy|::Saturating, group: i32 in |numeric_policy|::Saturating, stratum: i32 in |numeric_policy|::Saturating) {
+    machine put_guard(sample_data: @mutable Dataset, tokens: @|parser|::Tokens, index: i32 in |numeric_policy|::Saturating, id: i32 in |numeric_policy|::Saturating, group: i32 in |numeric_policy|::Saturating, stratum: i32 in |numeric_policy|::Saturating) terminates? {
         transition index >= 0 && index < 16 {
-            true -> put(data, tokens, index, id, group, stratum),
-            _ -> done(data)
+            true -> put(sample_data, tokens, index, id, group, stratum),
+            _ -> done(sample_data)
         }
     }
-    machine put(data: @mutable Dataset, tokens: @|parser|::Tokens, index: i32 in |numeric_policy|::Saturating, id: i32 in |numeric_policy|::Saturating, group: i32 in |numeric_policy|::Saturating, stratum: i32 in |numeric_policy|::Saturating)
-    requires index >= 0 && index < 16
+    machine put(sample_data: @mutable Dataset, tokens: @|parser|::Tokens, index: i32 in |numeric_policy|::Saturating, id: i32 in |numeric_policy|::Saturating, group: i32 in |numeric_policy|::Saturating, stratum: i32 in |numeric_policy|::Saturating)
+    terminates? requires index >= 0 && index < 16
     {
-        data.records[index].id = id;
-        data.records[index].group = group;
-        data.records[index].stratum = stratum;
+        sample_data.records[index as - |numeric_policy|::Saturating].id = id;
+        sample_data.records[index as - |numeric_policy|::Saturating].group = group;
+        sample_data.records[index as - |numeric_policy|::Saturating].stratum = stratum;
         transition stratum {
-            1 -> first(data, tokens, index),
-            2 -> second(data, tokens, index),
-            _ -> third(data, tokens, index)
+            1 -> first(sample_data, tokens, index),
+            2 -> second(sample_data, tokens, index),
+            _ -> third(sample_data, tokens, index)
         }
     }
-    machine first(data: @mutable Dataset, tokens: @|parser|::Tokens, index: i32 in |numeric_policy|::Saturating) {
-        data.totals[0] = data.totals[0] + 1;
-        transition { _ -> row(data, tokens, index + 1) }
+    machine first(sample_data: @mutable Dataset, tokens: @|parser|::Tokens, index: i32 in |numeric_policy|::Saturating) terminates? {
+        sample_data.totals[0] = sample_data.totals[0] + 1;
+        transition { _ -> row(sample_data, tokens, index + 1) }
     }
-    machine second(data: @mutable Dataset, tokens: @|parser|::Tokens, index: i32 in |numeric_policy|::Saturating) {
-        data.totals[1] = data.totals[1] + 1;
-        transition { _ -> row(data, tokens, index + 1) }
+    machine second(sample_data: @mutable Dataset, tokens: @|parser|::Tokens, index: i32 in |numeric_policy|::Saturating) terminates? {
+        sample_data.totals[1] = sample_data.totals[1] + 1;
+        transition { _ -> row(sample_data, tokens, index + 1) }
     }
-    machine third(data: @mutable Dataset, tokens: @|parser|::Tokens, index: i32 in |numeric_policy|::Saturating) {
-        data.totals[2] = data.totals[2] + 1;
-        transition { _ -> row(data, tokens, index + 1) }
+    machine third(sample_data: @mutable Dataset, tokens: @|parser|::Tokens, index: i32 in |numeric_policy|::Saturating) terminates? {
+        sample_data.totals[2] = sample_data.totals[2] + 1;
+        transition { _ -> row(sample_data, tokens, index + 1) }
     }
-    machine valid(data: @mutable Dataset) { data.valid = true; }
-    machine done(data: @mutable Dataset) { }
+    machine valid(sample_data: @mutable Dataset) { sample_data.valid = true; }
+    machine done(sample_data: @mutable Dataset) { }
 }

@@ -17,71 +17,81 @@ machine number(value: i32 in |numeric_policy|::Wrapping, context: @mutable Main)
     |console|::Console::write_byte((value / 10 % 10 + 48) as - |numeric_policy|::Wrapping);
     |console|::Console::write_byte((value % 10 + 48) as - |numeric_policy|::Wrapping);
 }
-public machine report(context: @mutable Main) reaches |process_authority|::StandardOutput {
+public machine report(context: @mutable Main) terminates? reaches |process_authority|::StandardOutput {
     |console|::Console::write("TOPO segments=");
-    number(|numeric_conversion|::narrow_u64_to_i32_wrapping(context.graph.count) as i32 + |numeric_policy|::Wrapping, context);
+    let shown_1: i32 in |numeric_policy|::Wrapping = |numeric_conversion|::narrow_u64_to_i32_wrapping(context.graph.count) as i32 + |numeric_policy|::Wrapping;
+    number(shown_1, context);
     |console|::Console::write(" paths=");
-    number(|numeric_conversion|::narrow_u64_to_i32_wrapping(context.paths.count) as i32 + |numeric_policy|::Wrapping, context);
+    let shown_2: i32 in |numeric_policy|::Wrapping = |numeric_conversion|::narrow_u64_to_i32_wrapping(context.paths.count) as i32 + |numeric_policy|::Wrapping;
+    number(shown_2, context);
     |console|::Console::write(" loops=");
-    number(|numeric_conversion|::narrow_u64_to_i32_wrapping(context.paths.loops as u64) as i32 + |numeric_policy|::Wrapping, context);
+    let shown_3: i32 in |numeric_policy|::Wrapping = |numeric_conversion|::narrow_u64_to_i32_wrapping(context.paths.loops as - |numeric_policy|::Wrapping as u64) as i32 + |numeric_policy|::Wrapping;
+    number(shown_3, context);
     |console|::Console::write(" exits=");
-    number(|numeric_conversion|::narrow_u64_to_i32_wrapping(context.paths.boundary as u64) as i32 + |numeric_policy|::Wrapping, context);
+    let shown_4: i32 in |numeric_policy|::Wrapping = |numeric_conversion|::narrow_u64_to_i32_wrapping(context.paths.boundary as - |numeric_policy|::Wrapping as u64) as i32 + |numeric_policy|::Wrapping;
+    number(shown_4, context);
     |console|::Console::write(" saddles=");
-    number(|numeric_conversion|::narrow_u64_to_i32_wrapping(context.graph.saddles as u64) as i32 + |numeric_policy|::Wrapping, context);
+    let shown_5: i32 in |numeric_policy|::Wrapping = |numeric_conversion|::narrow_u64_to_i32_wrapping(context.graph.saddles as - |numeric_policy|::Wrapping as u64) as i32 + |numeric_policy|::Wrapping;
+    number(shown_5, context);
     |console|::Console::write_line("");
     transition { _ -> segment(context, 0) }
-    machine segment(context: @mutable Main, segment: u64) {
-        transition segment < context.graph.count && segment < 8 { true -> segment_emit(context, segment), false -> path(context, 0) }
+    machine segment(context: @mutable Main, index: u64) terminates? {
+        transition index < context.graph.count && index < 8 { true -> segment_emit(context, index), false -> path(context, 0) }
     }
-    machine segment_emit(context: @mutable Main, segment: u64) requires segment < 8 {
+    machine segment_emit(context: @mutable Main, index: u64) terminates? requires index < 8 {
         |console|::Console::write("SEG ");
-        number(|numeric_conversion|::narrow_u64_to_i32_wrapping(context.graph.owner[segment]) as i32 + |numeric_policy|::Wrapping, context);
+        let shown_6: i32 in |numeric_policy|::Wrapping = |numeric_conversion|::narrow_u64_to_i32_wrapping(context.graph.owner[index]) as i32 + |numeric_policy|::Wrapping;
+        number(shown_6, context);
         |console|::Console::write(" ");
-        number(|numeric_conversion|::narrow_u64_to_i32_wrapping(context.graph.first[segment]) as i32 + |numeric_policy|::Wrapping, context);
+        let shown_7: i32 in |numeric_policy|::Wrapping = |numeric_conversion|::narrow_u64_to_i32_wrapping(context.graph.first[index]) as i32 + |numeric_policy|::Wrapping;
+        number(shown_7, context);
         |console|::Console::write(" ");
-        number(|numeric_conversion|::narrow_u64_to_i32_wrapping(context.graph.second[segment]) as i32 + |numeric_policy|::Wrapping, context);
+        let shown_8: i32 in |numeric_policy|::Wrapping = |numeric_conversion|::narrow_u64_to_i32_wrapping(context.graph.second[index]) as i32 + |numeric_policy|::Wrapping;
+        number(shown_8, context);
         |console|::Console::write_line("");
-        transition { _ -> segment(context, segment + 1) }
+        transition { _ -> segment(context, index + 1) }
     }
-    machine path(context: @mutable Main, path: u64) {
-        transition path < context.paths.count && path < 8 { true -> header(context, path), false -> done() }
+    machine path(context: @mutable Main, step: u64) terminates? {
+        transition step < context.paths.count && step < 8 { true -> header(context, step), false -> done() }
     }
-    machine header(context: @mutable Main, path: u64) requires path < 8 {
+    machine header(context: @mutable Main, step: u64) terminates? requires step < 8 {
         |console|::Console::write("PATH ");
-        number(|numeric_conversion|::narrow_u64_to_i32_wrapping(path) as i32 + |numeric_policy|::Wrapping, context);
-        transition context.paths.closed[path] { true -> closed(context, path), false -> open(context, path) }
+        number(|numeric_conversion|::narrow_u64_to_i32_wrapping(step) as i32 + |numeric_policy|::Wrapping, context);
+        transition context.paths.closed[step] { true -> closed(context, step), false -> open(context, step) }
     }
-    machine closed(context: @mutable Main, path: u64) { |console|::Console::write(" closed"); transition { _ -> vertex(context, path, 0) } }
-    machine open(context: @mutable Main, path: u64) { |console|::Console::write(" open"); transition { _ -> vertex(context, path, 0) } }
-    machine vertex(context: @mutable Main, path: u64, index: u64) {
-        transition path < 8 { true -> length(context, path, index), false -> done() }
+    machine closed(context: @mutable Main, step: u64) terminates? { |console|::Console::write(" closed"); transition { _ -> vertex(context, step, 0) } }
+    machine open(context: @mutable Main, step: u64) terminates? { |console|::Console::write(" open"); transition { _ -> vertex(context, step, 0) } }
+    machine vertex(context: @mutable Main, step: u64, index: u64) terminates? {
+        transition step < 8 { true -> length(context, step, index), false -> done() }
     }
-    machine length(context: @mutable Main, path: u64, index: u64) requires path < 8 {
-        let offset: u64 = context.paths.offsets[path];
-        transition index < context.paths.lengths[path] && index < 16 && offset < 16 {
-            true -> position(context, path, index, offset + index),
-            false -> next(context, path)
+    machine length(context: @mutable Main, step: u64, index: u64) terminates? requires step < 8 {
+        let offset: u64 = context.paths.offsets[step];
+        transition index < context.paths.lengths[step] && index < 16 && offset < 16 {
+            true -> position(context, step, index, offset + index),
+            false -> next(context, step)
         }
     }
-    machine position(context: @mutable Main, path: u64, index: u64, position: u64) {
-        transition position < 16 { true -> read(context, path, index, position), false -> done() }
+    machine position(context: @mutable Main, step: u64, index: u64, slot: u64) terminates? requires index < 16 {
+        transition slot < 16 { true -> read(context, step, index, slot), false -> done() }
     }
-    machine read(context: @mutable Main, path: u64, index: u64, position: u64) requires position < 16 {
-        let edge: u64 = context.paths.vertices[position];
-        transition edge < 12 { true -> emit(context, path, index, edge), false -> done() }
+    machine read(context: @mutable Main, step: u64, index: u64, slot: u64) terminates? requires slot < 16 && index < 16 {
+        let edge: u64 = context.paths.vertices[slot];
+        transition edge < 12 { true -> emit(context, step, index, edge), false -> done() }
     }
-    machine emit(context: @mutable Main, path: u64, index: u64, edge: u64) requires edge < 12 {
+    machine emit(context: @mutable Main, step: u64, index: u64, edge: u64) terminates? requires edge < 12 && index < 16 {
         |console|::Console::write(" ");
         number(|numeric_conversion|::narrow_u64_to_i32_wrapping(edge) as i32 + |numeric_policy|::Wrapping, context);
         |console|::Console::write(":");
-        number(context.graph.x[edge], context);
+        let shown_9: i32 in |numeric_policy|::Wrapping = context.graph.x[edge];
+        number(shown_9, context);
         |console|::Console::write(",");
-        number(context.graph.y[edge], context);
-        transition { _ -> vertex(context, path, index + 1) }
+        let shown_10: i32 in |numeric_policy|::Wrapping = context.graph.y[edge];
+        number(shown_10, context);
+        transition { _ -> vertex(context, step, index + 1) }
     }
-    machine next(context: @mutable Main, path: u64) {
+    machine next(context: @mutable Main, step: u64) terminates? {
         |console|::Console::write_line("");
-        transition { _ -> path(context, path + 1) }
+        transition { _ -> path(context, step + 1) }
     }
     machine done() { }
 }
