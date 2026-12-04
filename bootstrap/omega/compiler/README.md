@@ -451,14 +451,14 @@ Within a selected branch, an unsigned comparison with a bounded immutable
 argument can also prove an arithmetic operand fits. For example, the right
 side of `m < count && (position + m) < limit` can use the ceiling on `count`
 and the independent ceiling on `position`.
-[Guarded argument bounds](../../../tests/bootstrap/independent/guarded_argument_bounds.py)
+[Guarded argument bounds](../../../tests/fixtures/bootstrap/compiler_cases/guarded_argument_bounds)
 
 An ordinary call inside a match arm can use the comparison that selected it.
 The inductive validator saves two bounds in a Boolean local before calling
 the constructor checker. The bounds survive because both inputs are
 immutable. A saved comparison against mutable storage cannot establish its
 current value at the call.
-[Guarded call contracts](../../../tests/bootstrap/independent/guarded_call_contracts.py)
+[Guarded call contracts](../../../tests/fixtures/bootstrap/compiler_cases/guarded_call_contracts)
 
 [Scalar argument and array index cases](../../../tests/bootstrap/independent/argument_ceilings.py)
 
@@ -630,7 +630,7 @@ The explicit `+%`, `-%`, and `*%` operators accept unqualified unsigned
 operands of width 1 through 32 or 64. At least one operand establishes the
 carrier. Both operands evaluate once, left to right, and the result is the
 bare carrier reduced modulo its width. An enclosing Exact operation must
-establish its own bounds. The [wrapping operator gate](../../../tests/bootstrap/independent/wrapping_operators.py)
+establish its own bounds. The [wrapping operator gate](../../../tests/fixtures/bootstrap/compiler_cases/wrapping_operators)
 exercises word overflow, narrow underflow, precedence and carrier mismatches.
 
 Qualified `u64 in Wrapping` supports addition, subtraction and multiplication
@@ -712,13 +712,13 @@ borrowed byte ranges all consult those same two values.
 A fixed-array store captures the address before checking its right-hand side.
 The captured backing remains available for shared reads through the store.
 The checker refuses a conflicting mutable borrow of the same backing.
-[Indexed store controls](../../../tests/bootstrap/independent/indexed_guard_values.py)
+[Indexed store controls](../../../tests/fixtures/bootstrap/compiler_cases/indexed_guard_values)
 
 Exact shifts check the original count against the shifted value's width.
 For a left shift the checker also bounds the significant bits of the result.
 These bounds can discharge a later exact narrowing. Unsigned complement uses
 the operand's own width, including for non-power-of-two carriers.
-[Word operation controls](../../../tests/bootstrap/independent/exact_word_operations.py)
+[Word operation controls](../../../tests/fixtures/bootstrap/compiler_cases/exact_word_operations)
 
 Records retain declaration identity, field qualification and copy/affine
 multiplicity. In the private Alpha layout, a scalar cell occupies one

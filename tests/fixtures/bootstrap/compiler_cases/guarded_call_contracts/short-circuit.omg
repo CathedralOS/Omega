@@ -1,0 +1,3 @@
+machine safe(n:u32)->bool requires n<4 {true}
+        machine test(n:u32)->u8 {match n<4 && safe(n) {true->42,_->7}}
+        machine main()->u8 {test(3)}

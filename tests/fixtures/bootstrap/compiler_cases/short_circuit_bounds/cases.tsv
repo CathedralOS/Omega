@@ -1,0 +1,9 @@
+and-index	exit	42
+immutable-index-after-call	exit	42
+or-index	exit	42
+skipped-or-index	exit	42
+nested-arm-and-operand	exit	42
+wrong-and-edge	refuse	2
+wrong-or-edge	refuse	2
+right-fact-escaped	refuse	2
+mutated-in-right	refuse	2

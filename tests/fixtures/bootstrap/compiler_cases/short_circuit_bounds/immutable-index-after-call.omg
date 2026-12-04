@@ -1,0 +1,9 @@
+data Table {cells:[u8;3];}
+        machine mark(table:@mutable Table)->u8 {table.cells[2]=42;42}
+        machine found(table:@mutable Table,i:u32)->bool {
+            i<3 && mark(table)==table.cells[i]
+        }
+        machine main()->u8 {
+            let mutable table:Table;
+            match found(@mutable table,2) {true->42,_->7}
+        }

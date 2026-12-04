@@ -1,0 +1,8 @@
+data Counter {value:u32;}
+        machine tick(c:@mutable Counter)->u8 {c.value=1; 7}
+        machine safe(n:u32, stamp:u8)->u8 requires n<=32 {stamp}
+        machine compare(n:u32, c:@mutable Counter)->u8 {
+            let allowed:bool=n<=32;
+            match allowed {true->safe(n,tick(c)),_->0}
+        }
+        machine main()->u8 {let mutable c:Counter; compare(3,@mutable c)}

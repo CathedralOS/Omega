@@ -1,0 +1,14 @@
+last-u32	exit	42
+strict-high-limb	exit	42
+false-branch	exit	42
+exact-contract	exit	42
+immutable-snapshot	exit	42
+u16-limit	exit	42
+includes-first-overflow	refuse	2
+exclusive-bound-too-high	refuse	2
+unbounded	refuse	2
+different-operand	refuse	2
+default-without-previous-arm	refuse	2
+false-arm-includes-overflow	refuse	2
+subword-off-by-one	refuse	2
+bad-call	refuse	2
