@@ -1,0 +1,8 @@
+machine at(src: @[u8], other: @[u8], base: u64, different: u64) -> u8
+requires base < 100, different < 100, base + 2u32 <= src.length
+{
+    42
+}
+machine main() -> u8 {
+    at("ab*", "XYZ", 1, 0)
+}

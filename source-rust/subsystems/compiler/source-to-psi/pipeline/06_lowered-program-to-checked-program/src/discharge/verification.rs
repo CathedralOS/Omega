@@ -245,6 +245,10 @@ fn collect_referenced_indices(
             left_equals_middle: a,
             middle_equals_right: b,
         }
+        | ProofRule::IntegerMultiplyOrder {
+            nonnegative: a,
+            relation: b,
+        }
         | ProofRule::IntegerOrderAntisymmetry {
             forward: a,
             backward: b,
@@ -568,6 +572,10 @@ fn remap_proof_indices(
         | ProofRule::EqualityTransitivity {
             left_equals_middle: a,
             middle_equals_right: b,
+        }
+        | ProofRule::IntegerMultiplyOrder {
+            nonnegative: a,
+            relation: b,
         }
         | ProofRule::IntegerOrderAntisymmetry {
             forward: a,

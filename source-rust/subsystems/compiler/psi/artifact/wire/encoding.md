@@ -2080,6 +2080,11 @@ Proof-system marker 10 adds certificate tag 33, `StructuralCaseExhaustion`:
 a leaf concluding that a theorem's sum input is in one of its cases. Readers
 reject a certificate under marker 9 or earlier, so a saved program with one
 must be rebuilt; the semantic format marker is unchanged.
+Proof-system marker 11 adds certificate tag 34, `IntegerMultiplyOrder`:
+two child nodes (`nonnegative`, `relation`) concluding `a * b <= a * c` or
+`b * a <= c * a` over mathematical integers from `0 <= a` and `b <= c`.
+Readers reject a certificate under marker 10 or earlier; the semantic format
+marker is unchanged.
 
 Native record `OMGNTI39` also retains the classified `IntegerAggregate` ABI
 case for Darwin non-HFA composites. It distinguishes their whole-eight-byte

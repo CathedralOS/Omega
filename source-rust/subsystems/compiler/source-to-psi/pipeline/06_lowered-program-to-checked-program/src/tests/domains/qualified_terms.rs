@@ -1178,6 +1178,37 @@ machine entry() -> u16 {{
     );
 }
 
+#[test]
+fn a_joined_array_read_needs_the_termination_fact_from_each_reference() {
+    let source = r#"
+domain [u16; 4]::Terminated requires self[3] == 0;
+data Name<'s> { words: @'s [u16; 4] in Terminated; }
+data Attributes<'s> { name: @'s Name<'s>; }
+machine final_word(word: u16) -> u16 requires word == 0 { word }
+machine entry<'s>(a: @Attributes<'s>, other: @'s [u16; 4] in Terminated, pick: bool) -> u16 {
+    let selected: @'s [u16; 4] = match pick {
+        true -> a.name.words as -Terminated,
+        false -> other as -Terminated
+    };
+    final_word(selected[3])
+}"#;
+    let accepted = judge(invocation(source)).unwrap();
+    assert!(
+        matches!(accepted, RouteVerdict::Accepted(_)),
+        "{accepted:?}"
+    );
+
+    let mixed = source
+        .replace("other: @'s [u16; 4] in Terminated", "other: @'s [u16; 4]")
+        .replace("false -> other as -Terminated", "false -> other");
+    let refused = judge(invocation(&mixed)).unwrap();
+    assert!(
+        matches!(&refused, RouteVerdict::Rejected { unproved, .. }
+            if unproved.iter().any(|row| matches!(row.kind, ObligationKind::CallRequirement { .. }))),
+        "{refused:?}"
+    );
+}
+
 /// The same cast on the array itself: `text as +Terminated` owes
 /// `text[3] == 0` on the edge into the block the cast continues in, and the
 /// formal in the domain then knows it.

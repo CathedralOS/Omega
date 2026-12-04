@@ -63,8 +63,8 @@ mod windows_gui;
 
 use io::{buffered_output, descriptor_io, descriptor_mode, network_address};
 use numerics::{
-    absolute_value, affine_transform, integer_division, integer_parsing, native_word, scalar_codec,
-    scalar_record,
+    affine_transform, c_integer_word, c_string_length, integer_division, integer_parsing,
+    native_word, scalar_codec, scalar_record,
 };
 use storage::{allocation, borrowed_storage};
 
@@ -234,7 +234,29 @@ pub(super) fn host_supplies_target(target: TargetProfile) -> bool {
     }
 }
 
+/// Whether the binding names the C library `symbol` of its target on a host
+/// that supplies that target. Use this for an import whose result depends on
+/// the host's own C library.
 pub(super) fn matches_platform_c_symbol(
+    binding: &target_vocabulary::NormalizedForeignCallBinding,
+    symbol: &[u8],
+    darwin_install_names: &[&[u8]],
+    windows_library: Option<&[u8]>,
+) -> Result<bool, TerminalRuntimeError> {
+    if !binding
+        .foreign_import_locator()
+        .is_some_and(|locator| host_supplies_target(locator.target()))
+    {
+        return Ok(false);
+    }
+    matches_c_library_symbol(binding, symbol, darwin_install_names, windows_library)
+}
+
+/// Whether the binding names the C library `symbol` of its target: glibc's
+/// versioned `libc.so.6` on Linux, one of `darwin_install_names` on macOS, or
+/// `windows_library` on Windows. An import that computes the same value on
+/// every host, such as `abs` or `strlen`, can serve any target.
+pub(super) fn matches_c_library_symbol(
     binding: &target_vocabulary::NormalizedForeignCallBinding,
     symbol: &[u8],
     darwin_install_names: &[&[u8]],
@@ -244,9 +266,6 @@ pub(super) fn matches_platform_c_symbol(
         return Ok(false);
     };
     let target = locator.target();
-    if !host_supplies_target(target) {
-        return Ok(false);
-    }
     let matches = |candidate| {
         target::normalize_foreign_locator(candidate, target)
             .map(|offered| offered == *locator)
@@ -653,7 +672,7 @@ pub(super) fn bind<'host>(
                     instance.bind_import(*slot, adapter)?;
                     continue;
                 }
-                bind_admitted!(absolute_value::AbsoluteValueImport::admit(
+                bind_admitted!(c_integer_word::CIntegerWordImport::admit(
                     program,
                     declaration,
                     binding,
@@ -696,6 +715,12 @@ pub(super) fn bind<'host>(
                     application,
                 ));
                 bind_admitted!(integer_parsing::IntegerParsingImport::admit(
+                    program,
+                    declaration,
+                    binding,
+                    layouts,
+                ));
+                bind_admitted!(c_string_length::CStringLengthImport::admit(
                     program,
                     declaration,
                     binding,

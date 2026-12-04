@@ -7,22 +7,14 @@ Each string passed as a path must satisfy the path domain. The entry declares
 blocking because the filesystem calls can wait for the host.
 [Provider selection](../../../../wiki/spec/build/platform_services.md#provider-closure-transport)
 
-From this directory, run the engines separately on the same host.
+Success exits **7** with empty stdout and stderr. The journal creates
+`omega_journal_dir` relative to its filesystem root. It writes the 17 bytes
+`omega fs journal\n`, checks their size and reads each byte back, renames the
+file, then removes the file and directory. If a step fails, the exit code
+counts the completed steps. Startup removes both known filenames and the
+journal directory, so give each invocation its own empty, disposable root.
 
-```sh
-omega run build.omg
-```
-
-To compare the published native program with the interpreter, run
-`mbx xtask sample-gate --filter samples/cli/systems/file_journal` from the repository root.
-
-Success exits **7**. The journal creates `/tmp/omega_journal_dir`, writes the
-17 bytes `omega fs journal\n`, checks their size and reads them back, renames
-the file, then removes the file and directory. It exits with the number of
-completed steps on failure. The sample owns that fixed directory and removes
-its known files at startup. Run one engine at a time.
-
-On Linux x86-64 native and Psi both returned 7. Psi charged 18,517 work units.
+In an earlier Linux x86-64 qualification, native and Psi both returned 7. Psi charged 18,517 work units.
 A syscall trace confirmed the exact bytes on read and write and the final
 directory removal. A pre-existing nonempty directory containing an unrelated
 file made the application exit 0 and preserved that file.

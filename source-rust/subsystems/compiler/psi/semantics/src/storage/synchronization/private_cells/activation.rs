@@ -425,7 +425,7 @@ impl<'m> Frame<'m> {
                 place,
                 path,
                 event,
-                resident_obligation: None,
+                resident_obligation: _,
             } => {
                 let location = memory.locate(bindings, *place, path)?;
                 if let AtomicAccessEvent::CompareExchangeOnce {

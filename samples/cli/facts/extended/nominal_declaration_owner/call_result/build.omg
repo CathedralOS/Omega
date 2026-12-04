@@ -7,6 +7,7 @@ machine build(builder: @mutable BuildPlan) {
     |dependency|::with_alias(@mutable shared_dependency, "shared");
     let shared_registration: DependencyRegistration = Build::dependency(builder, shared_dependency);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);

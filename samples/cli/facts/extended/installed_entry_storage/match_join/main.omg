@@ -65,3 +65,11 @@ machine start(view: @mutable RegisterStorage in Registers::Placed) crashes? Trap
     let second_status: u32 = |layout|::read::<|layout|::Accessor<u32>, u32>(@view.status);
     write_selected(view, second_status != 41u32, 13u8);
 }
+machine main() crashes? Trap {
+    let mutable storage: Registers = Registers { status: 41u32, transmit: 3u8 };
+    let view: @mutable RegisterStorage in Registers::Placed = |access|::view_mut::<Registers, RegisterStorage in Registers::Placed>(@mutable storage);
+    start(view);
+    transition storage.status == 41u32 && storage.transmit == 9u8 { true -> done(), _ -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}

@@ -472,13 +472,14 @@ pub(crate) fn declare(
             Err(reason) => elaboration.undeclared.push((machine.id, reason)),
         }
     }
-    let result = (|| {
+    let result = (|| -> Result<_, DeclarationError> {
         requirement_applications::complete_callbacks(
             program,
             &mut elaboration.module,
             &mut identities,
             caller_entries,
-        )?;
+        )
+        .map_err(DeclarationError::Header)?;
         installed_interrupts::publish(
             program,
             installed_interrupt_sites,
@@ -519,7 +520,7 @@ pub(crate) fn declare(
             .windows(2)
             .any(|pair| pair[0].declaration == pair[1].declaration)
         {
-            return Err("mathematical definitions share one declaration identity");
+            return Err("mathematical definitions share one declaration identity".into());
         }
         elaboration
             .predicate_sources
@@ -592,12 +593,16 @@ pub(crate) fn declare(
                 .as_ref()
                 .is_some_and(|known| known != &dispatch)
             {
-                return Err("one public contract is associated with different closed selections");
+                return Err(
+                    "one public contract is associated with different closed selections".into(),
+                );
             }
             if contract.selected_application.is_some()
                 && contract.result_lifetimes != result_lifetimes
             {
-                return Err("one public contract is published with different lifetime accounts");
+                return Err(
+                    "one public contract is published with different lifetime accounts".into(),
+                );
             }
             contract.selected_application = Some(dispatch);
             contract.result_lifetimes = result_lifetimes;
@@ -626,7 +631,7 @@ pub(crate) fn declare(
         Ok(())
     })();
     elaboration.module.identities = identities.build();
-    result.map(|()| prepared).map_err(DeclarationError::from)
+    result.map(|()| prepared)
 }
 
 const COMMITMENT_DOMAIN: &[u8] = b"omega.lowered-machine-public-contract.v2\0";
@@ -657,14 +662,72 @@ pub(crate) struct PreparedApplication {
     telescope: Vec<PreparedParameter>,
 }
 
+/// A callback whose published contract exceeds its binder breaks a source
+/// rule. Preserve that judgment through specialization and boundary publication.
+#[derive(Debug)]
+pub(crate) enum HeaderError {
+    Unavailable(&'static str),
+    CallbackReach {
+        service: semantic_vocabulary::ServiceId,
+        limit: Vec<semantic_vocabulary::ServiceId>,
+    },
+    CallbackBound(&'static str),
+}
+
+impl From<&'static str> for HeaderError {
+    fn from(reason: &'static str) -> Self {
+        Self::Unavailable(reason)
+    }
+}
+
+impl HeaderError {
+    fn into_refusal(
+        self,
+        machine: MachineId,
+        form: &Elaboration,
+    ) -> terminal_check_tables::Refusal {
+        use terminal_check_tables::{Construct, Refusal, RefusalReason, RefusalSite};
+        let detail = match self {
+            Self::Unavailable(reason) => {
+                return crate::refuse(
+                    machine,
+                    Construct::Machine,
+                    crate::Unserved::Declaration(reason),
+                );
+            }
+            Self::CallbackReach { service, limit } => {
+                let name = |id| {
+                    form.service_display_name(id)
+                        .unwrap_or("an unnamed service")
+                };
+                let limit = if limit.is_empty() {
+                    "none".to_owned()
+                } else {
+                    limit.into_iter().map(name).collect::<Vec<_>>().join(" + ")
+                };
+                format!(
+                    "a selected static callback exceeds its authored reach bound: it reaches `{}` but the requirement permits `{limit}`",
+                    name(service)
+                )
+            }
+            Self::CallbackBound(detail) => detail.to_owned(),
+        };
+        Refusal::at(
+            RefusalReason::Violation,
+            RefusalSite::Machine(machine, Construct::Machine),
+            detail,
+        )
+    }
+}
+
 pub(crate) enum DeclarationError {
-    Reason(&'static str),
+    Header(HeaderError),
     StaticReach(terminal_semantics::static_reach::DerivationError),
 }
 
 impl From<&'static str> for DeclarationError {
     fn from(reason: &'static str) -> Self {
-        Self::Reason(reason)
+        Self::Header(reason.into())
     }
 }
 
@@ -679,15 +742,10 @@ impl DeclarationError {
         self,
         diagnostic: MachineId,
         program: &crate::read::Program<'_>,
+        form: &Elaboration,
     ) -> terminal_check_tables::Refusal {
         let error = match self {
-            Self::Reason(reason) => {
-                return crate::refuse(
-                    diagnostic,
-                    terminal_check_tables::Construct::Machine,
-                    crate::Unserved::Declaration(reason),
-                );
-            }
+            Self::Header(error) => return error.into_refusal(diagnostic, form),
             Self::StaticReach(error) => error,
         };
         let machine = error.call.as_ref().map_or(diagnostic, |call| call.caller);
@@ -751,24 +809,31 @@ impl CallbackBounds {
         may_block: bool,
         crashes: [bool; 2],
         terminates: bool,
-    ) -> Result<(), &'static str> {
-        if self.reach.as_ref().is_some_and(|upper| {
-            reach
+    ) -> Result<(), HeaderError> {
+        if let Some(upper) = &self.reach
+            && let Some(&service) = reach
                 .iter()
-                .any(|service| upper.binary_search(service).is_err())
-        }) {
-            return Err("a selected static callback exceeds its authored reach bound");
+                .find(|service| upper.binary_search(service).is_err())
+        {
+            return Err(HeaderError::CallbackReach {
+                service,
+                limit: upper.clone(),
+            });
         }
         if (may_suspend && !self.may_suspend) || (may_block && !self.may_block) {
-            return Err("a selected static callback exceeds its operational bound");
+            return Err(HeaderError::CallbackBound(
+                "a selected static callback exceeds its operational bound",
+            ));
         }
         if (crashes[0] && !self.crashes[0]) || (crashes[1] && !self.crashes[1]) {
-            return Err("a selected static callback exceeds its crash bound");
+            return Err(HeaderError::CallbackBound(
+                "a selected static callback exceeds its crash bound",
+            ));
         }
         if !terminates && self.terminates {
-            return Err(
+            return Err(HeaderError::CallbackBound(
                 "a selected static callback omits `terminates`, and its binder promises termination",
-            );
+            ));
         }
         Ok(())
     }

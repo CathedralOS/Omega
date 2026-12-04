@@ -142,7 +142,13 @@ impl Analysis<'_> {
                 }
             };
         for replacement in replacements {
-            self.restore_reference_leaves(state, replacement.place, &replacement.path, site)?;
+            self.restore_reference_leaves(
+                state,
+                replacement.place,
+                &replacement.path,
+                site,
+                ReferenceExit::Handed,
+            )?;
             self.argument(state, replacement, site, true)?;
         }
         let root = self.root(place)?.ok_or(Error::unsupported(

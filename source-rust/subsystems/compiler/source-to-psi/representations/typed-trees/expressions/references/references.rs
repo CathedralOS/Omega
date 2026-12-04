@@ -391,7 +391,8 @@ pub use program_walk::{
 use program_walk::{
     visit_authored_selection, visit_callable_symbol, visit_closed_conformance,
     visit_conformance_header, visit_declaration_dependencies, visit_domain_establishment_routes,
-    visit_program_with_sidecars, visit_proof_facts, visit_service_reach, visit_symbol,
+    visit_program_with_sidecars, visit_proof_facts, visit_service_reach,
+    visit_specialization_bindings, visit_symbol,
 };
 use selection::ComputationDependencies;
 pub use selection::{

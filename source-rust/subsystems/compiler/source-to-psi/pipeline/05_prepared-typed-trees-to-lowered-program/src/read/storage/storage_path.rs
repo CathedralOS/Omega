@@ -75,6 +75,8 @@ pub(in crate::read) fn walk<'a, E>(
             | ExpressionKind::RequireValueIndices { .. }
             | ExpressionKind::ShortCircuit { .. }
             | ExpressionKind::NativeBorrow { .. }
+            | ExpressionKind::EstablishActivationClaim { .. }
+            | ExpressionKind::ReleaseActivationClaim { .. }
             | ExpressionKind::NativeCodeLayout { .. }
             | ExpressionKind::MachineAddress { .. }
             | ExpressionKind::Call { .. } => return Ok(place),

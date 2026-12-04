@@ -1,9 +1,11 @@
 use main.omg as app;
 use {omega}/language/core/external_binding.omg as native;
+use {omega}/build/dependency.omg;
 machine build(builder: @mutable BuildPlan) {
  builder.product = BuildProduct::Application { name: "nominal_loan_parameter" };
- Build::select_provider::<|app|::Console, |app|::PosixConsoleWrite>(builder, linux_arm64);
- Build::select_provider::<|app|::Console, |app|::PosixConsoleWrite>(builder, linux_x86_64);
+ let system_registration: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Bundled { name: "system" }));
+ Build::select_provider::<|app|::Console, |app|::LinuxArm64ConsoleWrite>(builder, linux_arm64);
+ Build::select_provider::<|app|::Console, |app|::LinuxX86ConsoleWrite>(builder, linux_x86_64);
  Build::select_provider::<|app|::Console, |app|::PosixConsoleWrite>(builder, macos_arm64);
 
  Build::select_provider::<|app|::Console, |app|::WindowsConsoleWrite>(builder, windows_x86_64);
@@ -17,6 +19,6 @@ machine build(builder: @mutable BuildPlan) {
         library: "msvcrt.dll", export: "_write"
     } });
 
- Build::bind_native::<|app|::PosixConsoleIo::write>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 1 });
- Build::bind_native::<|app|::PosixConsoleIo::write>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 64 });
+ Build::bind_native::<|app|::LinuxX86ConsoleIo::write>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 1 });
+ Build::bind_native::<|app|::LinuxArm64ConsoleIo::write>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 64 });
 }
