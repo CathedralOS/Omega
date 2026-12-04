@@ -43,7 +43,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **PROPOSITION-SURFACE-RETIREMENT.** Enforce the ratified retirement of formula-less and `evidence`-carrying `proposition` declarations in [mathematical bindings](wiki/spec/proofs/mathematical_bindings.md#scope).
   - Reject formula-less `proposition` declarations and `proposition ... evidence ...` declarations with named evidence outputs in the parser, and keep assembly effects (`port_written`, etc.) as compiler-known `core` declarations with no authored `proposition` syntax for other packages.
-  - Rewrite `named_proposition_roster`, `plural_named_witnesses`, `proposition_surface`, `assembly_proposition_labels`, and `outcome_structural_evidence` onto `let` formulas, ordinary constrained records/domains, and generic theorem parameters.
+  - Rewrite `named_proposition_roster`, `plural_named_witnesses`, `proposition_surface`, and `assembly_proposition_labels` onto `let` formulas, ordinary constrained records/domains, and generic theorem parameters.
 
 - **BUILD-SERVICE-PRODUCT-OPERAND.** Implement the ratified [product-reference selection](wiki/spec/build/scoped_execution.md#selecting-product-declarations-without-executing-them) and [dependency reach](wiki/spec/packages/staged_inputs.md#dependency-reach) rule giving `Build::service` a designated product operand.
   - Carry `Build::service::<S>(builder)` unresolved until product dependencies are admitted (alongside `select_representation`, `exclude_service`, and `audit_service`) in `language-core` and Build evaluation so one Build can register a dependency and list that dependency's own boundary service in `max_reach`.
@@ -101,20 +101,17 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 - **SAMPLE-SECTOR-ACCEPTED-INVALID.** 15 failing samples. A session claimed this sector (soundness (accepted-invalid)) on 2026-12-04. The compiler accepts intended-invalid programs (the gate reports "expected rejection exit 1, got Some(0)"). Take this first: each one is a program the compiler should refuse.
   - 15 samples: "expected rejection exit N, got Some(N)". Families: `foreign_reference_result` 9, `matched_field_windows` 4, `inline_member_helper` 1, `target_layout_derived_constant` 1.
 
-- **SAMPLE-SECTOR-SINGLE-FAMILY-A.** 262 failing samples. A session claimed this sector (single-family rows 19-32) on 2026-12-04.
+- **SAMPLE-SECTOR-SINGLE-FAMILY-A.** 170 failing samples. A session claimed this sector (single-family rows 19-32) on 2026-12-04.
   - 19 samples: "not supported yet: contract clause application needs an unconditional pure and total operation". Families: `static_evidence_premise` 18, `denotational_self_requirement` 1.
-  - 19 samples: "not supported yet: contract result binding". Families: `outcome_structural_evidence` 19.
-  - 19 samples: "not supported yet: declaration a checked specialization has no prepared template contract". Families: `may_write_codec` 19.
   - 19 samples: "not supported yet: declaration holding a call whose name resolves to no declaration". Families: `core_float_representation` 17, `w100` 2.
-  - 19 samples: "not supported yet: machine a boundary conformer is callable only through its provider slot; declaration … (Handle { arena_index: N, generation: N }); ". Families: `target_recursive_bound` 18, `selected_provider_ranges` 1.
-  - 19 samples: "not supported yet: machine a default requirement has no structural carrier". Families: `view_extent_after_write` 19.
+  - 1 sample: "not supported yet: machine a boundary conformer is callable only through its provider slot; declaration … (Handle { arena_index: N, generation: N }); ". Families: `selected_provider_ranges` 1.
   - 19 samples: "not supported yet: machine declared requirement with external supply or an alias". Families: `open_index_distributivity` 18, `ring_law_trait` 1.
   - 19 samples: "not supported yet: preparing logical claim transport: owned claim transport requires an exact inline path". Families: `recoverable_replacement_window` 19.
   - 19 samples: "not supported yet: record operation argument lost its applied schema". Families: `implementation_region_forwarding` 19.
   - 19 samples: "not supported yet: the checker could not judge this program (reference formation changes its captured referent type". Families: `reference_recast_backing_footprint` 18, `fixed_layout_storage` 1.
   - 18 samples: "… does not satisfy the callback binder of …: its static parameters do not match the binder's". Families: `named_const_callable_family` 18.
   - 18 samples: "applied requirement namespace needs an implementation operand". Families: `representation_agreement` 18.
-  - 18 samples: "call may block and requires a … or … acknowledgement". Families: `sealed_requirement_member` 17, `captured_map_result` 1.
+  - 1 sample: "call may block and requires a … or … acknowledgement". Families: `captured_map_result` 1.
   - 18 samples: "not supported yet: a byte result has no admitted predicate source". Families: `saved_byte_predicate` 18.
 
 - **SAMPLE-SECTOR-SINGLE-FAMILY-B.** 225 failing samples. A session claimed this sector (single-family rows 33-45) on 2026-12-04.

@@ -1,16 +1,16 @@
 # Outcome structural evidence
 
-The checker currently refuses every program of this family: `proposition above(limit: u32)
-evidence Evidence;` and the named `selected` output are forms the specification excludes and names
-no replacement for. See the open [owner question](../../../../../OWNER_QUESTIONS.md#open-questions)
-on formula-less and evidence-carrying propositions. The results below were measured on the earlier
-checker.
+A guarantee written for one result case reaches the caller only in the arm that matches that case.
+`pick` promises `Outcome::Success -> { above(5, gate.threshold); }`, where `above` is a `let`
+predicate. Only the `Success` arm may call `accept`, whose `requires above(5, gate.threshold)` the
+guarantee supplies.
 
-Selecting `Success` from `pick(Gate { threshold: 5 })` transports exact `above(gate.threshold)`
-evidence and preserves threshold `5`.
+Selecting `Success` from `pick(Gate { threshold: 5 })` transports exact `above(5, gate.threshold)`
+and preserves threshold `5`. Each negative twin promises `above(6, gate.threshold)` from the same
+body, which the `Success` exit cannot prove, so the checker refuses `pick`.
 
 The root `main.omg` is the canonical witness. Each row uses the same `Gate` value (`Gate { threshold: 5 }`),
-`Success` guarantee, `selected` selector, and threshold comparison (`gate.threshold == 5`). Only the `Gate`'s
+`Success` guarantee, and `accept` call in the `Success` arm. Only the `Gate`'s
 transport changes.
 
 ## Places
