@@ -19,9 +19,13 @@ machine produce<'input>(input: @'input [u8]) -> BorrowedCase<'input> {
 }
 machine forward<'input>(input: @'input [u8]) -> BorrowedCase<'input> { produce(input) }
 machine inspect_result<'input>(result: BorrowedCase<'input>) -> u64 {
+    let missing_length: u64 = match result in BorrowedCase::Missing {
+        true -> length(result.value),
+        false -> 0u64
+    };
     transition result {
         BorrowedCase::Bytes { value } -> length(value),
-        BorrowedCase::Missing -> length(result.value)
+        BorrowedCase::Missing -> missing_length
     }
     machine length(bytes: @[u8]) -> u64 {
         transition bytes.length == 3u64 {
