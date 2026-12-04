@@ -260,6 +260,27 @@ fn the_converted_count_must_fit_u64() {
 }
 
 #[test]
+fn an_equal_width_integer_view_reads_the_held_value_when_it_fits() {
+    // A `u64` read through an `@i64` view is the same number whenever it fits
+    // `i64`, so a caller that knows the bits learns the read value.
+    let program = |requires: &str| {
+        format!(
+            "machine needs(v: i64) -> i64 requires v != 0 {{ (v) }}
+machine read_bits(value: u64) -> i64 {requires} {{
+    let view: @i64 = @value as @i64;
+    let observed: i64 = $view;
+    needs(observed)
+}}"
+        )
+    };
+    assert_eq!(verdict(&program("requires value == 7")), "accepted");
+    // Zero bits read as zero.
+    assert_eq!(verdict(&program("requires value == 0")), "rejected");
+    // Nothing about the bits is known.
+    assert_eq!(verdict(&program("")), "rejected");
+}
+
+#[test]
 fn a_re_view_that_does_not_tile_or_writes_is_refused() {
     const UNTILED: &str =
         "a whole-representation view whose target elements do not exactly tile its source elements";
