@@ -246,7 +246,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 8 samples: "not supported yet: contract termination under a progress premise". Families: `progress_selector` 8.
   - 8 samples: "not supported yet: machine a named default has no complete storage predicate theory". Families: `foreign_retained_shared_borrow` 8.
   - 8 samples: "source declaration-selection admission: selected local binding is outside its actual lexical context; lexical owner (\…, Handle { arena_index: N, gene". Families: `runtime_count_index` 8.
-  - 8 samples: "this value's type carries no domain and the local it initializes declares …: a type gains or loses a domain only through a cast that names the domain ". Families: `opaque_closed_carrier_exchange` 2, `selected_provider_issuance` 2, `derived_content_partition` 2, `ascii_indexed_write` 1, `borrowed_ascii_array_param` 1.
+  - 6 samples: "this value's type carries no domain and the local it initializes declares …: a type gains or loses a domain only through a cast that names the domain ". Families: `opaque_closed_carrier_exchange` 2, `selected_provider_issuance` 2, `derived_content_partition` 2.
   - 9 samples: "native syscall binding for … requires a calling policy with target SupervisorCall entry control". Families: `nominal_loan_backing_cleanup` 8, `progress_provider` 1.
   - 7 samples: "no direct product dependency named … supplies …". Families: `recorded_build_role` 7.
   - 7 samples: "not supported yet: expression storage view differs from its retained reference type". Families: `non_owning_reference_erasure` 7.
