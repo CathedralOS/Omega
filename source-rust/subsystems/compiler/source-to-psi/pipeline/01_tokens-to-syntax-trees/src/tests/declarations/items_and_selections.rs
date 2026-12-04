@@ -241,7 +241,9 @@ fn terminal_acknowledgements_preserve_named_and_parenthesized_call_forms() {
 fn tail_targets_preserve_other_receiver_calls_without_reclassifying_state_coordinates() {
     for (target, named) in [
         ("next", true),
-        ("Main::next", true),
+        // A qualifier can name a trait or an implementation parameter, whose
+        // requirement only a value call selects.
+        ("Main::next", false),
         ("other.next", false),
         ("main.child.next", false),
         ("other.child.next", false),
@@ -260,7 +262,7 @@ fn tail_targets_preserve_other_receiver_calls_without_reclassifying_state_coordi
         if named {
             let syntax_trees::statement::TransitionTargetNode::Named(expression) = target_node
             else {
-                panic!("state/namespace target changed: {target}");
+                panic!("bare successor target changed: {target}");
             };
             assert_eq!(
                 parsed.expressions.call(*expression).evidence_arguments[0].as_str(&parsed),

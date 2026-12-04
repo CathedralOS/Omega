@@ -577,16 +577,12 @@ impl Program<'_> {
                 if !evidence_arguments.is_empty() {
                     return Err(refuse_at(id, Unserved::Call("static or evidence call")));
                 }
-                // A boundary trait qualifier completes a requirement name;
-                // it is never a value supplying an implicit argument.
+                // Stage 01 names a successor only by a bare machine name. A
+                // qualified arm call is an ordinary value call and takes the
+                // expression route (`01_tokens-to-syntax-trees`,
+                // `classify_transition_target_handle`).
                 let members = typed.statement_table.name_path_members(path.members).len();
-                let qualified = members == 2
-                    && path.head_symbol == path.receiver_symbol
-                    && (self.names_requirement(path.symbol, path.receiver_symbol)
-                        || self
-                            .record_requirement_signature(id, path.receiver_symbol, path.symbol)?
-                            .is_some());
-                if !qualified && (members != 1 || path.receiver_symbol.is_valid()) {
+                if members != 1 || path.receiver_symbol.is_valid() {
                     return Err(refuse_at(id, Unserved::Call("qualified or receiver call")));
                 }
                 let arguments = typed.statement_table.expression_handles(*arguments);
