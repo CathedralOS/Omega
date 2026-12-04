@@ -113,6 +113,11 @@ impl Program<'_> {
                 if let Some((place, value_type)) = self.universal_binder(path.symbol) {
                     return Ok(Some((place, Vec::new(), value_type)));
                 }
+                // A named constant is a value, not storage: the clause reads
+                // it as a scalar term (`LEVEL in Small`).
+                if self.typed.named_const_declaration(path).is_some() {
+                    return Ok(None);
+                }
                 let Some(subject) = scope.subject else {
                     // A scope that reads no formal storage names none here,
                     // as the early return above says, whether or not its

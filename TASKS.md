@@ -227,7 +227,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 3 samples: "not supported yet: call numeric primitive has no canonical result contract yet". Families: `scientific/bounded_state_estimation` 1, `scientific/w100/nf03_complex_carrier_ops/phasor_power` 1, `scientific/w100/nf03_complex_carrier_ops/quadrature_rotation` 1.
   - 3 samples: "not supported yet: contract non-Boolean predicate dispatch arm". Families: `probes/committed_generation` 1, `probes/invalid_committed_generation` 1, `probes/predicate_default_domain` 1.
   - 3 samples: "not supported yet: exact arithmetic". Families: `narrow_to_narrow_truncation_64to8_mask_bound` 3.
-  - 3 samples: "not supported yet: expression const". Families: `domain_carrier_identity` 2, `checked_asm_nominal_predicate` 1.
+  - 1 sample: "not supported yet: expression const". Families: `checked_asm_nominal_predicate` 1.
   - 3 samples: "this value's type carries no domain and the field it initializes declares …: a type gains or loses a domain only through a cast that names the domain…". Families: `foreign_retained_shared_borrow` 2, `foreign_retained_mutable_borrow` 1.
   - 3 samples: "unestablished storage: cannot prove selected case for payload access: a path to this access does not establish the case". Families: `saved_case_predicate` 2, `case_payload_exclusive_loan` 1.
   - 2 samples: "applied callable has an unrepresented static type operand". Families: `selected_value_application` 2.
