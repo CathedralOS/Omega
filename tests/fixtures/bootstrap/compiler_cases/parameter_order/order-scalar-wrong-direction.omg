@@ -1,0 +1,1 @@
+machine pass(x:u64,y:u64)->u8 {transition x<y {false->take(x,y),_ ->7}machine take(a:u64,b:u64)->u8 requires a<=b {42}}machine main()->u8{pass(0,1)}
