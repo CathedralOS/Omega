@@ -526,12 +526,11 @@ pub(super) fn infer_call(
     for (formal, argument) in formals.iter().zip(call.arguments.iter().copied()) {
         // A declared bracket operator can return a different type from the
         // collection element. Read the result in this caller's scope.
-        let indexed_type = program
-            .expression_table
-            .indexed_node(argument)
-            .and_then(|_| {
-                crate::types::typing_queries::declared_expression_type(program, caller, argument)
-            });
+        let indexed_type = if program.expression_table.indexed_node(argument).is_some() {
+            crate::expressions::operator_calls::indexed_argument_type(program, caller, argument)?
+        } else {
+            None
+        };
         if let Some(actual) = indexed_type {
             super::inference::bind_inferred_operand(
                 program,

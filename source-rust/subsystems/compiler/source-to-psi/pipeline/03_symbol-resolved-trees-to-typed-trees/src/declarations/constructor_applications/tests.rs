@@ -285,11 +285,14 @@ fn ordinary_call_infers_the_type_of_an_indexed_operand() {
             data Pair { words: [u16; 2]; }
             data Lookup { answer: bool; }
             machine [] at(table: @Lookup, index: u64) -> bool { table.answer }
+            data Table<T [copy]> { value: T; }
+            machine [] read<T [copy]>(table: @Table<T>, index: u64) -> T { table.value }
             machine take<T>(value: T) {}
-            machine use_indices(pair: Pair, table: Lookup, index: u64) {
+            machine use_indices(pair: Pair, table: Lookup, other: Table<i8>, index: u64) {
                 take(pair.words[0]);
                 take(pair.words[index]);
                 take(table[index]);
+                take(other[index]);
             }
         "#;
     let program = checked(&[("main.omg", source)]).unwrap();
@@ -311,7 +314,7 @@ fn ordinary_call_infers_the_type_of_an_indexed_operand() {
             types.push(program.display_type_reference(element.type_reference));
         }
     }
-    assert_eq!(types, ["u16", "u16", "bool"]);
+    assert_eq!(types, ["u16", "u16", "bool", "i8"]);
 
     let conflicting = source
         .replace(
