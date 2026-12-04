@@ -8,8 +8,10 @@
 //   * `use token.omg;` selects the file declaring `Token`.
 //   * `|token|::Token` is a machine parameter and field type.
 //
-// Compile-checked only: no standard-library dependency, no
-// ProcessExit provider.
+//   * `|token|::TokenIssuer::issue` supplies each value from
+//     the boundary; opaque data has no zero value.
+//
+// No standard-library dependency, no ProcessExit provider.
 
 use token.omg;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
@@ -23,15 +25,18 @@ machine relay(input: |token|::Token) -> |token|::Token {
     input
 }
 
-machine exercise(main: @mutable Main) {
+machine exercise(main: @mutable Main, token_value: |token|::Token) {
     main.hits = 0i32 as + |numeric_policy|::Wrapping;
-    let token_value: |token|::Token;
     main.held = relay(token_value);
     main.hits = 1i32 as + |numeric_policy|::Wrapping;
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() {
-    let mutable entry_storage: Main;
-    exercise(@mutable entry_storage);
+// Both tokens come from the boundary: the program has no way to make one.
+machine entry_start() reaches |token|::TokenIssuer {
+    let mutable entry_storage: Main = Main {
+        held: |token|::TokenIssuer::issue(10, 66051),
+        hits: 0i32 as + |numeric_policy|::Wrapping,
+    };
+    exercise(@mutable entry_storage, |token|::TokenIssuer::issue(10, 513));
 }

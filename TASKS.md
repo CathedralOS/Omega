@@ -146,11 +146,11 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 - **SAMPLE-SECTOR-AARCH64-ASSEMBLY.** 25 failing samples. A session claimed this sector (aarch64 targeting) on 2026-12-04. These programs contain AArch64 checked assembly and were checked for `linux_x86_64`; run them on an ARM64 target before treating them as defects.
   - 25 samples: "the … Build row: reachable machine … contains checked assembly that requires aarch64; the selected target is …". Families: `checked_asm_compare_preserves` 9, `checked_asm_arm_load` 8, `checked_asm_fence_contracts` 8.
 
-- **SAMPLE-SECTOR-GENERIC-DATA.** 9 failing samples. A session claimed this sector (quotient/opaque generic data) on 2026-12-04.
-  - 3 samples: "not supported yet: type generic data". Families: `case_dependent_default_domain` 1, `case_type_equation_recovery` 1, `predicate_type_formation` 1.
-  - 3 samples: "not supported yet: type generic data with a quotient, opaque shape or retired members". Families: `numbered_case_data` 1, `numbered_case_identities` 1, `numbered_cases` 1.
-  - 2 samples: "not supported yet: statement opaque initialization requires boundary-supplied contents". Families: `build_opaque_receipts` 1, `opaque_representation` 1.
-  - 1 samples: "opaque carrier contains independent ownership or cleanup". Families: `opaque_closed_carrier_exchange` 1.
+- **SAMPLE-SECTOR-GENERIC-DATA.** A session claimed this sector (quotient/opaque generic data) on 2026-12-04. Remaining:
+  - A quotient of data with storage cannot select the `MereEquivalence` that [quotient formation](wiki/spec/proofs/quotients.md#set-quotient-foundation) requires, so the lowering reader still accepts plain `Equivalence` there (`validate_executable_congruence`). Typing refuses the `proofs_agree` row with "holding a call of a target that is not called this way" because `R(a, b)` inside `IsMere(...)` is a call of a relation parameter that `DeclaredCallTargets::declares` does not know and signature substitution does not rebind. With that repaired, the lowered-form checker has no proof of `IsMere(Identity::<D>(a, b))` for a record with storage ("mere-proposition obligation is not established"); the law prover's Hedberg rule covers plain inductive data only.
+  - A generic quotient of data with storage is refused ("type generic quotient of data with storage"). Reading the template then needs a nested type selection for `Identity`, the owning conformance row of the law bodies, and the binder proof of a static implementation family.
+  - `Identity` over a record literal is refused ("Identity operand has no term at its written carrier").
+  - `opaque_closed_carrier_exchange`: the 40 independent-composition programs wait on the owner question about naming a dependency's own service in its reach ceiling.
 
 - **SAMPLE-SECTOR-PROPOSITIONS.** 6 failing samples. A session claimed this sector (propositions / dynamic selection) on 2026-12-04.
   - 3 samples: "not supported yet: contract dynamic selection used as a static structural subject". Families: `partitioned_match_records` 1, `partitioned_scan_output` 1, `reborrowed_partition_output` 1.
