@@ -3095,12 +3095,10 @@ impl Program<'_> {
                     )?;
                     // Closed actual arguments decide the guard here; a guard
                     // that holds means this call takes its crash route.
-                    let decided = closed_predicates::closed_guard(
-                        &guard_prop,
-                        &mut closed_predicates::ClosedIntegerEvaluator::default(),
-                    )
-                    .ok()
-                    .flatten();
+                    let decided =
+                        proof_admission::closed_guard(&guard_prop, &mut Default::default())
+                            .ok()
+                            .flatten();
                     if decided == Some(true) {
                         return Err(crate::reject(
                             id,
