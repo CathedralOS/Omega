@@ -1180,6 +1180,32 @@ fn an_untracked_copyable_carrier_does_not_erase_an_explicit_window() {
     ));
 }
 
+#[test]
+fn separate_calls_restore_an_element_when_their_results_prove_the_same_index() {
+    let swap = |right: &str| {
+        format!(
+            r#"
+data Pocket {{ cells: [Inner; 2]; }}
+machine first() -> u64 ensures result == 0 {{ 0 }}
+machine also_first() -> u64 ensures result == 0 {{ 0 }}
+machine second() -> u64 ensures result == 1 {{ 1 }}
+machine bounded(i: u64) -> u64 requires i < 2 ensures result < 2 {{ i }}
+machine swap(p: @mutable Pocket, i: u64) requires i < 2 {{
+    let saved: Inner = p.cells[first()];
+    p.cells[{right}] = saved;
+}}
+"#
+        )
+    };
+    accepted(&swap("first()"));
+    accepted(&swap("also_first()"));
+    rejected(&swap("second()"), NOT_RESTORED);
+    rejected(
+        &swap("bounded(i)"),
+        "neither proved equal to the vacant slot nor proved distinct",
+    );
+}
+
 /// A retained descriptor spells access through its own exclusive loan while
 /// the hole and its repair remain on the original incoming parameter.
 #[test]
@@ -1214,6 +1240,29 @@ fn an_owner_spelling_repairs_a_hole_left_through_an_ended_alias() {
         USED_VACANT,
     );
     rejected(&program("holder.tag = 3;"), NOT_RESTORED);
+}
+
+#[test]
+fn an_indexed_alias_restores_its_captured_element() {
+    let swap = |index: &str, repair: &str| {
+        format!(
+            "data Pocket {{ items: [Inner; 2]; }}\n\
+             machine swap(p: @mutable Pocket, i: u64, next: Inner) -> Inner requires i < 2 {{\n\
+                 let alias: @mutable Inner = @mutable p.items[{index}];\n\
+                 let taken: Inner = move $alias;\n\
+                 {repair}\n\
+                 taken\n}}"
+        )
+    };
+    accepted(&swap("i", "$alias = next;"));
+    accepted(&swap("i", "p.items[i] = next;"));
+    accepted(&swap("0", "p.items[0] = next;"));
+    rejected(&swap("i", ""), NOT_RESTORED);
+    rejected(&swap("0", "p.items[1] = next;"), NOT_RESTORED);
+    let other = swap("i", "p.items[j] = next;")
+        .replace("i: u64,", "i: u64, j: u64,")
+        .replace("requires i < 2", "requires i < 2, j < 2, i != j");
+    rejected(&other, NOT_RESTORED);
 }
 
 /// A linear value moved out through an alias brings its claim into this

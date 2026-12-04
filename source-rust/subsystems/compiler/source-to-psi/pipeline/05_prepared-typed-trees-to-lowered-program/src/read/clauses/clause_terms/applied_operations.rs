@@ -96,6 +96,57 @@ impl Program<'_> {
             .then_some(realization))
     }
 
+    /// The member a clause's unqualified call of a sibling row selects,
+    /// read for a member of the same closed implementation: sibling
+    /// operation selections substitute verbatim (mathematical_bindings.md),
+    /// so `represents(frame, left)` in `FirstModel::unique` names
+    /// `FirstModel::represents`, whose body is the computation the clause
+    /// names when its requirement vouches for it. The requirement's own
+    /// clause, read for that member, names the same selection. `None` for
+    /// any other call.
+    pub(in crate::read) fn sibling_realized_member(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        call: &crate::source_state::expression::TableCallExpression,
+    ) -> Checked<Option<SymbolHandle>> {
+        if call.receiver.is_valid() || call.static_requirement_dispatch.is_some() {
+            return Ok(None);
+        }
+        let Some((requirement, conformance)) = self
+            .contract_operator_owner(id, scope)
+            .ok()
+            .and_then(|owner| {
+                self.sibling_row(owner, call.target_symbol, call.authored_call_selection)
+            })
+            .or_else(|| self.witness_conformance_row(call.target_symbol))
+        else {
+            return Ok(None);
+        };
+        let typed = self.typed;
+        let Some(conformance) = typed.conformance_by_symbol(conformance) else {
+            return Ok(None);
+        };
+        let Some(row) = conformance
+            .rows
+            .iter()
+            .find(|row| row.requirement == requirement && row.source.owns_realization())
+        else {
+            return Ok(None);
+        };
+        let member = row.realization_machine;
+        if row.source == crate::source_state::trait_definition::ConformanceRowSource::Synthesized
+            || !conformance.type_parameters.is_empty()
+            || !conformance.lifetime_parameters.is_empty()
+            || !typed
+                .machine_by_symbol(member)
+                .is_some_and(|machine| machine.body_is_present)
+        {
+            return Ok(None);
+        }
+        Ok(self.requirement_vouches(id, requirement)?.then_some(member))
+    }
+
     /// Record, for the machine `id` whose clause unfolded the vouched member
     /// `member`, what a call of that member returns: its Boolean result is
     /// true exactly when its body holds of its own formals. A copy that
@@ -721,33 +772,81 @@ impl Program<'_> {
                 expected.push(result);
             }
             // A binder sized by its owner's `const` binder reads that binder
-            // as an input after its formals (`callable_signature`). Its
-            // relation's structural subjects would need the owner's storage
-            // rows mapped to the binder's own.
+            // as an input after its formals (`callable_signature`). The
+            // relation then takes the owner's binder at those positions, as
+            // every call of the binder supplies it (`enclosing_operands`).
             let formal_count = self
                 .typed
                 .state_parameters
                 .span_or_empty(bound.parameters)
                 .len();
-            if req_sig.parameters.len() > formal_count {
-                return Err(unavailable(
-                    "callback result relation of a binder sized by its owner's const binder",
-                ));
+            let enclosing = req_sig.parameters.len().saturating_sub(formal_count);
+            let mut enclosing_terms = Vec::with_capacity(enclosing);
+            if enclosing > 0 {
+                let owner = self.typed.symbols.get(target).parent;
+                for binding in &self.const_scope {
+                    if self.typed.symbols.get(binding.symbol).parent != owner {
+                        continue;
+                    }
+                    let term = scope
+                        .bound
+                        .iter()
+                        .find(|(symbol, _)| *symbol == binding.symbol)
+                        .map(|(_, term)| term.clone())
+                        .unwrap_or(ScalarTerm::Value {
+                            id: binding.value,
+                            scalar_type: binding.scalar_type,
+                        });
+                    enclosing_terms.push(term);
+                }
+                if enclosing_terms.len() != enclosing {
+                    return Err(unavailable(
+                        "callback result relation of a binder sized by its owner's const binder",
+                    ));
+                }
             }
-            if actuals.len() != expected.len() {
+            if actuals.len() + enclosing != expected.len() {
                 return Err(unavailable(
                     "callback result relation arity differs from its signature",
                 ));
             }
+            // Formals, then the owner's binders, then the result.
+            let result_actual = req_sig.result.map(|_| actuals[actuals.len() - 1]);
+            let formal_actuals = &actuals[..actuals.len() - usize::from(result_actual.is_some())];
             let mut values = Vec::new();
-            let mut arg_indices = Vec::with_capacity(actuals.len());
-            for (position, (ty, actual)) in expected.into_iter().zip(actuals).enumerate() {
+            let mut arg_indices = Vec::with_capacity(expected.len());
+            let mut ordered: Vec<Result<ExpressionHandle, ScalarTerm>> = formal_actuals
+                .iter()
+                .copied()
+                .map(Ok)
+                .chain(enclosing_terms.into_iter().map(Err))
+                .collect();
+            ordered.extend(result_actual.map(Ok));
+            for (position, (ty, actual)) in expected.into_iter().zip(ordered).enumerate() {
+                let actual = match actual {
+                    Ok(actual) => actual,
+                    Err(term) => {
+                        let index = u32::try_from(values.len())
+                            .map_err(|_| unavailable("clause term table overflow"))?;
+                        values.push(ClauseValue {
+                            carrier: ClauseCarrier::Scalar(term.scalar_type()),
+                            operand: ClauseOperand::Scalar(term),
+                        });
+                        arg_indices.push(index);
+                        continue;
+                    }
+                };
                 let operand = if req_sig.borrowed(position).is_some() {
-                    let (_, (root, path)) =
-                        self.shared_borrowed_clause_projection(id, scope, target, ty, actual)?;
-                    let ValueType::Record(record, ..) =
-                        self.callback_subject_type(id, &req_sig, position, ty)?
-                    else {
+                    // A formal sized by the binder's input for its owner's
+                    // `const` binder names the owner's storage at the owner's
+                    // row, as the binder's result relation does.
+                    let subject = self.callback_subject_type(id, &req_sig, position, ty)?;
+                    let carrier =
+                        self.callback_formal_owner_row(req_id, target, &req_sig, subject)?;
+                    let projected = if carrier == subject { ty } else { carrier };
+                    let (_, (root, path)) = self
+                        .shared_borrowed_clause_projection(id, scope, target, projected, actual)?;
+                    let ValueType::Record(record, ..) = carrier else {
                         return Err(unavailable("borrowed callback subject has no storage type"));
                     };
                     let index = u32::try_from(values.len())

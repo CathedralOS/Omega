@@ -1,0 +1,1 @@
+native function table needs provenance from an admitted foreign issuer

@@ -583,10 +583,9 @@ fn a_supplied_body_has_no_cached_or_selected_named_entry() {
     // cached when this otherwise valid call tries to use its own name.
     let named = text.replace("Service::go(3)", "Native::go(3)");
     let refusal = supplied(&named, "Service").expect_err("a supplied body has no named entry");
-    assert!(
-        refusal.contains("boundary conformer is callable only through its provider slot"),
-        "{refusal}"
-    );
+    assert!(refusal.contains("rejected:"), "{refusal}");
+    assert!(refusal.contains("Service::go"), "{refusal}");
+    assert!(refusal.contains("Native::go"), "{refusal}");
 
     let typed = crate::prepare_fixture(typed(&text));
     let trees = typed.trees();
@@ -625,6 +624,21 @@ fn a_supplied_body_has_no_cached_or_selected_named_entry() {
         if refusal.detail.contains("boundary conformer is callable only through its provider slot")),
         "a provider cannot be selected as an ordinary named program entry"
     );
+}
+
+#[test]
+fn a_unit_call_names_the_boundary_slot_for_a_supplied_provider() {
+    let source = r#"
+boundary trait Service { machine go() reaches none; }
+Native satisfies Service { machine go() reaches none {} }
+machine entry() { Service::go(); }
+"#;
+    supplied(source, "Service").expect("the unit call can use its supplied slot");
+    let direct = source.replace("Service::go();", "Native::go();");
+    let refusal = supplied(&direct, "Service").expect_err("a named provider has no unit entry");
+    assert!(refusal.contains("rejected:"), "{refusal}");
+    assert!(refusal.contains("Service::go"), "{refusal}");
+    assert!(refusal.contains("Native::go"), "{refusal}");
 }
 
 #[test]

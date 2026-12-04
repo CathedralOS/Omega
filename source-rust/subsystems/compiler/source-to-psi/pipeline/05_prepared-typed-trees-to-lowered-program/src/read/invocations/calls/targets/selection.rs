@@ -409,6 +409,36 @@ impl<'t> Program<'t> {
             row,
             signature: required,
         } = member;
+        // A named conformance may supply a boundary slot, but a call written
+        // with that conformance as receiver cannot enter the provider body.
+        if row.source.owns_realization()
+            && self
+                .typed
+                .trait_definition_by_symbol(row.declaring_trait)
+                .is_some_and(|definition| definition.is_boundary)
+        {
+            let receiver = match call {
+                StaticArgumentCall::Expression(_, call) => self
+                    .typed
+                    .expression_table
+                    .name_path_node(call.receiver)
+                    .map(|name| name.symbol),
+                StaticArgumentCall::Statement(call) => Some(call.receiver_symbol),
+            };
+            if receiver == Some(owner.symbol) {
+                let symbols = &self.typed.symbols;
+                return Err(terminal_check_tables::Refusal::at(
+                    terminal_check_tables::RefusalReason::Violation,
+                    id.into(),
+                    format!(
+                        "a boundary conformer is callable only through its provider slot: call `{}` instead of `{}::{}`",
+                        symbols.display_path(row.requirement, "::"),
+                        symbols.display_path(owner.symbol, "::"),
+                        row.requirement_name.as_str(),
+                    ),
+                ).with_source_span(source.span()));
+            }
+        }
         let body = match body {
             NamedCallBody::Closed(symbol) => symbol,
             NamedCallBody::SymbolicMap(map_arguments) => {

@@ -1,0 +1,11 @@
+// Expected exit: 0
+// Fact: u1 holds 0..=1 and i1 holds -1..=0 under exact two's-complement width-1 semantics.
+machine main() crashes? Trap {
+    let a: u1 = 0u1;
+    let b: u1 = 1u1;
+    let c: i1 = -1i1;
+    let d: i1 = 0i1;
+    transition a == 0u1 && b == 1u1 && c == -1i1 && d == 0i1 { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}

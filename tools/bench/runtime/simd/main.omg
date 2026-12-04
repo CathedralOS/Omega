@@ -1,0 +1,188 @@
+// Runtime-input codegen benchmark: `simd`.
+//
+// Usage: bench_runtime_simd <iters> [seed]
+//
+// Runs `iters` passes over 64 packed 4-lane vectors (256 lanes per pass) using
+// portable `{system}/simd/u32x4.omg` vector operations (`vpaddd`, `vpmulld`,
+// `vpsubd_i32`, `vpsrad`, `vpslld`, `vpsrld`) so native x86-64/AArch64 and Psi
+// agree bit-for-bit.
+
+use {bench_runtime_harness}/harness.omg as h;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/process_authority.omg as proc_auth;
+use {omega}/language/core/process_exit.omg as proc_exit;
+use {system}/arguments.omg as args_svc;
+use {system}/console.omg as console;
+use {system}/simd/simd.omg as simd;
+use {system}/simd/u32x4.omg as v4;
+use {system}/time.omg as time;
+use {system}/time_host.omg as time_host;
+
+const N_VECS: u64 = 64;
+const LANES_PER_PASS: u64 = 256;
+
+data SimdState {
+    a: [[i32; 4]; 64];
+    b: [[i32; 4]; 64];
+    u: [[u32; 4]; 64];
+}
+
+machine wrap_add(x: u64, y: u64) -> u64 terminates? {
+    let r: u64 in |numeric_policy|::Wrapping = (x as + |numeric_policy|::Wrapping) + (y as + |numeric_policy|::Wrapping);
+    r as - |numeric_policy|::Wrapping
+}
+
+machine wrap_mul(x: u64, y: u64) -> u64 terminates? {
+    let r: u64 in |numeric_policy|::Wrapping = (x as + |numeric_policy|::Wrapping) * (y as + |numeric_policy|::Wrapping);
+    r as - |numeric_policy|::Wrapping
+}
+
+machine init_simd(st: @mutable SimdState, seed: u64) terminates? {
+    walk(st, 0, seed)
+
+    machine walk(st: @mutable SimdState, i: u64, s: u64)
+    requires i <= N_VECS terminates? {
+        transition i < N_VECS {
+            true -> step(st, i, s),
+            false -> {}
+        }
+    }
+
+    machine step(st: @mutable SimdState, i: u64, s: u64)
+    requires i < N_VECS terminates? {
+        let s0: u64 = wrap_add(wrap_mul(s, 6364136223846793005), 1442695040888963407);
+        let s1: u64 = wrap_add(wrap_mul(s0, 6364136223846793005), i + 11);
+        let s2: u64 = wrap_add(wrap_mul(s1, 6364136223846793005), i + 29);
+        let s3: u64 = wrap_add(wrap_mul(s2, 6364136223846793005), i + 53);
+        st.a[i] = [
+            ((s0 & 65535) as i32) - 32768,
+            ((s1 & 65535) as i32) - 32768,
+            ((s2 & 65535) as i32) - 32768,
+            ((s3 & 65535) as i32) - 32768
+        ];
+        st.b[i] = [
+            (((s0 >> 16) & 1023) as i32) + 3,
+            (((s1 >> 16) & 1023) as i32) + 5,
+            (((s2 >> 16) & 1023) as i32) + 7,
+            (((s3 >> 16) & 1023) as i32) + 11
+        ];
+        st.u[i] = [
+            (s0 >> 32) as u32,
+            (s1 >> 32) as u32,
+            (s2 >> 32) as u32,
+            (s3 >> 32) as u32
+        ];
+        transition { _ -> walk(st, i + 1, s3) }
+    }
+}
+
+machine run_simd_passes(st: @mutable SimdState, iters: u64) terminates? {
+    outer(st, 0, iters)
+
+    machine outer(st: @mutable SimdState, iter: u64, iters: u64) terminates? {
+        transition iter < iters {
+            true -> inner(st, iter, iters, 0),
+            false -> {}
+        }
+    }
+
+    machine inner(st: @mutable SimdState, iter: u64, iters: u64, i: u64)
+    requires iter < iters && i <= N_VECS terminates? {
+        transition i < N_VECS {
+            true -> step(st, iter, iters, i),
+            false -> outer(st, iter + 1, iters)
+        }
+    }
+
+    machine step(st: @mutable SimdState, iter: u64, iters: u64, i: u64)
+    requires iter < iters && i < N_VECS terminates? {
+        let next_i: u64 = (i + 1) & 63;
+        let va: |simd|::Lanes<i32, 4> = |v4|::load_i32x4(@st.a[i]);
+        let vb: |simd|::Lanes<i32, 4> = |v4|::load_i32x4(@st.b[i]);
+        let vn: |simd|::Lanes<i32, 4> = |v4|::load_i32x4(@st.a[next_i]);
+        let prod: |simd|::Lanes<i32, 4> = |v4|::wrapping_mul_i32x4(@va, @vb);
+        let shifted: |simd|::Lanes<i32, 4> = |v4|::shift_right_arithmetic_i32x4::<5>(@prod);
+        let sum: |simd|::Lanes<i32, 4> = |v4|::wrapping_add_i32x4(@shifted, @vn);
+        let diff: |simd|::Lanes<i32, 4> = |v4|::wrapping_sub_i32x4(@sum, @vb);
+        |v4|::store_i32x4(@mutable st.a[i], @diff);
+
+        let vu: |simd|::Lanes<u32, 4> = |v4|::load(@st.u[i]);
+        let vnu: |simd|::Lanes<u32, 4> = |v4|::load(@st.u[next_i]);
+        let vsl: |simd|::Lanes<u32, 4> = |v4|::shift_left::<3>(@vu);
+        let vsr: |simd|::Lanes<u32, 4> = |v4|::shift_right::<5>(@vnu);
+        let vadd: |simd|::Lanes<u32, 4> = |v4|::wrapping_add(@vsl, @vsr);
+        let k_lane: u32 = (((iter & 65535) + (i & 65535) + 1) & 65535) as u32;
+        let k_raw: [u32; 4] = [k_lane, k_lane + 1, k_lane + 2, k_lane + 3];
+        let vk: |simd|::Lanes<u32, 4> = |v4|::load(@k_raw);
+        let vout: |simd|::Lanes<u32, 4> = |v4|::wrapping_add(@vadd, @vk);
+        |v4|::store(@mutable st.u[i], @vout);
+
+        transition { _ -> inner(st, iter, iters, i + 1) }
+    }
+}
+
+machine fold_simd(st: @SimdState) -> u64 terminates? {
+    walk(st, 0, 14695981039346656037)
+
+    machine walk(st: @SimdState, i: u64, acc: u64) -> u64
+    requires i <= N_VECS terminates? {
+        transition i < N_VECS {
+            true -> step(st, i, acc),
+            false -> acc
+        }
+    }
+
+    machine step(st: @SimdState, i: u64, acc: u64) -> u64
+    requires i < N_VECS terminates? {
+        let a0: u64 = ((st.a[i][0] as i64) + 2147483648) as u64;
+        let a1: u64 = ((st.a[i][1] as i64) + 2147483648) as u64;
+        let a2: u64 = ((st.a[i][2] as i64) + 2147483648) as u64;
+        let a3: u64 = ((st.a[i][3] as i64) + 2147483648) as u64;
+        let u0: u64 = st.u[i][0] as u64;
+        let u1: u64 = st.u[i][1] as u64;
+        let u2: u64 = st.u[i][2] as u64;
+        let u3: u64 = st.u[i][3] as u64;
+        let mix_a: u64 = wrap_mul(acc ^ a0 ^ (a1 <<% 16) ^ (a2 <<% 32) ^ (a3 <<% 48), 11400714819323198485);
+        let mix_u: u64 = wrap_mul(mix_a ^ u0 ^ (u1 <<% 11) ^ (u2 <<% 23) ^ (u3 <<% 37), 14029467366897019727);
+        transition { _ -> walk(st, i + 1, mix_u ^ (mix_u >> 27)) }
+    }
+}
+
+public machine main()
+reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost
+terminates? {
+    let mutable raw_cmd: [u8; 4096];
+    let cmd_len: u64 = |args_svc|::CommandLine::read_command_line(@mutable raw_cmd);
+    let mutable args: |h|::ArgList;
+    |h|::tokenize_cmdline(@raw_cmd[0..cmd_len], @mutable args);
+
+    let p_iters: |h|::ParsedU64 = |h|::parse_arg_u64(@args, 1, 50000);
+    let p_seed: |h|::ParsedU64 = |h|::parse_arg_u64(@args, 2, 9001);
+    transition p_iters.ok && p_seed.ok && p_iters.value > 0 {
+        true -> run_it(p_iters.value, p_seed.value),
+        false -> {
+            |console|::Console::write_line("usage: bench_runtime_simd <iters> [seed]");
+            |proc_exit|::ProcessExit::exit_process(2);
+        }
+    }
+
+    machine run_it(iters: u64, seed: u64)
+    reaches |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost
+    terminates? {
+        let mutable st: SimdState;
+        init_simd(@mutable st, seed);
+        let start: |time|::Instant = |time|::instant_now();
+        run_simd_passes(@mutable st, iters);
+        let checksum: u64 = fold_simd(@st);
+        let elapsed: |time|::Duration = |time|::elapsed_since(start);
+        let elapsed_ns: u64 = |h|::duration_to_ns(elapsed.seconds, elapsed.subsecond_nanoseconds);
+        let work_sat: u64 in |numeric_policy|::Saturating = (iters as + |numeric_policy|::Saturating) * (LANES_PER_PASS as + |numeric_policy|::Saturating);
+        let work_units: u64 = work_sat as - |numeric_policy|::Saturating;
+        let mutable tbuf: |h|::TextBuf;
+        |h|::format_result_line(@mutable tbuf, "simd", iters, work_units, "lanes", checksum);
+        |console|::Console::write(@tbuf.bytes[0..tbuf.len]);
+        |h|::format_timing_line(@mutable tbuf, elapsed_ns);
+        |console|::Console::write(@tbuf.bytes[0..tbuf.len]);
+        |proc_exit|::ProcessExit::exit_process(0);
+    }
+}

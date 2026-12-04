@@ -1,1 +1,3 @@
+a boundary conformer is callable only through its provider slot: call
+InitialSupply::acquire
 InitialSupplyProvider::acquire

@@ -236,9 +236,16 @@ impl Program<'_> {
             .record_parameter(receiver)
             .and_then(|binding| binding.account.members.get(position))
             .and_then(|member| {
+                // The member's signature names the binder's type arguments,
+                // which the current type scope supplies: a generic body
+                // applied at two types, such as `convert` at `Pair -> Frame`
+                // and `Frame -> Pair`, needs one instance at each.
                 member.instances.iter().find(|instance| {
                     self.symbols.get(instance.machine) == Some(&signature.symbol)
                         && instance.arguments == arguments
+                        && self
+                            .machine_context(instance.machine)
+                            .is_some_and(|row| *row.source_scope == *self.source_scope)
                 })
             })
         {
@@ -251,10 +258,11 @@ impl Program<'_> {
         let owner = self
             .record_parameter(receiver)
             .map(|binding| binding.account.owner);
-        let id = self.read_row(signature.symbol, |program, id| {
+        let id = self.reserve_row(signature.symbol)?;
+        let read_result = (|| -> Checked<(crate::body::Signature, crate::MachineNames, usize)> {
             let mut enclosing_binders = Vec::new();
             if let Some(view_owner) = owner {
-                let parameters = program.typed.declaration_type_parameters(view_owner);
+                let parameters = self.typed.declaration_type_parameters(view_owner);
                 for parameter in parameters {
                     let (crate::source_state::data::TypeParameterKind::Const { type_reference }
                     | crate::source_state::data::TypeParameterKind::Value { type_reference }) =
@@ -262,13 +270,13 @@ impl Program<'_> {
                     else {
                         continue;
                     };
-                    if program.record_parameter(parameter.symbol).is_some() {
+                    if self.record_parameter(parameter.symbol).is_some() {
                         continue;
                     }
-                    if !program.binder_application_names(view_owner, receiver, parameter.symbol) {
+                    if !self.binder_application_names(view_owner, receiver, parameter.symbol) {
                         continue;
                     }
-                    let value_type = program.value_type(id, type_reference)?;
+                    let value_type = self.value_type(id, type_reference)?;
                     enclosing_binders.push(crate::read::machine::ValueBinder {
                         symbol: parameter.symbol,
                         name: parameter.name.as_str().to_owned(),
@@ -276,31 +284,71 @@ impl Program<'_> {
                     });
                 }
             }
-            let outer_view = std::mem::replace(&mut program.signature_view_owner, owner);
-            let outer = program.clause_supplier.replace(receiver);
-            let lowered = program.declared_record_requirement_signature(
+            let outer_view = std::mem::replace(&mut self.signature_view_owner, owner);
+            let outer = self.clause_supplier.replace(receiver);
+            let lowered = self.declared_record_requirement_signature(
                 id,
                 signature,
                 arguments,
                 &enclosing_binders,
             );
-            program.clause_supplier = outer;
-            program.signature_view_owner = outer_view;
+            self.clause_supplier = outer;
+            self.signature_view_owner = outer_view;
             let (lowered, names) = lowered?;
-            program.retain_requirement_policy(id, signature, signature.symbol)?;
-            Ok(crate::read::machine::MachineRow {
-                signature: lowered,
-                context: crate::read::machine::MachineContext {
-                    names,
-                    value_parameters: enclosing_binders.len(),
-                    value_arguments: arguments.to_vec(),
-                    scope: Vec::new(),
-                    source_scope: program.source_scope.clone(),
-                    const_scope: Vec::new(),
-                    ..Default::default()
-                },
+            Ok((lowered, names, enclosing_binders.len()))
+        })();
+        let (lowered, names, value_parameters) = match read_result {
+            Ok(parts) => parts,
+            Err(refused) => {
+                self.abandon_row(id);
+                return Err(refused);
+            }
+        };
+        // Two different outer `source_scope`s can still produce the exact same
+        // lowered requirement header (for example when the member does not
+        // depend on the differing outer binder). Stage 06 keys static-record
+        // requirement instances by `(signature, arguments, header)`, so reuse
+        // an existing instance with the same header rather than emitting a
+        // duplicate row.
+        if let Some(existing) = self
+            .record_parameter(receiver)
+            .and_then(|binding| binding.account.members.get(position))
+            .and_then(|member| {
+                member.instances.iter().find(|instance| {
+                    self.symbols.get(instance.machine) == Some(&signature.symbol)
+                        && instance.arguments == arguments
+                        && self.signatures.get(instance.machine).is_some_and(|prior| {
+                            prior.parameters == lowered.parameters
+                                && prior.borrowed == lowered.borrowed
+                                && prior.result == lowered.result
+                        })
+                })
             })
-        })?;
+        {
+            let existing_machine = existing.machine;
+            self.abandon_row(id);
+            return Ok(existing_machine);
+        }
+        if let Err(refused) = self.retain_requirement_policy(id, signature, signature.symbol) {
+            self.abandon_row(id);
+            return Err(refused);
+        }
+        let row = crate::read::machine::MachineRow {
+            signature: lowered,
+            context: crate::read::machine::MachineContext {
+                names,
+                value_parameters,
+                value_arguments: arguments.to_vec(),
+                scope: Vec::new(),
+                source_scope: self.source_scope.clone(),
+                const_scope: Vec::new(),
+                ..Default::default()
+            },
+        };
+        if let Err(refused) = self.complete_row(id, row) {
+            self.abandon_row(id);
+            return Err(refused);
+        }
         self.requirements.push(id);
         let member = self
             .static_contracts

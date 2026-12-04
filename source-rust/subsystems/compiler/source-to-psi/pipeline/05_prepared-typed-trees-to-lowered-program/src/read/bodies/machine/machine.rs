@@ -268,6 +268,85 @@ enum Reading {
 }
 
 impl Program<'_> {
+    /// The owner's row for a callback binder's formal `ty` that is a fixed
+    /// array sized by the binder's input for its owner's `const` binder
+    /// (`value: @[u8; Count]` in `CountedCallback<Count>` bound in
+    /// `apply<const Count: u64, ..>`). Every call of the binder supplies the
+    /// owner's binder at that input (`callable_signature`), so the two rows
+    /// are one extent; the owner's ensures and the binder's result relation
+    /// then name `apply`'s storage at one carrier. Any other type is `ty`.
+    pub(in crate::read) fn callback_formal_owner_row(
+        &mut self,
+        id: MachineId,
+        parameter: SymbolHandle,
+        signature: &Signature,
+        ty: ValueType,
+    ) -> Checked<ValueType> {
+        let ValueType::Record(record, record_qualification, regions) = ty else {
+            return Ok(ty);
+        };
+        let crate::body::StorageShape::FixedArray {
+            element,
+            qualification,
+            length: terminal_psi::ArrayExtent::Parameter { owner, value },
+        } = self.data_type(id, record)?.shape.clone()
+        else {
+            return Ok(ty);
+        };
+        if owner != id {
+            return Ok(ty);
+        }
+        let Some(contract) = self.typed.retained_static_machine_contract(parameter) else {
+            return Ok(ty);
+        };
+        let formal_count = self
+            .typed
+            .state_parameters
+            .span_or_empty(contract.signature().parameters)
+            .len();
+        // The binder's inputs are numbered over its scalar positions, as its
+        // result relation names them (`callback_result_relation_statement`).
+        let mut scalars = 0u64;
+        let mut enclosing = None;
+        for (position, &formal) in signature.parameters.iter().enumerate() {
+            if let ValueType::Scalar(..) =
+                self.callback_subject_type(id, signature, position, formal)?
+            {
+                scalars += 1;
+                if ValueId::new(scalars) == Some(value) && position >= formal_count {
+                    enclosing = Some(position - formal_count);
+                }
+            }
+        }
+        let Some(enclosing) = enclosing else {
+            return Ok(ty);
+        };
+        let parent = self.typed.symbols.get(parameter).parent;
+        let Some(length) = self
+            .const_scope
+            .iter()
+            .filter(|binding| self.typed.symbols.get(binding.symbol).parent == parent)
+            .nth(enclosing)
+            .map(|binding| terminal_psi::ArrayExtent::Parameter {
+                owner: binding.owner,
+                value: binding.value,
+            })
+        else {
+            return Ok(ty);
+        };
+        Ok(self
+            .fixed_array_records
+            .iter()
+            .find(|(known_element, known_qualification, known_length, _)| {
+                *known_element == element
+                    && *known_qualification == qualification
+                    && *known_length == length
+            })
+            .map_or(ty, |&(_, _, _, row)| {
+                ValueType::Record(row, record_qualification, regions)
+            }))
+    }
+
     /// The opaque relation names the borrowed place, even when its contents are scalar.
     pub(in crate::read) fn callback_subject_type(
         &mut self,
@@ -316,7 +395,9 @@ fn callback_result_relation_statement(
     let mut scalar_count = 0u64;
     let mut place_count = 0u64;
     for (position, &ty) in signature.parameters.iter().enumerate() {
-        let (carrier, operand) = match program.callback_subject_type(id, signature, position, ty)? {
+        let subject = program.callback_subject_type(id, signature, position, ty)?;
+        let subject = program.callback_formal_owner_row(id, parameter, signature, subject)?;
+        let (carrier, operand) = match subject {
             ValueType::Scalar(scalar_type, _) => {
                 scalar_count += 1;
                 let value =

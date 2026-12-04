@@ -310,57 +310,52 @@ impl TermArena {
     }
 
     pub fn insert(&mut self, term: Term) -> TermHandle {
-        let required = match &term {
-            Term::Variable(index) => index.checked_add(1),
-            _ => term
-                .subterms()
-                .iter()
-                .try_fold(0u32, |required, (child, binders)| {
-                    Some(required.max(self.required_bindings(child)?.saturating_sub(binders)))
-                }),
-        };
-        let has_level_params = match &term {
-            Term::Sort(sort) => Some(sort.level().parameter_arity() > 0),
-            Term::Constant { levels, .. } => {
-                Some(levels.iter().any(|level| level.parameter_arity() > 0))
+        let summary = match &term {
+            Term::Variable(index) => index.checked_add(1).map(|required| (required, false)),
+            Term::Sort(Sort::Type(level) | Sort::Strict(level)) => {
+                Some((0, level.parameter_arity() > 0))
             }
-            _ => term.subterms().iter().try_fold(false, |has, (child, _)| {
-                Some(has || self.has_level_params(child)?)
-            }),
+            Term::Constant { levels, .. } => {
+                Some((0, levels.iter().any(|level| level.parameter_arity() > 0)))
+            }
+            _ => term.subterms().iter().try_fold(
+                (0u32, false),
+                |(required, has_params), (child, binders)| {
+                    let (child_required, child_has_params) = self.binding_summary(child)?;
+                    Some((
+                        required.max(child_required.saturating_sub(binders)),
+                        has_params || child_has_params,
+                    ))
+                },
+            ),
         };
         let handle = self.terms.insert(term);
         let slot = handle.arena_index() as usize;
         if slot >= self.binding_requirements.len() {
             self.binding_requirements.resize(slot + 1, None);
         }
-        self.binding_requirements[slot] = match (required, has_level_params) {
-            (Some(required), Some(has_level_params)) => {
-                Some((handle.generation(), required, has_level_params))
-            }
-            _ => None,
-        };
+        self.binding_requirements[slot] =
+            summary.map(|(required, has_params)| (handle.generation(), required, has_params));
         handle
     }
 
-    pub(super) fn required_bindings(&self, term: TermHandle) -> Option<u32> {
+    fn binding_summary(&self, term: TermHandle) -> Option<(u32, bool)> {
         // Authenticate the complete handle before consulting its arena slot.
         self.terms.try_get(term)?;
-        let (generation, required, _) = self
+        let (generation, required, has_params) = self
             .binding_requirements
             .get(term.arena_index() as usize)
             .copied()
             .flatten()?;
-        (generation == term.generation()).then_some(required)
+        (generation == term.generation()).then_some((required, has_params))
+    }
+
+    pub(super) fn required_bindings(&self, term: TermHandle) -> Option<u32> {
+        self.binding_summary(term).map(|(required, _)| required)
     }
 
     pub(super) fn has_level_params(&self, term: TermHandle) -> Option<bool> {
-        self.terms.try_get(term)?;
-        let (generation, _, has_level_params) = self
-            .binding_requirements
-            .get(term.arena_index() as usize)
-            .copied()
-            .flatten()?;
-        (generation == term.generation()).then_some(has_level_params)
+        self.binding_summary(term).map(|(_, has_params)| has_params)
     }
 
     /// Skip the tree walk when the constructor's recorded bound rules out this

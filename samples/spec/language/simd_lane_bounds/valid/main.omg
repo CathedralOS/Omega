@@ -1,0 +1,21 @@
+// Expected exit: 0
+// Fact: Checked SIMD asm executes lane-wise wrapping addition (32767 + 1 = -32768) and arithmetic right shift (-3 >> 1 = -2) identically in Psi and native.
+machine add_i16x8(left: @[i16; 8], right: @[i16; 8]) -> [i16; 8] {
+    let mutable out: [i16; 8];
+    asm { vpaddw out, left, right }
+    out
+}
+machine sra_i16x8<const Count: u64>(input: @[i16; 8]) -> [i16; 8] requires Count < 16u64 {
+    let mutable out: [i16; 8];
+    asm { vpsraw out, input, Count }
+    out
+}
+machine main() crashes? Trap {
+    let a: [i16; 8] = [32767i16, -3i16, 10i16, 0i16, 0i16, 0i16, 0i16, 0i16];
+    let b: [i16; 8] = [1i16, 0i16, 32i16, 0i16, 0i16, 0i16, 0i16, 0i16];
+    let sum: [i16; 8] = add_i16x8(@a, @b);
+    let shifted: [i16; 8] = sra_i16x8::<1u64>(@a);
+    transition sum[0] == -32768i16 && sum[2] == 42i16 && shifted[1] == -2i16 { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}

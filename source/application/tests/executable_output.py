@@ -72,6 +72,15 @@ def main():
         (root / "source").symlink_to(ROOT / "source", target_is_directory=True)
         for name in ("direct", "stream"):
             check_project(compiler, root, name)
+        (root / "manifest.txt").write_text("direct/build.omg\nstream/build.omg\n")
+        batch = subprocess.run(
+            [compiler, "batch-check", "manifest.txt"], cwd=root,
+            check=True, capture_output=True, timeout=60,
+        )
+        assert batch.stdout.splitlines() == [
+            b"OK check 0 direct/build.omg", b"OK check 0 stream/build.omg",
+        ], batch.stdout
+        assert b"batch-check: total=2 ok=2 fail=0" in batch.stderr, batch.stderr
         subprocess.run(
             [compiler, "--emit-psi", "program.psi", "--target", "linux_x86_64", "direct/build.omg"],
             cwd=root, check=True, capture_output=True, timeout=60,

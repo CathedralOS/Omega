@@ -1,0 +1,15 @@
+// Expected rejection: pairing @mutable CounterA with a callable expecting @mutable CounterB has conflicting some S witnesses.
+data CounterA [copy] { value: u32; }
+data CounterB [copy] { value: u32; }
+data StepFn<S> = machine(state: @mutable S) -> u32 reaches none;
+data Stepper<'a, some S> {
+    state: @'a mutable S;
+    step: StepFn<S>;
+}
+machine read_b(c: @mutable CounterB) -> u32 { c.value }
+machine invoke(s: @mutable Stepper) -> u32 { (s.step)(s.state) }
+machine main() {
+    let mutable a: CounterA = CounterA { value: 42 };
+    let mutable s: Stepper = Stepper { state: @mutable a, step: read_b };
+    _ = invoke(@mutable s);
+}

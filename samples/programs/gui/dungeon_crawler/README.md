@@ -53,16 +53,23 @@ the host target. After accepting the decisions in the generated proposal,
 resume the update and compile the game.
 
 ```sh
-mbx build -p omega
-target/debug/omega packages update --project samples/gui/dungeon_crawler
-target/debug/omega packages update --resume --project samples/gui/dungeon_crawler
-target/debug/omega --build-dir build/hollow samples/gui/dungeon_crawler/build.omg
+mbx build --release -p omega
+target/release/omega packages update --project samples/programs/gui/dungeon_crawler
+target/release/omega packages update --resume --project samples/programs/gui/dungeon_crawler
+target/release/omega --build-dir build/hollow samples/programs/gui/dungeon_crawler/build.omg
 ```
 
 Launch the path printed by the compiler. The Linux window uses an X11 display
 on a local Unix socket.
 
 ## Acceptance
+
+Check the Linux x86-64 game, engine, campaign and component sources together
+from the repository root.
+
+```sh
+mbx xtask sample-gate --source-only --target linux_x86_64 --filter samples/programs/gui/dungeon_crawler
+```
 
 The campaign and component checks are sibling applications that import the
 same engine as the windowed game. Review dependencies in each application's
@@ -81,8 +88,8 @@ verified under Xvfb, and the campaign passed natively on Linux x86-64 and macOS
 ARM64. [Windows verification](https://github.com/CathedralOS/Omega/pull/6499) · [Linux and macOS verification](https://github.com/CathedralOS/Omega/pull/6545)
 
 ```sh
-target/debug/omega run samples/gui/dungeon_crawler_smoke/build.omg
-target/debug/omega --build-dir build/hollow-smoke samples/gui/dungeon_crawler_smoke/build.omg
+target/release/omega run samples/programs/gui/dungeon_crawler_smoke/build.omg
+target/release/omega --build-dir build/hollow-smoke samples/programs/gui/dungeon_crawler_smoke/build.omg
 ```
 
 The component model uses four rooms, two actors and three controller bindings.
@@ -91,8 +98,8 @@ third binding receives input only after the model increases the live count.
 The expected line is `PASS: bounded components and terminating controller fan-out`.
 
 ```sh
-target/debug/omega run samples/gui/dungeon_crawler_models/build.omg
-target/debug/omega --build-dir build/hollow-models samples/gui/dungeon_crawler_models/build.omg
+target/release/omega run samples/programs/gui/dungeon_crawler_models/build.omg
+target/release/omega --build-dir build/hollow-models samples/programs/gui/dungeon_crawler_models/build.omg
 ```
 
 The standard-library changes add a dimension-checked borrowed framebuffer

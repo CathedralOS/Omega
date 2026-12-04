@@ -636,15 +636,33 @@ fn validate_machine_transfers(
                     path,
                     value,
                     ..
-                } if qualification_domains(module, declared.get(*value)?.qualifications)
-                    != Some(
-                        storage_qualification_domains(module, machine, *destination, path)?
-                            .as_slice(),
-                    ) =>
-                {
-                    return malformed(
-                        "scalar storage write does not preserve its complete declared type",
-                    );
+                } => {
+                    if qualification_domains(module, declared.get(*value)?.qualifications)
+                        != Some(
+                            storage_qualification_domains(module, machine, *destination, path)?
+                                .as_slice(),
+                        )
+                    {
+                        return malformed(
+                            "scalar storage write does not preserve its complete declared type",
+                        );
+                    }
+                }
+                OperationKind::ElementViewWrite {
+                    destination,
+                    path,
+                    value,
+                    ..
+                } => {
+                    let expected =
+                        element_view_qualification_domains(module, machine, destination, path)?;
+                    if qualification_domains(module, declared.get(*value)?.qualifications)
+                        != Some(expected.as_slice())
+                    {
+                        return malformed(
+                            "scalar element view write does not preserve its complete declared type",
+                        );
+                    }
                 }
                 OperationKind::AtomicAccess {
                     place, path, event, ..
@@ -654,7 +672,109 @@ fn validate_machine_transfers(
                     )?;
                     continue;
                 }
-                _ => {}
+                OperationKind::ActivateTaskRegister { .. }
+                | OperationKind::ReadTaskRegister { .. }
+                | OperationKind::ReloadSegmentDescriptors { .. }
+                | OperationKind::ReadSegmentSelector { .. }
+                | OperationKind::ReadScalarApplication { .. }
+                | OperationKind::EstablishNativeCodeLayout { .. }
+                | OperationKind::MachineAddress { .. }
+                | OperationKind::BorrowAt { .. }
+                | OperationKind::UpgradeMutability { .. }
+                | OperationKind::StorageAddress { .. }
+                | OperationKind::StorageAlignment { .. }
+                | OperationKind::FixedArrayLength { .. }
+                | OperationKind::GlobalDescriptorTable { .. }
+                | OperationKind::EstablishAccessReference { .. }
+                | OperationKind::EstablishReference { .. }
+                | OperationKind::ReleaseReference { .. }
+                | OperationKind::EstablishActivationClaim { .. }
+                | OperationKind::ReleaseActivationClaim { .. }
+                | OperationKind::SplitActivationClaim { .. }
+                | OperationKind::MergeActivationClaim { .. }
+                | OperationKind::EstablishStructuralArray { .. }
+                | OperationKind::EstablishStructuralLocal {}
+                | OperationKind::PrimitiveScalarRead { .. }
+                | OperationKind::StructuralByteSequenceFieldLength { .. }
+                | OperationKind::StructuralByteSequenceFieldByteStore { .. }
+                | OperationKind::ByteSequenceStore { .. }
+                | OperationKind::StructuralByteSequenceFieldStore { .. }
+                | OperationKind::StructuralByteViewFieldStore { .. }
+                | OperationKind::StructuralByteSequenceFieldRead { .. }
+                | OperationKind::MoveStructuralField { .. }
+                | OperationKind::StoreStructuralField { .. }
+                | OperationKind::StructuralCaseMembership { .. }
+                | OperationKind::MoveStructuralValue { .. }
+                | OperationKind::DecomposeStructuralValue { .. }
+                | OperationKind::TransformContent { .. }
+                | OperationKind::StructuralLeafCopy { .. }
+                | OperationKind::StructuralCaseLeafCopy { .. }
+                | OperationKind::EstablishByteSequenceConcatenation { .. }
+                | OperationKind::EstablishByteSequenceLiteral { .. }
+                | OperationKind::ByteSequenceLength { .. }
+                | OperationKind::ByteSequenceRead { .. }
+                | OperationKind::ByteSequenceWrite { .. }
+                | OperationKind::ByteSequenceSubslice { .. }
+                | OperationKind::ByteSequencePredicate { .. }
+                | OperationKind::ByteSequenceEqual { .. }
+                | OperationKind::EstablishElementView { .. }
+                | OperationKind::EstablishMutableElementView { .. }
+                | OperationKind::ElementViewLength { .. }
+                | OperationKind::ElementViewRead { .. }
+                | OperationKind::ElementViewSubslice { .. }
+                | OperationKind::ElementViewFixedArray { .. }
+                | OperationKind::EstablishTrivialAffineLocal { .. }
+                | OperationKind::SelectMachine { .. }
+                | OperationKind::CallMachine { .. }
+                | OperationKind::Call { .. }
+                | OperationKind::CallUnit { .. }
+                | OperationKind::CallStructuralScalar { .. }
+                | OperationKind::CallStructural { .. }
+                | OperationKind::CallStructuralWithScalarArguments { .. }
+                | OperationKind::BoundaryCall { .. }
+                | OperationKind::PortWrite { .. }
+                | OperationKind::RegisterAccess { .. }
+                | OperationKind::IntegerConstant { .. }
+                | OperationKind::BooleanConstant { .. }
+                | OperationKind::IeeeFloatConstant { .. }
+                | OperationKind::FloatResultPolicy { .. }
+                | OperationKind::IeeeFloatCompare { .. }
+                | OperationKind::ScalarRepresentationView { .. }
+                | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
+                | OperationKind::BooleanStructuralField { .. }
+                | OperationKind::ScalarStructuralField { .. }
+                | OperationKind::BooleanNot { .. }
+                | OperationKind::BooleanEqual { .. }
+                | OperationKind::IntegerEqual { .. }
+                | OperationKind::IntegerLessThan { .. }
+                | OperationKind::IntegerLessOrEqual { .. }
+                | OperationKind::IntegerBitwiseNot { .. }
+                | OperationKind::IntegerWiden { .. }
+                | OperationKind::IntegerExactCast { .. }
+                | OperationKind::IntegerBitwiseAnd { .. }
+                | OperationKind::IntegerBitwiseOr { .. }
+                | OperationKind::IntegerBitwiseXor { .. }
+                | OperationKind::WrappingIntegerShiftLeft { .. }
+                | OperationKind::WrappingIntegerShiftRight { .. }
+                | OperationKind::ExactIntegerShiftLeft { .. }
+                | OperationKind::ExactIntegerShiftRight { .. }
+                | OperationKind::ExactIntegerAdd { .. }
+                | OperationKind::ExactIntegerSubtract { .. }
+                | OperationKind::ExactIntegerMultiply { .. }
+                | OperationKind::ExactIntegerDivide { .. }
+                | OperationKind::ExactIntegerRemainder { .. }
+                | OperationKind::WrappingIntegerDivide { .. }
+                | OperationKind::WrappingIntegerRemainder { .. }
+                | OperationKind::SaturatingIntegerDivide { .. }
+                | OperationKind::SaturatingIntegerRemainder { .. }
+                | OperationKind::WrappingIntegerAdd { .. }
+                | OperationKind::SaturatingIntegerAdd { .. }
+                | OperationKind::WrappingIntegerSubtract { .. }
+                | OperationKind::SaturatingIntegerSubtract { .. }
+                | OperationKind::WrappingIntegerMultiply { .. }
+                | OperationKind::SaturatingIntegerMultiply { .. }
+                | OperationKind::TrappingInteger { .. }
+                | OperationKind::AtomicFence { .. } => {}
             }
             let Some(result) = operation.result.scalar_ref() else {
                 continue;
@@ -673,77 +793,9 @@ fn validate_machine_transfers(
                 | OperationKind::StructuralLeafCopy { source, path } => Some(
                     storage_qualification_domains(module, machine, *source, path)?,
                 ),
-                OperationKind::ElementViewRead { source, path, .. } => {
-                    let root = machine.structural_place_type(source.place).ok_or(
-                        ScalarQualificationError::MalformedStructuralFoundation(
-                            "scalar element view lost its declared root",
-                        ),
-                    )?;
-                    let view = crate::runtime_structural_path_tip(
-                        module.types.structural_types.iter(),
-                        root,
-                        &source.path,
-                    )
-                    .ok_or(
-                        ScalarQualificationError::MalformedStructuralFoundation(
-                            "scalar element view lost its declared carrier",
-                        ),
-                    )?;
-                    let element = match view.shape {
-                        terminal_psi::StructuralTypeShape::ElementView { element, .. }
-                        | terminal_psi::StructuralTypeShape::FixedArray { element, .. } => element,
-                        _ => {
-                            return malformed("scalar element view has no declared element type");
-                        }
-                    };
-                    let set = storage_type_qualifications(module, element, path)?;
-                    if !set.is_empty() {
-                        Some(
-                            qualification_domains(module, set)
-                                .ok_or(ScalarQualificationError::MalformedStructuralFoundation(
-                                    "scalar element view names an absent qualification set",
-                                ))?
-                                .to_vec(),
-                        )
-                    } else {
-                        let (_, whole, projected) =
-                            declared_place_memberships(machine, source.place).ok_or(
-                                ScalarQualificationError::MalformedStructuralFoundation(
-                                    "scalar element view has no declared root",
-                                ),
-                            )?;
-                        let mut full_path = source.path.clone();
-                        full_path.push(terminal_psi::StructuralPathSegment::AllElements);
-                        full_path.extend(path.iter().cloned());
-                        let (selected, _) = terminal_psi::StructuralPathQualification::select(
-                            whole, projected, &full_path,
-                        );
-                        if selected.is_empty() {
-                            Some(Vec::new())
-                        } else {
-                            let tip = crate::runtime_structural_path_tip(
-                                module.types.structural_types.iter(),
-                                element,
-                                path,
-                            )
-                            .ok_or(
-                                ScalarQualificationError::MalformedStructuralFoundation(
-                                    "scalar element view path has no declared carrier",
-                                ),
-                            )?;
-                            let terminal_psi::StructuralTypeShape::PrimitiveScalar(carrier) =
-                                tip.shape
-                            else {
-                                return malformed(
-                                    "scalar element view path does not select a primitive carrier",
-                                );
-                            };
-                            Some(map_structural_to_scalar_domains(
-                                module, tip.id, carrier, &selected,
-                            )?)
-                        }
-                    }
-                }
+                OperationKind::ElementViewRead { source, path, .. } => Some(
+                    element_view_qualification_domains(module, machine, source, path)?,
+                ),
                 _ => None,
             };
             if let Some(expected) = stored {
@@ -757,6 +809,68 @@ fn validate_machine_transfers(
         }
     }
     Ok(())
+}
+
+fn element_view_qualification_domains(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    view_arg: &terminal_psi::StructuralArgument,
+    path: &[terminal_psi::StructuralPathSegment],
+) -> Result<Vec<ScalarDomainId>, ScalarQualificationError> {
+    let root = machine.structural_place_type(view_arg.place).ok_or(
+        ScalarQualificationError::MalformedStructuralFoundation(
+            "scalar element view lost its declared root",
+        ),
+    )?;
+    let view = crate::runtime_structural_path_tip(
+        module.types.structural_types.iter(),
+        root,
+        &view_arg.path,
+    )
+    .ok_or(ScalarQualificationError::MalformedStructuralFoundation(
+        "scalar element view lost its declared carrier",
+    ))?;
+    let element = match view.shape {
+        terminal_psi::StructuralTypeShape::ElementView { element, .. }
+        | terminal_psi::StructuralTypeShape::FixedArray { element, .. } => element,
+        _ => {
+            return Err(ScalarQualificationError::MalformedStructuralFoundation(
+                "scalar element view has no declared element type",
+            ));
+        }
+    };
+    let set = storage_type_qualifications(module, element, path)?;
+    if !set.is_empty() {
+        return Ok(qualification_domains(module, set)
+            .ok_or(ScalarQualificationError::MalformedStructuralFoundation(
+                "scalar element view names an absent qualification set",
+            ))?
+            .to_vec());
+    }
+    let (_, whole, projected) = declared_place_memberships(machine, view_arg.place).ok_or(
+        ScalarQualificationError::MalformedStructuralFoundation(
+            "scalar element view has no declared root",
+        ),
+    )?;
+    let mut full_path = view_arg.path.clone();
+    full_path.push(terminal_psi::StructuralPathSegment::AllElements);
+    full_path.extend(path.iter().cloned());
+    let (selected, _) =
+        terminal_psi::StructuralPathQualification::select(whole, projected, &full_path);
+    if selected.is_empty() {
+        return Ok(Vec::new());
+    }
+    let tip =
+        crate::runtime_structural_path_tip(module.types.structural_types.iter(), element, path)
+            .ok_or(ScalarQualificationError::MalformedStructuralFoundation(
+                "scalar element view path has no declared carrier",
+            ))?;
+    let terminal_psi::StructuralTypeShape::PrimitiveScalar(carrier) = tip.shape else {
+        return Err(ScalarQualificationError::MalformedStructuralFoundation(
+            "scalar element view path does not select a primitive carrier",
+        ));
+    };
+    map_structural_to_scalar_domains(module, tip.id, carrier, &selected)
 }
 
 fn validate_field_types(module: &TerminalModule) -> Result<(), ScalarQualificationError> {
@@ -2323,4 +2437,162 @@ fn reordered_predicate(proposition: &Proposition) -> Proposition {
         _ => {}
     }
     proposition
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{
+        DomainSemanticId, IntegerSign, IntegerType, ObligationId, OperationId, PlaceId,
+        ScalarQualificationSetId, ScalarType, StructuralTypeId, ValueId,
+    };
+    use terminal_psi::{
+        Operation, OperationKind, OperationResult, ScalarDomainDeclaration,
+        ScalarPrimitiveQualification, ScalarQualificationSet, StructuralAccess, StructuralArgument,
+        StructuralMultiplicity, StructuralParameterDeclaration, StructuralTypeDeclaration,
+        StructuralTypeShape, TerminalIdentityIndex, ValueDeclaration,
+    };
+
+    fn element_view_write_module(
+        written_qualifications: ScalarQualificationSetId,
+    ) -> TerminalModule {
+        let domain = ScalarDomainId::new(1).unwrap();
+        let set = ScalarQualificationSetId::new(1);
+        let elem_type = StructuralTypeId::new(1).unwrap();
+        let view_type = StructuralTypeId::new(2).unwrap();
+        let view_place = PlaceId::new(1).unwrap();
+        let value_id = ValueId::new(1).unwrap();
+        let index_id = ValueId::new(2).unwrap();
+        let length_id = ValueId::new(3).unwrap();
+        let u64_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+        let operations = vec![Operation::unsuspended(
+            OperationId::new(1).unwrap(),
+            OperationResult::Unit,
+            OperationKind::ElementViewWrite {
+                destination: StructuralArgument::whole(view_place, StructuralAccess::MutableBorrow),
+                path: Vec::new(),
+                index: index_id,
+                value: value_id,
+                length: length_id,
+                obligation: ObligationId::new(1).unwrap(),
+            },
+        )];
+        let mut machine = crate::module_analyses::tests::machine(1, operations);
+        let entry = machine.id;
+        machine.contract.parameters.extend([
+            ValueDeclaration {
+                id: value_id,
+                scalar_type: u64_type,
+                qualifications: written_qualifications,
+            },
+            ValueDeclaration {
+                id: index_id,
+                scalar_type: u64_type,
+                qualifications: ScalarQualificationSetId::ZERO,
+            },
+            ValueDeclaration {
+                id: length_id,
+                scalar_type: u64_type,
+                qualifications: ScalarQualificationSetId::ZERO,
+            },
+        ]);
+        machine
+            .contract
+            .structural_parameters
+            .push(StructuralParameterDeclaration {
+                position: 0,
+                place: view_place,
+                structural_type: view_type,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                access: StructuralAccess::MutableBorrow,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+            });
+
+        let mut module = TerminalModule::for_entry(entry);
+        module.machines.push(machine);
+        module.types.structural_types.extend([
+            StructuralTypeDeclaration {
+                id: elem_type,
+                identity: TerminalIdentityIndex::ABSENT,
+                declaration_identity: TerminalIdentityIndex::ABSENT,
+                shape: StructuralTypeShape::PrimitiveScalar(u64_type),
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                owns_linear_claim: false,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                quotient_carrier: None,
+                scalar_restriction: None,
+                requires: Vec::new(),
+            },
+            StructuralTypeDeclaration {
+                id: view_type,
+                identity: TerminalIdentityIndex::ABSENT,
+                declaration_identity: TerminalIdentityIndex::ABSENT,
+                shape: StructuralTypeShape::ElementView {
+                    element: elem_type,
+                    access: Some(StructuralAccess::MutableBorrow),
+                },
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                owns_linear_claim: false,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                quotient_carrier: None,
+                scalar_restriction: None,
+                requires: Vec::new(),
+            },
+        ]);
+        let mut identities = terminal_psi::TerminalIdentityTableBuilder::default();
+        let identity = identities.intern("test::Positive");
+        module.identities = identities.build();
+        let catalog = &mut module.types.scalar_qualifications;
+        catalog.domains.push(ScalarDomainDeclaration {
+            id: domain,
+            semantic_domain: DomainSemanticId::new(1).unwrap(),
+            identity,
+            carrier: u64_type,
+            predicate: None,
+            establishment_routes: None,
+            required_memberships: None,
+            access_policy: None,
+        });
+        catalog.sets.push(ScalarQualificationSet {
+            id: set,
+            domains: vec![domain],
+        });
+        catalog.primitives.push(ScalarPrimitiveQualification {
+            structural_type: elem_type,
+            value_type: semantic_vocabulary::QualifiedScalarType {
+                scalar_type: u64_type,
+                qualifications: set,
+            },
+        });
+        module
+    }
+
+    #[test]
+    fn element_view_write_requires_matching_scalar_domain() {
+        let valid = element_view_write_module(ScalarQualificationSetId::new(1));
+        validate(&valid).expect("qualified scalar write into qualified element view");
+
+        let invalid = element_view_write_module(ScalarQualificationSetId::ZERO);
+        let err = validate(&invalid)
+            .expect_err("unqualified scalar write into qualified element view must reject");
+        assert!(
+            matches!(
+                err,
+                ScalarQualificationError::MalformedMachine {
+                    machine,
+                    detail: "scalar element view write does not preserve its complete declared type",
+                } if machine == valid.machines[0].id
+            ),
+            "unexpected error: {err:?}"
+        );
+    }
 }

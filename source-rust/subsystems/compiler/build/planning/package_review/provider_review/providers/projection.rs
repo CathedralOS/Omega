@@ -463,6 +463,20 @@ impl PolicySource<'_> {
                 reviewed.push(boundary.id);
                 continue;
             }
+            // Sealed core owned-activation primitives (`{omega}/language/core/activation.omg`)
+            // are compiler-owned operations carrying no independent service reach.
+            if boundary.owning_service.is_none()
+                && boundary.published_service_ceiling.is_empty()
+                && boundary.declaration.as_ref().is_some_and(|declaration| {
+                    matches!(
+                        declaration.execution,
+                        terminal_psi::CheckedBoundaryExecution::OwnedActivation(_)
+                    )
+                })
+            {
+                reviewed.push(boundary.id);
+                continue;
+            }
             // A hosted primitive executes a distinct, authenticated declaration
             // of an ordinary service requirement. The public requirement and
             // the receiver's terminal permission retain their own identities.

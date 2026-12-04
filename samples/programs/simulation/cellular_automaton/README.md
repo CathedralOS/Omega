@@ -1,23 +1,7 @@
 # Cellular automaton
 
-Rule 90 starts with the centre cell alive and renders 32 generations of a
-64-cell grid. `expected_stdout.txt` records the complete output, computed from
-the independent rule `next[i] = left XOR right` with dead cells outside the grid.
-`input.txt` supplies Enter at the final prompt. Run with `mbx xtask sample-gate --filter samples/cli/simulation/cellular_automaton`; both engines must exit zero and produce that output.
+Rule 90 starts with the centre cell alive and renders 32 generations of a 64-cell grid. Each new cell is the XOR of its left and right neighbours. Cells outside the grid count as dead.
 
-This sample exercises `CANONICALIZE-SCALAR-RANGE-CONTRACTS`: the two grids retain
-their original per-element bounds, and `gen`, `rp`, `window`, `cell`, `nv`, `x`
-and `cv` retain their original scalar bounds as ordinary data predicates.
-The recursive `cells_valid` predicate establishes the grid invariant;
-`cell_is_bit` carries it to selected reads. Guarded increments and indexed writes
-restore the same obligations before nested calls and returns. No value clamp
-substitutes for the original bounds.
+The [program](main.omg) checks that each selected cell is 0 or 1 before passing it to the machines that render it or advance the sliding window. A live cell prints as `#` and a dead cell as a space.
 
-The render path also carries current byte facts through nested calls: reading the
-ASCII palette establishes the glyph fact, and a byte store preserves the current
-ASCII line's UTF-8 domain. Replacing the line or using a multibyte palette must
-not preserve that proof.
-
-This customer demonstrates these original bounds through the complete checking,
-Terminal Psi and native route. It does not close the parent migration or claim
-execution on hosts other than the measured host.
+Run `mbx xtask sample-gate --exact --filter samples/programs/simulation/cellular_automaton` from the repository root. The gate supplies Enter from [input.txt](input.txt) and requires native and Psi execution to exit 0, match the [complete output](expected_stdout.txt), and produce empty stderr.

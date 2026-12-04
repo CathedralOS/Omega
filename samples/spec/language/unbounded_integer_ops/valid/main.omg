@@ -1,0 +1,14 @@
+// Expected exit: 0
+// Fact: Static evaluation computes exact unbounded i and u arithmetic, and proved-in-range casts narrow cleanly to fixed carriers.
+const SIGNED_SUM: i = -10i + 52i;
+const UNSIGNED_DIFF: u = 50u - 8u;
+const A: i32 = SIGNED_SUM as i32;
+const B: u32 = UNSIGNED_DIFF as u32;
+machine check(a: i32, b: u32) crashes? Trap {
+    transition a == 42i32 && b == 42u32 { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+machine main() crashes? Trap {
+    check(A, B);
+}

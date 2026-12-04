@@ -463,8 +463,8 @@ fn process_limits(timeout: Duration) -> BoundedProcessLimits {
         256 << 20,
         1024,
         128,
-        4 << 30,
-        4 << 30,
+        8 << 30,
+        8 << 30,
     )
 }
 

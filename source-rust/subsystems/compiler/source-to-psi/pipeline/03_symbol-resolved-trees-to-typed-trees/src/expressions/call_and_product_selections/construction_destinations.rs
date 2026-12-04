@@ -124,6 +124,21 @@ fn prepare_inner(
                             destinations.push((argument, *ty, definition.symbol));
                             continue;
                         }
+                        // A formal typed by a type binder receives the static
+                        // argument the call writes for that binder. Leading
+                        // level binders may be elided, so the written
+                        // arguments match the trailing binders.
+                        if let Some(formal) = formals.get(at)
+                            && let Some(destination) = binder_destination(
+                                program,
+                                definition,
+                                formal.ty,
+                                &call.machine_arguments,
+                            )
+                        {
+                            destinations.push((argument, destination, definition.symbol));
+                            continue;
+                        }
                         // Stage 05 can check a mathematical call with a known result at the formal.
                         if !matches!(program.expression_table.expression(argument),
                             ExpressionNode::Call(actual)
@@ -849,6 +864,49 @@ fn collect_call_destinations(
         static_arguments: static_arguments.to_vec(),
         arguments: arguments.to_vec(),
     });
+}
+
+/// The static argument a call writes for the binder that types a
+/// mathematical formal, when the formal's type is exactly that binder (a
+/// `Type` binder, or a value binder of sort `|proof|::Type<u>`).
+fn binder_destination(
+    program: &TypedTrees,
+    definition: &crate::source_state::mathematical::MathematicalDefinition,
+    formal: crate::source_state::mathematical::MathematicalTypeHandle,
+    written: &[StaticMachineArgument],
+) -> Option<TypeReferenceHandle> {
+    use crate::source_state::data::TypeParameterKind;
+    if !program.mathematical_types.is_valid(formal) {
+        return None;
+    }
+    let crate::source_state::mathematical::MathematicalType::Ordinary(ty) =
+        program.mathematical_type(formal)
+    else {
+        return None;
+    };
+    if !program.contains_type_reference(*ty) {
+        return None;
+    }
+    let TypeReferenceNode::Named { symbol, .. } = program.type_reference_table.type_reference(*ty)
+    else {
+        return None;
+    };
+    let binders = program
+        .data_type_parameters
+        .span_or_empty(definition.binders);
+    let position = binders.iter().position(|binder| binder.symbol == *symbol)?;
+    let elided = binders.len().checked_sub(written.len())?;
+    if binders
+        .iter()
+        .take(elided)
+        .any(|binder| matches!(binder.kind, TypeParameterKind::Type))
+    {
+        return None;
+    }
+    let argument = written.get(position.checked_sub(elided)?)?;
+    program
+        .contains_type_reference(argument.type_reference)
+        .then_some(argument.type_reference)
 }
 
 fn needs_destination(program: &TypedTrees, value: ExpressionHandle) -> bool {

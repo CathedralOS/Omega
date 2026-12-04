@@ -1952,7 +1952,7 @@ deliberately-similar ones — precision is the deployable property. Misses were
 all needs_review-labeled pairs where Jev answered `distinct`: it resolves
 ambiguity decisively rather than routing to humans. Third instance this
 campaign of Jev out-labeling frozen expectations — the same-name
-cross-board GENERAL-CYCLIC-EXECUTION IS deliberately scoped (the optimizer
+cross-board general-cyclic-execution entry (now retired) IS deliberately scoped (the optimizer
 item's text says "the receiving/native half"), making `distinct` defensible.
 
 Deployment deferred: the property is proven but the board is clean by

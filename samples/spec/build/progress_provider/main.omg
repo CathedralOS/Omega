@@ -1,12 +1,5 @@
-// Progress-qualified providers: `domain
-// SchedulerHandle::WeakFair satisfies ProgressProfile
-// established by Scheduler::grant` — the trait's `grant`
-// issues WeakFair-qualified handles, and `build.omg`
-// binds each target's native realization to a
-// `FunctionFieldBinding` of the borrowed provider table.
-//
-// Compile-checked only: no standard-library dependency, no
-// ProcessExit provider.
+// Scheduler::grant issues WeakFair scheduler handles. The source check also
+// verifies that run_main declares the reach required by Scheduler::notify.
 
 use {omega}/language/core/layout.omg as layout;
 use {omega}/language/core/reflect/reflect.omg as reflect;
@@ -39,7 +32,8 @@ reaches Scheduler
     Scheduler::notify(@main.provider, 65);
 }
 
-// The entry owns ordinary local state; selection supplies no context.
+// This local table has no foreign issuer. Native admission must reject
+// dispatch through its notify field.
 public machine entry_start()
 reaches Scheduler
 {

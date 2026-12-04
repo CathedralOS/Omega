@@ -847,10 +847,13 @@ pub(crate) fn select_function(
         blocks: blocks.into(),
     };
     let dissolved = crate::instruction_selection::selection::shared_parameters::share(
+        function,
         &mut selected,
         &builder.edge_work,
         &owned_copies,
-    );
+        constraints,
+        catalog,
+    )?;
     crate::instruction_selection::selection::edge_transfers::prepare(
         function,
         &mut selected,

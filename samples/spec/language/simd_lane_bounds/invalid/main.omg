@@ -1,0 +1,10 @@
+// Expected rejection: arithmetic right shift count 16 violates Count < 16u64 for 16-bit lanes.
+machine sra_i16x8<const Count: u64>(input: @[i16; 8]) -> [i16; 8] requires Count < 16u64 {
+    let mutable out: [i16; 8];
+    asm { vpsraw out, input, Count }
+    out
+}
+machine main() {
+    let a: [i16; 8] = [-3i16, 0i16, 0i16, 0i16, 0i16, 0i16, 0i16, 0i16];
+    _ = sra_i16x8::<16u64>(@a);
+}

@@ -1,0 +1,27 @@
+// Expected exit: 0
+// Fact: TaskRuntime::start activates a named worker machine under an authorized TaskRuntimeAuthority and TaskLifecycle::finish returns its result.
+use {omega}/language/core/task.omg;
+machine worker(x: u32) -> u32 reaches none {
+    x *% 2u32 +% 1u32
+}
+machine main()
+reaches |task|::TaskRuntimeAuthorityIssuer + |task|::TaskRuntime + |task|::TaskLifecycle
+invokes |task|::TaskRuntimeAuthorityIssuer
+invokes |task|::TaskRuntime
+invokes |task|::TaskLifecycle
+suspends? blocks? crashes? Trap crashes? Abort {
+    let auth: |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized =
+        |task|::TaskRuntimeAuthorityIssuer::authorize(1u64, 41u64);
+    let handle: |task|::Task<u32> in |task|::Task::Live<u32> =
+        blocks? |task|::TaskRuntime::start::<u32, u32, worker, |task|::ActivationStorage::Fixed>(auth, 20u32);
+    let outcome: |task|::TaskOutcome<u32> =
+        suspends? blocks? |task|::TaskLifecycle::finish::<u32>(move handle);
+    let ok: bool = match outcome {
+        |task|::TaskOutcome::Returned { value } -> value == 41u32,
+        |task|::TaskOutcome::Failed { .. } -> false,
+        |task|::TaskOutcome::Cancelled -> false
+    };
+    transition ok { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}

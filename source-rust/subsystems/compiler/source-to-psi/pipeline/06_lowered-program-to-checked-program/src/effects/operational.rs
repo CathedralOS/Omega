@@ -706,13 +706,13 @@ pub(crate) fn judge(elaboration: &Elaboration) -> Checked<()> {
 /// producer's site and plan is not enough: deleting both must not erase a
 /// required crossing."
 ///
-/// What a live value owes to cross (resources/carry.md): its carry policy
-/// must allow suspension, which is checked row by row. The other duties do
-/// not arise on this route. A resource claim is refused before it could be
-/// live here (`activation_storage::validate_module`). An ownership window
-/// cannot be open, because the reader refuses an owned extraction from
-/// borrowed storage. A loan is not ended by the call, so the loan judgment
-/// already holds every lender for as long as its borrower is live.
+/// What a live value owes to cross (`wiki/spec/resources/suspension.md`):
+/// Omega has no separate carry-policy data property for suspension. A live
+/// resource claim is refused before it could cross here
+/// (`activation_storage::validate_module`). An open ownership or invariant
+/// window is checked by `plain_affine` / `borrowed_storage`, and a loan is not
+/// ended by the call, so the loan judgment already holds every lender for as
+/// long as its borrower is live.
 fn crossings_are_stated(
     elaboration: &Elaboration,
     expected: &[(

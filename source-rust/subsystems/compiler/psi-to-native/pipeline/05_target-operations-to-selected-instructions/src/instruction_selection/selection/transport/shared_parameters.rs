@@ -1,116 +1,1452 @@
 /*
-We let a nested state reuse the parameter storage of the state that enters it,
-so loops built from nested states stop copying views and records on every
-transition.
+We eliminate redundant stack-slot storage and per-edge copying for unchanged
+structural block parameters (`WholeValue` views/records and `Address` borrowed
+references) across nested state-machine blocks.
 
-A row loop such as `step(raw, out, r, i) -> put(raw, out, r, i, ...) ->
-step(raw, out, r, i + 1)` gives `step` and `put` separate stack slots for
-`raw`, `out` and `r`. Every transition then copies two 16-byte descriptors
-and the record from one state's slots into the other's, twice per iteration.
+In a multi-state machine such as `dispatch -> start_ident -> check_ident ->
+check_ident_4 -> emit_ident -> push_and_go -> do_push_go -> dispatch`, each
+state starts with its own `StructuralBlockParameter` stack slots for views
+(`@[u8]`) and borrowed pointers (`@mutable TokenStream`, `@[u8; 128]`). Without
+whole-CFG sharing, every state transition copies each 16-byte view descriptor
+and stores/reloads every 8-byte pointer through distinct per-block stack slots.
 
-When every edge into block `B` passes parameter `X` of one other block `A`,
-unchanged and whole, as `B`'s parameter `Y`, then `Y` always holds the bytes
-`X` held when `B` was entered. `Y` can then live in `X`'s slot:
+We run a two-tier fixed-point analysis over all unwritten
+`StructuralBlockParameter` slots:
 
-- `X`'s slot is written only by edges entering `A`. Psi scopes `Y` to blocks
-  that `B` dominates, and `A` is entered from outside `B`'s region (it is
-  `B`'s only source of `Y`), so no use of `Y` is reached through an edge into
-  `A` without passing `B` again, which re-establishes `Y` as the current `X`.
-- Neither slot may be written in the body. A borrowed view or reference is a
-  descriptor the body cannot reassign; an owned value qualifies only when no
-  instruction writes its place.
+1. Function-invariant promotion (`InvariantSource`): when the function's entry
+   block has no predecessors and every reachable path into a set of `Address`
+   block parameters carries the same entry-invariant pointer register (or
+   constant frame address of a function-local slot), we keep that pointer in a
+   single unpinned register across the entire CFG, dropping the per-block stack
+   slots, edge stores, and block-entry reloads. For `WholeValue` borrowed views
+   with a single entry-invariant source, we merge the whole equivalence class
+   into one canonical `StructuralBlockParameter` slot (preserving Stage 09
+   `established_views::block_location` custody) so the descriptor is copied at
+   most once at entry and zero times inside the loop.
 
-The edges `A -> B` and `B -> A` then copy a slot onto itself, which
-`descriptors::store_direct` omits. Any other binding on such an edge that
-reads the shared slot while another binding writes it keeps the snapshot copy,
-because the disjointness check compares the renamed slots.
+2. Dominated anchor sharing (`AnchorSlot`): for non-invariant loop-carried
+   parameters (entered from distinct external sources or owned records passed
+   unchanged through inner states), any equivalence class whose sole external
+   source is an unwritten anchor slot `S_0` whose block dominates every member
+   of the class shares `S_0`.
 
-An owned record passed on unchanged reaches the edge through a
-`StructuralLeafCopy` into a fresh slot, so its edge passes that slot rather
-than a parameter. Before sharing, `dissolve` moves the copy's result into the
-copied parameter's slot when neither is written: only the copy writes the
-result, only the copy and edges take its address, and the parameter passes
-`unwritten`. The copy is defined where the parameter is in scope, so the same
-dominance argument holds. The copy's loads and stores then copy a slot onto
-itself; `drop_copies` removes them once edge transfers are prepared, with the
-registers they leave unused.
+Self-copy `WholeValue` and self-store `Address` bindings onto a shared slot are
+then cleared to `SelectedStructuralTransport::Unused` whenever no other binding
+on the same edge overwrites that slot with a different source, avoiding empty
+edge-transfer bridges and redundant stores.
+
+Before sharing, `dissolve` moves an unwritten `StructuralLeafCopy`'s result
+into its copied parameter's slot; `drop_copies` removes those dissolved copy
+instructions and any dead block-entry `FrameAddress`/`Load64` instructions from
+promoted `Address` parameters after `edge_transfers::prepare` finishes.
 */
 
+use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::OwnedCopy;
 use crate::instruction_selection::selection::edge_transfers::EdgeWork;
+use register_model::{PreparedRegisterConstraintCatalog, RegisterOperandAccess};
 use selected_instructions::{
-    FrameStorageSlotId, LocalStorageSlotId, SelectedAddressBase, SelectedFunction,
-    SelectedInstructionKind, SelectedMemoryAccessOrigin, SelectedMemoryAccessRole,
-    SelectedStructuralTransport, VirtualRegisterId, VirtualRegisterOrigin, terminator_successors,
-    terminator_successors_mut,
+    FrameStorageSlotId, LocalStorageSlotId, SelectedAddressBase, SelectedBlockOrigin,
+    SelectedCaseDispatchSource, SelectedCasePayloadTransport, SelectedFunction,
+    SelectedInstructionId, SelectedInstructionKind, SelectedInstructionProvenance,
+    SelectedMemoryAccess, SelectedMemoryAccessOrigin, SelectedMemoryAccessRole,
+    SelectedSelectionConstraints, SelectedStructuralTransport, SelectedValueTransport,
+    VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin, terminator_instruction,
+    terminator_instruction_mut, terminator_successors, terminator_successors_mut,
 };
-use semantic_vocabulary::{BlockId, OperationId, PlaceId};
+use semantic_vocabulary::{
+    BlockId, IntegerType, OperationId, PlaceId, ScalarType, StructuralTypeId,
+};
+use std::collections::{HashMap, HashSet};
 use terminal_psi::{StructuralAccess, StructuralParameterDeclaration};
 
-/// Renames each qualifying block parameter's slot to the slot of the parameter
-/// that every incoming edge passes to it, after dissolving whole copies of
-/// owned block parameters that nothing writes.
+/// Dissolves unwritten owned copies, promotes function-invariant `Address`
+/// block parameters to registers, merges single-root `WholeValue` and `Address`
+/// equivalence classes into shared slots, and clears self-copy/self-store edges.
 pub(crate) fn share(
+    function_index: usize,
     function: &mut SelectedFunction,
     edge_work: &[EdgeWork],
     owned_copies: &[OwnedCopy],
-) -> Dissolved {
-    let dissolved = dissolve(function, owned_copies);
-    let addresses = WholeSlotAddresses::new(function);
-    let mut shared: Vec<(LocalStorageSlotId, LocalStorageSlotId)> = Vec::new();
-    for slot in &function.local_storage_slots {
-        let LocalStorageSlotId::StructuralBlockParameter { block, place } = slot.id else {
+    constraints: &SelectedSelectionConstraints,
+    catalog: &PreparedRegisterConstraintCatalog,
+) -> Result<Dissolved, SelectedInstructionError> {
+    let mut dissolved = dissolve(function, owned_copies);
+    let analysis = analyze_slots(function, edge_work, &dissolved.operations);
+    if analysis.slots.is_empty() {
+        return Ok(dissolved);
+    }
+
+    let roots = solve_roots(&analysis);
+    let dominators = compute_dominators(function);
+
+    // 1. Promote function-invariant `Address` block parameters directly to registers.
+    let mut promote_groups: Vec<(InvariantSource, Vec<usize>)> = Vec::new();
+    let mut promoted_slots = vec![false; analysis.slots.len()];
+    for (slot_idx, slot) in analysis.slots.iter().enumerate() {
+        if !slot.address_promotable {
+            continue;
+        }
+        let Lattice::Single(Root::Invariant(inv)) = roots[slot_idx] else {
             continue;
         };
-        if let Some(source) = sole_source(
+        if let Some((_, members)) = promote_groups.iter_mut().find(|(key, _)| *key == inv) {
+            members.push(slot_idx);
+        } else {
+            promote_groups.push((inv, vec![slot_idx]));
+        }
+        promoted_slots[slot_idx] = true;
+    }
+
+    if !promote_groups.is_empty() {
+        apply_address_promotions(
+            function_index,
             function,
-            &addresses,
-            edge_work,
-            block,
-            place,
-            slot.byte_size,
-            &dissolved.operations,
-        ) {
-            shared.push((slot.id, source));
+            &analysis,
+            &promote_groups,
+            constraints,
+            catalog,
+            &mut dissolved.promoted_instructions,
+        )?;
+    }
+
+    // 2. Merge remaining single-root equivalence classes (`WholeValue` invariant
+    //    classes and dominated `AnchorSlot` classes for both `WholeValue` and `Address`).
+    let mut shared: Vec<(LocalStorageSlotId, LocalStorageSlotId)> = Vec::new();
+    let mut invariant_canon: HashMap<
+        (
+            InvariantSource,
+            u32,
+            u16,
+            StructuralTypeId,
+            StructuralAccess,
+        ),
+        usize,
+    > = HashMap::new();
+
+    for (slot_idx, slot) in analysis.slots.iter().enumerate() {
+        if promoted_slots[slot_idx] {
+            continue;
+        }
+        match roots[slot_idx] {
+            Lattice::Single(Root::Invariant(inv)) => {
+                // Only merge `WholeValue` (and any non-promoted `Address`) slots that share
+                // the same invariant source, layout, structural type, and access.
+                let key = (
+                    inv,
+                    slot.byte_size,
+                    slot.alignment,
+                    slot.structural_type,
+                    slot.access,
+                );
+                let canon_idx = *invariant_canon.entry(key).or_insert(slot_idx);
+                if canon_idx != slot_idx
+                    && analysis.slots[canon_idx].kind_discriminant() == slot.kind_discriminant()
+                {
+                    shared.push((slot.slot_id, analysis.slots[canon_idx].slot_id));
+                }
+            }
+            Lattice::Single(Root::AnchorSlot(anchor_idx)) => {
+                if anchor_idx == slot_idx || promoted_slots[anchor_idx] {
+                    continue;
+                }
+                let anchor = &analysis.slots[anchor_idx];
+                if anchor.kind_discriminant() == slot.kind_discriminant()
+                    && anchor.byte_size == slot.byte_size
+                    && anchor.alignment == slot.alignment
+                    && anchor.structural_type == slot.structural_type
+                    && anchor.access == slot.access
+                    && dominators.dominates(anchor.block_idx, slot.block_idx)
+                {
+                    shared.push((slot.slot_id, anchor.slot_id));
+                }
+            }
+            Lattice::Top | Lattice::Bottom => {}
         }
     }
-    // A source that is itself renamed would leave two hops; keep the first.
-    let renamed: Vec<_> = shared.iter().map(|(from, _)| *from).collect();
-    shared.retain(|(_, to)| !renamed.contains(to));
+
     rename(function, &shared);
-    dissolved
+    clear_noop_edge_bindings(function, edge_work);
+    Ok(dissolved)
 }
 
-/// Copies whose result now lives in their source's slot. Their loads and
-/// stores copy the slot onto itself until `drop_copies` removes them.
+/// Copies whose result now lives in their source's slot, plus dead block-entry
+/// instructions from promoted `Address` block parameters.
 #[derive(Default)]
 pub(crate) struct Dissolved {
     operations: Vec<OperationId>,
     instructions: Vec<std::ops::Range<u32>>,
+    promoted_instructions: Vec<SelectedInstructionId>,
 }
 
-/// Removes the self-copies of dissolved copies, then the registers and
-/// instruction numbers they leave unused.
+/// Removes the self-copies of dissolved copies and dead entry instructions of
+/// promoted `Address` parameters, then prunes unused registers and renumbers.
 pub(crate) fn drop_copies(function: &mut SelectedFunction, dissolved: Dissolved) {
-    if dissolved.instructions.is_empty() {
+    if dissolved.instructions.is_empty() && dissolved.promoted_instructions.is_empty() {
         return;
     }
-    let gone = |id: u32| {
-        dissolved
-            .instructions
-            .iter()
-            .any(|range| range.contains(&id))
+    let max_promoted = dissolved
+        .promoted_instructions
+        .iter()
+        .map(|id| id.0 as usize + 1)
+        .max()
+        .unwrap_or(0);
+    let mut promoted_set = vec![false; max_promoted];
+    for id in dissolved.promoted_instructions {
+        promoted_set[id.0 as usize] = true;
+    }
+    let gone = |id: SelectedInstructionId| {
+        promoted_set.get(id.0 as usize).copied().unwrap_or(false)
+            || dissolved
+                .instructions
+                .iter()
+                .any(|range| range.contains(&id.0))
     };
     std::sync::Arc::make_mut(&mut function.contracts)
         .memory_accesses
-        .retain(|access| !gone(access.instruction.0));
+        .retain(|access| !gone(access.instruction));
     for block in function.blocks.iter_mut() {
         block
             .instructions
-            .retain(|instruction| !gone(instruction.id.0));
+            .retain(|instruction| !gone(instruction.id));
     }
     selected_instructions::compaction::prune_dead_metadata(function);
     selected_instructions::compaction::renumber_function(function);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum InvariantSource {
+    Register(VirtualRegisterId),
+    LocalSlotAddress {
+        slot: LocalStorageSlotId,
+        place: PlaceId,
+        byte_count: u32,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Root {
+    Invariant(InvariantSource),
+    AnchorSlot(usize),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lattice {
+    Top,
+    Single(Root),
+    Bottom,
+}
+
+impl Lattice {
+    fn meet(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Top, x) | (x, Self::Top) => x,
+            (Self::Single(a), Self::Single(b)) if a == b => Self::Single(a),
+            _ => Self::Bottom,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum EdgeSource {
+    BlockSlot(usize),
+    Invariant(InvariantSource),
+    Opaque,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum SlotKind {
+    Address {
+        addr_inst: SelectedInstructionId,
+        load_inst: SelectedInstructionId,
+        referent_reg: VirtualRegisterId,
+    },
+    WholeValue,
+}
+
+struct SlotInfo {
+    slot_id: LocalStorageSlotId,
+    block_idx: usize,
+    byte_size: u32,
+    alignment: u16,
+    structural_type: StructuralTypeId,
+    access: StructuralAccess,
+    kind: SlotKind,
+    unwritten: bool,
+    has_case_dispatch: bool,
+    address_promotable: bool,
+    incoming: Vec<EdgeSource>,
+    has_opaque_edge: bool,
+}
+
+impl SlotInfo {
+    fn kind_discriminant(&self) -> u8 {
+        match self.kind {
+            SlotKind::Address { .. } => 0,
+            SlotKind::WholeValue => 1,
+        }
+    }
+}
+
+struct SlotAnalysis {
+    entry_idx: usize,
+    entry_has_preds: bool,
+    slots: Vec<SlotInfo>,
+}
+
+fn analyze_slots(
+    function: &SelectedFunction,
+    edge_work: &[EdgeWork],
+    dissolved: &[OperationId],
+) -> SlotAnalysis {
+    let entry_idx = function
+        .blocks
+        .iter()
+        .position(|b| b.id == function.entry_block)
+        .unwrap_or(0);
+    let entry_has_preds = function.blocks.iter().any(|block| {
+        terminator_successors(&block.terminator)
+            .iter()
+            .any(|succ| succ.block == function.entry_block)
+    });
+
+    let addresses = WholeSlotAddresses::new(function);
+    let reg_stats = RegisterUsageStats::new(function, entry_idx);
+    let entry_local_written_outside = local_slots_written_outside_entry(function, entry_idx);
+    let max_block_id = function
+        .blocks
+        .iter()
+        .map(|b| b.id.0 as usize + 1)
+        .chain(
+            function
+                .boundary_settlements
+                .iter()
+                .map(|s| s.block.0 as usize + 1),
+        )
+        .max()
+        .unwrap_or(0);
+    let mut block_settlements = vec![false; max_block_id];
+    for s in &function.boundary_settlements {
+        block_settlements[s.block.0 as usize] = true;
+    }
+
+    // Map `BlockId -> index in function.blocks` for `Source(block)` blocks.
+    let max_source_block = function
+        .blocks
+        .iter()
+        .filter_map(|b| match b.origin {
+            SelectedBlockOrigin::Source(src) => Some(src.get() as usize + 1),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0);
+    let mut source_block_idx: Vec<Option<usize>> = vec![None; max_source_block];
+    for (idx, block) in function.blocks.iter().enumerate() {
+        if let SelectedBlockOrigin::Source(src_block) = block.origin {
+            source_block_idx[src_block.get() as usize] = Some(idx);
+        }
+    }
+
+    // Index `Block(block)` ReadPlace and AddressLocal memory accesses by instruction id.
+    let max_inst_id = function
+        .memory_accesses
+        .iter()
+        .map(|a| a.instruction.0 as usize + 1)
+        .max()
+        .unwrap_or(0);
+    let mut block_read_place: Vec<Option<(BlockId, PlaceId)>> = vec![None; max_inst_id];
+    let mut block_addr_local: Vec<Option<(BlockId, LocalStorageSlotId)>> = vec![None; max_inst_id];
+    for access in &function.memory_accesses {
+        if let SelectedMemoryAccessOrigin::Block(owner) = access.origin {
+            match access.role {
+                SelectedMemoryAccessRole::ReadPlace
+                    if access.byte_offset == 0 && access.byte_count == 8 =>
+                {
+                    block_read_place[access.instruction.0 as usize] = Some((owner, access.place));
+                }
+                SelectedMemoryAccessRole::AddressLocal { slot } if access.byte_offset == 0 => {
+                    block_addr_local[access.instruction.0 as usize] = Some((owner, slot));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let mut slots: Vec<SlotInfo> = Vec::new();
+    let mut slot_to_idx: HashMap<LocalStorageSlotId, usize> = HashMap::new();
+    let mut referent_to_slot_idx: Vec<Option<usize>> = vec![None; function.virtual_registers.len()];
+
+    for local_slot in &function.local_storage_slots {
+        let LocalStorageSlotId::StructuralBlockParameter { block, place } = local_slot.id else {
+            continue;
+        };
+        let Some(decl) = declaration(function, block, place) else {
+            continue;
+        };
+        let Some(b_idx) = source_block_idx
+            .get(block.get() as usize)
+            .copied()
+            .flatten()
+        else {
+            continue;
+        };
+
+        // Locate the block-entry `FrameAddress(Local(slot), 0)` and optional `Load64(0, addr)`.
+        let mut entry_addr: Option<(SelectedInstructionId, VirtualRegisterId)> = None;
+        let mut multiple_addr = false;
+        for inst in &function.blocks[b_idx].instructions {
+            if let SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(s),
+                byte_offset: 0,
+            } = inst.kind
+                && s == local_slot.id
+                && inst.provenance == SelectedInstructionProvenance::default()
+                && inst.operands.len() == 1
+                && inst.operands[0].access == RegisterOperandAccess::Def
+                && block_addr_local.get(inst.id.0 as usize).copied().flatten()
+                    == Some((block, local_slot.id))
+            {
+                if entry_addr.is_some() {
+                    multiple_addr = true;
+                } else {
+                    entry_addr = Some((inst.id, inst.operands[0].virtual_register));
+                }
+            }
+        }
+
+        let mut kind = SlotKind::WholeValue;
+        let mut address_promotable = false;
+        if let Some((addr_inst, addr_reg)) = entry_addr
+            && !multiple_addr
+            && local_slot.byte_size == 8
+            && reg_stats.total_uses(addr_reg) == 1
+        {
+            // Look for the unique block-entry `Load64(0, addr_reg) -> referent_reg`.
+            let mut found_load: Option<(SelectedInstructionId, VirtualRegisterId)> = None;
+            for inst in &function.blocks[b_idx].instructions {
+                if let SelectedInstructionKind::Load64 { byte_offset: 0 } = inst.kind
+                    && inst.provenance == SelectedInstructionProvenance::default()
+                    && inst.operands.len() == 2
+                    && inst.operands[0].access == RegisterOperandAccess::Use
+                    && inst.operands[0].virtual_register == addr_reg
+                    && inst.operands[1].access == RegisterOperandAccess::Def
+                    && block_read_place.get(inst.id.0 as usize).copied().flatten()
+                        == Some((block, place))
+                {
+                    if found_load.is_some() {
+                        found_load = None;
+                        break;
+                    }
+                    found_load = Some((inst.id, inst.operands[1].virtual_register));
+                }
+            }
+            if let Some((load_inst, referent_reg)) = found_load {
+                kind = SlotKind::Address {
+                    addr_inst,
+                    load_inst,
+                    referent_reg,
+                };
+                address_promotable = !entry_has_preds
+                    && !block_settlements
+                        .get(function.blocks[b_idx].id.0 as usize)
+                        .copied()
+                        .unwrap_or(false)
+                    && !block_settlements
+                        .get(function.entry_block.0 as usize)
+                        .copied()
+                        .unwrap_or(false)
+                    && reg_stats.def_count(referent_reg) == 1
+                    && !reg_stats.is_used_as_use_def(referent_reg);
+            }
+        }
+
+        let is_unwritten = unwritten(function, local_slot.id, place, decl.access, dissolved);
+        let idx = slots.len();
+        slot_to_idx.insert(local_slot.id, idx);
+        if let SlotKind::Address { referent_reg, .. } = kind
+            && let Some(slot_entry) = referent_to_slot_idx.get_mut(referent_reg.0 as usize)
+        {
+            *slot_entry = Some(idx);
+        }
+        slots.push(SlotInfo {
+            slot_id: local_slot.id,
+            block_idx: b_idx,
+            byte_size: local_slot.byte_size,
+            alignment: local_slot.alignment,
+            structural_type: decl.structural_type,
+            access: decl.access,
+            kind,
+            unwritten: is_unwritten,
+            has_case_dispatch: false,
+            address_promotable: address_promotable && is_unwritten,
+            incoming: Vec::new(),
+            has_opaque_edge: false,
+        });
+    }
+
+    // Collect incoming edges and case-dispatch references across the whole CFG.
+    for row in function.blocks.iter() {
+        for successor in terminator_successors(&row.terminator) {
+            if let Some(case) = &successor.structural_case
+                && let SelectedCaseDispatchSource::Local { slot } = case.source
+                && let Some(&idx) = slot_to_idx.get(&slot)
+            {
+                slots[idx].has_case_dispatch = true;
+                slots[idx].address_promotable = false;
+            }
+            let edge_has_work = successor.psi_edge.is_none_or(|edge| {
+                edge_work
+                    .iter()
+                    .any(|w| w.edge == edge && (!w.preparation.is_empty() || !w.cleanup.is_empty()))
+            });
+            for binding in &successor.structural_bindings {
+                let dst_slot = match binding.transport {
+                    SelectedStructuralTransport::Address { destination, .. }
+                    | SelectedStructuralTransport::WholeValue { destination, .. }
+                    | SelectedStructuralTransport::ScalarReference { destination, .. } => {
+                        destination
+                    }
+                    SelectedStructuralTransport::Unused => continue,
+                };
+                let Some(&dst_idx) = slot_to_idx.get(&dst_slot) else {
+                    continue;
+                };
+                if edge_has_work || !binding.source_indices.is_empty() {
+                    slots[dst_idx].incoming.push(EdgeSource::Opaque);
+                    slots[dst_idx].has_opaque_edge = true;
+                    continue;
+                }
+                let edge_source = match (slots[dst_idx].kind, binding.transport) {
+                    (
+                        SlotKind::Address { referent_reg, .. },
+                        SelectedStructuralTransport::Address {
+                            base,
+                            byte_offset: 0,
+                            byte_count,
+                            ..
+                        },
+                    ) => match base {
+                        SelectedAddressBase::Local(local_slot)
+                            if !matches!(
+                                local_slot,
+                                LocalStorageSlotId::StructuralBlockParameter { .. }
+                            ) =>
+                        {
+                            if !entry_has_preds
+                                && function
+                                    .local_storage_slots
+                                    .iter()
+                                    .any(|s| s.id == local_slot)
+                            {
+                                EdgeSource::Invariant(InvariantSource::LocalSlotAddress {
+                                    slot: local_slot,
+                                    place: binding.semantic.argument.place,
+                                    byte_count,
+                                })
+                            } else {
+                                EdgeSource::Opaque
+                            }
+                        }
+                        SelectedAddressBase::Register(ptr) => {
+                            if let Some(src_idx) =
+                                referent_to_slot_idx.get(ptr.0 as usize).copied().flatten()
+                            {
+                                EdgeSource::BlockSlot(src_idx)
+                            } else if !entry_has_preds
+                                && reg_stats.is_entry_invariant(function, ptr)
+                                && same_register_class(function, ptr, referent_reg)
+                            {
+                                EdgeSource::Invariant(InvariantSource::Register(ptr))
+                            } else {
+                                EdgeSource::Opaque
+                            }
+                        }
+                        _ => EdgeSource::Opaque,
+                    },
+                    (
+                        SlotKind::WholeValue,
+                        SelectedStructuralTransport::WholeValue {
+                            argument,
+                            source_byte_offset: 0,
+                            byte_size,
+                            ..
+                        },
+                    ) if byte_size == slots[dst_idx].byte_size => {
+                        if let Some(src_slot) = addresses.of(function, argument)
+                            && let Some(&src_idx) = slot_to_idx.get(&src_slot)
+                            && matches!(slots[src_idx].kind, SlotKind::WholeValue)
+                            && slots[src_idx].byte_size == slots[dst_idx].byte_size
+                            && slots[src_idx].alignment == slots[dst_idx].alignment
+                            && slots[src_idx].structural_type == slots[dst_idx].structural_type
+                            && slots[src_idx].access == slots[dst_idx].access
+                        {
+                            EdgeSource::BlockSlot(src_idx)
+                        } else if !entry_has_preds
+                            && is_whole_value_invariant_source(
+                                function,
+                                argument,
+                                slots[dst_idx].access,
+                                &addresses,
+                                &reg_stats,
+                                &entry_local_written_outside,
+                            )
+                        {
+                            EdgeSource::Invariant(InvariantSource::Register(argument))
+                        } else {
+                            EdgeSource::Opaque
+                        }
+                    }
+                    _ => EdgeSource::Opaque,
+                };
+                if matches!(edge_source, EdgeSource::Opaque) {
+                    slots[dst_idx].has_opaque_edge = true;
+                }
+                slots[dst_idx].incoming.push(edge_source);
+            }
+        }
+    }
+
+    for slot in &mut slots {
+        if slot.incoming.is_empty() || !slot.unwritten || slot.has_case_dispatch {
+            slot.address_promotable = false;
+        }
+    }
+
+    SlotAnalysis {
+        entry_idx,
+        entry_has_preds,
+        slots,
+    }
+}
+
+fn solve_roots(analysis: &SlotAnalysis) -> Vec<Lattice> {
+    let n = analysis.slots.len();
+    // Pass 1: find function-invariant single-root equivalence classes.
+    let mut pass1 = vec![Lattice::Top; n];
+    for (i, slot) in analysis.slots.iter().enumerate() {
+        if !slot.unwritten
+            || slot.has_case_dispatch
+            || slot.incoming.is_empty()
+            || slot.has_opaque_edge
+        {
+            pass1[i] = Lattice::Bottom;
+        }
+    }
+
+    loop {
+        let mut changed = false;
+        for (i, slot) in analysis.slots.iter().enumerate() {
+            if pass1[i] == Lattice::Bottom {
+                continue;
+            }
+            let mut next = Lattice::Top;
+            for &edge in &slot.incoming {
+                let contrib = match edge {
+                    EdgeSource::Invariant(inv) => Lattice::Single(Root::Invariant(inv)),
+                    EdgeSource::BlockSlot(j) if j == i => Lattice::Top,
+                    EdgeSource::BlockSlot(j) => pass1[j],
+                    EdgeSource::Opaque => Lattice::Bottom,
+                };
+                next = next.meet(contrib);
+                if next == Lattice::Bottom {
+                    break;
+                }
+            }
+            if next != pass1[i] {
+                pass1[i] = next;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    // Pass 2: for slots that did not converge to a function-invariant root,
+    // solve single-anchor equivalence classes (`AnchorSlot(anchor_idx)`).
+    let mut pass2 = vec![Lattice::Top; n];
+    let mut is_anchor = vec![false; n];
+    for (i, slot) in analysis.slots.iter().enumerate() {
+        if matches!(pass1[i], Lattice::Single(Root::Invariant(_))) {
+            pass2[i] = pass1[i];
+            continue;
+        }
+        if !slot.unwritten || slot.has_case_dispatch || slot.incoming.is_empty() {
+            pass2[i] = Lattice::Bottom;
+            continue;
+        }
+        // Any unwritten slot with an opaque or external edge that failed Pass 1
+        // acts as an anchor for downstream blocks that only pass its slot along.
+        let has_non_slot_edge = slot
+            .incoming
+            .iter()
+            .any(|e| !matches!(e, EdgeSource::BlockSlot(_)));
+        if has_non_slot_edge {
+            pass2[i] = Lattice::Single(Root::AnchorSlot(i));
+            is_anchor[i] = true;
+        }
+    }
+
+    loop {
+        let mut changed = false;
+        for (i, slot) in analysis.slots.iter().enumerate() {
+            if is_anchor[i]
+                || pass2[i] == Lattice::Bottom
+                || matches!(pass2[i], Lattice::Single(Root::Invariant(_)))
+            {
+                continue;
+            }
+            let mut next = Lattice::Top;
+            for &edge in &slot.incoming {
+                let contrib = match edge {
+                    EdgeSource::BlockSlot(j) if j == i => Lattice::Top,
+                    EdgeSource::BlockSlot(j) => pass2[j],
+                    _ => Lattice::Bottom,
+                };
+                next = next.meet(contrib);
+                if next == Lattice::Bottom {
+                    break;
+                }
+            }
+            if next != pass2[i] {
+                pass2[i] = next;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    pass2
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_address_promotions(
+    function_index: usize,
+    function: &mut SelectedFunction,
+    analysis: &SlotAnalysis,
+    groups: &[(InvariantSource, Vec<usize>)],
+    constraints: &SelectedSelectionConstraints,
+    catalog: &PreparedRegisterConstraintCatalog,
+    promoted_instructions: &mut Vec<SelectedInstructionId>,
+) -> Result<(), SelectedInstructionError> {
+    if analysis.entry_has_preds {
+        return Ok(());
+    }
+    let error = || SelectedInstructionError::FunctionProjectionMismatch {
+        function: function_index,
+    };
+    let mut next_inst_id: u32 = function
+        .blocks
+        .iter()
+        .map(|b| b.instructions.len() + 1)
+        .sum::<usize>()
+        .try_into()
+        .map_err(|_| error())?;
+
+    let entry_source_block = function.blocks[analysis.entry_idx].source_block();
+    let mut inserted_entry_insts: Vec<selected_instructions::SelectedInstruction> = Vec::new();
+    let mut inserted_accesses: Vec<SelectedMemoryAccess> = Vec::new();
+    let mut reg_substitutions: Vec<Option<VirtualRegisterId>> =
+        vec![None; function.virtual_registers.len()];
+    let mut promoted_slot_ids: HashSet<LocalStorageSlotId> = HashSet::new();
+
+    // Index existing `FrameAddress(Local(slot), 0)` instructions in `entry_block`
+    // so `LocalSlotAddress` can reuse them without emitting a second `leaq`.
+    let mut entry_local_addr_reg: HashMap<LocalStorageSlotId, VirtualRegisterId> = HashMap::new();
+    for inst in &function.blocks[analysis.entry_idx].instructions {
+        if let SelectedInstructionKind::FrameAddress {
+            slot: FrameStorageSlotId::Local(slot),
+            byte_offset: 0,
+        } = inst.kind
+            && inst.operands.len() == 1
+            && inst.operands[0].access == RegisterOperandAccess::Def
+        {
+            entry_local_addr_reg
+                .entry(slot)
+                .or_insert(inst.operands[0].virtual_register);
+        }
+    }
+
+    let contracts = std::sync::Arc::make_mut(&mut function.contracts);
+
+    for &(inv, ref members) in groups {
+        let live_reg = match inv {
+            InvariantSource::Register(r_inv) => {
+                let src_vreg = contracts
+                    .virtual_registers
+                    .get(r_inv.0 as usize)
+                    .cloned()
+                    .ok_or_else(error)?;
+                if src_vreg.entry_fixed_view.is_some() {
+                    // Unpin entry-fixed ABI registers into an ordinary virtual register
+                    // once at function entry so Stage 07 can assign a callee-saved home
+                    // across calls (or coalesce back to the ABI register when frameless).
+                    let copy_id = SelectedInstructionId(next_inst_id);
+                    next_inst_id = next_inst_id.checked_add(1).ok_or_else(error)?;
+                    let r_live = VirtualRegisterId(
+                        contracts
+                            .virtual_registers
+                            .len()
+                            .try_into()
+                            .map_err(|_| error())?,
+                    );
+                    contracts.virtual_registers.push(VirtualRegister {
+                        id: r_live,
+                        scalar_type: src_vreg.scalar_type,
+                        class: src_vreg.class,
+                        origin: VirtualRegisterOrigin::InstructionScratch {
+                            instruction: copy_id,
+                            operand: 1,
+                        },
+                        definition_site: src_vreg.definition_site,
+                        entry_fixed_view: None,
+                    });
+                    inserted_entry_insts.push(
+                        crate::instruction_selection::selection::constraints::instruction(
+                            copy_id,
+                            SelectedInstructionKind::CopyI64,
+                            constraints.keys.copy_i64,
+                            &[r_inv, r_live],
+                            SelectedInstructionProvenance::default(),
+                            catalog,
+                        )?,
+                    );
+                    r_live
+                } else {
+                    r_inv
+                }
+            }
+            InvariantSource::LocalSlotAddress {
+                slot: local_slot,
+                place,
+                byte_count,
+            } => {
+                if let Some(&existing) = entry_local_addr_reg.get(&local_slot) {
+                    existing
+                } else {
+                    let Some(frame_addr_key) = constraints.keys.frame_address else {
+                        continue;
+                    };
+                    let addr_id = SelectedInstructionId(next_inst_id);
+                    next_inst_id = next_inst_id.checked_add(1).ok_or_else(error)?;
+                    let first_ref = match analysis.slots[members[0]].kind {
+                        SlotKind::Address { referent_reg, .. } => referent_reg,
+                        SlotKind::WholeValue => continue,
+                    };
+                    let ref_vreg = contracts
+                        .virtual_registers
+                        .get(first_ref.0 as usize)
+                        .cloned()
+                        .ok_or_else(error)?;
+                    let r_live = VirtualRegisterId(
+                        contracts
+                            .virtual_registers
+                            .len()
+                            .try_into()
+                            .map_err(|_| error())?,
+                    );
+                    contracts.virtual_registers.push(VirtualRegister {
+                        id: r_live,
+                        scalar_type: ScalarType::Integer(
+                            IntegerType::address(64).map_err(|_| error())?,
+                        ),
+                        class: ref_vreg.class,
+                        origin: VirtualRegisterOrigin::InstructionScratch {
+                            instruction: addr_id,
+                            operand: 0,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    });
+                    inserted_entry_insts.push(
+                        crate::instruction_selection::selection::constraints::instruction(
+                            addr_id,
+                            SelectedInstructionKind::FrameAddress {
+                                slot: FrameStorageSlotId::Local(local_slot),
+                                byte_offset: 0,
+                            },
+                            frame_addr_key,
+                            &[r_live],
+                            SelectedInstructionProvenance::default(),
+                            catalog,
+                        )?,
+                    );
+                    inserted_accesses.push(SelectedMemoryAccess {
+                        instruction: addr_id,
+                        origin: SelectedMemoryAccessOrigin::Block(entry_source_block),
+                        place,
+                        byte_offset: 0,
+                        byte_count: byte_count.max(1),
+                        role: SelectedMemoryAccessRole::AddressLocal { slot: local_slot },
+                    });
+                    entry_local_addr_reg.insert(local_slot, r_live);
+                    r_live
+                }
+            }
+        };
+
+        for &member_idx in members {
+            let slot = &analysis.slots[member_idx];
+            if let SlotKind::Address {
+                addr_inst,
+                load_inst,
+                referent_reg,
+            } = slot.kind
+            {
+                if let Some(entry) = reg_substitutions.get_mut(referent_reg.0 as usize) {
+                    *entry = Some(live_reg);
+                }
+                promoted_slot_ids.insert(slot.slot_id);
+                promoted_instructions.push(addr_inst);
+                promoted_instructions.push(load_inst);
+            }
+        }
+    }
+
+    if promoted_slot_ids.is_empty() {
+        return Ok(());
+    }
+
+    contracts
+        .local_storage_slots
+        .retain(|slot| !promoted_slot_ids.contains(&slot.id));
+    contracts.memory_accesses.extend(inserted_accesses);
+
+    if !inserted_entry_insts.is_empty() {
+        let entry_block = &mut function.blocks[analysis.entry_idx];
+        let mut new_insts = inserted_entry_insts;
+        new_insts.append(&mut entry_block.instructions);
+        entry_block.instructions = new_insts;
+    }
+
+    // Rewrite every use of promoted referent registers and mark incoming bindings Unused.
+    let max_promoted_id = promoted_instructions
+        .iter()
+        .map(|id| id.0 as usize + 1)
+        .max()
+        .unwrap_or(0);
+    let mut promoted_inst_set = vec![false; max_promoted_id];
+    for &id in promoted_instructions.iter() {
+        promoted_inst_set[id.0 as usize] = true;
+    }
+    let subst = |reg: &mut VirtualRegisterId| {
+        if let Some(replacement) = reg_substitutions.get(reg.0 as usize).copied().flatten() {
+            *reg = replacement;
+        }
+    };
+
+    for block in function.blocks.iter_mut() {
+        for inst in block.instructions.iter_mut() {
+            if promoted_inst_set
+                .get(inst.id.0 as usize)
+                .copied()
+                .unwrap_or(false)
+            {
+                continue;
+            }
+            for op in &mut inst.operands {
+                if op.access == RegisterOperandAccess::Use {
+                    subst(&mut op.virtual_register);
+                }
+            }
+        }
+        for op in &mut terminator_instruction_mut(&mut block.terminator).operands {
+            if op.access == RegisterOperandAccess::Use {
+                subst(&mut op.virtual_register);
+            }
+        }
+        for successor in terminator_successors_mut(&mut block.terminator) {
+            for binding in &mut successor.bindings {
+                if let SelectedValueTransport::Registers { argument, .. } = &mut binding.transport {
+                    subst(argument);
+                }
+            }
+            for binding in &mut successor.structural_bindings {
+                let writes_promoted = match binding.transport {
+                    SelectedStructuralTransport::Address { destination, .. }
+                    | SelectedStructuralTransport::WholeValue { destination, .. }
+                    | SelectedStructuralTransport::ScalarReference { destination, .. } => {
+                        promoted_slot_ids.contains(&destination)
+                    }
+                    SelectedStructuralTransport::Unused => false,
+                };
+                if writes_promoted {
+                    binding.transport = SelectedStructuralTransport::Unused;
+                    continue;
+                }
+                match &mut binding.transport {
+                    SelectedStructuralTransport::WholeValue { argument, .. } => subst(argument),
+                    SelectedStructuralTransport::Address {
+                        base: SelectedAddressBase::Register(register),
+                        ..
+                    }
+                    | SelectedStructuralTransport::ScalarReference {
+                        base: SelectedAddressBase::Register(register),
+                        ..
+                    } => subst(register),
+                    _ => {}
+                }
+            }
+            if let Some(case) = &mut successor.structural_case {
+                if let SelectedCaseDispatchSource::Borrowed { pointer, .. } = &mut case.source {
+                    subst(pointer);
+                }
+                for payload in &mut case.payloads {
+                    if let SelectedCasePayloadTransport::Registers { argument, .. } =
+                        &mut payload.transport
+                    {
+                        subst(argument);
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// Clears self-copy `WholeValue` and self-store `Address` bindings onto a shared
+/// slot when no other binding on the same edge writes a different source to it.
+fn clear_noop_edge_bindings(function: &mut SelectedFunction, edge_work: &[EdgeWork]) {
+    let addresses = WholeSlotAddresses::new(function);
+    let loaded_ptrs = LoadedPointerSlots::new(function, &addresses);
+    let registers = &function.contracts.virtual_registers;
+
+    for block in function.blocks.iter_mut() {
+        for successor in terminator_successors_mut(&mut block.terminator) {
+            let edge_has_work = successor.psi_edge.is_none_or(|edge| {
+                edge_work
+                    .iter()
+                    .any(|w| w.edge == edge && (!w.preparation.is_empty() || !w.cleanup.is_empty()))
+            });
+            if edge_has_work || successor.structural_bindings.is_empty() {
+                continue;
+            }
+            // Collect slots that any non-noop binding on this edge writes.
+            let mut overwritten_slots: HashSet<LocalStorageSlotId> = HashSet::new();
+            let mut is_noop = vec![false; successor.structural_bindings.len()];
+            for (idx, binding) in successor.structural_bindings.iter().enumerate() {
+                match binding.transport {
+                    SelectedStructuralTransport::WholeValue {
+                        argument,
+                        source_byte_offset: 0,
+                        destination,
+                        ..
+                    } if addresses.of_regs(registers, argument) == Some(destination) => {
+                        is_noop[idx] = true;
+                    }
+                    SelectedStructuralTransport::Address {
+                        base: SelectedAddressBase::Register(ptr),
+                        byte_offset: 0,
+                        destination,
+                        ..
+                    } if loaded_ptrs.of_regs(registers, ptr) == Some(destination) => {
+                        is_noop[idx] = true;
+                    }
+                    SelectedStructuralTransport::WholeValue { destination, .. }
+                    | SelectedStructuralTransport::Address { destination, .. }
+                    | SelectedStructuralTransport::ScalarReference { destination, .. } => {
+                        overwritten_slots.insert(destination);
+                    }
+                    SelectedStructuralTransport::Unused => {}
+                }
+            }
+            for (idx, binding) in successor.structural_bindings.iter_mut().enumerate() {
+                if !is_noop[idx] {
+                    continue;
+                }
+                let dst = match binding.transport {
+                    SelectedStructuralTransport::WholeValue { destination, .. }
+                    | SelectedStructuralTransport::Address { destination, .. } => destination,
+                    _ => continue,
+                };
+                if !overwritten_slots.contains(&dst) {
+                    binding.transport = SelectedStructuralTransport::Unused;
+                }
+            }
+        }
+    }
+}
+
+struct RegisterUsageStats {
+    defs: Vec<u32>,
+    uses: Vec<u32>,
+    def_in_entry: Vec<bool>,
+    fixed_def: Vec<bool>,
+    use_def: Vec<bool>,
+}
+
+impl RegisterUsageStats {
+    fn record_op(&mut self, op: &selected_instructions::SelectedOperand, in_entry: bool) {
+        let idx = op.virtual_register.0 as usize;
+        if idx >= self.defs.len() {
+            return;
+        }
+        match op.access {
+            RegisterOperandAccess::Use => {
+                self.uses[idx] = self.uses[idx].saturating_add(1);
+            }
+            RegisterOperandAccess::Def => {
+                self.defs[idx] = self.defs[idx].saturating_add(1);
+                if in_entry {
+                    self.def_in_entry[idx] = true;
+                }
+                if op.fixed_view.is_some() {
+                    self.fixed_def[idx] = true;
+                }
+            }
+            RegisterOperandAccess::UseDef => {
+                self.defs[idx] = self.defs[idx].saturating_add(1);
+                self.uses[idx] = self.uses[idx].saturating_add(1);
+                self.use_def[idx] = true;
+                if op.fixed_view.is_some() {
+                    self.fixed_def[idx] = true;
+                }
+            }
+        }
+    }
+
+    fn new(function: &SelectedFunction, entry_idx: usize) -> Self {
+        let n = function.virtual_registers.len();
+        let mut stats = Self {
+            defs: vec![0u32; n],
+            uses: vec![0u32; n],
+            def_in_entry: vec![false; n],
+            fixed_def: vec![false; n],
+            use_def: vec![false; n],
+        };
+
+        for (b_idx, block) in function.blocks.iter().enumerate() {
+            let in_entry = b_idx == entry_idx;
+            for inst in &block.instructions {
+                for op in &inst.operands {
+                    stats.record_op(op, in_entry);
+                }
+            }
+            for op in &terminator_instruction(&block.terminator).operands {
+                stats.record_op(op, in_entry);
+            }
+            for succ in terminator_successors(&block.terminator) {
+                for binding in &succ.bindings {
+                    if let SelectedValueTransport::Registers {
+                        argument,
+                        parameter,
+                    } = binding.transport
+                    {
+                        if (argument.0 as usize) < n {
+                            stats.uses[argument.0 as usize] =
+                                stats.uses[argument.0 as usize].saturating_add(1);
+                        }
+                        if (parameter.0 as usize) < n {
+                            stats.defs[parameter.0 as usize] =
+                                stats.defs[parameter.0 as usize].saturating_add(1);
+                        }
+                    }
+                }
+                for binding in &succ.structural_bindings {
+                    match binding.transport {
+                        SelectedStructuralTransport::WholeValue { argument, .. }
+                            if (argument.0 as usize) < n =>
+                        {
+                            stats.uses[argument.0 as usize] =
+                                stats.uses[argument.0 as usize].saturating_add(1);
+                        }
+                        SelectedStructuralTransport::Address {
+                            base: SelectedAddressBase::Register(reg),
+                            ..
+                        }
+                        | SelectedStructuralTransport::ScalarReference {
+                            base: SelectedAddressBase::Register(reg),
+                            ..
+                        } if (reg.0 as usize) < n => {
+                            stats.uses[reg.0 as usize] =
+                                stats.uses[reg.0 as usize].saturating_add(1);
+                        }
+                        _ => {}
+                    }
+                }
+                if let Some(case) = &succ.structural_case {
+                    if let SelectedCaseDispatchSource::Borrowed { pointer, .. } = case.source
+                        && (pointer.0 as usize) < n
+                    {
+                        stats.uses[pointer.0 as usize] =
+                            stats.uses[pointer.0 as usize].saturating_add(1);
+                    }
+                    for payload in &case.payloads {
+                        match payload.transport {
+                            SelectedCasePayloadTransport::Registers {
+                                argument,
+                                parameter,
+                            } => {
+                                if (argument.0 as usize) < n {
+                                    stats.uses[argument.0 as usize] =
+                                        stats.uses[argument.0 as usize].saturating_add(1);
+                                }
+                                if (parameter.0 as usize) < n {
+                                    stats.defs[parameter.0 as usize] =
+                                        stats.defs[parameter.0 as usize].saturating_add(1);
+                                }
+                            }
+                            SelectedCasePayloadTransport::Unmaterialized { parameter } => {
+                                if (parameter.0 as usize) < n {
+                                    stats.defs[parameter.0 as usize] =
+                                        stats.defs[parameter.0 as usize].saturating_add(1);
+                                }
+                            }
+                            SelectedCasePayloadTransport::Unused => {}
+                        }
+                    }
+                }
+            }
+        }
+
+        stats
+    }
+
+    fn def_count(&self, reg: VirtualRegisterId) -> u32 {
+        self.defs.get(reg.0 as usize).copied().unwrap_or(0)
+    }
+
+    fn total_uses(&self, reg: VirtualRegisterId) -> u32 {
+        self.uses.get(reg.0 as usize).copied().unwrap_or(0)
+    }
+
+    fn is_used_as_use_def(&self, reg: VirtualRegisterId) -> bool {
+        self.use_def.get(reg.0 as usize).copied().unwrap_or(true)
+    }
+
+    fn is_entry_invariant(&self, function: &SelectedFunction, reg: VirtualRegisterId) -> bool {
+        let idx = reg.0 as usize;
+        let Some(vreg) = function.virtual_registers.get(idx) else {
+            return false;
+        };
+        if self.defs[idx] == 0 {
+            return matches!(
+                vreg.origin,
+                VirtualRegisterOrigin::StructuralParameter { .. }
+                    | VirtualRegisterOrigin::EntryParameter { .. }
+            );
+        }
+        self.defs[idx] == 1 && self.def_in_entry[idx] && !self.fixed_def[idx] && !self.use_def[idx]
+    }
+}
+
+fn same_register_class(
+    function: &SelectedFunction,
+    a: VirtualRegisterId,
+    b: VirtualRegisterId,
+) -> bool {
+    let Some(va) = function.virtual_registers.get(a.0 as usize) else {
+        return false;
+    };
+    let Some(vb) = function.virtual_registers.get(b.0 as usize) else {
+        return false;
+    };
+    va.class == vb.class
+}
+
+fn local_slots_written_outside_entry(
+    function: &SelectedFunction,
+    entry_idx: usize,
+) -> HashSet<LocalStorageSlotId> {
+    let max_entry_inst = function
+        .blocks
+        .get(entry_idx)
+        .into_iter()
+        .flat_map(|b| b.instructions.iter())
+        .map(|inst| inst.id.0 as usize + 1)
+        .max()
+        .unwrap_or(0);
+    let mut entry_insts = vec![false; max_entry_inst];
+    if let Some(entry_block) = function.blocks.get(entry_idx) {
+        for inst in &entry_block.instructions {
+            entry_insts[inst.id.0 as usize] = true;
+        }
+    }
+    let mut written: HashSet<LocalStorageSlotId> = HashSet::new();
+    for (b_idx, block) in function.blocks.iter().enumerate() {
+        if b_idx == entry_idx {
+            continue;
+        }
+        for inst in &block.instructions {
+            if let SelectedInstructionKind::Store64 {
+                slot: FrameStorageSlotId::Local(slot),
+                ..
+            } = inst.kind
+            {
+                written.insert(slot);
+            }
+        }
+    }
+    for access in &function.memory_accesses {
+        if entry_insts
+            .get(access.instruction.0 as usize)
+            .copied()
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        if let SelectedMemoryAccessRole::WriteLocal { slot } = access.role {
+            written.insert(slot);
+        }
+    }
+    written
+}
+
+fn is_whole_value_invariant_source(
+    function: &SelectedFunction,
+    reg: VirtualRegisterId,
+    access: StructuralAccess,
+    addresses: &WholeSlotAddresses,
+    reg_stats: &RegisterUsageStats,
+    written_outside_entry: &HashSet<LocalStorageSlotId>,
+) -> bool {
+    // Only borrowed views (whose descriptor bytes are immutable after establishment)
+    // qualify as function-invariant WholeValue sources without dominance checking.
+    if !matches!(
+        access,
+        StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
+    ) {
+        return false;
+    }
+    if !reg_stats.is_entry_invariant(function, reg) {
+        return false;
+    }
+    if let Some(local_slot) = addresses.of(function, reg) {
+        return !matches!(
+            local_slot,
+            LocalStorageSlotId::StructuralBlockParameter { .. }
+        ) && !written_outside_entry.contains(&local_slot);
+    }
+    let Some(vreg) = function.virtual_registers.get(reg.0 as usize) else {
+        return false;
+    };
+    matches!(
+        vreg.origin,
+        VirtualRegisterOrigin::StructuralParameter { .. }
+            | VirtualRegisterOrigin::AbiTransport { .. }
+    )
+}
+
+struct Dominators {
+    /// `dom[b]` holds the bitset of block indices that dominate block `b`.
+    words_per_block: usize,
+    bits: Vec<u64>,
+    reachable: Vec<bool>,
+}
+
+impl Dominators {
+    fn dominates(&self, dominator: usize, node: usize) -> bool {
+        if !self.reachable[node] {
+            return false;
+        }
+        let word = dominator / 64;
+        let mask = 1u64 << (dominator % 64);
+        (self.bits[node * self.words_per_block + word] & mask) != 0
+    }
+}
+
+fn compute_dominators(function: &SelectedFunction) -> Dominators {
+    let n = function.blocks.len();
+    let words = n.div_ceil(64).max(1);
+    let max_id = function
+        .blocks
+        .iter()
+        .map(|b| b.id.0 as usize + 1)
+        .max()
+        .unwrap_or(0);
+    let mut id_to_idx: Vec<Option<usize>> = vec![None; max_id];
+    for (idx, block) in function.blocks.iter().enumerate() {
+        id_to_idx[block.id.0 as usize] = Some(idx);
+    }
+    let entry_idx = id_to_idx
+        .get(function.entry_block.0 as usize)
+        .copied()
+        .flatten()
+        .unwrap_or(0);
+
+    let mut preds: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut succs: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for (src, block) in function.blocks.iter().enumerate() {
+        for succ in terminator_successors(&block.terminator) {
+            if let Some(dst) = id_to_idx.get(succ.block.0 as usize).copied().flatten() {
+                succs[src].push(dst);
+                preds[dst].push(src);
+            }
+        }
+    }
+
+    // BFS reachability from entry.
+    let mut reachable = vec![false; n];
+    let mut queue = Vec::with_capacity(n);
+    if n > 0 {
+        reachable[entry_idx] = true;
+        queue.push(entry_idx);
+        let mut head = 0;
+        while head < queue.len() {
+            let u = queue[head];
+            head += 1;
+            for &v in &succs[u] {
+                if !reachable[v] {
+                    reachable[v] = true;
+                    queue.push(v);
+                }
+            }
+        }
+    }
+
+    let mut bits = vec![u64::MAX; n * words];
+    if n > 0 {
+        // Entry is dominated only by itself.
+        for w in 0..words {
+            bits[entry_idx * words + w] = 0;
+        }
+        bits[entry_idx * words + (entry_idx / 64)] = 1u64 << (entry_idx % 64);
+    }
+
+    let mut tmp = vec![0u64; words];
+    loop {
+        let mut changed = false;
+        for &b in &queue {
+            if b == entry_idx {
+                continue;
+            }
+            let mut first = true;
+            for &p in &preds[b] {
+                if !reachable[p] {
+                    continue;
+                }
+                if first {
+                    tmp.copy_from_slice(&bits[p * words..(p + 1) * words]);
+                    first = false;
+                } else {
+                    for w in 0..words {
+                        tmp[w] &= bits[p * words + w];
+                    }
+                }
+            }
+            if first {
+                continue;
+            }
+            tmp[b / 64] |= 1u64 << (b % 64);
+            let dst = &mut bits[b * words..(b + 1) * words];
+            if dst != tmp.as_slice() {
+                dst.copy_from_slice(&tmp);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    Dominators {
+        words_per_block: words,
+        bits,
+        reachable,
+    }
 }
 
 /// Dissolves each owned copy whose source parameter and result are never
@@ -294,106 +1630,6 @@ fn rename(function: &mut SelectedFunction, shared: &[(LocalStorageSlotId, LocalS
     }
 }
 
-/// The slot of the one parameter every edge into `block` passes whole as
-/// `place`, when `place` may share it.
-fn sole_source(
-    function: &SelectedFunction,
-    addresses: &WholeSlotAddresses,
-    edge_work: &[EdgeWork],
-    block: BlockId,
-    place: PlaceId,
-    byte_size: u32,
-    dissolved: &[OperationId],
-) -> Option<LocalStorageSlotId> {
-    let destination = LocalStorageSlotId::StructuralBlockParameter { block, place };
-    let target = declaration(function, block, place)?;
-    let mut source: Option<(BlockId, PlaceId)> = None;
-    let mut incoming = 0usize;
-    for row in function.blocks.iter() {
-        for successor in terminator_successors(&row.terminator) {
-            if successor.structural_case.as_ref().is_some_and(|case| {
-                matches!(case.source,
-                    selected_instructions::SelectedCaseDispatchSource::Local { slot }
-                        if slot == destination)
-            }) {
-                return None;
-            }
-            for binding in &successor.structural_bindings {
-                let writes_here = match binding.transport {
-                    SelectedStructuralTransport::Address { destination: d, .. }
-                    | SelectedStructuralTransport::WholeValue { destination: d, .. }
-                    | SelectedStructuralTransport::ScalarReference { destination: d, .. } => {
-                        d == destination
-                    }
-                    SelectedStructuralTransport::Unused => false,
-                };
-                if !writes_here {
-                    continue;
-                }
-                let (pointer, byte_count) = match binding.transport {
-                    SelectedStructuralTransport::WholeValue {
-                        argument,
-                        source_byte_offset: 0,
-                        byte_size,
-                        ..
-                    } => (argument, byte_size),
-                    SelectedStructuralTransport::Address {
-                        base: SelectedAddressBase::Register(pointer),
-                        byte_offset: 0,
-                        byte_count,
-                        ..
-                    } => (pointer, byte_count),
-                    _ => return None,
-                };
-                if byte_count != byte_size || !binding.source_indices.is_empty() {
-                    return None;
-                }
-                let edge = successor.psi_edge?;
-                if edge_work.iter().any(|work| {
-                    work.edge == edge && (!work.preparation.is_empty() || !work.cleanup.is_empty())
-                }) {
-                    return None;
-                }
-                let LocalStorageSlotId::StructuralBlockParameter {
-                    block: from_block,
-                    place: from_place,
-                } = addresses.of(function, pointer)?
-                else {
-                    return None;
-                };
-                if from_block == block
-                    || source.is_some_and(|known| known != (from_block, from_place))
-                {
-                    return None;
-                }
-                source = Some((from_block, from_place));
-                incoming += 1;
-            }
-        }
-    }
-    let (from_block, from_place) = source?;
-    if incoming == 0 {
-        return None;
-    }
-    let origin = declaration(function, from_block, from_place)?;
-    if origin.structural_type != target.structural_type || origin.access != target.access {
-        return None;
-    }
-    let from = LocalStorageSlotId::StructuralBlockParameter {
-        block: from_block,
-        place: from_place,
-    };
-    let same_size = function
-        .local_storage_slots
-        .iter()
-        .find(|slot| slot.id == from)
-        .is_some_and(|slot| slot.byte_size == byte_size);
-    (same_size
-        && unwritten(function, destination, place, target.access, dissolved)
-        && unwritten(function, from, from_place, origin.access, dissolved))
-    .then_some(from)
-}
-
 fn declaration(
     function: &SelectedFunction,
     block: BlockId,
@@ -444,9 +1680,59 @@ impl WholeSlotAddresses {
         function: &SelectedFunction,
         pointer: VirtualRegisterId,
     ) -> Option<LocalStorageSlotId> {
+        self.of_regs(&function.virtual_registers, pointer)
+    }
+
+    fn of_regs(
+        &self,
+        registers: &[VirtualRegister],
+        pointer: VirtualRegisterId,
+    ) -> Option<LocalStorageSlotId> {
         let (VirtualRegisterOrigin::InstructionResult { instruction, .. }
         | VirtualRegisterOrigin::AbiTransport { instruction, .. }) =
-            function.virtual_registers.get(pointer.0 as usize)?.origin
+            registers.get(pointer.0 as usize)?.origin
+        else {
+            return None;
+        };
+        self.0.get(instruction.0 as usize).copied().flatten()
+    }
+}
+
+/// Maps a register defined by `Load64(0, FrameAddress(Local(slot), 0))` back to `slot`.
+struct LoadedPointerSlots(Vec<Option<LocalStorageSlotId>>);
+
+impl LoadedPointerSlots {
+    fn new(function: &SelectedFunction, addresses: &WholeSlotAddresses) -> Self {
+        let length = function
+            .instructions_and_terminators()
+            .map(|row| row.id.0 as usize + 1)
+            .max()
+            .unwrap_or(0);
+        let mut slots = vec![None; length];
+        let mut defined = vec![false; length];
+        for row in function.instructions_and_terminators() {
+            if std::mem::replace(&mut defined[row.id.0 as usize], true) {
+                continue;
+            }
+            if let SelectedInstructionKind::Load64 { byte_offset: 0 } = row.kind
+                && row.operands.len() == 2
+                && row.operands[0].access == RegisterOperandAccess::Use
+                && let Some(slot) = addresses.of(function, row.operands[0].virtual_register)
+            {
+                slots[row.id.0 as usize] = Some(slot);
+            }
+        }
+        Self(slots)
+    }
+
+    fn of_regs(
+        &self,
+        registers: &[VirtualRegister],
+        pointer: VirtualRegisterId,
+    ) -> Option<LocalStorageSlotId> {
+        let (VirtualRegisterOrigin::InstructionResult { instruction, .. }
+        | VirtualRegisterOrigin::AbiTransport { instruction, .. }) =
+            registers.get(pointer.0 as usize)?.origin
         else {
             return None;
         };
@@ -503,4 +1789,904 @@ fn unwritten(
                 | SelectedMemoryAccessRole::WriteBackingSpan => descriptor || access.place != place,
                 _ => true,
             })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use selected_instructions::{
+        SelectedBlock, SelectedBlockId, SelectedFunctionContracts, SelectedInstruction,
+        SelectedLocalStorageSlot, SelectedStructuralBinding, SelectedSuccessor,
+        SelectedSuccessorRole, SelectedTerminator,
+    };
+    use semantic_vocabulary::{EdgeId, MachineId, ValueId};
+    use std::sync::Arc;
+    use target::NativeTarget;
+    use target_vocabulary::TerminalPsiProvenance;
+
+    fn test_env() -> (
+        register_environment::ValidatedTargetRegisterEnvironment,
+        SelectedSelectionConstraints,
+        register_model::RegisterClassId,
+        register_model::RegisterViewId,
+    ) {
+        let env =
+            register_environment::baseline_target_register_environment(NativeTarget::windows_x64())
+                .expect("windows_x64 register environment");
+        let constraints = SelectedSelectionConstraints {
+            keys: env.selected_keys(),
+            fixed_inputs: Vec::new(),
+        };
+        let gp_class = crate::instruction_selection::selection::constraints::row(
+            env.constraints(),
+            constraints.keys.copy_i64,
+        )
+        .expect("copy_i64 row")
+        .operands[0]
+            .class;
+        let entry_view = register_model::RegisterViewId(0);
+        (env, constraints, gp_class, entry_view)
+    }
+
+    fn ptr_scalar() -> ScalarType {
+        ScalarType::Integer(IntegerType::address(64).expect("64-bit address"))
+    }
+
+    fn param_decl(
+        place: PlaceId,
+        structural_type: StructuralTypeId,
+        access: StructuralAccess,
+    ) -> StructuralParameterDeclaration {
+        StructuralParameterDeclaration {
+            place,
+            position: 0,
+            structural_type,
+            multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+            access,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+        }
+    }
+
+    fn jump_term(
+        id: u32,
+        target: SelectedBlockId,
+        source_target: BlockId,
+        edge: EdgeId,
+        structural_bindings: Vec<SelectedStructuralBinding>,
+        constraints: &SelectedSelectionConstraints,
+        catalog: &PreparedRegisterConstraintCatalog,
+    ) -> SelectedTerminator {
+        SelectedTerminator::Jump {
+            instruction: crate::instruction_selection::selection::constraints::instruction(
+                SelectedInstructionId(id),
+                SelectedInstructionKind::Jump,
+                constraints.keys.jump,
+                &[],
+                SelectedInstructionProvenance::default(),
+                catalog,
+            )
+            .expect("jump"),
+            successor: SelectedSuccessor {
+                role: SelectedSuccessorRole::Semantic,
+                psi_edge: Some(edge),
+                block: target,
+                source_target,
+                bindings: Vec::new(),
+                structural_bindings,
+                structural_case: None,
+                work: Vec::new(),
+            },
+        }
+    }
+
+    fn branch_term(
+        id: u32,
+        when_nonzero: SelectedSuccessor,
+        when_zero: SelectedSuccessor,
+        constraints: &SelectedSelectionConstraints,
+        catalog: &PreparedRegisterConstraintCatalog,
+    ) -> SelectedTerminator {
+        SelectedTerminator::ConditionalBranch {
+            instruction: crate::instruction_selection::selection::constraints::instruction(
+                SelectedInstructionId(id),
+                SelectedInstructionKind::ConditionalBranchNonZero,
+                constraints.keys.conditional_branch,
+                &[],
+                SelectedInstructionProvenance::default(),
+                catalog,
+            )
+            .expect("branch"),
+            when_nonzero,
+            when_zero,
+        }
+    }
+
+    fn ret_void_term(
+        id: u32,
+        psi_return_edge: EdgeId,
+        constraints: &SelectedSelectionConstraints,
+        catalog: &PreparedRegisterConstraintCatalog,
+    ) -> SelectedTerminator {
+        SelectedTerminator::Return {
+            instruction: crate::instruction_selection::selection::constraints::instruction(
+                SelectedInstructionId(id),
+                SelectedInstructionKind::ReturnUnit,
+                constraints.keys.return_unit,
+                &[],
+                SelectedInstructionProvenance::default(),
+                catalog,
+            )
+            .expect("return unit"),
+            psi_return_edge,
+        }
+    }
+
+    fn addr_binding(
+        parameter: PlaceId,
+        arg_place: PlaceId,
+        ptr: VirtualRegisterId,
+        destination: LocalStorageSlotId,
+    ) -> SelectedStructuralBinding {
+        SelectedStructuralBinding {
+            semantic: operation_operands::values::AbstractStructuralBinding {
+                parameter,
+                argument: terminal_psi::StructuralArgument::whole(
+                    arg_place,
+                    StructuralAccess::MutableBorrow,
+                ),
+            },
+            transport: SelectedStructuralTransport::Address {
+                base: SelectedAddressBase::Register(ptr),
+                byte_offset: 0,
+                byte_count: 1024,
+                destination,
+            },
+            source_indices: Vec::new(),
+        }
+    }
+
+    fn whole_binding(
+        parameter: PlaceId,
+        arg_place: PlaceId,
+        argument: VirtualRegisterId,
+        destination: LocalStorageSlotId,
+    ) -> SelectedStructuralBinding {
+        SelectedStructuralBinding {
+            semantic: operation_operands::values::AbstractStructuralBinding {
+                parameter,
+                argument: terminal_psi::StructuralArgument::whole(
+                    arg_place,
+                    StructuralAccess::SharedBorrow,
+                ),
+            },
+            transport: SelectedStructuralTransport::WholeValue {
+                argument,
+                source_byte_offset: 0,
+                destination,
+                byte_size: 16,
+                alignment: 8,
+            },
+            source_indices: Vec::new(),
+        }
+    }
+
+    fn build_cyclic_address_function(
+        conflicting_external: bool,
+    ) -> (
+        SelectedFunction,
+        SelectedSelectionConstraints,
+        register_environment::ValidatedTargetRegisterEnvironment,
+        LocalStorageSlotId,
+        LocalStorageSlotId,
+    ) {
+        let (env, constraints, gp_class, entry_view) = test_env();
+        let catalog = env.constraints();
+        let frame_key = constraints.keys.frame_address.expect("frame_address");
+        let load_key = constraints.keys.load64.expect("load64");
+
+        let b0 = BlockId::new(1).unwrap();
+        let b1 = BlockId::new(2).unwrap();
+        let b2 = BlockId::new(3).unwrap();
+        let b3 = BlockId::new(4).unwrap();
+        let p_in_a = PlaceId::new(10).unwrap();
+        let p_in_b = PlaceId::new(11).unwrap();
+        let p1 = PlaceId::new(12).unwrap();
+        let p2 = PlaceId::new(13).unwrap();
+        let st = StructuralTypeId::new(1).unwrap();
+        let s1 = LocalStorageSlotId::StructuralBlockParameter {
+            block: b1,
+            place: p1,
+        };
+        let s2 = LocalStorageSlotId::StructuralBlockParameter {
+            block: b2,
+            place: p2,
+        };
+
+        // Virtual registers:
+        // 0: r_in_a (entry fixed ABI param)
+        // 1: r_cond (entry scalar cond)
+        // 2: r_in_b (second entry param, used when conflicting_external)
+        // 3: r_addr1 (FrameAddress s1)
+        // 4: r_ref1  (Load64 s1)
+        // 5: r_use1  (Load64(0, r_ref1))
+        // 6: r_addr2 (FrameAddress s2)
+        // 7: r_ref2  (Load64 s2)
+        // 8: r_use2  (Load64(0, r_ref2))
+        let vregs = vec![
+            VirtualRegister {
+                id: VirtualRegisterId(0),
+                scalar_type: ptr_scalar(),
+                class: gp_class,
+                origin: VirtualRegisterOrigin::StructuralParameter {
+                    place: p_in_a,
+                    parameter_index: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: Some(entry_view),
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(1),
+                scalar_type: ptr_scalar(),
+                class: gp_class,
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(1).unwrap(),
+                    parameter_index: 1,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(2),
+                scalar_type: ptr_scalar(),
+                class: gp_class,
+                origin: VirtualRegisterOrigin::StructuralParameter {
+                    place: p_in_b,
+                    parameter_index: 2,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(3),
+                scalar_type: ptr_scalar(),
+                class: gp_class,
+                origin: VirtualRegisterOrigin::AbiTransport {
+                    instruction: SelectedInstructionId(1),
+                    place: p1,
+                    byte_offset: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(4),
+                scalar_type: ptr_scalar(),
+                class: gp_class,
+                origin: VirtualRegisterOrigin::AbiTransport {
+                    instruction: SelectedInstructionId(2),
+                    place: p1,
+                    byte_offset: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(5),
+                scalar_type: ptr_scalar(),
+                class: gp_class,
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(3),
+                    source_value: ValueId::new(2).unwrap(),
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(6),
+                scalar_type: ptr_scalar(),
+                class: gp_class,
+                origin: VirtualRegisterOrigin::AbiTransport {
+                    instruction: SelectedInstructionId(5),
+                    place: p2,
+                    byte_offset: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(7),
+                scalar_type: ptr_scalar(),
+                class: gp_class,
+                origin: VirtualRegisterOrigin::AbiTransport {
+                    instruction: SelectedInstructionId(6),
+                    place: p2,
+                    byte_offset: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(8),
+                scalar_type: ptr_scalar(),
+                class: gp_class,
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(7),
+                    source_value: ValueId::new(3).unwrap(),
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+        ];
+
+        let e01 = EdgeId::new(1).unwrap();
+        let e02 = EdgeId::new(2).unwrap();
+        let e12 = EdgeId::new(3).unwrap();
+        let e21 = EdgeId::new(4).unwrap();
+        let e23 = EdgeId::new(5).unwrap();
+        let e_ret = EdgeId::new(6).unwrap();
+
+        let b0_term = if conflicting_external {
+            branch_term(
+                0,
+                SelectedSuccessor {
+                    role: SelectedSuccessorRole::Semantic,
+                    psi_edge: Some(e01),
+                    block: SelectedBlockId(1),
+                    source_target: b1,
+                    bindings: Vec::new(),
+                    structural_bindings: vec![addr_binding(p1, p_in_a, VirtualRegisterId(0), s1)],
+                    structural_case: None,
+                    work: Vec::new(),
+                },
+                SelectedSuccessor {
+                    role: SelectedSuccessorRole::Semantic,
+                    psi_edge: Some(e02),
+                    block: SelectedBlockId(2),
+                    source_target: b2,
+                    bindings: Vec::new(),
+                    structural_bindings: vec![addr_binding(p2, p_in_b, VirtualRegisterId(2), s2)],
+                    structural_case: None,
+                    work: Vec::new(),
+                },
+                &constraints,
+                catalog,
+            )
+        } else {
+            jump_term(
+                0,
+                SelectedBlockId(1),
+                b1,
+                e01,
+                vec![addr_binding(p1, p_in_a, VirtualRegisterId(0), s1)],
+                &constraints,
+                catalog,
+            )
+        };
+
+        let make_inst = |id, kind, key, regs: &[VirtualRegisterId]| -> SelectedInstruction {
+            crate::instruction_selection::selection::constraints::instruction(
+                SelectedInstructionId(id),
+                kind,
+                key,
+                regs,
+                SelectedInstructionProvenance::default(),
+                catalog,
+            )
+            .expect("instruction")
+        };
+
+        let block0 = SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(b0),
+            instructions: Vec::new(),
+            terminator: b0_term,
+        };
+        let block1 = SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Source(b1),
+            instructions: vec![
+                make_inst(
+                    1,
+                    SelectedInstructionKind::FrameAddress {
+                        slot: FrameStorageSlotId::Local(s1),
+                        byte_offset: 0,
+                    },
+                    frame_key,
+                    &[VirtualRegisterId(3)],
+                ),
+                make_inst(
+                    2,
+                    SelectedInstructionKind::Load64 { byte_offset: 0 },
+                    load_key,
+                    &[VirtualRegisterId(3), VirtualRegisterId(4)],
+                ),
+                make_inst(
+                    3,
+                    SelectedInstructionKind::Load64 { byte_offset: 0 },
+                    load_key,
+                    &[VirtualRegisterId(4), VirtualRegisterId(5)],
+                ),
+            ],
+            terminator: jump_term(
+                4,
+                SelectedBlockId(2),
+                b2,
+                e12,
+                vec![addr_binding(p2, p1, VirtualRegisterId(4), s2)],
+                &constraints,
+                catalog,
+            ),
+        };
+        let block2 = SelectedBlock {
+            id: SelectedBlockId(2),
+            origin: SelectedBlockOrigin::Source(b2),
+            instructions: vec![
+                make_inst(
+                    5,
+                    SelectedInstructionKind::FrameAddress {
+                        slot: FrameStorageSlotId::Local(s2),
+                        byte_offset: 0,
+                    },
+                    frame_key,
+                    &[VirtualRegisterId(6)],
+                ),
+                make_inst(
+                    6,
+                    SelectedInstructionKind::Load64 { byte_offset: 0 },
+                    load_key,
+                    &[VirtualRegisterId(6), VirtualRegisterId(7)],
+                ),
+                make_inst(
+                    7,
+                    SelectedInstructionKind::Load64 { byte_offset: 0 },
+                    load_key,
+                    &[VirtualRegisterId(7), VirtualRegisterId(8)],
+                ),
+            ],
+            terminator: branch_term(
+                8,
+                SelectedSuccessor {
+                    role: SelectedSuccessorRole::Semantic,
+                    psi_edge: Some(e21),
+                    block: SelectedBlockId(1),
+                    source_target: b1,
+                    bindings: Vec::new(),
+                    structural_bindings: vec![addr_binding(p1, p2, VirtualRegisterId(7), s1)],
+                    structural_case: None,
+                    work: Vec::new(),
+                },
+                SelectedSuccessor {
+                    role: SelectedSuccessorRole::Semantic,
+                    psi_edge: Some(e23),
+                    block: SelectedBlockId(3),
+                    source_target: b3,
+                    bindings: Vec::new(),
+                    structural_bindings: Vec::new(),
+                    structural_case: None,
+                    work: Vec::new(),
+                },
+                &constraints,
+                catalog,
+            ),
+        };
+        let block3 = SelectedBlock {
+            id: SelectedBlockId(3),
+            origin: SelectedBlockOrigin::Source(b3),
+            instructions: Vec::new(),
+            terminator: ret_void_term(9, e_ret, &constraints, catalog),
+        };
+
+        let function = SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: TerminalPsiProvenance {
+                    operations: Vec::new(),
+                    edges: vec![e01, e02, e12, e21, e23, e_ret],
+                },
+                structural: None,
+                structural_block_parameters: vec![
+                    (
+                        b1,
+                        Arc::from(vec![param_decl(p1, st, StructuralAccess::MutableBorrow)]),
+                    ),
+                    (
+                        b2,
+                        Arc::from(vec![param_decl(p2, st, StructuralAccess::MutableBorrow)]),
+                    ),
+                ],
+                local_storage_slots: vec![
+                    SelectedLocalStorageSlot {
+                        id: s1,
+                        byte_size: 8,
+                        alignment: 8,
+                    },
+                    SelectedLocalStorageSlot {
+                        id: s2,
+                        byte_size: 8,
+                        alignment: 8,
+                    },
+                ],
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: vec![
+                    SelectedMemoryAccess {
+                        instruction: SelectedInstructionId(1),
+                        origin: SelectedMemoryAccessOrigin::Block(b1),
+                        place: p1,
+                        byte_offset: 0,
+                        byte_count: 8,
+                        role: SelectedMemoryAccessRole::AddressLocal { slot: s1 },
+                    },
+                    SelectedMemoryAccess {
+                        instruction: SelectedInstructionId(2),
+                        origin: SelectedMemoryAccessOrigin::Block(b1),
+                        place: p1,
+                        byte_offset: 0,
+                        byte_count: 8,
+                        role: SelectedMemoryAccessRole::ReadPlace,
+                    },
+                    SelectedMemoryAccess {
+                        instruction: SelectedInstructionId(5),
+                        origin: SelectedMemoryAccessOrigin::Block(b2),
+                        place: p2,
+                        byte_offset: 0,
+                        byte_count: 8,
+                        role: SelectedMemoryAccessRole::AddressLocal { slot: s2 },
+                    },
+                    SelectedMemoryAccess {
+                        instruction: SelectedInstructionId(6),
+                        origin: SelectedMemoryAccessOrigin::Block(b2),
+                        place: p2,
+                        byte_offset: 0,
+                        byte_count: 8,
+                        role: SelectedMemoryAccessRole::ReadPlace,
+                    },
+                ],
+                boundary_settlements: Vec::new(),
+                virtual_registers: vregs,
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![block0, block1, block2, block3].into(),
+        };
+        (function, constraints, env, s1, s2)
+    }
+
+    #[test]
+    fn promotes_cyclic_address_block_parameters_to_unpinned_entry_register() {
+        let (mut function, constraints, env, _s1, _s2) = build_cyclic_address_function(false);
+        let dissolved = share(0, &mut function, &[], &[], &constraints, env.constraints())
+            .expect("share succeeds");
+        drop_copies(&mut function, dissolved);
+
+        // Both per-block Address slots must be completely eliminated.
+        assert!(function.local_storage_slots.is_empty());
+
+        // Entry block must contain one unpinned CopyI64 from the fixed entry parameter.
+        assert_eq!(function.blocks[0].instructions.len(), 1);
+        let entry_copy = &function.blocks[0].instructions[0];
+        assert!(matches!(entry_copy.kind, SelectedInstructionKind::CopyI64));
+        let promoted_reg = entry_copy.operands[1].virtual_register;
+        assert!(
+            function.virtual_registers[promoted_reg.0 as usize]
+                .entry_fixed_view
+                .is_none()
+        );
+
+        // Blocks B1 and B2 must only retain their user Load64, both reading `promoted_reg`.
+        assert_eq!(function.blocks[1].instructions.len(), 1);
+        assert_eq!(
+            function.blocks[1].instructions[0].operands[0].virtual_register,
+            promoted_reg
+        );
+        assert_eq!(function.blocks[2].instructions.len(), 1);
+        assert_eq!(
+            function.blocks[2].instructions[0].operands[0].virtual_register,
+            promoted_reg
+        );
+
+        // All incoming structural Address bindings must be cleared to Unused.
+        for block in &function.blocks {
+            for succ in terminator_successors(&block.terminator) {
+                for binding in &succ.structural_bindings {
+                    assert!(matches!(
+                        binding.transport,
+                        SelectedStructuralTransport::Unused
+                    ));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn refuses_conflicting_external_sources_for_cyclic_address_parameters() {
+        let (mut function, constraints, env, s1, s2) = build_cyclic_address_function(true);
+        let dissolved = share(0, &mut function, &[], &[], &constraints, env.constraints())
+            .expect("share succeeds");
+        drop_copies(&mut function, dissolved);
+
+        // Neither slot may be promoted or merged when two distinct external pointers enter.
+        assert_eq!(function.local_storage_slots.len(), 2);
+        assert!(function.local_storage_slots.iter().any(|s| s.id == s1));
+        assert!(function.local_storage_slots.iter().any(|s| s.id == s2));
+        assert!(function.blocks[0].instructions.is_empty());
+        assert_eq!(function.blocks[1].instructions.len(), 3);
+        assert_eq!(function.blocks[2].instructions.len(), 3);
+    }
+
+    #[test]
+    fn shares_cyclic_whole_value_views_into_one_slot_and_clears_self_copies() {
+        let (env, constraints, gp_class, _entry_view) = test_env();
+        let catalog = env.constraints();
+        let frame_key = constraints.keys.frame_address.expect("frame_address");
+        let load_key = constraints.keys.load64.expect("load64");
+
+        let b0 = BlockId::new(1).unwrap();
+        let b1 = BlockId::new(2).unwrap();
+        let b2 = BlockId::new(3).unwrap();
+        let b3 = BlockId::new(4).unwrap();
+        let p_in = PlaceId::new(10).unwrap();
+        let p1 = PlaceId::new(11).unwrap();
+        let p2 = PlaceId::new(12).unwrap();
+        let st = StructuralTypeId::new(2).unwrap();
+        let s1 = LocalStorageSlotId::StructuralBlockParameter {
+            block: b1,
+            place: p1,
+        };
+        let s2 = LocalStorageSlotId::StructuralBlockParameter {
+            block: b2,
+            place: p2,
+        };
+
+        let vregs = vec![
+            VirtualRegister {
+                id: VirtualRegisterId(0),
+                scalar_type: ptr_scalar(),
+                class: gp_class,
+                origin: VirtualRegisterOrigin::StructuralParameter {
+                    place: p_in,
+                    parameter_index: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(1),
+                scalar_type: ptr_scalar(),
+                class: gp_class,
+                origin: VirtualRegisterOrigin::AbiTransport {
+                    instruction: SelectedInstructionId(1),
+                    place: p1,
+                    byte_offset: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(2),
+                scalar_type: ptr_scalar(),
+                class: gp_class,
+                origin: VirtualRegisterOrigin::AbiTransport {
+                    instruction: SelectedInstructionId(3),
+                    place: p2,
+                    byte_offset: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(3),
+                scalar_type: ptr_scalar(),
+                class: gp_class,
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(4),
+                    source_value: ValueId::new(1).unwrap(),
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+        ];
+
+        let e01 = EdgeId::new(1).unwrap();
+        let e12 = EdgeId::new(2).unwrap();
+        let e21 = EdgeId::new(3).unwrap();
+        let e23 = EdgeId::new(4).unwrap();
+        let e_ret = EdgeId::new(5).unwrap();
+
+        let make_inst = |id, kind, key, regs: &[VirtualRegisterId]| -> SelectedInstruction {
+            crate::instruction_selection::selection::constraints::instruction(
+                SelectedInstructionId(id),
+                kind,
+                key,
+                regs,
+                SelectedInstructionProvenance::default(),
+                catalog,
+            )
+            .expect("instruction")
+        };
+
+        let mut function = SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: TerminalPsiProvenance {
+                    operations: Vec::new(),
+                    edges: vec![e01, e12, e21, e23, e_ret],
+                },
+                structural: None,
+                structural_block_parameters: vec![
+                    (
+                        b1,
+                        Arc::from(vec![param_decl(p1, st, StructuralAccess::SharedBorrow)]),
+                    ),
+                    (
+                        b2,
+                        Arc::from(vec![param_decl(p2, st, StructuralAccess::SharedBorrow)]),
+                    ),
+                ],
+                local_storage_slots: vec![
+                    SelectedLocalStorageSlot {
+                        id: s1,
+                        byte_size: 16,
+                        alignment: 8,
+                    },
+                    SelectedLocalStorageSlot {
+                        id: s2,
+                        byte_size: 16,
+                        alignment: 8,
+                    },
+                ],
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: vec![
+                    SelectedMemoryAccess {
+                        instruction: SelectedInstructionId(1),
+                        origin: SelectedMemoryAccessOrigin::Block(b1),
+                        place: p1,
+                        byte_offset: 0,
+                        byte_count: 16,
+                        role: SelectedMemoryAccessRole::AddressLocal { slot: s1 },
+                    },
+                    SelectedMemoryAccess {
+                        instruction: SelectedInstructionId(3),
+                        origin: SelectedMemoryAccessOrigin::Block(b2),
+                        place: p2,
+                        byte_offset: 0,
+                        byte_count: 16,
+                        role: SelectedMemoryAccessRole::AddressLocal { slot: s2 },
+                    },
+                ],
+                boundary_settlements: Vec::new(),
+                virtual_registers: vregs,
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![
+                SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(b0),
+                    instructions: Vec::new(),
+                    terminator: jump_term(
+                        0,
+                        SelectedBlockId(1),
+                        b1,
+                        e01,
+                        vec![whole_binding(p1, p_in, VirtualRegisterId(0), s1)],
+                        &constraints,
+                        catalog,
+                    ),
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(1),
+                    origin: SelectedBlockOrigin::Source(b1),
+                    instructions: vec![make_inst(
+                        1,
+                        SelectedInstructionKind::FrameAddress {
+                            slot: FrameStorageSlotId::Local(s1),
+                            byte_offset: 0,
+                        },
+                        frame_key,
+                        &[VirtualRegisterId(1)],
+                    )],
+                    terminator: jump_term(
+                        2,
+                        SelectedBlockId(2),
+                        b2,
+                        e12,
+                        vec![whole_binding(p2, p1, VirtualRegisterId(1), s2)],
+                        &constraints,
+                        catalog,
+                    ),
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(2),
+                    origin: SelectedBlockOrigin::Source(b2),
+                    instructions: vec![
+                        make_inst(
+                            3,
+                            SelectedInstructionKind::FrameAddress {
+                                slot: FrameStorageSlotId::Local(s2),
+                                byte_offset: 0,
+                            },
+                            frame_key,
+                            &[VirtualRegisterId(2)],
+                        ),
+                        make_inst(
+                            4,
+                            SelectedInstructionKind::Load64 { byte_offset: 0 },
+                            load_key,
+                            &[VirtualRegisterId(2), VirtualRegisterId(3)],
+                        ),
+                    ],
+                    terminator: branch_term(
+                        5,
+                        SelectedSuccessor {
+                            role: SelectedSuccessorRole::Semantic,
+                            psi_edge: Some(e21),
+                            block: SelectedBlockId(1),
+                            source_target: b1,
+                            bindings: Vec::new(),
+                            structural_bindings: vec![whole_binding(
+                                p1,
+                                p2,
+                                VirtualRegisterId(2),
+                                s1,
+                            )],
+                            structural_case: None,
+                            work: Vec::new(),
+                        },
+                        SelectedSuccessor {
+                            role: SelectedSuccessorRole::Semantic,
+                            psi_edge: Some(e23),
+                            block: SelectedBlockId(3),
+                            source_target: b3,
+                            bindings: Vec::new(),
+                            structural_bindings: Vec::new(),
+                            structural_case: None,
+                            work: Vec::new(),
+                        },
+                        &constraints,
+                        catalog,
+                    ),
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(3),
+                    origin: SelectedBlockOrigin::Source(b3),
+                    instructions: Vec::new(),
+                    terminator: ret_void_term(6, e_ret, &constraints, catalog),
+                },
+            ]
+            .into(),
+        };
+
+        let dissolved = share(0, &mut function, &[], &[], &constraints, env.constraints())
+            .expect("share succeeds");
+        drop_copies(&mut function, dissolved);
+
+        // S2 must be merged into S1, leaving 1 canonical StructuralBlockParameter slot.
+        assert_eq!(function.local_storage_slots.len(), 1);
+        assert_eq!(function.local_storage_slots[0].id, s1);
+
+        // Entry edge keeps its WholeValue copy into S1.
+        let b0_succs = terminator_successors(&function.blocks[0].terminator);
+        assert!(matches!(
+            b0_succs[0].structural_bindings[0].transport,
+            SelectedStructuralTransport::WholeValue { destination, .. } if destination == s1
+        ));
+
+        // Both cyclic internal edges (B1 -> B2 and B2 -> B1) must be cleared to Unused.
+        let b1_succs = terminator_successors(&function.blocks[1].terminator);
+        assert!(matches!(
+            b1_succs[0].structural_bindings[0].transport,
+            SelectedStructuralTransport::Unused
+        ));
+        let b2_succs = terminator_successors(&function.blocks[2].terminator);
+        assert!(matches!(
+            b2_succs[0].structural_bindings[0].transport,
+            SelectedStructuralTransport::Unused
+        ));
+    }
 }

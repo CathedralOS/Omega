@@ -42,6 +42,72 @@ impl Program<'_> {
         })
     }
 
+    /// Open computed const arguments inside a local's type annotation (for
+    /// example `LayoutStorage<Payload, Policy<(Value + 1u64)>>`) still carry
+    /// exact-arithmetic obligations under the enclosing machine's `requires`,
+    /// even when the policy's `plan` does not depend on that parameter.
+    pub(in crate::read) fn type_const_argument_checks(
+        &mut self,
+        id: MachineId,
+        slots: &[Slot],
+        local: &TableLocalData,
+    ) -> Checked<Vec<Statement>> {
+        use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
+        if self.mathematical
+            || local.relevance != language_core::BindingRelevance::Relevant
+            || !local.type_reference.is_valid()
+            || local.type_is_inferred
+            || self.names_indexed_data(local.type_reference)
+        {
+            return Ok(Vec::new());
+        }
+        let mut expressions = Vec::new();
+        let mut work: Vec<TypeReferenceHandle> = vec![local.type_reference];
+        while let Some(current) = work.pop() {
+            if !self
+                .typed
+                .type_reference_table
+                .contains_type_reference(current)
+            {
+                continue;
+            }
+            match self.typed.type_reference_table.type_reference(current) {
+                TypeReferenceNode::Generic { arguments, .. } => {
+                    let handles = self
+                        .typed
+                        .type_reference_table
+                        .type_reference_handles(*arguments);
+                    for &arg in handles.iter().rev() {
+                        work.push(arg);
+                    }
+                }
+                TypeReferenceNode::Reference { referee, .. } => work.push(*referee),
+                TypeReferenceNode::FixedArray { element_type, .. }
+                | TypeReferenceNode::Slice { element_type } => work.push(*element_type),
+                TypeReferenceNode::Constrained { base_type, .. } => work.push(*base_type),
+                TypeReferenceNode::ConstExpression(expr)
+                    if !crate::source_state::domain::index_argument_is_closed(
+                        self.typed, current,
+                    ) && self.typed.expression_table.expression_is_valid(*expr)
+                        && !matches!(
+                            self.typed.expression_table.expression(*expr),
+                            ExpressionNode::Integer(_)
+                                | ExpressionNode::Boolean(_)
+                                | ExpressionNode::Name(_)
+                        ) =>
+                {
+                    expressions.push(*expr);
+                }
+                _ => {}
+            }
+        }
+        let mut checks = Vec::with_capacity(expressions.len());
+        for expr in expressions {
+            checks.push(self.evaluated_expression(id, slots, expr, true)?);
+        }
+        Ok(checks)
+    }
+
     pub(in crate::read) fn call_statement_at(
         &mut self,
         id: MachineId,
@@ -1048,6 +1114,12 @@ impl Program<'_> {
                     return Err(unserved("an atomic observed result inside a block value"));
                 }
                 StatementNode::LocalData(local) => {
+                    let checks =
+                        self.type_const_argument_checks(id, scope, local)
+                            .map_err(|refusal| {
+                                self.read_failure_at(refusal, local.symbol, "the local binding")
+                            })?;
+                    statements.extend(checks);
                     let (slot, statement) = self.local(id, scope, local).map_err(|refusal| {
                         self.read_failure_at(refusal, local.symbol, "the local binding")
                     })?;

@@ -167,6 +167,34 @@ blocks? reaches |authority|::FilesystemContentWrite terminates? {
     }
 }
 
+// Scratch files use the same exclusive sibling creation as the final image. Close
+// the descriptor and delete the name before the caller publishes its final image.
+public machine discard(stage: @StagedImage) -> bool
+blocks? reaches |authority|::FilesystemNamespaceMutation terminates? {
+    let closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close(stage.file);
+    let len: u64 = stage.len;
+    let removed: bool = match len > 0 && len <= 2080 {
+        true -> blocks? remove_scratch(@stage.name[0..len]),
+        _ -> false
+    };
+    match closed { |fs|::UnitResult::Ok -> removed, _ -> false }
+    machine remove_scratch(path: @[u8]) -> bool
+    blocks? reaches |authority|::FilesystemNamespaceMutation terminates? {
+        transition |bytes|::no_nul(path) {
+            true -> blocks? remove_checked(path),
+            _ -> false
+        }
+    }
+    machine remove_checked(path: @[u8]) -> bool
+    requires |bytes|::no_nul(path)
+    blocks? reaches |authority|::FilesystemNamespaceMutation terminates? {
+        match blocks? |fs|::Filesystem::remove(path as + |paths|::Path) {
+            |fs|::UnitResult::Ok -> true,
+            _ -> false
+        }
+    }
+}
+
 public machine finish(stage: @StagedImage, path: @[u8] in |paths|::Path, written: bool) -> bool
 blocks? reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation
       + |authority|::FilesystemNamespaceMutation terminates? {

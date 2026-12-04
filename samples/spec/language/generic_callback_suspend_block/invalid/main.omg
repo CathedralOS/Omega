@@ -1,0 +1,12 @@
+// Expected rejection: specializing apply to a suspends? callback inside a sync caller without suspends? rejects.
+data Transform = machine(value: u32) -> u32 requires value < 100 reaches none suspends?;
+machine apply<const F: Transform>(value: u32) -> u32 requires value < 100 suspends? {
+    suspends? F(value)
+}
+machine parking_step(value: u32) -> u32 requires value < 100 suspends? { value + 1 }
+machine main() crashes? Trap {
+    let v: u32 = apply::<parking_step>(41);
+    transition v == 42 { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}

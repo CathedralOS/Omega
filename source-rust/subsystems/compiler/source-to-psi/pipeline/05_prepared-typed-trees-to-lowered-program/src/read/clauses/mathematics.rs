@@ -1106,7 +1106,7 @@ impl<'t> Program<'t> {
     }
 
     /// The level, value, and type binders of a definition, in declared order.
-    fn definition_binders(
+    pub(in crate::read) fn definition_binders(
         &self,
         id: MachineId,
         definition: &MathematicalDefinition,

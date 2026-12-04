@@ -318,25 +318,44 @@ fn closed_callable_matches(
     use encoding::CoordinateTag;
     let (path, parameters) = callable_coordinates(callable, syntax)?;
     let (template_path, _) = callable_coordinates(&abi.requirement_identity, syntax)?;
-    if template_path != nominal_template {
-        return Ok(false);
-    }
     let mut nominal = framing::Reader::new(nominal_template);
     nominal.expect_tag(vocabulary::NameForm::Nominal)?;
     let (owner, digest, declared_path) =
         grammar::compound(&mut nominal, syntax, grammar::nominal_coordinates)?;
     nominal.finish()?;
-    let package = match (owner, digest) {
+    let expected_semantic = match (owner, digest) {
         (vocabulary::OwnerForm::Package, Some(digest)) => {
-            semantic_vocabulary::PackageKeyIdentity::from_digest(digest)
-                .ok_or(Error::MalformedIdentity)?
+            if template_path != nominal_template {
+                return Ok(false);
+            }
+            let package = semantic_vocabulary::PackageKeyIdentity::from_digest(digest)
+                .ok_or(Error::MalformedIdentity)?;
+            let declared_path =
+                encoding::callable_declaration_path(&declared_path, &abi.requirement_identity);
+            package_declaration_identity(package, &declared_path)
         }
-        // Semantic names omit toolchain source revisions; refuse rather than guess.
+        (vocabulary::OwnerForm::Toolchain, None)
+        | (vocabulary::OwnerForm::ToolchainSource, Some(_)) => {
+            let mut template_nominal = framing::Reader::new(&template_path);
+            template_nominal.expect_tag(vocabulary::NameForm::Nominal)?;
+            let (template_owner, template_digest, template_declared_path) =
+                grammar::compound(&mut template_nominal, syntax, grammar::nominal_coordinates)?;
+            template_nominal.finish()?;
+            if !matches!(
+                (template_owner, template_digest),
+                (vocabulary::OwnerForm::Toolchain, None)
+                    | (vocabulary::OwnerForm::ToolchainSource, Some(_))
+            ) || template_declared_path != declared_path
+            {
+                return Ok(false);
+            }
+            let declared_path =
+                encoding::callable_declaration_path(&declared_path, &abi.requirement_identity);
+            format!("toolchain::{declared_path}")
+        }
         _ => return Err(Error::UnsupportedEmbeddedName),
     };
-    let declared_path =
-        encoding::callable_declaration_path(&declared_path, &abi.requirement_identity);
-    if package_declaration_identity(package, &declared_path) != semantic_template {
+    if expected_semantic != semantic_template {
         return Ok(false);
     }
     let mut reader = framing::Reader::new(&parameters);

@@ -1,0 +1,17 @@
+// Expected exit: 0
+// Fact: upgrade_mutability::<[u32]> preserves slice start and length and requires specific BorrowMutabilityUpgrade admission.
+use {omega}/language/core/unsafe.omg as unsafe;
+machine write_first(slice: @mutable [u32]) crashes? Trap {
+    transition slice.length >= 1 { true -> set(slice), false -> bad() }
+    machine set(s: @mutable [u32]) requires s.length >= 1 { s[0] = 42u32; }
+    machine bad() crashes Trap { crash Trap; }
+}
+machine main() reaches |unsafe|::BorrowMutabilityUpgrade crashes? Trap {
+    let mutable items: [u32; 3] = [10u32, 20u32, 30u32];
+    let part: @[u32] = @items[1..3];
+    let upgraded: @mutable [u32] = |unsafe|::upgrade_mutability::<[u32]>(part);
+    write_first(upgraded);
+    transition items[1] == 42u32 && items[0] == 10u32 && items[2] == 30u32 { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}
