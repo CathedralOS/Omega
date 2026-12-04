@@ -588,6 +588,7 @@ pub(crate) mod tests {
             );
         }
         program.roots.const_declarations = roster;
+        program.seal_declaration_indexes();
         assert!(
             !program
                 .const_declaration_by_symbol(symbol)
@@ -1220,10 +1221,45 @@ pub struct DomainCandidateIndex {
     pub by_relative: HashMap<Box<str>, Vec<u32>>,
 }
 
+/// Prepared when the stage publishes a frozen tree. A mutable projection can
+/// change the roster or replace its machines, so it verifies their identities.
+struct PublishedConstantRows {
+    roots: HandleSpan<ConstDeclaration>,
+    declarations_revision: u64,
+    machines_revision: u64,
+    by_symbol: SymbolRows<usize>,
+    by_entry: SymbolRows<usize>,
+}
+
+impl PublishedConstantRows {
+    fn from_program(program: &crate::TypedTrees) -> Self {
+        let declarations = program.const_declarations();
+        let mut symbols = Vec::with_capacity(declarations.len());
+        let mut entries = Vec::with_capacity(declarations.len());
+        for (position, declaration) in declarations.iter().enumerate() {
+            symbols.push((declaration.symbol, position));
+            if let Some(machine) = program
+                .tables
+                .machines
+                .try_get(declaration.evaluation_entry)
+            {
+                entries.push((machine.symbol, position));
+            }
+        }
+        Self {
+            roots: program.roots.const_declarations,
+            declarations_revision: program.tables.const_declarations.revision(),
+            machines_revision: program.tables.machines.revision(),
+            by_symbol: SymbolRows::new(symbols),
+            by_entry: SymbolRows::new(entries),
+        }
+    }
+}
+
 #[derive(Clone, Default, record_storage::Record)]
 pub struct DeclarationIndexes {
-    constants_by_symbol: OwnedIndex<SymbolRows<usize>, (u64, HandleSpan<ConstDeclaration>)>,
-    constants_by_entry: OwnedIndex<SymbolRows<usize>, (u64, HandleSpan<ConstDeclaration>, u64)>,
+    #[record(skip)]
+    constants: Option<std::sync::Arc<PublishedConstantRows>>,
     states: OwnedIndex<StatePositionIndex, (u64, u64, HandleSpan<machine::Machine>)>,
     pub(crate) state_declarations: OwnedIndex<StateDeclarationIndex, BindingScope>,
     data_members: OwnedIndex<DataMemberIndex, DataMemberScope>,
@@ -1259,8 +1295,9 @@ impl crate::source_state::TypedTrees {
         self.prepare_root_state_declarations();
         self.with_data_members(|_| ());
         self.with_data_definition_index(|_| ());
-        self.const_declaration_by_symbol(any_symbol);
-        self.const_declaration_for_evaluation_entry(any_symbol);
+        self.declaration_indexes.constants = Some(std::sync::Arc::new(
+            PublishedConstantRows::from_program(self),
+        ));
         self.data_type_parameter_by_symbol(any_symbol);
         self.domain_position_by_symbol(any_symbol);
         self.with_call_target_index(|_| ());
@@ -1276,8 +1313,6 @@ impl crate::source_state::TypedTrees {
         self.tables.data_definitions.seal();
         self.tables.data_type_parameters.seal();
         indexes.domains.seal_with(SymbolRows::densify);
-        indexes.constants_by_symbol.seal();
-        indexes.constants_by_entry.seal();
         indexes.call_targets.seal();
         indexes
             .requirement_applications
@@ -1294,8 +1329,7 @@ impl crate::source_state::TypedTrees {
         self.tables.data_definitions.unseal();
         self.tables.data_type_parameters.unseal();
         indexes.domains.unseal();
-        indexes.constants_by_symbol.unseal();
-        indexes.constants_by_entry.unseal();
+        indexes.constants = None;
         indexes.call_targets.unseal();
         indexes.requirement_applications.unseal();
         indexes.operator_spellings.unseal();
@@ -1563,22 +1597,24 @@ impl crate::source_state::TypedTrees {
         self.with_data_definition_index(|index| index.positions_for_name(name).to_vec())
     }
 
+    fn published_constants(&self) -> Option<&PublishedConstantRows> {
+        self.declaration_indexes
+            .constants
+            .as_deref()
+            .filter(|rows| {
+                rows.roots == self.roots.const_declarations
+                    && rows.declarations_revision == self.tables.const_declarations.revision()
+            })
+    }
+
     pub fn const_declaration_by_symbol(&self, symbol: SymbolHandle) -> Option<&ConstDeclaration> {
-        let roots = self.roots.const_declarations;
-        let position = self.declaration_indexes.constants_by_symbol.with(
-            (self.tables.const_declarations.revision(), roots),
-            || {
-                SymbolRows::new(
-                    self.const_declarations()
-                        .iter()
-                        .enumerate()
-                        .map(|(position, declaration)| (declaration.symbol, position))
-                        .collect(),
-                )
-            },
-            |rows| rows.first(symbol).copied(),
-        )?;
-        self.const_declarations().get(position)
+        let declarations = self.const_declarations();
+        if let Some(rows) = self.published_constants() {
+            return declarations.get(*rows.by_symbol.first(symbol)?);
+        }
+        declarations
+            .iter()
+            .find(|declaration| declaration.symbol == symbol)
     }
 
     pub fn const_declaration_for_evaluation_entry(
@@ -1588,31 +1624,18 @@ impl crate::source_state::TypedTrees {
         if !entry.is_valid() {
             return None;
         }
-        let roots = self.roots.const_declarations;
-        // Replacing a machine can change the symbol named by an existing entry handle.
-        let position = self.declaration_indexes.constants_by_entry.with(
-            (
-                self.tables.const_declarations.revision(),
-                roots,
-                self.tables.machines.revision(),
-            ),
-            || {
-                SymbolRows::new(
-                    self.const_declarations()
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(position, declaration)| {
-                            self.tables
-                                .machines
-                                .try_get(declaration.evaluation_entry)
-                                .map(|machine| (machine.symbol, position))
-                        })
-                        .collect(),
-                )
-            },
-            |rows| rows.first(entry).copied(),
-        )?;
-        self.const_declarations().get(position)
+        let declarations = self.const_declarations();
+        if let Some(rows) = self.published_constants()
+            && rows.machines_revision == self.tables.machines.revision()
+        {
+            return declarations.get(*rows.by_entry.first(entry)?);
+        }
+        declarations.iter().find(|declaration| {
+            self.tables
+                .machines
+                .try_get(declaration.evaluation_entry)
+                .is_some_and(|machine| machine.symbol == entry)
+        })
     }
 
     pub fn domain_position_by_symbol(&self, symbol: SymbolHandle) -> Option<usize> {
