@@ -2244,3 +2244,14 @@ The prover's transport takes any proved definition of a Boolean value, not
 only an operation's result equation, and a goal whose transported denotation
 is `Truth` or a known fact closes by the same rule. A join on a cycle gets
 no predicate: cyclic cuts need induction, which this checker does not do.
+
+A callee guarantee `result == expression` over the call's own result is a
+definition of that result, like an operation's result equation
+(`is_definition` in [knowledge_index.rs](src/discharge/knowledge_index.rs)).
+The prover receives it with the operation equations, so two calls with the
+same guarantee and the same arguments return values it knows are equal, and a
+bound on one is a bound on the other. A domain's operators are such calls:
+`a + b >= 0 && a + b < 200` over `Wrapping` values calls the comparison
+machines in different blocks, and the `&&` join restates each result through
+its guarantee when the result itself is out of the join's scope. A result the
+join can still name keeps its own name.
