@@ -26,9 +26,10 @@ def deployments():
                b'Build::bind(builder,alpha_bootstrap::ProgramEntry,|app_main|::entry_start); ')
     default = (ROOT / 'source/library/core/defaults/build.omg').read_bytes()
 
-    def case(registrations, *, helper=b'', left_body=b'', roots=ROOTS, edges=EDGES, entry=main, packages=PACKAGES):
-        units = [(0, entry), (1, b'public machine one()->u8 {42}'), (2, b'public machine two(value:u8)->u8 {value}')]
-        files = [(0, 'build.omg', prelude + registrations + b'}' + helper)]
+    def case(registrations, *, helper=b'', left_body=b'', roots=ROOTS, edges=EDGES, entry=main, packages=PACKAGES, left_source=b'public machine one()->u8 {42}',
+             right_source=b'public machine two(value:u8)->u8 {value}', build_uses=b''):
+        units = [(0, entry), (1, left_source), (2, right_source)]
+        files = [(0, 'build.omg', build_uses + prelude + registrations + b'}' + helper)]
         for owner, name, extra in [(1, b'left', left_body), (2, b'right', b'')]:
             imports = b'use {omega}/build/dependency.omg;' if extra else b''
             files.append((owner, 'build.omg', imports + b'machine build(builder:@mutable BuildPlan){'
@@ -79,5 +80,55 @@ def deployments():
     ]:
         wire, roots, _, build_start = data
         yield name, wire, roots, status if status is not None else b'\0' + struct.pack('<II', 2, build_start)
+    audit = b'public boundary trait Audit {} public boundary trait Other {}'
+    used = audit + b' public machine one()->u8 reaches Audit {42}'
+    unused = audit + b' public machine one()->u8 {42} public machine spare()->u8 reaches Audit {17}'
+    app = main.replace(b'machine entry_start()->u8', b'machine entry_start()->u8 reaches |one|::Audit')
+    reflection = b'Build::service::<|perms|::Audit>(builder)'
+    allowed = b'let allowed: [BoundaryServiceReference; 1] = [' + reflection + b'];'
+    add = b'_ = |dependency|::add(builder, specification, @allowed[..]);'
+    grant = source + describe + allowed + add
+    def scoped(registrations, *, product=used, entry=app, right_product=b'public machine two(value:u8)->u8 {value}', extra_uses=b''):
+        return case(registrations, left_source=product, right_source=right_product, entry=entry,
+                    build_uses=b'use {left}/one.omg as perms;' + extra_uses)
+    inherited = used.replace(b'trait Other {}', b'trait Other: Audit {}')
+    right_audit = b'public boundary trait Audit {} public machine two(value:u8)->u8 reaches Audit {value}'
+    both_app = app.replace(b'reaches |one|::Audit', b'reaches |one|::Audit, |two|::Audit')
+    # Each edge selects an identity from its supplier even when the name agrees.
+    right_grant = grant.replace(b'../left', b'../right').replace(b'origin', b'right_origin').replace(
+        b'specification', b'right_specification').replace(b'allowed', b'right_allowed').replace(b'|perms|', b'|other|')
+    def independent(right_registration):
+        return scoped(grant + right_registration, entry=both_app, right_product=right_audit,
+                      extra_uses=b'use {right}/two.omg as other;')
+    for name, packet, expected in [
+        ('granted-edge', scoped(grant + right), 42),
+        ('empty-used-edge', scoped(left + right), b'|one|::one()'),
+        ('empty-add', scoped(source + describe + b'_ = |dependency|::add(builder, specification);' + right), b'|one|::one()'),
+        ('unused-export', scoped(left + right, product=unused, entry=main), 42),
+        ('wrong-service', scoped(grant.replace(b'::Audit>', b'::Other>') + right), b'|one|::one()'),
+        ('repeated-service', scoped(grant.replace(b'; 1]', b'; 2]').replace(b'[' + reflection + b']',
+                                                   b'[' + reflection + b', ' + reflection + b']') + right), 42),
+        ('both-edges-granted', independent(right_grant), 42),
+        ('second-edge-empty', independent(right), b'|two|::two('),
+        ('same-name-different-supplier', independent(right_grant.replace(b'|other|', b'|perms|')), b'|two|::two('),
+        ('child-grant-covers-parent', scoped(grant.replace(b'::Audit>', b'::Other>') + right, product=inherited), 42),
+        ('parent-grant-excludes-child', scoped(grant + right, product=inherited.replace(b'reaches Audit', b'reaches Other'),
+                                                entry=app.replace(b'::Audit', b'::Other')), b'|one|::one()'),
+        ('reachable-helper', scoped(grant + right, product=used.replace(b'{42}', b'{inner()} machine inner()->u8 reaches Audit {42}')), 42),
+        ('unused-consumer', scoped(left + right, entry=main.replace(b'|one|::one()', b'42')
+                                   + b' machine dormant()->u8 reaches |one|::Audit {|one|::one()}'), 42),
+        ('wrong-array-length', scoped(grant.replace(b'; 1]', b'; 2]') + right), None),
+        ('mutable-ceiling-borrow', scoped(grant.replace(b'@allowed', b'@mutable allowed') + right), None),
+        ('missing-service', scoped(grant.replace(b'::Audit>', b'::Missing>') + right), None),
+        ('ordinary-machine-as-service', scoped(grant.replace(b'::Audit>', b'::one>') + right), None),
+    ]:
+        wire, roots, _, build_start = packet
+        size, = struct.unpack_from('<I', wire, 32)
+        arena = wire[-size:]
+        if isinstance(expected, bytes):
+            expected = b'\0' + struct.pack('<II', 1, arena.index(expected))
+        elif expected is None:
+            expected = b'\0' + struct.pack('<II', 2, arena.index(b'use {left}/one.omg as perms;'))
+        yield name, wire, roots, expected
     wire, roots, entry_start, _ = case(left + right, entry=b'\x00')
     yield 'invalid-product', wire, roots, b'\0' + struct.pack('<II', 1, entry_start)
