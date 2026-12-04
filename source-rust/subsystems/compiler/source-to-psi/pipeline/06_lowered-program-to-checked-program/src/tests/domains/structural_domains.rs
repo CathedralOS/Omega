@@ -1357,22 +1357,35 @@ machine entry() -> u64 reaches Service { Service::tick() }
         matches!(positive.unwrap(), RouteVerdict::Accepted(_)),
         "{positive_name}"
     );
-    let refusal = match negative {
-        Err(crate::CompilationRefusal::Elaboration(refusal)) => refusal,
-        other => panic!("{negative_name}: {other:?}"),
-    };
-    assert!(
-        refusal
-            .detail
-            .contains("normal completion does not establish its promised runtime membership"),
-        "{negative_name}: {refusal:?}"
-    );
+    // A body that breaks its own routed result contract is rejected as a
+    // rule violation at that body, not reported as a checker failure.
+    let violation = routed_result_violation(negative, negative_name);
     let selected_name = text.rfind("machine tick()").unwrap() + "machine ".len();
     assert_eq!(
-        refusal.source_span.unwrap().span.start,
+        violation.site.unwrap().span.start,
         selected_name,
-        "the error must identify the selected body: {refusal:?}"
+        "the error must identify the selected body: {violation:?}"
     );
+}
+
+/// The one rule violation a routed result its body never established gets.
+fn routed_result_violation(
+    verdict: Result<RouteVerdict, crate::CompilationRefusal>,
+    name: &str,
+) -> crate::RuleViolation {
+    let Ok(RouteVerdict::Rejected { violations, .. }) = verdict else {
+        panic!("{name}: {verdict:?}");
+    };
+    let [violation] = violations.as_slice() else {
+        panic!("{name}: {violations:?}");
+    };
+    assert!(
+        violation
+            .statement
+            .contains("normal completion does not establish its promised runtime membership"),
+        "{name}: {violation:?}"
+    );
+    violation.clone()
 }
 
 #[test]
@@ -2152,4 +2165,38 @@ machine entry() -> u32 reaches TicketBridge {
             .contains("boundary call needs its structural qualification proof"),
         "{refusal:?}"
     );
+}
+
+/// An exact-machine issuer establishes its result only through a written
+/// cast (authority.md, "Establishment routes"): its `ensures` is an
+/// obligation, not evidence, and a body without the cast is rejected.
+#[test]
+fn a_routed_result_without_its_cast_is_rejected() {
+    let text = r#"
+use {omega}/language/core/layout.omg;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+data Folder { id: u32; }
+domain Folder::Writable access |layout|::IssuedBy<|reflect|::callable(default_folder)>;
+machine default_folder() -> Folder ensures result in Writable {
+    let issued: Folder in Writable = Folder { id: 3u32 } as +Writable;
+    issued as -Writable
+}
+machine entry() -> u32 { default_folder().id }
+"#;
+    let typed = boundary_calls::typed(text);
+    let accepted = entryless::judged_typed_result(&typed, false);
+    assert!(
+        matches!(accepted, Ok(RouteVerdict::Accepted(_))),
+        "{accepted:?}"
+    );
+    let uncast = text.replace(
+        "let issued: Folder in Writable = Folder { id: 3u32 } as +Writable;\n    issued as -Writable",
+        "Folder { id: 3u32 }",
+    );
+    assert_ne!(uncast, text);
+    let typed = boundary_calls::typed(&uncast);
+    let violation =
+        routed_result_violation(entryless::judged_typed_result(&typed, false), "uncast issuer");
+    let issuer = uncast.find("machine default_folder").unwrap() + "machine ".len();
+    assert_eq!(violation.site.unwrap().span.start, issuer, "{violation:?}");
 }

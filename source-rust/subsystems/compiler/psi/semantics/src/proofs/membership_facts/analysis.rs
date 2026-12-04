@@ -891,10 +891,12 @@ pub(super) fn analyze_observations(
             });
         }
         if completed.values().any(|proved| !proved) {
-            return Err(unavailable(
-                machine.id,
-                "normal completion does not establish its promised runtime membership",
-            ));
+            return Err(MembershipError {
+                failure: MembershipFailure::UnmetResult {
+                    machine: machine.id,
+                },
+                detail: "normal completion does not establish its promised runtime membership",
+            });
         }
         for change in module
             .types
