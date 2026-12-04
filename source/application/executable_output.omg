@@ -13,24 +13,45 @@ public data StagedImage {
 
 public machine begin(path: @[u8] in |paths|::Path, stage: @mutable StagedImage) -> bool
 blocks? reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
-      + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation terminates? {
-    let split: u64 = directory_end(path as - |paths|::Path, path.length);
+      + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation
+      + |authority|::FilesystemNamespaceMutation terminates? {
+    let raw: @[u8] = path as - |paths|::Path;
+    let posix: u64 = directory_end(raw, raw.length, false);
+    let windows: u64 = directory_end(raw, raw.length, true);
+    let split: u64 = match windows != posix {
+        true -> blocks? select_separator(posix, windows),
+        _ -> posix
+    };
     transition split < path.length && split <= 2048 {
         true -> blocks? prepare(path as - |paths|::Path, stage, split),
         _ -> false
     }
-    machine directory_end(path: @[u8], end: u64) -> u64
+    // A backslash can be a literal POSIX filename byte. Consult the host's
+    // permission representation only when Windows and POSIX parse differently.
+    machine select_separator(posix: u64, windows: u64) -> u64
+    blocks? reaches |authority|::FilesystemMetadataQuery terminates? {
+        let res: |fs|::MetadataResult = blocks? |fs|::Filesystem::metadata_path("." as + |paths|::Path);
+        transition res {
+            |fs|::MetadataResult::Ok { meta } -> match meta.permissions {
+                |fs|::Permissions::Posix { mode } -> posix,
+                |fs|::Permissions::Readonly { value } -> windows,
+                _ -> 2081
+            },
+            _ -> 2081
+        }
+    }
+    machine directory_end(path: @[u8], end: u64, windows: bool) -> u64
     requires end <= path.length terminates? {
         transition end > 0 {
-            true -> step(path, end),
+            true -> step(path, end, windows),
             _ -> 0
         }
-        machine step(path: @[u8], end: u64) -> u64
+        machine step(path: @[u8], end: u64, windows: bool) -> u64
         requires end > 0 && end <= path.length terminates? {
             let last: u8 = path[end - 1];
-            transition last == 47 || last == 92 || (end == 2 && last == 58) {
+            transition last == 47 || (windows && (last == 92 || (end == 2 && last == 58))) {
                 true -> end,
-                _ -> directory_end(path, end - 1)
+                _ -> directory_end(path, end - 1, windows)
             }
         }
     }
