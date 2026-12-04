@@ -439,6 +439,12 @@ impl BoundaryNamespace {
             let content_guarantees =
                 terminal_psi::BoundaryContentGuarantee::from_contract(&header.proof)
                     .map_err(refusal)?;
+            // A boundary declaration has no row for progress premises, so a
+            // call could not cover them (termination.md, "Opaque progress
+            // profiles").
+            if !header.proof.termination_premises.is_empty() {
+                return Err(refusal("boundary termination under a progress premise"));
+            }
             module.interfaces.boundary_machines.push(BoundaryMachineDeclaration {
                 id,
                 identity: checked.source.callable,
