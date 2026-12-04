@@ -1,0 +1,1 @@
+public machine read(x:@[u8;3])->u8{x[1]}
