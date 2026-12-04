@@ -1549,7 +1549,10 @@ machine lower_contract_cmp(
                         || (ins.op == |fir|::OP_REBORROW && ins.arg1 == |fir|::FIELD_WHOLE);
                     match whole && pid > 0 && pid < 128 {
                         true -> place_carrier(prog, ir, pid),
-                        _ -> |fir|::strip_domains(prog, infer_borrow_pointee_ty(ir, vid, |fir|::TY_NONE))
+                        _ -> match ins.op == |fir|::OP_BORROW_FIELD || ins.op == |fir|::OP_REBORROW {
+                            true -> |fir|::strip_domains(prog, ir.field_borrow_carriers[iid]),
+                            _ -> |fir|::TY_NONE
+                        }
                     }
                 },
                 _ -> |fir|::TY_NONE
@@ -5349,36 +5352,6 @@ machine lower_call_by_id(src: @[u8], prog: @mutable |arena|::ProgramArena, mono:
     lower_call_by_id_ex(src, prog, mono, prov, ts, arg_i, callee_id, 0, false, pos, base, expected_ty, ir)
 }
 
-machine infer_borrow_pointee_ty(ir: @|fir|::FlatIR, vid: u64, fallback_ty: u16) -> u16 terminates? {
-    transition vid > 0 && vid < 1024 {
-        true -> chk_def(ir, ir.vals[vid].def_inst, fallback_ty),
-        _ -> fallback_ty
-    }
-    machine chk_def(ir: @|fir|::FlatIR, iid: u64, fallback_ty: u16) -> u16 terminates? {
-        transition iid > 0 && iid < 1024 {
-            true -> chk_op(ir, iid, fallback_ty),
-            _ -> fallback_ty
-        }
-    }
-    machine chk_op(ir: @|fir|::FlatIR, iid: u64, fallback_ty: u16) -> u16
-    requires iid < 1024 terminates? {
-        let ins: |fir|::Inst = ir.insts[iid];
-        let pid: u64 = ins.arg0;
-        transition pid > 0 && pid < 128 {
-            true -> match {
-                ins.op == |fir|::OP_BORROW -> ir.places[pid].type_id,
-                ins.op == |fir|::OP_BORROW_FIELD || (ins.op == |fir|::OP_REBORROW && ins.arg1 != |fir|::FIELD_WHOLE) -> match ir.field_borrow_carriers[iid] != |fir|::TY_NONE {
-                    true -> ir.field_borrow_carriers[iid],
-                    _ -> fallback_ty
-                },
-                (ins.op == |fir|::OP_READ || ins.op == |fir|::OP_REBORROW) && ir.places[pid].elem_type != |fir|::TY_NONE -> ir.places[pid].elem_type,
-                _ -> fallback_ty
-            },
-            _ -> fallback_ty
-        }
-    }
-}
-
 // Generic call with omitted `::<...>` — lowers actual arguments, infers generic args, instantiates callee, emits OP_CALL.
 machine lower_inferred_generic_call(
     src: @[u8],
@@ -5468,6 +5441,34 @@ requires callee_id < 512 terminates? {
             transition b == 105 || b == 117 {
                 true -> false,
                 _ -> scan_suf(src, cur + 1, end_p)
+            }
+        }
+    }
+
+    machine infer_borrow_pointee_ty(ir: @|fir|::FlatIR, vid: u64, fallback_ty: u16) -> u16 terminates? {
+        transition vid > 0 && vid < 1024 {
+            true -> chk_def(ir, ir.vals[vid].def_inst, fallback_ty),
+            _ -> fallback_ty
+        }
+        machine chk_def(ir: @|fir|::FlatIR, iid: u64, fallback_ty: u16) -> u16 terminates? {
+            transition iid > 0 && iid < 1024 {
+                true -> chk_op(ir, iid, fallback_ty),
+                _ -> fallback_ty
+            }
+        }
+        machine chk_op(ir: @|fir|::FlatIR, iid: u64, fallback_ty: u16) -> u16
+        requires iid < 1024 terminates? {
+            let ins: |fir|::Inst = ir.insts[iid];
+            let pid: u64 = ins.arg0;
+            transition pid > 0 && pid < 128 {
+                true -> match ins.op == |fir|::OP_BORROW {
+                    true -> ir.places[pid].type_id,
+                    _ -> match (ins.op == |fir|::OP_READ || ins.op == |fir|::OP_REBORROW) && ir.places[pid].elem_type != |fir|::TY_NONE {
+                        true -> ir.places[pid].elem_type,
+                        _ -> fallback_ty
+                    }
+                },
+                _ -> fallback_ty
             }
         }
     }
