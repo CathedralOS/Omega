@@ -2240,6 +2240,18 @@ builds one per join, so no shape of join is special:
   false` transports through it (`ValueEqualityTransport`, the existing rule)
   into `total <= 9000`.
 
+A local written on only some arrivals is described the same way. A scalar
+read at the top of the join, before the block writes storage, has no single
+reaching value, so each arrival states the value its edge leaves in the
+read's place, and the read's result is in the predicate's scope like `p`.
+An arrival whose facts contradict each other is impossible
+(`state_contracts.md`, "Unreachable branches") and contributes `Falsehood`,
+so the other arrivals alone describe the join. After
+`let first = ready && bump(@mutable counter);` under `requires ready == false`,
+the arrival from `bump` is impossible and the read of `counter` is the 0 the
+skipping arrival left. A read in a later block, or after a write in the join
+block, is not described.
+
 The prover's transport takes any proved definition of a Boolean value, not
 only an operation's result equation, and a goal whose transported denotation
 is `Truth` or a known fact closes by the same rule. A join on a cycle gets

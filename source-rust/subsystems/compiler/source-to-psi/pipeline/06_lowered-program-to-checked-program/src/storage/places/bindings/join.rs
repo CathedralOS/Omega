@@ -6,6 +6,107 @@ use super::call::AtCall;
 pub(crate) struct AtJoin<'s, 'a> {
     pub(in crate::storage::places) inputs: AtCall<'s, 'a>,
     pub(in crate::storage::places) renaming: &'s [(ValueId, ValueId)],
+    /// The destination's entry reads, each standing on this edge for what
+    /// its place holds here. Empty unless `reading` supplied them.
+    pub(in crate::storage::places) entry_reads: &'s [EntryRead],
+    /// False when cleanup on this edge writes storage after the edge's own
+    /// point. What a place holds here is then not what the destination reads.
+    pub(in crate::storage::places) entry_reads_observable: bool,
+}
+
+/// A scalar read at the top of a join block, before anything in the block
+/// changes storage. Its result is what its place held when control arrived,
+/// so each arrival can say which value that was: after
+/// `let first = ready && bump(@mutable counter);` the read of `counter` is 0
+/// on the arrival that skipped `bump` and unnamed on the arrival that ran it.
+#[derive(Clone)]
+pub(crate) struct EntryRead {
+    pub(crate) value: ValueId,
+    pub(crate) scalar_type: ScalarType,
+    /// The read's position among its block's operations.
+    pub(crate) position: usize,
+    leaf: Lineage,
+}
+
+impl<'a> Storage<'a> {
+    /// The reads of `join` that see storage exactly as each arrival left it.
+    /// The scan stops at the first operation that changes any storage, so no
+    /// write of this block separates a listed read from the block's entry.
+    /// A formal of the join itself is rebound on arrival and keeps its own
+    /// snapshot values (`ValueOrigin::StorageContent`). A read at a runtime
+    /// index is left out.
+    pub(crate) fn entry_reads(&self, join: &Block) -> Checked<Vec<EntryRead>> {
+        let mut reads = Vec::new();
+        for (position, operation) in join.operations.iter().enumerate() {
+            if !self.operation_changes(operation)?.is_empty() {
+                break;
+            }
+            if !matches!(operation.kind, OperationKind::PrimitiveScalarRead { .. }) {
+                continue;
+            }
+            let Some(result) = operation.result.scalar_ref() else {
+                continue;
+            };
+            if matches!(result.scalar_type, ScalarType::Callable(_)) {
+                continue;
+            }
+            let Some(super::super::reads::read_observations::ReadSource::Place(leaf)) =
+                self.read_source(operation)?
+            else {
+                continue;
+            };
+            if matches!(
+                self.root_kind(leaf.root, Construct::Operation(operation.id))?,
+                StructuralPlaceKind::BlockParameter { block, .. } if block == join.id
+            ) {
+                continue;
+            }
+            // An index value may be one of the join's own parameters, which
+            // no arrival edge has bound yet.
+            if leaf
+                .segments
+                .iter()
+                .any(|segment| matches!(segment, Segment::RuntimeIndex { .. }))
+            {
+                continue;
+            }
+            reads.push(EntryRead {
+                value: result.id,
+                scalar_type: result.scalar_type,
+                position,
+                leaf,
+            });
+        }
+        Ok(reads)
+    }
+
+    /// Whether cleanup on `edge` writes storage after the edge's own point.
+    pub(crate) fn edge_cleanup_writes(&self, edge: EdgeId) -> bool {
+        self.cleanup_writes.iter().any(|write| write.edge == edge)
+    }
+}
+
+impl<'s, 'a> AtJoin<'s, 'a> {
+    /// State the destination's entry reads over what this edge leaves in
+    /// their places.
+    pub(crate) fn reading(mut self, entry_reads: &'s [EntryRead], observable: bool) -> Self {
+        self.entry_reads = entry_reads;
+        self.entry_reads_observable = observable;
+        self
+    }
+
+    /// The one value `read`'s place holds on this edge, when the storage
+    /// walk names one.
+    pub(crate) fn entry_read(&mut self, read: &EntryRead) -> Result<ScalarTerm, crate::Unbound> {
+        if !self.entry_reads_observable {
+            return Err(crate::Unbound::Unproved(
+                "cleanup on the arrival edge can write the place the join reads at entry",
+            ));
+        }
+        self.inputs
+            .held_at(&read.leaf)
+            .observation(&read.leaf, read.scalar_type)
+    }
 }
 
 impl<'a> AtJoin<'_, 'a> {
@@ -117,6 +218,15 @@ impl crate::Bindings for AtJoin<'_, '_> {
         value: ValueId,
         scalar_type: ScalarType,
     ) -> Result<ScalarTerm, Self::Error> {
+        let entry_reads = self.entry_reads;
+        if let Some(read) = entry_reads.iter().find(|read| read.value == value) {
+            if read.scalar_type != scalar_type {
+                return Err(crate::Unbound::Unsupported(
+                    "an entry read has another scalar carrier",
+                ));
+            }
+            return self.entry_read(read);
+        }
         let value = self
             .renaming
             .iter()
