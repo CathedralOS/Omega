@@ -508,6 +508,7 @@ data OmegaDataMemberKind {
 }
 
 data OmegaGrammarGoal {
+    case StaticValue;
     case SourceUnit;
     case AppliedOperand;
 }
@@ -1516,6 +1517,7 @@ data OmegaParser {
     nested_type_depth: i32;
     nested_type_frames: [OmegaNestedTypeFrame; 128];
     applied_type: i32;
+    static_value_ready: i32;
     selector_alias: OmegaRelativeSpan;
     selector_member: OmegaRelativeSpan;
     sources: OmegaSourceSet;

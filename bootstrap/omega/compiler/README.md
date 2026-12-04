@@ -64,6 +64,12 @@ The [quotient regression](../../../tests/fixtures/bootstrap/compiler_cases/math_
 constructs all twenty quotient declarations. It checks that each has a type and
 that exactly the seven axiom declarations omit a body.
 
+Calls and arrays in static type arguments retain their ordinary expression
+nodes. For example, a domain's access plan can name an array of reflected
+operations. The type application records the expression handle, so later
+checking can inspect the selected operations and their source sites.
+[Static arguments](parser/type_operands.epsilon)
+
 Transparent trait refinements retain their base type, inherited operation selectors,
 postconditions and authored operational bounds. An omitted bound inherits the
 base contract. The construction compiler reports incomplete coverage when it
@@ -216,10 +222,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,889,955 bytes with SHA-256
-`6a29703d471b67e2fcc7606bab99802b6ea75754aac4cbca10069bcd2ee12afa`.
-The manifest itself is 12,305 bytes, SHA-256
-`a4240d25b2de441214c8baba24c2c36ba27722568d7f8061e4ee7d5bbd827bab`;
+The manifest materializes 1,900,057 bytes with SHA-256
+`f1f05a0ef7200c4752cd1a6702d9208a28d6327601beba49dd8e28a8da7970f7`.
+The manifest itself is 12,306 bytes, SHA-256
+`fe7b57f8df658aff5a9097aa0413f52ca7205f38fb4c0a631aa99a6102c59d31`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
