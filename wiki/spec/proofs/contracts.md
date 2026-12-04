@@ -349,8 +349,12 @@ rules stay in force, with no new keyword, reference type, or mandatory snapshot.
 
 An ordinary statement call cites a checked theorem: the caller establishes its
 `requires` under exact substitution before importing its `ensures`, and the
-compiler erases fact-only calls. Imports never activate global rewrite rules;
-diagnostics may suggest lemmas, but citations live in source.
+compiler erases fact-only calls. Erasing a fact-only call does not waive call
+ownership rules: passing a non-`copy` argument by value still transfers
+ownership, so a lemma that inspects an owned value without consuming it
+requires `[copy]` or takes a shared borrow (`@T`). Imports never activate
+global rewrite rules; diagnostics may suggest lemmas, but citations live in
+source.
 
 A recursive citation may use its recursive contract only after establishing the
 substituted premises and proving strict decrease on that exact edge under the

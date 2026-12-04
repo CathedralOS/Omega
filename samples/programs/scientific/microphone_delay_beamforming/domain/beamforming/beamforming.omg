@@ -4,7 +4,7 @@
 use domain/records/records.omg;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
-public machine analyze(records: @mutable |records|::Beamforming) -> u64 terminates? {
+public machine analyze(records: @mutable |records|::Beamforming) -> u64 ensures result <= 4 terminates? {
     records.active = 0 as + |numeric_policy|::Wrapping;
     records.best = 0 as + |numeric_policy|::Wrapping;
     transition { _ -> decode(records, 0) }
@@ -29,7 +29,7 @@ public machine analyze(records: @mutable |records|::Beamforming) -> u64 terminat
     }
     machine timing(records: @mutable |records|::Beamforming, channel: u64, base: u64, enabled: u64,
                  timestamp: u64, horizontal: u64, vertical: u64) -> u64
-    requires channel < 3 requires base <= 24 terminates? {
+    requires channel < 3 requires base <= 24 requires enabled <= 1 terminates? {
         transition enabled == 0 || timestamp == 0 {
             true -> save(records, channel, base, enabled, horizontal, vertical),
             false -> invalid(2)
@@ -37,7 +37,7 @@ public machine analyze(records: @mutable |records|::Beamforming) -> u64 terminat
     }
     machine save(records: @mutable |records|::Beamforming, channel: u64, base: u64,
                enabled: u64, horizontal: u64, vertical: u64) -> u64
-    requires channel < 3 requires base <= 24 terminates? {
+    requires channel < 3 requires base <= 24 requires enabled <= 1 terminates? {
         records.enabled[channel] = enabled;
         records.horizontal[channel] = horizontal;
         records.vertical[channel] = vertical;
@@ -163,5 +163,5 @@ public machine analyze(records: @mutable |records|::Beamforming) -> u64 terminat
             false -> invalid(0)
         }
     }
-    machine invalid(status: u64) -> u64 { status }
+    machine invalid(status: u64) -> u64 requires status <= 4 { status }
 }

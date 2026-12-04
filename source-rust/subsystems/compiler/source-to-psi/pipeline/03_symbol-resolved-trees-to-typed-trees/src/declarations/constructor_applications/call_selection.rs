@@ -176,6 +176,72 @@ impl<'a> CallResultSelections<'a> {
         expression: ExpressionHandle,
         expected: Option<TypeReferenceHandle>,
     ) -> Result<Vec<(ExpressionHandle, TypeReferenceHandle, SymbolHandle)>, Diagnostic> {
+        let Some(call_node) = program.expression_table.call_node(expression) else {
+            return Ok(Vec::new());
+        };
+        let target_symbol = call_node.target_symbol;
+        let application = call_node.authored_machine_application;
+        let argument_count = program
+            .expression_table
+            .expression_handles(call_node.arguments)
+            .len();
+        let (owner, parameters, formals, result) =
+            if let Some((owner, signature)) = program.trait_machine_signature(target_symbol) {
+                if !owner.type_parameters.is_empty()
+                    || !owner.lifetime_parameters.is_empty()
+                    || !signature.lifetime_parameters.is_empty()
+                    || signature.type_parameters.is_empty()
+                {
+                    return Ok(Vec::new());
+                }
+                let formals = program.state_signature_parameters(signature);
+                if formals.len() != argument_count {
+                    return Ok(Vec::new());
+                }
+                (
+                    signature.symbol,
+                    program.state_signature_type_parameters(signature).to_vec(),
+                    formals.to_vec(),
+                    signature.return_type,
+                )
+            } else {
+                let target = if application.is_valid() {
+                    program
+                        .expression_table
+                        .static_machine_application(application)
+                        .binding_declaration
+                } else {
+                    target_symbol
+                };
+                let Some(machine) = program.machine_by_own_or_state_symbol(target) else {
+                    return Ok(Vec::new());
+                };
+                let parameters = program.machine_callable_parameters(machine);
+                if parameters.is_empty() {
+                    return Ok(Vec::new());
+                }
+                let state = if target_symbol == machine.symbol {
+                    program.machine_states(machine).first()
+                } else {
+                    program
+                        .state_by_symbol(target_symbol)
+                        .filter(|state| program.symbols.get(state.symbol).parent == machine.symbol)
+                        .or_else(|| program.machine_states(machine).first())
+                };
+                let Some(state) = state else {
+                    return Ok(Vec::new());
+                };
+                let formals = program.state_parameters(state);
+                if formals.len() != argument_count {
+                    return Ok(Vec::new());
+                }
+                (
+                    machine.symbol,
+                    parameters,
+                    formals.to_vec(),
+                    state.return_type,
+                )
+            };
         let Some(call) = CallInput::expression(program, expression, expected) else {
             return Ok(Vec::new());
         };
@@ -187,53 +253,6 @@ impl<'a> CallResultSelections<'a> {
         } else {
             Vec::new()
         };
-        let (owner, parameters, formals, result) =
-            if let Some((owner, signature)) = program.trait_machine_signature(call.target) {
-                if !owner.type_parameters.is_empty()
-                    || !owner.lifetime_parameters.is_empty()
-                    || !signature.lifetime_parameters.is_empty()
-                {
-                    return Ok(Vec::new());
-                }
-                (
-                    signature.symbol,
-                    program.state_signature_type_parameters(signature).to_vec(),
-                    program.state_signature_parameters(signature).to_vec(),
-                    signature.return_type,
-                )
-            } else {
-                let target = if call.application.is_valid() {
-                    program
-                        .expression_table
-                        .static_machine_application(call.application)
-                        .binding_declaration
-                } else {
-                    call.target
-                };
-                let Some(machine) = program.machine_by_own_or_state_symbol(target) else {
-                    return Ok(Vec::new());
-                };
-                let state = if call.target == machine.symbol {
-                    program.machine_states(machine).first()
-                } else {
-                    program
-                        .state_by_symbol(call.target)
-                        .filter(|state| program.symbols.get(state.symbol).parent == machine.symbol)
-                        .or_else(|| program.machine_states(machine).first())
-                };
-                let Some(state) = state else {
-                    return Ok(Vec::new());
-                };
-                (
-                    machine.symbol,
-                    program.machine_callable_parameters(machine),
-                    program.state_parameters(state).to_vec(),
-                    state.return_type,
-                )
-            };
-        if parameters.is_empty() || formals.len() != call.arguments.len() {
-            return Ok(Vec::new());
-        }
         let mut substitutions = Vec::with_capacity(parameters.len());
         for (parameter, argument) in parameters.iter().zip(&supplied) {
             if let Ok(reference) = program.static_operand_type_reference(argument) {
@@ -939,8 +958,12 @@ pub(super) fn same_closed_type(
 /// Fixed operator spellings retain operand-directed selection and are checked
 /// by `validate_pending_token_shapes`.
 pub(crate) fn reject_duplicate_result_overloads(program: &TypedTrees) -> Result<(), Diagnostic> {
-    let mut machine_keys = Vec::new();
-    for machine in program.machines().iter() {
+    // Two machines can collide on `(source_id, module, parent, machine_callable_identity)`
+    // only when they share `(source_id, module, parent, name)`. Group by that cheap key
+    // first so singleton names never format or intern a callable identity.
+    let machines = program.machines();
+    let mut grouped = Vec::with_capacity(machines.len());
+    for (ordinal, machine) in machines.iter().enumerate() {
         if !program.symbols.symbol_source_is_selected(machine.symbol)
             || machine.spelling.is_some()
             || machine.has_data_owner()
@@ -953,35 +976,62 @@ pub(crate) fn reject_duplicate_result_overloads(program: &TypedTrees) -> Result<
         {
             continue;
         }
-        let identity = program.machine_callable_identity(machine);
-        if !identity.is_valid() {
-            continue;
-        }
         let source_id = program
             .symbols
             .symbol_source_span(machine.symbol)
-            .map(|span| span.source_id);
+            .map(|span| span.source_id.0);
         let module = program.symbols.symbol_module(machine.symbol);
         let parent = program.symbols.get(machine.symbol).parent;
-        let key = (source_id, module, parent, identity);
-        if machine_keys
-            .iter()
-            .any(|(seen, _): &(_, SymbolHandle)| *seen == key)
-        {
-            let dispatch = program
-                .callable_result_dispatch_text(program.callable_identity_result_dispatch(identity));
-            let diagnostic = Diagnostic::error(format!(
-                "duplicate declaration of `{}` with the same parameter signature and normalized \
-                 result-domain set `{dispatch}`",
-                machine.name,
-            ))
-            .with_refusal_kind(diagnostics::TypingRefusalKind::DuplicateCallableOverload);
-            return Err(match program.symbols.symbol_source_span(machine.symbol) {
-                Some(span) => diagnostic.with_source_span(span),
-                None => diagnostic,
-            });
+        grouped.push((
+            (
+                source_id,
+                (module.arena_index(), module.generation()),
+                (parent.arena_index(), parent.generation()),
+                machine.name.as_str(),
+            ),
+            ordinal,
+        ));
+    }
+    grouped.sort_unstable();
+    let mut earliest_duplicate: Option<(
+        usize,
+        crate::source_state::type_identity::CallableIdentityId,
+    )> = None;
+    for bucket in grouped.chunk_by(|a, b| a.0 == b.0) {
+        if bucket.len() < 2 {
+            continue;
         }
-        machine_keys.push((key, machine.symbol));
+        let mut seen = Vec::with_capacity(bucket.len());
+        for &(_, ordinal) in bucket {
+            if earliest_duplicate.is_some_and(|(first, _)| ordinal >= first) {
+                break;
+            }
+            let machine = &machines[ordinal];
+            let identity = program.machine_callable_identity(machine);
+            if !identity.is_valid() {
+                continue;
+            }
+            if seen.contains(&identity) {
+                earliest_duplicate = Some((ordinal, identity));
+                break;
+            }
+            seen.push(identity);
+        }
+    }
+    if let Some((ordinal, identity)) = earliest_duplicate {
+        let machine = &machines[ordinal];
+        let dispatch = program
+            .callable_result_dispatch_text(program.callable_identity_result_dispatch(identity));
+        let diagnostic = Diagnostic::error(format!(
+            "duplicate declaration of `{}` with the same parameter signature and normalized \
+             result-domain set `{dispatch}`",
+            machine.name,
+        ))
+        .with_refusal_kind(diagnostics::TypingRefusalKind::DuplicateCallableOverload);
+        return Err(match program.symbols.symbol_source_span(machine.symbol) {
+            Some(span) => diagnostic.with_source_span(span),
+            None => diagnostic,
+        });
     }
 
     for trait_definition in program.traits().iter() {
@@ -991,34 +1041,59 @@ pub(crate) fn reject_duplicate_result_overloads(program: &TypedTrees) -> Result<
         {
             continue;
         }
-        let mut requirement_keys = Vec::new();
-        for requirement in program.trait_machine_signatures(trait_definition).iter() {
-            if requirement.spelling.is_some() {
+        let requirements = program.trait_machine_signatures(trait_definition);
+        if requirements.len() < 2 {
+            continue;
+        }
+        let mut by_name: Vec<(&str, usize)> = requirements
+            .iter()
+            .enumerate()
+            .filter(|(_, requirement)| requirement.spelling.is_none())
+            .map(|(ordinal, requirement)| (requirement.name.as_str(), ordinal))
+            .collect();
+        by_name.sort_unstable();
+        let mut earliest_req: Option<(
+            usize,
+            crate::source_state::type_identity::CallableIdentityId,
+        )> = None;
+        for bucket in by_name.chunk_by(|a, b| a.0 == b.0) {
+            if bucket.len() < 2 {
                 continue;
             }
-            let identity =
-                program.trait_requirement_callable_identity(trait_definition, requirement);
-            if !identity.is_valid() {
-                continue;
+            let mut seen = Vec::with_capacity(bucket.len());
+            for &(_, ordinal) in bucket {
+                if earliest_req.is_some_and(|(first, _)| ordinal >= first) {
+                    break;
+                }
+                let requirement = &requirements[ordinal];
+                let identity =
+                    program.trait_requirement_callable_identity(trait_definition, requirement);
+                if !identity.is_valid() {
+                    continue;
+                }
+                if seen.contains(&identity) {
+                    earliest_req = Some((ordinal, identity));
+                    break;
+                }
+                seen.push(identity);
             }
-            if requirement_keys.contains(&identity) {
-                let dispatch = program.callable_result_dispatch_text(
-                    program.callable_identity_result_dispatch(identity),
-                );
-                let diagnostic = Diagnostic::error(format!(
-                    "duplicate requirement `{}` in trait `{}` with the same parameter signature \
-                     and normalized result-domain set `{dispatch}`",
-                    requirement.name, trait_definition.name,
-                ))
-                .with_refusal_kind(diagnostics::TypingRefusalKind::DuplicateCallableOverload);
-                return Err(
-                    match program.symbols.symbol_source_span(requirement.symbol) {
-                        Some(span) => diagnostic.with_source_span(span),
-                        None => diagnostic,
-                    },
-                );
-            }
-            requirement_keys.push(identity);
+        }
+        if let Some((ordinal, identity)) = earliest_req {
+            let requirement = &requirements[ordinal];
+            let dispatch = program
+                .callable_result_dispatch_text(program.callable_identity_result_dispatch(identity));
+            let diagnostic = Diagnostic::error(format!(
+                "duplicate requirement `{}` in trait `{}` with the same parameter signature \
+                 and normalized result-domain set `{dispatch}`",
+                requirement.name, trait_definition.name,
+            ))
+            .with_refusal_kind(diagnostics::TypingRefusalKind::DuplicateCallableOverload);
+            return Err(
+                match program.symbols.symbol_source_span(requirement.symbol) {
+                    Some(span) => diagnostic.with_source_span(span),
+                    None => diagnostic,
+                },
+            );
         }
     }
     Ok(())

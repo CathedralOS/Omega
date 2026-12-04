@@ -104,10 +104,13 @@ fn prepare_inner(
             ExpressionNode::Call(call) => {
                 result_calls.push(handle);
                 let arguments = program.expression_table.expression_handles(call.arguments);
-                if let Some(definition) = program
-                    .mathematical_definitions()
-                    .iter()
-                    .find(|definition| definition.symbol == call.target_symbol)
+                if call.target_symbol.is_valid()
+                    && program.symbols.get(call.target_symbol).kind
+                        == symbols::SymbolKind::MathematicalDefinition
+                    && let Some(definition) = program
+                        .mathematical_definitions()
+                        .iter()
+                        .find(|definition| definition.symbol == call.target_symbol)
                 {
                     let formals = program.mathematical_parameters(definition.parameters);
                     for (at, &argument) in arguments.iter().enumerate() {
@@ -478,6 +481,7 @@ fn prepare_inner(
                     receiving.land_one(program, field.value, field_type, literal.type_symbol)?;
                 }
             }
+            inner_domain_casts.sort_unstable_by_key(|h| h.arena_index());
             receiving.land_unreceived_domain_casts(program, &domain_casts, &inner_domain_casts)?;
             receiving.complete_unreceived_calls(program, &result_calls)?;
             (
@@ -1043,7 +1047,10 @@ impl<'a> DestinationPreparation<'a> {
         inner_domain_casts: &[ExpressionHandle],
     ) -> Result<(), Diagnostic> {
         for &outermost in domain_casts {
-            if inner_domain_casts.contains(&outermost) {
+            if inner_domain_casts
+                .binary_search_by_key(&outermost.arena_index(), |h| h.arena_index())
+                .is_ok()
+            {
                 continue;
             }
             if self

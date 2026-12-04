@@ -120,6 +120,9 @@ pub fn bound_trait_operator_meanings<'program>(
     let Some(machine) = program.machine_by_own_or_state_symbol(machine_symbol) else {
         return Vec::new();
     };
+    if machine.conformance_bounds.is_empty() && machine.type_parameters.is_empty() {
+        return Vec::new();
+    }
     let bound_scopes = machine.conformance_bounds.iter().filter_map(|bound| {
         let declaration = program.trait_definition_by_symbol(bound.trait_symbol)?;
         let scope = AppliedTraitScope::new(
@@ -417,6 +420,15 @@ pub fn boundary_trait_operator_requirements<'program>(
         .filter(|declaration| {
             declaration.is_boundary
                 && program.trait_type_parameters(declaration).is_empty()
+                && program
+                    .trait_machine_signatures(declaration)
+                    .iter()
+                    .any(|requirement| {
+                        requirement.spelling == Some(spelling)
+                            && program
+                                .state_signature_type_parameters(requirement)
+                                .is_empty()
+                    })
                 && boundary_trait_visible(program, declaration, use_site)
         })
         .flat_map(|declaration| {

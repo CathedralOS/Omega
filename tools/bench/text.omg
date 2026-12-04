@@ -5,10 +5,10 @@
 // guard their multiplication bounds before scaling, falling back to pre-scaled
 // division when inputs are huge.
 
-public const TEXT_BUF_CAP: u64 = 16384;
+public const TEXT_BUF_CAP: u64 = 32768;
 
-public data TextBuf requires len <= 16384 {
-    bytes: [u8; 16384];
+public data TextBuf requires len <= 32768 {
+    bytes: [u8; 32768];
     len: u64;
 }
 
@@ -488,13 +488,13 @@ public machine parse_u64(src: @[u8]) -> ParsedU64 terminates? {
     machine step(src: @[u8], i: u64, acc: u64) -> ParsedU64
     requires i < src.length terminates? {
         let ch: u8 = src[i];
-        transition ch >= 48 && ch <= 57 && acc <= 1844674407370955160 {
+        transition ch >= 48 && ch <= 57 && (acc < 1844674407370955161 || (acc == 1844674407370955161 && ch <= 53)) {
             true -> advance(src, i, acc, ch),
             false -> ParsedU64 { ok: false, value: 0 }
         }
     }
     machine advance(src: @[u8], i: u64, acc: u64, ch: u8) -> ParsedU64
-    requires i < src.length && ch >= 48 && ch <= 57 && acc <= 1844674407370955160 terminates? {
+    requires i < src.length && ch >= 48 && ch <= 57 && (acc < 1844674407370955161 || (acc == 1844674407370955161 && ch <= 53)) terminates? {
         let digit: u64 = (ch - 48) as u64;
         transition { _ -> walk(src, i + 1, (acc * 10) + digit) }
     }
@@ -523,6 +523,67 @@ terminates? {
     terminates? {
         dst[i] = src[i];
         transition { _ -> walk(src, dst, i + 1, limit) }
+    }
+}
+
+// Find first occurrence of `needle` inside `haystack` starting at `start`.
+// Returns `haystack.length` when not found.
+public machine find_subslice(haystack: @[u8], start: u64, needle: @[u8]) -> u64
+requires start <= haystack.length
+ensures result >= start && result <= haystack.length
+terminates? {
+    transition needle.length == 0 || needle.length > haystack.length - start {
+        true -> haystack.length,
+        false -> clamp_res(haystack, start, walk(haystack, start, needle, haystack.length - needle.length))
+    }
+    machine clamp_res(h: @[u8], start: u64, found: u64) -> u64
+    requires start <= h.length
+    ensures result >= start && result <= h.length terminates? {
+        transition found >= start && found <= h.length {
+            true -> found,
+            false -> h.length
+        }
+    }
+    machine walk(h: @[u8], i: u64, n: @[u8], last: u64) -> u64
+    requires last <= h.length && n.length <= h.length && i <= h.length terminates? {
+        transition i <= last && i < h.length && n.length <= h.length - i {
+            true -> check_at(h, i, n, last),
+            false -> h.length
+        }
+    }
+    machine check_at(h: @[u8], i: u64, n: @[u8], last: u64) -> u64
+    requires i < h.length && last <= h.length && n.length <= h.length - i terminates? {
+        transition bytes_eq(@h[i..(i + n.length)], n) {
+            true -> i,
+            false -> walk(h, i + 1, n, last)
+        }
+    }
+}
+
+// Compute MiB/s * 10 (tenths of MiB/s) from `bytes` and `elapsed_ns`.
+public machine mib_per_sec_tenths(bytes: u64, elapsed_ns: u64) -> u64 terminates? {
+    transition elapsed_ns == 0 {
+        true -> 0,
+        false -> with_us(bytes, match elapsed_ns >= 1000 { true -> elapsed_ns / 1000, false -> 1 })
+    }
+    machine with_us(bytes: u64, elapsed_us: u64) -> u64 terminates? {
+        transition elapsed_us > 0 {
+            true -> compute(bytes / 1024, elapsed_us),
+            false -> 0
+        }
+    }
+    machine compute(kib: u64, elapsed_us: u64) -> u64
+    requires elapsed_us > 0 terminates? {
+        transition kib <= 100000000000 && elapsed_us <= 10000000000000 {
+            true -> ((kib * 10000000) / (elapsed_us * 1024)),
+            false -> fallback(kib / elapsed_us)
+        }
+    }
+    machine fallback(q: u64) -> u64 terminates? {
+        transition q <= 100000000000 {
+            true -> ((q * 10000000) / 1024),
+            false -> 18446744073709551615
+        }
     }
 }
 

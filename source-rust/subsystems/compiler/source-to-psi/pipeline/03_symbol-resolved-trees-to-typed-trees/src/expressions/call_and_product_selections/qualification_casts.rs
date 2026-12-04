@@ -200,37 +200,39 @@ pub(crate) fn normalize_qualification_casts_in_cohort(
         updates.push((handle, authored_occurrence, domain.symbol, semantic_id));
     }
 
-    let mut selections = program.authored_declaration_selections().clone();
-    for (_, authored_occurrence, domain, _) in &updates {
-        if !domain.is_valid() {
-            continue;
-        }
-        if let Some(resolved) = selections
-            .get(*authored_occurrence)
-            .and_then(|selection| selection.target().as_resolved().copied())
-        {
-            if resolved.selected_symbol() != *domain {
-                return Err(Diagnostic::error(
-                    "internal compiler error: copied qualification cast changed its domain declaration",
-                )
-                .with_refusal_kind(diagnostics::TypingRefusalKind::DomainMembershipInvalid));
+    if updates.iter().any(|(_, _, domain, _)| domain.is_valid()) {
+        let mut selections = program.authored_declaration_selections().clone();
+        for (_, authored_occurrence, domain, _) in &updates {
+            if !domain.is_valid() {
+                continue;
             }
-            continue;
+            if let Some(resolved) = selections
+                .get(*authored_occurrence)
+                .and_then(|selection| selection.target().as_resolved().copied())
+            {
+                if resolved.selected_symbol() != *domain {
+                    return Err(Diagnostic::error(
+                        "internal compiler error: copied qualification cast changed its domain declaration",
+                    )
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::DomainMembershipInvalid));
+                }
+                continue;
+            }
+            selections
+                .finalize_late_bound(
+                    *authored_occurrence,
+                    AuthoredDeclarationSelectionLateBinding::CheckedDomainMembership,
+                    *domain,
+                )
+                .map_err(|error| {
+                    Diagnostic::error(format!(
+                        "failed to finalize semantic qualification-cast domain custody: {error:?}",
+                    ))
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::DomainMembershipInvalid)
+                })?;
         }
-        selections
-            .finalize_late_bound(
-                *authored_occurrence,
-                AuthoredDeclarationSelectionLateBinding::CheckedDomainMembership,
-                *domain,
-            )
-            .map_err(|error| {
-                Diagnostic::error(format!(
-                    "failed to finalize semantic qualification-cast domain custody: {error:?}",
-                ))
-                .with_refusal_kind(diagnostics::TypingRefusalKind::DomainMembershipInvalid)
-            })?;
+        program.retain_authored_declaration_selections(selections);
     }
-    program.retain_authored_declaration_selections(selections);
 
     for (handle, _, domain, semantic_id) in updates {
         let Some(authored) = program.expression_table.cast_node(handle) else {

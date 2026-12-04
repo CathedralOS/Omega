@@ -33,8 +33,8 @@ mod unit_tests;
 
 pub use certificate::{
     MathematicalCertificate, MathematicalCertificateBatchError, certificate_assumption_closure,
-    certificate_type_signature_prefix, verify_mathematical_certificate,
-    verify_mathematical_certificates,
+    certificate_assumption_closure_count, certificate_type_signature_prefix,
+    verify_mathematical_certificate, verify_mathematical_certificates,
 };
 pub use certificate_abstraction::{
     AbstractedCertificate, AbstractedType, CertificateAbstractionError, MathematicalJudgmentType,

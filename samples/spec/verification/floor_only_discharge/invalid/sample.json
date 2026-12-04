@@ -1,0 +1,6 @@
+{
+  "role": "intended-invalid",
+  "entry": "main.omg",
+  "cli_args": ["--floor-only"],
+  "rejection_contains": ["beyond the required automatic discharge floor"]
+}

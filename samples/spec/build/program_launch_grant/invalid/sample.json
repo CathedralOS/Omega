@@ -1,0 +1,5 @@
+{
+  "role": "intended-invalid",
+  "entry": "build.omg",
+  "rejection_contains": ["ProgramLaunch", "without permission"]
+}

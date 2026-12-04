@@ -1,0 +1,22 @@
+use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/filesystem_authority.omg as fsauth;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "stream_capacity" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path {
+        location: "../subsystems/compiler/foundation"
+    }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path {
+        location: "../subsystems/compiler/psi-to-native"
+    }));
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let reach: [BoundaryServiceReference; 5] = [
+        Build::service::<|fsauth|::FilesystemContentRead>(builder),
+        Build::service::<|fsauth|::FilesystemContentWrite>(builder),
+        Build::service::<|fsauth|::FilesystemMetadataQuery>(builder),
+        Build::service::<|fsauth|::FilesystemMetadataMutation>(builder),
+        Build::service::<|fsauth|::FilesystemNamespaceMutation>(builder)
+    ];
+    _ = |dependency|::add(builder, system, @reach[..]);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+}

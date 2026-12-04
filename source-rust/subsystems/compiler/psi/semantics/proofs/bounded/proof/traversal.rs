@@ -1,9 +1,11 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use arena::BuildIndexHasher;
+
 use super::{
-    AcceptanceBuilder, BTreeSet, ProofError, ProofNode, ProofRule, Proposition, PropositionContext,
-    ValueId, check_node_locally, cites_validated_premise,
+    AcceptanceBuilder, AssumptionScope, BTreeSet, ProofError, ProofNode, ProofRule, Proposition,
+    PropositionContext, ValueId, check_node_locally,
 };
 enum Action<'proof> {
     Enter(&'proof ProofNode),
@@ -18,14 +20,14 @@ enum Action<'proof> {
 
 pub(super) fn check_node(
     context: &PropositionContext,
-    assumptions: &[Proposition],
+    ambient_assumptions: &[Proposition],
     semantic_axioms: &[Proposition],
     machine_parameter_values: &BTreeSet<ValueId>,
     proof: &ProofNode,
     acceptance: &mut AcceptanceBuilder,
 ) -> Result<(), ProofError> {
-    let ambient_count = assumptions.len();
-    let mut assumptions = assumptions.to_vec();
+    let ambient_count = ambient_assumptions.len();
+    let mut local_assumptions: Vec<&Proposition> = Vec::new();
     let mut pending = vec![Action::Enter(proof)];
     // Shared `Arc<ProofNode>` sub-DAGs that cite only ambient assumptions
     // remain valid in every scope, even when first verified inside a branch.
@@ -34,7 +36,7 @@ pub(super) fn check_node(
     // preserves both soundness and accepted-premise tracking.
     let mut scope_stack: Vec<u64> = vec![0];
     let mut next_scope: u64 = 1;
-    let mut verified_in_scope: HashSet<(u64, usize)> = HashSet::new();
+    let mut verified_in_scope: HashSet<(u64, usize), BuildIndexHasher> = HashSet::default();
     let mut uses_local_stack: Vec<bool> = vec![false];
     while let Some(action) = pending.pop() {
         match action {
@@ -48,7 +50,11 @@ pub(super) fn check_node(
                     *uses_local_stack.last_mut().expect("parent frame") = true;
                     continue;
                 }
-                if !cites_validated_premise(proof, &assumptions, semantic_axioms) {
+                let assumptions = AssumptionScope {
+                    ambient: ambient_assumptions,
+                    local: &local_assumptions,
+                };
+                if !assumptions.cites_validated_premise(proof, semantic_axioms) {
                     context
                         .validate(&proof.conclusion)
                         .map_err(ProofError::MalformedProposition)?;
@@ -58,9 +64,13 @@ pub(super) fn check_node(
                 schedule_children(proof, &mut pending)?;
             }
             Action::Post(proof) => {
+                let assumptions = AssumptionScope {
+                    ambient: ambient_assumptions,
+                    local: &local_assumptions,
+                };
                 check_node_locally(
                     context,
-                    &assumptions,
+                    assumptions,
                     semantic_axioms,
                     machine_parameter_values,
                     proof,
@@ -117,18 +127,18 @@ pub(super) fn check_node(
                 }
             }
             Action::PushAssumption(proposition) => {
-                assumptions.push(proposition.clone());
+                local_assumptions.push(proposition);
                 scope_stack.push(next_scope);
                 next_scope += 1;
             }
             Action::PopAssumption => {
-                debug_assert!(assumptions.len() > ambient_count);
-                assumptions.pop().expect("scheduled local assumption");
+                debug_assert!(!local_assumptions.is_empty());
+                local_assumptions.pop().expect("scheduled local assumption");
                 scope_stack.pop().expect("scheduled scope");
             }
         }
     }
-    debug_assert_eq!(assumptions.len(), ambient_count);
+    debug_assert!(local_assumptions.is_empty());
     Ok(())
 }
 

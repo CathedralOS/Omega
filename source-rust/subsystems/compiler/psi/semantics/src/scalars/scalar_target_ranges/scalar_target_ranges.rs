@@ -3,7 +3,7 @@
 mod calls;
 pub use calls::{
     array_extent_literal_conditions, array_extent_literal_conditions_in, layout_call_conditions,
-    layout_call_conditions_in,
+    layout_call_conditions_in, layout_return_conditions, layout_return_conditions_in,
 };
 mod guards;
 mod storage;
