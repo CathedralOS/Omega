@@ -294,6 +294,19 @@ pub fn packed_float_ternary_operand_type<'types>(
         (Dot4F32x1024x2048, PackedFloatRole::Result) => {
             plain_f32_array_type(types, root, 4).map(ScalarType::IeeeFloat)
         }
+        (SincDot2F32x8, PackedFloatRole::FirstInput) => {
+            plain_f32_array_type(types, root, 4096).map(ScalarType::IeeeFloat)
+        }
+        (SincDot2F32x8, PackedFloatRole::SecondInput) => {
+            plain_f32_array_type(types, root, 2056).map(ScalarType::IeeeFloat)
+        }
+        (SincDot2F32x8, PackedFloatRole::ThirdInput) => {
+            packed_array_lane_type(types, root, IntegerSign::Unsigned, 64, 1)
+                .map(ScalarType::Integer)
+        }
+        (SincDot2F32x8, PackedFloatRole::Result) => {
+            plain_f32_array_type(types, root, 2).map(ScalarType::IeeeFloat)
+        }
     }
 }
 

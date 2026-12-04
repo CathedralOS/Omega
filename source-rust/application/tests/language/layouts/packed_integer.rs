@@ -2047,3 +2047,115 @@ terminates?
         }
     }
 }
+
+
+#[test]
+fn vsincdot2_f32x8_matches_reference_bit_for_bit_across_cases_engines_and_targets() {
+    let buf: [f32; 4096] = std::array::from_fn(|i| {
+        let sign = if i % 2 == 0 { 1.0_f32 } else { -1.0_f32 };
+        sign * (((i % 97) as f32) * 0.0173_f32 + 0.113_f32)
+    });
+    let sinc: [f32; 2056] = std::array::from_fn(|i| {
+        let sign = if i % 3 == 0 { -1.0_f32 } else { 1.0_f32 };
+        sign * (((i % 83) as f32) * 0.0119_f32 + 0.071_f32)
+    });
+    let reference = |packed: u64| -> [f32; 2] {
+        let raw_base = (packed & 0xFFFF_FFFF) as usize;
+        let base = raw_base.clamp(4, 4092);
+        let pi = ((packed >> 32) & 0xFF) as usize;
+        let b8: [f32; 8] = std::array::from_fn(|k| buf[base + 3 - k]);
+        let row_sum = |row_off: usize| -> f32 {
+            let p: [f32; 8] = std::array::from_fn(|k| sinc[row_off + k] * b8[k]);
+            let q0 = p[0] + p[4];
+            let q1 = p[1] + p[5];
+            let q2 = p[2] + p[6];
+            let q3 = p[3] + p[7];
+            (q0 + q1) + (q2 + q3)
+        };
+        [row_sum(pi * 8), row_sum(pi * 8 + 8)]
+    };
+
+    let fmt_f32_slice = |xs: &[f32]| -> String {
+        let body = xs
+            .iter()
+            .map(|v| format!("{v:?}f32"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("[{body}]")
+    };
+
+    let cases: [u64; 7] = [
+        4,                              // base=4, pi=0
+        (255u64 << 32) | 4092,          // base=4092, pi=255
+        0,                              // base=0 -> clamp to 4, pi=0
+        (13u64 << 32) | 3,              // base=3 -> clamp to 4, pi=13
+        (255u64 << 32) | 4093,          // base=4093 -> clamp to 4092, pi=255
+        (0x1234u64 << 32) | 999_999,    // base=999999 -> 4092, pi masked to 0x34
+        (127u64 << 32) | 1234,          // interior typical case
+    ];
+    let mut checks = String::new();
+    let mut conds = Vec::new();
+    for (idx, &packed) in cases.iter().enumerate() {
+        let exp = reference(packed);
+        checks.push_str(&format!(
+            "    let idx_{idx}: [u64; 1] = [{packed}u64];\n\
+             \x20   let mutable out_{idx}: [f32; 2];\n\
+             \x20   asm {{ vsincdot2_f32x8 out_{idx}, buf, sinc, idx_{idx} }}\n\
+             \x20   let ok_{idx}: bool = out_{idx}[0] == {e0:?}f32 && out_{idx}[1] == {e1:?}f32;\n",
+            e0 = exp[0],
+            e1 = exp[1],
+        ));
+        conds.push(format!("ok_{idx}"));
+    }
+
+    let source = format!(
+        r#"
+public machine main() crashes? Trap
+terminates?
+{{
+    let buf: [f32; 4096] = {buf_lit};
+    let sinc: [f32; 2056] = {sinc_lit};
+{checks}
+    transition {all_ok} {{
+        true -> done(),
+        false -> wrong()
+    }}
+    machine done() {{}}
+    machine wrong() crashes Trap {{ crash Trap; }}
+}}
+"#,
+        buf_lit = fmt_f32_slice(&buf),
+        sinc_lit = fmt_f32_slice(&sinc),
+        checks = checks,
+        all_ok = conds.join(" && "),
+    );
+
+    assert_silent_return_under_each_selection(&source);
+
+    let scratch = selected_project_source(&source, &[]);
+    let (output, report) = observations::run(&scratch, &["--every-validator"], &["build.omg"]);
+    assert!(
+        output.status.success(),
+        "--every-validator build failed: {report}"
+    );
+
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(&source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) =
+                observations::run(&scratch, &["--target", target], &["build.omg"]);
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}

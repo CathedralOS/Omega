@@ -411,6 +411,11 @@ impl<'t> Program<'t> {
             PackedIntegerPrimitive::FmaF32x8 => crate::body::PackedIntegerOperation::FloatTernary(
                 semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x8,
             ),
+            PackedIntegerPrimitive::SincDot2F32x8 => {
+                crate::body::PackedIntegerOperation::FloatTernary(
+                    semantic_vocabulary::PackedFloatTernaryOperation::SincDot2F32x8,
+                )
+            }
             PackedIntegerPrimitive::SplatF32x8 => crate::body::PackedIntegerOperation::FloatUnary(
                 semantic_vocabulary::PackedFloatUnaryOperation::SplatF32x8,
             ),

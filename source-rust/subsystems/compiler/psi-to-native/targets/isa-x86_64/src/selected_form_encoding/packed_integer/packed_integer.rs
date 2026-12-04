@@ -1700,6 +1700,7 @@ pub(super) fn encode(
         | Kind::PackedDot1F32x64
         | Kind::PackedDot4F32x1024x2048
         | Kind::PackedStepUpF32x64
+        | Kind::PackedSincDot2F32x8
     ) {
         return avx2_dot::encode(physical, kind, alternative, operands);
     }
@@ -1724,6 +1725,7 @@ pub(super) fn validate(
         | Kind::PackedDot1F32x64
         | Kind::PackedDot4F32x1024x2048
         | Kind::PackedStepUpF32x64
+        | Kind::PackedSincDot2F32x8
     ) {
         return avx2_dot::validate(physical, kind, alternative, operands, bytes);
     }

@@ -311,6 +311,7 @@ field!(
         semantic_vocabulary::PackedFloatTernaryOperation::Dot1F32x64 => bytes.u8(1),
         semantic_vocabulary::PackedFloatTernaryOperation::Dot4F32x1024x2048 => bytes.u8(2),
         semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x8 => bytes.u8(3),
+        semantic_vocabulary::PackedFloatTernaryOperation::SincDot2F32x8 => bytes.u8(4),
     }
 );
 field!(

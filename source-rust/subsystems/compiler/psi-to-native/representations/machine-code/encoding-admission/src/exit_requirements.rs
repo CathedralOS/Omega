@@ -938,6 +938,20 @@ fn validate_non_return_effects(
                 && effects.external_operand_writes == [4, 5, 6]
         }
         (
+            SelectedInstructionKind::PackedSincDot2F32x8,
+            MachineEncodedMemoryEffect::PackedTernary16BytesV1 {
+                a_pointer_operand: 0,
+                b_pointer_operand: 1,
+                c_pointer_operand: 2,
+                destination_pointer_operand: 3,
+            },
+            None,
+        ) => {
+            effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
+                && effects.external_operand_reads == [0, 1, 2, 3]
+                && effects.external_operand_writes == [4, 5]
+        }
+        (
             SelectedInstructionKind::PackedShuffleGeneralI16x8 { .. },
             MachineEncodedMemoryEffect::PackedBinary16BytesV1 {
                 left_pointer_operand: 0,

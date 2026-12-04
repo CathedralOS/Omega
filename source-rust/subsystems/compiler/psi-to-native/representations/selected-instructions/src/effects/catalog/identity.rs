@@ -500,6 +500,7 @@ macro_rules! effect_tag_arms {
             $enum::PackedFmaF32x8Reg => 414,
             $enum::PackedHsumF32x8ToF32Reg => 415,
             $enum::PackedStepUpF32x64 => 416,
+            $enum::PackedSincDot2F32x8 => 417,
             $enum::CopyBytes => 59,
             $enum::ScanByteSequence => 233,
             $enum::LoadEncodedScalar => 236,

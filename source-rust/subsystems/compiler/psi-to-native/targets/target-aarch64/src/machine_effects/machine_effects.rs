@@ -269,6 +269,7 @@ fn declaration(
             MachineSemanticKind::PackedFmaF32x4
                 | MachineSemanticKind::PackedDot1F32x64
                 | MachineSemanticKind::PackedDot4F32x1024x2048
+                | MachineSemanticKind::PackedSincDot2F32x8
         ) {
             MachineMemoryEffect::PackedTernary16BytesV1
         } else if matches!(
@@ -385,6 +386,7 @@ fn declaration(
                 | MachineSemanticKind::PackedDot1F32x64
                 | MachineSemanticKind::PackedDot4F32x1024x2048
                 | MachineSemanticKind::PackedStepUpF32x64
+                | MachineSemanticKind::PackedSincDot2F32x8
                 | MachineSemanticKind::PackedAbsDiffI16x8
                 | MachineSemanticKind::PackedMulI16x8
                 | MachineSemanticKind::PackedTblU8x16
@@ -907,6 +909,26 @@ fn encoded_effects(
             effects.implicit_unit_clobbers = clobbers;
             effects
         }
+        S::PackedSincDot2F32x8 => {
+            let mut effects = memory(
+                vec![0, 1, 2, 3],
+                vec![4, 5],
+                MachineEncodedMemoryEffect::PackedTernary16BytesV1 {
+                    a_pointer_operand: 0,
+                    b_pointer_operand: 1,
+                    c_pointer_operand: 2,
+                    destination_pointer_operand: 3,
+                },
+            );
+            let mut clobbers = units("q0")?;
+            for name in ["q1", "q2", "q3", "nzcv"] {
+                clobbers.extend(units(name)?);
+            }
+            clobbers.sort_unstable();
+            clobbers.dedup();
+            effects.implicit_unit_clobbers = clobbers;
+            effects
+        }
         S::PackedShuffleGeneralI16x8 => {
             let mut effects = memory(
                 vec![0, 1, 2],
@@ -1346,6 +1368,7 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
         MachineSemanticKind::PackedDot1F32x64 => MachineSizeKnowledge::ExactBytes(228),
         MachineSemanticKind::PackedDot4F32x1024x2048 => MachineSizeKnowledge::ExactBytes(84),
         MachineSemanticKind::PackedStepUpF32x64 => MachineSizeKnowledge::ExactBytes(212),
+        MachineSemanticKind::PackedSincDot2F32x8 => MachineSizeKnowledge::ExactBytes(136),
         MachineSemanticKind::PackedUdotU8x16ToU32x4Reg
         | MachineSemanticKind::PackedFmaF32x4Reg
         | MachineSemanticKind::PackedMulAddI32x4Reg

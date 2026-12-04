@@ -195,6 +195,26 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
             true
         }
         (
+            MachineEncodedMemoryEffect::PackedTernary16BytesV1 {
+                a_pointer_operand: 0,
+                b_pointer_operand: 1,
+                c_pointer_operand: 2,
+                destination_pointer_operand: 3,
+            },
+            MachineEncodedStackEffect::UnchangedV1,
+            MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
+        ) if declaration.semantic == MachineSemanticKind::PackedSincDot2F32x8
+            && declaration.memory == crate::MachineMemoryEffect::PackedTernary16BytesV1
+            && declaration.trap == MayArchitecturalFaultV1
+            && encoded.control == MachineEncodedControlEffect::FallThroughV1
+            && encoded.external_operand_reads == [0, 1, 2, 3]
+            && encoded.external_operand_writes == [4, 5]
+            && positional_roster(constraint, 4, 6)
+            && implicit_roster_matches(encoded, constraint) =>
+        {
+            true
+        }
+        (
             MachineEncodedMemoryEffect::PackedBinary16BytesV1 {
                 left_pointer_operand: 0,
                 right_pointer_operand: 1,
