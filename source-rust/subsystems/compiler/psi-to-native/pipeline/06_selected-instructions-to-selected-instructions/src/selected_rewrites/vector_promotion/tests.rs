@@ -4350,3 +4350,279 @@ fn folds_quad_external_load32_and_splat_to_packed_f32x4_on_x86_64_and_aarch64() 
         );
     }
 }
+
+#[test]
+fn late_vzeroupper_placement_inserts_before_calls_and_returns_only_for_vector256() {
+    use selected_instructions::{SelectedCallTarget, SelectedSuccessor, SelectedSuccessorRole};
+
+    let env =
+        register_environment::baseline_target_register_environment(NativeTarget::windows_x64())
+            .unwrap();
+    let keys = env.selected_keys();
+    let load256_key = keys.packed_load_256.expect("x86-64 packed_load_256");
+    let store256_key = keys.packed_store_256.expect("x86-64 packed_store_256");
+    let add256_key = keys.packed_add_f32x8_reg.expect("x86-64 packed_add_f32x8_reg");
+    let load128_key = keys.packed_load_128.expect("x86-64 packed_load_128");
+    let store128_key = keys.packed_store_128.expect("x86-64 packed_store_128");
+    let vzeroupper_key = keys.vzeroupper.expect("x86-64 vzeroupper");
+    let call_key = keys.call_unit[0];
+    let jump_key = keys.jump;
+    let ret_key = keys.return_unit;
+
+    let load256_row = env.constraint(load256_key).unwrap();
+    let store256_row = env.constraint(store256_key).unwrap();
+    let add256_row = env.constraint(add256_key).unwrap();
+    let load128_row = env.constraint(load128_key).unwrap();
+    let store128_row = env.constraint(store128_key).unwrap();
+    let vzeroupper_row = env.constraint(vzeroupper_key).unwrap();
+    let call_row = env.constraint(call_key).unwrap();
+
+    let gpr_class = load256_row.operands[0].class;
+    let vec256_class = load256_row.operands[1].class;
+    let vec128_class = load128_row.operands[1].class;
+    let u128_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 128).unwrap());
+    let callee = SelectedCallTarget::Machine(MachineId::new(2).unwrap());
+
+    let mk = |id: u32,
+              kind: SelectedInstructionKind,
+              key: register_model::RegisterConstraintKey,
+              row: &RegisterInstructionConstraint,
+              ops: &[VirtualRegisterId]| {
+        SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: key,
+            operands: ops
+                .iter()
+                .enumerate()
+                .map(|(i, &v)| op_from(row, i, v))
+                .collect(),
+            implicit_uses: row.implicit_uses.clone(),
+            implicit_defs: row.implicit_defs.clone(),
+            clobbers: row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        }
+    };
+
+    // 1. VECTOR256-using function with:
+    //    - Block 0 (loop body): PackedLoad256 -> PackedAddF32x8Reg -> PackedStore256 -> Jump Block 1
+    //    - Block 1 (exit): CallUnit -> ReturnUnit
+    let ptr = VirtualRegisterId(0);
+    let v_a = VirtualRegisterId(1);
+    let v_sum = VirtualRegisterId(2);
+    let vregs256 = vec![
+        VirtualRegister {
+            id: ptr,
+            class: gpr_class,
+            scalar_type: i64_ty(),
+            origin: VirtualRegisterOrigin::EntryParameter {
+                source_value: ValueId::new(1).unwrap(),
+                parameter_index: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: v_a,
+            class: vec256_class,
+            scalar_type: u128_ty,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(0),
+                operand: 1,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: v_sum,
+            class: vec256_class,
+            scalar_type: u128_ty,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(1),
+                operand: 2,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+    ];
+    let mut func256 = base_function(vec![], vregs256, vec![], SelectedInstructionId(10), ret_key);
+    func256.blocks = vec![
+        SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+            instructions: vec![
+                mk(
+                    0,
+                    SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
+                    load256_key,
+                    load256_row,
+                    &[ptr, v_a],
+                ),
+                mk(
+                    1,
+                    SelectedInstructionKind::PackedAddF32x8Reg,
+                    add256_key,
+                    add256_row,
+                    &[v_a, v_a, v_sum],
+                ),
+                mk(
+                    2,
+                    SelectedInstructionKind::PackedStore256 { byte_offset: 0 },
+                    store256_key,
+                    store256_row,
+                    &[ptr, v_sum],
+                ),
+            ],
+            terminator: SelectedTerminator::Jump {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(3),
+                    kind: SelectedInstructionKind::Jump,
+                    constraint: jump_key,
+                    operands: vec![],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                successor: SelectedSuccessor {
+                    block: SelectedBlockId(1),
+                    role: SelectedSuccessorRole::Semantic,
+                    source_target: BlockId::new(2).unwrap(),
+                    psi_edge: Some(EdgeId::new(1).unwrap()),
+                    structural_case: None,
+                    bindings: vec![],
+                    structural_bindings: vec![],
+                    work: vec![],
+                },
+            },
+        },
+        SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+            instructions: vec![mk(
+                4,
+                SelectedInstructionKind::CallUnit { target: callee },
+                call_key,
+                call_row,
+                &[],
+            )],
+            terminator: SelectedTerminator::Return {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(5),
+                    kind: SelectedInstructionKind::ReturnUnit,
+                    constraint: ret_key,
+                    operands: vec![],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                psi_return_edge: EdgeId::new(2).unwrap(),
+            },
+        },
+    ]
+    .into();
+
+    promote_and_simplify(std::slice::from_mut(&mut func256), &env).unwrap();
+
+    // Loop body block 0 must contain ZERO VZeroUpper instructions.
+    assert!(
+        !func256.blocks[0]
+            .instructions
+            .iter()
+            .any(|i| i.kind == SelectedInstructionKind::VZeroUpper),
+        "loop body must not contain VZeroUpper: {:?}",
+        func256.blocks[0]
+            .instructions
+            .iter()
+            .map(|i| i.kind)
+            .collect::<Vec<_>>()
+    );
+
+    // Exit block 1 must have: VZeroUpper -> CallUnit -> VZeroUpper (before Return).
+    let b1_kinds: Vec<_> = func256.blocks[1]
+        .instructions
+        .iter()
+        .map(|i| i.kind)
+        .collect();
+    assert_eq!(
+        b1_kinds,
+        vec![
+            SelectedInstructionKind::VZeroUpper,
+            SelectedInstructionKind::CallUnit { target: callee },
+            SelectedInstructionKind::VZeroUpper,
+        ]
+    );
+    for inst in &func256.blocks[1].instructions {
+        if inst.kind == SelectedInstructionKind::VZeroUpper {
+            assert_eq!(inst.constraint, vzeroupper_key);
+            assert_eq!(inst.clobbers, vzeroupper_row.clobbers);
+            assert_eq!(inst.clobbers.len(), 16);
+        }
+    }
+
+    // 2. VECTOR128-only function with CallUnit and Return must receive ZERO VZeroUpper instructions.
+    let v128 = VirtualRegisterId(1);
+    let vregs128 = vec![
+        VirtualRegister {
+            id: ptr,
+            class: gpr_class,
+            scalar_type: i64_ty(),
+            origin: VirtualRegisterOrigin::EntryParameter {
+                source_value: ValueId::new(1).unwrap(),
+                parameter_index: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: v128,
+            class: vec128_class,
+            scalar_type: u128_ty,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(0),
+                operand: 1,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+    ];
+    let mut func128 = base_function(
+        vec![],
+        vregs128,
+        vec![
+            mk(
+                0,
+                SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+                load128_key,
+                load128_row,
+                &[ptr, v128],
+            ),
+            mk(
+                1,
+                SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+                store128_key,
+                store128_row,
+                &[ptr, v128],
+            ),
+            mk(
+                2,
+                SelectedInstructionKind::CallUnit { target: callee },
+                call_key,
+                call_row,
+                &[],
+            ),
+        ],
+        SelectedInstructionId(3),
+        ret_key,
+    );
+    promote_and_simplify(std::slice::from_mut(&mut func128), &env).unwrap();
+    assert!(
+        !func128
+            .blocks
+            .iter()
+            .flat_map(|b| b.instructions.iter())
+            .any(|i| i.kind == SelectedInstructionKind::VZeroUpper),
+        "VECTOR128-only function must not receive VZeroUpper"
+    );
+}
