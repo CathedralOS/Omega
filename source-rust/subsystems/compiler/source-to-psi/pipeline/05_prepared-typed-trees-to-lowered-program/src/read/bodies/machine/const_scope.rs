@@ -106,6 +106,18 @@ impl<'t> Program<'t> {
             .requirement_parameters(id, requirement)?
             .iter()
             .filter_map(|parameter| match parameter.kind {
+                // A `const` binder whose carrier names a trait is a static
+                // record parameter, never a scalar input.
+                TypeParameterKind::Const { type_reference }
+                    if typed
+                        .static_record_schema(
+                            type_reference,
+                            typed.symbols.get(parameter.symbol).parent,
+                        )
+                        .is_some() =>
+                {
+                    None
+                }
                 TypeParameterKind::Const { type_reference }
                 | TypeParameterKind::Value { type_reference } => {
                     Some((parameter.symbol, type_reference))

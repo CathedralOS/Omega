@@ -454,7 +454,19 @@ pub(super) fn apply_requirement(
         )?
     };
     if let Some(closed) = selected {
-        site.enter(program, closed);
+        // A runtime-capable value binder keeps ordinary argument semantics
+        // (build/provider_selection.md): the closed requirement takes it as a
+        // leading formal, and the call passes the value it named.
+        let runtime_subjects = program
+            .expression_table
+            .static_machine_application_bindings(applied.application)
+            .iter()
+            .filter_map(|binding| match binding.value {
+                StaticMachineBindingValue::RuntimeValue { subject, .. } => Some(subject),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        site.enter_with_runtime_arguments(program, closed, &runtime_subjects);
     }
     Ok(())
 }

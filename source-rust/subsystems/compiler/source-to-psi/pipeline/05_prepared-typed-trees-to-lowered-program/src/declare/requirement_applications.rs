@@ -220,8 +220,11 @@ impl RequirementApplicationSource {
                         value,
                     });
                 }
-                StaticMachineBindingValue::RuntimeValue { .. }
-                | StaticMachineBindingValue::Proof(_) => {
+                // A runtime-capable value binder keeps ordinary argument
+                // semantics (build/provider_selection.md): the call passes it
+                // as a leading formal, so it selects no static operand here.
+                StaticMachineBindingValue::RuntimeValue { .. } => {}
+                StaticMachineBindingValue::Proof(_) => {
                     return Err("a closed requirement binds an unsupported static operand");
                 }
             }

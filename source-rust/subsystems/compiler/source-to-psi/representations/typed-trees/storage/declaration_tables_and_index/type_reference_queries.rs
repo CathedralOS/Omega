@@ -359,6 +359,13 @@ impl TypedTrees {
                 | TypeParameterKind::Value { type_reference },
                 StaticMachineBindingValue::Const(actual),
             ) => {
+                // The binding retained the very operand the argument names.
+                if source_owner == binding_owner
+                    && argument.type_reference.is_valid()
+                    && argument.type_reference == *actual
+                {
+                    return true;
+                }
                 if self.is_closed_aggregate_operand(*type_reference, argument) {
                     let Ok(bound) = self.static_operand_from_type_reference(*actual) else {
                         return false;
@@ -456,6 +463,12 @@ impl TypedTrees {
             | (TypeParameterKind::Implementation, StaticMachineBindingValue::Conformance(actual)) => {
                 self.same_static_machine_operand(argument, source_owner, actual, binding_owner)
             }
+            // A runtime-capable binder retains the local it was given; the
+            // call passes that local as an ordinary argument.
+            (
+                TypeParameterKind::Value { .. },
+                StaticMachineBindingValue::RuntimeValue { subject, .. },
+            ) => subject.is_valid() && argument.symbol == *subject,
             (TypeParameterKind::Machine { .. }, StaticMachineBindingValue::Machine(actual)) => {
                 // Executable callable selections can name the machine or
                 // its entry. Declaration-only operands keep their exact

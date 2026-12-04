@@ -263,6 +263,10 @@ impl CallableApplication {
                     .collect::<Result<Vec<_>, _>>()?;
             }
             applied.parameters = self.parameters(program, (&parameters).into())?;
+            // A runtime value binder becomes a leading ordinary formal, as in
+            // the specialized body that serves this application, so the
+            // caller supplies it before the authored arguments.
+            let mut runtime_formals = Vec::new();
             for (declared, applied_parameter) in program
                 .state_signature_type_parameters(declared)
                 .iter()
@@ -282,17 +286,23 @@ impl CallableApplication {
                 else {
                     return Err("runtime requirement projection is not a Value binder");
                 };
-                program.state_parameters.append_to_span(
-                    &mut applied.parameters,
-                    signature::StateParameter {
-                        symbol: applied_parameter.symbol,
-                        name: applied_parameter.name,
-                        type_reference,
-                        is_const: false,
-                        is_mutable: false,
-                        relevance: language_core::BindingRelevance::Relevant,
-                    },
-                );
+                runtime_formals.push(signature::StateParameter {
+                    symbol: applied_parameter.symbol,
+                    name: applied_parameter.name,
+                    type_reference,
+                    is_const: false,
+                    is_mutable: false,
+                    relevance: language_core::BindingRelevance::Relevant,
+                });
+            }
+            if !runtime_formals.is_empty() {
+                let authored = program
+                    .state_parameters
+                    .span_or_empty(applied.parameters)
+                    .to_vec();
+                applied.parameters = program
+                    .state_parameters
+                    .insert_many(runtime_formals.into_iter().chain(authored));
             }
             applied.return_type = self.type_reference(program, declared.return_type)?;
             applied.contracts = HandleSpan::empty();

@@ -332,14 +332,14 @@ impl<'program> Program<'program> {
         let typed = self.typed;
         let symbol = declaration.symbol;
         self.admitted_declarations.include(symbol);
-        let position = match self
+        if self
             .static_contracts
             .schemas
             .binary_search_by_key(&key(symbol), |schema| key(schema.declaration))
+            .is_ok()
         {
-            Ok(_) => return Ok(true),
-            Err(position) => position,
-        };
+            return Ok(true);
+        }
         if declaration.is_boundary {
             schema_local_shape(typed, context, declaration)?;
             if !declaration.requires.is_empty() {
@@ -577,6 +577,21 @@ impl<'program> Program<'program> {
                 envelope,
             });
         }
+        // Reading a requirement can form another schema first (a `const`
+        // binder whose carrier names a trait), which moves this row's slot.
+        let position = match self
+            .static_contracts
+            .schemas
+            .binary_search_by_key(&key(symbol), |schema| key(schema.declaration))
+        {
+            Ok(_) => {
+                return Err(crate::read::unavailable(
+                    context,
+                    "trait schema formed itself while reading its requirements",
+                ));
+            }
+            Err(position) => position,
+        };
         self.static_contracts.schemas.insert(
             position,
             SourceSchema {

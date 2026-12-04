@@ -291,7 +291,7 @@ pub(super) fn specialize_application(
     )
 }
 
-fn specialize_application_with_mode(
+pub(super) fn specialize_application_with_mode(
     program: &mut TypedTrees,
     callee: SymbolHandle,
     parameters: &[crate::source_state::data::TypeParameter],

@@ -570,8 +570,31 @@ impl<'t> Program<'t> {
         id: MachineId,
         requirement: &StateSignature,
     ) -> Checked<Vec<ValueBinder>> {
+        // A `const` binder whose carrier names a trait is a static record
+        // parameter, never a scalar input. A requirement header read on its
+        // own owns no record binding; a body that calls through the record
+        // reads it in that body's own generic form.
+        let records = self
+            .requirement_parameters(id, requirement)?
+            .into_iter()
+            .filter_map(|parameter| match parameter.kind {
+                crate::source_state::data::TypeParameterKind::Const { type_reference }
+                    if self
+                        .typed
+                        .static_record_schema(
+                            type_reference,
+                            self.typed.symbols.get(parameter.symbol).parent,
+                        )
+                        .is_some() =>
+                {
+                    Some(parameter.symbol)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
         self.requirement_value_sources(id, requirement)?
             .into_iter()
+            .filter(|(symbol, _)| !records.contains(symbol))
             .map(|(symbol, source)| self.static_value_binder(id, symbol, source))
             .collect()
     }

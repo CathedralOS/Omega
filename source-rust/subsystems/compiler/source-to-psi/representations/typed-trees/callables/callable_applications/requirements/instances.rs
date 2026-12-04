@@ -433,10 +433,18 @@ impl TypedTrees {
                             "closed requirement call has no logical evidence admission receipt",
                         );
                     }
-                    StaticMachineBindingValue::RuntimeValue { .. } => {
-                        return Err(
-                            "closed requirement call has no runtime value argument admission receipt",
-                        );
+                    // The value itself is an ordinary leading argument of
+                    // the call; the binding retains only its carrier.
+                    StaticMachineBindingValue::RuntimeValue {
+                        type_reference,
+                        subject,
+                        ..
+                    } => {
+                        if !self.contains_type_reference(*type_reference)
+                            || !self.symbols.symbols().nodes().is_valid(*subject)
+                        {
+                            return Err("closed requirement call has a stale runtime value");
+                        }
                     }
                 }
             }

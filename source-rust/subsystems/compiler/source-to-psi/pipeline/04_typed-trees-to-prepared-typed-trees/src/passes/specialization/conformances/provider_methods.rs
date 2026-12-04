@@ -1,7 +1,7 @@
 //! Prepare the selected implementation of a generic boundary method for each
 //! argument tuple used by that method's callers.
 
-use super::application::specialize_application;
+use super::application::specialize_application_with_mode;
 use super::{GeneratedMachines, symbol_order};
 use crate::source_state::TypedTrees;
 use crate::source_state::trait_definition::AppliedTraitScope;
@@ -13,31 +13,47 @@ use typed_trees::static_operand_binding::Stop;
 pub(super) struct SelectedMethods {
     providers: Vec<(SymbolHandle, SymbolHandle, SymbolHandle)>,
     prepared: HashSet<(SymbolHandle, SymbolHandle)>,
+    seen_conformances: usize,
 }
 
 impl SelectedMethods {
     pub(super) fn new(program: &TypedTrees, selections: &[crate::SelectedProvider]) -> Self {
-        let mut providers = Vec::new();
         let mut selected = selections
             .iter()
             .map(|selection| program.implementation_value_head(selection.declaration))
             .collect::<Vec<_>>();
-        // A call names an ordinary conformance itself, `Local::keep::<u8>(x)`
-        // or through a binder it was given. Its generic member is entered at
-        // the call's own closed application, as a selected provider's is.
-        selected.extend(
-            program
-                .conformances()
-                .iter()
-                .filter(|conformance| {
-                    conformance.type_parameters.is_empty()
-                        && conformance.lifetime_parameters.is_empty()
-                        && program
-                            .trait_definition_by_symbol(conformance.trait_symbol)
-                            .is_some_and(|declaration| !declaration.is_boundary)
-                })
-                .map(|conformance| program.implementation_value_head(conformance.symbol)),
-        );
+        selected.extend(Self::ordinary_conformances(program, 0));
+        let mut methods = Self {
+            providers: Vec::new(),
+            prepared: HashSet::new(),
+            seen_conformances: program.conformances().len(),
+        };
+        methods.add_providers(program, selected);
+        methods
+    }
+
+    /// A call names an ordinary conformance itself, `Local::keep::<u8>(x)`
+    /// or through a binder it was given. Its generic member is entered at
+    /// the call's own closed application, as a selected provider's is. A
+    /// generic implementation closed during specialization (`Second<Cell>`
+    /// selected through `const Implementation: Choose<Cell>`) joins here.
+    fn ordinary_conformances(program: &TypedTrees, from: usize) -> Vec<SymbolHandle> {
+        program
+            .conformances()
+            .iter()
+            .skip(from)
+            .filter(|conformance| {
+                conformance.type_parameters.is_empty()
+                    && conformance.lifetime_parameters.is_empty()
+                    && program
+                        .trait_definition_by_symbol(conformance.trait_symbol)
+                        .is_some_and(|declaration| !declaration.is_boundary)
+            })
+            .map(|conformance| program.implementation_value_head(conformance.symbol))
+            .collect()
+    }
+
+    fn add_providers(&mut self, program: &TypedTrees, mut selected: Vec<SymbolHandle>) {
         selected.sort_unstable_by_key(|symbol| symbol_order(*symbol));
         selected.dedup();
         for symbol in selected {
@@ -45,22 +61,21 @@ impl SelectedMethods {
                 continue;
             };
             for row in &provider.rows {
+                let entry = (row.requirement, symbol, row.realization_machine);
                 if program
                     .machine_by_symbol(row.realization_machine)
                     .is_some_and(|machine| {
                         !machine.type_parameters.is_empty()
                             || !machine.conformance_bounds.is_empty()
                     })
+                    && !self.providers.contains(&entry)
                 {
-                    providers.push((row.requirement, symbol, row.realization_machine));
+                    self.providers.push(entry);
                 }
             }
         }
-        providers.sort_unstable_by_key(|&(requirement, _, _)| symbol_order(requirement));
-        Self {
-            providers,
-            prepared: HashSet::new(),
-        }
+        self.providers
+            .sort_unstable_by_key(|&(requirement, _, _)| symbol_order(requirement));
     }
 
     pub(super) fn prepare_applications(
@@ -68,6 +83,9 @@ impl SelectedMethods {
         program: &mut TypedTrees,
         generated: &mut GeneratedMachines,
     ) -> Result<(), Vec<Diagnostic>> {
+        let added = Self::ordinary_conformances(program, self.seen_conformances);
+        self.seen_conformances = program.conformances().len();
+        self.add_providers(program, added);
         if self.providers.is_empty() {
             return Ok(());
         }
@@ -127,13 +145,14 @@ impl SelectedMethods {
                 .expression_table
                 .static_machine_application_mut(application)
                 .lexical_owner = owner;
-            specialize_application(
+            specialize_application_with_mode(
                 program,
                 member,
                 &parameters,
                 application,
                 &mut arguments,
                 generated,
+                true,
             )
             .map_err(|reason| {
                 let detail = match reason {

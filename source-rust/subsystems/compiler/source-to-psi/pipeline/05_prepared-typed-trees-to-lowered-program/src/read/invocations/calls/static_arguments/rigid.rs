@@ -237,14 +237,46 @@ impl<'t> Program<'t> {
                 source,
             )?
         } else {
-            let binders = self.requirement_binders(id, requirement)?;
+            // A const record call reads its member's prepared signature
+            // below. When the member has value binders of its own
+            // (`Implementation::choose::<7u32, Index>`), the call's closed
+            // application binds them at the requirement template, and this
+            // body's own binders stand for themselves.
+            let record_member = record
+                .as_ref()
+                .and_then(|(receiver, position, _)| {
+                    self.record_parameter(*receiver)
+                        .and_then(|binding| binding.signatures.get(*position))
+                })
+                .cloned();
+            let closed_template = self
+                .typed
+                .closed_requirement_application(requirement.symbol)
+                .map(|closed| closed.template);
+            let (binders, declaration, rigid) = match (record_member, closed_template) {
+                (Some(member), Some(template))
+                    if !self
+                        .typed
+                        .state_signature_type_parameters(&member)
+                        .is_empty() =>
+                {
+                    (self.requirement_binders(id, &member)?, template, true)
+                }
+                // An open record call in a generic body keeps this body's
+                // own binders as its inputs.
+                (member, _) => (
+                    self.requirement_binders(id, requirement)?,
+                    requirement.symbol,
+                    member.is_some(),
+                ),
+            };
             let value_arguments = self.static_value_arguments(
                 id,
                 &binders,
-                requirement.symbol,
+                declaration,
                 application,
                 authored_arguments,
-                false,
+                rigid,
             )?;
             CallableParameterArguments {
                 types: Vec::new(),

@@ -734,10 +734,21 @@ impl TypedTrees {
             if !live(parameter.symbol) || binding.parameter != parameter.symbol {
                 return Err("a closed requirement identity binds another parameter".into());
             }
-            let (kind, _) = portable_machine_applications::static_binding_operand(
-                &parameter.kind,
-                &binding.value,
-            )?;
+            // Instances are shared per runtime carrier, so the identity reads
+            // only the carrier of the call that first closed this one.
+            let carrier = match binding.value {
+                crate::source_state::static_applications::StaticMachineBindingValue::RuntimeValue {
+                    type_reference,
+                    ..
+                } => crate::source_state::static_applications::StaticMachineBindingValue::RuntimeValue {
+                    type_reference,
+                    subject: symbols::SymbolHandle::invalid(),
+                    expression: crate::source_state::expression::ExpressionHandle::invalid(),
+                },
+                ref value => value.clone(),
+            };
+            let (kind, _) =
+                portable_machine_applications::static_binding_operand(&parameter.kind, &carrier)?;
             if matches!(
                 application.local_arguments[ordinal],
                 crate::source_state::RequirementLocalArgument::RuntimeValue { .. }

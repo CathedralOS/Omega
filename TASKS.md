@@ -174,7 +174,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 10 samples: "machine … has an uncovered Trap crash; publish a same-cause … route whose guard covers this site. (no proof found from the facts available here: the g…". Families: `build_target_provider` 9, `inferred_record_equation_call` 1.
   - 10 samples: "not supported yet: boundary call needs its structural qualification proof". Families: `opaque_closed_carrier_exchange` 9, `linear_routed_label` 1.
   - 10 samples: "not supported yet: machine generic machine read without arguments: …". Families: `indexed_recoverable_replacement_window` 9, `probes/selector_once` 1.
-  - 18 samples: "runtime value … cannot be bound to … in a static-only application". Families: `selected_value_application` 16, `runtime_count_index` 2.
   - 9 samples: "not supported yet: declaration holding a call whose static arguments no pass specializes yet: closed requirement operand omits a nominal telescope". Families: `foreign_nested_record_backing` 9.
   - 9 samples: "this value has scalar carrier … but the parameter it is passed for requires …: there is no implicit scalar conversion at a receiving type". Families: `generic_requirement_statement_call` 9.
   - 8 samples: "cannot prove the value of this cast is in the domain it adds". Families: `fixed_layout_bit_observation` 8.
@@ -191,7 +190,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 3 samples: "not supported yet: exact arithmetic". Families: `narrow_to_narrow_truncation_64to8_mask_bound` 3.
   - 3 samples: "not supported yet: expression const". Families: `domain_carrier_identity` 2, `checked_asm_nominal_predicate` 1.
   - `foreign_retained_shared_borrow`: `local` and nine controls now take their `Buffer` root from the admitted `BufferRoots` provider instead of minting it with a cast. `local`, `raw_same_carrier` and `resident_whole_move` check. `controls/enclosing_allocation` now stops at "not supported yet: component cleanup cannot settle a surviving qualified field". `early_drop` rejects with "conflicting loans" rather than its expected use-while-borrowed text; `stale_completion` and `two_occurrences` stop at the `+Pending::Retained` cast in `run_main`. `call_scoped_retention`, `retained_redemption` and `wrapper_redemption` are now accepted although each expects a refusal for content-bearing custody returned from a borrowed parameter.
-  - 2 samples: "applied callable has an unrepresented static type operand". Families: `selected_value_application` 2.
   - 2 samples: "cannot prove ensures contract for exit from DerivedObservationCode::target_size at statement N: result >= N. (no proof found from the facts available…". Families: `target_layout_derived_constant` 2.
   - 2 samples: "constant checking: scalar range condition N: bounds [-N, -N] lie outside [N, N]". Families: `target_layout_derived_constant` 2.
   - 2 samples: "not supported yet: call storage view target differs from its borrowed destination". Families: `non_owning_reference_erasure` 2.
