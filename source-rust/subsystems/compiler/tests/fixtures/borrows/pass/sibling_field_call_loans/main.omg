@@ -33,5 +33,5 @@ machine main() crashes? Trap {
         false -> bad()
     }
     machine good() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }
