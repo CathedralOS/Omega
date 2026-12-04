@@ -4,6 +4,8 @@ A call premise is a static evidence argument. The call records that evidence, an
 
 The mechanism under test: `project<Proof satisfies Kept>(kept: bool)` requires `kept == true` and `Proof::holds(kept)`. The static evidence argument `YesKept` (the `Yes` realization of the `Kept` trait) records `Yes::holds(true) == true` at the selected realization of the call; the caller `main` then reads that record as `direct == true` and satisfies `hold(direct)`'s `requires direct == true`. `kept == true` stays a separate premise — the witness argument alone does not discharge the Boolean premise.
 
+The requirement is written `machine holds(value: bool) -> bool reaches none;`. A generic body proves a clause call's purity and termination from its requirement, never from the implementation a copy happens to select ([contracts.md](../../../../../wiki/spec/proofs/contracts.md), "A generic proof calling a static callable or conformance member must prove those conditions from its requirement"). Because the requirement vouches for every admitted member, the selected member's body is the computation the premise names: `YesKept::holds(true)` unfolds through `yes_holds` to `true`, and the copy's call of the member returns that same result.
+
 The same sentence is copied through local, field, parameter, call result, match join, const name, a nested machine, another machine, and a target body. Each positive binds `ProgramEntry` for the four hosted targets and exits 0 on both engines; every positive place and its reject twin differ only in the static evidence argument (`YesKept` vs `NoKept`).
 
 ## Places
@@ -29,19 +31,19 @@ omega run samples/cli/facts/static_evidence_premise/<place>/main.omg
 
 ## Reject twins
 
-Each place has an `invalid/` twin that supplies `NoKept` instead of `YesKept` — `let direct: bool = project<NoKept>(kept);` — so the recorded evidence is `No::holds(true) == false` and the call's premise `Proof.holds(kept)` is structurally false at the selected realization. The twin changes only the construct's own argument; checking fails closed at compile time.
+Each place has an `invalid/` twin that supplies `NoKept` instead of `YesKept` — `let direct: bool = project<NoKept>(kept);` — so the selected member computes `NoKept::holds(true) == false` and the call's premise `NoKept.holds(kept)` is false. The twin changes only the construct's own argument; checking fails closed at compile time.
 
-| Place | Reject twin | Observed diagnostic (verbatim, `gen-9d9ba4fb625` omega, 2026-10-22) |
+| Place | Reject twin | Observed diagnostic (excerpt, 2026-12-04) |
 | --- | --- | --- |
-| local | [invalid_local/main.omg](invalid_local/main.omg) | error: machine `main` state `entry` value call to `project` violates required fact `Proof.holds(kept)`: the instantiated fact is structurally false |
-| field | [invalid_field/main.omg](invalid_field/main.omg) | error: machine `main` state `entry` value call to `project` violates required fact `Proof.holds(kept)`: the instantiated fact is structurally false |
-| parameter | [invalid_parameter/main.omg](invalid_parameter/main.omg) | error: machine `observe` state `entry` value call to `project` violates required fact `Proof.holds(kept)`: the instantiated fact is structurally false |
-| call_result | [invalid_call_result/main.omg](invalid_call_result/main.omg) | error: machine `main` state `entry` value call to `project` violates required fact `Proof.holds(kept)`: the instantiated fact is structurally false |
-| match_join | [invalid_match_join/main.omg](invalid_match_join/main.omg) | error: machine `main` state `entry` value call to `project` violates required fact `Proof.holds(kept)`: the instantiated fact is structurally false |
-| const_name | [invalid_const_name/main.omg](invalid_const_name/main.omg) | error: machine `main` state `entry` value call to `project` violates required fact `Proof.holds(kept)`: the instantiated fact is structurally false |
-| other_state | [invalid_other_state/main.omg](invalid_other_state/main.omg) | error: machine `main` state `check` value call to `project` violates required fact `Proof.holds(kept)`: the instantiated fact is structurally false |
-| other_machine | [invalid_other_machine/main.omg](invalid_other_machine/main.omg) | error: machine `observe` state `entry` value call to `project` violates required fact `Proof.holds(kept)`: the instantiated fact is structurally false |
-| target_body | [invalid_target_body/main.omg](invalid_target_body/main.omg) | error: machine `observe` state `entry` value call to `project` violates required fact `Proof.holds(kept)`: the instantiated fact is structurally false |
+| local | [invalid_local/main.omg](invalid_local/main.omg) | error: cannot prove requires contract for call project from main: NoKept.holds(kept) ... the goal is false |
+| field | [invalid_field/main.omg](invalid_field/main.omg) | error: cannot prove requires contract for call project from main: NoKept.holds(kept) ... the goal is false |
+| parameter | [invalid_parameter/main.omg](invalid_parameter/main.omg) | error: cannot prove requires contract for call project from observe: NoKept.holds(kept) ... the goal is false |
+| call_result | [invalid_call_result/main.omg](invalid_call_result/main.omg) | error: cannot prove requires contract for call project from main: NoKept.holds(kept) ... the goal is false |
+| match_join | [invalid_match_join/main.omg](invalid_match_join/main.omg) | error: cannot prove requires contract for call project from main: NoKept.holds(kept) ... the goal is false |
+| const_name | [invalid_const_name/main.omg](invalid_const_name/main.omg) | error: cannot prove requires contract for call project from main: NoKept.holds(kept) ... the goal is false |
+| other_state | [invalid_other_state/main.omg](invalid_other_state/main.omg) | error: cannot prove requires contract for call project from main: NoKept.holds(kept) ... the goal is false |
+| other_machine | [invalid_other_machine/main.omg](invalid_other_machine/main.omg) | error: cannot prove requires contract for call project from observe: NoKept.holds(kept) ... the goal is false |
+| target_body | [invalid_target_body/main.omg](invalid_target_body/main.omg) | error: cannot prove requires contract for call project from observe: NoKept.holds(kept) ... the goal is false |
 
 ## Pinned Fixtures
 
@@ -57,7 +59,7 @@ The sample and the fixtures cannot drift apart.
 - **Establishment:** The static evidence argument `YesKept` establishes `Yes::holds(true) == true` as the selected realization's recorded evidence; `requires kept == true` remains a separate premise discharged from the subject's own origin (a literal local, a record field, a parameter `requires`, a call result, a match join, the named constant `KEPT`, a successor machine, a forwarding machine, or a target body). No caller-side post-hoc equality guard re-establishes the premise.
 - **Identity and lifetime:** The subject `kept: bool`, the evidence argument (`YesKept`/`NoKept`), and the recorded result `direct: bool` stay bound to the exact call across value copies, record fields, parameters, call results, match joins, constants, state transitions, machine forwarding, and target-scoped bodies.
 - **Composition:** The recorded evidence composes through all nine places into the consuming call `hold(direct)` (`requires direct == true`). `<place>/main.omg` vs `<place>/invalid/main.omg` differ only in the evidence argument's realization (`YesKept` vs `NoKept`).
-- **Soundness boundaries:** All nine twins fail closed during compile-time verification with `structurally false` on `Proof.holds(kept)`; a supplied witness (`NoKept`) does not discharge the Boolean premise, and the refusal names the premise rather than accepting an unproved call.
+- **Soundness boundaries:** All nine twins fail closed during compile-time verification because the goal `NoKept.holds(kept)` is false; a supplied witness (`NoKept`) does not discharge the Boolean premise, and the refusal names the premise rather than accepting an unproved call.
 - **Checked-to-Terminal Psi lowering (`Psi 06–08`):** The selected realization, the recorded evidence read and the consuming call lower without semantic loss into target-neutral Terminal Psi; the Terminal interpreter agrees with native execution on all nine places.
 - **Provider settlement, layout geometry, and ABI calling plans (`Omega 00–02`):** Each place settles `ProgramEntry` across the four hosted targets (`windows_x86_64`, `linux_x86_64`, `macos_arm64`, `linux_arm64`) and lowers the `bool` carriers, trait-realization selection and machine plans according to target ABIs.
 - **Instruction selection, register homes, and activation frame realization (`Omega 03–06`):** The evidence read and the consuming call select target instructions, assign register homes and disjoint stack-frame storage for the `bool` carriers, and insert entry prologues and multi-return epilogues.

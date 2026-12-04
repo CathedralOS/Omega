@@ -65,6 +65,8 @@ pub struct AssemblyBlock {
     pub label: DiagnosticName,
     pub requires: HandleSpan<crate::source_resolved::expression::ExpressionHandle>,
     pub ensures: HandleSpan<crate::source_resolved::expression::ExpressionHandle>,
+    /// Empty, or the register `terminates by` ranks this block's loop by.
+    pub ranking: HandleSpan<crate::source_resolved::expression::ExpressionHandle>,
     pub instructions: HandleSpan<Statement>,
     pub statement_nodes: HandleSpan<StatementNode>,
     pub exit: AssemblyExit,

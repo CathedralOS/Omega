@@ -1218,21 +1218,7 @@ machine decl_17_coverage(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::Term
     |tm|::decl_definition(2, _h611, _h613)
 }
 
-// --- 18: QUOTIENT_UNIQUE (theorem, level_arity=3) ---
-machine decl_18_unique(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration terminates? {
-    let l2: u16 = |lvl|::level_param(la, 2);
-    // Inside [A(7), R(6), P(5), sets(4), s1(3), s2(2), h(1), z(0)]:
-    let q7: u32 = q_of(la, ta, 7);
-    let _h614: u32 = |tm|::term_var(ta, 5);
-    let _h615: u32 = |tm|::term_var(ta, 0);
-    let _h616: u32 = |tm|::term_app(ta, _h614, _h615);
-    let _h617: u32 = |tm|::term_var(ta, 3);
-    let _h618: u32 = |tm|::term_var(ta, 0);
-    let _h619: u32 = |tm|::term_app(ta, _h617, _h618);
-    let _h620: u32 = |tm|::term_var(ta, 2);
-    let _h621: u32 = |tm|::term_var(ta, 0);
-    let _h622: u32 = |tm|::term_app(ta, _h620, _h621);
-    let ret: u32 = |tm|::term_id(ta, _h616, _h619, _h622);
+machine decl_18_id_and_sets(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, q7: u32, l2: u16, out_id_fam: @mutable u32, out_sets_fn: @mutable u32) terminates? {
     // id_family = \z2:Q. Id (P z2) (s1 z2) (s2 z2)
     let _h623: u32 = |tm|::term_var(ta, 6);
     let _h624: u32 = |tm|::term_var(ta, 0);
@@ -1244,7 +1230,7 @@ machine decl_18_unique(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermAr
     let _h630: u32 = |tm|::term_var(ta, 0);
     let _h631: u32 = |tm|::term_app(ta, _h629, _h630);
     let _h632: u32 = |tm|::term_id(ta, _h625, _h628, _h631);
-    let id_fam: u32 = |tm|::term_lam(ta, q7, _h632);
+    $out_id_fam = |tm|::term_lam(ta, q7, _h632);
     // sets = \z3:Q. prop_is_set[w] (Id (P z3) (s1 z3) (s2 z3)) (sets z3 (s1 z3) (s2 z3))
     let pis_c: u32 = q_c1(la, ta, QUOTIENT_PROP_IS_SET, l2);
     let _h633: u32 = |tm|::term_var(ta, 6);
@@ -1267,7 +1253,27 @@ machine decl_18_unique(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermAr
     let _h649: u32 = |tm|::term_app(ta, _h647, _h648);
     let _h650: u32 = a3(ta, _h642, _h643, _h646, _h649);
     let _h651: u32 = a2(ta, pis_c, ag3, _h650);
-    let sets_fn: u32 = |tm|::term_lam(ta, q7, _h651);
+    $out_sets_fn = |tm|::term_lam(ta, q7, _h651);
+}
+
+// --- 18: QUOTIENT_UNIQUE (theorem, level_arity=3) ---
+machine decl_18_unique(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration terminates? {
+    let l2: u16 = |lvl|::level_param(la, 2);
+    // Inside [A(7), R(6), P(5), sets(4), s1(3), s2(2), h(1), z(0)]:
+    let q7: u32 = q_of(la, ta, 7);
+    let _h614: u32 = |tm|::term_var(ta, 5);
+    let _h615: u32 = |tm|::term_var(ta, 0);
+    let _h616: u32 = |tm|::term_app(ta, _h614, _h615);
+    let _h617: u32 = |tm|::term_var(ta, 3);
+    let _h618: u32 = |tm|::term_var(ta, 0);
+    let _h619: u32 = |tm|::term_app(ta, _h617, _h618);
+    let _h620: u32 = |tm|::term_var(ta, 2);
+    let _h621: u32 = |tm|::term_var(ta, 0);
+    let _h622: u32 = |tm|::term_app(ta, _h620, _h621);
+    let ret: u32 = |tm|::term_id(ta, _h616, _h619, _h622);
+    let mutable id_fam: u32 = 0;
+    let mutable sets_fn: u32 = 0;
+    decl_18_id_and_sets(la, ta, q7, l2, @mutable id_fam, @mutable sets_fn);
     // coherence under [A(10), R(9), P(8), sets(7), s1(6), s2(5), h(4), z(3), a(2), b(1), r(0)]:
     let q10: u32 = q_of(la, ta, 10);
     let _h652: u32 = |tm|::term_var(ta, 9);

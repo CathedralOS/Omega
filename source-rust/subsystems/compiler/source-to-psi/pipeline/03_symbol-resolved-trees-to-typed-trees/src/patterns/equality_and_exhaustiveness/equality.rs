@@ -92,6 +92,11 @@ fn scan_statement(
                             .assembly_expressions
                             .span_or_empty(block.ensures),
                     )
+                    .chain(
+                        declarations
+                            .assembly_expressions
+                            .span_or_empty(block.ranking),
+                    )
                 {
                     scan_expression(program, *expression)?;
                 }

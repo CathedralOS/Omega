@@ -187,10 +187,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,813,789 bytes with SHA-256
-`49f006b84e3ca80f76e616d23f4477eef538211baa0c5ba1608439d976466953`.
-The manifest itself is 11,617 bytes, SHA-256
-`374d6129810f2c97c45bae012999e0a1af659dcbc135fad2177dfd8b862bb78c`;
+The manifest materializes 1,820,748 bytes with SHA-256
+`ac840ff5bf4d5228ae37c4cc62b50b7197c09e33aaacb02485322d43481cc229`.
+The manifest itself is 11,784 bytes, SHA-256
+`de8207e7f0641f70780f336104fc57de633acb74074261e0e4f63ecdf6a08b5d`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -373,6 +373,13 @@ including `target`. The ordinary name resolver checks that binding.
 Boolean literals and `self` retain their expression roles. Match expressions
 and the type spelling `Self` remain outside this transition-subject slice.
 Constant transition subjects retain their specialized code path.
+
+When a checked Boolean controls a branch, [condition emission](alpha/conditions.epsilon)
+can jump directly on the comparison. A two-arm Boolean transition evaluates its
+subject once. Logical operands run in source order, and a skipped operand has
+no effects. Using the same expression as a value still yields a Boolean word.
+The [short-circuit regression](../../../tests/fixtures/bootstrap/compiler_cases/predicate_transition/boolean-subject-short-circuit.omg)
+checks the mutations observed after taking the false arm.
 
 The bootstrap compiler implements intrinsic equality and inequality for values
 of the same payload-free sum. It reads the left case before evaluating the

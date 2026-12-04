@@ -81,9 +81,25 @@ pub(crate) fn argument(
             types,
         );
     }
+    // A primitive local lends its scalar slot directly, also to a formal
+    // that names domains: the checker already proved the argument delivers
+    // them, and they add no representation.
+    let primitive_local = argument.path.is_empty()
+        && live
+            .structural_homes
+            .get(&argument.place)
+            .and_then(|home| home.operation_result())
+            .is_some_and(|(defining_operation, home_result)| {
+                function.operations().any(|operation| {
+                    matches!(operation,
+                        AbstractOperation::EstablishPrimitiveLocal { psi_operation, result, .. }
+                        if *psi_operation == defining_operation && result == home_result)
+                })
+            });
+    let primitive = super::primitive_storage::is_primitive_reference(declaration, types)
+        || primitive_local && super::primitive_storage::is_primitive_referent(declaration, types);
     if let Some(home) = live.structural_homes.get(&argument.place)
-        && (!argument.path.is_empty()
-            || !super::primitive_storage::is_primitive_reference(declaration, types))
+        && (!argument.path.is_empty() || !primitive)
     {
         let source = crate::target_lowering::unit::argument_roots::resolve(
             argument.place,
@@ -167,10 +183,7 @@ pub(crate) fn argument(
             destination: destination.placement.clone(),
         });
     }
-    if !argument.path.is_empty()
-        || argument.access != declaration.access
-        || !super::primitive_storage::is_primitive_reference(declaration, types)
-    {
+    if !argument.path.is_empty() || argument.access != declaration.access || !primitive {
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
     let (identity, source) = if let Some(home) = live.structural_homes.get(&argument.place) {

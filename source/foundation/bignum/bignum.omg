@@ -215,14 +215,16 @@ machine bi_normalize(a: @mutable BigInt) terminates? {
     };
 
     machine trim(a: @mutable BigInt, n: u64) -> u64
-    requires n <= 16 terminates? {
+    requires n <= 16
+    ensures result <= 16 terminates? {
         transition n == 0 {
             true -> 0,
             _ -> check_top(a, n)
         }
     }
     machine check_top(a: @mutable BigInt, n: u64) -> u64
-    requires n >= 1, n <= 16 terminates? {
+    requires n >= 1, n <= 16
+    ensures result <= 16 terminates? {
         transition a.limbs[n - 1] != 0 {
             true -> n,
             _ -> trim(a, n - 1)
