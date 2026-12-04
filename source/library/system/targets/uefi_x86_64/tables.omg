@@ -149,30 +149,3 @@ public data EfiBootServicesFields {
     unload_image: address;
     exit_boot_services: address;
 }
-
-// Minimum byte sizes of the UEFI x86-64 firmware tables covered above.
-public const EFI_TEXT_OUTPUT_PROTOCOL_BYTES: u64 = 80;
-public const EFI_BOOT_SERVICES_TABLE_BYTES: u64 = 240;
-public const EFI_RUNTIME_SERVICES_TABLE_BYTES: u64 = 136;
-
-// EFI_RUNTIME_SERVICES function table layout (UEFI 2.11 §4.5).
-public data EfiRuntimeServicesTable = |c_layout|::CLayout<EfiRuntimeServicesFields>;
-
-public data EfiRuntimeServicesFields {
-    header: |c_layout|::CLayout<EfiTableHeader>;
-    get_time: address;
-    set_time: address;
-    get_wakeup_time: address;
-    set_wakeup_time: address;
-    set_virtual_address_map: address;
-    convert_pointer: address;
-    get_variable: address;
-    get_next_variable_name: address;
-    set_variable: address;
-    get_next_high_monotonic_count: address;
-    reset_system: address;
-    update_capsule: address;
-    query_capsule_capabilities: address;
-    query_variable_info: address;
-}
-
