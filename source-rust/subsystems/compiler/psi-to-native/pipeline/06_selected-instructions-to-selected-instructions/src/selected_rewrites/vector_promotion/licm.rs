@@ -23,8 +23,8 @@ fn compute_dominators(
     preds: &[Vec<usize>],
     succs: &[Vec<usize>],
 ) -> Vec<Vec<u64>> {
-    let words = (num_blocks + 63) / 64;
-    let all_ones_tail = if num_blocks % 64 == 0 {
+    let words = num_blocks.div_ceil(64);
+    let all_ones_tail = if num_blocks.is_multiple_of(64) {
         u64::MAX
     } else {
         (1u64 << (num_blocks % 64)) - 1

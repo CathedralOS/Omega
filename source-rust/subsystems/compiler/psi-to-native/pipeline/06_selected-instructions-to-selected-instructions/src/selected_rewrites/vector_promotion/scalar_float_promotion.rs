@@ -335,9 +335,7 @@ pub(super) fn promote_scalar_floats(
                 .collect();
             candidates.sort_by_key(|&(idx, _, _)| idx);
 
-            for (param_idx, (orig_param_idx, param_gpr, double)) in
-                (base_len..).zip(candidates)
-            {
+            for (param_idx, (orig_param_idx, param_gpr, double)) in (base_len..).zip(candidates) {
                 if block_float_params[b].len() >= MAX_FLOAT_PARAMS_PER_BLOCK {
                     break;
                 }
