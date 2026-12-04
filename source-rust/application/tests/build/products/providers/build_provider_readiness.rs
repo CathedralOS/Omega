@@ -26,6 +26,12 @@ fn check(source: &str) -> Result<(), Vec<Diagnostic>> {
 }
 
 fn check_with_provider(source: &str, backing: &str) -> Result<(), Vec<Diagnostic>> {
+    check_with_vendor(source, &[("main.omg", backing)])
+}
+
+/// Check `source` against a supplied library holding `modules`, each a path
+/// under the library root and its text.
+fn check_with_vendor(source: &str, modules: &[(&str, &str)]) -> Result<(), Vec<Diagnostic>> {
     package_compilation::toolchain_library::configure(
         &support::repository_root().join("source/library"),
     )
@@ -39,7 +45,11 @@ fn check_with_provider(source: &str, backing: &str) -> Result<(), Vec<Diagnostic
         vendor.join("build.omg"),
     )
     .unwrap();
-    std::fs::write(vendor.join("main.omg"), backing).unwrap();
+    for (path, text) in modules {
+        let module = vendor.join(path);
+        std::fs::create_dir_all(module.parent().unwrap()).unwrap();
+        std::fs::write(module, text).unwrap();
+    }
     std::fs::copy(fixture().join("main.omg"), root.join("main.omg")).unwrap();
     let entry = root.join("build.omg");
     std::fs::write(&entry, source).unwrap();
@@ -103,6 +113,32 @@ fn the_call_after_the_wait_goes_through_the_provider_the_build_named() {
     // `OtherImage` reports 128, so the Build takes `wrong_backing`, which
     // binds no Linux entry.
     assert_refused(&build_for("OtherImage"), WRONG_BACKING);
+}
+
+#[test]
+fn a_backing_declared_in_a_module_no_entry_imports_is_installed() {
+    // The library's entry is empty, so nothing but the Build's own import
+    // reaches the module that declares the backing. The provider is still
+    // produced from the library's whole subject.
+    let backing = std::fs::read_to_string(fixture().join("backing/main.omg")).unwrap();
+    let import = "use {images}/main.omg as backing;";
+    let source = build_for("TestImage");
+    assert!(source.contains(import));
+    let source = source.replace(import, "use {images}/choices/observations.omg as backing;");
+    let modules = [
+        ("main.omg", ""),
+        ("choices/observations.omg", backing.as_str()),
+    ];
+    check_with_vendor(&source, &modules).unwrap();
+    // The same library still answers through the provider the Build named.
+    let other = source.replace("|backing|::TestImage", "|backing|::OtherImage");
+    let errors = check_with_vendor(&other, &modules).expect_err("the Build must be refused");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains(WRONG_BACKING)),
+        "{errors:?}"
+    );
 }
 
 #[test]
