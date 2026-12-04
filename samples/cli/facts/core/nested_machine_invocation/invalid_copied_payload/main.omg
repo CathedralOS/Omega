@@ -3,7 +3,7 @@ data Item [copy] { case Empty; case Ready(count: u64); }
 
 machine take(item: @mutable Item) -> u64 {
     transition item {
-        Item::Ready { count } -> clear(item, @item),
+        Item::Ready { count } -> clear(item, item),
         Item::Empty -> 0
     }
     machine clear(item: @mutable Item, saved: @Item) -> u64 {

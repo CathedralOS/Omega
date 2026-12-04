@@ -12,11 +12,11 @@ transport matrix. The standard-library customer is `Permissions::set_readonly`.
 The [structural composition](structural/main.omg) copies a two-field payload out
 of a case below a borrowed record, then clears that case in the nested helper.
 The captured fields and surrounding canaries must retain their values. Its
-[../invalid_copied_payload twin](invalid_structural/main.omg) removes only the payload's `copy`
-property. Moving that value out of borrowed `holder` leaves `holder.choice`
-vacant, and passing the whole `holder` to `clear` while it is vacant is refused
-as a use after transfer ([borrowed-storage invariant
-windows](../../../../../../wiki/spec/language/ownership.md#borrowed-storage-invariant-windows)). This is the
+[negative twin](invalid_structural/main.omg) removes only the payload's `copy`
+property. Passing that binding by value must be refused at the extraction:
+a pattern inspecting borrowed storage can copy a field or borrow it explicitly.
+A mutable loan’s ordinary move-and-restore rule still applies to an explicitly
+named place. [Data and case decomposition](../../../../../../wiki/spec/language/patterns.md#data-and-case-decomposition). This is the
 same operation required by System's recursive directory traversal, whose selected
 `DirEntry` is a structural copy rather than a scalar. Case and member identity
 remain in the call path; neither copyability nor path geometry supplies an

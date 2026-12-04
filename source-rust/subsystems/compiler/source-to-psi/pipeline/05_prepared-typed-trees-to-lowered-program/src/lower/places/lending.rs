@@ -38,15 +38,38 @@ impl<'a> Lowering<'a> {
         if at.fresh && at.path.is_empty() {
             return Ok(Reached::Value(at.root));
         }
-        self.copy_or_move_record(at, value_type, expression.source)
+        self.copy_or_move_record(at, value_type, expression)
     }
 
-    pub(super) fn copy_or_move_record(
+    /// A by-value read of a field bound by a match or transition reads the saved
+    /// subject. Directly named places keep their ordinary move and restoration rules.
+    fn uses_dispatch_field(&self, mut expression: &Expression) -> bool {
+        let mut projected = false;
+        loop {
+            match &expression.kind {
+                ExpressionKind::Field { base, .. }
+                | ExpressionKind::Payload { base, .. }
+                | ExpressionKind::Index { base, .. } => {
+                    projected = true;
+                    expression = base;
+                }
+                ExpressionKind::SavedSubject(_) => return projected,
+                ExpressionKind::Slot(slot) => {
+                    return projected
+                        && matches!(self.slots.get(*slot), Some(Some(Bound::Observed(_))));
+                }
+                _ => return false,
+            }
+        }
+    }
+
+    fn copy_or_move_record(
         &mut self,
         at: Located,
         value_type: ValueType,
-        source: SourceOrigin,
+        expression: &Expression,
     ) -> Evaluation<PlaceId> {
+        let source = expression.source;
         self.readable_contents(at.root, &at.path, source)?;
         let moving = !self.record_type(at.record)?.is_copyable();
         let root_access = self.root_loan_access(at.root);
@@ -98,6 +121,13 @@ impl<'a> Lowering<'a> {
         // claim made here. A shared formal lends no such window. The empty
         // path selects the whole referent's contents, retaining its loan and
         // storage just as a projected window does.
+        if moving && window && self.uses_dispatch_field(expression) {
+            return Err(crate::reject(
+                self.id,
+                source,
+                "a by-value pattern binding from borrowed storage requires a copyable field",
+            ));
+        }
         if moving && window && !exclusive_path {
             return Err(refuse(
                 self.id,

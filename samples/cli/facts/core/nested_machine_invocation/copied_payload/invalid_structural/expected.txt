@@ -1,1 +1,1 @@
-owned storage is used after its value was transferred or consumed
+a by-value pattern binding from borrowed storage requires a copyable field
