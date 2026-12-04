@@ -96,3 +96,22 @@ it instantiates. A reviewer verifies those citations before the framing.
   1. **A body binding's elided lifetime is the common part of what it holds (recommended):** a `mutable` local or working binding whose lifetime is not written takes every input lifetime assigned to it. It may be read, passed and reborrowed inside the body, but it cannot be returned or stored under any one of those lifetimes unless all its assignments carry that lifetime. The 18 programs are accepted as written.
   2. **Keep one lifetime per binding:** a binding's lifetime is fixed by its first value, as now. Programs that switch inputs declare one shared binder (`replace<'a>(mutable selected: @'a [u8], replacement: @'a [u8])`), which also makes callers supply both views at one lifetime. The 18 programs gain that binder.
 - **Status:** Raised from the `shared_byte_view_rebinding` sample failures (2026-12-04); awaiting Zac + Jarod ruling.
+
+<a id="atomic-publication-sequences"></a>
+
+### 5. When a third participant advances an atomic flag, does the flag still publish the original payload?
+
+A producer fills a queue slot, then publishes its ready flag. A helper advances the flag to show that it claimed the slot. Can a consumer that sees the helper's change rely on the payload the producer wrote?
+
+Use two atomic words, both initially zero, so every read has a defined value. The producer stores `42` to `payload` with `NoOrdering`, then stores `1` to `flag` with `Publish`. The helper operates on `flag`. The consumer loads `flag` with `Receive`, sees the `2` written by the helper, then loads `payload` with `NoOrdering`.
+
+| Helper operation | Proposed guarantee for the consumer |
+| --- | --- |
+| A successful `NoOrdering` read-modify-write reads the producer's `1` and writes `2`. | The consumer must see `42`. The operation continues the producer's publication. |
+| A separate `NoOrdering` store writes `2` after `1` in the flag's modification order. | The consumer may still see `0`. The store supplies no observation linking the helper to the producer. |
+
+**Recommend** adopting the release-sequence rule for a chain of successful, consecutive read-modify-writes on the same atomic. Each reads its predecessor's write. A separate store breaks the chain. This lets a helper advance a ready flag without acquiring the payload for its own use. The alternative is to recognize only a direct observation of a publication. Under that rule, the helper can use `ReceivePublish` to receive the producer's payload and publish it onward.
+
+The spec defines a matching publication and a direct fence-to-fence observation, but leaves the intervening read-modify-write case open. The existing x86-64 and AArch64 encoders can emit instructions stronger than the source ordering requires. Observing `42` on those targets cannot settle which executions the language permits. [Ordering and fences](wiki/spec/language/concurrency.md#orderings) · [x86-64 atomic encoding](source-rust/subsystems/compiler/psi-to-native/targets/isa-x86_64/src/selected_form_encoding/system/atomic.rs) · [AArch64 atomic encoding](source-rust/subsystems/compiler/psi-to-native/targets/isa-aarch64/src/selected_form_encoding/operations/atomic.rs)
+
+Awaiting owner ruling for `ATOMIC-PUBLICATION-SEQUENCES`.
