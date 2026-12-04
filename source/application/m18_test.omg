@@ -190,7 +190,7 @@ machine g1_asm_cfg_clobbers(
     }
 }
 
-// --- G2: Parallel `registers`, barriers, memory provenance, MXCSR/FPCR restoration ---
+// --- G2: Parallel `registers`, barriers, memory origin, MXCSR/FPCR restoration ---
 
 machine g2_asm_regs_mxcsr_barriers(
     prog: @mutable |arena|::ProgramArena,
@@ -198,7 +198,7 @@ machine g2_asm_regs_mxcsr_barriers(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
-    // Positive: parallel registers, provenanced memory load, mfence barrier, MXCSR modify + restore
+    // Positive: parallel registers, tracked memory load, mfence barrier, MXCSR modify + restore
     _ = reset_unit_ir(prog, ir);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_BEGIN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 4, arg1: 3, imm: 3, src_tok: 0 }, 0);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_INST, type_id: |fir|::TY_UNIT, dst: 0, arg0: |fir|::ASM_OP_LOAD_MEM, arg1: 4, imm: 16, src_tok: 0 }, 0);
@@ -229,7 +229,7 @@ machine g2_asm_regs_mxcsr_barriers(
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_END, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 1, src_tok: 0 }, 0);
     let neg_par: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_ASM_REG_INIT;
 
-    // Negative 2: Memory load without provenance -> CHK_ASM_UNKNOWN_OP
+    // Negative 2: Memory load without tracked origin -> CHK_ASM_UNKNOWN_OP
     _ = reset_unit_ir(prog, ir);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_BEGIN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 1, imm: 3, src_tok: 0 }, 0);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_INST, type_id: |fir|::TY_UNIT, dst: 0, arg0: |fir|::ASM_OP_LOAD_MEM, arg1: 0, imm: 0, src_tok: 0 }, 0);
@@ -246,7 +246,7 @@ machine g2_asm_regs_mxcsr_barriers(
     pos_ok && x64_ok && a64_chk && a64_ok && neg_par && neg_mem && neg_fp
 }
 
-// --- G3: Hardware materialization writer/installer split, pure validator, provider-only `lidt` ---
+// --- G3: Hardware table writer/installer split, pure validator, provider-only `lidt` ---
 
 machine g3_hw_materialization(
     prog: @mutable |arena|::ProgramArena,
@@ -281,7 +281,7 @@ machine g3_hw_materialization(
     pos_ok && neg_pub && neg_val && neg_lidt
 }
 
-// --- G4: Interrupt obligations â€” mask controller authority, linear ack custody, bounded `reaches` ---
+// --- G4: Interrupt rules - mask controller permission, linear ack ownership, bounded `reaches` ---
 
 machine g4_interrupt_obligations(
     prog: @mutable |arena|::ProgramArena,
@@ -410,7 +410,7 @@ machine g6_foreign_bindings(
     r_via && r_eb && pos_ok && x64_ok && a64_ok && neg_fp && neg_fld
 }
 
-// --- G7: Inert `Ptr<T>` & `@write` custody ---
+// --- G7: Inert `Ptr<T>` & `@write` ownership ---
 
 machine g7_foreign_storage(
     prog: @mutable |arena|::ProgramArena,
@@ -433,7 +433,7 @@ machine g7_foreign_storage(
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_PTR_MARSHAL, type_id: |fir|::TY_U64, dst: 0, arg0: 1, arg1: 2, imm: 0, src_tok: 0 }, 0);
     let neg_idx: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_FOREIGN_PTR_DEREF;
 
-    // Negative 3: `@write` read or retained custody escape -> CHK_FOREIGN_PTR_DEREF
+    // Negative 3: `@write` read or escaped ownership -> CHK_FOREIGN_PTR_DEREF
     _ = reset_unit_ir(prog, ir);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_PTR_MARSHAL, type_id: |fir|::TY_U64, dst: 0, arg0: 1, arg1: 4, imm: 0, src_tok: 0 }, 0);
     let neg_wread: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_FOREIGN_PTR_DEREF;
@@ -551,7 +551,7 @@ machine g11_external_roots_ap(
     pos_ok && neg_dup && neg_fence && neg_ap
 }
 
-// --- G12: Final-artifact `StatePlan` ceilings & Psi `PSI_OUTCOME_HALTED = 5` + fail-closed `PsiTargetEnv` ---
+// --- G12: Final `StatePlan` ceilings, Psi `PSI_OUTCOME_HALTED = 5`, and checked `PsiTargetEnv` ---
 
 machine g12_state_plan_and_psi_halt(
     prog: @mutable |arena|::ProgramArena,
@@ -581,7 +581,7 @@ machine g12_state_plan_and_psi_halt(
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STATE_PLAN_CHK, type_id: |fir|::TY_UNIT, dst: 0, arg0: 64, arg1: 128, imm: sp_bad_clob, src_tok: 0 }, 0);
     let neg_clob: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_STATE_PLAN_CLOBBER;
 
-    // Positive B: Canonical `encoding.md` M18 wire tags recognized + modeled `hlt` returns `PSI_OUTCOME_HALTED = 5`
+    // Positive B: `encoding.md` M18 wire tags recognized + modeled `hlt` returns `PSI_OUTCOME_HALTED = 5`
     let tags_ok: bool = |psi|::is_valid_psi_op_tag(35)
         && |psi|::is_valid_psi_op_tag(36)
         && |psi|::is_valid_psi_op_tag(119)
@@ -609,7 +609,7 @@ machine g12_state_plan_and_psi_halt(
     let hlt_res: |psi|::PsiExecResult = |psi|::run_psi_module_with_env(@pm, env_hlt, 1000, @mutable pst);
     let hlt_ok: bool = hlt_ir_ok && enc_ok && hlt_res.outcome == |psi|::PSI_OUTCOME_HALTED && hlt_res.exit_code == 7;
 
-    // Negative 3: Unsupported native DLL call in portable PsiTargetEnv fails closed (`PSI_OUTCOME_FAULTED = 3`)
+    // Negative 3: Unsupported native DLL call in portable PsiTargetEnv faults (`PSI_OUTCOME_FAULTED = 3`)
     _ = reset_unit_ir(prog, ir);
     ir.decl_id = 1;
     let fid: u64 = |index|::register_foreign_bind_checked(prog, 1, |arena|::FBIND_DLL_IMPORT, |arena|::FBF_NEEDS_FP_ENVELOPE | |arena|::FBF_LIFETIME_PART_OK, 1, 111, 222, 1, 0);

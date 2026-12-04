@@ -2,16 +2,13 @@ use calling.omg as abi;
 use entry_shapes.omg as shapes;
 use {omega}/language/core/extent.omg as storage;
 
-// The Windows loader enters a PE32+ ARM64 executable at its AddressOfEntryPoint
-// as an ordinary AAPCS64 call: the argument registers carry no contractual
-// input at process arrival, the stack is 16-byte aligned, x18 holds the thread
-// environment block and must survive, and the loader maps the value the entry
-// returns in w0 to the process exit code. This surface introduces neither
-// storage roots nor access authority. ProgramStorageEntry remains the separate
-// semantic root crossing; its two Extents are internal bridge inputs, not
-// hosted application arguments. This calling contract supplies no bridge,
-// loader admission, receiver, or numeric stack guarantee. ProviderSelected
-// requires independent backing.
+// Windows enters a PE32+ ARM64 executable at `AddressOfEntryPoint` under
+// AAPCS64: argument registers carry no defined input, the stack is 16-byte
+// aligned, `x18` holds the TEB and must be preserved, and the `w0` return
+// value becomes the process exit code. This ABI alone grants no memory or
+// authority; `ProgramStorageEntry` passes the image and initial-storage
+// `Extent` values from the generated startup bridge, and `ProviderSelected`
+// requires a separate provider binding.
 boundary trait WindowsArm64ProcessEntry {
     machine enter() -> u32 reaches none crashes? Trap crashes? Abort;
 }

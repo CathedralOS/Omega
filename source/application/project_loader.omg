@@ -56,6 +56,11 @@ public const LOAD_ERR_POOL_CAP: u8    = 4;
 public const LOAD_ERR_INDEX: u8       = 5;
 public const LOAD_ERR_INVALID_PATH: u8 = 6;
 
+public const LOAD_ERR_NO_BUILD_ENTRY: u8 = 7;
+public const LOAD_ERR_AMBIGUOUS_BUILD: u8 = 8;
+public const LOAD_ERR_BUILD_RECEIVER: u8 = 9;
+public const LOAD_ERR_MISSING_SUCCESSOR_ENTRY: u8 = 10;
+
 public data ProjectPool {
     // Partitioned 256 KiB arena:
     //   [0 .. META_CAP)        : persistent metadata (pkg names/dirs, file rel paths, entry name)
@@ -3008,6 +3013,46 @@ reaches |fsauth|::FilesystemContentRead
     }
 }
 
+// The selected file's declaration scope decides which machine receives the
+// plan. A nested machine named build belongs to its parent and cannot receive it.
+machine build_entry_status(src: @[u8], ts: @|lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> u8 terminates? {
+    let parsed: bool = |index|::scan_declarations(src, ts, prog);
+    let status: u8 = match parsed {
+        true -> find_entry(src, prog, 1, 0),
+        _ -> LOAD_ERR_BUILD_PARSE
+    };
+    |arena|::reset_program_keep_deps(prog);
+    status
+
+    machine find_entry(src: @[u8], prog: @|arena|::ProgramArena, i: u64, found: u64) -> u8 terminates? {
+        transition {
+            i <= prog.decl_count && i < 512 -> inspect(src, prog, i, found),
+            found > 0 && found < 512 -> receiver(prog, found),
+            _ -> LOAD_ERR_NO_BUILD_ENTRY
+        }
+    }
+    machine inspect(src: @[u8], prog: @|arena|::ProgramArena, i: u64, found: u64) -> u8
+    requires i < 512 terminates? {
+        let d: |arena|::Decl = prog.decls[i];
+        let free_build: bool = d.kind == |arena|::DECL_MACHINE && d.parent_decl == 0
+            && d.name_start <= src.length && d.name_len <= src.length - d.name_start
+            && slice_eq_lit(@src[d.name_start..d.name_start + d.name_len], "build");
+        transition {
+            free_build && found != 0 -> LOAD_ERR_AMBIGUOUS_BUILD,
+            free_build -> find_entry(src, prog, i + 1, i),
+            _ -> find_entry(src, prog, i + 1, found)
+        }
+    }
+    machine receiver(prog: @|arena|::ProgramArena, id: u64) -> u8
+    requires id < 512 terminates? {
+        let d: |arena|::Decl = prog.decls[id];
+        transition d.body_len > 0 && d.param_count == 1 && d.first_param > 0 && d.first_param < 1024 {
+            true -> match (prog.param_flags[d.first_param] & |arena|::PARAM_ERASED) == 0 { true -> LOAD_ERR_NONE, _ -> LOAD_ERR_BUILD_RECEIVER },
+            _ -> LOAD_ERR_BUILD_RECEIVER
+        }
+    }
+}
+
 // --- Public Entry Point: Load `build.omg` or Standalone `.omg` Project off Disk ---
 
 public machine load_project_from_disk(
@@ -3092,9 +3137,15 @@ reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
-        transition path_is_build_omg(root_path) {
-            true -> blocks? start_build_chain(root_path, dir_s, dir_l, pool, ts, prog, sidx),
-            _ -> blocks? load_standalone(root_path, dlen, dir_s, dir_l, pool, ts, prog, sidx)
+        let is_build_path: bool = path_is_build_omg(root_path);
+        let planned: bool = is_build_path && blocks? start_build_chain(root_path, dir_s, dir_l, pool, ts, prog, sidx);
+        transition {
+            planned -> true,
+            !is_build_path || pool.err_stage == LOAD_ERR_NO_BUILD_ENTRY -> {
+                pool.err_stage = LOAD_ERR_NONE;
+                blocks? load_standalone(root_path, dlen, dir_s, dir_l, pool, ts, prog, sidx)
+            },
+            _ -> false
         }
     }
 
@@ -3291,12 +3342,25 @@ reaches |fsauth|::FilesystemContentRead
         let clen: u64 = pathbuf_append(@mutable bpath_copy, 0, @pool.buf[bp_s .. bp_s + bp_l]);
         let mutable bsrc_s: u64 = 0;
         let mutable bsrc_l: u64 = 0;
-        let ok_r: bool = clen > 0 && clen <= 512 && blocks? pool_read_build_scratch(pool, @bpath_copy[0..clen], 0, @mutable bsrc_s, @mutable bsrc_l);
+        // Keep the selected Build's spelling available while dependency discovery
+        // uses its eight 8 KiB slots. The Product starts its own source accounting.
+        let saved_len: u64 = pool.len;
+        let saved_total: u64 = pool.total_source_bytes;
+        let saved_streaming: bool = pool.streaming_mode;
+        pool.len = META_CAP + 8 * 8192;
+        pool.streaming_mode = false;
+        let mutable total: u64 = 0;
+        let ok_r: bool = clen > 0 && clen <= 512 && blocks? pool_read_file_streaming(pool, @bpath_copy[0..clen], @mutable bsrc_s, @mutable bsrc_l, @mutable total);
+        pool.len = saved_len;
+        pool.total_source_bytes = saved_total;
+        pool.streaming_mode = saved_streaming;
         let s0: u64 = bsrc_s;
         let l0: u64 = bsrc_l;
-        transition ok_r && s0 <= POOL_CAP && l0 <= POOL_CAP - s0 {
-            true -> blocks? parse_build(s0, l0, dir_s, dir_l, pool, ts, prog, sidx, chain_depth),
-            _ -> pool_fail(pool, LOAD_ERR_IO_READ)
+        transition {
+            !ok_r -> pool_fail(pool, LOAD_ERR_IO_READ),
+            l0 != total -> pool_fail(pool, LOAD_ERR_POOL_CAP),
+            s0 <= POOL_CAP && l0 <= POOL_CAP - s0 -> blocks? parse_build(s0, l0, dir_s, dir_l, pool, ts, prog, sidx, chain_depth),
+            _ -> pool_fail(pool, LOAD_ERR_POOL_CAP)
         }
     }
 
@@ -3318,11 +3382,18 @@ reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         let lex_ok: bool = |lex|::lex_slice(@pool.buf[bsrc_s .. bsrc_s + bsrc_l], ts);
-        transition lex_ok {
+        let status: u8 = match lex_ok {
+            true -> build_entry_status(@pool.buf[bsrc_s .. bsrc_s + bsrc_l], ts, prog),
+            _ -> LOAD_ERR_BUILD_PARSE
+        };
+        transition status == LOAD_ERR_NONE {
             true -> blocks? process_build(bsrc_s, dir_s, dir_l, pool, ts, prog, sidx, chain_depth),
             _ -> {
                 |lex|::reset_tokens(ts);
-                pool_fail(pool, LOAD_ERR_BUILD_PARSE)
+                pool_fail(pool, match status == LOAD_ERR_NO_BUILD_ENTRY && chain_depth > 0 {
+                    true -> LOAD_ERR_MISSING_SUCCESSOR_ENTRY,
+                    _ -> status
+                })
             }
         }
     }

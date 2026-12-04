@@ -1,4 +1,4 @@
-//! Check the host provision roster against an admitted program and retain its runtime facts.
+//! Verifies host runtime provisions against an approved program and keeps its runtime metadata.
 
 use crate::AdmittedRuntimeInput;
 use calling_conventions::BoundaryCallingApplication;
@@ -10,9 +10,8 @@ use target_bound_program::entry_settlement::NativeProgramEntrySettlement;
 use target_provider_admission::TerminalTargetProviderProposal;
 use terminal_psi::{BoundaryMachineDeclaration, BoundaryParameterKind, TerminalPsiIdentity};
 
-/// Canonical scalar formals for one admitted call. Runtime admission keeps
-/// the exact calling application and locator together; phase 03 uses them to
-/// request an adapter after the admission of the host roster succeeds.
+/// Verified scalar parameter layout, calling plan, and locator for one foreign
+/// call, used by phase 03 to build a runtime adapter after roster checks pass.
 #[derive(Debug, Clone)]
 pub struct AdmittedRuntimeForeignCall {
     formal_count: usize,
@@ -101,8 +100,8 @@ impl TerminalRuntimeHostProvision {
     pub fn from_settlement(
         settlement: &provider_admission::AdmittedBoundarySettlement<'_>,
     ) -> Option<Self> {
-        // Psi runs an admitted worker itself. Its native stack adapter has no
-        // host import or source-declared foreign calling convention.
+        // Psi runs fixed-activation workers directly without a host import or
+        // foreign calling convention.
         if let provider_admission::AdmittedBoundaryExecution::CompilerBuiltin(builtin) =
             settlement.execution
             && matches!(
@@ -130,9 +129,8 @@ struct RuntimeHostRequirement<A> {
     native_adapter: Option<Result<A, String>>,
 }
 
-/// Native receipts and calling applications already supplied to admission.
-/// Runtime capture rejoins them to the same canonical boundary before keeping
-/// an adapter; no nominal provider report is invented for a Build binding.
+/// Pre-verified native binding receipts and calling plans, matched back to
+/// their boundary here without inventing a provider report.
 #[derive(Clone, Copy)]
 pub struct NativeBindingRuntimeInputs<'a> {
     pub bindings: &'a native_binding_admission::RetainedNativeBindings,
@@ -182,7 +180,7 @@ impl TerminalRuntimeHostProvisions<AdmittedRuntimeForeignCall> {
                 selected_plan,
             } = &binding.mechanism
             {
-                // Psi ends its simulated process. Only native execution calls the operating system.
+                // Psi terminates its simulated process; only native code calls the OS.
                 if input.target_context().map(|context| context.target())
                     != Some(import.locator().target().target_name())
                     || selected
@@ -331,8 +329,8 @@ impl TerminalRuntimeHostProvisions<AdmittedRuntimeForeignCall> {
 }
 
 impl<A> TerminalRuntimeHostProvisions<A> {
-    /// Transform only the owned auxiliary products. Stored refusals stay attached
-    /// to their boundary: an unused unsupported adapter is not a root refusal.
+    /// Maps adapters in place while keeping per-boundary errors attached so an
+    /// unused unsupported adapter does not fail the whole program.
     pub fn map_adapters<B>(
         self,
         mut transform: impl FnMut(A) -> Result<B, String>,
@@ -600,7 +598,7 @@ impl<A> NativeRuntimePlan<A> {
             && &self.manifest == artifact.manifest().identity().as_bytes()
     }
 
-    /// A physical adapter can have a different machine ID from the semantic entry.
+    /// True if this plan matches `program` (a physical adapter may have a different machine ID).
     pub fn matches_retained_program(
         &self,
         program: &target_bound_proposal::RetainedTerminalArtifact,

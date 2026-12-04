@@ -8,10 +8,11 @@ use {omega}/language/core/numeric_conversion.omg as numeric;
 // Synchronous handle, path, timestamp and namespace operations. Errors are
 // captured immediately after their native call; no provider error cache exists.
 
-// Read GetLastError before any other native operation. Status-only methods
-// retain their i32 carrier: zero/oversized codes become ERROR_GEN_FAILURE,
-// rather than wrapping a failure into a success. last_error still exposes the
-// untouched full native code. Byte-count methods can negate every u32 exactly.
+// Read `GetLastError` immediately after a failed Win32 call. Status-only
+// functions return `i32`, so zero or unnegatable error codes map to
+// `-ERROR_GEN_FAILURE` rather than wrapping to a non-negative success value.
+// `last_error` still returns the original `u32` code; `i64` byte-count
+// functions can negate any `u32` exactly.
 machine windows_filesystem_native_failure_i32() -> i32
 {
     let code: u32 = |win_io|::WindowsFilesystemIo::c_get_last_error();

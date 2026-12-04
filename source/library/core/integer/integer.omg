@@ -1,8 +1,6 @@
-// Ordinary exact carrier queries. Static type equations select semantic
-// integer meanings; layouts, providers and arithmetic policies do not choose
-// these endpoints. Qualified and unsupported types do not satisfy the domain.
-// Results are unqualified: callers explicitly apply arithmetic policy with
-// `as`, for example `|integer|::max::<u32>() as +Wrapping`.
+// Bounds, bit-width, and signedness queries for the fixed-width integer types
+// (`u8`..`u64`, `i8`..`i64`). Results have no arithmetic policy domain; apply
+// one with `as` when needed, e.g. `|integer|::max::<u32>() as +Wrapping`.
 
 public machine min<T>() -> T
 requires
@@ -104,31 +102,26 @@ ensures
     }
 }
 
-// What kind of computational integer a type is, read from the compiler's one
-// integer identity: its sign, and whether its width is fixed (closed, or a
-// generic width parameter) or unbounded (`i`, `u`). Every other type is no
-// integer: `bool`, addresses, floats, proof-only `Int`/`Nat` and nominal data
-// with an integer representation. An alias is its underlying carrier, and a
-// qualified carrier is classified by its carrier without losing its domains.
+// Classification of a runtime integer type: whether it is an integer, whether
+// it is signed, and whether it has a fixed width (as opposed to unbounded `i`
+// or `u`). Non-integer types (`bool`, `address`, floats, proof-only `Int`/`Nat`,
+// and nominal records) report `integer: false`. Type aliases and domain-
+// qualified types are classified by their underlying type.
 public data Carrier [copy] {
     integer: bool;
     signed: bool;
     fixed_width: bool;
 }
 
-// Only this exact toolchain declaration is elaborated by Psi, from the type
-// argument's carrier identity, and only through its fields in a static
-// condition. This body is never its answer.
+// Compiler primitive evaluated statically from `T`'s integer kind when its
+// fields are read in static conditions; the placeholder body is never run.
 public machine carrier<T>() -> Carrier {
     Carrier { integer: false, signed: false, fixed_width: false }
 }
 
-// The total carrier-family queries (numeric_values.md, "Integer carrier
-// families"). Each is an ordinary checked machine: its contract states the
-// answer from `carrier<T>()`, and only that contract gives a caller a fact:
-// a contract clause reads a call of a machine that cannot crash, terminates
-// and states its result as the value that result denotes. A machine that
-// merely returns `true` establishes no carrier family.
+// Type-classification helpers (`numeric_values.md`, "Integer carrier
+// families"). Each machine's `ensures` clause exposes the static fact from
+// `carrier<T>()` to callers.
 public machine is_integer<T>() -> bool
 ensures result == carrier::<T>().integer
 
@@ -157,10 +150,9 @@ ensures result == (carrier::<T>().integer && carrier::<T>().fixed_width)
     carrier::<T>().integer && carrier::<T>().fixed_width
 }
 
-// Checked mathematical truncating-toward-zero integer quotient and remainder
-// (`wiki/spec/proofs/contracts.md`, "Total arithmetic"). Only these exact
-// toolchain declarations are elaborated by Psi as mathematical integer terms;
-// their bodies are never their answers.
+// Mathematical truncating-toward-zero quotient and remainder on `Int`
+// (`wiki/spec/proofs/contracts.md`, "Total arithmetic"). Recognized by the
+// compiler as proof primitives; the placeholder bodies are never executed.
 public machine quotient(dividend: Int, divisor: Int) -> Int
 requires divisor != 0
 {

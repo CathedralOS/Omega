@@ -1,16 +1,16 @@
 use {omega}/language/core/nat.omg;
 
-// Compiler-owned resource-content projection surface.
+// Resource-content projections for splitting and merging linear types.
 //
-// Ordinary linear claims remain whole claims. An exact semantic
-// qualification becomes content-bearing only when its owner publishes one
-// checked machine satisfying `Content<Owner, A>::project`; `A` is one of the closed
-// compiler-normalized content algebras below. The conformance body is proof
-// material and adds no runtime metadata to the qualified carrier.
+// By default, linear domains transfer only as whole values. A domain supports
+// splitting and merging when it implements `Content<Owner, A>::project` for
+// one of the proof-only content types below (`IntervalSet` or
+// `CountedQuantity`). The projection exists only for proofs and adds no
+// runtime data to the underlying type.
 
-// A struct literal introduces one half-open member. Compiler normalization
-// lifts it into the canonical finite interval-set term used by `separate` and
-// residual difference; this proof-only carrier never acquires runtime layout.
+// Half-open `[start, end)` interval in a `Nat` coordinate space. The proof
+// checker lifts literals into finite interval sets for `separate` and
+// conservation proofs; this type is proof-only and has no runtime layout.
 public data IntervalSet<CoordinateSpace> {
     start: |nat|::Nat;
     end: |nat|::Nat;
@@ -24,18 +24,14 @@ public trait Content<Owner, A> {
     machine project(subject: @Owner) -> A;
 }
 
-// Conservation contracts call the exact owner projection above around the
-// proof-only `old(@place)` and `separate(a, b, ...)` term formers. `old`
-// selects the same callable-entry revision used by scoped-fact and borrow
-// certificates; it is not a runtime snapshot. Neither term may be implemented,
-// overridden, stored, or executed. The retired `entry(@place)` spelling is
-// rejected rather than treated as an alias for `old(@place)`.
+// Split/merge contracts use `Content::project` with the compiler proof terms
+// `old(@place)` (referring to the value at function entry, not a runtime copy)
+// and `separate(a, b, ...)` (disjoint union). Neither can be overridden,
+// stored, or executed; the older `entry(@place)` spelling is rejected.
 
-// Uniform specification-number injection. Every fixed-width integer and
-// address embeds into proof Int with its complete carrier range; a consumer
-// that needs a nonnegative algebra must perform an explicit exact `as Nat`
-// conversion and discharge nonnegativity from that derived range. The content-
-// fragment validator admits this surface only for u8/u16/u32/u64/address subject
-// fields; arbitrary calls and non-scalar arguments remain outside the fragment.
-// `embed` is installed by the compiler as a proof term, like `old` and
-// `separate`. It has no machine declaration, provider, or runtime implementation.
+// The compiler proof term `embed(x)` injects any fixed-width integer or
+// `address` into unbounded proof `Int` with its full value range. Projections
+// that need `Nat` convert explicitly with `as Nat` using the derived
+// nonnegativity fact. Inside content projections, `embed` is allowed only on
+// `u8`, `u16`, `u32`, `u64`, and `address` fields. Like `old` and `separate`,
+// `embed` is built into the proof language and has no runtime code.

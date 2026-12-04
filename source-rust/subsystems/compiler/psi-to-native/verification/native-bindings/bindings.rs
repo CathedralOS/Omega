@@ -1,6 +1,6 @@
-//! A Build binding supplies one exact boundary without naming a nominal
-//! provider. Keep its evaluated receipt and full requirement schema together;
-//! the locator alone establishes neither behavior nor execution authority.
+//! Build bindings supply one exact boundary without naming a provider.
+//! Keep the evaluated receipt and full service schema together; a locator
+//! alone establishes neither behavior nor execution permission.
 
 #![forbid(unsafe_code)]
 
@@ -28,18 +28,18 @@ pub struct RetainedNativeBinding {
     pub schema: Arc<ServiceSchema>,
 }
 
-/// An admitted entry, handoff, or foreign export whose external caller
-/// supplies a borrowed function table under the entry's checked contract.
+/// Accepted entry, handoff, or foreign export whose external caller supplies
+/// a borrowed function table under the entry's checked contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum EntryTableSupplier {
-    /// A target physical entry or handoff adapter machine admitted for the
-    /// compilation target (such as `ProgramEntry` or `UefiPhysicalEntry`).
+    /// Target physical entry or handoff adapter (such as `ProgramEntry` or
+    /// `UefiPhysicalEntry`).
     PhysicalEntry {
         machine: semantic_vocabulary::MachineId,
         boundary: Option<BoundaryMachineId>,
     },
-    /// A foreign export entry admitted by `Build::export_native` (including
-    /// callback slots bound inside exported foreign data tables).
+    /// Foreign export created by `Build::export_native` (including callback slots
+    /// inside exported foreign data tables).
     ForeignExport {
         machine: semantic_vocabulary::MachineId,
     },
@@ -177,7 +177,7 @@ pub fn validate_receipt(
     if reconstructed.identity_digest() != receipt.identity_digest() {
         return Err("native Build receipt does not match its retained evaluation".into());
     }
-    // Reconstruct the materialized mechanism as well as its receipt.
+    // Reconstruct and verify both the binding mechanism and its receipt.
     match binding {
         EvaluatedNativeBinding::FunctionField(field) => {
             build_providers::plans::EvaluatedFunctionField::from_retained_evidence(
@@ -214,7 +214,7 @@ fn validate_schema_declaration(schema: &ServiceSchema, checked: [u8; 32]) -> Res
     Ok(())
 }
 
-/// A retained Build binding joined to the exact declaration in the canonical Psi module.
+/// A Build binding verified against its declaration in the Psi module.
 pub struct CheckedNativeBinding<'input> {
     caller_stack_bytes: u64,
     row: &'input RetainedNativeBinding,
@@ -567,9 +567,8 @@ fn validate_native_calling(
 fn validate_native_calling_plan(
     application: &calling_conventions::BoundaryCallingApplication,
 ) -> Result<(), String> {
-    // Check placements against the declared value geometry. A plan can be
-    // internally valid and still use the wrong width for this requirement.
-    // Recovery already owns that correspondence and the complete commitment.
+    // Verify placements match declared value geometry; a plan can be internally
+    // valid yet use the wrong width for this requirement.
     calling_conventions::BoundaryCallingApplicationCandidate {
         abi: application.abi.clone(),
         calling_owner_application: application.calling_owner_application.clone(),
@@ -588,7 +587,7 @@ fn validate_native_calling_plan(
     Ok(())
 }
 
-/// Replay the evaluated mechanism as well as its contract and calling plan.
+/// Verifies the evaluated mechanism alongside its contract and calling plan.
 pub fn validate_native_binding_realization(
     row: &RetainedNativeBinding,
     retained: &RetainedNativeBindings,
@@ -792,8 +791,7 @@ fn validate_native_geometry(
                 if formal.access == terminal_psi::StructuralAccess::Owned {
                     owned(formal.structural_type, *root)?;
                 }
-                // Borrowed presentation is checked against the canonical foreign
-                // descriptor role by TerminalCallingTelescope.
+                // `TerminalCallingTelescope` checks borrowed parameters against foreign descriptors.
             }
         }
     }
@@ -821,11 +819,9 @@ fn validate_native_geometry(
     validate_opaque_applications(module, application, &matched_opaques)
 }
 
-/// Whether a foreign reference value has the calling shape its canonical
-/// type requires. A reference to a scalar is a 16-byte address-and-codec
-/// descriptor inside the program, but the foreign side passes only the
-/// address; the foreign call plan rebuilds the descriptor around it. Every
-/// other reference crosses with its canonical shape.
+/// Checks whether a foreign reference matches its required ABI shape. Scalar
+/// references cross as a raw address (rebuilt into a 16-byte descriptor inside);
+/// all other references keep their canonical shape.
 fn foreign_reference_matches(
     actual: &calling_conventions::BoundaryValueShape,
     referent: Option<&terminal_psi::StructuralTypeShape>,
@@ -858,8 +854,8 @@ fn validate_owned_aggregate(
     root: u16,
     matched_opaques: &mut Vec<layout::BoundaryOpaqueOccurrence>,
 ) -> Result<(), String> {
-    // Use the same public storage projection as the calling-plan producer.
-    // A retained ABI length cannot establish an unresolved semantic extent.
+    // Use the same storage projection as the calling plan; ABI length cannot
+    // stand in for an unresolved extent.
     let extents = |id| {
         Err(terminal_semantics::StorageGeometryError::UnresolvedExtent(
             id,
@@ -1584,8 +1580,7 @@ mod tests {
             published_synchronous_entries: Vec::new(),
         };
 
-        // Positive: both the nested opaque parameter (AddressBox) and direct
-        // opaque result (InternetAddress) pass geometry and custody checks.
+        // Positive: nested opaque parameter (AddressBox) and direct opaque result pass.
         validate_native_geometry(&module, profile, &boundary, &application).unwrap();
 
         // Negative twin 1: missing opaque application row rejects.
@@ -2018,7 +2013,7 @@ mod tests {
 
         let empty_retained = RetainedNativeBindings::default();
 
-        // Negative 1: an internal helper alone never establishes entry provenance.
+        // Negative 1: an internal helper alone never establishes entry origin.
         assert!(
             function_field::check_table_issuers(
                 &base,
@@ -2092,7 +2087,7 @@ mod tests {
         )
         .unwrap();
 
-        // Negative 2: unrun access policy placeholder (missing explicitly empty issuance) rejects.
+        // Negative 2: missing access policy fails.
         let mut unrun = physical.clone();
         unrun.types.structural_domains[0].access_policy = None;
         assert!(
@@ -2138,8 +2133,8 @@ mod tests {
             .is_err()
         );
 
-        // Positive 2: component provider export supplying the table via a projected
-        // field (`Gate { low: Protocol in Initialized }`) survives saved Psi directly.
+        // Positive 2: provider export supplying the table via a projected field
+        // (`Gate { low: Protocol in Initialized }`) passes.
         let mut exported_component = base.clone();
         exported_component
             .interfaces
@@ -2259,7 +2254,7 @@ mod tests {
         )
         .unwrap();
 
-        // Negative 5: forged PhysicalEntry adapter lacking a checked provider candidate rejects.
+        // Negative 5: PhysicalEntry adapter without a checked provider candidate fails.
         let mut unbacked_adapter = physical_adapter.clone();
         unbacked_adapter.interfaces.provider_candidates.clear();
         assert!(
@@ -2273,7 +2268,7 @@ mod tests {
             .is_err()
         );
 
-        // Positive 4: bodyless handoff BoundaryRequirement route with an admitted entry.
+        // Positive 4: bodyless handoff BoundaryRequirement route with an entry passes.
         let mut handoff = physical.clone();
         handoff.interfaces.boundary_machines.push(make_boundary(
             handoff_boundary_id,
@@ -2294,8 +2289,8 @@ mod tests {
         )
         .unwrap();
 
-        // Negative 6: handoff route implemented by a checked Omega body rejects because
-        // that body would be authorized to mint lookalikes via `as +Domain`.
+        // Negative 6: handoff route implemented by an Omega body fails because that
+        // body could mint lookalikes via `as +Domain`.
         let mut forgeable_handoff = handoff.clone();
         forgeable_handoff
             .interfaces

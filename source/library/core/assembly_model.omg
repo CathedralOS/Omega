@@ -1,11 +1,9 @@
-// Canonical observations of checked instruction events. These propositions
-// describe completed hardware effects; they grant neither authority nor an
-// ownership disposition. The instruction catalog and captured flow operands
-// establish them, independently of any package's selected implementation.
+// Proof propositions recording completed effects of checked inline assembly
+// instructions. They describe what an instruction did without granting extra
+// permissions or changing ownership.
 public proposition port_written(port: u16, byte: u8);
 public proposition model_specific_written(index: u32, value: u64);
 
-// One performed release (or stronger) atomic store to this exact cell and value.
-// This records the write event; it grants no backing authority, publication
-// claim, reads-from relation, or synchronization by itself.
+// Records a release (or stronger) atomic store of `value` to `cell`; does
+// not by itself prove synchronization with any reader.
 public proposition atomic_release_written<Cell, Value>(destination: @Cell, value: Value);

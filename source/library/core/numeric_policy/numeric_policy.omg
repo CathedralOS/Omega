@@ -1,18 +1,17 @@
-// Core arithmetic-policy domains (`Wrapping`, `Saturating`, `Trapping`) and
-// their published unsuffixed arithmetic, comparison, bitwise, and shift
-// overloads for fixed-width integers.
+// Arithmetic-policy domains (`Wrapping`, `Saturating`, `Trapping`) and their
+// unsuffixed arithmetic, comparison, bitwise, and shift operators for
+// fixed-width integers.
 //
-// Each domain is an ordinary carrier-generic declaration under
-// `wiki/spec/language/numeric_values.md#policy-domains`. Callers import this
-// file and name a policy domain through its file alias (for example,
-// `|numeric_policy|::Wrapping`). A local domain with the same spelling stays
-// distinct and selects only its own declared operators.
+// Each domain is generic over every fixed-width integer type
+// (`wiki/spec/language/numeric_values.md#policy-domains`). Import this file
+// and reference domains through the file alias (for example,
+// `|numeric_policy|::Wrapping`); a local domain with the same name remains
+// distinct.
 //
-// Arithmetic, comparison, bitwise, and Wrapping/Trapping/plain-left-shift
-// operators are carrier-generic over every fixed-width integer carrier `T`
-// (and shift count `U`), delegating to the matching suffixed primitive after
-// explicitly removing parameter policy tags and re-establishing the result
-// policy; `Trapping` arithmetic and shifts publish `crashes? Trap`.
+// Each operator is generic over the fixed-width integer type `T` (and shift
+// count `U`), strips the policy domain, runs the matching suffixed primitive
+// operator, and reapplies the result domain. `Trapping` arithmetic and shifts
+// declare `crashes? Trap`.
 
 use {omega}/language/core/integer/integer.omg;
 

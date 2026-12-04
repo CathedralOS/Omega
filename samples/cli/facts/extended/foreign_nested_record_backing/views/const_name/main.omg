@@ -8,11 +8,11 @@ public data ByteUnit {}
 public domain u64::ResidentValue requires self >= 0 && self <= 2147483647 && self != 42;
 public data Cell { value: u64 in ResidentValue; }
 public domain Cell::Issued access |layout|::IssuedBy<|reflect|::callable(mint_cell)>;
-machine mint_cell(value: u64 in ResidentValue) -> Cell
-ensures result in Cell::Issued { Cell { value: value } }
-machine observe_cell(cell: @Cell in Cell::Issued) -> u64 { cell.value }
+machine mint_cell(value: u64 in ResidentValue) -> Cell in Cell::Issued
+{ Cell { value: value } as +Cell::Issued }
+machine observe_cell(cell: @Cell in Cell::Issued) -> u64 { cell.value as -ResidentValue }
 public data Buffer<'cells> [linear] dropped by drop_buffer<'cells> { marker: u64; cells: @'cells mutable [Cell in Cell::Issued; 3]; }
-machine drop_buffer<'cells>(buffer: Buffer<'cells>) { let Buffer { marker as _, cells as _, Cell as _ } = move buffer; }
+machine drop_buffer<'cells>(buffer: Buffer<'cells>) { let Buffer { marker as _, cells as _ } = move buffer; }
 public domain Buffer::Owned;
 machine Owned::content<'cells>(buffer: @Buffer<'cells>) -> |content|::CountedQuantity<ByteUnit>
 satisfies |content|::Content<Buffer<'cells>, |content|::CountedQuantity<ByteUnit>>::project {
@@ -35,31 +35,34 @@ public boundary trait Writer {
     reaches none
     ensures result in Capacity::Available crashes? Trap;
     machine release(capacity: Capacity in Capacity::Available) reaches none crashes? Trap;
+    machine adopt<'cells>(buffer: @mutable Buffer<'cells>) reaches none ensures buffer in Buffer::Owned crashes? Trap;
 }
 
 const ORIGINAL: u64 = 37;
 data Main {}
-machine observed_gap(value: u64 in ResidentValue) -> u64 { 2147483647 - value }
+machine observed_gap(value: u64 in ResidentValue) -> u64 { 2147483647 - (value as -ResidentValue) }
 machine run_main(main: @mutable Main) reaches Writer crashes? Trap {
     let capacity: Capacity in Capacity::Available = Writer::acquire() as +Capacity::Available;
-    let mutable cells: [Cell in Cell::Issued; 3] = [mint_cell(305419896), mint_cell(ORIGINAL), mint_cell(1515863100)];
-    let original: u64 = cells[1].value;
-    let mutable buffer: Buffer in Buffer::Owned = Buffer { marker: 91, cells: @mutable cells } as +Buffer::Owned;
+    let mutable cells: [Cell in Cell::Issued; 3] = [mint_cell(305419896u64 as +ResidentValue), mint_cell(ORIGINAL), mint_cell(1515863100u64 as +ResidentValue)];
+    let original: u64 = cells[1].value as -ResidentValue;
+    let mutable fresh: Buffer = Buffer { marker: 91, cells: @mutable cells };
+    Writer::adopt(@mutable fresh);
+    let mutable buffer: Buffer in Buffer::Owned = fresh as +Buffer::Owned;
     let pending: Pending = Writer::register(capacity, @mutable buffer);
     let mutable observed: u64 = 0;
     let returned: Capacity in Capacity::Available = Writer::complete(pending as +Pending::Retained, @mutable observed) as +Capacity::Available;
     Writer::release(returned);
     let issued_value: u64 = observe_cell(@buffer.cells[1]);
-    let value: u64 = buffer.cells[1].value;
+    let value: u64 = buffer.cells[1].value as -ResidentValue;
     let gap: u64 = observed_gap(buffer.cells[1].value);
-    let left: u64 = buffer.cells[0].value;
-    let right: u64 = buffer.cells[2].value;
+    let left: u64 = buffer.cells[0].value as -ResidentValue;
+    let right: u64 = buffer.cells[2].value as -ResidentValue;
     let marker: u64 = buffer.marker;
     |drop|::drop(buffer);
     let caller_issued_value: u64 = observe_cell(@cells[1]);
-    let caller_value: u64 = cells[1].value;
-    let caller_left: u64 = cells[0].value;
-    let caller_right: u64 = cells[2].value;
+    let caller_value: u64 = cells[1].value as -ResidentValue;
+    let caller_left: u64 = cells[0].value as -ResidentValue;
+    let caller_right: u64 = cells[2].value as -ResidentValue;
     transition issued_value == 73 && caller_issued_value == 73 && gap == 2147483574 && observed == 73 && value == 73 && original == 37 && marker == 91 && left == 305419896 && right == 1515863100 && caller_value == 73 && caller_left == 305419896 && caller_right == 1515863100 { true -> done(), _ -> bad() }
     machine done() {}
     machine bad() crashes? Trap { crash Trap; }

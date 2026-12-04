@@ -1,4 +1,4 @@
-//! Source settlement owns activation, visibility and the mutable source catalogue.
+//! Source map, file activation, visibility rules, and source catalogue.
 use language_core::bundled_files::{BuildCompanionFile, BundledFile};
 use record_storage::{Record, RecordError, RecordReader, RecordWriter};
 use source_admission::SourceFile;
@@ -11,9 +11,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-/// Permit private source selections within one captured Build invocation.
-/// This consent assigns no declaration owner, package edge or execution effect.
-/// The receiving execution admission still checks the emitted program.
+/// Controls private source access inside a captured Build invocation.
+/// Grants no ownership, dependency edges, or effects; execution checks still apply.
 pub trait InvocationSourceConsent: Send + Sync {
     fn allows_selection(
         &self,
@@ -23,7 +22,7 @@ pub trait InvocationSourceConsent: Send + Sync {
         purpose: DependencyScope,
     ) -> bool;
 
-    /// The invoker supplied the selected library for this exact captured Build.
+    /// Returns true if the caller supplied this library for the captured Build.
     fn allows_supplied_library(
         &self,
         _sources: &Arc<SourceMap>,
@@ -68,8 +67,7 @@ impl Record for SourceMap {
             let query_dependencies =
                 Option::<(PathBuf, BTreeMap<String, PackageKeyIdentity>)>::read(input)?;
             let returned_product = Option::<ReturnedBuildProduct>::read(input)?;
-            // Re-authenticate bundled files against the running compiler's
-            // embedded bytes rather than trusting a persisted tag on decode.
+            // Re-verify bundled files against embedded compiler bytes on decode.
             let bundled_files = files.iter().map(recognize_bundled_file).collect();
             Ok(Self {
                 files,
@@ -84,9 +82,7 @@ impl Record for SourceMap {
     }
 }
 
-/// A file source admission matched against the compiler's embedded library
-/// bytes. Core files and Build companions require different suppliers, so a
-/// file is at most one of them.
+/// Embedded library file matched against compiler bytes (core or Build companion).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AdmittedBundledFile {
     Core(BundledFile),
@@ -289,13 +285,12 @@ impl SourceMap {
         }
     }
 
-    /// Each source selected for this compilation needs its own filename within its
-    /// package and dependency scope, even when no import refers to it.
+    /// Checks that every selected file has a unique logical filename within its
+    /// package and dependency scope.
     pub fn validate_logical_filenames(&self) -> Result<(), String> {
         let mut names = std::collections::HashSet::new();
         for file in self.selected_files() {
-            // The compiler's in-memory Build prelude and default Build use the root
-            // itself as a source coordinate. Neither is a file in a package.
+            // Skip in-memory Build prelude/default entries that reuse the root path.
             if file.origin.is_toolchain() && file.path == file.package_root {
                 continue;
             }
@@ -465,16 +460,15 @@ impl SourceMap {
             }
             if file.origin == SourceOrigin::User && file.package_identity.is_none() {
                 file.package_identity = Some(identity);
-                // Recognition depends on the package owner, so re-read it.
+                // Re-check bundled match after updating the package owner.
                 *bundled = recognize_bundled_file(file);
             }
         }
         Ok(())
     }
 
-    /// Rebind unowned user files under `identity` by appending newly owned
-    /// checked instances and rejoining them, leaving existing `files` entries
-    /// untouched so `retains_source_storage` (`starts_with`) holds.
+    /// Assigns `identity` to unowned user files by appending new instances and
+    /// recording rejoins, preserving existing `files` entries for `retains_source_storage`.
     pub fn rebind_anonymous_owner_retaining_storage(
         &mut self,
         root: &std::path::Path,
@@ -542,9 +536,8 @@ impl SourceMap {
             .copied()
     }
 
-    /// The source issuer closed a different Build and Product owner for the same
-    /// acquired root. Only designated references authored in that Build may
-    /// use the returned Product's declaration and dependency scope.
+    /// Records the Product package returned by a Build at `root`, so Build
+    /// references can resolve declarations and dependencies in that Product.
     pub fn retain_returned_product(
         &mut self,
         root: PathBuf,
@@ -586,8 +579,7 @@ impl SourceMap {
         })
     }
 
-    /// Check a retained selector that carries a declaration identity rather than
-    /// source syntax against the producing package's Product visibility.
+    /// Returns true if `declaration` is visible in `supplier`'s Product scope.
     pub fn product_description_visible(
         &self,
         supplier: PackageKeyIdentity,
@@ -739,7 +731,7 @@ impl SourceMap {
         self.files.get(source_id.0)
     }
 
-    /// Bundled core file recognized at admission for `source_id`, if any.
+    /// Returns the recognized bundled core file for `source_id`, if any.
     pub fn bundled_core_file(&self, source_id: SourceId) -> Option<BundledFile> {
         match self.bundled_files.get(source_id.0).copied().flatten()? {
             AdmittedBundledFile::Core(file) => Some(file),
@@ -747,7 +739,7 @@ impl SourceMap {
         }
     }
 
-    /// Installed Build companion file recognized at admission for `source_id`.
+    /// Returns the recognized Build companion file for `source_id`, if any.
     pub fn build_companion_file(&self, source_id: SourceId) -> Option<BuildCompanionFile> {
         match self.bundled_files.get(source_id.0).copied().flatten()? {
             AdmittedBundledFile::BuildCompanion(file) => Some(file),
@@ -1581,8 +1573,7 @@ mod identity_tests {
             assert_eq!(restored.build_companion_file(id), companion, "{id:?}");
         }
 
-        // Giving the unowned system file a package owner makes it the
-        // installed companion; recognition follows the owner change.
+        // Assigning a package owner re-runs companion recognition.
         let mut captured = SourceMap::default();
         let unowned = captured
             .add_with_metadata(

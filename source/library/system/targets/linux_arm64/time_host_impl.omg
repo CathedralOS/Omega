@@ -3,28 +3,17 @@ use posix_byte_view_calling.omg as byte_views;
 use time_host.omg as time_host;
 use linux_arm64_time_host.omg as adapter;
 
-// linux_arm64 `TimeHost` provider.
+// Linux ARM64 `TimeHost` provider using the asm-generic syscall table:
+//   - `__NR_clock_gettime = 113` (`include/uapi/asm-generic/unistd.h`)
+//   - `__NR_nanosleep = 101` (`include/uapi/asm-generic/unistd.h`)
+//   - `CLOCK_REALTIME = 0`, `CLOCK_MONOTONIC = 1` (`include/uapi/linux/time.h`)
+//   - `struct __kernel_timespec { __kernel_time64_t tv_sec; long long tv_nsec; }`
+//     (`include/uapi/linux/time_types.h`)
 //
-// Same kernel interface as the x86-64 sibling, DIFFERENT syscall numbers:
-// arm64 uses the asm-generic table, so nothing here may be derived from the
-// x86-64 file by renaming the target. Every number was read out of the kernel
-// sources:
-//   `#define __NR_clock_gettime 113`  — include/uapi/asm-generic/unistd.h
-//   `#define __NR_nanosleep 101`      — the same header;
-//       `targets/linux_arm64/clock_impl.omg` already binds it, which
-//       independently corroborates that this target uses that table.
-//   `#define CLOCK_REALTIME 0`, `#define CLOCK_MONOTONIC 1`
-//                                    — include/uapi/linux/time.h
-//   `struct __kernel_timespec { __kernel_time64_t tv_sec; long long tv_nsec; }`
-//                                    — include/uapi/linux/time_types.h
-// The asm-generic table has no `poll` (it publishes `ppoll` instead), which is
-// why this target waits with `nanosleep` and a borrowed timespec while the
-// x86-64 sibling waits with `poll` and a signed millisecond count — exactly
-// the split the two `clock_impl.omg` files already make.
-//
+// ARM64 uses `nanosleep` rather than `poll` because the asm-generic table
+// omits `poll` (providing `ppoll` instead).
 
-// Per-target raw seam. The read and the wait share one boundary trait so
-// selection names the trait, not a carrier-owned requirement.
+// Native Linux ARM64 syscalls bound in `system/build.omg`.
 boundary trait LinuxArm64TimeRead: |abi|::Calling<|byte_views|::LinuxArm64ByteViewCalling> {
     machine clock_gettime(clock_id: u32, instant: @mutable |adapter|::LinuxArm64TimeHostInstant) -> i64
     reaches |time_host|::TimeHost

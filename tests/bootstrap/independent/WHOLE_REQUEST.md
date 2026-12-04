@@ -91,7 +91,10 @@ several files uses a directory with the case name. The runner packages its
 
 For cases that exercise package boundaries, `packages.json` records the ordered
 packages, their source files, dependencies (`uses`), and optional numeric package
-roles. The first file in the first package supplies the entry. Each package reads
+roles. A string in `uses` imports a package under its own name. An entry such
+as `{"package": "provider_free_library", "as": "dep"}` lets the source import
+that package with `use {dep}/read.omg;`, as in the [service identity cases](../../fixtures/bootstrap/compiler_cases/service_identity/).
+The first file in the first package supplies the entry. Each package reads
 files from its own directory under the case, or from an explicit repository
 `root` when the test compiles maintained source. A local driver can join a
 maintained package to exercise its package-private machines. Each listed file

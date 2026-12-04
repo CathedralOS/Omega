@@ -1,7 +1,7 @@
-// Ordinary IEEE format and representation operations. Reads through checked
-// scalar views preserve presented bits; classification never performs float
-// arithmetic. Explicit quieting/canonicalization do not change arithmetic NaN
-// guarantees. The static carrier equations admit only unqualified f32/f64.
+// IEEE floating-point bit-level and classification operations. Reading raw
+// bits preserves the exact bit pattern, and classification never runs float
+// arithmetic. Explicit NaN quieting or canonicalization does not alter normal
+// arithmetic NaN rules. Type parameters accept only unqualified `f32` or `f64`.
 
 public data Sign [copy] {
     case Positive;

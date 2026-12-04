@@ -2,22 +2,18 @@ use calling.omg as abi;
 use entry_shapes.omg as shapes;
 use {omega}/language/core/extent.omg as storage;
 
-// The Linux kernel enters a static ELF executable on AArch64 with the
-// machine stack pointer at the initial process-stack image
-// ([argc][argv...][NULL][envp...][NULL][auxv...]) and no return
-// continuation; it delivers no argument registers, so the first image
-// word (the argument count) is the only environment-supplied value this
-// surface can name. A process completes through the exit_group
-// supervisor call (svc #0, number 94 in x8) with its status in w0. The
-// authored argument count introduces neither storage roots nor access
-// authority, and the bridge observes the incoming stack pointer itself
-// before switching to its private stack; the register vocabulary cannot
-// name it as a value location. ProgramStorageEntry remains the separate
-// semantic root crossing; its two Extents are internal bridge inputs,
-// not hosted application arguments. This calling contract supplies no
-// bridge, loader admission, receiver, or numeric stack guarantee.
-// ProviderSelected requires independent backing.
-// See :HostedArgumentAuthority in entry_shapes.omg for the handoff to source.
+// Linux enters a static AArch64 ELF executable with `sp` pointing to the
+// initial stack layout (`[argc][argv...][NULL][envp...][NULL][auxv...]`) and
+// no return address. Because the kernel passes no argument registers and `sp`
+// is not an ABI value register, only the first stack word (`argc`) is exposed
+// here; the generated startup bridge reads `sp` before switching to its own
+// stack. The process exits via `exit_group` (`svc #0`, syscall 94 in `x8`,
+// status in `w0`).
+//
+// `argc` grants no memory or authority on its own; `ProgramStorageEntry`
+// passes the image and initial-storage `Extent` values from the startup
+// bridge, and `ProviderSelected` requires a separate provider binding.
+// See `:HostedArgumentAuthority` in `entry_shapes.omg` for argument access.
 boundary trait LinuxArm64PhysicalEntry {
     machine enter(argc: u64) -> i32 reaches none crashes? Trap crashes? Abort;
 }
@@ -71,14 +67,12 @@ machine linux_arm64_entry_plan(signature: |abi|::BoundarySignature) -> |abi|::Bo
     machine build_physical() -> |abi|::BoundaryPlanResult {
         let mutable output: |abi|::BoundaryEntryPlan;
         output.call.parameter_count = 1;
-        // The kernel arrival places the argument count as the first word of
-        // the initial process-stack image; it is an input observation, not a
-        // writable argument object. The image's base arrives in the machine
-        // stack pointer, which the register vocabulary cannot name as a value
-        // location; the generated bridge observes it before switching stacks.
+        // The kernel puts `argc` at the base of the initial stack (`sp`); read
+        // it as a stack word because `sp` is not an ABI value register. The
+        // startup bridge inspects `sp` before switching to its own stack.
         output.call.parameters[0] = linux_arm64_entry_stack_word(8);
         output.call.has_result = true;
-        // Process completion status leaves in w0 under exit_group.
+        // Exit status passed to `exit_group` in `w0`.
         output.call.result = linux_arm64_entry_named_word(4, 0);
         transition { _ -> finish(output, true) }
     }
@@ -239,9 +233,8 @@ machine linux_arm64_entry_named_word(bytes: u64, register: u64) -> |abi|::ValueP
 }
 
 machine linux_arm64_entry_stack_word(bytes: u64) -> |abi|::ValuePlacement {
-    // The kernel places the argument count at the base of the incoming
-    // process-stack image; a stack location names that delivery without a
-    // stack-pointer register the value vocabulary does not carry.
+    // The kernel puts `argc` at offset 0 of the incoming stack; use a stack
+    // location since `sp` is not in the ABI register set.
     let mutable value: |abi|::ValuePlacement;
     value.shape.class = |abi|::AbiValueClass::Integer;
     value.shape.byte_size = bytes;

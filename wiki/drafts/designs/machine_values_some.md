@@ -1,78 +1,78 @@
 # Machine values and some packages replace dyn
 
-Ratified 2026-11-06. Runtime behavior is selected through machine values in
-ordinary data. `some S` lets each data value package a concrete type while
-keeping dependent fields related. All source `dyn` forms are retired, including
-the earlier captured extension. Static traits, named implementations, checked
-laws and static machine parameters, written as
+Ratified 2026-11-06. Programs select runtime behavior via machine values stored
+in ordinary data. `some S` packages a concrete type per value while keeping
+dependent fields linked. All `dyn` source syntax is retired, including the
+captured extension. Static traits, named implementations, checked laws, and
 [typed static parameters](../../spec/language/generics.md#typed-static-parameters)
-such as `const F: machine(value: u32) -> u32`, remain.
+such as `const F: machine(value: u32) -> u32` remain.
 
-The source contracts are [machine values](../../spec/language/machine_values.md)
+Source rules live in [machine values](../../spec/language/machine_values.md)
 and [some packages](../../spec/language/some_packages.md); the
-[Terminal contract](../../spec/terminal-psi/dynamic_dispatch.md) owns retained
-evidence and indirect realization. Baseline representation is indirect, with
-sized borrowed or owned state and uniform field layouts. No global target/witness
-roster, implicit allocation or anonymous closure syntax is required; owned hidden
-state follows [owning some packages](owning_some_packages.md). Optimizer
-devirtualization remains optional.
+[Terminal contract](../../spec/terminal-psi/dynamic_dispatch.md) governs
+carried evidence and indirect calls. The baseline uses indirect calls with
+sized borrowed or owned state and uniform field layouts—no global witness
+table, hidden allocation, or anonymous closures. Owned hidden state follows
+[owning some packages](owning_some_packages.md); optimizer devirtualization is
+optional.
 
 ## Migration ownership
 
-`RESTORE-DYNAMIC-DESCRIPTOR-AND-TABLE-CUSTODY` on [TASKS.md](../../../TASKS.md)
-owns this replacement, covering the historical
-`DYNAMIC-IMPLEMENTATION-SELECTION-MIGRATION` work. Its existing descriptor,
-envelope and host coverage must migrate, not disappear. This is documentation
-ratification; no new compiler support or fixture outcome is claimed here.
+`RESTORE-DYNAMIC-DESCRIPTOR-AND-TABLE-CUSTODY` in [TASKS.md](../../../TASKS.md)
+owns this migration, folding in the earlier
+`DYNAMIC-IMPLEMENTATION-SELECTION-MIGRATION` work. Existing descriptor,
+envelope, and host coverage must migrate, not drop. This note ratifies
+documentation only and claims no compiler support or test outcomes.
 
-1. Parse/elaborate callable types using complete ordinary structural contracts;
-   select closed named machines and conformance members as runtime values.
-   Preserve static machine binders. Retire `dyn` syntax and coercion routes.
-2. Elaborate `some` data binders, infer construction witnesses, and reject
-   inconsistent or nonuniform fields. Carry binder/field relationships as typed
-   evidence. Qualify literals, fields, parameters, results, arrays and containers.
-3. Produce checked plans for stable subject/version openings, correlated
-   projections, current contracts, fresh reborrows, moves, copies, joins and
-   no-escape. Use exact places and captured indexes, not syntax recognizers.
+1. Parse and lower callable types with full structural contracts; allow closed
+   named machines and trait members as runtime values. Keep static machine
+   parameters and remove `dyn` syntax and coercions.
+2. Lower `some` type binders, infer construction witnesses, and reject
+   mismatched or non-uniform fields. Carry binder-to-field links as typed
+   evidence across literals, fields, parameters, returns, arrays, and
+   containers.
+3. Build checked plans for stable openings, correlated projections, active
+   contracts, reborrows, moves, copies, joins, and no-escape using exact places
+   and captured indices rather than syntax recognizers.
 4. Carry descriptor and package evidence through lowering, Terminal encoding,
-   external verification, interpretation, native calls and replay. Remove the
-   legacy whole-trait runtime table ownership; retain static conformance evidence.
-   Change codec markers coherently rather than accepting old bytes as new values.
-5. Migrate all affected `traits/`, callback, effect and resource fixtures and
-   samples with actual behavior preserved. Retire `_` capture-map/Fused-roster
-   design dependencies and update compiler READMEs as implementation lands.
-6. Integrate code/borrow custody with replacement accounting and component proxy
-   calls. Enforce boundary plans; do not equate indirect layout stability with
+   external checking, Psi, native calls, and replay. Delete legacy whole-trait
+   runtime tables while keeping static conformance evidence. Bump codec markers
+   together so old bytes are never misread.
+5. Migrate affected `traits/`, callback, effect, and resource fixtures and
+   samples while preserving behavior. Drop `_` capture-map and fused-roster
+   design dependencies, and update compiler READMEs as work lands.
+6. Connect code and borrow lifetimes to replacement tracking and component
+   proxy calls. Enforce boundary plans; stable indirect layouts never grant
    permission to unload live code or state.
 
 ## Acceptance
 
-Carry the same object across all nine ordinary value placements, including
-container insertion from generic helpers and runtime branches. Use focused
-positive/negative controls rather than new frozen facts matrices. Run affected
-`runtime_dyn_*_exit` and other existing customers under migrated syntax on all
-four hosted targets as built executables and under the interpreter, and attribute every pinned pass/fail
-movement. Record clean source identities. Required semantic coverage includes:
+Pass the same object through all nine value placements, including container
+inserts from generic helpers and runtime branches, using focused
+positive/negative pairs rather than new frozen facts matrices. Run migrated
+`runtime_dyn_*_exit` and other tests on all four hosted targets (native and
+Psi), attribute every pass/fail shift, and record clean source commits.
+Required coverage:
 
-- Static `const F: machine ...` direct selection alongside runtime machine fields; rebinding
-  descriptors, passing operations records and independently selected source/sink
-  callables. Reject wrong signatures, stronger target preconditions, weaker
-  guarantees, undeclared effects and null/forged descriptors.
-- Heterogeneous `Reader` array/vector entries with matching state and callables;
-  reject mismatched state, inline unknown-layout `S` and unsized witnesses.
-- Same stable indexed subject succeeds; changed index, replaced package, stale
-  projection or unrelated package pairing rejects without losing disjoint facts.
-  Coherent moves/copies preserve supported equality evidence and custody.
-- Local-state escape, duplicate exclusive access and witness escape reject;
-  complete repackaging and concrete returned borrows obey normal lifetimes.
-  Removing an entry transfers its loans; consuming it releases them only when
-  no dependent loan remains. Mutable calls update the original referent.
-- Current `requires` and retained `ensures`, effects, progress, crash and resource
-  evidence hold through unknown targets. Package construction is not a permanent
-  precondition proof. Cross-operation laws require explicit evidence.
-- Finite value-family contracts retain complete declared tuples independently
-  of target discovery. A new callable or package witness adds no semantic roster
-  or layout identity. Optimizations preserve indirect-call behavior and costs.
-- Terminal/native equivalence, forged evidence rejection and versioned codec
-  migration; live code/state dependency retention, coherent drain/migration and
-  component-boundary proxy behavior.
+- Direct static `const F: machine ...` selection beside runtime machine fields;
+  rebinding descriptors, passing operation records, and separate source/sink
+  callables. Reject wrong signatures, stronger preconditions, weaker
+  postconditions, undeclared effects, and null or forged descriptors.
+- Heterogeneous `Reader` arrays/vectors with matching state and callables;
+  reject mismatched state, inline unknown-layout `S`, and unsized witnesses.
+- Stable indexed subjects pass; changed indices, replaced packages, stale
+  projections, or mismatched package pairs reject without losing disjoint
+  facts. Moves and copies preserve equality evidence and ownership.
+- Reject escaping local state, duplicate mutable access, and witness escape;
+  full repackaging and concrete returned borrows follow normal lifetimes.
+  Removing an entry transfers its loans; consuming it drops them only when no
+  dependent loan remains. Mutable calls update the original target.
+- Active `requires` plus carried `ensures`, effects, progress, crash, and
+  resource proofs hold through unknown callees. Building a package never
+  proves preconditions permanently; cross-operation laws need explicit evidence.
+- Finite value-family contracts keep complete declared tuples regardless of
+  target discovery. Adding a callable or package adds no global roster or
+  layout identity; optimizations keep indirect-call behavior and cost.
+- Terminal/native agreement, forged-evidence rejection, versioned codec
+  migration, live code/state lifetime retention, safe drain/migration, and
+  component-boundary proxies.

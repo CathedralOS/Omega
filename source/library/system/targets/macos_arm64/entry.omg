@@ -2,14 +2,13 @@ use calling.omg as abi;
 use entry_shapes.omg as shapes;
 use {omega}/language/core/extent.omg as storage;
 
-// Apple's dyld calls appMain(argc, argv, envp, apple) and receives an int:
+// Apple's `dyld` calls `appMain(argc, argv, envp, apple)` and returns an `int`:
 // https://github.com/apple-oss-distributions/dyld/blob/main/dyld/dyldMain.cpp
-// These raw physical addresses introduce neither storage roots nor access
-// authority. ProgramStorageEntry remains the separate semantic root crossing;
-// its two Extents are internal bridge inputs, not hosted application arguments.
-// This calling contract supplies no bridge, loader admission, receiver, or
-// numeric stack guarantee. ProviderSelected requires independent backing.
-// See :HostedArgumentAuthority in entry_shapes.omg for the handoff to source.
+// These raw pointers grant no memory or authority on their own;
+// `ProgramStorageEntry` passes the image and initial-storage `Extent` values
+// from the generated startup bridge, and `ProviderSelected` requires a
+// separate provider binding.
+// See `:HostedArgumentAuthority` in `entry_shapes.omg` for argument access.
 boundary trait MacosArm64PhysicalEntry {
     machine enter(argc: i32, argv: address, envp: address, apple: address) -> i32 reaches none crashes? Trap crashes? Abort;
 }

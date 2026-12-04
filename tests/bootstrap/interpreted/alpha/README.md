@@ -1,83 +1,32 @@
 # Alpha tests
 
-These tests exercise the Alpha VM semantics and its independent reference. The
-audited VM implementations and normative semantics remain in `bootstrap/alpha/`.
+These tests check the Alpha VM specification and its independent reference interpreter. The audited VM binaries and spec live in `bootstrap/alpha/`.
 
 | Retained child/files | Role | Deletion condition |
 | --- | --- | --- |
-| `conformance.sh` | Pins every Alpha opcode and the selected seed profile. | Delete only when a stronger executable conformance gate subsumes every case. |
-| `container.sh`, `container.py` | Validates both audited seed containers as native executables on every host: bound identity for the non-host seed too, PE32+/Mach-O structure, hole offset equal to the tape section's raw extent, and the stamped-artifact contract. | Delete only when an identity or provenance gate covers the same native-container contract. |
-| `bounds.py` | Hand-encoded bounds cases shared by native and reference checks. | Delete when stronger conformance controls subsume these exact/adjacent observations. |
-| `native_exit.py` | Runs a stamped seed through a native subprocess and reduces its raw exit DWORD to the POSIX surface, restoring byte-level exit expectations on MSYS hosts whose shell collapses every other sign-bit-set code to 127. | Delete when no seed-executing host normalizes process exit codes this way. |
-| `io-registers.hex` | Shared raw-tape regression for host scratch/register isolation. | Delete when stronger I/O conformance checks subsume its full-word and operand controls. |
-| `parity.sh` | On Linux x86-64, runs the conformance opcode battery plus the diamond edge corpus through both the committed `alpha_x64_linux` container and the independent reference, failing on any exit-code or stdout disagreement. | Delete when the reference interpreter is deleted, or when host-seed agreement coverage reaches the Linux container another way. |
-| `reference/` | Independent VM differential checks. | Delete when checked native correspondence subsumes the diagnostic. |
-| `tape-assembly/` | Off-chain assembler reconstruction, differential, grammar, and example tests. | Delete with the tool or when stronger checked coverage subsumes every relation. |
+| `conformance.sh` | Tests every Alpha opcode and the selected seed profile. | Delete when a stronger executable suite covers every case. |
+| `container.sh`, `container.py` | Validates both audited seed containers on every host: checks expected hash/size (including the non-host seed), PE32+/Mach-O layout, tape hole offset matching section extent, and stamped output rules. | Delete when an identity or build check covers these container rules. |
+| `bounds.py` | Hand-encoded bounds tests shared by native and reference checks. | Delete when stronger tests cover these exact and off-by-one cases. |
+| `native_exit.py` | Runs a stamped seed in a native subprocess and maps its raw exit DWORD to a POSIX exit code, restoring byte-level checks on MSYS hosts that collapse other sign-bit-set codes to 127. | Delete when no host running the seed alters exit codes this way. |
+| `io-registers.hex` | Shared raw-tape regression test for host scratch and register isolation. | Delete when stronger I/O tests cover its full-word and operand checks. |
+| `parity.sh` | On Linux x86-64, runs the opcode suite and diamond edge cases on both `alpha_x64_linux` and the reference, failing on any exit-code or stdout mismatch. | Delete when the reference is removed or another check covers Linux parity. |
+| `reference/` | Independent VM differential tests. | Delete when verified native equivalence replaces this diagnostic. |
+| `tape-assembly/` | Off-chain assembler rebuild, differential, grammar, and example tests. | Delete with the tool or when stronger tests cover every rule. |
 
 ## Bounds conformance
 
-`sh tests/bootstrap/interpreted/alpha/conformance.sh` runs the native bounds cases through Python 3;
-`sh tests/bootstrap/interpreted/alpha/reference/diamond-py.sh` runs the same short cases against the
-independent reference. Both commands work from the repository root on macOS
-arm64, Windows x64 with Git Bash, and Linux x86-64 with Python 3 and the
-existing bootstrap tools.
-The native runner stamps copies directly to test hostile embedded lengths that
-the normal stamper correctly refuses. It compares exact stdout (including empty
-bytes), empty stderr, and native illegal-instruction termination rather than
-accepting arbitrary process failures. A 300-second per-case watchdog fails,
-never counts as a semantic Trap.
+`sh tests/bootstrap/interpreted/alpha/conformance.sh` runs the native bounds tests via Python 3; `sh tests/bootstrap/interpreted/alpha/reference/diamond-py.sh` runs the same short cases on the reference. Both work from the repository root on macOS arm64, Windows x64 (Git Bash), and Linux x86-64 using Python 3 and the bootstrap tools. The native runner stamps copies directly to test invalid embedded lengths that the normal stamper rejects. It checks exact stdout (including empty output), empty stderr, and illegal-instruction termination instead of accepting arbitrary crashes. A 300-second timeout fails the test and never counts as a Trap.
 
-Coverage includes all 21 instruction widths at the semantic memory end, adjacent
-missing operands, invalid/wrapping targets and data addresses, unaligned and
-full-word round trips, untaken invalid targets, ordinary mutable code, overlapping
-call operands/return storage, and loader extents. An exact-end non-control
-instruction can still trap on the following fetch; its external observation
-alone cannot prove the preceding effect occurred. Review the native width tables
-and handlers alongside these controls.
+Tests cover all 21 instruction widths at the end of memory, adjacent missing operands, invalid or wrapping jump targets and data addresses, unaligned and full-word round trips, untaken invalid jumps, mutable code, overlapping call operands and return storage, and loader limits. Because a non-control instruction at the exact end of memory can still trap on the next fetch, external output alone cannot prove its effect ran; review the native width tables and handlers alongside these tests.
 
-Native-only full-profile loops check the last legal push at `sp = 8`, the next
-push at zero, the last legal return word, the next return at `MEMSIZE`, and a
-valid call after returning to `sp = MEMSIZE`. They use 33,554,432 calls or
-201,326,592 returns, not a reduced profile or debugger-modified stack pointer.
-Run these alone with `python3 tests/bootstrap/interpreted/alpha/bounds.py --stack-only`. The reference
-excludes these large loops explicitly; it still checks return without a preceding
-call, access above the stack origin, and overlapping call storage.
+Native-only full-profile loops test the last legal push at `sp = 8`, the next push at zero, the last legal return word, the next return at `MEMSIZE`, and a valid call after returning to `sp = MEMSIZE`. They run 33,554,432 calls or 201,326,592 returns directly, without a reduced profile or modified stack pointer. Run them alone with `python3 tests/bootstrap/interpreted/alpha/bounds.py --stack-only`. The reference skips these large loops, though it still checks returning without a prior call, accessing above the stack origin, and overlapping call storage.
 
-macOS arm64 and Linux x86-64 execution are validated for the identities in the
-[seed inventory](../../../../bootstrap/alpha/README.md#retention-inventory).
-These tests do not discharge native correspondence proofs.
+macOS arm64 and Linux x86-64 runs are verified for the binaries in the [seed inventory](../../../../bootstrap/alpha/README.md#retention-inventory). These tests do not prove native equivalence to the spec.
 
-Windows x64 execution is measured on Git Bash with the selected seed:
-`bounds.py` passes 78/78 native cases, the Beta reconstruction tape reproduces
-its compiler byte-identically, `io-registers.hex` returns 0 with stdout
-`ABCDEF` for input `AB`, and all 34 `conformance.sh` cases pass. The former
-`div_zero_trap`/`div_ovf_trap` divergence — the hardware divide faults
-`0xC0000094`/`0xC0000095` surfacing instead of the audited illegal-instruction
-routine — is closed by the divisor pre-check the PE seed now shares with the
-Linux and arm64 seeds, so every trap class reports `0xC000001D` (132 through
-the shell).
+Windows x64 is measured under Git Bash with the selected seed: `bounds.py` passes 78/78 native cases, the Beta rebuild reproduces its compiler byte for byte, `io-registers.hex` exits 0 with stdout `ABCDEF` for input `AB`, and all 34 `conformance.sh` cases pass. Previously, `div_zero_trap` and `div_ovf_trap` diverged because hardware divide faults (`0xC0000094`/`0xC0000095`) surfaced instead of the illegal-instruction handler. The PE seed now shares the divisor pre-check used by the Linux and arm64 seeds, so every trap reports `0xC000001D` (132 in the shell).
 
-Git Bash still normalizes the raw exit DWORD: every sign-bit-set code other
-than `0xC000001D` observes as 127, so a halt whose register sign-extends
-(`div_neg` = 253, `mod_neg`/`read_eof` = 255, the diamond's `jlt_signed`)
-hides its authored byte behind `$?`. The cases' VM result was always correct —
-PowerShell reads `$LASTEXITCODE = -3` for `-7/2` — the loss was the MSYS
-shell's observation. `conformance.sh` and `diamond-py.sh` therefore run the
-stamped container through `native_exit.py` on these hosts
-(`ALPHA_SEED_EXIT_COLLAPSED` in `seed_env.sh`): a Windows-native subprocess
-sees the real DWORD, which the helper reduces to the POSIX surface — 132 for
-the audited `0xC000001D` trap, the raw DWORD for any foreign exception (so a
-leaked `0xC0000094` can never alias a legal expectation), and the authored
-low byte otherwise.
+Git Bash still alters raw exit DWORDs: any sign-bit-set code besides `0xC000001D` appears as 127, so a halt whose register sign-extends (`div_neg` = 253, `mod_neg`/`read_eof` = 255, or the diamond's `jlt_signed`) loses its real byte in `$?`. The VM result was always right—PowerShell reads `$LASTEXITCODE = -3` for `-7/2`—only MSYS hid it. `conformance.sh` and `diamond-py.sh` therefore run the stamped binary via `native_exit.py` on these hosts (`ALPHA_SEED_EXIT_COLLAPSED` in `seed_env.sh`): a Windows-native subprocess reads the real DWORD and returns 132 for `0xC000001D`, the raw DWORD for any unexpected exception (so a leaked `0xC0000094` never matches a valid exit), and the low byte otherwise.
 
 ## Register isolation
 
-The same two shell gates include `io-registers.hex`: a 438-byte raw tape with
-comments, not assembler output. Given stdin `AB`, it must exit zero with exact
-stdout `ABCDEF`. It checks registers 16–19 start at zero, retain distinct 64-bit
-sentinels across read/write/EOF through another register, preserve their own
-values when used as write operands, and receive EOF when used as read operands.
-This catches the Windows seed's former overlap of those registers with its host
-handles, byte buffer, and count slot. The native conformance gate pins the result;
-the reference gate independently compares it. The fixture passes on macOS arm64,
-Windows x64, and the Python reference.
+Both shell scripts run `io-registers.hex`, a 438-byte hand-written raw tape with comments. Given stdin `AB`, it must exit 0 with stdout `ABCDEF`. It checks that registers 16–19 start at zero, keep distinct 64-bit values across read, write, and EOF on another register, keep their values when used as write operands, and receive EOF when used as read operands. This catches an earlier bug where the Windows seed overlapped those registers with its host handles, byte buffer, and count slot. Both native and reference tests check the result, passing on macOS arm64, Windows x64, and the Python reference.

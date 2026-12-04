@@ -3,16 +3,15 @@ use float_format.omg;
 use float_meaning.omg;
 use float_operations.omg;
 
-// Standard-library numeric helpers with explicit carrier names.
-//
-// Fixed integers retain Exact arithmetic and ordinary bounds contracts. Floats
-// retain their selected core meaning, including operand-order-dependent NaNs,
-// signed zeros and nearest-even square root; these names have no compiler role.
+// Type-named numeric helpers (`min`, `max`, `clamp`, `abs`, `sqrt`, `sin`,
+// `cos`, `is_finite`). Fixed-width integer helpers use exact arithmetic and
+// standard bounds contracts; float helpers follow core IEEE semantics,
+// including operand-order-dependent NaNs, signed zeros, and nearest-even
+// square root.
 
 
-// Fixed-width integer helpers use Exact arithmetic. Signed absolute value
-// excludes the unrepresentable minimum; clamp rejects inverted bounds. The
-// piecewise guarantees and bounds are ordinary facts available to callers.
+// Fixed-width integer helpers using exact arithmetic. Signed `abs` excludes
+// `MIN` (whose negation overflows), and `clamp` requires `lower <= upper`.
 
 public machine min_i8(left: i8, right: i8) -> i8
 ensures result <= left && result <= right &&
@@ -294,11 +293,10 @@ ensures result == value
     value
 }
 
-// FloatMeaning is a proof description without executable equality, so these
-// guarantees state identity. Comparisons on f32/f64 keep IEEE semantics.
-// Float min/max retain the selected core meanings: the second operand wins
-// equality and unordered comparison. Clamp composes those operations, so a
-// NaN value selects lower, while unordered bounds fail its precondition.
+// Float helpers state postconditions via `Identity<FloatMeaning>` because
+// `FloatMeaning` is proof-only. `min` and `max` follow core float semantics
+// (the second operand wins on equal or unordered inputs), so `clamp` returns
+// `lower` for NaN inputs and requires `lower <= upper`.
 
 public machine min_f32(left: f32, right: f32) -> f32
 ensures |proof|::Identity::<|float_meaning|::FloatMeaning>(
@@ -379,9 +377,8 @@ ensures |proof|::Identity::<|float_meaning|::FloatMeaning>(
     |float_operations|::F64::minimum(|float_operations|::F64::maximum(value, lower), upper)
 }
 
-// Quiet binary64 square root: nearest-even in binary64, preserving signed
-// zero and positive infinity; negative inputs and NaNs produce NaN. The
-// selected ordinary boundary operator owns this meaning on every target.
+// IEEE binary64 square root rounded to nearest-even: preserves signed zero
+// and +infinity, and returns NaN for negative inputs and NaNs.
 public machine sqrt_f64(value: f64) -> f64
 ensures |proof|::Identity::<|float_meaning|::FloatMeaning>(
     |float_operations|::F64::meaning(result),
@@ -409,22 +406,18 @@ ensures
     }
 }
 
-// Sine/cosine use the same ordinary IEEE operation sequence on both engines.
-// Shape: a binary-ladder range reduction into [-pi, pi] (conditional
-// subtraction of 2pi * 2^k -- pure compares and subtracts, no
-// float-to-int cast, which is still owner-gated), a quadrant fold into
-// [-pi/2, pi/2], then a degree-17 Taylor polynomial in Horner form.
-// Accuracy: ~5e-14 polynomial error at |x| = pi/2; the ladder serves |x| up to
-// ~6.7e7 (2pi * 2^24) with reduction error growing as |x| does. Large
-// arguments and sub-ulp accuracy are the recorded follow-on (Cody-Waite
-// double-double constants ride the same shape).
+// `sin` and `cos` use the same IEEE floating-point operations in both Psi
+// and native code: binary-ladder range reduction into [-pi, pi] (using only
+// compares and subtracts of `2*pi * 2^k`), quadrant folding into
+// [-pi/2, pi/2], and a degree-17 Horner Taylor polynomial (~5e-14 error at
+// |x| = pi/2; range reduction covers |x| up to ~6.7e7, with error growing for
+// large |x|).
 
 public machine sin(x: f64) -> f64 {
     transition { _ -> reduce(x, 16777216.0) }
 
-    // Ladder: subtract 2pi * k, halving k, until x lands in [-pi, pi].
-    // Guard subjects materialize into slotted locals first (the guard
-    // encoder compares places, not computed expressions).
+    // Subtract 2*pi * k, halving k, until x falls in [-pi, pi]. Bind `hi`,
+    // `lo`, and `step` in locals so the transition guards compare simple names.
     machine reduce(x: f64, k: f64) -> f64 {
         let mutable hi: f64 = 3.14159265358979312;
         hi = hi * k;
@@ -449,11 +442,9 @@ public machine sin(x: f64) -> f64 {
         }
     }
 
-    // Degree-17 Taylor in Horner form over x*x. The accumulator is
-    // `let mutable`: plain lets BIND-FOLD into their consumers, which would
-    // rebuild the whole chain as one deeply nested expression and exhaust
-    // the MVP encoders' small scratch pools -- a mutable local is slotted, so
-    // every step stays a two-op store.
+    // Degree-17 Taylor polynomial in Horner form over x*x. Keep the
+    // accumulator in mutable locals so each step lowers to a short sequence
+    // rather than one deeply nested expression.
     machine poly(x: f64) -> f64 {
         let xx: f64 = x * x;
         // The x^17 coefficient is exactly 1/17!, not ten times that value.
@@ -480,21 +471,14 @@ public machine sin(x: f64) -> f64 {
 }
 
 public machine cos(x: f64) -> f64 {
-    // cos(x) = sin(x + pi/2); the shared reduction absorbs the shift. The
-    // let-bound spelling is what a terminal call desugars to anyway (the
-    // always-arm hoist, pass/calls/runtime_value_call_terminal_exit);
-    // spelled explicitly here so the library reads as the served idiom.
+    // cos(x) = sin(x + pi/2); `sin`'s range reduction handles the shift.
     let s: f64 = sin(x + 1.57079632679489656);
     transition { _ -> (s) }
 }
 
 public machine is_finite(x: f64) -> bool {
-    // Portable finiteness: x - x is 0.0 exactly when x is finite (inf - inf
-    // and NaN - NaN are both NaN, and NaN compares unequal to everything).
-    // No IEEE bit-classification enters the grammar -- the arithmetic IS the
-    // spelling on both engines. The hoisted let keeps the guard subject a
-    // slotted place (the guard encoder compares places, not computed
-    // expressions), as with sin's named intermediates above.
+    // `x - x == 0.0` holds if and only if `x` is finite (both `inf - inf` and
+    // `NaN - NaN` yield NaN, which compares unequal to 0.0).
     let d: f64 = x - x;
     transition d == 0.0 { true -> yes(), _ -> no() }
     machine yes() -> bool { true }

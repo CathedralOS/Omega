@@ -72,7 +72,7 @@ public data ResolvedGitSource [copy] {
     content_digest: |pkey|::Digest32;
 }
 
-// --- 1. Pre-launch fail-closed validation ---
+// --- 1. Pre-launch input validation ---
 
 // Validate a full 40-char (SHA-1) or 64-char (SHA-256) lowercase hex commit ID.
 // Because every byte must be in `0-9` or `a-f`, leading `-` and uppercase are rejected.
@@ -146,7 +146,7 @@ public machine validate_acquire_request(req: @GitAcquireRequest) -> u8 terminate
     }
 }
 
-// --- 2. Canonical hardened `-c` flag array builder ---
+// --- 2. Hardened `-c` flag array builder ---
 
 machine push_hardened_arg(out: @mutable HardenedGitArgs, arg: @[u8]) -> bool terminates? {
     let idx: u64 = out.count;
@@ -524,7 +524,7 @@ public machine parse_and_validate_ls_tree(
     }
 }
 
-// --- 4. Canonical BLAKE3 content capture (`"omega-source-content-v1"`) ---
+// --- 4. Deterministic BLAKE3 content capture (`"omega-source-content-v1"`) ---
 
 public machine content_hash_init(ctx: @mutable |pkey|::Blake3Ctx) terminates? {
     let prefix: [u8; 23] = "omega-source-content-v1";

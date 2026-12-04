@@ -187,10 +187,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,817,830 bytes with SHA-256
-`8c25768d29ad6921d759579aeca7c19397892336444a528517b0d9ed161c3ee4`.
-The manifest itself is 11,099 bytes, SHA-256
-`d77fbfacfafa0a7f01646be12b8d4246284750653f73b9e80b7d96f2cc1316b4`;
+The manifest materializes 1,813,789 bytes with SHA-256
+`49f006b84e3ca80f76e616d23f4477eef538211baa0c5ba1608439d976466953`.
+The manifest itself is 11,617 bytes, SHA-256
+`374d6129810f2c97c45bae012999e0a1af659dcbc135fad2177dfd8b862bb78c`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -220,13 +220,13 @@ Alpha emission. When that tree fills, it retries with file-local arenas and a
 shared declaration directory. For multi-file inputs of at least 256 KiB it can
 index each file first. It keeps that result when the counted expressions or
 path members exceed the pooled table's capacity. Otherwise it uses the ordinary
-pooled parse, including its usual diagnostic order. If all files fit the
-eight retained slots, the first load assigns program-wide declaration ordinals
-to their indexed syntax. Expressions, type references and statement handles
-stay file-local. Larger source sets populate the same cache on demand for the
-first eight files. Each load sees the latest program-wide declaration headers.
-Later files and files using compacted parameter slots are parsed on demand. The compiler releases retained syntax on success and refusal. A single
-file retains its original resource diagnostic. Free machines may take or return by-value scalars, records or sums,
+pooled parse, including its usual diagnostic order. In the file-local path
+each source unit owns its indexed syntax. Its first load assigns program-wide
+declaration ordinals. Expressions, type references and statement handles stay
+file-local. Each subsequent load restores the current declaration headers.
+Requests that compact parameter slots reparse files against the active slots.
+The compiler releases retained syntax on success and refusal. A single file
+keeps its original resource diagnostic. Free machines may take or return by-value scalars, records or sums,
 and may contain nested states. A [returned shared slice](../../../tests/bootstrap/independent/returned_views.py)
 can borrow quoted image bytes or the signature’s single shared reference input.
 The call keeps the actual input borrowed while its result is in use. Terminal
@@ -253,10 +253,6 @@ parsing after the last retained semicolon. The ordinary resolver checks the
 whole file, including aliases on either side of that point. The cache holds
 up to 8,192 imports and 32,768 member spans across the request. Once it fills,
 the parser reads the remaining source on each visit.
-When syntax exceeds the pooled arena, construction retains up to eight files
-with the largest source extents. Declarations keep their original ordinals
-whether a later pass reloads retained syntax or reparses a file. Releasing the
-syntax also releases the file-to-slot mapping.
 The parser admits at most 16,384 parameters in one file. A multi-file request
 can exceed that total. Machine roots keep permanent argument slots across
 files, and nested machines reuse the remaining slots while their file is
@@ -947,6 +943,9 @@ the same expression; disjoint sibling ranges preserve their evidence. When a tra
 machine, its target may use independently established bounds that survived
 the call. The checker discards proof derived from the condition itself and
 checks retained writes before reusing an entry bound.
+The [call-effect history](checking/call_effects.epsilon) indexes these writes
+by caller state. A terminal match arm rewinds to its saved prefix before the
+checker visits its sibling.
 The collection is captured before
 the selector and the resulting destination before the RHS; selector mutation
 cannot redirect a pending store. A scoped collection loan remains live during
@@ -1284,6 +1283,12 @@ the declared result type and exit predicates, including arms skipped at
 runtime. A transfer to another machine with an outstanding exit proof
 still reports incomplete.
 [Transition checking](checking/transition_blocks.epsilon)
+
+A transition arm can call a Unit machine before yielding its result. A call
+such as `reset(kernel);` resolves its target, checks arguments and effects,
+and executes only when its arm runs. A call can invalidate a guard over
+mutable storage. [Statement calls](checking/statement_calls.epsilon) ·
+[Regression cases](../../../tests/fixtures/bootstrap/compiler_cases/transition_statement_calls)
 
 A state that owes a value rejects an empty-brace target. Entry selection grants no
 stream or exit service. [Product entry result](../../../source/subsystems/compiler/source_to_psi/pipeline/checked_trees_to_scalar_operations/scalar.omg)

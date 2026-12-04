@@ -3,23 +3,18 @@ use int.omg;
 use nat.omg;
 use nat_metric.omg;
 
-// Core Rat -- the signed CANONICAL-REPRESENTATIVE construction. A rational is
-// an IntPair numerator over a positive Nat denominator. The signed constructor
-// normalizes the difference pair to one nonzero coordinate and divides the
-// resulting magnitude and denominator by their gcd.
+// Proof-only signed rational numbers (`Rat`), stored as an `IntPair` numerator
+// over a positive `Nat` denominator.
 //
-// Equality and distance remain division-free cross products. The signed
-// numerator never escapes into a Nat ordering judgment: `rat_gap` computes the
-// absolute gap between positive/negative cross-product coordinates and keeps
-// the existing Nat-valued metric API.
+// `mk_signed_rat` cancels the numerator pair to at most one non-zero
+// coordinate and divides both numerator magnitude and denominator by their
+// gcd. Equality and distance (`rat_gap`) avoid division by cross-multiplying
+// into `Nat` coordinates.
 //
-// Proof-only: Rat rides Nat, so the runtime-consumption fence and the
-// layout skip apply exactly as they do for Nat and IntPair.
-//
-// The constructors establish canonical representatives, but the carrier does
-// not yet enforce that discipline structurally. Until quotient-backed Rat
-// lands, proof-static index admission rechecks a positive denominator,
-// cancelled signed coordinates, and gcd-reduced magnitude/denominator.
+// Like `Nat` and `IntPair`, `Rat` is proof-only and has no runtime layout.
+// The struct fields themselves do not yet enforce reduced form, so callers
+// that require reduced rationals check for a positive denominator, cancelled
+// numerator coordinates, and gcd-reduced terms.
 
 
 public data Rat {
@@ -152,9 +147,9 @@ ensures
 }
 
 // `rat_close(p, q, precision) == Zero` means |p-q| <= 1/precision, written
-// without division as precision * gap <= p.den * q.den. Nat's settled monus
-// spelling encodes `a <= b` as saturating_sub(a, b) == Zero. Precision zero is harmless
-// (the bound is vacuous); Cauchy consumers use positive precisions.
+// without division as `precision * gap <= p.den * q.den` (using
+// `saturating_sub(a, b) == Zero` for `a <= b`). Precision zero is harmless
+// (the bound is vacuous); Cauchy proofs use positive precisions.
 machine rat_close(p: Rat, q: Rat, precision: |nat|::Nat) -> |nat|::Nat
 {
     let gap: |nat|::Nat = rat_gap(p, q);
@@ -516,9 +511,9 @@ ensures
     );
 }
 
-// ARITHMETIC AND TOLERANCES. Sums and products are left unreduced: every
-// statement below compares rationals through the cross-multiplied gap, so a
-// common factor in a numerator and denominator changes nothing they say.
+// Arithmetic and tolerances. Sums and products are left unreduced because
+// every comparison below uses cross-multiplied gaps, where common factors in
+// numerator and denominator cancel out.
 // `rat_within` generalizes `rat_close` to a tolerance bound/precision, which
 // lets a proof add tolerances (1/m + 1/n = (m+n)/(mn)) and rescale them
 // without division.

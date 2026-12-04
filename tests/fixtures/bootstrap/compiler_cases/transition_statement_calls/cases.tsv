@@ -1,0 +1,12 @@
+precheck-reset	exit	42
+only-selected-arm	exit	42
+stable-guard	exit	42
+stale-after-call	refuse	2
+wrong-arguments	refuse	1
+implicit-discard	refuse	1
+forbidden-reach	refuse	1
+missing-block-acknowledgement	refuse	1
+overlapping-arguments	refuse	1
+imported	exit	42
+sibling-write	exit	42
+prior-write	refuse	2

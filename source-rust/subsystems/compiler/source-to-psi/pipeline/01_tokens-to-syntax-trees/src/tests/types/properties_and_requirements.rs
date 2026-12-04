@@ -946,7 +946,7 @@ fn parses_machine_contract_clauses() {
 #[test]
 fn parses_named_machine_contract_evidence_bindings() {
     let source = r#"
-        proposition carries(value: i32) evidence i32;
+        proposition carries(value: i32) = value > 0;
         machine forward(value: i32)
         requires input_proof: carries(value)
         ensures output_proof: carries(value)
@@ -1040,7 +1040,7 @@ fn rejects_ambiguous_and_duplicate_outcome_specific_ensures_surfaces() {
 #[test]
 fn rejects_named_contract_with_multiple_propositions() {
     let source = r#"
-        proposition carries(value: i32);
+        proposition carries(value: i32) = value > 0;
         machine invalid(value: i32)
         requires proof: carries(value), carries(value)
         {
@@ -1054,7 +1054,7 @@ fn rejects_named_contract_with_multiple_propositions() {
 fn parses_named_bodyless_signature_contract_bindings() {
     let source = r#"
         trait Evidence { machine witness(); }
-        proposition ready() evidence Evidence;
+        proposition ready() = true;
         trait Worker {
             machine relay()
             requires input_proof: ready()

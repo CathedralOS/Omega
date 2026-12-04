@@ -186,6 +186,15 @@ pub enum SelectedInstructionKind {
     NearestIeeeFloatArithmetic {
         form: crate::IeeeFloatArithmeticForm,
     },
+    ScalarFloatBinaryReg {
+        form: crate::IeeeFloatArithmeticForm,
+    },
+    ScalarFloatUnaryReg {
+        form: crate::IeeeFloatArithmeticForm,
+    },
+    ScalarFloatCompareReg {
+        form: crate::IeeeFloatArithmeticForm,
+    },
     FloatResultPolicy {
         form: crate::FloatResultPolicyForm,
     },
@@ -739,6 +748,9 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedClmulStepU64x2Reg
             | $crate::SelectedInstructionKind::PackedClmulXorU64x2Reg
             | $crate::SelectedInstructionKind::PackedAddF32x4Reg
+            | $crate::SelectedInstructionKind::ScalarFloatBinaryReg { .. }
+            | $crate::SelectedInstructionKind::ScalarFloatUnaryReg { .. }
+            | $crate::SelectedInstructionKind::ScalarFloatCompareReg { .. }
             | $crate::SelectedInstructionKind::PackedSubF32x4Reg
             | $crate::SelectedInstructionKind::PackedMulF32x4Reg
             | $crate::SelectedInstructionKind::PackedFmaF32x4Reg

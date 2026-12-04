@@ -1,0 +1,2 @@
+public data Cell { byte: u8; }
+public machine store(cell: @mutable Cell, byte: u8) { cell.byte = byte; }

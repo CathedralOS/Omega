@@ -1,14 +1,14 @@
 # Recursive walker inventory (Psi stages 01–03)
 
-This is a checklist for the `TASKS.md` item that stores recursive terms as flat
-tables. It lists the walkers whose **Rust stack recursion** scales with
-**source** expression/type/pattern/statement nesting or operator/projection
-chain length. Source depth is bounded only by memory and time
+Checklist for the `TASKS.md` work storing recursive terms in flat tables. It
+lists every walker whose **Rust stack recursion** grows with **source**
+expression, type, pattern, or statement nesting or operator/projection chain
+length. Because source depth is limited only by memory and time
 ([compiler request](../../spec/build/compiler_request.md#validation-and-failures)),
-so each of these walks must become a loop over flat-table edges.
+each walker must become an iterative loop over flat-table edges.
 
-The inventory was hand-verified at `0835b3aaf803ed97f905be42d94727ff58459263`.
-Line numbers have moved since then; find each walker by its function names.
+Hand-verified at `0835b3aaf803ed97f905be42d94727ff58459263`. Line numbers have
+drifted since then; locate each walker by function name.
 
 ## Shared flat-table groups (one table retires the whole group)
 

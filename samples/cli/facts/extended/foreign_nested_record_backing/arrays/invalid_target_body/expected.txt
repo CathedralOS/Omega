@@ -1,1 +1,1 @@
-reads `buffer.cells[1].value` while local borrow
+storage is observed outside its live exclusive reference

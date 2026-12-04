@@ -1,17 +1,16 @@
 # Checked template substitution gate
 
-Run `sh tests/bootstrap/proofs/derivation-substitution/run.sh` from the repository root on
-macOS arm64 or Linux x86-64, or Windows x64 in Git Bash. Python 3 and the selected checked-in Alpha
-seed are required; macOS additionally needs `codesign`. Windows runtime validation
-is not implied by this portable entrypoint.
+Run `sh tests/bootstrap/proofs/derivation-substitution/run.sh` from the repository
+root on macOS arm64, Linux x86-64, or Windows x64 (Git Bash). Python 3 and the
+selected checked-in Alpha seed are required; macOS also requires `codesign`.
+Providing a portable entry point does not imply Windows runtime validation.
 
-The contract is [SUBSTITUTION.md](../checker/SUBSTITUTION.md),
-following [COMPARISON.md](../checker/COMPARISON.md).
-The gate materializes the complete production closure once. Each diagnostic is
-the exact concatenation of `diagnostic.gamma`, a whole `entries/<name>.gamma`,
-and that closure. `source.tsv` pins each composition in `fixtures.py` order.
-The gate-local prefix files are bound in
-`tests/bootstrap/proofs/sources_env.sh` and checked by
+This gate tests [SUBSTITUTION.md](../checker/SUBSTITUTION.md) on top of
+[COMPARISON.md](../checker/COMPARISON.md). It assembles the production checker
+once; each diagnostic concatenates `diagnostic.gamma`, one `entries/<name>.gamma`
+file, and that closure. `source.tsv` pins each composition in `fixtures.py`
+order. Gate-local prefix files are pinned in
+`tests/bootstrap/proofs/sources_env.sh` and verified by
 `require_derivation_substitution_prefixes_identity` before packing:
 
 | file | bytes | SHA-256 |
@@ -27,59 +26,59 @@ The gate-local prefix files are bound in
 | `entries/session.gamma` | 1,003 | `65f9a5a88735fc72aa8baba81500738305ff5e8d1515300bed0cad39eb090201` |
 | `entries/witness.gamma` | 306 | `5b199af8fd19f3f93c5235182b32917d250ffb978845a18937da92d08f5fd860` |
 
-Host code reuses only the layout gate's literal field encoder; it does not
-decode terms, construct binding maps, perform substitution, or decide equality.
+Host code reuses only the layout gate's literal field encoder; it never decodes
+terms, builds binding maps, substitutes templates, or decides equality.
 
-All entries first call the real ground-admission stage and forward failures.
-One session is created and threaded forward; no failed session is resumed.
-Compared observations are tag 6 followed by Boolean and cumulative work as two
-little-endian u64 values (17 bytes). Rejected/Incomplete observations are tag 1/2
-and four u64 fields (33 bytes). Process zero and empty stderr are required.
-False means the substituted template differs structurally, not malformed proof
-data. Proof semantics remain unchecked, but physical proof errors still reject.
+Every entry calls ground validation first and passes failures through unchanged,
+then threads one session forward without resuming failed sessions. Compared
+outputs tag 6 plus Boolean and cumulative work as two little-endian u64 values
+(17 bytes); Rejected and Incomplete output tag 1 or 2 plus four u64 fields (33
+bytes). Exit status zero and empty stderr are required. False means the
+substituted template differs syntactically, not malformed proof data. Proof
+semantics stay unchecked, though physical proof layout errors still reject.
 
-The explicit entries and caller coordinates are:
+Test entries and caller offsets:
 
 | Entry | Source-owned calls |
 | --- | --- |
-| `root`, `case` | Unfold checked owner roots using ordinal 1 or ordinal 2. Coordinates are 901/902/903 for left/right/clause. |
-| `clause` | Same roots; ordinal is right-root identity minus 1, testing invalid local ordinals. |
-| `invalid` | Checked root selectors 1/2/3 choose operands 0/N+1/1, then make one unfolding call. |
-| `witness` | Unfold global N against N−1, selecting the final witness function and preceding witness target. |
-| `session` | Unfold 2→1; structurally compare 2/1; unfold 4→1 then 4→3. Expected cumulative outcomes true 7 / false 8 / false 13 / true 20. |
-| `retention` | Unfold 6→7, compare ground 3/4, unfold 6→7 again. Expected false 14 / true 16 / false 28. |
-| `bulk` | Right-root selector 1 starts empty, 2 reserves 67108864, 3 reserves 1; left-root selector chooses the next amount at coordinate 907. |
-| `budget` | Reserve a fixed amount, then unfold identity 2→1; selectors 5/6 replace the left/right operand with 0. Successful exact unfolding is followed by a one-unit reserve at 907. |
+| `root`, `case` | Unfold checked owner roots with ordinal 1 or 2; offsets 901/902/903 for left/right/clause. |
+| `clause` | Same roots with ordinal equal to right-root ID minus 1, testing invalid local ordinals. |
+| `invalid` | Checked root selectors 1/2/3 pick operands 0/N+1/1, then run one unfolding call. |
+| `witness` | Unfold global N against N−1 (final witness function against preceding witness target). |
+| `session` | Unfold 2→1; structurally compare 2/1; unfold 4→1 then 4→3. Expected cumulative outcomes: true 7 / false 8 / false 13 / true 20. |
+| `retention` | Unfold 6→7, compare ground 3/4, unfold 6→7 again. Expected: false 14 / true 16 / false 28. |
+| `bulk` | Right-root selector 1 starts empty, 2 reserves 67108864, 3 reserves 1; left-root selector picks the next amount at offset 907. |
+| `budget` | Reserve a fixed amount, then unfold identity 2→1; selectors 5/6 replace left/right operand with 0. An exact-limit unfolding is followed by a 1-unit reserve at 907. |
 
-Bulk left-root selectors 1..8 choose respectively `0`, `-1`, `2147483648`,
-`2147483647`, `67108864`, `67108865`, `1`, and `INT64_MIN`. Invalid amounts reject
-with code 11 even after exhaustion. A maximum valid amount after one consumed
-unit requests 2,147,483,648 without truncation. These selectors are explicit test
-coordination over already checked root identities, not a new request format.
+Bulk left-root selectors 1..8 pass `0`, `-1`, `2147483648`, `2147483647`,
+`67108864`, `67108865`, `1`, and `INT64_MIN`. Invalid amounts reject with code
+11 even after exhaustion. Requesting the maximum valid amount after one used
+unit reports 2,147,483,648 without truncation. These selectors coordinate tests
+over checked root IDs and do not change the request format.
 
-Step derivations are independent of the implementation:
+Expected step counts, derived directly from the spec:
 
-- A mode-zero identity with one variable row costs ordinal 1 + index 2 + template
-  visit/resume 2 + ground identity comparison 2 = 7. A constant costs 5.
-- A mode-one ordinal 2 variable costs 8; its constructor identity may instead be 3.
-  A two-row table whose body uses an unselected parameter costs 9.
-- A false template retains completed ground-child memo entries, but each new
-  unfolding has fresh clause/binding-local memo state. Definitional equality
-  must never populate the structural `(left,right)` memo.
-- Pre-reservation 67108857 permits identity unfolding to finish at 67108864. At 67108858,
-  the variable's ground comparison finishes at the limit but template terminal
-  resume refuses. At 67108863, the index bulk request is exactly 67108866; at 67108864,
-  clause scanning refuses at clause coordinate 903. Invalid IDs still reject first.
-- A 46,484-row unary template with variable base costs `3T+4 = 139456`; the request
-  is 1,859,508 bytes. A 1,024-row shared binary DAG costs `5T+2 = 5122`; its request
-  is 49,312 bytes. Neither path expands a logical tree on the host or native stack.
+- Mode-0 identity with one variable row costs 7: ordinal 1 + index 2 + template
+  visit/resume 2 + ground identity check 2. A constant costs 5.
+- Mode-1 ordinal-2 variable costs 8 (constructor ID may be 3); a two-row table
+  using an unselected parameter costs 9.
+- A false template keeps completed ground-child memo entries, while each new
+  unfolding starts a fresh clause/binding-local memo. Definitional equality
+  never populates the structural `(left,right)` memo.
+- Pre-reserving 67108857 lets identity unfolding finish at 67108864. At
+  67108858, variable comparison reaches the limit and final template resume
+  fails. At 67108863, index bulk reservation requests 67108866; at 67108864,
+  clause scanning fails at offset 903. Invalid IDs still reject first.
+- A 46,484-row unary template with variable base costs `3T+4 = 139456`
+  (1,859,508-byte request); a 1,024-row shared binary DAG costs `5T+2 = 5122`
+  (49,312-byte request). Neither expands trees on host or native stacks.
 
-There are 59 vectors, each executed once: 57 small vectors use a
-60-second host watchdog; the two larger vectors use 600 seconds.
-The Gamma entries retain their in-process unfolding and comparison session reuse.
-These are watchdogs, not language bounds or owned refusals. Coverage includes
-mode 0 / mode 1, local clause ordinals, unchanged child and other-parameter bindings,
-incorrect target children, constructor/function heads, cross-space row-number
-collisions, environment changes, witness custody, physical-error forwarding,
-and semantically invalid but physically complete proof rows. This gate does not
-validate derivations or accept the complete Beta encoding certificate.
+The gate runs 59 vectors once each: 57 small vectors with 60-second watchdogs
+and two large ones with 600-second watchdogs. The Gamma entries keep in-process
+unfolding and session reuse. Watchdogs are host limits, not language bounds or
+checker refusals. Coverage spans mode 0 and mode 1, local clause ordinals,
+constructor-child and other-parameter bindings, wrong target children,
+constructor/function heads, cross-space ID collisions, environment changes,
+witness rows, layout-error forwarding, and semantically invalid but physically
+valid proof rows. This gate does not check full proofs or accept the Beta
+encoding certificate.

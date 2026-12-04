@@ -701,6 +701,15 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
             MachineSemanticKind::PackedClmulXorU64x2Reg
         }
         SelectedInstructionKind::PackedAddF32x4Reg => MachineSemanticKind::PackedAddF32x4Reg,
+        SelectedInstructionKind::ScalarFloatBinaryReg { .. } => {
+            MachineSemanticKind::ScalarFloatBinaryReg
+        }
+        SelectedInstructionKind::ScalarFloatUnaryReg { .. } => {
+            MachineSemanticKind::ScalarFloatUnaryReg
+        }
+        SelectedInstructionKind::ScalarFloatCompareReg { .. } => {
+            MachineSemanticKind::ScalarFloatCompareReg
+        }
         SelectedInstructionKind::PackedSubF32x4Reg => MachineSemanticKind::PackedSubF32x4Reg,
         SelectedInstructionKind::PackedMulF32x4Reg => MachineSemanticKind::PackedMulF32x4Reg,
         SelectedInstructionKind::PackedFmaF32x4Reg => MachineSemanticKind::PackedFmaF32x4Reg,

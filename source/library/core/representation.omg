@@ -1,21 +1,19 @@
 use {omega}/language/core/foundation.omg as proof;
 use conversion.omg as conversions;
 
-// Compiler-owned relationship between provider-backed opaque semantics and a
-// concrete physical representation. A named implementation names both as
-// ordinary trait arguments: `Opaque` is the boundary-opaque declaration and
-// `Representation` is the checked-shape data it is laid out as. The relationship
-// is inert until the authoritative build selects one exact named implementation.
-// Selection does not import representation cleanup: v1 admits only a
-// compiler-proven inert closed representation, while the opaque declaration
-// remains the sole semantic lifecycle authority. The representation, not
-// source-authored ABI numbers, supplies layout.
+// Links a provider-backed opaque type `Opaque` to the concrete data type
+// `Representation` used for its memory layout. A named implementation stays
+// inactive until the build selects it. `Representation` must be a closed,
+// inert data type (no custom drop), while `Opaque` retains ownership of its
+// lifecycle and API; layout comes from `Representation` rather than manual
+// ABI sizes.
 
 public trait OpaqueRepresentation<Opaque, Representation> {
 }
 
-// Requests keep resources explicit. Encoding borrows the semantic value;
-// decoding returns an established value together with its declared resources.
+// Pairs a value (or frame) with the explicit resources needed for encoding or
+// decoding. Encoding borrows the value; decoding returns the decoded value
+// along with any remaining resources.
 public data RepresentationRequest<Value, Resources> {
     value: Value;
     resources: Resources;
@@ -29,8 +27,8 @@ public data RepresentationError<EncodingError, DecodingError> {
     case Decoding(error: DecodingError);
 }
 
-// The model observes a borrowed frame and value without cloning either owner.
-// Its uniqueness law gives semantic identity, not resource or storage authority.
+// Specification model relating a value to its encoded `Frame` without copying
+// either. `unique` requires that two values matching the same frame are equal.
 public trait RepresentationModel<Value, Frame> {
     machine valid<'view>(frame: @'view Frame) -> bool
     reaches none;
@@ -43,8 +41,8 @@ public trait RepresentationModel<Value, Frame> {
     ensures |proof|::Identity::<Value>(left, right);
 }
 
-// These guarantees constrain the selected TryFrom implementation. A separate
-// successful echo cannot establish encoding coverage or frame validity.
+// Contract constraining a `TryFrom` encoder to produce a `Frame` that
+// satisfies `RepresentationModel::represents` for the input value.
 public trait RepresentationEncoding<'value, Value, Resources, Frame, Error,
     const Model: RepresentationModel<Value, Frame>> =
     |conversions|::TryFrom<RepresentationRequest<@'value Value, Resources>, Frame, Error>
@@ -55,9 +53,9 @@ public trait RepresentationEncoding<'value, Value, Resources, Frame, Error,
     ensures Model::represents(@result.value, source.value);
 }
 
-// Decoding borrows its frame and receives any materialization resources
-// separately. Its successful result must describe that same frame; invalid
-// frames return an error and expose no unestablished destination.
+// Contract constraining a `TryFrom` decoder that borrows `Frame` and takes
+// decoding resources separately. Successful decodes must match `Frame` under
+// `represents`; invalid frames return `Err` with no partial value.
 public trait RepresentationDecoding<'frame, Value, Resources, Frame, Error,
     const Model: RepresentationModel<Value, Frame>> =
     |conversions|::TryFrom<RepresentationDecodeRequest<'frame, Frame, Resources>, RepresentationRequest<Value, Resources>, Error>
@@ -67,8 +65,8 @@ public trait RepresentationDecoding<'frame, Value, Resources, Frame, Error,
     ensures (result in |conversions|::Result::Err) || Model::represents(source.frame, @result.value.value);
 }
 
-// This trait groups the checked encoder, decoder and their shared model.
-// Each conversion retains its effects, resource bounds and ownership obligations.
+// Bundles an encoder, a decoder, and their shared `RepresentationModel`,
+// keeping each conversion's effects, resource bounds, and ownership explicit.
 public trait Representation<'value, 'frame, Value, EncodingResources, DecodingResources, Frame,
     EncodingError, DecodingError,
     const Model: RepresentationModel<Value, Frame>,

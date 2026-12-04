@@ -1,6 +1,5 @@
-// Filesystem capability identities are independent of operating-system
-// provider interfaces. Naming a reach acquires no authority or provider slot;
-// selected physical mechanisms retain their separate admission evidence.
+// Filesystem capability traits, kept separate from OS-specific interfaces.
+// Declaring a reach names the effect without granting access on its own.
 public boundary trait FilesystemContentRead { }
 public boundary trait FilesystemContentWrite { }
 public boundary trait FilesystemMetadataQuery { }

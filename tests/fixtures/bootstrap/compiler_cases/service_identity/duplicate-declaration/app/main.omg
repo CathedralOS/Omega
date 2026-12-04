@@ -1,0 +1,4 @@
+use {dep}/read.omg;
+use {omega}/language/core/process_authority.omg;
+boundary trait A {} boundary trait A {} machine relay()->u8 {|read|::read_value()}
+machine main()->u8 reaches |process_authority|::StandardOutput + |process_authority|::StandardOutput {relay()}
