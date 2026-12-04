@@ -38,7 +38,7 @@ machine walk(storage: @mutable Storage, choose_left: bool) terminates? {
         transition true { true -> second(storage), false -> second(storage) }
     }
     machine done(storage: @mutable Storage) {
-        storage.pair.left = 2;
+        storage.pair = Pair { left: 2, right: 2 };
     }
 }
 
