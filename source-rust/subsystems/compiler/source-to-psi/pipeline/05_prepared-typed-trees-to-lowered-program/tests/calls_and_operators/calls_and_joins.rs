@@ -625,11 +625,11 @@ fn an_exclusive_view_arm_lends_and_moves_and_a_shared_one_copies() {
 /// argument may then borrow the same array, even if the first call mutated it.
 #[test]
 fn a_nested_scalar_call_completes_before_the_next_argument_borrows() {
-    let program = |access: &str| {
+    let program = |access: &str, body: &str| {
         Program::try_of(&[(
             "product/main.omg",
             &format!(
-                "machine first(items: @{access}[u8; 2]) -> u8 {{ items[0] }} \
+                "machine first(items: @{access}[u8; 2]) -> u8 {{ {body} }} \
                  machine finish(value: u8, items: @[u8; 2]) -> u8 {{ items[1] }} \
                  machine caller() -> u8 {{ \
                      let mutable items: [u8; 2] = [7u8, 11u8]; \
@@ -637,8 +637,11 @@ fn a_nested_scalar_call_completes_before_the_next_argument_borrows() {
             ),
         )])
     };
-    program("").unwrap().judged(|_| {}).accepted();
-    program("mutable ").unwrap().judged(|_| {}).accepted();
+    program("", "items[0]").unwrap().judged(|_| {}).accepted();
+    program("mutable ", "let old: u8 = items[0]; items[0] = 13u8; old")
+        .unwrap()
+        .judged(|_| {})
+        .accepted();
 }
 
 /// Mutually recursive states that pass or return region-free records share one
