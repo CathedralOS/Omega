@@ -1,33 +1,32 @@
 # Chapter 2: Scratch Arena & Direct Lowering (One Machine at a Time)
 
-**Purpose:** Define how Pass 2 takes a single `DeclId` (a `machine`) from the
-frozen `ProgramArena`, parses its `body_span` into a tiny ephemeral scratch
-tree, resolves names and types on the fly, and emits a flat, explicit **Lowered
-IR (Terminal Psi)** — all inside `ScratchArena`, with zero heap allocations and
-zero intermediate whole-program trees.
+**Purpose:** Show how Pass 2 reads one `DeclId` (a `machine`) from the frozen
+`ProgramArena`, parses its `body_span` into a small scratch tree, resolves names
+and types in place, and writes flat **Lowered IR (Terminal Psi)** inside
+`ScratchArena` with no heap allocations and no whole-program trees.
 
 **Status:** Draft (part of the [MARK III Architecture Plan](README.md)).
 
 ## Why We Collapse 4 MARK II Stages Into 1 Pass
 
-In MARK II (`source-rust/`), a machine body walks through four separate tree
-representations before lowering:
+MARK II (`source-rust/`) moves each machine body through four separate trees
+before lowering:
 
 `Tokens → SyntaxTree → SymbolResolvedTree → TypedTree → PreparedTypedTree → LoweredIR`
 
-Each boundary allocates another parallel table, copies spans/IDs, and requires
-another walker. In MARK III, because `ProgramArena` already holds every
-declaration signature and resolved `TypeId` from Pass 1, **one machine body
-only needs two ephemeral forms inside `ScratchArena`**:
+Each handoff allocates parallel tables, copies spans and IDs, and adds another
+walker. Because `ProgramArena` already holds every declaration signature and
+resolved `TypeId` from Pass 1, **MARK III keeps only two short-lived forms per
+machine inside `ScratchArena`**:
 
-1. **`ScratchAST[]`** — flat array of syntax nodes for *this one machine*.
+1. **`ScratchAST[]`** — a flat array of syntax nodes for *this machine*.
 2. **`FlatIR`** (`Blocks[]`, `Insts[]`, `Places[]`, `Vals[]`) — the explicit,
    target-neutral lowered form (Terminal Psi) that Pass 3 checks and Pass 4
    emits.
 
-Once `FlatIR` is built for this machine, `ScratchAST[]` and `Tokens[]` are
-dead. After Pass 3 checks `FlatIR` and Pass 4 emits its bytes, `ScratchArena.pos
-= 0` wipes everything in 1 instruction.
+Once Pass 2 builds `FlatIR`, `ScratchAST[]` and `Tokens[]` are dead. After Pass
+3 checks `FlatIR` and Pass 4 emits bytes, `ScratchArena.pos = 0` clears
+everything in one instruction.
 
 ## Inside `ScratchArena` (Linear Bump Layout)
 
@@ -62,15 +61,14 @@ flowchart LR
     SCOPE <-->|"push/pop lexical frame"| IR
 ```
 
-> **Why `2b` (Bidirectional Typing on `ScratchAST[]`) cannot be skipped:**
-> Omega has anonymous integer/float expressions (`let x: u8 = 7 / 2 * 2`),
-> overloaded machines, and generic type inference. The destination type must
-> flow *top-down* into `ScratchAST[]` (stored in a tiny per-machine
-> `NodeType[N]` array in `ScratchArena`) before `FlatIR` instructions are
-> emitted. What MARK III eliminates is keeping 305 files' `TypedTree`s alive in
-> RAM at once — not the typing step itself. Similarly, any nested machines
-> inside this body have their sibling headers scanned first so forward calls
-> within the same parent work.
+> **Why `2b` (Bidirectional Typing on `ScratchAST[]`) stays:** Omega supports
+> anonymous integer and float expressions (`let x: u8 = 7 / 2 * 2`), overloaded
+> machines, and generic type inference. Expected types must flow *top-down* into
+> `ScratchAST[]` (stored in a small per-machine `NodeType[N]` array in
+> `ScratchArena`) before Pass 2 emits `FlatIR`. MARK III avoids keeping 305
+> files' `TypedTree`s in RAM at once, not the typing step itself. Pass 2 also
+> scans nested-machine sibling headers first so forward calls within a parent
+> resolve.
 
 ## Exact POD Structs (ZII: `0 = none` Everywhere)
 
@@ -138,17 +136,18 @@ Block (16 bytes — 4 per cache line):
 
 ## Why This Representation Makes Pass 3 (Checking) Simple
 
-1. **Evaluation order is already fixed.** `Insts[]` is a flat linear sequence.
-   In `a[i] = f(@mutable i)`, `IndexProj` captures `i`'s `ValId` *before* `f`
-   runs — Pass 3 never has to guess evaluation order from an AST.
-2. **Storage (`PlaceId`) and Values (`ValId`) are separate.** Reading `p.a`
-   creates `Val[1] = Read(Place[2])`. A later write to `Place[2]` updates what
-   `Place[2]` holds, *never* what `Val[1]` was. Snapshots happen for free!
-3. **Every `Inst` knows its exact `src_tok` and `TypeId`.** Diagnostics point
-   to the exact source byte without keeping the AST alive.
-4. **No hidden recursion.** The parser uses an explicit small stack in
-   `ScratchArena`, and lowering walks `ScratchAST` linearly. Stack depth is
-   strictly O(1) — critical for bootstrap hosts with tiny call stacks.
+1. **Fixed evaluation order.** `Insts[]` is a linear sequence. In
+   `a[i] = f(@mutable i)`, `IndexProj` captures `i`'s `ValId` *before* `f` runs,
+   so Pass 3 never reconstructs evaluation order from an AST.
+2. **Separate storage (`PlaceId`) and values (`ValId`).** Reading `p.a` creates
+   `Val[1] = Read(Place[2])`. A later write to `Place[2]` changes what
+   `Place[2]` holds without changing `Val[1]`, giving snapshots for free.
+3. **Exact source locations on every `Inst`.** Each `Inst` stores its `src_tok`
+   and `TypeId`, so diagnostics point to the exact source byte after the AST is
+   gone.
+4. **No hidden recursion.** The parser uses an explicit stack in `ScratchArena`,
+   and lowering walks `ScratchAST` linearly. Call-stack depth stays O(1), which
+   matters on bootstrap hosts with small stacks.
 
 ## Concrete Trace: `add_pair(p: Pair) -> u32 { p.a + p.b }`
 
@@ -160,24 +159,24 @@ Block (16 bytes — 4 per cache line):
 - **Instructions emitted into `Block[1]`:**
   1. `Inst[1]`: `Val[1] = Read(Place[2])` (`p.a`, `u32`)
   2. `Inst[2]`: `Val[2] = Read(Place[3])` (`p.b`, `u32`)
-  3. `Inst[3]`: `Val[3] = Add[Trapping](Val[1], Val[2])` (`u32`) — *this single instruction tells Pass 3 to prove `Val[1] + Val[2] <= u32::MAX`!*
+  3. `Inst[3]`: `Val[3] = Add[Trapping](Val[1], Val[2])` (`u32`) — tells Pass 3 to prove `Val[1] + Val[2] <= u32::MAX`.
   4. `Inst[4]`: `Return(Val[3])`
 - **Total `ScratchArena` used:** ~760 bytes (~2.3% of L1d cache).
 
 ## Handling the Two Tricky Cases Cleanly
 
-- **Anonymous integer/float literals (exact rational folding):** During lowering
-  of a constant expression tree (like `7 / 2 * 2`), evaluate exact rationals
-  using a tiny stack value, then emit one `ConstInt` `Val` at its landing
-  `TypeId` (checking integrality & range right there).
-- **Compile-time `const` / array extents:** Lowered through the *exact same*
-  `lower_machine` path into `FlatIR` and evaluated by the Psi interpreter when
-  demanded — no second expression evaluator.
+- **Anonymous integer/float literals (exact rational folding):** Fold constant
+  expressions like `7 / 2 * 2` as exact rationals on the stack, then check
+  integrality and range and emit one `ConstInt` `Val` at the landing `TypeId`.
+- **Compile-time `const` / array extents:** Run them through the same
+  `lower_machine` path into `FlatIR` and execute them on the Psi interpreter —
+  no second expression evaluator.
 
 ## Profiling & Testing Hook for Pass 2
 
-- **Test:** Feed `(frozen ProgramArena, DeclId)` → dump `Places[]`, `Vals[]`,
-  `Blocks[]`, `Insts[]` and compare against spec / MARK II Terminal Psi.
-- **Profile:** Repetition-test `lower_machine` over a hot `ScratchArena` (reset
-  `pos = 0` per iteration) and record `cycles/source_byte` and
+- **Test:** Feed `(frozen ProgramArena, DeclId)` to Pass 2, dump `Places[]`,
+  `Vals[]`, `Blocks[]`, `Insts[]`, and compare with the spec or MARK II Terminal
+  Psi.
+- **Profile:** Repetition-test `lower_machine` on a hot `ScratchArena` (resetting
+  `pos = 0` each run) and record `cycles/source_byte` and
   `peak ScratchArena.pos`.
