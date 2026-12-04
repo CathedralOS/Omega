@@ -14,7 +14,6 @@ STATUS_OK = 0
 STATUS_CAPACITY = 252
 STATUS_MALFORMED = 253
 
-
 EXPECTED = {
     "valid_authored_build": STATUS_OK,
     "valid_core_default_fallback": STATUS_OK,
@@ -42,16 +41,12 @@ def generate_inputs(omega: Path, directory: Path, inputs: Path) -> None:
         (selectors / f"{name}.stdin").write_bytes(name.encode("ascii"))
     outputs = directory / "generated"
     generator = Path(__file__).with_name("authored_packets") / "build.omg"
-    subprocess.run([omega, "run", "--inputs", selectors, "--outputs", outputs, generator],
-                   stdin=subprocess.DEVNULL, check=True)
-    with (outputs / "results.tsv").open(newline="") as report:
-        produced = list(csv.DictReader(report, delimiter="\t"))
-    assert [row["case"] for row in produced] == sorted(EXPECTED), produced
-    for row in produced:
-        name = row["case"]
-        assert (row["termination"], row["detail"]) == ("exit", "0"), row
-        assert not (outputs / f"{name}.stderr").read_bytes(), f"generator stderr for {name}"
-        (outputs / f"{name}.stdout").rename(inputs / f"{name}.stdin")
+    packets, diagnostics = run_psi_batch(
+        omega, generator, selectors, outputs, dict.fromkeys(EXPECTED, STATUS_OK),
+    )
+    for name, packet in packets.items():
+        assert not diagnostics[name], f"generator stderr for {name}"
+        (inputs / f"{name}.stdin").write_bytes(packet)
 
 
 def run_psi_batch(

@@ -85,7 +85,6 @@ python3 source/application/construction/tests/alpha_self_rebuild.py \
   --binary target/construction-bin/omega-program
 ```
 
-
 The authored Build suite generates its 16 named packets with the independent
 Omega writer in [tests/authored_packets](tests/authored_packets). Send a case name on stdin to save a single packet.
 
