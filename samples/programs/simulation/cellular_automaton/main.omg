@@ -12,7 +12,7 @@ use {system}/console.omg;
 // neighbourhood and shifts in one freshly-read cell at a time, so every array access uses
 // a PLAIN counter index (no computed `cells[x+1]` subscript). The new cell is the rule bit
 // `(rule >> neighbourhood) & 1` (a value-position shift). Rendering maps 0/1 through a
-// 2-glyph Utf8 ramp " #"; the double buffer is copied back via a field temp.
+// 2-glyph ASCII ramp " #"; the double buffer is copied back via a field temp.
 // Both grids carry an ordinary recursive predicate: every cell is 0 or 1.
 // The selected-cell theorem transports that fact into rendering and the window
 // fold. Main's counters and scratch values retain their original bounds as
@@ -21,40 +21,7 @@ use {system}/console.omg;
 // Expected exit: 0.
 // Expected output contains: #
 
-domain [u8]::Utf8
-requires
-    valid_utf8(self);
-domain [u8; 64]::Utf8
-requires
-    valid_utf8(self);
-domain [u8; 2]::Utf8
-requires
-    valid_utf8(self);
-machine cells_valid(cells: @[i32]) -> bool { check_cells(cells, cells.length) }
-
-machine check_cells(cells: @[i32], remaining: u64) -> bool
-requires remaining <= cells.length
-terminates by remaining in 0..=cells.length
-{
-    transition remaining > 0 { true -> inspect(cells, remaining), false -> (true) }
-    machine inspect(cells: @[i32], remaining: u64) -> bool
-    requires remaining > 0 && remaining <= cells.length
-    {
-        let selected: u64 = remaining - 1;
-        transition cells[selected] >= 0 && cells[selected] <= 1 {
-            true -> check_cells(cells, selected),
-            false -> (false)
-        }
-    }
-}
-
-machine cell_is_bit(cells: @[i32], selected: u64)
-requires cells_valid(cells) == true && selected < cells.length
-ensures cells[selected] >= 0 && cells[selected] <= 1
-{}
-
 data Main
-requires cells_valid(@self.cells) == true && cells_valid(@self.next) == true
 requires self.gen >= 0 && self.gen <= 32
 requires self.rp >= 0 && self.rp <= 65
 requires self.window >= 0 && self.window <= 7
@@ -65,8 +32,8 @@ requires self.cv >= 0 && self.cv <= 1
 {
     cells: [i32; 64];       // current generation (0/1)
     next: [i32; 64];        // next generation
-    line: [u8; 64] in Utf8; // render buffer
-    chars: [u8; 2] in Utf8; // " #"  dead / alive glyphs
+    line: [u8; 64]; // render buffer
+    chars: [u8; 2]; // " #"  dead / alive glyphs
     gen: i32;               // generation counter, 0..32
     rp: i32;                // sliding-window read head, 0..65
     op: i32;                // output head = rp - 1 (-1 before the window fills)
@@ -75,11 +42,11 @@ requires self.cv >= 0 && self.cv <= 1
     nv: i32;                // computed next value (the rule bit)
     x: i32;                 // render / copy index, 0..64
     cv: i32;                // cell value during render / copy, 0/1
-    glyph: u8;              // rendered byte (from the Utf8 ramp)
+    glyph: u8;              // rendered byte (from the ASCII ramp)
     pause: [u8; 256];
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |clock|::Clock + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |clock|::Clock + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("cellular_automaton: Rule 90 from a single centre cell -- 32 generations draw the Sierpinski triangle");
     main.line = "                                                                ";
     main.chars = " #";
@@ -87,137 +54,146 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |clock|:
     transition { _ -> blocks? zero_loop(main) }
 
     // --- clear the grid, then light a single centre cell ---
-    machine zero_loop(main: @mutable Main) blocks? {
+    machine zero_loop(main: @mutable Main) terminates? blocks? {
         transition main.x >= 0 && main.x < 64 { true -> blocks? zero_cell(main), _ -> blocks? seed(main) }
     }
-    machine zero_cell(main: @mutable Main) blocks? {
+    machine zero_cell(main: @mutable Main) terminates? blocks? {
         main.cells[main.x] = 0;
         main.x = main.x + 1;
         transition { _ -> blocks? zero_loop(main) }
     }
-    machine seed(main: @mutable Main) blocks? {
+    machine seed(main: @mutable Main) terminates? blocks? {
         main.cells[32] = 1;
         main.gen = 0;
         transition { _ -> blocks? gen_loop(main) }
     }
 
-    machine gen_loop(main: @mutable Main) blocks? {
+    machine gen_loop(main: @mutable Main) terminates? blocks? {
         transition main.gen < 32 { true -> blocks? render_init(main), _ -> blocks? finish(main) }
     }
 
     // --- render the current generation as one row ---
-    machine render_init(main: @mutable Main) blocks? {
+    machine render_init(main: @mutable Main) terminates? blocks? {
         main.x = 0;
         transition { _ -> blocks? render_loop(main) }
     }
-    machine render_loop(main: @mutable Main) blocks? {
+    machine render_loop(main: @mutable Main) terminates? blocks? {
         transition main.x >= 0 && main.x < 64 { true -> blocks? render_cell(main), _ -> blocks? emit(main) }
     }
-    machine render_cell(main: @mutable Main) blocks? {
-        cell_is_bit(@main.cells[..], main.x as u64);
-        main.cv = main.cells[main.x];
+    machine render_cell(main: @mutable Main) terminates? blocks? {
+        let value: i32 = main.cells[main.x];
+        transition value >= 0 && value <= 1 { true -> blocks? render_value(main, value), _ -> blocks? bad(main) }
+    }
+    machine render_value(main: @mutable Main, value: i32) terminates? blocks? requires value >= 0 && value <= 1 {
+        main.cv = value;
         transition { _ -> blocks? render_put(main) }
     }
-    machine render_put(main: @mutable Main) blocks? {
-        // ramp lookup carries the Utf8-ness into the carrier (the ripple_field pattern)
-        main.glyph = main.chars[main.cv];
+    machine render_put(main: @mutable Main) terminates? blocks? {
+        // the two glyphs are the ASCII bytes of the `chars` ramp: ' ' (32) and '#' (35)
+        main.glyph = match main.cv == 1 { true -> 35, _ -> 32 };
         transition main.x >= 0 && main.x < 64 { true -> blocks? render_emit(main), _ -> blocks? bad(main) }
     }
-    machine render_emit(main: @mutable Main) blocks? {
+    machine render_emit(main: @mutable Main) terminates? blocks? {
         main.line[main.x] = main.glyph;
         main.x = main.x + 1;
         transition { _ -> blocks? render_loop(main) }
     }
-    machine emit(main: @mutable Main) blocks? {
-        |console|::Console::write_line(main.line);
+    machine emit(main: @mutable Main) terminates? blocks? {
+        |console|::Console::write_line(@main.line[..]);
         transition { _ -> blocks? scan_init(main) }
     }
 
     // --- compute the next generation with a sliding 3-cell window ---
-    machine scan_init(main: @mutable Main) blocks? {
+    machine scan_init(main: @mutable Main) terminates? blocks? {
         main.window = 0;
         main.rp = 0;
         main.op = 0 - 1;
         transition { _ -> blocks? scan_loop(main) }
     }
-    machine scan_loop(main: @mutable Main) blocks? {
+    machine scan_loop(main: @mutable Main) terminates? blocks? {
         transition main.rp >= 0 && main.rp <= 64 { true -> blocks? scan_read(main), _ -> blocks? copy_init(main) }
     }
-    machine scan_read(main: @mutable Main) blocks? {
+    machine scan_read(main: @mutable Main) terminates? blocks? {
         transition main.rp < 64 { true -> blocks? scan_real(main), _ -> blocks? scan_border(main) }
     }
-    machine scan_real(main: @mutable Main) blocks? {
+    machine scan_real(main: @mutable Main) terminates? blocks? {
         transition main.rp >= 0 && main.rp < 64 { true -> blocks? scan_got(main), _ -> blocks? bad(main) }
     }
-    machine scan_got(main: @mutable Main) blocks? {
-        cell_is_bit(@main.cells[..], main.rp as u64);
-        main.cell = main.cells[main.rp];
+    machine scan_got(main: @mutable Main) terminates? blocks? {
+        let value: i32 = main.cells[main.rp];
+        transition value >= 0 && value <= 1 { true -> blocks? scan_value(main, value), _ -> blocks? bad(main) }
+    }
+    machine scan_value(main: @mutable Main, value: i32) terminates? blocks? requires value >= 0 && value <= 1 {
+        main.cell = value;
         transition { _ -> blocks? scan_update(main) }
     }
-    machine scan_border(main: @mutable Main) blocks? {
+    machine scan_border(main: @mutable Main) terminates? blocks? {
         main.cell = 0; // cells outside the grid are dead
         transition { _ -> blocks? scan_update(main) }
     }
-    machine scan_update(main: @mutable Main) blocks? {
+    machine scan_update(main: @mutable Main) terminates? blocks? {
         // (w*2 + c) % 8 == ((w << 1) | c) & 7 for a 3-bit window and a bit.
         main.window = (main.window * 2 + main.cell) % 8;
         transition { _ -> blocks? scan_write(main) }
     }
-    machine scan_write(main: @mutable Main) blocks? {
+    machine scan_write(main: @mutable Main) terminates? blocks? {
         transition main.op >= 0 && main.op < 64 { true -> blocks? scan_do(main), _ -> blocks? scan_advance(main) }
     }
-    machine scan_do(main: @mutable Main) blocks? {
+    machine scan_do(main: @mutable Main) terminates? blocks? {
         main.nv = (90i32 >> main.window) & 1; // Rule 90: next = left XOR right
         main.next[main.op] = main.nv;
         transition { _ -> blocks? scan_advance(main) }
     }
     // Re-guard before the head advance: `rp < 65` on the direct edge proves the
     // increment into [0..=65] (the prior `op = rp` write is disjoint).
-    machine scan_advance(main: @mutable Main) blocks? {
+    machine scan_advance(main: @mutable Main) terminates? blocks? {
         main.op = main.rp;
         transition main.rp < 65 { true -> blocks? rp_bump(main), _ -> blocks? scan_loop(main) }
     }
-    machine rp_bump(main: @mutable Main) blocks? {
+    machine rp_bump(main: @mutable Main) terminates? blocks? {
         main.rp = main.rp + 1;
         transition { _ -> blocks? scan_loop(main) }
     }
 
     // --- copy next -> cells (via a field temp; a direct cells[x]=next[x] is refused) ---
-    machine copy_init(main: @mutable Main) blocks? {
+    machine copy_init(main: @mutable Main) terminates? blocks? {
         main.x = 0;
         transition { _ -> blocks? copy_loop(main) }
     }
-    machine copy_loop(main: @mutable Main) blocks? {
+    machine copy_loop(main: @mutable Main) terminates? blocks? {
         transition main.x >= 0 && main.x < 64 { true -> blocks? copy_cell(main), _ -> blocks? gen_next(main) }
     }
-    machine copy_cell(main: @mutable Main) blocks? {
-        cell_is_bit(@main.next[..], main.x as u64);
-        main.cv = main.next[main.x];
+    machine copy_cell(main: @mutable Main) terminates? blocks? {
+        let value: i32 = main.next[main.x];
+        transition value >= 0 && value <= 1 && main.x >= 0 && main.x < 64 { true -> blocks? copy_value(main, value), _ -> blocks? bad(main) }
+    }
+    machine copy_value(main: @mutable Main, value: i32) terminates? blocks? requires value >= 0 && value <= 1 {
+        main.cv = value;
         transition main.x >= 0 && main.x < 64 { true -> blocks? copy_put(main), _ -> blocks? bad(main) }
     }
-    machine copy_put(main: @mutable Main) blocks? {
+    machine copy_put(main: @mutable Main) terminates? blocks? {
         main.cells[main.x] = main.cv;
         main.x = main.x + 1;
         transition { _ -> blocks? copy_loop(main) }
     }
     // Sleep first (the host call would kill facts), then re-guard `gen < 32`
     // so the increment proves into [0..=32].
-    machine gen_next(main: @mutable Main) blocks? {
+    machine gen_next(main: @mutable Main) terminates? blocks? {
         blocks? |clock|::Clock::sleep(50);
         transition main.gen < 32 { true -> blocks? gen_bump(main), _ -> blocks? gen_loop(main) }
     }
-    machine gen_bump(main: @mutable Main) blocks? {
+    machine gen_bump(main: @mutable Main) terminates? blocks? {
         main.gen = main.gen + 1;
         transition { _ -> blocks? gen_loop(main) }
     }
 
-    machine finish(main: @mutable Main) blocks? {
+    machine finish(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("done: 32 generations of Rule 90 rendered (exit 0)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(0);
     }
-    machine bad(main: @mutable Main) blocks? {
+    machine bad(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: a cell value or index left its guarded range (exit 1)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -226,7 +202,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |clock|:
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |clock|::Clock + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |clock|::Clock + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

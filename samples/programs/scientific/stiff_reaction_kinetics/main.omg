@@ -10,20 +10,20 @@ use {system}/console.omg;
 // Expected exit: 2. Empty stdin is invalid; valid input returns 0.
 // Expected output contains: INVALID reaction input
 data Main { input: |input|::Input; problem: |model|::Problem; solution: |integrate|::Solution; }
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) crashes? Trap blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     blocks? |input|::read(@mutable main.input);
     transition |model|::valid(@main.input) { true -> prepare(main), false -> invalid(main) }
-    machine prepare(main: @mutable Main) {
+    machine prepare(main: @mutable Main) terminates? {
         main.problem = |model|::problem(@main.input);
         transition |rates|::physical(@main.problem.initial) && main.problem.initial.a + main.problem.initial.b + main.problem.initial.c <= 1000000.0 && main.problem.end <= 1000000.0 && main.problem.absolute > 0.0 && main.problem.relative > 0.0 && main.problem.relative <= 1.0 {
             true -> solve(main), false -> invalid(main)
         }
     }
-    machine solve(main: @mutable Main) {
+    machine solve(main: @mutable Main) terminates? {
         main.solution = |integrate|::integrate(@main.problem);
         transition main.solution.success { true -> report(main), false -> exhausted(main) }
     }
-    machine report(main: @mutable Main) {
+    machine report(main: @mutable Main) terminates? {
         |console|::Console::write_line("stiff_reaction_kinetics units=1e-12");
         |report|::scaled(main.solution.time); |console|::Console::write(" ");
         |report|::scaled(main.solution.value.a); |console|::Console::write(" ");
@@ -38,7 +38,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() crashes? Trap blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

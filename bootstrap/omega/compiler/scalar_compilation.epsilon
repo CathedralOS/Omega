@@ -4410,6 +4410,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
             OmegaRootKind::Const -> non_machine_root(index + 1)
             OmegaRootKind::Domain -> incomplete(4, self.parser.domains[self.parser.roots[index].item_index].keyword_start)
             OmegaRootKind::InstructionEffect -> incomplete(4, self.parser.callable_signatures[self.parser.roots[index].item_index].start)
+            OmegaRootKind::TraitRefinement -> incomplete(4, self.parser.refinements[self.parser.roots[index].item_index].start)
             OmegaRootKind::Trait -> incomplete(4, self.parser.ordinary_traits[self.parser.roots[index].item_index].keyword.start)
             OmegaRootKind::BoundaryTrait -> incomplete(4, self.parser.boundary_traits[self.parser.roots[index].item_index].boundary_keyword.start)
             OmegaRootKind::Use -> incomplete(4, self.parser.uses[

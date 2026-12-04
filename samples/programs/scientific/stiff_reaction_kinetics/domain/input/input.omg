@@ -4,7 +4,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // The parser bounds bytes, tokens and magnitudes before arithmetic/storage.
 public data Input {
-    values: [u64; 40] in |numeric_policy|::Wrapping;
+    values: [u64 in |numeric_policy|::Wrapping; 40];
     count: u64;
     bytes: u64;
     number: u64 in |numeric_policy|::Wrapping;
@@ -14,55 +14,55 @@ public data Input {
 }
 
 public machine read(input: @mutable Input)
-invokes |console|::Console
+terminates? invokes |console|::Console
 reaches |process_authority|::StandardInput
 blocks?
 crashes? Trap
 {
     input.count = 0;
     input.bytes = 0;
-    input.number = 0;
+    input.number = 0 as + |numeric_policy|::Wrapping;
     input.active = false;
     input.valid = true;
-    transition { _ -> scan(input) }
-    machine scan(input: @mutable Input) {
+    transition { _ -> blocks? scan(input) }
+    machine scan(input: @mutable Input) blocks? terminates? {
         transition input.bytes <= 4096 {
-            true -> receive(input),
+            true -> blocks? receive(input),
             false -> invalid(input)
         }
     }
-    machine receive(input: @mutable Input) blocks? {
+    machine receive(input: @mutable Input) terminates? blocks? {
         transition blocks? |console|::Console::read_byte() {
             |console|::ByteRead::Error -> invalid(input),
             |console|::ByteRead::Eof -> finish(input),
-            |console|::ByteRead::Byte { value } -> classify(input, value)
+            |console|::ByteRead::Byte { value } -> blocks? classify(input, value)
         }
     }
-    machine classify(input: @mutable Input, value: i32) {
+    machine classify(input: @mutable Input, value: i32) blocks? terminates? {
         transition input.bytes < 4096 {
-            true -> byte(input, value),
+            true -> blocks? byte(input, value),
             false -> invalid(input)
         }
     }
-    machine byte(input: @mutable Input, value: i32) {
+    machine byte(input: @mutable Input, value: i32) blocks? terminates? {
         input.bytes = input.bytes + 1;
         transition {
-            value >= 48 && value <= 57 -> digit(input, value),
-            value == 32 || value == 9 || value == 10 || value == 13 -> separator(input),
+            value >= 48 && value <= 57 -> blocks? digit(input, value),
+            value == 32 || value == 9 || value == 10 || value == 13 -> blocks? separator(input),
             _ -> invalid(input)
         }
     }
-    machine digit(input: @mutable Input, value: i32) {
+    machine digit(input: @mutable Input, value: i32) blocks? terminates? {
         input.number = input.number * 10 + ((value - 48) as u64 + |numeric_policy|::Wrapping);
         input.active = true;
         transition input.number <= 1000000000000 {
-            true -> scan(input),
+            true -> blocks? scan(input),
             false -> invalid(input)
         }
     }
-    machine separator(input: @mutable Input) {
+    machine separator(input: @mutable Input) blocks? terminates? {
         flush(input);
-        transition input.valid { true -> scan(input), false -> done() }
+        transition input.valid { true -> blocks? scan(input), false -> done() }
     }
     machine finish(input: @mutable Input) { flush(input); }
     machine invalid(input: @mutable Input) { input.valid = false; }
@@ -77,7 +77,7 @@ machine flush(input: @mutable Input) {
     machine store(input: @mutable Input) {
         input.values[input.count] = input.number;
         input.count = input.count + 1;
-        input.number = 0;
+        input.number = 0 as + |numeric_policy|::Wrapping;
         input.active = false;
     }
     machine other(input: @mutable Input) {

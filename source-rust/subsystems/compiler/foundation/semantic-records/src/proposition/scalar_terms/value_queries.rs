@@ -48,6 +48,7 @@ impl ScalarTerm {
             Self::IntegerWiden { target_type, .. } | Self::IntegerExactCast { target_type, .. } => {
                 ScalarType::Integer(*target_type)
             }
+            Self::IeeeFloatBits { format, .. } => ScalarType::Integer(format.bits_type()),
             Self::WrappingIntegerShiftLeft { value_type, .. }
             | Self::WrappingIntegerShiftRight { value_type, .. }
             | Self::ExactIntegerShiftLeft { value_type, .. }

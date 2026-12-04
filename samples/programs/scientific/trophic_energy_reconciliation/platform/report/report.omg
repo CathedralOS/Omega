@@ -11,13 +11,13 @@ invokes |console|::Console
         transition { _ -> positive(0 - value) }
     }
     machine positive(value: i32 in |numeric_policy|::Saturating) {
-        |console|::Console::write_byte(((value / 1000000 % 10) + 48) as i32);
-        |console|::Console::write_byte(((value / 100000 % 10) + 48) as i32);
-        |console|::Console::write_byte(((value / 10000 % 10) + 48) as i32);
-        |console|::Console::write_byte(((value / 1000 % 10) + 48) as i32);
-        |console|::Console::write_byte(((value / 100 % 10) + 48) as i32);
-        |console|::Console::write_byte(((value / 10 % 10) + 48) as i32);
-        |console|::Console::write_byte(((value / 1 % 10) + 48) as i32);
+        |console|::Console::write_byte(((value / 1000000 % 10) + 48) as - |numeric_policy|::Saturating as i32);
+        |console|::Console::write_byte(((value / 100000 % 10) + 48) as - |numeric_policy|::Saturating as i32);
+        |console|::Console::write_byte(((value / 10000 % 10) + 48) as - |numeric_policy|::Saturating as i32);
+        |console|::Console::write_byte(((value / 1000 % 10) + 48) as - |numeric_policy|::Saturating as i32);
+        |console|::Console::write_byte(((value / 100 % 10) + 48) as - |numeric_policy|::Saturating as i32);
+        |console|::Console::write_byte(((value / 10 % 10) + 48) as - |numeric_policy|::Saturating as i32);
+        |console|::Console::write_byte(((value / 1 % 10) + 48) as - |numeric_policy|::Saturating as i32);
         |console|::Console::write_line("");
     }
 }

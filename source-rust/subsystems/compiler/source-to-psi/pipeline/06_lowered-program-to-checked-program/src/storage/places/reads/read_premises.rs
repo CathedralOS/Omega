@@ -1573,7 +1573,20 @@ impl<'a> Storage<'a> {
         let integer = match pair {
             terminal_semantics::ScalarRepresentationViewPair::ByteBoolean { integer }
             | terminal_semantics::ScalarRepresentationViewPair::BooleanByte { integer } => integer,
-            _ => return Ok(None),
+            terminal_semantics::ScalarRepresentationViewPair::FloatBits { format, integer }
+            | terminal_semantics::ScalarRepresentationViewPair::BitsFloat { integer, format } => {
+                return self.float_bits_view_read_equation(
+                    references,
+                    tables,
+                    single.root,
+                    prefix,
+                    *stored_scalar,
+                    (format, integer),
+                    ScalarTerm::value(result_id, result_type),
+                    point,
+                    concerns,
+                );
+            }
         };
         let underlying = Lineage {
             root: single.root,
@@ -1642,6 +1655,61 @@ impl<'a> Storage<'a> {
                 conclusion: Box::new(is_zero),
             },
         ])))
+    }
+
+    /// A same-width view between a float and an unsigned integer reads the
+    /// stored representation unchanged (recasts.md): the bits the float
+    /// presents are the integer. Reading `@value as @u32` over a stored
+    /// `f32` gives `read == bits(stored)`; reading `@bits as @f32` over a
+    /// stored `u32` gives `bits(read) == stored`. A signed integer view
+    /// reads the same bits as a two's complement value, which this
+    /// equation does not state, so it gets none.
+    #[allow(clippy::too_many_arguments)]
+    fn float_bits_view_read_equation(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
+        root: PlaceId,
+        prefix: &[Segment],
+        stored_scalar: ScalarType,
+        (format, integer): (
+            semantic_vocabulary::IeeeFloatFormat,
+            semantic_vocabulary::IntegerType,
+        ),
+        observed: ScalarTerm,
+        point: (BlockId, usize),
+        concerns: Construct,
+    ) -> Checked<Option<Proposition>> {
+        if integer != format.bits_type() {
+            return Ok(None);
+        }
+        let underlying = Lineage {
+            root,
+            segments: prefix.to_vec(),
+        };
+        let mut budget = self.snapshot_budget();
+        let reached = self.reaching(
+            references,
+            tables,
+            Asked::Contents(&underlying),
+            point,
+            &mut budget,
+            concerns,
+        )?;
+        let Some((held, held_type)) = self.reached_scalar_term(tables, reached, concerns)? else {
+            return Ok(None);
+        };
+        if held_type != stored_scalar {
+            return Ok(None);
+        }
+        let (float, bits) = if stored_scalar == ScalarType::IeeeFloat(format) {
+            (held, observed)
+        } else {
+            (observed, held)
+        };
+        let presented = ScalarTerm::ieee_float_bits(format, float)
+            .map_err(|_| self.foreign(concerns, "a float bits view reads another format"))?;
+        Ok(Some(Proposition::Equal(bits, presented)))
     }
 
     /// Each proof-gated shared or mutable `@bool` view over an 8-bit integer

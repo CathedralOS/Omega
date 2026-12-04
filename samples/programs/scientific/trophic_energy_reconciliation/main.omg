@@ -7,10 +7,10 @@ use {system}/console.omg;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 data Main { web: |reconcile|::Web; }
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) crashes? Trap blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("trophic reconciliation v1; hundredths");
     transition { _ -> blocks? node_input(main, 0) }
-    machine node_input(main: @mutable Main, node: u64) requires node < 3 blocks? {
+    machine node_input(main: @mutable Main, node: u64) crashes? Trap terminates? requires node < 3 blocks? {
         let external: i32 in |numeric_policy|::Saturating = blocks? |input|::read_number();
         let maintenance: i32 in |numeric_policy|::Saturating = blocks? |input|::read_number();
         transition external >= 0 && maintenance >= 0 {
@@ -18,37 +18,37 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             false -> invalid(main)
         }
     }
-    machine store_node(main: @mutable Main, node: u64, external: i32 in |numeric_policy|::Saturating, maintenance: i32 in |numeric_policy|::Saturating) requires node < 3 blocks? {
+    machine store_node(main: @mutable Main, node: u64, external: i32 in |numeric_policy|::Saturating, maintenance: i32 in |numeric_policy|::Saturating) crashes? Trap terminates? requires node < 3 blocks? {
         main.web.external[node] = external;
         main.web.maintenance[node] = maintenance;
         let next: u64 = node + 1;
         transition next < 3 { true -> blocks? node_input(main, next), false -> blocks? edge_count(main) }
     }
-    machine edge_count(main: @mutable Main) blocks? {
+    machine edge_count(main: @mutable Main) crashes? Trap terminates? blocks? {
         let count: i32 in |numeric_policy|::Saturating = blocks? |input|::read_number();
         transition count >= 0 && count <= 6 {
             true -> blocks? edges(main, count, 0),
             false -> invalid(main)
         }
     }
-    machine edges(main: @mutable Main, count: i32 in |numeric_policy|::Saturating, index: u64) requires index <= 6 blocks? {
+    machine edges(main: @mutable Main, count: i32 in |numeric_policy|::Saturating, index: u64) crashes? Trap terminates? requires index <= 6 blocks? {
         transition (index as i32 + |numeric_policy|::Saturating) < count {
             true -> blocks? edge_input(main, count, index),
             false -> blocks? end_input(main)
         }
     }
-    machine edge_input(main: @mutable Main, count: i32 in |numeric_policy|::Saturating, index: u64) requires index <= 6 blocks? {
+    machine edge_input(main: @mutable Main, count: i32 in |numeric_policy|::Saturating, index: u64) crashes? Trap terminates? requires index <= 6 blocks? {
         let source: i32 in |numeric_policy|::Saturating = blocks? |input|::read_number();
         let destination: i32 in |numeric_policy|::Saturating = blocks? |input|::read_number();
         let intake: i32 in |numeric_policy|::Saturating = blocks? |input|::read_number();
         let efficiency: i32 in |numeric_policy|::Saturating = blocks? |input|::read_number();
         transition source >= 0 && source < 3 && destination >= 0 && destination < 3 && source != destination && intake >= 0 && efficiency >= 0 && efficiency <= 100 {
-            true -> blocks? apply(main, count, index, source as u64, destination as u64, intake, efficiency),
+            true -> blocks? apply(main, count, index, source as - |numeric_policy|::Saturating as u64, destination as - |numeric_policy|::Saturating as u64, intake, efficiency),
             false -> invalid(main)
         }
     }
     machine apply(main: @mutable Main, count: i32 in |numeric_policy|::Saturating, index: u64, source: u64, destination: u64, intake: i32 in |numeric_policy|::Saturating, efficiency: i32 in |numeric_policy|::Saturating)
-    requires index <= 6 requires source < 3 requires destination < 3 blocks? {
+    crashes? Trap terminates? requires index <= 6 requires source < 3 requires destination < 3 blocks? {
         |reconcile|::transfer(@mutable main.web, source, destination, intake, efficiency);
         |console|::Console::write_line("flow source destination raw assimilated loss");
         |report|::number(source as i32 + |numeric_policy|::Saturating);
@@ -58,14 +58,14 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |report|::number(intake * (100 - efficiency));
         transition index < 6 { true -> blocks? advance(main, count, index), false -> invalid(main) }
     }
-    machine advance(main: @mutable Main, count: i32 in |numeric_policy|::Saturating, index: u64) requires index < 6 blocks? {
+    machine advance(main: @mutable Main, count: i32 in |numeric_policy|::Saturating, index: u64) crashes? Trap terminates? requires index < 6 blocks? {
         transition { _ -> blocks? edges(main, count, index + 1) }
     }
-    machine end_input(main: @mutable Main) blocks? {
+    machine end_input(main: @mutable Main) crashes? Trap terminates? blocks? {
         let ended: bool = blocks? |input|::require_end();
-        transition ended { true -> report_nodes(main, 0, 0, 0, 0), false -> invalid(main) }
+        transition ended { true -> report_nodes(main, 0, 0 as + |numeric_policy|::Saturating, 0 as + |numeric_policy|::Saturating, 0 as + |numeric_policy|::Saturating), false -> invalid(main) }
     }
-    machine report_nodes(main: @mutable Main, node: u64, balances: i32 in |numeric_policy|::Saturating, deficits: i32 in |numeric_policy|::Saturating, supplies: i32 in |numeric_policy|::Saturating) requires node < 3 {
+    machine report_nodes(main: @mutable Main, node: u64, balances: i32 in |numeric_policy|::Saturating, deficits: i32 in |numeric_policy|::Saturating, supplies: i32 in |numeric_policy|::Saturating) terminates? requires node < 3 {
         let balance: i32 in |numeric_policy|::Saturating = |reconcile|::residual(@main.web, node);
         let shortage: i32 in |numeric_policy|::Saturating = |reconcile|::deficit(balance);
         |console|::Console::write_line("node intake assimilated outgoing residual deficit surplus");
@@ -103,7 +103,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() crashes? Trap blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

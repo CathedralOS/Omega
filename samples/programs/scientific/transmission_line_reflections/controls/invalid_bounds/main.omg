@@ -6,3 +6,8 @@ machine main() {
     let index: u64 = 64;
     calendar.voltages[index] = 1;
 }
+
+// The entry has no state of its own; it runs the rejected program.
+machine entry_start() {
+    main();
+}

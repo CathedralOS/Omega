@@ -4,40 +4,46 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // Values are 0..81, so two decimal digits cover every emitted quantity.
 // Output uses the existing console provider and no numerics package.
-public machine number(value: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {
+public machine number(value: i32 in |numeric_policy|::Wrapping)
+reaches |process_authority|::StandardOutput
+invokes |console|::Console
+{
+    let tens: i32 in |numeric_policy|::Wrapping = value / 10 + 48;
+    let ones: i32 in |numeric_policy|::Wrapping = value % 10 + 48;
+    let byte: i32 in |numeric_policy|::Wrapping = value + 48;
     transition value >= 10 {
-        true -> higher(value),
-        _ -> digit(value)
+        true -> pair(tens, ones),
+        _ -> single(byte)
     }
-    machine higher(value: i32 in |numeric_policy|::Wrapping) {
-        |console|::Console::write_byte(((value / 10) + 48) as i32);
-        transition { _ -> digit(value % 10) }
+    machine pair(tens: i32 in |numeric_policy|::Wrapping, ones: i32 in |numeric_policy|::Wrapping) {
+        |console|::Console::write_byte(tens as - |numeric_policy|::Wrapping);
+        |console|::Console::write_byte(ones as - |numeric_policy|::Wrapping);
     }
-    machine digit(value: i32 in |numeric_policy|::Wrapping) {
-        |console|::Console::write_byte((value + 48) as - |numeric_policy|::Wrapping);
+    machine single(ones: i32 in |numeric_policy|::Wrapping) {
+        |console|::Console::write_byte(ones as - |numeric_policy|::Wrapping);
     }
 }
 
-public machine grid(values: @[i32 in |numeric_policy|::Wrapping; 25]) reaches |process_authority|::StandardOutput {
-    transition { _ -> cell(values, 0) }
-    machine cell(values: @[i32 in |numeric_policy|::Wrapping; 25], index: i32 in |numeric_policy|::Wrapping) {
+public machine grid(values: @[i32 in |numeric_policy|::Wrapping; 25]) terminates? reaches |process_authority|::StandardOutput {
+    transition { _ -> cell(values, 0 as + |numeric_policy|::Wrapping) }
+    machine cell(values: @[i32 in |numeric_policy|::Wrapping; 25], index: i32 in |numeric_policy|::Wrapping) terminates? {
         transition index >= 0 && index < 25 {
             true -> emit(values, index),
             _ -> done()
         }
     }
-    machine emit(values: @[i32 in |numeric_policy|::Wrapping; 25], index: i32 in |numeric_policy|::Wrapping) {
-        number(values[index]);
+    machine emit(values: @[i32 in |numeric_policy|::Wrapping; 25], index: i32 in |numeric_policy|::Wrapping) terminates? {
+        number(values[index as - |numeric_policy|::Wrapping]);
         transition index % 5 == 4 {
             true -> newline(values, index),
             _ -> space(values, index)
         }
     }
-    machine newline(values: @[i32 in |numeric_policy|::Wrapping; 25], index: i32 in |numeric_policy|::Wrapping) {
+    machine newline(values: @[i32 in |numeric_policy|::Wrapping; 25], index: i32 in |numeric_policy|::Wrapping) terminates? {
         |console|::Console::write_byte(10);
         transition { _ -> cell(values, index + 1) }
     }
-    machine space(values: @[i32 in |numeric_policy|::Wrapping; 25], index: i32 in |numeric_policy|::Wrapping) {
+    machine space(values: @[i32 in |numeric_policy|::Wrapping; 25], index: i32 in |numeric_policy|::Wrapping) terminates? {
         |console|::Console::write_byte(32);
         transition { _ -> cell(values, index + 1) }
     }
