@@ -665,7 +665,11 @@ impl Program<'_> {
             }
         }
         if !saw_operator_selection {
-            if !known_intrinsic {
+            // The typed tree represents a case test as a binary expression.
+            // Its source selects the case through the membership occurrence.
+            let case_test = matches!(node, ExpressionNode::Binary(binary)
+                if binary.operator == BinaryOperator::CaseMembership);
+            if !known_intrinsic && !case_test {
                 return Err(refuse(format!(
                     "completed operator {expression:?} lost its authored operator selection"
                 )));
