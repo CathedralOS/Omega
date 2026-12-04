@@ -113,6 +113,11 @@ python3 tests/bootstrap/independent/compiler_cases.py \
   tests/fixtures/bootstrap/compiler_cases/floating_literals "$work/omega" "$work/floating"
 ```
 
+The [fixed-array result tests](fixed_array_results.py) compile the production BLAKE3
+block-word loader and check all 16 little-endian words. They also carry array
+results between files large enough to require separate parser tables. Run them
+with the same constructor and output-directory arguments.
+
 ## Construction progress
 
 The seed-built Epsilon constructor has replayed this same 256-file v1
