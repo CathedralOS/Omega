@@ -196,6 +196,7 @@ fn literal_bits(integer: IntegerType, value: IntegerValue) -> Option<KnownBits> 
 /// Known-bit table indexed by atomic integer subject (`Value` or `IntegerField`)
 /// plus fully known `Boolean` values so constant-folded flag expressions
 /// (`add`, `sub`, comparisons, casts) feed into bitwise propagation.
+#[derive(Clone)]
 struct KnownBitTable<'a> {
     values: ValueRows<Option<KnownBits>>,
     bools: ValueRows<Option<bool>>,
@@ -541,20 +542,56 @@ fn refutes_goal(goal: &Proposition, table: &KnownBitTable<'_>) -> bool {
     }
 }
 
+fn propagate_equalities(
+    equalities: &[(&ScalarTerm, &ScalarTerm)],
+    table: &mut KnownBitTable<'_>,
+) -> Result<(), ()> {
+    for _ in 0..32 {
+        let mut changed = false;
+        for &(left, right) in equalities {
+            let lb = eval_term_bits(left, table);
+            let rb = eval_term_bits(right, table);
+            if let Some(rb) = rb {
+                changed |= constrain_term_bits(left, rb, table)?;
+            }
+            if let Some(lb) = lb {
+                changed |= constrain_term_bits(right, lb, table)?;
+            }
+            for (subject, expr) in [(left, right), (right, left)] {
+                if let ScalarTerm::Value {
+                    id,
+                    scalar_type: ScalarType::Boolean,
+                } = subject
+                    && let Some(ScalarTerm::Boolean(val)) =
+                        known_scalar_literal_with(expr, |v| table.full_constant(v))
+                {
+                    changed |= table.merge_bool(*id, val)?;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    Ok(())
+}
+
 impl Prover<'_> {
     /// Whether bit-level facts established by the current premises and bitwise
     /// axioms prove that `goal` requires a bit value opposite to a proved bit.
     pub(crate) fn refutes_by_known_bits(&self, goal: &Proposition) -> bool {
         let mut equalities = Vec::new();
+        let mut disjunctions = Vec::new();
         let mut pending: Vec<&Proposition> = self.facts.iter().map(|f| f.proposition()).collect();
         while let Some(prop) = pending.pop() {
             match prop {
                 Proposition::Conjunction(parts) => pending.extend(parts.iter()),
                 Proposition::Equal(left, right) => equalities.push((left, right)),
+                Proposition::Disjunction(arms) => disjunctions.push((prop, arms.as_slice())),
                 _ => {}
             }
         }
-        if equalities.is_empty() {
+        if equalities.is_empty() && disjunctions.is_empty() {
             return false;
         }
         let mut table = KnownBitTable::new(
@@ -562,44 +599,87 @@ impl Prover<'_> {
             self.definitions.like(None),
             self.values,
         );
-        for _ in 0..32 {
-            let mut changed = false;
-            for &(left, right) in &equalities {
-                let lb = eval_term_bits(left, &table);
-                let rb = eval_term_bits(right, &table);
-                if let Some(rb) = rb {
-                    match constrain_term_bits(left, rb, &mut table) {
-                        Ok(c) => changed |= c,
-                        Err(()) => return false,
-                    }
-                }
-                if let Some(lb) = lb {
-                    match constrain_term_bits(right, lb, &mut table) {
-                        Ok(c) => changed |= c,
-                        Err(()) => return false,
-                    }
-                }
-                for (subject, expr) in [(left, right), (right, left)] {
-                    if let ScalarTerm::Value {
-                        id,
-                        scalar_type: ScalarType::Boolean,
-                    } = subject
-                        && let Some(ScalarTerm::Boolean(val)) =
-                            known_scalar_literal_with(expr, |v| table.full_constant(v))
-                    {
-                        match table.merge_bool(*id, val) {
-                            Ok(c) => changed |= c,
-                            Err(()) => return false,
+        if propagate_equalities(&equalities, &mut table).is_err() {
+            return false;
+        }
+        if refutes_goal(goal, &table) {
+            return true;
+        }
+        // Check match-join disjunctions guarded by an otherwise unconstrained
+        // Boolean scalar input: if one arm is reachable for that input and its
+        // equalities refute `goal` under known bits, the joined value violates
+        // `goal` on that arm.
+        for (disj_prop, arms) in disjunctions {
+            for arm in arms {
+                let mut arm_equalities = equalities.clone();
+                let mut arm_guard: Option<ValueId> = None;
+                let mut supported_arm = true;
+                let mut stack = vec![arm];
+                while let Some(part) = stack.pop() {
+                    match part {
+                        Proposition::Conjunction(parts) => stack.extend(parts.iter()),
+                        Proposition::Equal(left, right) => {
+                            if let Some((id, _)) = boolean_input_equality(left, right, self.values)
+                            {
+                                if arm_guard.is_some_and(|prev| prev != id) {
+                                    supported_arm = false;
+                                    break;
+                                }
+                                arm_guard = Some(id);
+                            }
+                            arm_equalities.push((left, right));
+                        }
+                        Proposition::Truth => {}
+                        _ => {
+                            supported_arm = false;
+                            break;
                         }
                     }
                 }
-            }
-            if !changed {
-                break;
+                if !supported_arm {
+                    continue;
+                }
+                let Some(guard_id) = arm_guard else {
+                    continue;
+                };
+                // The Boolean guard must not be constrained by any other
+                // assumption outside this disjunction.
+                let guard_constrained_elsewhere = self.assumptions.iter().any(|assumption| {
+                    !std::ptr::eq(assumption, disj_prop)
+                        && assumption.any_value_id(|v| v == guard_id)
+                });
+                if guard_constrained_elsewhere {
+                    continue;
+                }
+                let mut arm_table = table.clone();
+                if propagate_equalities(&arm_equalities, &mut arm_table).is_ok()
+                    && refutes_goal(goal, &arm_table)
+                {
+                    return true;
+                }
             }
         }
-        refutes_goal(goal, &table)
+        false
     }
+}
+
+fn boolean_input_equality(
+    left: &ScalarTerm,
+    right: &ScalarTerm,
+    values: &dyn known::ProofValues,
+) -> Option<(ValueId, bool)> {
+    for (subject, lit) in [(left, right), (right, left)] {
+        if let ScalarTerm::Value {
+            id,
+            scalar_type: ScalarType::Boolean,
+        } = subject
+            && let ScalarTerm::Boolean(val) = lit
+            && values.is_scalar_input(*id)
+        {
+            return Some((*id, *val));
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -729,6 +809,66 @@ mod tests {
         assert!(
             !env_prover
                 .refutes_by_known_bits(&Proposition::Equal(bit_and(v(image), lit(2261)), lit(85)))
+        );
+
+        // Guarded match-join disjunction: when `branch` is an unconstrained
+        // Boolean input and the `false` arm flips bit 6, `(joined & 64) == 64`
+        // is refuted; constraining `branch == true` excludes that arm.
+        let branch = values.push(ValueRow {
+            scalar_type: ScalarType::Boolean,
+            origin: ValueOrigin::MachineParameter { position: 5 },
+            rigid: None,
+        });
+        let joined = values.push(ValueRow {
+            scalar_type: scalar,
+            origin: ValueOrigin::MachineParameter { position: 6 },
+            rigid: None,
+        });
+        let join_context = PropositionContext::from_value_types(
+            values.iter().map(|(id, row)| (id, row.scalar_type)),
+        )
+        .unwrap();
+        let b_var = ScalarTerm::value(branch, ScalarType::Boolean);
+        let join_disj = Proposition::Disjunction(vec![
+            Proposition::Conjunction(vec![
+                Proposition::Equal(b_var.clone(), ScalarTerm::Boolean(true)),
+                Proposition::Equal(v(joined), v(snapshot)),
+            ]),
+            Proposition::Conjunction(vec![
+                Proposition::Equal(b_var.clone(), ScalarTerm::Boolean(false)),
+                Proposition::Equal(v(joined), bit_xor(v(snapshot), lit(64))),
+            ]),
+        ]);
+        let join_assumptions = [
+            Proposition::Equal(bit_and(v(snapshot), lit(64)), lit(64)),
+            join_disj.clone(),
+        ];
+        let join_prover = Prover::new(
+            &join_context,
+            &join_assumptions,
+            &[],
+            &values,
+            &mut activity,
+        );
+        assert!(
+            join_prover
+                .refutes_by_known_bits(&Proposition::Equal(bit_and(v(joined), lit(64)), lit(64)))
+        );
+        let guarded_assumptions = [
+            Proposition::Equal(bit_and(v(snapshot), lit(64)), lit(64)),
+            Proposition::Equal(b_var, ScalarTerm::Boolean(true)),
+            join_disj,
+        ];
+        let guarded_prover = Prover::new(
+            &join_context,
+            &guarded_assumptions,
+            &[],
+            &values,
+            &mut activity,
+        );
+        assert!(
+            !guarded_prover
+                .refutes_by_known_bits(&Proposition::Equal(bit_and(v(joined), lit(64)), lit(64)))
         );
     }
 }
