@@ -192,24 +192,14 @@ impl PolicySource<'_> {
         nested: &source_compiler::representations::source_state::signature::StateSignature,
     ) -> Result<PackagePolicyMachineParameterContract, Vec<Diagnostic>> {
         let source = self.typed();
-        let nested_authored_crashes = source
-            .state_signature_contracts(nested)
-            .iter()
-            .any(|clause| {
-                matches!(
-                    clause.kind,
-                    source_compiler::representations::source_state::signature::SignatureContractKind::Crashes { .. }
-                )
-            });
         let nested_reach = source.service_reach_rows.services(nested.service_reach_row);
         if !nested.type_parameters.is_empty()
             || !nested.conformance_bounds.is_empty()
             || !nested.invokes.is_empty()
             || !nested.native_callback_parameters.is_empty()
             || !nested_reach.is_empty()
-            || !nested.contract_axes.is_closed()
-            || !nested.contract_axes.declares_no_crash_route()
-            || nested_authored_crashes
+            || (nested.service_reach_is_installation_bound
+                && !nested.contract_axes.reaches.is_closed())
         {
             return Err(unavailable(
                 "the requirement's complete static parameter contract",
@@ -287,17 +277,34 @@ impl PolicySource<'_> {
             .is_valid()
             .then(|| nested_type_identity(nested.return_type))
             .transpose()?;
+        let nested_scope = crate::planning::package_review::contracts::ContractScope {
+            owner: nested.symbol,
+            subject: None,
+            statics: source.state_signature_type_parameters(nested),
+            parameters: source.state_signature_parameters(nested),
+            result: None,
+        };
         let nested_contracts = self.signature_contracts(
             source.state_signature_contracts(nested).iter(),
-            crate::planning::package_review::contracts::ContractScope {
-                owner: nested.symbol,
-                subject: None,
-                statics: source.state_signature_type_parameters(nested),
-                parameters: source.state_signature_parameters(nested),
-                result: None,
-            },
+            nested_scope,
             nested.return_type,
         )?;
+        let nested_published_crash = nested
+            .contract_axes
+            .crashes
+            .is_closed()
+            .then(|| {
+                self.signature_crash_routes(
+                    source.state_signature_contracts(nested).iter(),
+                    nested_scope,
+                )
+            })
+            .transpose()?;
+        let nested_service_reach = nested
+            .contract_axes
+            .reaches
+            .is_closed()
+            .then_some(Vec::new());
         Ok(PackagePolicyMachineParameterContract::Structural(
             review_evidence::record::PackagePolicyMachineParameterSignature {
                 lifetime_parameter_count: nested.lifetime_parameters.len(),
@@ -306,8 +313,8 @@ impl PolicySource<'_> {
                 parameters: nested_parameters,
                 return_type: nested_return_type,
                 contracts: nested_contracts,
-                published_crash: Vec::new(),
-                service_reach: Vec::new(),
+                published_crash: nested_published_crash,
+                service_reach: nested_service_reach,
                 service_reach_is_installation_bound: nested.service_reach_is_installation_bound,
                 synchronous_invocations: Vec::new(),
                 suspends: nested.suspends,

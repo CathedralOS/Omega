@@ -73,13 +73,17 @@ fn machine(
     parameters(&scope, nesting + 1)?;
     contracts::roster(&signature.contracts, &scope, nesting + 1)?;
     behavior::validate(
-        &signature.published_crash,
-        &signature.service_reach,
+        signature.published_crash.as_deref().unwrap_or_default(),
+        signature.service_reach.as_deref().unwrap_or_default(),
         &signature.synchronous_invocations,
         &signature.termination,
         &scope,
         nesting + 1,
-    )
+    )?;
+    if signature.service_reach_is_installation_bound && signature.service_reach.is_none() {
+        return Err("installation-bound public machine parameter has no declared service limit");
+    }
+    Ok(())
 }
 
 pub(super) fn child<'a>(

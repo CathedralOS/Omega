@@ -1,0 +1,30 @@
+use main.omg as app;
+use {omega}/language/core/task.omg;
+use {omega}/language/core/task_scheduler.omg as task_scheduler;
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Application { name: "task_runtime_start_valid" };
+    Build::select_provider::<|task|::TaskRuntimeAuthorityIssuer, |task_scheduler|::CheckedTaskRuntimeAuthorityIssuer>(plan, windows_x86_64);
+    Build::select_provider::<|task|::TaskRuntimeAuthorityIssuer, |task_scheduler|::CheckedTaskRuntimeAuthorityIssuer>(plan, windows_arm64);
+    Build::select_provider::<|task|::TaskRuntimeAuthorityIssuer, |task_scheduler|::CheckedTaskRuntimeAuthorityIssuer>(plan, linux_x86_64);
+    Build::select_provider::<|task|::TaskRuntimeAuthorityIssuer, |task_scheduler|::CheckedTaskRuntimeAuthorityIssuer>(plan, linux_arm64);
+    Build::select_provider::<|task|::TaskRuntimeAuthorityIssuer, |task_scheduler|::CheckedTaskRuntimeAuthorityIssuer>(plan, macos_arm64);
+    Build::select_provider::<|task|::TaskRuntimeAuthorityIssuer, |task_scheduler|::CheckedTaskRuntimeAuthorityIssuer>(plan, macos_x86_64);
+    Build::select_provider::<|task|::TaskRuntime, |task_scheduler|::FixedTaskRuntime>(plan, windows_x86_64);
+    Build::select_provider::<|task|::TaskRuntime, |task_scheduler|::FixedTaskRuntime>(plan, windows_arm64);
+    Build::select_provider::<|task|::TaskRuntime, |task_scheduler|::FixedTaskRuntime>(plan, linux_x86_64);
+    Build::select_provider::<|task|::TaskRuntime, |task_scheduler|::FixedTaskRuntime>(plan, linux_arm64);
+    Build::select_provider::<|task|::TaskRuntime, |task_scheduler|::FixedTaskRuntime>(plan, macos_arm64);
+    Build::select_provider::<|task|::TaskRuntime, |task_scheduler|::FixedTaskRuntime>(plan, macos_x86_64);
+    Build::select_provider::<|task|::TaskLifecycle, |task_scheduler|::FixedTaskLifecycle>(plan, windows_x86_64);
+    Build::select_provider::<|task|::TaskLifecycle, |task_scheduler|::FixedTaskLifecycle>(plan, windows_arm64);
+    Build::select_provider::<|task|::TaskLifecycle, |task_scheduler|::FixedTaskLifecycle>(plan, linux_x86_64);
+    Build::select_provider::<|task|::TaskLifecycle, |task_scheduler|::FixedTaskLifecycle>(plan, linux_arm64);
+    Build::select_provider::<|task|::TaskLifecycle, |task_scheduler|::FixedTaskLifecycle>(plan, macos_arm64);
+    Build::select_provider::<|task|::TaskLifecycle, |task_scheduler|::FixedTaskLifecycle>(plan, macos_x86_64);
+    Build::bind(plan, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, windows_arm64::ProgramEntry, |app|::main);
+    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(plan, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(plan, macos_x86_64::ProgramEntry, |app|::main);
+}

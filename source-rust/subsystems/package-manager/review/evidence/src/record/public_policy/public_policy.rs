@@ -96,8 +96,9 @@ pub struct PackagePolicyMachineParameterSignature {
     pub parameters: Vec<PackageReviewSignatureParameter>,
     pub return_type: Option<PackageReviewTypeIdentity>,
     pub contracts: Vec<PackageReviewCallableContract>,
-    pub published_crash: Vec<PackagePolicyCrashRoute>,
-    pub service_reach: Vec<PackageReviewServiceIdentity>,
+    /// None is open; Some(empty) is an explicit empty ceiling.
+    pub published_crash: Option<Vec<PackagePolicyCrashRoute>>,
+    pub service_reach: Option<Vec<PackageReviewServiceIdentity>>,
     pub service_reach_is_installation_bound: bool,
     pub synchronous_invocations: Vec<PackageReviewSynchronousInvocation>,
     pub suspends: bool,
@@ -115,5 +116,5 @@ impl PackagePolicyMachineParameterSignature {
     field_projection_accessors!(sliced type_parameters: &[PackagePolicyTypeParameter]);
     field_projection_accessors!(sliced conformance_bounds: &[crate::record::PackageReviewConformanceBound]);
     field_projection_accessors!(sliced parameters: &[PackageReviewSignatureParameter]);
-    crate::record::accessors::package_policy_callable_signature_accessors!();
+    crate::record::accessors::package_policy_callable_signature_accessors!(optional_ceilings);
 }

@@ -99,8 +99,6 @@ impl PolicySource<'_> {
             || method.admitted_same_stack_bytes != signature.admitted_same_stack_bytes
             || method.terminates_guarantee != boundary.unconditional_termination
             || !ceiling_matches
-            || !method.entry_claims.is_empty()
-            || !method.result_claims.is_empty()
             || !invocations_match
             || boundary.declaration.as_ref().is_none_or(|declaration| {
                 method.may_suspend != declaration.source.published_may_suspend
