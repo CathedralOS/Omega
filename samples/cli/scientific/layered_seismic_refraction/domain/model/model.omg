@@ -22,9 +22,9 @@ public data Model {
  layers: i32 in |numeric_policy|::Wrapping; offsets: i32 in |numeric_policy|::Wrapping;
 }
 // Newton's positive square root; the iteration bound is independent of input.
-machine square_root(value: f64) -> f64 {
+machine square_root(value: f64) -> f64 terminates? {
  transition { _ -> iterate(value, 1.0, 0 as + |numeric_policy|::Wrapping) }
- machine iterate(value: f64, estimate: f64, count: i32 in |numeric_policy|::Wrapping) -> f64 {
+ machine iterate(value: f64, estimate: f64, count: i32 in |numeric_policy|::Wrapping) -> f64 terminates? {
   let next: f64 = 0.5 * (estimate + value / estimate);
   transition count < 63 { true -> iterate(value, next, count + 1), false -> done(next) }
  }

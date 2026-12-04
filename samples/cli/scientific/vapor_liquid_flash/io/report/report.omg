@@ -37,11 +37,11 @@ public machine emit(feed: @|input|::Feed, solution: @|flash|::Solution) reaches 
         4 -> bubble(feed, solution),
         _ -> dew(feed, solution)
     }
-    machine liquid(feed: @|input|::Feed, solution: @|flash|::Solution) terminates? { |console|::Console::write_line("status: liquid"); summary(feed, solution); }
-    machine vapor(feed: @|input|::Feed, solution: @|flash|::Solution) terminates? { |console|::Console::write_line("status: vapor"); summary(feed, solution); }
-    machine split(feed: @|input|::Feed, solution: @|flash|::Solution) terminates? { |console|::Console::write_line("status: two_phase"); summary(feed, solution); }
-    machine bubble(feed: @|input|::Feed, solution: @|flash|::Solution) terminates? { |console|::Console::write_line("status: bubble_boundary"); summary(feed, solution); }
-    machine dew(feed: @|input|::Feed, solution: @|flash|::Solution) terminates? { |console|::Console::write_line("status: dew_boundary"); summary(feed, solution); }
+    machine liquid(feed: @|input|::Feed, solution: @|flash|::Solution) crashes? Trap terminates? { |console|::Console::write_line("status: liquid"); summary(feed, solution); }
+    machine vapor(feed: @|input|::Feed, solution: @|flash|::Solution) crashes? Trap terminates? { |console|::Console::write_line("status: vapor"); summary(feed, solution); }
+    machine split(feed: @|input|::Feed, solution: @|flash|::Solution) crashes? Trap terminates? { |console|::Console::write_line("status: two_phase"); summary(feed, solution); }
+    machine bubble(feed: @|input|::Feed, solution: @|flash|::Solution) crashes? Trap terminates? { |console|::Console::write_line("status: bubble_boundary"); summary(feed, solution); }
+    machine dew(feed: @|input|::Feed, solution: @|flash|::Solution) crashes? Trap terminates? { |console|::Console::write_line("status: dew_boundary"); summary(feed, solution); }
     machine ambiguous(feed: @|input|::Feed) terminates? {
         |console|::Console::write_line("status: non_identifiable");
         |console|::Console::write_line("vapor_fraction: undetermined; all positive-abundance K=1");

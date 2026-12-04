@@ -42,7 +42,7 @@ machine decay(value: f64) -> f64 terminates? {
         let next: f64 = term * (-value) / |float_operations|::F64::from_i32(index);
         transition { _ -> series(value, count, index + 1, next, sum + next) }
     }
-    machine square(value: f64, count: i32) -> f64 {
+    machine square(value: f64, count: i32) -> f64 terminates? {
         transition count > 0 && count <= 32 { true -> square(value * value, count - 1), _ -> value }
     }
 }

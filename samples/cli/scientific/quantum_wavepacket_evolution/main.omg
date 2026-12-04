@@ -25,10 +25,10 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     transition count.valid && count.integer && spacing.valid && timestep.valid && steps.valid && steps.integer && count.value == |float_operations|::F64::from_i32(main.problem.cells) && steps.value == |float_operations|::F64::from_i32(main.problem.steps) && main.problem.cells >= 8 && main.problem.cells <= 32 && main.problem.steps >= 0 && main.problem.steps <= 256 && spacing.value > 0.0 && timestep.value > 0.0 {
         true -> blocks? read(main, 0), false -> invalid(main)
     }
-    machine read(main: @mutable Main, row: i32) blocks? terminates? {
+    machine read(main: @mutable Main, row: i32) blocks? crashes? Trap terminates? {
         transition row >= 0 && row < main.problem.cells && row < 32 { true -> blocks? cell(main, row), false -> blocks? finish(main) }
     }
-    machine cell(main: @mutable Main, row: i32) requires row >= 0 && row < 32 blocks? terminates? {
+    machine cell(main: @mutable Main, row: i32) requires row >= 0 && row < 32 blocks? crashes? Trap terminates? {
         let potential: |input|::Number = blocks? |input|::number(@mutable main.reader);
         let real: |input|::Number = blocks? |input|::number(@mutable main.reader);
         let imaginary: |input|::Number = blocks? |input|::number(@mutable main.reader);
@@ -36,7 +36,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         main.problem.amplitude[row] = |complex|::Complex { real: real.value, imaginary: imaginary.value };
         transition potential.valid && real.valid && imaginary.valid { true -> blocks? read(main, row + 1), false -> invalid(main) }
     }
-    machine finish(main: @mutable Main) blocks? terminates? {
+    machine finish(main: @mutable Main) blocks? crashes? Trap terminates? {
         let complete: bool = blocks? |input|::ended(@mutable main.reader);
         let norm: f64 = probability_norm(@main.problem);
         transition complete && norm > 0.0 { true -> conditioning(main, 0, norm), false -> invalid(main) }

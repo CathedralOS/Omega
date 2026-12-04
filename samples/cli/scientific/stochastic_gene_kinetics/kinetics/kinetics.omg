@@ -29,7 +29,7 @@ public machine natural_log(value: f64) -> f64 terminates? {
             false -> series(value, offset)
         }
     }
-    machine series(value: f64, offset: f64) -> f64 {
+    machine series(value: f64, offset: f64) -> f64 terminates? {
         let z: f64 = (value - 1.0) / (value + 1.0);
         let square: f64 = z * z;
         transition { _ -> terms(z, square, z, 1.0, 0.0, offset, 0) }

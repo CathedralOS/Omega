@@ -6,7 +6,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // The callee parameter makes the operands runtime values rather than constants.
 data Main { }
 
-machine doubled_sum(x: u64 in |numeric_policy|::Trapping) -> u64 in |numeric_policy|::Trapping {
+machine doubled_sum(x: u64 in |numeric_policy|::Trapping) -> u64 in |numeric_policy|::Trapping crashes? Trap {
     let amount1: u64 in |numeric_policy|::Trapping = x + 1;
     let doubled1: u64 in |numeric_policy|::Trapping = amount1 + amount1;
     let amount2: u64 in |numeric_policy|::Trapping = x + 2;
@@ -108,7 +108,7 @@ invokes |console|::Console terminates?
     }
     machine done() { }
 }
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput terminates? {
+machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput crashes? Trap terminates? {
     let total: u64 in |numeric_policy|::Trapping = doubled_sum(1 as + |numeric_policy|::Trapping);
     transition total == 1120 {
         true -> good(main),
@@ -122,7 +122,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput terminates? {
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput crashes? Trap terminates? {
     let mutable entry_storage: Main;
     main(@mutable entry_storage);
 }

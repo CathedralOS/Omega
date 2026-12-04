@@ -65,7 +65,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         let ended: bool = blocks? |input|::require_end();
         transition ended { true -> report_nodes(main, 0, 0 as + |numeric_policy|::Saturating, 0 as + |numeric_policy|::Saturating, 0 as + |numeric_policy|::Saturating), false -> invalid(main) }
     }
-    machine report_nodes(main: @mutable Main, node: u64, balances: i32 in |numeric_policy|::Saturating, deficits: i32 in |numeric_policy|::Saturating, supplies: i32 in |numeric_policy|::Saturating) requires node < 3 {
+    machine report_nodes(main: @mutable Main, node: u64, balances: i32 in |numeric_policy|::Saturating, deficits: i32 in |numeric_policy|::Saturating, supplies: i32 in |numeric_policy|::Saturating) requires node < 3 terminates? {
         let balance: i32 in |numeric_policy|::Saturating = |reconcile|::residual(@main.web, node);
         let shortage: i32 in |numeric_policy|::Saturating = |reconcile|::deficit(balance);
         |console|::Console::write_line("node intake assimilated outgoing residual deficit surplus");

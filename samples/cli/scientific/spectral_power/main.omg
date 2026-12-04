@@ -189,9 +189,9 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
     }
     machine done(application: @mutable Application) { |process_exit|::ProcessExit::exit_process(0); }
 }
-machine reverse_bits(value: i32 in |numeric_policy|::Wrapping, size: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
+machine reverse_bits(value: i32 in |numeric_policy|::Wrapping, size: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping terminates? {
     transition { _ -> bits(value, size, 0 as + |numeric_policy|::Wrapping) }
-    machine bits(value: i32 in |numeric_policy|::Wrapping, size: i32 in |numeric_policy|::Wrapping, result: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
+    machine bits(value: i32 in |numeric_policy|::Wrapping, size: i32 in |numeric_policy|::Wrapping, result: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping terminates? {
         transition size > 1 { true -> bits(value / 2, size / 2, result * 2 + value % 2), _ -> result }
     }
 }
