@@ -11,7 +11,6 @@ public machine read(pedigree: @mutable |model|::Pedigree) -> bool
 reaches |process_authority|::StandardInput
 invokes |console|::Console
 blocks?
-crashes? Trap
 terminates?
 {
     let mutable tokens: Tokens;
