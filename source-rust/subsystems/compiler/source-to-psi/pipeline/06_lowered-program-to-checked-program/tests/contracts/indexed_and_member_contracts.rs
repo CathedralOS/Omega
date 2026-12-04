@@ -189,10 +189,9 @@ fn a_boundary_call_is_judged_by_the_selected_members_reach() {
         "{services} machine run() reaches A {{ B::ping(); }}"
     ));
     assert!(
-        outside.contains("exceeded: [\"machine `run` reaches `")
-            && outside.contains("contributes `trait-application(declaration(nominal")
+        outside.contains("exceeded: [\"machine `run` reaches `A` but its call of")
             && outside.contains("main.omg::B::ping")
-            && outside.contains("main.omg::A"),
+            && outside.contains("which adds `B`"),
         "{outside}"
     );
 
