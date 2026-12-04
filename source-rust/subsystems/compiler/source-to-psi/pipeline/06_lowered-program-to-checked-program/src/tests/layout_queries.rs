@@ -986,3 +986,60 @@ fn a_supplier_still_owes_both_bounds_on_the_layout_value_it_returns() {
         }
     }
 }
+
+#[test]
+fn only_the_public_boundary_contract_supplies_a_layout_value_to_its_caller() {
+    use bignum::BigInt;
+    use terminal_psi::ScalarRangeObservation;
+
+    let guarantee = "ensures result == size_of::<Payload>()";
+    for public in [true, false] {
+        let published = if public { guarantee } else { "" };
+        let source = format!(
+            "data Payload {{ byte: u8; }}
+            boundary trait Measurement {{
+                machine observed() -> u64 reaches none {published};
+            }}
+            Native satisfies Measurement {{
+                machine observed() -> u64 {guarantee} {{ size_of::<Payload>() }}
+            }}
+            machine remaining() -> u64 {{ Measurement::observed() - 5u64 }}"
+        );
+        let typed = super::boundary_calls::typed(&source);
+        let prepared = crate::preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
+        let verdict = super::entryless::judged_typed_result(prepared.trees(), false).unwrap();
+        match verdict {
+            RouteVerdict::Rejected { unproved, .. } if !public => {
+                assert!(
+                    unproved
+                        .iter()
+                        .any(|row| matches!(row.kind, ObligationKind::OperationSafety { .. })),
+                    "{unproved:?}"
+                );
+            }
+            RouteVerdict::Accepted(closure) if public => {
+                let conditions = &closure
+                    .elaboration
+                    .module
+                    .scalars
+                    .scalar_applications
+                    .conditions;
+                let [subtraction] = conditions.ranges() else {
+                    panic!("expected just the caller's subtraction")
+                };
+                let actual = numerics::integer_bounds::evaluate(
+                    conditions.steps(subtraction).unwrap(),
+                    &mut |observation| match observation {
+                        ScalarRangeObservation::Literal(value) => Ok(value.clone()),
+                        ScalarRangeObservation::Application(_) => Ok(BigInt::from_u64(4)),
+                        _ => Err("unexpected operand in the caller's subtraction".to_owned()),
+                    },
+                )
+                .unwrap();
+                let underflow = BigInt::from_u64(1).negate();
+                assert_eq!(actual, (underflow.clone(), underflow));
+            }
+            other => panic!("published={public}: {other:?}"),
+        }
+    }
+}
