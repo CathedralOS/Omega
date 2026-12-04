@@ -612,8 +612,9 @@ machine call_bounded() -> u32 {{ bounded(5u32) }}"
     run(&positive).judged(|_| {}).accepted();
 
     // The proposition_surface probe itself checks cleanly.
-    const PROPOSITION_SURFACE: &str =
-        include_str!("../../../../../../../../samples/spec/verification/proposition_surface/main.omg");
+    const PROPOSITION_SURFACE: &str = include_str!(
+        "../../../../../../../../samples/spec/verification/proposition_surface/main.omg"
+    );
     run(PROPOSITION_SURFACE).judged(|_| {}).accepted();
 
     // Negative twin 1: wrong const argument fails ensures.
@@ -653,4 +654,38 @@ requires unsafe_div::<i32, 2>(7i32)
             .any(|violation| violation.contains("contract arithmetic is not proved total")),
         "{rejection:?}"
     );
+}
+
+#[test]
+fn inline_member_helper_pair() {
+    const POSITIVE: &str = include_str!(
+        "../../../../../../../../samples/spec/language/inline_member_helper/local/main.omg"
+    );
+    const NEGATIVE: &str = include_str!(
+        "../../../../../../../../samples/spec/language/inline_member_helper/invalid_local/main.omg"
+    );
+    let pos = Program::of(POSITIVE);
+    for (i, v) in pos
+        .judged_all_with_policy(Default::default(), |_| {})
+        .into_iter()
+        .enumerate()
+    {
+        assert!(
+            matches!(
+                v,
+                Ok(source_compiler::test_support::checking::RouteVerdict::Accepted(_))
+            ),
+            "positive verdict {i}: {v:?}"
+        );
+    }
+    let neg = Program::of(NEGATIVE);
+    let neg_verdicts = neg.judged_all_with_policy(Default::default(), |_| {});
+    for (i, v) in neg_verdicts.iter().enumerate() {
+        assert!(
+            v.is_ok(),
+            "negative verdict {i} had compiler refusal: {v:?}"
+        );
+    }
+    let rejection = neg.judged(|_| {}).rejected();
+    assert!(!rejection.unproved.is_empty(), "{rejection:?}");
 }
