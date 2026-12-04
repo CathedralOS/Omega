@@ -105,7 +105,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 18 samples: "not supported yet: call qualified or receiver call". Families: `resource_representation` 18.
   - 18 samples: "not supported yet: expression fixed-array reference whose element differs from its view's". Families: `fixed_region_byte_roundtrip` 18.
   - 18 samples: "not supported yet: parameter mutable binding of a shared reference". Families: `shared_byte_view_rebinding` 18.
-  - 18 samples: "the successor would borrow one place as mutable more than once". Families: `disjoint_windows` 18.
   - 18 samples: "this call has no visible declaration in its source scope: an unknown machine name is an error wherever it appears, in a statement that never executes ". Families: `may_write_computed_receiver` 18.
   - 18 samples: "this call is qualified by a data declaration, and data does not own machine declarations: call the machine through the module or package that declares". Families: `may_write_codec_argument` 18.
   - 18 samples: "type argument … has the wrong arity (expected N lifetime and N ordinary arguments, found N and N)". Families: `fixed_layout_byte_roundtrip` 18.
@@ -203,7 +202,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 2 samples: "not supported yet: call static machine arguments". Families: `probes/invalid_static_provider_closure` 1, `probes/static_provider_closure` 1.
   - 2 samples: "not supported yet: call storage view target differs from its borrowed destination". Families: `non_owning_reference_erasure` 2.
   - 2 samples: "not supported yet: expression exclusive storage view without establishment and handback evidence". Families: `probes/aggregate_slice_recast` 1, `probes/recast_views` 1.
-  - 2 samples: "not supported yet: expression mutable array view without exclusive backing access". Families: `disjoint_windows` 1, `probes/subslice_element_ops` 1.
   - 2 samples: "not supported yet: generic application has another source owner or declaration". Families: `probes/erased_ref_arg` 1, `probes/ref_type_args` 1.
   - 2 samples: "not supported yet: machine declared edge lost its prepared requirement application". Families: `probes/compound_application_binder` 1, `probes/finite_family_code` 1.
   - 2 samples: "not supported yet: machine reference descriptor has no current origin account". Families: `reference_arrival_handoff` 2.
