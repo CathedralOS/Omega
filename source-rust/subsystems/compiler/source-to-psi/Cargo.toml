@@ -393,6 +393,11 @@ path = "pipeline/06_lowered-program-to-checked-program/tests/proofs/unfolded_mem
 required-features = ["test-support"]
 
 [[test]]
+name = "checking_convert_both_ways"
+path = "pipeline/06_lowered-program-to-checked-program/tests/calls/convert_both_ways.rs"
+required-features = ["test-support"]
+
+[[test]]
 name = "checking_wrapped_identity"
 path = "pipeline/06_lowered-program-to-checked-program/tests/proofs/wrapped_identity.rs"
 required-features = ["test-support"]
