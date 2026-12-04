@@ -3,32 +3,26 @@ use filesystem.omg as filesystem;
 use posix_filesystem_adapter.omg as adapter;
 use {omega}/language/core/filesystem_authority.omg as authority;
 
-// The raw POSIX filesystem service: one boundary trait for the operating
-// systems whose filesystem is the POSIX descriptor surface (Linux, macOS).
-// Platform services (wiki/spec/build/platform_services.md) give every
-// operating-system family its own raw trait so a provider covers the complete
-// schema without stub rows; `WindowsFilesystemHost` is the other family.
-// Programs that work with descriptors directly hold
-// the exact `PosixFilesystemHost` static provider slot. The portable `Filesystem` service is a
-// separate layer above the families.
+// Raw POSIX filesystem trait for descriptor-based operating systems (Linux,
+// macOS). Each OS family defines its own raw trait (`WindowsFilesystemHost` is
+// the Windows counterpart) so every provider implements the full set of
+// operations without stubs (`wiki/spec/build/platform_services.md`). The
+// portable `Filesystem` service sits above these OS-specific traits.
 //
-// Conventions shared by every operation:
-// - Descriptors are the OS's `int` descriptors; 0 is a valid descriptor.
-// - Paths are NUL-free bytes (`Path`); providers terminate them for the
-//   kernel. Operations named `*_name` and the `*_at` names take trusted plain
-//   bytes that are NUL-free by construction.
-// - Failure returns the negated `errno` (`-2` for `ENOENT`). That is the
-//   kernel's own convention on Linux. A libc-backed provider reads its
-//   thread-local `errno` immediately after the failing call and negates it,
-//   so no provider keeps error state between calls and there is no separate
-//   `errno` operation. Flag and mode values are the target's own constants,
-//   passed through unchanged.
+// Shared conventions:
+// - Descriptors are OS `int` file descriptors; 0 is a valid descriptor.
+// - `Path` arguments are NUL-free byte slices; providers add the trailing NUL
+//   for the kernel. `*_name` and `*_at` operations take plain byte slices that
+//   are already NUL-free.
+// - Errors return negated `errno` (for example `-2` for `ENOENT`), matching
+//   Linux syscall conventions. Libc-backed providers read thread-local `errno`
+//   right after a failing call and negate it, so no provider holds error state
+//   between calls. Flag and mode arguments use the target's native constants.
 
-// Each POSIX target realizes the service with its own named implementation
-// (`LinuxX8664PosixFilesystem`, `LinuxArm64PosixFilesystem`,
-// `MacosArm64PosixFilesystem`), and system's Build selects one per target.
-// The selected raw calls stay in that provider's inventory. These requests
-// do not enter callbacks before returning.
+// Each POSIX target provides its own implementation (`LinuxX8664PosixFilesystem`,
+// `LinuxArm64PosixFilesystem`, `MacosArm64PosixFilesystem`, and macOS x86-64),
+// selected in `system/build.omg`. These operations do not invoke callbacks
+// before returning.
 public boundary trait PosixFilesystemHost {
     // Open an existing file (`open(path, flags)`). Creating opens use
     // `open_create`, whose mode crosses as a fixed argument.
@@ -165,20 +159,18 @@ public boundary trait PosixFilesystemHost {
 ;
 }
 
-// Each POSIX target's record layouts and constants: where its `struct stat`
-// fields sit, its open/at flag bits and its error numbers. Every target
-// supplies one named implementation beside its kernel adapters, and system's
-// Build selects it for that target, so the portable adapter calls these
-// members without naming a target. Each answer is computed from the
-// adapter's own buffers and reaches no service.
+// Per-target POSIX layouts and constants (`struct stat` field offsets,
+// `open`/`*at` flag bits, and `errno` mappings). Each POSIX target provides
+// an implementation selected in `system/build.omg` so the shared adapter stays
+// target-independent. All methods operate purely on the adapter's buffers.
 boundary trait PosixFilesystemTarget {
-    // Translate the portable open options into this target's `open` flags.
+    // Translate portable open options into this target's `open` flags.
     machine encode_open_options(filesystem: @mutable |adapter|::PosixFilesystem) reaches none;
     // Decode the `stat` record in `filesystem.stat_buf` into portable metadata.
     machine decode_metadata(filesystem: @mutable |adapter|::PosixFilesystem) -> |filesystem|::MetadataResult reaches none;
-    // The permission bits of the `stat` record in `filesystem.stat_buf`.
+    // Extract permission bits from `filesystem.stat_buf`.
     machine permission_bits(filesystem: @|adapter|::PosixFilesystem) -> u32 reaches none;
-    // The file kind of the `stat` record, without decoding the other fields.
+    // Decode only the file kind from `filesystem.stat_buf`.
     machine decode_directory_kind(filesystem: @mutable |adapter|::PosixFilesystem) -> |adapter|::PosixDirectoryKind reaches none;
     // `AT_SYMLINK_NOFOLLOW`.
     machine metadata_no_follow_flag() -> i32 reaches none;
@@ -192,24 +184,21 @@ boundary trait PosixFilesystemTarget {
     reaches none;
     // `AT_REMOVEDIR`.
     machine remove_directory_flag() -> i32 reaches none;
-    // The `open` flags for descending into a directory without following links.
+    // `open` flags for descending into a directory without following symlinks.
     machine directory_descent_flags() -> i32 reaches none;
-    // The portable error kind of the stored `errno` value.
+    // Map the stored `errno` code to a portable `ErrorKind`.
     machine kind_of_stored_error_code(filesystem: @mutable |adapter|::PosixFilesystem) -> |filesystem|::ErrorKind reaches none;
     // `EWOULDBLOCK`.
     machine would_block_error() -> i32 reaches none;
 }
 
-// Copy `path` into `out` and terminate it for the kernel. Returns false when
-// the path does not fit beside its terminator. A path that does not fit
-// leaves the empty string, which every POSIX call refuses, never a truncated
-// prefix that could name a different file.
+// Copy `path` into `out` and add a trailing NUL byte for the kernel. Returns
+// false if `path` plus NUL does not fit, leaving an empty string in `out`
+// (which every POSIX call rejects) rather than a truncated prefix that could
+// name a different file.
 //
-// The byte loops below recurse through their machine entry and write in a
-// separate per-byte machine whose states do not cycle: every write then lands
-// on the writer's own entry parameter, whose storage origin checking can
-// trace through each invocation back to the caller's buffer. Buffers cross
-// as slices; callers lend fixed local arrays.
+// The recursive copy delegates each byte write to a non-cyclic helper so the
+// checker can trace every write back to the caller's buffer slice.
 public machine posix_terminated_path(path: @[u8], out: @mutable [u8]) -> bool {
     posix_copy_path_from(path, out, 0, path.length);
     transition path.length < out.length {
@@ -223,8 +212,7 @@ public machine posix_terminated_path(path: @[u8], out: @mutable [u8]) -> bool {
     }
 }
 
-// `remaining` counts the steps left (the distance the cursor may still move);
-// the loop descends it, which is the ranking the checker reads.
+// `remaining` decreases on each recursive step to prove termination.
 machine posix_copy_path_from(path: @[u8], out: @mutable [u8], index: u64, remaining: u64)
 terminates by remaining
 {
@@ -237,9 +225,8 @@ terminates by remaining
     machine done() { }
 }
 
-// Position `index` of the terminated copy: the path byte below the path's
-// length and the terminator at it, each only where the copy still leaves
-// room for the terminator.
+// Write `path[index]` if `index < path.length`, or the trailing NUL at
+// `index == path.length`, only when `out` still has room for the terminator.
 machine posix_put_path_byte(path: @[u8], out: @mutable [u8], index: u64) {
     transition index < path.length {
         true -> byte(path, out, index),
