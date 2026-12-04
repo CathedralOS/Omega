@@ -13,17 +13,15 @@ impl<'t> Program<'t> {
             &self.captures,
             |place| place.result.is_some_and(|held| self.is_borrowed_view(held)),
             |actual| {
-                let Some(ValueType::Record(row, _, regions)) = actual.result else {
+                let Some(ValueType::Record(row, _, _)) = actual.result else {
                     return false;
                 };
-                regions == crate::body::Regions::NONE
-                    && self.records.get(row).is_some_and(|record| {
-                        record.is_copyable()
-                            && matches!(
-                                record.shape,
-                                crate::StorageShape::Record(_) | crate::StorageShape::Sum(_)
-                            )
-                    })
+                self.records.get(row).is_some_and(|record| {
+                    matches!(
+                        record.shape,
+                        crate::StorageShape::Record(_) | crate::StorageShape::Sum(_)
+                    )
+                })
             },
             |slot| {
                 slots

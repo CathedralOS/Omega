@@ -1630,3 +1630,38 @@ machine build_entry() {
         "non-ASCII fixed byte array must fail AsciiTag cast"
     );
 }
+
+/// A saved `ascii_only` verdict over a mutable view, consumed by a call that
+/// requires the predicate. `write` runs between the evaluation and the call
+/// (byte_views.md, evaluated content predicates).
+fn saved_verdict(write: &str) -> String {
+    format!(
+        r#"
+machine scribble(bytes: @mutable [u8]) requires bytes.length >= 1 {{ bytes[0] = 255u8; }}
+machine inspect(bytes: @[u8]) -> u8
+requires |byte_observation|::ascii_only(bytes) && bytes.length >= 1
+{{ bytes[0] }}
+machine build_entry() -> u8 {{
+    let mutable bytes: [u8; 1] = [65u8];
+    let mutable other: [u8; 1] = [65u8];
+    let view: @mutable [u8] = @mutable bytes[0..1];
+    let saved: bool = |byte_observation|::ascii_only(view);
+    {write}
+    transition saved {{ true -> inspect(view), false -> 0u8 }}
+}}
+"#
+    )
+}
+
+#[test]
+fn a_saved_byte_verdict_outlives_a_disjoint_write_only() {
+    assert_eq!(verdict(&saved_verdict("other[0] = 255u8;")), "accepted");
+    for overlapping in ["view[0] = 255u8;", "scribble(view);"] {
+        match judge_build(&saved_verdict(overlapping)) {
+            Ok(RouteVerdict::Rejected { ref unproved, .. })
+                if matches!(&unproved[..], [one] if one.detail
+                    == "a write that may overlap the bytes retired the saved byte predicate") => {}
+            other => panic!("{overlapping} must retire the saved verdict: {other:?}"),
+        }
+    }
+}

@@ -133,3 +133,37 @@ fn an_owned_provider_result_leaves_a_fresh_private_signal_under_the_callers_cont
     assert_eq!(selected(&source), None);
     reject_deadlock(&source.replace("store(0", "store(1"));
 }
+
+#[test]
+fn acyclic_atomic_helper_with_provider_read_does_not_fail_progress_check() {
+    // Regression for `samples/cli/facts/extended/atomic_bounded_fetch/target_body`:
+    // an acyclic CFG with non-topological block IDs (from short-circuit `&&` and
+    // `transition`) after an atomic RMW helper and selected provider read must
+    // not be misclassified as an unproved spin loop.
+    let target_body = include_str!(
+        "../../../../../../../../../../samples/cli/facts/extended/atomic_bounded_fetch/target_body/main.omg"
+    )
+    .replace("machine x86_entry()", "machine build_entry()");
+    assert_eq!(selected(&target_body), None);
+
+    // Plain AtomicU32 without a resident domain behaves identically.
+    let plain = "data Cell { value: AtomicU32; }
+machine mutate(cell: @Cell, mask: u32) -> u32 {
+    let prior: u32 = cell.value.fetch_and(mask, NoOrdering);
+    prior
+}
+boundary trait SelectedObserve {
+    machine observe(cell: @Cell) -> u32 reaches none crashes? Trap ensures result <= 100;
+}
+machine build_entry() reaches SelectedObserve crashes? Trap {
+    let cell: Cell;
+    cell.value.store(99, NoOrdering);
+    let prior: u32 = mutate(@cell, 63);
+    let observed: u32 = SelectedObserve::observe(@cell);
+    let remaining: u32 = 100 - observed;
+    transition prior == 99 && observed == 35 && remaining == 65 { true -> done(), _ -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}";
+    assert_eq!(selected(plain), None);
+}

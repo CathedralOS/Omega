@@ -35,6 +35,7 @@ data OmegaCheckedValueKind {
     case SliceRange;
     case QuotedBytes;
     case ConstantArray;
+    case ConstantElement;
     case SliceSubrange;
     case SliceRead;
     case ExactSubtraction;
@@ -1148,12 +1149,10 @@ machine OmegaScalarCompiler::parameter_type(
         transition array >= 0 { true -> parameter_array(kind, array, 0) _ -> return kind }
     }
     machine parameter_array(kind: i32, array: i32, reference: i32) {
-        let slot: i32 = 32768 + parameter_index;
-        self.construction.arrays[slot].count = self.array_count(source, array);
-        self.construction.arrays[slot].element = self.array_element_kind(source, array);
+        let retained: i32 = self.retain_array_shape(source, 32768 + parameter_index, array);
         transition reference {
-            1 -> return omega_array_reference(16384 + slot, kind / 100000 - 4)
-            _ -> return omega_fixed_array_type(16384 + slot, kind / 100000 - 2)
+            1 -> return omega_array_reference(retained, kind / 100000 - 4)
+            _ -> return omega_fixed_array_type(retained, kind / 100000 - 2)
         }
     }
 }
@@ -1988,6 +1987,12 @@ machine OmegaScalarCompiler::check_value(
         let slot: i32 = self.slice_cell(source, state_index, before, row.base);
         transition slot >= 0 {
             true -> slice_read(row, slot)
+            _ -> array_read(row, self.visible_array_constant(source, state_index, before, row.base))
+        }
+    }
+    machine array_read(row: OmegaIndexedExpressionSyntax, image: i32) {
+        transition image >= 0 {
+            true -> return self.check_constant_element(source, state_index, before, expression, row, image, expected)
             _ -> fixed_element()
         }
     }
@@ -2095,7 +2100,7 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine declared_call(call: OmegaCallExpressionSyntax, target: i32) {
-        transition (self.state_types[target] == expected) || (self.uninhabited_type(self.state_types[target]) == 1) {
+        transition (self.matches_array_or_value(source, self.state_types[target], expected) == 1) || (self.uninhabited_type(self.state_types[target]) == 1) {
             true -> checked_call(call, target)
             _ -> rejected(call.start)
         }
@@ -3265,7 +3270,7 @@ machine OmegaScalarCompiler::check_transition_target(
     }
     machine signature(row: OmegaTransitionStatementSyntax, target: i32) {
         transition (row.argument_count == self.state_parameter_count(target)) &&
-            (self.state_types[state_index] == self.state_types[target]) {
+            (self.matches_array_or_value(source, self.state_types[state_index], self.state_types[target]) == 1) {
             true -> arguments(row, target)
             _ -> reject(row.start)
         }
@@ -3416,8 +3421,8 @@ machine OmegaScalarCompiler::emit_value(@mutable self, expression: i32) -> i32 {
         OmegaCheckedValueKind::IndexedRead -> return self.emit_place_value(expression)
         OmegaCheckedValueKind::ProjectedRead -> member(self.value_payloads[expression])
         OmegaCheckedValueKind::ForwardedReference -> return self.emit_value_load(self.value_payloads[expression])
-        OmegaCheckedValueKind::ConstantArray -> return self.tape.emit_imm(0, self.constant_image.address +
-            self.constant_image.offsets[self.value_payloads[expression]], 0)
+        OmegaCheckedValueKind::ConstantArray -> return self.emit_constant_address(self.value_payloads[expression])
+        OmegaCheckedValueKind::ConstantElement -> return self.emit_constant_element(expression)
         OmegaCheckedValueKind::QuotedBytes -> return self.tape.emit_imm(0, self.value_payloads[expression], 0)
         OmegaCheckedValueKind::SliceRange -> return self.emit_slice_range(expression)
         OmegaCheckedValueKind::SliceSubrange -> return self.emit_slice_subrange(expression)
@@ -3967,8 +3972,29 @@ machine OmegaScalarCompiler::check_signatures(@mutable self, source: @[u8], owne
         transition (kind > 0) && (kind < 200000) &&
             ((self.type_copy(source, kind) == 1) || (self.uninhabited_type(kind) == 1) || (self.inhabited_sum(kind) == 1)) {
             true -> retain_result(index, kind)
+            _ -> aggregate_result(index, kind, self.fixed_array_row(kind))
+        }
+    }
+    machine aggregate_result(index: i32, kind: i32, array: i32) {
+        transition array >= 0 {
+            true -> array_result(index, kind, array)
             _ -> slice_result(index, kind)
         }
+    }
+    machine array_result(index: i32, kind: i32, array: i32) {
+        transition (self.type_copy(source, kind) == 1) && (self.type_size(source, kind) > 0) {
+            true -> owned_result(index, kind, array)
+            _ -> unsupported(self.parser.machine_items[owner].start)
+        }
+    }
+    machine owned_result(index: i32, kind: i32, array: i32) {
+        transition self.construction.active {
+            1 -> retained_result(index, kind, self.retain_array_shape(source, 53248 + index, array))
+            _ -> retain_result(index, kind)
+        }
+    }
+    machine retained_result(index: i32, kind: i32, array: i32) {
+        transition true { true -> retain_result(index, omega_fixed_array_type(array, kind / 100000 - 2)) }
     }
     machine slice_result(index: i32, kind: i32) {
         transition omega_shared_slice_element(kind) > 0 {
@@ -4427,6 +4453,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
             OmegaRootKind::Data -> non_machine_root(index + 1)
             OmegaRootKind::Const -> non_machine_root(index + 1)
             OmegaRootKind::Domain -> incomplete(4, self.parser.domains[self.parser.roots[index].item_index].keyword_start)
+            OmegaRootKind::InstructionEffect -> incomplete(4, self.parser.callable_signatures[self.parser.roots[index].item_index].start)
             OmegaRootKind::Trait -> incomplete(4, self.parser.ordinary_traits[self.parser.roots[index].item_index].keyword.start)
             OmegaRootKind::BoundaryTrait -> incomplete(4, self.parser.boundary_traits[self.parser.roots[index].item_index].boundary_keyword.start)
             OmegaRootKind::Use -> incomplete(4, self.parser.uses[
@@ -4992,63 +5019,16 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
 
-    // Every predicate and target is checked, including arms after a wildcard.
-    // Possible call effects remain conservatively retained across arms: a
-    // later guard cannot reuse an entry fact invalidated on an earlier path.
-    machine subjectless(index: i32, state_index: i32, statement_offset: i32,
-        run_end: i32) {
-        transition true { true -> predicate_arm(index, state_index,
-            statement_offset, run_end, statement_offset, 0) }
-    }
-    machine predicate_arm(index: i32, state_index: i32, first: i32, last: i32,
-        arm: i32, covered: i32) {
-        transition arm < last {
-            true -> predicate_guard(index, state_index, first, last, arm, covered,
-                self.parser.statements[self.parser.machine_states[
-                    self.local_state_row(state_index)].first_statement + arm].item_index)
-            _ -> predicate_covered(index, state_index, first, last, covered)
-        }
-    }
-    machine predicate_guard(index: i32, state_index: i32, first: i32, last: i32,
-        arm: i32, covered: i32, row_index: i32) {
-        let row: OmegaTransitionStatementSyntax = self.parser.transition_statements[row_index];
-        transition row.guard.kind {
-            OmegaTransitionGuardKind::Always ->
-                predicate_target(index, state_index, first, last, arm, 1, row_index)
-            OmegaTransitionGuardKind::Predicate ->
-                predicate_value(index, state_index, first, last, arm, covered, row_index, row)
-            _ -> incomplete(4, row.guard.start)
-        }
-    }
-    machine predicate_value(index: i32, state_index: i32, first: i32, last: i32,
-        arm: i32, covered: i32, row_index: i32, row: OmegaTransitionStatementSyntax) {
-        transition self.check_value(source, index, state_index, first, row.guard.expression, 1) {
-            1 -> predicate_coverage(index, state_index, first, last, arm, covered, row_index, row.guard.expression)
-            _ -> return
-        }
-    }
-    machine predicate_coverage(index: i32, state_index: i32, first: i32, last: i32,
-        arm: i32, covered: i32, row_index: i32, expression: i32) {
-        transition self.predicate_is_true(expression) {
-            1 -> predicate_target(index, state_index, first, last, arm, 1, row_index)
-            _ -> predicate_target(index, state_index, first, last, arm, covered, row_index)
-        }
-    }
-    machine predicate_target(index: i32, state_index: i32, first: i32, last: i32,
-        arm: i32, covered: i32, row_index: i32) {
-        let checked: i32 = self.check_guarded_transition(source, index, state_index, first, row_index, -1);
-        transition checked {
-            1 -> predicate_arm(index, state_index, first, last, self.next_transition_offset(state_index, arm), covered)
-            _ -> return
-        }
-    }
-    machine predicate_covered(index: i32, state_index: i32, first: i32, last: i32,
-        covered: i32) {
+    machine subjectless(index: i32, state_index: i32, first: i32, last: i32) {
+        let outer: OmegaBranchFact = self.value_guard;
+        let start: i32 = self.first_operand_fact;
+        let count: i32 = self.operand_fact_count;
+        let covered: i32 = self.check_predicate_arms(source, index, state_index, first, last, count);
+        self.restore_branch_scope(outer, start, count);
         transition covered {
             1 -> retain_dynamic(index, state_index, first, last)
-            // Complementary guards may prove coverage in Omega, but this
-            // slice requires a wildcard or a literal true, not guessed proof.
-            _ -> incomplete(4, self.transition_anchor)
+            0 -> incomplete(4, self.transition_anchor)
+            _ -> return
         }
     }
 
@@ -5155,7 +5135,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine dynamic_target_fact(index: i32, state_index: i32, first: i32, last: i32, arm: i32, covered: i32,
         default_truth: i32) {
         let statement: i32 = self.parser.machine_states[self.local_state_row(state_index)].first_statement + arm;
-        let checked: i32 = self.check_guarded_transition(source, index, state_index, first, self.parser.statements[statement].item_index, default_truth);
+        let checked: i32 = self.check_guarded_transition(source, index, state_index, first, self.parser.statements[statement].item_index, default_truth, -1);
         transition checked {
             1 -> dynamic_arm(index, state_index, first, last, self.next_transition_offset(state_index, arm), covered)
             _ -> return
@@ -6044,7 +6024,7 @@ machine OmegaScalarCompiler::fixed_array_row(@mutable self, kind: i32) -> i32 {
     }
     machine local_or_retained(row: i32) {
         transition (row < self.parser.type_reference_count) || ((self.construction.active == 1) &&
-            (row >= 16384) && (row < 65536)) || ((row >= 65536) && (row < 69632)) {
+            (row >= 16384) && (row < 86016)) || ((row >= 65536) && (row < 69632)) {
             true -> return row
             _ -> return -1
         }
@@ -7743,7 +7723,13 @@ machine OmegaScalarCompiler::index_result_type(
     let slot: i32 = self.slice_cell(source, state_index, before, row.base);
     transition slot >= 0 {
         true -> return omega_slice_element(self.view_cell_type(slot))
-        _ -> collection(row.base)
+        _ -> fixed(row.base, self.visible_array_constant(source, state_index, before, row.base))
+    }
+    machine fixed(base: i32, image: i32) {
+        transition image >= 0 {
+            true -> return self.array_element_kind(source, self.fixed_array_row(self.const_types[image]))
+            _ -> collection(base)
+        }
     }
     machine collection(base: i32) {
         let value: OmegaExpressionSyntax = self.parser.expressions[base];
@@ -8216,13 +8202,17 @@ machine OmegaScalarCompiler::emit_index_address(@mutable self, expression: i32) 
             (self.emit_value(plan.selector) == 1) &&
             (self.tape.emit_rr(2, 2, 0) == 1) &&
             (self.emit_restore_address(49152 + expression) == 1) &&
-            (self.tape.emit_imm(1, plan.stride, 0) == 1) &&
-            (self.tape.emit_rr(5, 2, 1) == 1) &&
-            (self.tape.emit_rr(3, 0, 2) == 1) {
+            (self.emit_element_address(plan.stride) == 1) {
             true -> return 1
             _ -> return 0
         }
     }
+}
+
+// Register 0 holds the checked collection address and register 2 its in-range selector.
+machine OmegaScalarCompiler::emit_element_address(@mutable self, stride: i32) -> i32 {
+    return (self.tape.emit_imm(1, stride, 0) == 1) && (self.tape.emit_rr(5, 2, 1) == 1) &&
+        (self.tape.emit_rr(3, 0, 2) == 1);
 }
 
 // Forward the incoming address and keep its referent lent while later arguments evaluate.

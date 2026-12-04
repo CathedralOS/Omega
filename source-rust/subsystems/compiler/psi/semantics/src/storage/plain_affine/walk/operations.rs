@@ -92,12 +92,33 @@ impl<'a> Analysis<'a> {
         for argument in terminal_psi::call_structural_arguments(&operation.kind) {
             self.resident_call_argument(state, argument, site)?;
         }
+        // Claims moved or stored through a reference live at its exact
+        // backing, which the availability checks below resolve the same way.
+        let window = match &operation.kind {
+            Op::MoveStructuralField { source, path, .. }
+                if self.claim_flow.is_some() && path.contains(&StructuralPathSegment::Referent) =>
+            {
+                self.backings(state, *source, path, site, None)?.exact()
+            }
+            Op::StoreStructuralField {
+                destination, path, ..
+            } if self.claim_flow.is_some() && path.contains(&StructuralPathSegment::Referent) => {
+                if self.references.is_some() {
+                    self.backings(state, *destination, path, site, None)?
+                        .exact()
+                } else {
+                    Some((*destination, path.clone()))
+                }
+            }
+            _ => None,
+        };
         if let Some(flow) = &mut self.claim_flow {
             flow.operation(
                 &mut state.claims,
                 operation,
                 self.types,
                 &self.roots,
+                window.as_ref(),
                 settled,
             )?;
         }
@@ -105,7 +126,13 @@ impl<'a> Analysis<'a> {
             return Ok(());
         }
         for argument in terminal_psi::call_structural_arguments(&operation.kind) {
-            self.restore_reference_leaves(state, argument.place, &argument.path, site)?;
+            self.restore_reference_leaves(
+                state,
+                argument.place,
+                &argument.path,
+                site,
+                ReferenceExit::Handed,
+            )?;
         }
         // A direct constructor-to-place store moves the partial initialization
         // into that destination. Every other transfer consumes an established value.
@@ -358,7 +385,7 @@ impl<'a> Analysis<'a> {
                         "reference release crosses an intact nominal wrapper",
                     ));
                 }
-                self.restore_reference_leaves(state, *source, path, site)?;
+                self.restore_reference_leaves(state, *source, path, site, ReferenceExit::Ended)?;
                 self.vacate(state, *source, &region)?;
             }
             kind if kind.constructor_arguments().next().is_some() => {

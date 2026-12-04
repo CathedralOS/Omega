@@ -1,1 +1,1 @@
-is suffixed `f64` but lands in a `f32` place
+this value has scalar carrier `f64` but the machine's result requires `f32`

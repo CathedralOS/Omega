@@ -9,6 +9,7 @@ use selected_instructions::PackedShuffleFastPattern as Fast;
 use x86_64_encoding::packed_integer::Instruction as Insn;
 
 mod avx2_dot;
+mod avx2_vector256;
 mod width_changes;
 
 struct PackedSpec {
@@ -1699,6 +1700,9 @@ pub(super) fn encode(
     ) {
         return avx2_dot::encode(physical, kind, alternative, operands);
     }
+    if avx2_vector256::handles(kind) {
+        return avx2_vector256::encode(physical, kind, alternative, operands);
+    }
     let spec = spec(physical, kind, alternative, operands)?;
     let bytes = encode_spec(&spec)?;
     build_validated(physical, spec, bytes)
@@ -1716,6 +1720,9 @@ pub(super) fn validate(
         Kind::PackedDot1F32x8 | Kind::PackedDot1F32x64 | Kind::PackedDot4F32x1024x2048
     ) {
         return avx2_dot::validate(physical, kind, alternative, operands, bytes);
+    }
+    if avx2_vector256::handles(kind) {
+        return avx2_vector256::validate(physical, kind, alternative, operands, bytes);
     }
     let spec = spec(physical, kind, alternative, operands)?;
     let expected = encode_spec(&spec)?;

@@ -1,0 +1,3 @@
+machine first(x:u8,y:u8)->u8{x}
+machine go(block:u8)->u8 {first(block,1)}
+machine main()->u8 {go(42)}

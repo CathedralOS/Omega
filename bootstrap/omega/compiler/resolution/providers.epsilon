@@ -300,10 +300,15 @@ machine OmegaScalarCompiler::forwarded_primitive(@mutable self, source: @[u8], s
 // Boundary provider selection requires an exact service. Selecting a generic
 // conformance also requires checking its arguments against the trait binders.
 machine OmegaScalarCompiler::implementation_service(@mutable self, source: @[u8], implementation: OmegaImplementationSyntax) -> i32 {
-    let target: OmegaTypeReferenceSyntax = self.parser.type_references[implementation.trait_type];
-    transition target.kind {
-        OmegaTypeReferenceKind::Named -> return self.resolve_declaration(source, target.payload0, target.payload1, OmegaDeclarationKind::Service)
+    transition implementation.static_parameter_count {
+        0 -> concrete(self.parser.type_references[implementation.trait_type])
         _ -> return -1
+    }
+    machine concrete(target: OmegaTypeReferenceSyntax) {
+        transition target.kind {
+            OmegaTypeReferenceKind::Named -> return self.resolve_declaration(source, target.payload0, target.payload1, OmegaDeclarationKind::Service)
+            _ -> return -1
+        }
     }
 }
 
