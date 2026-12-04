@@ -59,12 +59,12 @@ commit `5c002ccf75663` so benchmark inputs stay invariant while `source/` and
 | Workload | Source / origin (`5c002ccf75663`) | What it measures |
 | --- | --- | --- |
 | `floor` | `tools/bench/workloads/floor/` | Fixed startup + Build + `core` floor (reported in ms only; no noisy rates) |
-| `filesystem` | Frozen from `samples/cli/systems/file_journal/` | Everyday application with `Filesystem` + `ProcessExit` providers |
+| `filesystem` | Frozen from `samples/programs/systems/file_journal/` | Everyday application with `Filesystem` + `ProcessExit` providers |
 | `compiler_snapshot` | Frozen from `source/subsystems/compiler/foundation/` (`arena_slab.omg`, `flat_ir.omg`, `program.omg`) | 6,660-line self-contained Omega-written compiler IR package |
-| `numerical` | Frozen from `samples/cli/scientific/quantum_wavepacket_evolution/` | 7-file numerical simulation with console/exit bindings |
-| `proof_heavy` | Frozen from `samples/cli/algorithms/dijkstra_binary_heap/` | Verified heap/graph algorithm stressing Stage 06 obligations and joins |
+| `numerical` | Frozen from `samples/programs/scientific/quantum_wavepacket_evolution/` | 7-file numerical simulation with console/exit bindings |
+| `proof_heavy` | Frozen from `samples/programs/algorithms/dijkstra_binary_heap/` | Verified heap/graph algorithm stressing Stage 06 obligations and joins |
 | `generics_heavy` | `tools/bench/workloads/generics_heavy/` | Generic containers, trait conformances, and 18 monomorphizations (Stages 02–05) |
-| `codegen_heavy` | Frozen from `samples/cli/arithmetic/fixed_limb_bignum/` | Multi-limb arithmetic loops, carry chains, register pressure, ABI calls (Native 04–15) |
+| `codegen_heavy` | Frozen from `samples/programs/arithmetic/fixed_limb_bignum/` | Multi-limb arithmetic loops, carry chains, register pressure, ABI calls (Native 04–15) |
 | `scale_files_{1x,4x,16x}` | Generated deterministically into `/out/generated/` | Same 16 checked machines split across 1, 4, and 16 files (`> 5.0x` superlinear flag) |
 | `scale_joins_{1x,4x,16x}` | Generated deterministically into `/out/generated/` | Fixed machines with 4, 16, and 64 live locals crossing control-flow joins (`> 5.0x` flag) |
 
