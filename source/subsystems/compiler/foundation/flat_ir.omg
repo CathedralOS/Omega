@@ -1450,6 +1450,11 @@ public machine domain_carrier_matches(prog: @|arena|::ProgramArena, dom_carrier:
 }
 
 public machine lookup_domain_bit(src: @[u8], prog: @|arena|::ProgramArena, carrier_ty: u16, ns: u64, nl: u64) -> u8 terminates? {
+    lookup_domain_bit_in_file(src, prog, carrier_ty, ns, nl, 0)
+}
+
+// A contract first resolves an attached domain in the file declaring that contract.
+public machine lookup_domain_bit_in_file(src: @[u8], prog: @|arena|::ProgramArena, carrier_ty: u16, ns: u64, nl: u64, file_id: u64) -> u8 terminates? {
     // Strip leading module qualifier `|alias|::` (e.g. `|numeric_policy|::Saturating`) before lookup.
     let q_end: u64 = strip_qual_prefix(src, ns, nl);
     let eff_s: u64 = match q_end > ns && ns <= src.length && nl <= src.length - ns && q_end < ns + nl { true -> q_end, _ -> ns };
@@ -1463,7 +1468,7 @@ public machine lookup_domain_bit(src: @[u8], prog: @|arena|::ProgramArena, carri
         span_eq_lit_ir(src, eff_s, eff_l, @k_sat[..])  -> |arena|::DOM_BIT_SATURATING,
         span_eq_lit_ir(src, eff_s, eff_l, @k_trap[..]) -> |arena|::DOM_BIT_TRAPPING,
         span_eq_lit_ir(src, eff_s, eff_l, @k_fin[..])  -> |arena|::DOM_BIT_FINITE,
-        prog.domain_count >= 4 -> walk(src, prog, carrier_ty, eff_s, eff_l, 4, 0),
+        prog.domain_count >= 4 -> walk(src, prog, carrier_ty, eff_s, eff_l, file_id, 4, 0, 0),
         _ -> 0
     }
     machine strip_qual_prefix(src: @[u8], s: u64, l: u64) -> u64 terminates? {
@@ -1486,22 +1491,24 @@ public machine lookup_domain_bit(src: @[u8], prog: @|arena|::ProgramArena, carri
             }
         }
     }
-    machine walk(src: @[u8], prog: @|arena|::ProgramArena, cty: u16, ns: u64, nl: u64, bit: u64, fallback: u8) -> u8 terminates? {
+    machine walk(src: @[u8], prog: @|arena|::ProgramArena, cty: u16, ns: u64, nl: u64, file_id: u64, bit: u64, other_file: u8, fallback: u8) -> u8 terminates? {
         transition bit >= 4 && bit <= prog.domain_count && bit < 64 {
-            true -> step(src, prog, cty, ns, nl, bit, fallback),
-            _ -> fallback
+            true -> step(src, prog, cty, ns, nl, file_id, bit, other_file, fallback),
+            _ -> match other_file != 0 { true -> other_file, _ -> fallback }
         }
     }
-    machine step(src: @[u8], prog: @|arena|::ProgramArena, cty: u16, ns: u64, nl: u64, bit: u64, fallback: u8) -> u8
+    machine step(src: @[u8], prog: @|arena|::ProgramArena, cty: u16, ns: u64, nl: u64, file_id: u64, bit: u64, other_file: u8, fallback: u8) -> u8
     requires bit >= 4, bit < 64 terminates? {
         let de: |arena|::DomainEntry = prog.domains[bit];
         let did: u64 = de.decl_id;
         let matched: bool = did > 0 && did < 512 && dom_entry_matches(src, prog, did, de, ns, nl);
         let exact: bool = matched && (cty == 0 || domain_carrier_matches(prog, de.carrier_ty, cty));
         let next_fb: u8 = match matched && fallback == 0 { true -> (bit as u8), _ -> fallback };
-        transition exact {
+        let local: bool = file_id == 0 || (did > 0 && did < 512 && prog.decls[did].file_id == file_id);
+        let next_other: u8 = match exact && other_file == 0 { true -> bit as u8, _ -> other_file };
+        transition exact && local {
             true -> (bit as u8),
-            _ -> walk(src, prog, cty, ns, nl, bit + 1, next_fb)
+            _ -> walk(src, prog, cty, ns, nl, file_id, bit + 1, next_other, next_fb)
         }
     }
     machine dom_entry_matches(src: @[u8], prog: @|arena|::ProgramArena, did: u64, de: |arena|::DomainEntry, ns: u64, nl: u64) -> bool
