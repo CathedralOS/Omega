@@ -1106,6 +1106,7 @@ fn unjudged_refusal(line: &str) -> bool {
         .trim_start();
     message.starts_with("not supported yet")
         || message.starts_with("no product route yet")
+        || message.starts_with("compiler defect:")
         || line.contains("the checker does not support this construct yet")
 }
 
@@ -1711,6 +1712,10 @@ impl SampleGateCache {
         let mut hasher = Sha256::new();
         hasher.update(self.base_digest.as_bytes());
         hasher.update(b"\0");
+        if proj.role == "intended-invalid" {
+            // Earlier gates credited some compiler defects as source rejections.
+            hasher.update(b"source-rejection-v2\0");
+        }
         hasher.update(proj.rel_path.as_bytes());
         hasher.update(b"\0");
         hash_tree(&proj.directory, &mut hasher).ok()?;
@@ -2033,6 +2038,11 @@ mod tests {
                         program is refused, with no claim that it is wrong\n";
         let refused = judge_rejection(&sample, Some(1), unjudged).unwrap_err();
         assert!(refused.contains("refused without a verdict"), "{refused}");
+        let defect = "error: compiler defect: optimized Psi failed the lowered-form check: exact arithmetic in machine `f` may overflow `u64`";
+        assert_eq!(
+            judge_rejection(&sample, Some(1), defect).unwrap_err(),
+            format!("refused without a verdict: {defect}")
+        );
         let unrouted =
             "error: no product route yet: Build behavior exclusion admission may overflow `u64`\n";
         assert!(judge_rejection(&sample, Some(1), unrouted).is_err());
