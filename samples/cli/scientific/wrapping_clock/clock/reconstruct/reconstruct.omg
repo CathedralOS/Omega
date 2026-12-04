@@ -71,7 +71,10 @@ public machine reconstruct(acquisition: @mutable |model|::Acquisition) terminate
         acquisition.dropped = 0 as i64 + |numeric_policy|::Wrapping;
         transition { _ -> edge(acquisition, 1 as i64 + |numeric_policy|::Wrapping) }
     }
-    machine edge(acquisition: @mutable |model|::Acquisition, index: i64 in |numeric_policy|::Wrapping) terminates? {
+    machine edge(acquisition: @mutable |model|::Acquisition, index: i64 in |numeric_policy|::Wrapping)
+    requires index >= 1 && index <= 16
+    terminates?
+    {
         transition index >= 1 && index < 16 && index < acquisition.count {
             true -> order(acquisition, index),
             false -> done()

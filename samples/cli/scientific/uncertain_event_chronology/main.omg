@@ -12,14 +12,14 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // The application owns the input backing across the blocking provider call.
 data Main { bytes: [u8; 32]; }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let read: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable main.bytes[..]);
     transition read {
         |console|::LineReadResult::LineComplete { count } -> input(main, count),
         |console|::LineReadResult::EndOfInput { count } -> input(main, count),
         _ -> invalid(main)
     }
-    machine input(main: @mutable Main, count: u64) {
+    machine input(main: @mutable Main, count: u64) terminates? {
         let mutable model: |model|::Chronology;
         let valid: bool = |input|::parse(@main.bytes, count, @mutable model);
         transition valid {
@@ -27,7 +27,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             false -> invalid(main)
         }
     }
-    machine solve(main: @mutable Main, model: @mutable |model|::Chronology) {
+    machine solve(main: @mutable Main, model: @mutable |model|::Chronology) terminates? {
         let mutable result: |model|::Reconciliation;
         |solver|::reconcile(model, @mutable result);
         transition result.count > 0 {
@@ -35,32 +35,32 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             false -> witness(main, model, @mutable result)
         }
     }
-    machine feasible(main: @mutable Main, result: @|model|::Reconciliation) {
+    machine feasible(main: @mutable Main, result: @|model|::Reconciliation) terminates? {
         |console|::Console::write("feasible count=");
         number(main, result.count);
         |console|::Console::write_line("");
-        transition { _ -> event(main, result, 0) }
+        transition { _ -> event(main, result, 0 as + |numeric_policy|::Wrapping) }
     }
-    machine event(main: @mutable Main, result: @|model|::Reconciliation, index: i32 in |numeric_policy|::Wrapping) {
+    machine event(main: @mutable Main, result: @|model|::Reconciliation, index: i32 in |numeric_policy|::Wrapping) terminates? {
         transition index >= 0 && index < 3 {
             true -> report(main, result, index),
             false -> success(main)
         }
     }
     machine report(main: @mutable Main, result: @|model|::Reconciliation, index: i32 in |numeric_policy|::Wrapping)
-    requires index >= 0
+    terminates? requires index >= 0
     requires index < 3
     {
         |console|::Console::write("event ");
         number(main, index);
         |console|::Console::write(" range=");
-        number(main, result.lower[index] as i32 + |numeric_policy|::Wrapping);
+        number(main, result.lower[index as - |numeric_policy|::Wrapping] as i32 + |numeric_policy|::Wrapping);
         |console|::Console::write("..");
-        number(main, result.upper[index] as i32 + |numeric_policy|::Wrapping);
+        number(main, result.upper[index as - |numeric_policy|::Wrapping] as i32 + |numeric_policy|::Wrapping);
         |console|::Console::write_line("");
         transition { _ -> event(main, result, index + 1) }
     }
-    machine witness(main: @mutable Main, model: @mutable |model|::Chronology, result: @mutable |model|::Reconciliation) {
+    machine witness(main: @mutable Main, model: @mutable |model|::Chronology, result: @mutable |model|::Reconciliation) terminates? {
         |solver|::contradiction(model, result);
         |console|::Console::write("infeasible witness bounds+edges=");
         number(main, model.enabled[0] as i32 + |numeric_policy|::Wrapping);
@@ -77,34 +77,34 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
 }
 
-machine number(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {
-    transition { _ -> digit(main, value, 1000, false) }
-    machine digit(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, started: bool) {
+machine number(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) terminates? reaches |process_authority|::StandardOutput {
+    transition { _ -> digit(main, value, 1000 as + |numeric_policy|::Wrapping, false) }
+    machine digit(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, started: bool) terminates? {
         transition divisor > 0 {
             true -> extract(main, value, divisor, started),
             false -> done()
         }
     }
     machine extract(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, started: bool)
-    requires divisor > 0
+    terminates? requires divisor > 0
     {
-        let digit: i32 in |numeric_policy|::Wrapping = value / divisor;
-        transition digit > 0 || started || divisor == 1 {
-            true -> emit(main, value, divisor, digit),
+        let leading: i32 in |numeric_policy|::Wrapping = value / divisor;
+        transition leading > 0 || started || divisor == 1 {
+            true -> emit(main, value, divisor, leading),
             false -> digit(main, value % divisor, divisor / 10, false)
         }
     }
-    machine emit(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, digit: i32 in |numeric_policy|::Wrapping)
-    requires divisor > 0
+    machine emit(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, leading: i32 in |numeric_policy|::Wrapping)
+    terminates? requires divisor > 0
     {
-        |console|::Console::write_byte((digit + 48) as - |numeric_policy|::Wrapping);
+        |console|::Console::write_byte((leading + 48) as - |numeric_policy|::Wrapping);
         transition { _ -> digit(main, value % divisor, divisor / 10, true) }
     }
     machine done() { }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

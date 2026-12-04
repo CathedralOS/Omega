@@ -7,31 +7,40 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // Fixed twelve-digit signed decimal fields avoid a host formatting dependency.
 // All values in this bounded model fit; the validator checks each numeric field.
-public machine integer(value: i64 in |numeric_policy|::Saturating) reaches |process_authority|::StandardOutput
+public machine integer(value: i64 in |numeric_policy|::Saturating) terminates? reaches |process_authority|::StandardOutput
 invokes |console|::Console
 {
     transition value < 0 {
         true -> negative(value),
-        false -> digits(value, 100000000000)
+        false -> digits(value, 100000000000 as + |numeric_policy|::Saturating)
     }
-    machine negative(value: i64 in |numeric_policy|::Saturating) {
+    machine negative(value: i64 in |numeric_policy|::Saturating) terminates? {
         |console|::Console::write_byte(45);
-        transition { _ -> digits(0 - value, 100000000000) }
+        transition { _ -> digits(0 - value, 100000000000 as + |numeric_policy|::Saturating) }
     }
     machine digits(value: i64 in |numeric_policy|::Saturating, divisor: i64 in |numeric_policy|::Saturating)
-    requires divisor >= 1
+    terminates? requires divisor >= 1
     {
         let digit: i64 in |numeric_policy|::Saturating = (value / divisor) % 10;
+        transition digit >= 0 && digit <= 9 {
+            true -> emit(value, divisor, digit),
+            false -> done()
+        }
+    }
+    machine emit(value: i64 in |numeric_policy|::Saturating, divisor: i64 in |numeric_policy|::Saturating, digit: i64 in |numeric_policy|::Saturating)
+    terminates? requires divisor >= 1 && digit >= 0 && digit <= 9
+    {
         |console|::Console::write_byte((digit as - |numeric_policy|::Saturating as i32) + 48);
-        transition divisor >= 10 {
-            true -> digits(value, divisor / 10),
+        let next: i64 in |numeric_policy|::Saturating = divisor / 10;
+        transition next >= 1 {
+            true -> digits(value, next),
             false -> done()
         }
     }
     machine done() { }
 }
 
-public machine field(value: f64) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
+public machine field(value: f64) terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
 invokes |console|::Console
 {
     let scaled: f64 = value * 1000000.0;
@@ -40,7 +49,7 @@ invokes |console|::Console
         false -> invalid()
     }
     machine bounded(scaled: f64)
-    requires scaled == scaled && scaled >= -99999999999.0 && scaled <= 99999999999.0
+    terminates? requires scaled == scaled && scaled >= -99999999999.0 && scaled <= 99999999999.0
     {
         |console|::Console::write_byte(44);
         // The named conversion explicitly truncates; an Exact recast would
@@ -52,7 +61,7 @@ invokes |console|::Console
 }
 
 public machine report(tick: u64, tree: @|model|::ReflectionTree)
-requires tick < 24
+terminates? requires tick < 24
 reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
 invokes |console|::Console
 {
