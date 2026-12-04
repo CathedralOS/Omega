@@ -35,6 +35,7 @@ machine OmegaScalarCompiler::decode_entry_bounds(@mutable self, source: @[u8], s
         transition kind {
             OmegaStatementKind::Expression -> next(offset + 1)
             OmegaStatementKind::JoinedResult -> next(offset + 1)
+            OmegaStatementKind::ArmJoin -> next(offset + 1)
             OmegaStatementKind::ArmResult -> next(offset + 1)
             OmegaStatementKind::Transition -> next(offset + 1)
             _ -> unsupported_exit(start)

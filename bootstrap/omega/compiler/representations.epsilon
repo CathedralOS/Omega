@@ -697,6 +697,8 @@ data OmegaStatementKind {
     case MatchOtherwise;
     case MatchEnd;
     case JoinedResult;
+    // The match supplies the result of its containing arm.
+    case ArmJoin;
     case Discard;
     case Assembly;
 }
@@ -1025,6 +1027,12 @@ data OmegaValueMatchArm {
 }
 
 // Each unfinished match owns its subject and arms until its closing brace.
+data OmegaMatchPosition {
+    case Value;
+    case Statement;
+    case OtherwiseValue;
+}
+
 data OmegaMatchExpressionFrame {
     consumer: OmegaExpressionConsumer;
     enclosing_has_subject: i32;
@@ -1039,7 +1047,7 @@ data OmegaMatchExpressionFrame {
     first_arm: i32;
     last_arm: i32;
     reading_false_arm: i32;
-    at_statement_start: i32;
+    position: OmegaMatchPosition;
     block_test: i32;
     enclosing_arm: i32;
 }
