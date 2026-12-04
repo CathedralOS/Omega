@@ -1,0 +1,13 @@
+// Expected exit: 0
+// Fact: A caller declaring suspends? and writing suspends? at the call site may call a suspends? helper.
+machine may_park(x: u32) -> u32 requires x < 100 suspends? { x + 1 }
+machine caller(x: u32) -> u32 requires x < 100 suspends? {
+    let v: u32 = suspends? may_park(x);
+    v
+}
+machine main() crashes? Trap suspends? {
+    let v: u32 = suspends? caller(41);
+    transition v == 42 { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}
