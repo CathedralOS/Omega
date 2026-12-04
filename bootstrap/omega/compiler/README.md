@@ -159,10 +159,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,792,365 bytes with SHA-256
-`2d1cd8566f1aaf22c03ded4c898970b50eb69cb98105dbd401fb3379bbcdbadc`.
-The manifest itself is 10,563 bytes, SHA-256
-`389536bc97b27c365bccaba27826a47247b59e7af4da215cb45b6405ccb5b3f0`;
+The manifest materializes 1,801,403 bytes with SHA-256
+`a2f60d37ee085df5f54e10431808886fabcd8df3950bdaf49212f534f5708350`.
+The manifest itself is 11,098 bytes, SHA-256
+`cb967bdb2e4563298ca0a8d0f011308b430a5946fd8a14fa8ff2a0ed9197805f`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -1209,6 +1209,14 @@ contributing call. The construction suite uses the actual core process service
 declarations across a package edge and runs the resulting tape on Alpha.
 [Service checker](resolution/services.epsilon) ·
 [Construction suite](../../../tests/bootstrap/independent/service_reach.py)
+
+A Build can receive the core sandbox stream declarations before it selects a
+provider. The bootstrap checker resolves each requirement's parameter and result
+types, public reach and supported numeric result predicates. Loading the
+declarations alone supplies no callable host endpoint. The regression executes
+an entry that imports the bundled streams, then checks refusal of an uninstalled
+write and malformed variants of those same declarations.
+[Stream declaration checks](../../../tests/bootstrap/independent/abstract_requirements.py)
 
 A boundary may declare one terminal operation taking an ordinary `i32` and
 returning a fieldless record whose sole default predicate is the literal
