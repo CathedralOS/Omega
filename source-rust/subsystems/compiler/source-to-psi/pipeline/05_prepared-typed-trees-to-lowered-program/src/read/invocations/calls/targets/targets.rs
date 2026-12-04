@@ -197,7 +197,20 @@ impl<'t> Program<'t> {
                 }
             }
         };
-        if registration.is_valid() && registration != target && registration != owner {
+        // A call through a static evidence binder registers the binder's
+        // child, which stands for exactly the requirement the call targets.
+        let through_binder = registration.is_valid()
+            && self
+                .typed
+                .evidence_requirement_declaration(registration)
+                .ok()
+                .flatten()
+                .is_some_and(|required| required.symbol == target);
+        if registration.is_valid()
+            && registration != target
+            && registration != owner
+            && !through_binder
+        {
             let state = self
                 .typed
                 .machine_by_symbol(owner)
