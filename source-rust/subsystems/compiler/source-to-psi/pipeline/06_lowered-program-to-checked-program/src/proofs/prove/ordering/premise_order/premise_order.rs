@@ -14,7 +14,30 @@ use crate::known::ValueRows;
 use bignum::BigInt;
 use offset::{Edge, Relation, Subject};
 use semantic_vocabulary::{ScalarTerm, ScalarType};
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
+
+/// What every order search under one prover reads from its facts. The facts
+/// and the checking mode stay fixed for that prover, so each entry is read at
+/// most once however many goals search them. Nothing here records a search
+/// result or a proof.
+#[derive(Default)]
+pub(in crate::proofs::prove) struct OrderGraph {
+    /// The difference constraint each fact states, by fact index.
+    edges: OnceCell<Vec<OnceCell<Option<FactEdge>>>>,
+    /// Facts whose constraint leaves a literal.
+    literal_sources: OnceCell<Vec<usize>>,
+    /// Values that comparisons mention and whose type has a minimum to enter at.
+    named: OnceCell<Vec<Subject>>,
+    /// A contradiction among the facts and type bounds, when one exists.
+    positive_cycle: OnceCell<Option<Vec<Step>>>,
+}
+
+struct FactEdge {
+    edge: Edge,
+    /// `edge.required()`, which every step along the edge adds.
+    required: BigInt,
+}
 
 #[derive(Clone, Copy)]
 enum Premise {
@@ -54,17 +77,26 @@ struct Distances {
 }
 
 impl Distances {
-    fn get_mut(&mut self, subject: Subject) -> Option<&mut Option<BigInt>> {
-        match subject {
-            Subject::Zero => Some(&mut self.zero),
-            Subject::Value(id, _) => self.values.get_mut(id),
+    /// Keeps `distance` at `subject` when it is stronger than the one there,
+    /// and says whether the subject had none. A value outside the namespace
+    /// the facts are stated in has no place in the search.
+    fn strengthen(&mut self, subject: Subject, distance: &BigInt) -> Option<bool> {
+        let best = match subject {
+            Subject::Zero => &mut self.zero,
+            Subject::Value(id, _) => self.values.get_mut(id)?,
+        };
+        if best.as_ref().is_some_and(|prior| *prior >= *distance) {
+            return None;
         }
+        Some(best.replace(distance.clone()).is_none())
     }
 }
 
 struct Label {
     distance: BigInt,
     parent: Option<usize>,
+    /// Premises on the walk that produced this label.
+    length: usize,
 }
 
 enum Query<'a> {
@@ -172,14 +204,49 @@ impl Prover<'_> {
     ) -> Option<ProofNode> {
         let absurd = self
             .order_contradiction
-            .get_or_init(|| {
-                let Search::Cycle(cycle) = self.order_search(Query::Contradiction) else {
-                    return None;
-                };
-                self.order_cycle(&cycle).map(Box::new)
-            })
+            .get_or_init(|| self.order_cycle(self.positive_cycle()?).map(Box::new))
             .as_deref()?;
         Some(ex_falso(absurd.clone(), goal))
+    }
+
+    fn positive_cycle(&self) -> Option<&[Step]> {
+        self.order_graph
+            .positive_cycle
+            .get_or_init(|| match self.order_search(Query::Contradiction) {
+                Search::Cycle(cycle) => Some(cycle),
+                _ => None,
+            })
+            .as_deref()
+    }
+
+    /// The values with a chain of facts leading to `target` that stays clear
+    /// of zero. Without a contradiction, the strongest path to `target` visits
+    /// zero at most once, so it can only leave zero for one of these values.
+    fn values_reaching(&self, target: Subject) -> ValueRows<bool> {
+        let mut reaching = self.bounds.like(false);
+        let mut pending = vec![target];
+        while let Some(at) = pending.pop() {
+            let Subject::Value(value, _) = at else {
+                continue;
+            };
+            match reaching.get_mut(value) {
+                Some(seen) if !*seen => *seen = true,
+                _ => continue,
+            }
+            let mut cursor = BoundFactCursor::default();
+            while let Some(index) = self.bound_facts.next(value, &mut cursor) {
+                let Some(FactEdge { edge, .. }) = self.fact_edge(index) else {
+                    continue;
+                };
+                if edge.right.subject == at {
+                    pending.push(edge.left.subject);
+                }
+                if edge.relation == Relation::Equal && edge.left.subject == at {
+                    pending.push(edge.right.subject);
+                }
+            }
+        }
+        reaching
     }
 
     fn order_edge(&self, proposition: &Proposition) -> Option<Edge> {
@@ -189,16 +256,26 @@ impl Prover<'_> {
         Edge::of(proposition)
     }
 
+    fn fact_edge(&self, index: usize) -> Option<&FactEdge> {
+        self.order_graph
+            .edges
+            .get_or_init(|| self.facts.iter().map(|_| OnceCell::new()).collect())[index]
+            .get_or_init(|| {
+                let edge = self.order_edge(self.facts[index].proposition())?;
+                let required = edge.required();
+                Some(FactEdge { edge, required })
+            })
+            .as_ref()
+    }
+
     fn next_order_fact(&self, subject: Subject, cursor: &mut BoundFactCursor) -> Option<usize> {
         if let Subject::Value(value, _) = subject {
             return self.bound_facts.next(value, cursor);
         }
-        let facts = self.bound_facts.literal_order_sources.get_or_init(|| {
-            self.facts
-                .iter()
-                .enumerate()
-                .filter_map(|(index, fact)| {
-                    let edge = self.order_edge(fact.proposition())?;
+        let facts = self.order_graph.literal_sources.get_or_init(|| {
+            (0..self.facts.len())
+                .filter_map(|index| {
+                    let edge = &self.fact_edge(index)?.edge;
                     (edge.left.subject == Subject::Zero
                         || (edge.relation == Relation::Equal
                             && edge.right.subject == Subject::Zero))
@@ -222,19 +299,23 @@ impl Prover<'_> {
         let lower = (at == Subject::Zero)
             .then_some(())
             .into_iter()
-            .flat_map(move |_| {
-                let named = self
-                    .bound_facts
-                    .by_value
-                    .members()
-                    .filter_map(|(id, facts)| {
-                        if facts.is_empty() {
-                            return None;
-                        }
-                        let ty = self.values.scalar_type(id)?.as_integer()?;
-                        ty.is_computational().then_some(Subject::Value(id, ty))
-                    });
+            .flat_map(move |()| {
+                let named = self.order_graph.named.get_or_init(|| {
+                    self.bound_facts
+                        .by_value
+                        .members()
+                        .filter_map(|(id, facts)| {
+                            if facts.is_empty() {
+                                return None;
+                            }
+                            let ty = self.values.scalar_type(id)?.as_integer()?;
+                            ty.is_computational().then_some(Subject::Value(id, ty))
+                        })
+                        .collect()
+                });
                 named
+                    .iter()
+                    .copied()
                     .filter(move |subject| Some(*subject) != target)
                     .chain(target.filter(|subject| *subject != Subject::Zero))
                     .map(|subject| Premise::Carrier(subject, Direction::Lower))
@@ -245,17 +326,31 @@ impl Prover<'_> {
             .chain(lower)
     }
 
-    fn premise_edge(&self, premise: Premise) -> Option<Edge> {
-        match premise {
-            Premise::Fact(index) => self.order_edge(self.facts[index].proposition()),
-            Premise::Carrier(subject, direction) => Edge::of(&subject.carrier_bound(direction)?),
-        }
+    /// Where a type bound leads and the distance it adds.
+    fn carrier_step(subject: Subject, direction: Direction) -> Option<(Subject, BigInt)> {
+        let distance = Edge::of(&subject.carrier_bound(direction)?)?.required();
+        Some(match direction {
+            Direction::Lower => (subject, distance),
+            Direction::Upper => (Subject::Zero, distance),
+        })
     }
 
     /// Bellman-Ford layers retain the strongest difference at each subject.
     /// An unshifted endpoint query only needs weak/strict reachability, so each
     /// subject enters at most two frontiers. Encountering a shifted premise
     /// reopens the same search with exact distances.
+    ///
+    /// Type bounds connect zero to every named value, so a stronger label at
+    /// zero relabels them all. A search with type bounds therefore expands
+    /// zero only when no other subject is waiting. Consistent facts then
+    /// expand it once: a later improvement at zero needs a walk from zero
+    /// back to zero, which is a positive cycle.
+    ///
+    /// Every failed goal runs one of these searches, and entering every value
+    /// that zero bounds would make each of them read all the facts. When the
+    /// facts and type bounds hold no contradiction, zero therefore enters
+    /// only the values that lead to the goal. A contradiction among them
+    /// keeps the full search, which reports the cycle it reaches.
     fn order_search(&self, query: Query<'_>) -> Search {
         let ordinary = matches!(query, Query::Unshifted(_));
         let carriers = matches!(
@@ -269,15 +364,13 @@ impl Prover<'_> {
         };
         let mut frontier = BTreeMap::new();
         let mut start_at = |id| {
-            if let Some(distance) = best.get_mut(id)
-                && distance.is_none()
-            {
-                *distance = Some(BigInt::zero());
+            if best.strengthen(id, &BigInt::zero()).is_some() {
                 frontier.insert(
                     id,
                     Label {
                         distance: BigInt::zero(),
                         parent: None,
+                        length: 0,
                     },
                 );
             }
@@ -295,50 +388,99 @@ impl Prover<'_> {
                 // Every positive cycle contains a positive edge. Its source
                 // is a sufficient start in that component; the initial zero
                 // labels are search bookkeeping and never become premises.
-                for id in self
-                    .facts
-                    .iter()
-                    .filter_map(|fact| self.order_edge(fact.proposition())?.positive_start())
+                for id in (0..self.facts.len())
+                    .filter_map(|index| self.fact_edge(index)?.edge.positive_start())
                 {
                     start_at(id);
                 }
                 None
             }
         };
+        let target = required.as_ref().map(|(subject, _)| *subject);
+        let reaching = match target {
+            Some(target) if carriers && self.positive_cycle().is_none() => {
+                Some(self.values_reaching(target))
+            }
+            _ => None,
+        };
         let mut reached = frontier.len();
         let mut steps = Vec::new();
-        let mut depth = 0;
         let mut endpoint = None;
-        while !frontier.is_empty() {
+        let mut waiting_zero = None;
+        loop {
+            if frontier.is_empty() {
+                let Some(label) = waiting_zero.take() else {
+                    break;
+                };
+                frontier.insert(Subject::Zero, label);
+            }
             let mut next = BTreeMap::new();
-            depth += 1;
             for (at, label) in frontier {
                 let mut cursor = BoundFactCursor::default();
                 let facts =
                     std::iter::from_fn(|| self.next_order_fact(at, &mut cursor)).map(Premise::Fact);
-                let bounds = carriers.then_some(()).into_iter().flat_map(|_| {
-                    self.carrier_premises(at, required.as_ref().map(|(subject, _)| *subject))
-                });
-                for premise in facts.chain(bounds) {
-                    let Some(edge) = self.premise_edge(premise) else {
-                        continue;
+                let bounds = carriers
+                    .then_some(())
+                    .into_iter()
+                    .flat_map(|()| self.carrier_premises(at, target));
+                let leads = |id: Subject| {
+                    let (Subject::Zero, Some(reaching), Subject::Value(value, _)) =
+                        (at, &reaching, id)
+                    else {
+                        return true;
                     };
-                    for (id, delta, reverse) in edge.outgoing(at) {
-                        if ordinary && !edge.ordinary() {
+                    reaching.get(value) == Some(&true)
+                };
+                for premise in facts.chain(bounds) {
+                    let bound;
+                    let (forward, backward, weight, shifted) = match premise {
+                        Premise::Fact(index) => {
+                            let Some(FactEdge { edge, required }) = self.fact_edge(index) else {
+                                continue;
+                            };
+                            (
+                                (edge.left.subject == at).then_some(edge.right.subject),
+                                (edge.relation == Relation::Equal && edge.right.subject == at)
+                                    .then_some(edge.left.subject),
+                                required,
+                                !edge.ordinary(),
+                            )
+                        }
+                        Premise::Carrier(subject, direction) => {
+                            if direction == Direction::Lower && !leads(subject) {
+                                continue;
+                            }
+                            let Some((id, distance)) = Self::carrier_step(subject, direction)
+                            else {
+                                continue;
+                            };
+                            bound = distance;
+                            (Some(id), None, &bound, false)
+                        }
+                    };
+                    let outgoing = forward
+                        .map(|id| (id, false))
+                        .into_iter()
+                        .chain(backward.map(|id| (id, true)));
+                    for (id, reverse) in outgoing {
+                        if ordinary && shifted {
                             return Search::NeedsOffsets;
                         }
-                        let mut distance = label.distance.add(&delta);
+                        if !leads(id) {
+                            continue;
+                        }
+                        let mut distance = if reverse {
+                            label.distance.sub(weight)
+                        } else {
+                            label.distance.add(weight)
+                        };
                         if ordinary && distance > one {
                             distance = one.clone();
                         }
-                        let Some(bound) = best.get_mut(id) else {
+                        let Some(first) = best.strengthen(id, &distance) else {
                             continue;
                         };
-                        if bound.as_ref().is_some_and(|prior| *prior >= distance) {
-                            continue;
-                        }
-                        reached += usize::from(bound.is_none());
-                        *bound = Some(distance.clone());
+                        reached += usize::from(first);
                         let index = steps.len();
                         steps.push(Step {
                             premise,
@@ -365,16 +507,20 @@ impl Prover<'_> {
                         // Every node on this walk has already been reached.
                         // With this many edges some node occurs twice, with
                         // a strictly stronger label on its second visit.
-                        if !ordinary && depth >= reached {
+                        let length = label.length + 1;
+                        if !ordinary && length >= reached {
                             return Search::Cycle(cycle(&steps, index, id));
                         }
-                        next.insert(
-                            id,
-                            Label {
-                                distance,
-                                parent: Some(index),
-                            },
-                        );
+                        let stronger = Label {
+                            distance,
+                            parent: Some(index),
+                            length,
+                        };
+                        if carriers && id == Subject::Zero {
+                            waiting_zero = Some(stronger);
+                        } else {
+                            next.insert(id, stronger);
+                        }
                     }
                 }
             }

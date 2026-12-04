@@ -595,6 +595,8 @@ pub(crate) struct Prover<'a> {
     bound_facts: BoundFacts,
     /// All order facts stay fixed within one branch. Repeated failed goals
     /// share the result of looking for a positive cycle among those facts.
+    /// The order facts as the integer order search reads them.
+    order_graph: ordering::premise_order::OrderGraph,
     order_contradiction: std::cell::OnceCell<Option<Box<ProofNode>>>,
     /// Full contradiction search result (`Falsehood` proof or none) for this
     /// `Prover`'s fixed facts when `local_only == false` and the search did not
@@ -1224,6 +1226,7 @@ impl<'a> Prover<'a> {
             transport,
             bounds,
             bound_facts,
+            order_graph: ordering::premise_order::OrderGraph::default(),
             order_contradiction: std::cell::OnceCell::new(),
             contradiction_result: None,
             linear_system: std::cell::OnceCell::new(),
