@@ -36,7 +36,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Build [Hollow](samples/gui/dungeon_crawler/README.md) on Windows x86-64. With the game window focused, capture the player’s position or framebuffer pixels before and after a movement key and verify that they change. [Earlier Windows build and desktop checks](https://github.com/CathedralOS/Omega/pull/7785)
 
 - **FREESTANDING-TABLE-VIEWS.** Implement the ratified [freestanding table views](wiki/spec/build/foreign_storage.md#freestanding-table-views) and [UEFI handoff](wiki/spec/build/uefi_entry.md) contracts without `PointerFieldBinding`, target builtins, or `Unsafe` in `system`.
-  - Implement domain-gated `Extent in Granted` + `|access|::view_extent` table-view routes for `EfiSystemTable` embedded pointers (`boot_services`, `console_out`, `runtime_services`) in `source/library/system/targets/uefi_x86_64/`.
   - Enforce non-bypassable `EfiBootSession` (`Active`/`ExitRetry` -> `BootServicesExited`) with a private `ExitBootServices` `FunctionFieldBinding` leaf and the checked `GetMemoryMap` -> `EfiMemoryMapSnapshot` -> `ExitBootServices` -> `BootServicesExited` -> post-exit RAM `Extent in Granted` chain in `source/library/system/targets/uefi_x86_64/`.
   - Model `EfiSystemTable` and `EfiRuntimeServicesTable` (`EfiRuntimeServicesData`) survival across `ExitBootServices` up to the one-shot linear `RuntimeServices::SetVirtualAddressMap` phase boundary, and verify an end-to-end `uefi_x86_64::PhysicalEntry` image invoking `UefiBootServices` through `view_extent` views.
 

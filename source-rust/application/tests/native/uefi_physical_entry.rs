@@ -769,3 +769,517 @@ public machine efi_main(
         );
     }
 }
+
+#[test]
+fn uefi_physical_entry_table_views_project_boot_console_and_runtime_extents_and_reject_forged_extents()
+ {
+    let configure = r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/extent.omg as extent;
+use {omega}/language/core/layout.omg as layout;
+use {system}/targets/uefi_x86_64/table_views.omg as table_views;
+use {system}/uefi_x86_64_handoff.omg as boot;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "uefi_table_views" };
+    builder.subsystem = Subsystem::EfiApplication;
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let system_reach: [BoundaryServiceReference; 1] = [
+        Build::service::<|boot|::UefiBootServices>(builder)
+    ];
+    _ = |dependency|::add(builder, system, @system_reach[..]);
+    Build::select_provider::<|extent|::ExtentRootProvider, |app|::TestExtentRoots>(builder, uefi_x86_64);
+    Build::select_provider::<|table_views|::EfiSystemTableExtents, |app|::TestSystemTableExtents>(builder, uefi_x86_64);
+    Build::select_provider::<|layout|::ResourceProfileSupply<|table_views|::EfiFirmwareTableRole>, |table_views|::EfiFirmwareTableProfileSupply>(builder, uefi_x86_64);
+    Build::bind(builder, uefi_x86_64::PhysicalEntry, |app|::efi_main);
+}
+"#;
+
+    let shared_providers = r#"use {omega}/language/core/extent.omg as extent;
+use {omega}/language/core/layout.omg as layout;
+use {system}/targets/uefi_x86_64/tables.omg as tables;
+use {system}/targets/uefi_x86_64/table_views.omg as table_views;
+use {system}/uefi_x86_64_entry.omg as firmware;
+use {system}/uefi_x86_64_handoff.omg as boot;
+use {system}/uefi_x86_64_integrity.omg as integrity;
+
+public TestExtentRoots satisfies |extent|::ExtentRootProvider {
+    machine grant(root: |extent|::Extent) -> |extent|::Extent
+    reaches none
+    ensures |extent|::no_wrap(result.base, result.length)
+    crashes? Trap
+    {
+        transition root.length <= 1048576 && root.base <= 18446744073708503039 {
+            true -> ok(root),
+            false -> reject_wrap(root)
+        }
+        machine ok(root: |extent|::Extent) -> |extent|::Extent
+        requires root.length <= 1048576, root.base <= 18446744073708503039
+        ensures |extent|::no_wrap(result.base, result.length)
+        { root }
+        machine reject_wrap(root: |extent|::Extent) -> |extent|::Extent crashes Trap { crash Trap; }
+    }
+}
+
+public TestSystemTableExtents satisfies |table_views|::EfiSystemTableExtents {
+    machine boot_services_extent<'s, 'st>(
+        session: @'s |firmware|::EfiBootSession in |firmware|::EfiBootSession::Active,
+        system_table: @'st |tables|::EfiSystemTable in |firmware|::FirmwareArrival
+    ) -> |extent|::Extent
+        requires system_table.boot_services != 0u64
+        ensures
+            result in |extent|::Extent::Granted,
+            embed(result.base) == embed(system_table.boot_services),
+            result.length >= |tables|::EFI_BOOT_SERVICES_TABLE_BYTES
+        reaches |boot|::UefiBootServices
+        crashes? Trap crashes? Abort
+    {
+        let _h: u64 = session.image_handle;
+        let ptr: u64 = system_table.boot_services;
+        let expected_base: address = ptr as address;
+        let granted: |extent|::Extent =
+            |extent|::ExtentRootProvider::grant(|extent|::Extent {
+                base: expected_base,
+                length: |tables|::EFI_BOOT_SERVICES_TABLE_BYTES,
+            });
+        match granted.base == expected_base && granted.length >= |tables|::EFI_BOOT_SERVICES_TABLE_BYTES {
+            true -> granted,
+            false -> bad(granted),
+        }
+        machine bad(granted: |extent|::Extent) -> |extent|::Extent
+        crashes Trap {
+            let { base, length } = granted;
+            let _b: address = base;
+            let _l: u64 = length;
+            crash Trap;
+        }
+    }
+
+    machine console_out_extent<'s, 'st>(
+        session: @'s |firmware|::EfiBootSession in |firmware|::EfiBootSession::Active,
+        system_table: @'st |tables|::EfiSystemTable in |firmware|::FirmwareArrival
+    ) -> |extent|::Extent
+        requires system_table.console_out != 0u64
+        ensures
+            result in |extent|::Extent::Granted,
+            embed(result.base) == embed(system_table.console_out),
+            result.length >= |tables|::EFI_TEXT_OUTPUT_PROTOCOL_BYTES
+        reaches |boot|::UefiBootServices
+        crashes? Trap crashes? Abort
+    {
+        let _h: u64 = session.image_handle;
+        let ptr: u64 = system_table.console_out;
+        let expected_base: address = ptr as address;
+        let granted: |extent|::Extent =
+            |extent|::ExtentRootProvider::grant(|extent|::Extent {
+                base: expected_base,
+                length: |tables|::EFI_TEXT_OUTPUT_PROTOCOL_BYTES,
+            });
+        match granted.base == expected_base && granted.length >= |tables|::EFI_TEXT_OUTPUT_PROTOCOL_BYTES {
+            true -> granted,
+            false -> bad(granted),
+        }
+        machine bad(granted: |extent|::Extent) -> |extent|::Extent
+        crashes Trap {
+            let { base, length } = granted;
+            let _b: address = base;
+            let _l: u64 = length;
+            crash Trap;
+        }
+    }
+
+    machine runtime_services_extent<'st>(
+        system_table: @'st |tables|::EfiSystemTable in |firmware|::FirmwareArrival
+    ) -> |extent|::Extent
+        requires system_table.runtime_services != 0u64
+        ensures
+            result in |extent|::Extent::Granted,
+            embed(result.base) == embed(system_table.runtime_services),
+            result.length >= |tables|::EFI_RUNTIME_SERVICES_TABLE_BYTES
+        reaches none
+        crashes? Trap crashes? Abort
+    {
+        let ptr: u64 = system_table.runtime_services;
+        let expected_base: address = ptr as address;
+        let granted: |extent|::Extent =
+            |extent|::ExtentRootProvider::grant(|extent|::Extent {
+                base: expected_base,
+                length: |tables|::EFI_RUNTIME_SERVICES_TABLE_BYTES,
+            });
+        match granted.base == expected_base && granted.length >= |tables|::EFI_RUNTIME_SERVICES_TABLE_BYTES {
+            true -> granted,
+            false -> bad(granted),
+        }
+        machine bad(granted: |extent|::Extent) -> |extent|::Extent
+        crashes Trap {
+            let { base, length } = granted;
+            let _b: address = base;
+            let _l: u64 = length;
+            crash Trap;
+        }
+    }
+
+    machine release_boot_services_extent(
+        storage: |extent|::Extent in |extent|::Extent::Granted & |table_views|::EfiBootServicesTableExtent
+    ) reaches none {
+        let raw: |extent|::Extent =
+            storage as - |extent|::Extent::Granted - |table_views|::EfiBootServicesTableExtent;
+        let { base, length } = raw;
+        let _b: address = base;
+        let _l: u64 = length;
+    }
+
+    machine release_console_out_extent(
+        storage: |extent|::Extent in |extent|::Extent::Granted & |table_views|::EfiConsoleOutTableExtent
+    ) reaches none {
+        let raw: |extent|::Extent =
+            storage as - |extent|::Extent::Granted - |table_views|::EfiConsoleOutTableExtent;
+        let { base, length } = raw;
+        let _b: address = base;
+        let _l: u64 = length;
+    }
+
+    machine release_runtime_services_extent(
+        storage: |extent|::Extent in |extent|::Extent::Granted & |table_views|::EfiRuntimeServicesTableExtent
+    ) reaches none {
+        let raw: |extent|::Extent =
+            storage as - |extent|::Extent::Granted - |table_views|::EfiRuntimeServicesTableExtent;
+        let { base, length } = raw;
+        let _b: address = base;
+        let _l: u64 = length;
+    }
+}
+
+public MockBootServices satisfies |boot|::UefiBootServices {
+    machine allocate_pages(this: @|firmware|::EfiBootServicesTable, allocate_type: u32, memory_type: u32, pages: u64, memory: @mutable u64) -> u64 reaches |boot|::UefiBootServices {
+        let _a: u32 = allocate_type;
+        let _m: u32 = memory_type;
+        let _p: u64 = pages;
+        let _t: address = this.allocate_pages;
+        $memory = 0x100000u64;
+        |boot|::EFI_SUCCESS
+    }
+    machine free_pages(this: @|firmware|::EfiBootServicesTable, memory: u64, pages: u64) -> u64 reaches |boot|::UefiBootServices {
+        let _t: address = this.free_pages;
+        let _m: u64 = memory;
+        let _p: u64 = pages;
+        |boot|::EFI_SUCCESS
+    }
+    machine get_memory_map(this: @|firmware|::EfiBootServicesTable, map_size: @mutable u64, map: u64, key: @mutable u64, descriptor_size: @mutable u64, descriptor_version: @mutable u32) -> u64 reaches |boot|::UefiBootServices {
+        let _t: address = this.get_memory_map;
+        let _m: u64 = map;
+        $map_size = 40u64;
+        $key = 7u64;
+        $descriptor_size = 40u64;
+        $descriptor_version = 1u32;
+        |boot|::EFI_SUCCESS
+    }
+    machine allocate_pool(this: @|firmware|::EfiBootServicesTable, pool_type: u32, size: u64, buffer: @mutable u64) -> u64 reaches |boot|::UefiBootServices {
+        let _t: address = this.allocate_pool;
+        let _pt: u32 = pool_type;
+        let _s: u64 = size;
+        $buffer = 0x200000u64;
+        |boot|::EFI_SUCCESS
+    }
+    machine free_pool(this: @|firmware|::EfiBootServicesTable, buffer: u64) -> u64 reaches |boot|::UefiBootServices {
+        let _t: address = this.free_pool;
+        let _b: u64 = buffer;
+        |boot|::EFI_SUCCESS
+    }
+    machine exit_boot_services(this: @|firmware|::EfiBootServicesTable, image: u64, map_key: u64) -> u64 reaches |boot|::UefiBootServices {
+        let _t: address = this.exit_boot_services;
+        let _i: u64 = image;
+        let _k: u64 = map_key;
+        |boot|::EFI_SUCCESS
+    }
+}
+"#;
+
+    // Positive: project boot_services, console_out, and runtime_services through
+    // `EfiSystemTableExtents` + `|access|::view_extent` and emit a PE32+ image.
+    let positive_main = format!(
+        r#"{shared_providers}
+machine inspect_boot_services(
+    bs_extent: @|extent|::Extent in |extent|::Extent::Granted & |table_views|::EfiBootServicesTableExtent
+) -> u64
+{{
+    transition |table_views|::view_boot_services_table(bs_extent) {{
+        |layout|::AccessOutcome::Ready {{ view }} -> read_entries(view),
+        |layout|::AccessOutcome::Rejected {{ returned, reason }} -> (|boot|::EFI_INVALID_PARAMETER)
+    }}
+    machine read_entries(
+        view: @|tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable
+    ) -> u64
+    {{
+        match view.allocate_pages != 0 && view.get_memory_map != 0 && view.exit_boot_services != 0 {{
+            true -> |boot|::EFI_SUCCESS,
+            false -> |boot|::EFI_INVALID_PARAMETER,
+        }}
+    }}
+}}
+
+machine inspect_console_out(
+    con_extent: @|extent|::Extent in |extent|::Extent::Granted & |table_views|::EfiConsoleOutTableExtent
+) -> bool {{
+    transition |table_views|::view_console_out_table(con_extent) {{
+        |layout|::AccessOutcome::Ready {{ view }} -> (view.output_string != 0),
+        |layout|::AccessOutcome::Rejected {{ returned, reason }} -> (false)
+    }}
+}}
+
+machine inspect_runtime_services(
+    rt_extent: @|extent|::Extent in |extent|::Extent::Granted & |table_views|::EfiRuntimeServicesTableExtent
+) -> bool {{
+    transition |table_views|::view_runtime_services_table(rt_extent) {{
+        |layout|::AccessOutcome::Ready {{ view }} -> (view.set_virtual_address_map != 0),
+        |layout|::AccessOutcome::Rejected {{ returned, reason }} -> (false)
+    }}
+}}
+
+public machine efi_main(
+    session: |firmware|::EfiBootSession in |firmware|::EfiBootSession::Active,
+    system_table: @|firmware|::EfiSystemTable in |firmware|::FirmwareArrival
+) -> |firmware|::EfiReturn in |firmware|::EfiReturn::PreExitReturn
+reaches |boot|::UefiBootServices
+invokes |table_views|::EfiSystemTableExtents
+crashes? Trap crashes? Abort
+{{
+    match |integrity|::validate_system_table(system_table as - |firmware|::FirmwareArrival, 0x00020000u32)
+        && system_table.boot_services != 0u64
+        && system_table.console_out != 0u64
+        && system_table.runtime_services != 0u64 {{
+        true -> use_tables(session, system_table),
+        false -> |firmware|::return_to_firmware(session, |boot|::EFI_INVALID_PARAMETER),
+    }}
+
+    machine use_tables(
+        session: |firmware|::EfiBootSession in |firmware|::EfiBootSession::Active,
+        system_table: @|firmware|::EfiSystemTable in |firmware|::FirmwareArrival
+    ) -> |firmware|::EfiReturn in |firmware|::EfiReturn::PreExitReturn
+    requires
+        system_table.boot_services != 0u64,
+        system_table.console_out != 0u64,
+        system_table.runtime_services != 0u64
+    crashes? Trap crashes? Abort
+    {{
+        let bs_extent: |extent|::Extent in |extent|::Extent::Granted & |table_views|::EfiBootServicesTableExtent =
+            |table_views|::boot_services_extent(@session, system_table);
+        let con_extent: |extent|::Extent in |extent|::Extent::Granted & |table_views|::EfiConsoleOutTableExtent =
+            |table_views|::console_out_extent(@session, system_table);
+        let rt_extent: |extent|::Extent in |extent|::Extent::Granted & |table_views|::EfiRuntimeServicesTableExtent =
+            |table_views|::runtime_services_extent(system_table);
+        let bs_status: u64 = inspect_boot_services(@bs_extent);
+        let _con_ok: bool = inspect_console_out(@con_extent);
+        let _rt_ok: bool = inspect_runtime_services(@rt_extent);
+        |table_views|::EfiSystemTableExtents::release_boot_services_extent(bs_extent);
+        |table_views|::EfiSystemTableExtents::release_console_out_extent(con_extent);
+        |table_views|::EfiSystemTableExtents::release_runtime_services_extent(rt_extent);
+        |firmware|::return_to_firmware(session, bs_status)
+    }}
+}}
+"#
+    );
+
+    let temp = TempDir::new("uefi-table-views-pos");
+    write_staged_project(temp.path(), configure, &positive_main);
+    let build_dir = temp.path().join("out");
+    let built = omega_cmd(temp.path())
+        .args(["build", "--target", "uefi_x86_64", "--build-dir"])
+        .arg(&build_dir)
+        .arg("build.omg")
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "positive uefi table_views build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&built.stdout),
+        String::from_utf8_lossy(&built.stderr),
+    );
+    let bytes = std::fs::read(build_dir.join("omega-program.exe")).unwrap();
+    check_pe32_plus_efi_image(&bytes);
+
+    // Negative twins: forging sealed table extent, omitting non-null guard,
+    // mixing table extent domains, and requesting Boot Services in ExitRetry.
+    let negative_cases: &[(&str, &str, String)] = &[
+        (
+            "forge_boot_services_table_extent",
+            "EfiBootServicesTableExtent",
+            format!(
+                r#"{shared_providers}
+public machine efi_main(
+    session: |firmware|::EfiBootSession in |firmware|::EfiBootSession::Active,
+    system_table: @|firmware|::EfiSystemTable in |firmware|::FirmwareArrival
+) -> |firmware|::EfiReturn in |firmware|::EfiReturn::PreExitReturn
+invokes |extent|::ExtentRootProvider
+crashes? Trap crashes? Abort
+{{
+    let granted: |extent|::Extent in |extent|::Extent::Granted =
+        |extent|::ExtentRootProvider::grant(|extent|::Extent {{
+            base: system_table.boot_services as address,
+            length: |tables|::EFI_BOOT_SERVICES_TABLE_BYTES,
+        }}) as + |extent|::Extent::Granted;
+    let forged: |extent|::Extent in |extent|::Extent::Granted & |table_views|::EfiBootServicesTableExtent =
+        granted as = |extent|::Extent::Granted + |table_views|::EfiBootServicesTableExtent;
+    |table_views|::EfiSystemTableExtents::release_boot_services_extent(forged);
+    |firmware|::return_to_firmware(session, |boot|::EFI_SUCCESS)
+}}
+"#
+            ),
+        ),
+        (
+            "missing_nonzero_guard_boot_services_extent",
+            "boot_services",
+            format!(
+                r#"{shared_providers}
+public machine efi_main(
+    session: |firmware|::EfiBootSession in |firmware|::EfiBootSession::Active,
+    system_table: @|firmware|::EfiSystemTable in |firmware|::FirmwareArrival
+) -> |firmware|::EfiReturn in |firmware|::EfiReturn::PreExitReturn
+reaches |boot|::UefiBootServices
+invokes |table_views|::EfiSystemTableExtents
+crashes? Trap crashes? Abort
+{{
+    let bs_extent: |extent|::Extent in |extent|::Extent::Granted & |table_views|::EfiBootServicesTableExtent =
+        |table_views|::boot_services_extent(@session, system_table);
+    |table_views|::EfiSystemTableExtents::release_boot_services_extent(bs_extent);
+    |firmware|::return_to_firmware(session, |boot|::EFI_SUCCESS)
+}}
+"#
+            ),
+        ),
+        (
+            "wrong_table_extent_domain_for_view",
+            "EfiBootServicesTableExtent",
+            format!(
+                r#"{shared_providers}
+public machine efi_main(
+    session: |firmware|::EfiBootSession in |firmware|::EfiBootSession::Active,
+    system_table: @|firmware|::EfiSystemTable in |firmware|::FirmwareArrival
+) -> |firmware|::EfiReturn in |firmware|::EfiReturn::PreExitReturn
+reaches |boot|::UefiBootServices
+invokes |table_views|::EfiSystemTableExtents
+crashes? Trap crashes? Abort
+{{
+    match system_table.console_out != 0u64 {{
+        true -> bad_view(session, system_table),
+        false -> |firmware|::return_to_firmware(session, |boot|::EFI_INVALID_PARAMETER),
+    }}
+    machine bad_view(
+        session: |firmware|::EfiBootSession in |firmware|::EfiBootSession::Active,
+        system_table: @|firmware|::EfiSystemTable in |firmware|::FirmwareArrival
+    ) -> |firmware|::EfiReturn in |firmware|::EfiReturn::PreExitReturn
+    requires system_table.console_out != 0u64
+    crashes? Trap crashes? Abort
+    {{
+        let con_extent: |extent|::Extent in |extent|::Extent::Granted & |table_views|::EfiConsoleOutTableExtent =
+            |table_views|::console_out_extent(@session, system_table);
+        let _outcome: |layout|::AccessOutcome<
+            @|tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable,
+            |layout|::AccessBorrowReturn,
+            |layout|::AccessInitializationFailure
+        > = |table_views|::view_boot_services_table(@con_extent);
+        |table_views|::EfiSystemTableExtents::release_console_out_extent(con_extent);
+        |firmware|::return_to_firmware(session, |boot|::EFI_SUCCESS)
+    }}
+}}
+"#
+            ),
+        ),
+        (
+            "boot_services_extent_in_exit_retry",
+            "Active",
+            format!(
+                r#"{shared_providers}
+public machine efi_main(
+    session: |firmware|::EfiBootSession in |firmware|::EfiBootSession::Active,
+    system_table: @|firmware|::EfiSystemTable in |firmware|::FirmwareArrival
+) -> |firmware|::EfiReturn in |firmware|::EfiReturn::PreExitReturn
+reaches |boot|::UefiBootServices
+invokes |table_views|::EfiSystemTableExtents
+invokes |boot|::UefiBootServices
+crashes? Trap crashes? Abort
+terminates?
+{{
+    let mutable mock_table: |firmware|::EfiBootServicesTable;
+    match system_table.boot_services != 0u64 {{
+        true -> try_after_retry(session, system_table, @mock_table),
+        false -> |firmware|::return_to_firmware(session, |boot|::EFI_INVALID_PARAMETER),
+    }}
+    machine try_after_retry(
+        session: |firmware|::EfiBootSession in |firmware|::EfiBootSession::Active,
+        system_table: @|firmware|::EfiSystemTable in |firmware|::FirmwareArrival,
+        table: @|firmware|::EfiBootServicesTable
+    ) -> |firmware|::EfiReturn in |firmware|::EfiReturn::PreExitReturn
+    requires system_table.boot_services != 0u64
+    crashes? Trap crashes? Abort
+    terminates?
+    {{
+        match |firmware|::exit_boot_services(session, table, 0u64) {{
+            |firmware|::ExitBootServicesOutcome::Exited {{ exited }} -> {{
+                let res: |firmware|::EfiReturn in |firmware|::EfiReturn::PreExitReturn =
+                    halt_exited(exited);
+                res
+            }},
+            |firmware|::ExitBootServicesOutcome::Retry {{ session as retry_session, status }} -> {{
+                let _s: u64 = status;
+                let res: |firmware|::EfiReturn in |firmware|::EfiReturn::PreExitReturn =
+                    in_retry(retry_session, system_table);
+                res
+            }},
+        }}
+    }}
+    machine in_retry(
+        retry_session: |firmware|::EfiBootSession in |firmware|::EfiBootSession::ExitRetry,
+        system_table: @|firmware|::EfiSystemTable in |firmware|::FirmwareArrival
+    ) -> |firmware|::EfiReturn in |firmware|::EfiReturn::PreExitReturn
+    requires system_table.boot_services != 0u64
+    crashes? Trap crashes? Abort
+    terminates?
+    {{
+        let bs_extent: |extent|::Extent in |extent|::Extent::Granted & |table_views|::EfiBootServicesTableExtent =
+            |table_views|::boot_services_extent(@retry_session, system_table);
+        |table_views|::EfiSystemTableExtents::release_boot_services_extent(bs_extent);
+        halt_retry(retry_session)
+    }}
+    machine halt_exited(exited: |firmware|::BootServicesExited in |firmware|::BootServicesExited::Exited)
+        -> |firmware|::EfiReturn in |firmware|::EfiReturn::PreExitReturn
+    terminates?
+    {{
+        transition {{ _ -> halt_exited(exited) }}
+    }}
+    machine halt_retry(session: |firmware|::EfiBootSession in |firmware|::EfiBootSession::ExitRetry)
+        -> |firmware|::EfiReturn in |firmware|::EfiReturn::PreExitReturn
+    terminates?
+    {{
+        transition {{ _ -> halt_retry(session) }}
+    }}
+}}
+"#
+            ),
+        ),
+    ];
+
+    for (name, expected, main) in negative_cases {
+        let temp = TempDir::new("uefi-table-views-neg");
+        write_staged_project(temp.path(), configure, main);
+        let output = omega_cmd(temp.path())
+            .args(["--check", "--target", "uefi_x86_64", "build.omg"])
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success(),
+            "negative twin `{name}` unexpectedly passed:\nstdout:\n{}\nstderr:\n{stderr}",
+            String::from_utf8_lossy(&output.stdout),
+        );
+        assert!(
+            !stderr.contains("CallableFormationDefect")
+                && !stderr.contains("has no supplied source"),
+            "negative twin `{name}` failed for an unintended harness/internal reason:\n{stderr}",
+        );
+        assert!(
+            stderr.contains(expected),
+            "negative twin `{name}` did not report expected `{expected}` refusal:\n{stderr}",
+        );
+    }
+}
