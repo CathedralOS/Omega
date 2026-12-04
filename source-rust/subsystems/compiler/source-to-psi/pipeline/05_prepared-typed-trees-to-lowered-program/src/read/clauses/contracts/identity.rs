@@ -384,12 +384,7 @@ impl Program<'_> {
                 .ok_or_else(|| unavailable("Identity lost its applied type selection"))?;
             let (written, bindings) = specialized_type
                 .as_ref()
-                .map(|(authored, application)| {
-                    (
-                        *authored,
-                        expressions.static_machine_application_bindings(*application),
-                    )
-                })
+                .map(|(authored, bindings)| (*authored, bindings.as_slice()))
                 .unwrap_or((argument.type_reference, &[]));
             self.check_identity_type_application(
                 id,
