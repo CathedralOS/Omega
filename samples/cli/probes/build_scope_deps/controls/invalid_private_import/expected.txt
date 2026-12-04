@@ -1,2 +1,0 @@
-private machine of another package
-main.omg:3:16

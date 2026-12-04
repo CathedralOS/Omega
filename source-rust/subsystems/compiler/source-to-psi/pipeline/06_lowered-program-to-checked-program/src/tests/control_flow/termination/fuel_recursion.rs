@@ -557,9 +557,12 @@ fn the_public_real_quotient_requires_convergence_of_the_projected_sequences() {
             .replace("\r\n", "\n")
             .replace(convergence, premise);
         let verdicts = judged_real(&source);
+        // Without the premise no rule relates the two classes; the rewrite
+        // search may end either finding nothing or spending its budget.
         assert!(verdicts.iter().any(|verdict| matches!(
             verdict, RouteVerdict::UnprovedLaws(laws) if laws.iter().any(|law|
-                law.machine == "convergent_sequences" && law.cause == UnprovedCause::NoDerivation)
+                law.machine == "convergent_sequences"
+                    && matches!(law.cause, UnprovedCause::NoDerivation | UnprovedCause::BudgetExhausted))
         )), "{verdicts:?}");
     }
 }

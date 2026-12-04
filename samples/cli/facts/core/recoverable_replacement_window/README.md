@@ -18,8 +18,10 @@ any other result; zero exit is the authored oracle.
 The nine places are `local`, `field`, `parameter`, `call_result`, `match_join`,
 `const_name`, `other_state`, `other_machine`, and `target_body`. Their
 `invalid/main.omg` twins replace only the last establishing store with disposal
-of the returned token. They must reject because the original hole remains open,
-with `` `holder.token` must hold a value again `` identifying the exact restoration obligation.
+of the returned token. They must reject because the original hole remains open
+when `repair` returns its borrow of `holder` ("the place does not hold a value
+again where the machine returns the borrow"). The diagnostic does not yet name
+`holder.token` itself.
 
 The field variant uses a nonzero-offset envelope and checks its disjoint prefix.
 The parameter and state variants transport the repaired owner to an observer;

@@ -435,6 +435,19 @@ impl<'a> Storage<'a> {
                     rows.push((leaf, Stored::Established));
                 }
             }
+            // A claim attempt is a fresh owned outcome; its committed bytes
+            // are zeroed before any loan reads them
+            // (resources/activation_storage.md, "The bounded claim").
+            OperationKind::EstablishActivationClaim { .. } => {
+                rows.push((fresh()?, Stored::Established));
+            }
+            // Releasing a claim consumes its owned descriptor.
+            OperationKind::ReleaseActivationClaim { source, .. } => {
+                if source.access != StructuralAccess::Owned {
+                    return Err(self.foreign(concerns, "an activation release must own its claim"));
+                }
+                rows.push((self.argument(source, concerns)?, Stored::Vacated));
+            }
             OperationKind::EstablishStructuralLocal {} => {
                 rows.push((fresh()?, Stored::Vacated));
             }
@@ -821,6 +834,48 @@ impl<'a> Storage<'a> {
                             "packed float operation requires shared arrays of the expected shape",
                         ));
                     }
+                }
+                rows.push((fresh()?, Stored::Established));
+            }
+            OperationKind::PackedFloatUnary {
+                operation: primitive,
+                source,
+            } => {
+                use terminal_semantics::PackedFloatRole;
+                let result = produced.ok_or_else(|| {
+                    self.foreign(concerns, "packed float operation has no owned array result")
+                })?;
+                if terminal_semantics::packed_float_unary_operand_type(
+                    self.types.iter(),
+                    result.structural_type,
+                    *primitive,
+                    PackedFloatRole::Result,
+                )
+                .is_none()
+                    || !result.is_unrestricted_plain()
+                    || !result.additional_input_qualifications.is_empty()
+                {
+                    return Err(self.foreign(
+                        concerns,
+                        "packed float operation requires an unrestricted plain array result",
+                    ));
+                }
+                let place = self.argument(source, concerns)?;
+                if source.access != StructuralAccess::SharedBorrow
+                    || self.projection_type(&place, concerns).is_none_or(|ty| {
+                        terminal_semantics::packed_float_unary_operand_type(
+                            self.types.iter(),
+                            ty,
+                            *primitive,
+                            PackedFloatRole::FirstInput,
+                        )
+                        .is_none()
+                    })
+                {
+                    return Err(self.foreign(
+                        concerns,
+                        "packed float operation requires shared arrays of the expected shape",
+                    ));
                 }
                 rows.push((fresh()?, Stored::Established));
             }

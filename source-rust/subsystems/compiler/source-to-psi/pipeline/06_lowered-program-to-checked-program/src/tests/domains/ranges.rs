@@ -251,13 +251,19 @@ fn a_remainder_by_a_value_that_may_be_zero_or_minus_one_gets_no_bound() {
     for clause in [
         // Admits zero.
         Proposition::LessOrEqual(signed(0), divisor.clone()),
-        // Admits minus one.
-        Proposition::LessOrEqual(divisor.clone(), signed(-1)),
         // Says nothing about the divisor.
         Proposition::Truth,
     ] {
         let (elaboration, result) = run(vec![signed_remainder(clause, Strict::Add, fits)]);
         assert_unproved(verdicts(&elaboration, &result, 1, safety).last().unwrap().1);
+    }
+    // A divisor that may be minus one excludes zero, and minus one
+    // overflows only the dividend `i32::MIN`, which `-7 <= a` rules out:
+    // `a % b` stays between -7 and 7 and the sum fits.
+    let admits_minus_one = Proposition::LessOrEqual(divisor.clone(), signed(-1));
+    let (elaboration, result) = run(vec![signed_remainder(admits_minus_one, Strict::Add, fits)]);
+    for (obligation, verdict) in verdicts(&elaboration, &result, 1, safety) {
+        assert_kernel_accepted(&elaboration, 1, obligation, certificate(verdict));
     }
     // Unsigned, with no `1 <= b`.
     let program = after(

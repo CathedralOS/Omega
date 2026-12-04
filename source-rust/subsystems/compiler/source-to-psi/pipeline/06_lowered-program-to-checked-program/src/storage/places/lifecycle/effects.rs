@@ -83,7 +83,8 @@ impl<'a> Storage<'a> {
                 self.observed_argument(b, concerns)?,
                 self.observed_argument(c, concerns)?,
             ]),
-            OperationKind::PackedIntegerUnary { source, .. } => {
+            OperationKind::PackedIntegerUnary { source, .. }
+            | OperationKind::PackedFloatUnary { source, .. } => {
                 Ok(vec![self.observed_argument(source, concerns)?])
             }
             // Predicate and equality reads keep each operand's exact field

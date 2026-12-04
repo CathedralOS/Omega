@@ -1,3 +1,0 @@
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "exact_sub_guard_field_invalid" };
-}

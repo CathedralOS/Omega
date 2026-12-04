@@ -13,7 +13,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[3]
-SAMPLE = ROOT / "samples/cli/arithmetic/led_mixer"
+SAMPLE = ROOT / "samples/programs/arithmetic/led_mixer"
 TARGETS = {
     "linux_x86_64": b"\x7fELF",
     "linux_arm64": b"\x7fELF",

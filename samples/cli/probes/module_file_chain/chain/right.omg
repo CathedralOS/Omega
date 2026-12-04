@@ -1,5 +1,0 @@
-use chain/left.omg;
-
-public data Right {
-    value: |left|::Left;
-}

@@ -49,12 +49,13 @@ pub(crate) fn structural_region_is_vacant(
         .collect();
     // The counting pass proves an empty typed complement before any
     // output is allocated or untouched array elements are enumerated.
-    partition(types, selected.id, &children, None, 0, &|path, case| {
+    let mut admit = |path: &[StructuralPathSegment], case| {
         let mut selected = region.to_vec();
         selected.extend_from_slice(path);
         admitted_case(&selected, case)
-    })
-    .is_some_and(|residuals| residuals.is_empty())
+    };
+    partition(types, selected.id, &children, None, 0, &mut admit)
+        .is_some_and(|residuals| residuals.is_empty())
 }
 
 pub(crate) fn partial_affine_residuals(
@@ -69,7 +70,7 @@ pub(crate) fn partial_affine_residuals(
         moved_paths,
         None,
         max_residuals,
-        &|_, _| false,
+        &mut |_, _| false,
     )
 }
 
@@ -77,6 +78,7 @@ pub(crate) fn partial_affine_residuals(
 /// arrivals use the successor's vacancies as regions and their own moves
 /// as exclusions. The existing typed walk retains declaration order and
 /// proves the output bound before enumerating array elements.
+#[cfg(test)]
 pub(crate) fn partial_affine_residuals_in_regions(
     types: &[StructuralTypeDeclaration],
     root_type: StructuralTypeId,
@@ -84,13 +86,31 @@ pub(crate) fn partial_affine_residuals_in_regions(
     regions: &BTreeSet<Vec<StructuralPathSegment>>,
     max_residuals: usize,
 ) -> Option<Vec<(Vec<StructuralPathSegment>, StructuralTypeId)>> {
+    partial_affine_residuals_in_regions_with_cases(
+        types,
+        root_type,
+        moved_paths,
+        regions,
+        max_residuals,
+        &mut |_, _| false,
+    )
+}
+
+pub(crate) fn partial_affine_residuals_in_regions_with_cases(
+    types: &[StructuralTypeDeclaration],
+    root_type: StructuralTypeId,
+    moved_paths: &BTreeSet<Vec<StructuralPathSegment>>,
+    regions: &BTreeSet<Vec<StructuralPathSegment>>,
+    max_residuals: usize,
+    admitted_case: &mut dyn FnMut(&[StructuralPathSegment], StructuralCaseId) -> bool,
+) -> Option<Vec<(Vec<StructuralPathSegment>, StructuralTypeId)>> {
     partition(
         types,
         root_type,
         moved_paths,
         Some(regions),
         max_residuals,
-        &|_, _| false,
+        admitted_case,
     )
 }
 
@@ -100,7 +120,7 @@ fn partition(
     moved_paths: &BTreeSet<Vec<StructuralPathSegment>>,
     regions: Option<&BTreeSet<Vec<StructuralPathSegment>>>,
     max_residuals: usize,
-    admitted_case: &dyn Fn(&[StructuralPathSegment], StructuralCaseId) -> bool,
+    admitted_case: &mut dyn FnMut(&[StructuralPathSegment], StructuralCaseId) -> bool,
 ) -> Option<Vec<(Vec<StructuralPathSegment>, StructuralTypeId)>> {
     find_structural_type(types, root_type)?;
     let valid = |paths: &BTreeSet<Vec<StructuralPathSegment>>, allow_root| {
@@ -169,7 +189,7 @@ fn visit(
     max_residuals: usize,
     residuals: &mut Vec<(Vec<StructuralPathSegment>, StructuralTypeId)>,
     emit: bool,
-    admitted_case: &dyn Fn(&[StructuralPathSegment], StructuralCaseId) -> bool,
+    admitted_case: &mut dyn FnMut(&[StructuralPathSegment], StructuralCaseId) -> bool,
 ) -> Option<usize> {
     if regions.is_some_and(<[_]>::is_empty) {
         return Some(0);
@@ -347,7 +367,7 @@ fn fields_residuals(
     max_residuals: usize,
     residuals: &mut Vec<(Vec<StructuralPathSegment>, StructuralTypeId)>,
     emit: bool,
-    admitted_case: &dyn Fn(&[StructuralPathSegment], StructuralCaseId) -> bool,
+    admitted_case: &mut dyn FnMut(&[StructuralPathSegment], StructuralCaseId) -> bool,
 ) -> Option<usize> {
     let mut count = 0_usize;
     for field in fields.iter().rev() {
@@ -412,7 +432,7 @@ fn child(
     max_residuals: usize,
     residuals: &mut Vec<(Vec<StructuralPathSegment>, StructuralTypeId)>,
     emit: bool,
-    admitted_case: &dyn Fn(&[StructuralPathSegment], StructuralCaseId) -> bool,
+    admitted_case: &mut dyn FnMut(&[StructuralPathSegment], StructuralCaseId) -> bool,
 ) -> Option<usize> {
     let regions = region_children(regions, segment.clone());
     if regions.as_ref().is_some_and(Vec::is_empty) {

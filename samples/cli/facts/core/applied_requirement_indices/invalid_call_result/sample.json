@@ -1,7 +1,0 @@
-{
-  "role": "intended-invalid",
-  "entry": "main.omg",
-  "rejection_contains": [
-    "this value's type carries `Payload::Pair` at (Word, Word) and the parameter it is passed for declares `Payload::Pair` at (Word, Other)"
-  ]
-}

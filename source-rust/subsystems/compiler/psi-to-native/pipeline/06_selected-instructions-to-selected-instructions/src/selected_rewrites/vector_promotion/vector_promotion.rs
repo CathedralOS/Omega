@@ -1000,6 +1000,9 @@ fn promote_function(
             .any(|inst| packed_op_spec(&inst.kind).is_some())
     });
     if has_foreign_call && !has_packed_op {
+        if insert_late_vzeroupper(function, environment, keys) {
+            renumber_function(function);
+        }
         return Ok(());
     }
 
@@ -1570,8 +1573,98 @@ fn promote_function(
     // ensuring every VirtualRegisterOrigin instruction still exists before renumber_function.
     prune_dead_metadata(function);
 
+    // Late vzeroupper placement (x86-64 only): if any surviving VirtualRegister uses VECTOR256,
+    // clear upper YMM halves immediately before every call and every Return terminator.
+    insert_late_vzeroupper(function, environment, keys);
+
     renumber_function(function);
     Ok(())
+}
+
+fn insert_late_vzeroupper(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+) -> bool {
+    if environment.physical().model().architecture != target::Architecture::X86_64 {
+        return false;
+    }
+    let Some(vzeroupper_key) = keys.vzeroupper else {
+        return false;
+    };
+    let Some(vzeroupper_row) = environment.constraint(vzeroupper_key) else {
+        return false;
+    };
+    let Some(vec256_class) = keys
+        .packed_copy_256_reg
+        .and_then(|key| environment.constraint(key))
+        .and_then(|row| row.operands.first())
+        .map(|op| op.class)
+    else {
+        return false;
+    };
+    if !function
+        .virtual_registers
+        .iter()
+        .any(|vr| vr.class == vec256_class)
+    {
+        return false;
+    }
+
+    let mut next_inst_id = function
+        .blocks
+        .iter()
+        .flat_map(|b| {
+            b.instructions
+                .iter()
+                .map(|i| i.id.0)
+                .chain(std::iter::once(terminator_instruction(&b.terminator).id.0))
+        })
+        .max()
+        .unwrap_or(0)
+        .saturating_add(1);
+    let make_vzeroupper = |id: &mut u32| {
+        let inst = SelectedInstruction {
+            id: SelectedInstructionId(*id),
+            kind: SelectedInstructionKind::VZeroUpper,
+            constraint: vzeroupper_key,
+            operands: Vec::new(),
+            implicit_uses: vzeroupper_row.implicit_uses.clone(),
+            implicit_defs: vzeroupper_row.implicit_defs.clone(),
+            clobbers: vzeroupper_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        *id = id.saturating_add(1);
+        inst
+    };
+
+    let mut inserted = false;
+    for block in &mut function.blocks {
+        let mut out = Vec::with_capacity(block.instructions.len() + 2);
+        for inst in block.instructions.drain(..) {
+            let needs_before = is_call_like_inst(&inst.kind)
+                || matches!(
+                    inst.kind,
+                    SelectedInstructionKind::NormalizedForeignCall { .. }
+                );
+            if needs_before
+                && out.last().map(|prev: &SelectedInstruction| prev.kind)
+                    != Some(SelectedInstructionKind::VZeroUpper)
+            {
+                out.push(make_vzeroupper(&mut next_inst_id));
+                inserted = true;
+            }
+            out.push(inst);
+        }
+        if matches!(block.terminator, SelectedTerminator::Return { .. })
+            && out.last().map(|prev| prev.kind) != Some(SelectedInstructionKind::VZeroUpper)
+        {
+            out.push(make_vzeroupper(&mut next_inst_id));
+            inserted = true;
+        }
+        block.instructions = out;
+    }
+    inserted
 }
 
 mod block_promotion;

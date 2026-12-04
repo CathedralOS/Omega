@@ -92,12 +92,33 @@ impl<'a> Analysis<'a> {
         for argument in terminal_psi::call_structural_arguments(&operation.kind) {
             self.resident_call_argument(state, argument, site)?;
         }
+        // Claims moved or stored through a reference live at its exact
+        // backing, which the availability checks below resolve the same way.
+        let window = match &operation.kind {
+            Op::MoveStructuralField { source, path, .. }
+                if self.claim_flow.is_some() && path.contains(&StructuralPathSegment::Referent) =>
+            {
+                self.backings(state, *source, path, site, None)?.exact()
+            }
+            Op::StoreStructuralField {
+                destination, path, ..
+            } if self.claim_flow.is_some() && path.contains(&StructuralPathSegment::Referent) => {
+                if self.references.is_some() {
+                    self.backings(state, *destination, path, site, None)?
+                        .exact()
+                } else {
+                    Some((*destination, path.clone()))
+                }
+            }
+            _ => None,
+        };
         if let Some(flow) = &mut self.claim_flow {
             flow.operation(
                 &mut state.claims,
                 operation,
                 self.types,
                 &self.roots,
+                window.as_ref(),
                 settled,
             )?;
         }
@@ -105,7 +126,13 @@ impl<'a> Analysis<'a> {
             return Ok(());
         }
         for argument in terminal_psi::call_structural_arguments(&operation.kind) {
-            self.restore_reference_leaves(state, argument.place, &argument.path, site)?;
+            self.restore_reference_leaves(
+                state,
+                argument.place,
+                &argument.path,
+                site,
+                ReferenceExit::Handed,
+            )?;
         }
         // A direct constructor-to-place store moves the partial initialization
         // into that destination. Every other transfer consumes an established value.
@@ -347,6 +374,15 @@ impl<'a> Analysis<'a> {
                 }
                 self.argument(state, source, site, true)?;
             }
+            // An activation release consumes the claim's owned descriptor.
+            Op::ReleaseActivationClaim { source, .. } => {
+                if self.root(source.place)?.is_some_and(|root| !root.owned) {
+                    return Err(Error::unsupported(
+                        "activation release from borrowed storage",
+                    ));
+                }
+                self.argument(state, source, site, true)?;
+            }
             Op::ReleaseReference { source, path } => {
                 if !self.root(*source)?.is_some_and(|root| root.owned) {
                     return Err(Error::unsupported("owned extraction from borrowed storage"));
@@ -358,7 +394,7 @@ impl<'a> Analysis<'a> {
                         "reference release crosses an intact nominal wrapper",
                     ));
                 }
-                self.restore_reference_leaves(state, *source, path, site)?;
+                self.restore_reference_leaves(state, *source, path, site, ReferenceExit::Ended)?;
                 self.vacate(state, *source, &region)?;
             }
             kind if kind.constructor_arguments().next().is_some() => {
@@ -1296,12 +1332,35 @@ impl<'a> Analysis<'a> {
             }
             return Ok(actions);
         }
-        let residuals = crate::partial_affine_residuals_in_regions(
-            self.types,
+        let moved_missing = missing(held)?;
+        let joined_missing = missing(joined)?;
+        let machine_id = self.body.map(|body| body.id);
+        let at = self.position;
+        let successor = self.successor;
+        let types = self.types;
+        let residuals = crate::partial_affine_residuals_in_regions_with_cases(
+            types,
             info.structural_type,
-            &missing(held)?,
-            &missing(joined)?,
+            &moved_missing,
+            &joined_missing,
             max_residuals,
+            &mut |path, case| {
+                let (Some(references), Some(machine), Some(at)) =
+                    (self.references.as_mut(), machine_id, at)
+                else {
+                    return false;
+                };
+                let Some(subject) = crate::descriptor_lifetimes::descriptor_location(
+                    types,
+                    place,
+                    info.structural_type,
+                    path,
+                    None,
+                ) else {
+                    return false;
+                };
+                references.established_case(machine, at, successor, &subject) == Some(case)
+            },
         )
         .ok_or(Error::malformed(
             "affine reconvergence partition exceeds its output or has no typed complement",

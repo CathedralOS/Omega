@@ -1,7 +1,0 @@
-{
-  "role": "intended-invalid",
-  "rejection_contains": [
-    "cannot prove requires contract for call drop_token",
-    "the established Boolean value is the opposite of the required value"
-  ]
-}

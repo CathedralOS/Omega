@@ -1,1 +1,1 @@
-cannot transfer a non-copy value out of borrowed storage without replacing its owner
+owned storage is used after its value was transferred or consumed

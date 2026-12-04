@@ -1,4 +1,0 @@
-use {kit}/main.omg as kit;
-public machine left() -> i32 {
-    |kit|::shared()
-}

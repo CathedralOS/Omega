@@ -367,6 +367,7 @@ data OmegaTraitSyntax {
 data OmegaStaticParameterOwner {
     case Signature;
     case Trait;
+    case Implementation;
     case Machine;
     case Domain;
     case Data;
@@ -415,6 +416,8 @@ data OmegaMemberRealization {
 }
 
 data OmegaImplementationSyntax {
+    first_static_parameter: i32;
+    static_parameter_count: i32;
     name: OmegaRelativeSpan;
     trait_type: i32;
     first_member: i32;
@@ -557,7 +560,29 @@ data OmegaTypeArrayFrame {
     length_end: i32;
 }
 
+// Source schema identities are u64 numbers, independent of storage offsets and
+// runtime discriminants. A zero end marks an unnumbered member (including
+// when another member explicitly has identity #0).
+data OmegaSchemaIdentity {
+    end: i32;
+    low: i32;
+    high: i32;
+}
+
+data OmegaSchemaScope {
+    case RecordFields;
+    case SumCases;
+    case PayloadFields;
+}
+
+data OmegaNaturalMagnitude {
+    case Value(low: i32, high: i32);
+    case Invalid(offset: i32);
+    case OutOfRange;
+}
+
 data OmegaDataFieldSyntax {
+    identity: OmegaSchemaIdentity;
     name: OmegaRelativeSpan;
     type_reference: i32;
     start: i32;
@@ -565,6 +590,7 @@ data OmegaDataFieldSyntax {
 }
 
 data OmegaDataCaseSyntax {
+    identity: OmegaSchemaIdentity;
     name: OmegaRelativeSpan;
     first_payload_field: i32;
     payload_field_count: i32;
@@ -688,6 +714,9 @@ data OmegaMachineClauseSyntax {
     member_count: i32;
     first_view_member: i32;
     view_member_count: i32;
+    // Arguments index the same ordered expression-handle table as source calls.
+    first_view_argument: i32;
+    view_argument_count: i32;
     by_keyword: OmegaRelativeSpan;
     arrow: OmegaRelativeSpan;
     has_external_binding: i32;
@@ -923,6 +952,9 @@ data OmegaExpressionKind {
     case Membership;
     case Borrow;
     case Projection;
+    // The expression supplies the callable. The argument range and source
+    // span use the same layout as an array literal's operand list.
+    case ValueCall(callee: i32);
     case ArrayLiteral;
     case TypeExpression;
     // An Assembly statement selects this row. Its mnemonic span and ordered
@@ -1170,6 +1202,9 @@ data OmegaMachineSyntax {
     clause_count: i32;
     is_public: i32;
     is_bodyless: i32;
+    // Build lookup can retain only the braces and header of a free machine.
+    // Its executable body is checked by the Product compilation.
+    deferred_body: OmegaRelativeSpan;
     is_boundary: i32;
     has_target: i32;
     target: OmegaRelativeSpan;
@@ -1200,6 +1235,7 @@ data OmegaParseDiagnosticCode {
     case ExpectedDataProperty;
     case ExpectedDataPropertyEnd;
     case ExpectedDataMemberOrEnd;
+    case InvalidSchemaIdentity;
     case ExpectedDataCaseName;
     case ExpectedDataCaseEnd;
     case ExpectedDataPayloadFieldOrEnd;
@@ -1329,7 +1365,9 @@ data OmegaCallParseContext {
     case Statement;
     case Expression;
     case PromotedExpression;
+    case RankingView;
     case TransitionTarget;
+    case ValueCall(callee: i32);
     case ArrayLiteral;
 }
 
@@ -1481,6 +1519,8 @@ data OmegaParser {
     implementation_count: i32;
     in_implementation: i32;
     pending_implementation_name: OmegaRelativeSpan;
+    implementation_first_parameter: i32;
+    implementation_is_public: i32;
     pending_boundary_keyword: OmegaRelativeSpan;
     members: [OmegaRelativeSpan; 16384];
     uses: [OmegaUseSyntax; 4096];
@@ -1630,7 +1670,10 @@ data OmegaParser {
     type_required_nodes: i32;
     type_array_emit_index: i32;
     case_start: i32;
-    case_keyword_end: i32;
+    member_identity: OmegaSchemaIdentity;
+    member_start: i32;
+    case_identity: OmegaSchemaIdentity;
+    case_keyword: OmegaRelativeSpan;
     case_name_start: i32;
     case_name_end: i32;
     case_body_end: i32;
@@ -1673,6 +1716,7 @@ data OmegaParser {
     machine_clause_subject_member_count: i32;
     machine_clause_start: i32;
     machine_is_bodyless: i32;
+    deferred_body: OmegaRelativeSpan;
     machine_is_boundary: i32;
     machine_parameter_is_const: i32;
     machine_parameter_is_leading_mutable: i32;
@@ -1807,6 +1851,7 @@ data OmegaParser {
     // Streaming multi-unit parse mode resets syntax arenas after each
     // completed top-level declaration and accumulates totals here.
     streaming: i32;
+    defer_free_bodies: i32;
     stream_unit_count: i32;
     stream_root_count: i32;
     stream_machine_count: i32;

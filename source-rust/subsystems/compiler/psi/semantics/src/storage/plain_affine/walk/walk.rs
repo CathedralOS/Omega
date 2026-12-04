@@ -19,14 +19,19 @@ pub(super) fn walk(
 ) -> Result<Walked, Error> {
     use semantic_vocabulary::StructuralPlaceKind;
     let module = walks.map(|walks| walks.module);
-    let transports_result = |kind: &terminal_psi::OperationKind| {
+    // Each stable accessor's kind and the declared type of its schema field.
+    let stable_field = |kind: &terminal_psi::OperationKind| {
         module
             .and_then(|module| placed::stable_accessor(module, kind))
-            .is_some_and(|accessor| {
-                matches!(
+            .map(|accessor| {
+                (
                     accessor.kind,
-                    terminal_psi::TerminalAccessorKind::Take
-                        | terminal_psi::TerminalAccessorKind::Swap
+                    crate::runtime_structural_path_tip(
+                        types.iter(),
+                        accessor.schema,
+                        &[StructuralPathSegment::Field(accessor.field)],
+                    )
+                    .map(|field| field.id),
                 )
             })
     };
@@ -35,7 +40,7 @@ pub(super) fn walk(
     if machine.blocks.is_empty() {
         let claims = claim_mode
             .map(|mode| {
-                let (flow, _) = claims::Flow::new(machine, types, mode, transports_result)?;
+                let (flow, _) = claims::Flow::new(machine, types, mode, stable_field)?;
                 flow.finish(machine)
             })
             .transpose()?;
@@ -528,7 +533,7 @@ pub(super) fn walk(
         .collect::<Result<Vec<_>, _>>()?;
     let (claim_flow, initial_claims) = match claim_mode {
         Some(mode) => {
-            let (flow, state) = claims::Flow::new(machine, types, mode, transports_result)?;
+            let (flow, state) = claims::Flow::new(machine, types, mode, stable_field)?;
             (Some(flow), state)
         }
         None => (None, claims::ClaimsState::default()),
@@ -753,12 +758,17 @@ pub(super) fn walk(
             .clone()
             .ok_or(Error::malformed("block has no incoming frontier"))?;
         analysis.unavailable_roots = vec![None; analysis.roots.len()];
+        // Do not enforce `bound_output` (the supplied cleanup action bound)
+        // during `FindJoins`: before all predecessors have met at a join, an
+        // unconverged frontier can temporarily keep a place live that is
+        // vacated in the converged join. `CheckJoins` enforces `bound_output`
+        // once every join frontier has settled.
         for arrival in analysis.walk(
             machine,
             block_id,
             state,
             &live,
-            bound_output,
+            false,
             FrontierPass::FindJoins,
         )? {
             let Some(target) = arrival.target else {

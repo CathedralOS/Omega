@@ -1,0 +1,14 @@
+// Expected rejection: taking a linear field a second time before refilling it must be refused.
+data Token { id: u32; }
+data Holder { slot: Token; }
+machine consume(t: Token) -> u32 { t.id }
+machine main() crashes? Trap {
+    let mutable holder: Holder = Holder { slot: Token { id: 10 } };
+    let first: Token = holder.slot;
+    let second: Token = holder.slot;
+    let a: u32 = consume(first);
+    let b: u32 = consume(second);
+    transition a == 10 && b == 10 { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}

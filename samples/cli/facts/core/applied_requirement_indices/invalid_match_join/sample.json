@@ -1,7 +1,0 @@
-{
-  "role": "intended-invalid",
-  "entry": "main.omg",
-  "rejection_contains": [
-    "this value's type carries `Payload::Tagged` at (Word) and the match's common result type declares `Payload::Tagged` at (Other)"
-  ]
-}

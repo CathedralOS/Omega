@@ -202,9 +202,9 @@ pub use scalars::proof_bearing_scalar::{
 };
 pub use scalars::scalar_array::{
     PackedArrayRole, PackedFloatRole, packed_float_array_type, packed_float_binary_operand_type,
-    packed_float_ternary_operand_type, packed_integer_array_type, packed_integer_unary_array_type,
-    scalar_array_application_leaf, scalar_array_leaf_declaration, scalar_array_leaf_path,
-    scalar_array_leaf_shape,
+    packed_float_ternary_operand_type, packed_float_unary_operand_type, packed_integer_array_type,
+    packed_integer_unary_array_type, scalar_array_application_leaf, scalar_array_leaf_declaration,
+    scalar_array_leaf_path, scalar_array_leaf_shape,
 };
 pub use scalars::scalar_field_requirements::{
     scalar_domain_admits_zero, scalar_field_accepts_literal, scalar_field_requirement,
@@ -238,8 +238,11 @@ pub(crate) use storage::storage_regions::{
 };
 pub(crate) use storage::zero_valid_storage::scalar_declaration_accepts_zero;
 pub use structural::atomic_cell::atomic_cell_type;
+#[cfg(test)]
+pub(crate) use structural::partial_affine::partial_affine_residuals_in_regions;
 pub(crate) use structural::partial_affine::{
-    partial_affine_residuals, partial_affine_residuals_in_regions, structural_region_is_vacant,
+    partial_affine_residuals, partial_affine_residuals_in_regions_with_cases,
+    structural_region_is_vacant,
 };
 pub use structural::primitive_place::{
     Position, RuntimeIndexGoalError, StructuralDeclarations, StructuralStorageSelection,

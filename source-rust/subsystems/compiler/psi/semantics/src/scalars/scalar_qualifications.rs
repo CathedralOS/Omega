@@ -541,6 +541,7 @@ fn validate_machine_transfers(
                 }
                 OperationKind::PackedIntegerUnary { .. }
                 | OperationKind::PackedIntegerBinary { .. }
+                | OperationKind::PackedFloatUnary { .. }
                 | OperationKind::PackedFloatBinary { .. }
                 | OperationKind::PackedFloatTernary { .. } => {
                     let result = operation.result.structural().ok_or(

@@ -1,0 +1,17 @@
+// Expected exit: 0
+// Fact: Mutating fields of a record with a data invariant succeeds when the invariant is restored before observation or exit.
+data Ordered [copy] requires self.lo <= self.hi {
+    lo: u32;
+    hi: u32;
+}
+machine shift(pair: @mutable Ordered) requires pair.hi < 100 {
+    pair.hi = pair.hi + 10;
+    pair.lo = pair.lo + 10;
+}
+machine main() crashes? Trap {
+    let mutable pair: Ordered = Ordered { lo: 5, hi: 10 };
+    shift(@mutable pair);
+    transition pair.lo == 15 && pair.hi == 20 { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}

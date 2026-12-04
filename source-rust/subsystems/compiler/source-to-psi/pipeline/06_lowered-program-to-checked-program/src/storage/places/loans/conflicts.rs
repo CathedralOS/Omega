@@ -512,7 +512,37 @@ impl<'a> super::super::Storage<'a> {
                 return Ok(true);
             }
         }
-        Ok(false)
+        // When a cleanup subject holds a joined reference (e.g. a match result
+        // carrying a mutable reference from one of several arms), no single
+        // arm's loan is MUST-authorized on every incoming edge. Mirror
+        // `authorized_reference`: if every surviving loan carrying `descriptor`
+        // that can govern `loan`'s use is `loan` or descends from it (with at
+        // least one), then on every path where `loan` is live this cleanup
+        // accesses through it.
+        let mut relevant = false;
+        let mut all_governed = true;
+        for entry in entries {
+            if !entry.cohort.surviving.contains(&descriptor) {
+                continue;
+            }
+            let candidate = self.loan_parent(
+                entry.obligation,
+                formed,
+                by_obligation,
+                Construct::Edge(edge),
+            )?;
+            if !candidate.can_govern_same_use(self, loan) {
+                continue;
+            }
+            relevant = true;
+            if candidate.obligation != loan.obligation
+                && !self.descends(candidate, loan, formed, by_obligation)?
+            {
+                all_governed = false;
+                break;
+            }
+        }
+        Ok(relevant && all_governed)
     }
 
     pub(super) fn cleanup_reference_accesses(
@@ -695,6 +725,15 @@ impl<'a> super::super::Storage<'a> {
                     "reference authorization has no exact descriptor path",
                 )
             })?;
+            let resolved = descriptor
+                .path
+                .contains(&DescriptorPathSegment::Referent)
+                .then(|| references.location(self.machine, at, &descriptor))
+                .flatten()
+                .filter(|resolved| resolved != &descriptor);
+            let matches_descriptor = |names: &std::collections::BTreeSet<DescriptorLocation>| {
+                names.contains(&descriptor) || resolved.as_ref().is_some_and(|r| names.contains(r))
+            };
             for &candidate_idx in holding {
                 let candidate = &formed[candidate_idx];
                 if exclusive_descendant && !candidate.access.is_exclusive() {
@@ -704,10 +743,7 @@ impl<'a> super::super::Storage<'a> {
                     life.surviving
                         .get(&at)
                         .is_some_and(|names| !names.is_empty())
-                        && life
-                            .authorized
-                            .get(&at)
-                            .is_some_and(|names| names.contains(&descriptor))
+                        && life.authorized.get(&at).is_some_and(&matches_descriptor)
                 }) && (candidate.obligation == loan.obligation
                     || self.descends(candidate, loan, formed, post_loans.by_obligation)?)
                 {
@@ -720,20 +756,20 @@ impl<'a> super::super::Storage<'a> {
             });
             // Most accesses have one loan authorized on every incoming edge.
             // Ask which borrow the value carries only when those edges differ.
-            if !candidates.clone().any(|(_, life)| {
-                life.surviving
-                    .get(&at)
-                    .is_some_and(|names| names.contains(&descriptor))
-            }) {
+            if !candidates
+                .clone()
+                .any(|(_, life)| life.surviving.get(&at).is_some_and(&matches_descriptor))
+            {
                 continue;
             }
+            let query_descriptor = resolved.as_ref().unwrap_or(&descriptor);
             let Ok(terminal_semantics::BorrowedLoanSources::Selected(choice)) =
                 terminal_semantics::borrowed_loan_sources(
                     self.module,
                     self.lowered,
                     references,
                     at,
-                    &descriptor,
+                    query_descriptor,
                     candidates,
                 )
             else {

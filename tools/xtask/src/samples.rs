@@ -856,7 +856,7 @@ fn verify_sample_in_mode(
         return Ok("rejected".to_owned());
     }
 
-    if project.rel_path.starts_with("samples/uefi/") {
+    if project.rel_path.starts_with("samples/programs/uefi/") {
         return Ok("not-host-runnable".to_owned());
     }
     let targets = bound_targets(&project.directory)?;

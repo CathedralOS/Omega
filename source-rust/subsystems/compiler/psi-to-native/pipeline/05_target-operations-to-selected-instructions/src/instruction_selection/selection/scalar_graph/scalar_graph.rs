@@ -687,6 +687,7 @@ pub(crate) fn select_function(
                     | LegalizedScalarInstructionKind::EstablishCase { .. }
                     | LegalizedScalarInstructionKind::PackedIntegerUnary { .. }
                     | LegalizedScalarInstructionKind::PackedIntegerBinary { .. }
+                    | LegalizedScalarInstructionKind::PackedFloatUnary { .. }
                     | LegalizedScalarInstructionKind::PackedFloatBinary { .. }
                     | LegalizedScalarInstructionKind::PackedFloatTernary { .. }
                     | LegalizedScalarInstructionKind::EstablishStructuralArray { .. }

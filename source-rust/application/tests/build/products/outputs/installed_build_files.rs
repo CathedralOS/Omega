@@ -321,7 +321,7 @@ public machine open_standalone(whole: |range|::Extent in |range|::Extent::Grante
     );
 
     // 2. Standalone copy of `popcount` outside the checkout builds natively and runs under Psi offline.
-    let popcount_source = support::repository_root().join("samples/cli/arithmetic/popcount");
+    let popcount_source = support::repository_root().join("samples/programs/arithmetic/popcount");
     let popcount = temp.path().join("popcount");
     fs::create_dir(&popcount).unwrap();
     for file in ["build.omg", "main.omg"] {

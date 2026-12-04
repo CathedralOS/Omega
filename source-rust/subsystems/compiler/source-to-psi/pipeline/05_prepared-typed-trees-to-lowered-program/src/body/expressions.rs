@@ -157,6 +157,7 @@ impl AtomicOperation {
 pub enum PackedIntegerOperation {
     Unary(semantic_vocabulary::PackedIntegerUnaryOperation),
     Binary(semantic_vocabulary::PackedIntegerBinaryOperation),
+    FloatUnary(semantic_vocabulary::PackedFloatUnaryOperation),
     FloatBinary(semantic_vocabulary::PackedFloatBinaryOperation),
     FloatTernary(semantic_vocabulary::PackedFloatTernaryOperation),
 }
@@ -508,6 +509,21 @@ pub enum ExpressionKind {
         operation: language_core::sealed_intrinsics::NativeBorrow,
         operand: Box<Expression>,
         services: Vec<semantic_vocabulary::ServiceReachId>,
+    },
+    /// `Activation::try_claim::<Bound>(committed)`: claims `committed`
+    /// zero-initialized bytes of the calling activation's storage under the
+    /// closed `bound`, or rejects a request above it
+    /// (resources/activation_storage.md, "The bounded claim"). `backing` is
+    /// the owned byte row that reserves the whole bound.
+    EstablishActivationClaim {
+        bound: u64,
+        committed: Box<Expression>,
+        backing: StructuralTypeId,
+    },
+    /// `ActivationClaim::release(claim)`: consumes the newest live claim of
+    /// this activation (resources/activation_storage.md, "Custody").
+    ReleaseActivationClaim {
+        claim: Box<Expression>,
     },
     /// Late-native code-layout query (`code_layout::<SelectedMachine<Args>>()`).
     NativeCodeLayout {

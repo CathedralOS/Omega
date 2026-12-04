@@ -386,6 +386,14 @@ struct Root {
     exclusive: bool,
 }
 
+/// How a reference stops naming its backing: handed on to a call or
+/// transfer, which needs the referent complete, or ended in this activation.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReferenceExit {
+    Handed,
+    Ended,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct State {
     regions: Vec<Option<Region>>,

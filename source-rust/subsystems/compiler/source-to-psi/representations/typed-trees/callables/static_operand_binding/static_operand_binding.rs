@@ -1523,6 +1523,12 @@ pub fn infer_owner_lifetime_bindings<'program>(
     } else if let Some(inherited) = actual.declaring_scope(program, required.declaration.symbol) {
         projected_actual = inherited;
         &projected_actual
+    } else if let Some(base) = &required.declaration.refines {
+        // An implementation selected for a transparent refinement conforms
+        // to its base; the refinement's regions reach the base through
+        // its written application.
+        let base = required.refined_base_scope(program, base)?;
+        return infer_owner_lifetime_bindings(program, owner, supplying_owner, &base, actual);
     } else {
         return Some(Vec::new());
     };

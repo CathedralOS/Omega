@@ -142,7 +142,13 @@ impl Analysis<'_> {
                 }
             };
         for replacement in replacements {
-            self.restore_reference_leaves(state, replacement.place, &replacement.path, site)?;
+            self.restore_reference_leaves(
+                state,
+                replacement.place,
+                &replacement.path,
+                site,
+                ReferenceExit::Handed,
+            )?;
             self.argument(state, replacement, site, true)?;
         }
         let root = self.root(place)?.ok_or(Error::unsupported(
@@ -266,6 +272,27 @@ impl Analysis<'_> {
             }
         }
         if let Some(flow) = &mut self.claim_flow {
+            // Claim paths name fixed elements only. A runtime index makes the
+            // whole array field the unit of claim custody.
+            let indexed = path[field_position + 1..]
+                .iter()
+                .any(|step| matches!(step, StructuralPathSegment::RuntimeIndex { .. }))
+                .then(|| {
+                    crate::runtime_structural_path_tip(
+                        self.types.iter(),
+                        root_type,
+                        &path[..=field_position],
+                    )
+                    .map(|array| claims::IndexedField {
+                        length: field_position + 1,
+                        structural_type: array.id,
+                        multiplicity: array.multiplicity,
+                    })
+                    .ok_or(Error::malformed(
+                        "indexed stable field has no declared array type",
+                    ))
+                })
+                .transpose()?;
             flow.placed(
                 &mut state.claims,
                 operation,
@@ -277,6 +304,7 @@ impl Analysis<'_> {
                         access: StructuralAccess::Owned,
                     },
                     incoming,
+                    indexed,
                 },
                 settled,
             )?;

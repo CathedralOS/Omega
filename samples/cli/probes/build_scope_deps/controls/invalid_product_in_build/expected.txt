@@ -1,2 +1,0 @@
-Build import `{scope_kernel}/main.omg as kit` has no supplied source
-build.omg:1:5

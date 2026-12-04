@@ -1,1 +1,0 @@
-main.omg:1:8: expected `/ or the .omg filename extension`, found punctuation `::`
