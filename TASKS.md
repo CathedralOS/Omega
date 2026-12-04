@@ -201,7 +201,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 - **SAMPLE-SECTOR-PROPOSITIONS.** 6 failing samples. A session claimed this sector (propositions / dynamic selection) on 2026-12-04.
   - 3 samples: "not supported yet: contract dynamic selection used as a static structural subject". Families: `partitioned_match_records` 1, `partitioned_scan_output` 1, `reborrowed_partition_output` 1.
 
-- **SAMPLE-SECTOR-UNCLAIMED.** 709 failing samples that no session has claimed. When you take a bullet, move it into its own sector item.
+- **SAMPLE-SECTOR-UNCLAIMED.** 700 failing samples that no session has claimed. When you take a bullet, move it into its own sector item.
   - 18 samples: "storage is changed while a conflicting reference remains live (conflicting loans)". Families: `match_loan_last_use` 14, `reference_arrival_handoff` 2, `case_match_payload_loan` 1, `stamped_message_dispatch` 1.
   - 21 samples: "machine … has an uncovered Trap crash; publish a same-cause … route whose guard covers this site". Families: `build_target_provider` 9, `disk_collision_lab` 5, `returned_write_destination` 4, `mold_front_vent_analysis` 2, `inferred_record_equation_call` 1.
   - 20 samples: "root grant subject … must name one visible provider or admitted machine declaration". Families: `progress_selector` 9, `selected_value_application` 8, `write_only_reference_store` 1, `sealed_requirement_member` 1, `selected_crash_formal` 1.
@@ -229,7 +229,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 9 samples: "not supported yet: call qualified or receiver call; the check". Families: `representation_conversion` 9.
   - 9 samples: "not supported yet: contract index of something that is not storage". Families: `open_array_const_implementation` 9.
   - 9 samples: "not supported yet: declaration a selected static callback exceeds its authored reach bound". Families: `static_callback_reach` 9.
-  - 9 samples: "not supported yet: typing case of another type than its subject's". Families: `generic_case_subject` 9.
   - 9 samples: "this expression has no visible value declaration in its source scope: an unknown name is an error wherever it appears". Families: `checked_asm_rank_decrease` 9.
   - 9 samples: "this value's type carries no domain and the place it is assigned to declares …: a type gains or loses a domain only through a cast that names the doma". Families: `nominal_loan_backing_cleanup` 2, `data_where_standing` 1, `dimensional_stack_audit` 1, `finite_horizon_controller` 1, `landcover_area_resampling` 1, `rail_limited_amplifier` 1, and 2 more.
   - 8 samples: "call … has no observation-free, reach-free, crash-free value denotation". Families: `provider_contract_endpoint` 8.
