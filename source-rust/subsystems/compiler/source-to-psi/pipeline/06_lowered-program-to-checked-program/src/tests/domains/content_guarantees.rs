@@ -198,6 +198,39 @@ fn with_content(source: &str) -> crate::source_state::TypedTrees {
 }
 
 #[test]
+fn a_reunion_with_unrelated_content_marks_its_exact_published_guarantee() {
+    let source = include_str!(
+        "../../../../../../../../../samples/spec/resources/content_reunion/invalid_local/main.omg"
+    );
+    let typed = with_content(source);
+    let entry = symbol(&typed, "rejoin");
+    let prepared = crate::prepare_fixture(typed);
+    let lowered = crate::lowering::elaborate_for(
+        prepared.trees(),
+        roster(&[entry], &[Some(package())], DependencyScope::Product),
+        terminal_codec::TerminalPublication::Invocation,
+    )
+    .unwrap();
+    let RouteVerdict::Rejected { unproved, .. } = crate::verdict::judge(Ok(lowered)).unwrap()
+    else {
+        panic!("reuniting an independently issued region must fail the content guarantee")
+    };
+    let [failure] = &unproved[..] else {
+        panic!("expected the one failed guarantee, got {unproved:?}")
+    };
+    let diagnostic = failure.reject_diagnostic();
+    assert_eq!(
+        diagnostic.refusal_kind,
+        Some(diagnostics::CheckingRefusalKind::UnprovedGuarantee.into())
+    );
+    let clause = "|proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(Owned::content(old(@whole)), Owned::content(@result))";
+    let rejoin = source.find("machine rejoin(").unwrap();
+    let start = rejoin + source[rejoin..].find(clause).unwrap();
+    assert_eq!(failure.site.span().unwrap().span, source_text::Span::new(start, start + clause.len()));
+    assert!(diagnostic.message.contains("does not descend from its inputs"));
+}
+
+#[test]
 fn checked_conservation_follows_the_owned_input_through_an_explicit_erasure() {
     let (definitions, _) = SOURCE.split_once("public boundary trait Transfer").unwrap();
     let source = format!(
