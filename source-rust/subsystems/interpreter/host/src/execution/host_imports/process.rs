@@ -195,7 +195,44 @@ impl TerminalEffectHandler for LinuxProcessIdentityImport {
 }
 
 const MODELED_WINDOWS_CMDLINE_TOKEN: u128 = 1;
-const MODELED_WINDOWS_CMDLINE: &[u8] = b"omega-program.exe";
+const MODELED_WINDOWS_CMDLINE: &str = "omega-program.exe";
+
+fn format_windows_cmdline(guest_arguments: &[String]) -> Vec<u8> {
+    let mut line = String::from(MODELED_WINDOWS_CMDLINE);
+    for arg in guest_arguments {
+        line.push(' ');
+        let needs_quotes =
+            arg.is_empty() || arg.bytes().any(|b| b == b' ' || b == b'\t' || b == b'"');
+        if !needs_quotes {
+            line.push_str(arg);
+            continue;
+        }
+        line.push('"');
+        let mut backslashes = 0usize;
+        for ch in arg.chars() {
+            if ch == '\\' {
+                backslashes += 1;
+            } else if ch == '"' {
+                for _ in 0..(backslashes * 2 + 1) {
+                    line.push('\\');
+                }
+                line.push('"');
+                backslashes = 0;
+            } else {
+                for _ in 0..backslashes {
+                    line.push('\\');
+                }
+                backslashes = 0;
+                line.push(ch);
+            }
+        }
+        for _ in 0..(backslashes * 2) {
+            line.push('\\');
+        }
+        line.push('"');
+    }
+    line.into_bytes()
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WindowsCommandLineOperation {
@@ -248,6 +285,7 @@ pub(super) struct WindowsCommandLineImport {
     u64_type: IntegerType,
     i32_type: IntegerType,
     layout: Option<NativeBorrowedStorageLayout>,
+    command_line: Vec<u8>,
 }
 
 impl WindowsCommandLineImport {
@@ -256,6 +294,7 @@ impl WindowsCommandLineImport {
         declaration: &BoundaryMachineDeclaration,
         binding: &NormalizedForeignCallBinding,
         storage_layouts: &[NativeBorrowedStorageLayout],
+        guest_arguments: &[String],
     ) -> Result<Option<Self>, TerminalRuntimeError> {
         let Some(operation) = WindowsCommandLineOperation::from_binding(binding)? else {
             return Ok(None);
@@ -331,6 +370,7 @@ impl WindowsCommandLineImport {
             u64_type,
             i32_type,
             layout,
+            command_line: format_windows_cmdline(guest_arguments),
         }))
     }
 
@@ -416,7 +456,7 @@ impl TerminalEffectHandler for WindowsCommandLineImport {
                     return self.u64_result(0);
                 }
                 let layout = self.layout.as_ref().ok_or_else(invalid)?;
-                let copy_len = MODELED_WINDOWS_CMDLINE.len().min(max_len - 1);
+                let copy_len = self.command_line.len().min(max_len - 1);
                 let write_len = copy_len + 1;
                 let mut captured = CapturedStorage::capture(
                     0,
@@ -426,7 +466,7 @@ impl TerminalEffectHandler for WindowsCommandLineImport {
                     write_len,
                     StorageTransfer::ReplacePrefix,
                 )?;
-                captured.bytes[..copy_len].copy_from_slice(&MODELED_WINDOWS_CMDLINE[..copy_len]);
+                captured.bytes[..copy_len].copy_from_slice(&self.command_line[..copy_len]);
                 captured.bytes[copy_len] = 0;
                 captured.stage(storage_buffers, write_len)?;
                 self.u64_result(MODELED_WINDOWS_CMDLINE_TOKEN)

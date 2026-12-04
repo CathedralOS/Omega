@@ -3945,6 +3945,8 @@ version = "0.1.0"
 dependencies = [
  "access-vocabulary",
  "application-identity",
+ "blake3",
+ "bounded-process",
  "build-model",
  "calling-conventions",
  "component-description",

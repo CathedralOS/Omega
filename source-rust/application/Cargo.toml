@@ -519,3 +519,7 @@ path = "tests/runtime/system/process_exit_operand.rs"
 [[test]]
 name = "runtime_platform_providers"
 path = "tests/runtime/system/runtime_platform_providers.rs"
+
+[[test]]
+name = "runtime_program_launch"
+path = "tests/runtime/system/runtime_program_launch.rs"
