@@ -1,0 +1,99 @@
+use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg as policy;
+use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/process_exit.omg as exit;
+
+// The header precedes the rows, which precede the shared string buffer.
+// Walking the same fixture declaration for each section avoids patching a
+// header or imposing a fixed capacity on the packet being tested.
+public data Phase { case Count; case Rows; case Text; }
+public data Writer {
+    phase: Phase;
+    size: u64 in |policy|::Saturating;
+    packages: u64 in |policy|::Saturating;
+    edges: u64 in |policy|::Saturating;
+    units: u64 in |policy|::Saturating;
+    files: u64 in |policy|::Saturating;
+}
+
+machine word(value: u64) reaches |process|::StandardOutput + |exit|::ProcessExit {
+    transition value <= 4294967295 {
+        true -> emit(value),
+        false -> |exit|::ProcessExit::exit_process(1)
+    }
+    machine emit(value: u64) {
+        |console|::Console::write_byte((value % 256) as i32);
+        |console|::Console::write_byte(((value / 256) % 256) as i32);
+        |console|::Console::write_byte(((value / 65536) % 256) as i32);
+        |console|::Console::write_byte(((value / 16777216) % 256) as i32);
+    }
+}
+
+machine field(writer: @Writer, value: u64) reaches |process|::StandardOutput + |exit|::ProcessExit {
+    transition writer.phase in Phase::Rows { true -> word(value), false -> done() }
+    machine done() { }
+}
+
+public machine text(writer: @mutable Writer, bytes: @[u8]) reaches |process|::StandardOutput {
+    writer.size = writer.size + (bytes.length as + |policy|::Saturating);
+    transition writer.phase in Phase::Text { true -> |console|::Console::write(bytes), false -> done() }
+    machine done() { }
+}
+
+machine span(writer: @mutable Writer, bytes: @[u8]) reaches |process|::StandardOutput + |exit|::ProcessExit {
+    field(writer, writer.size as - |policy|::Saturating);
+    text(writer, bytes);
+    field(writer, writer.size as - |policy|::Saturating);
+}
+
+public machine package(writer: @mutable Writer, name: @[u8], role: u64) reaches |process|::StandardOutput + |exit|::ProcessExit {
+    writer.packages = writer.packages + 1;
+    span(writer, name);
+    field(writer, role);
+}
+
+public machine edge(writer: @mutable Writer, requester: u64, target: u64, alias: @[u8]) reaches |process|::StandardOutput + |exit|::ProcessExit {
+    writer.edges = writer.edges + 1;
+    field(writer, requester);
+    field(writer, target);
+    span(writer, alias);
+}
+
+machine source_row(writer: @mutable Writer, owner: u64, path: @[u8], source: @[u8]) reaches |process|::StandardOutput + |exit|::ProcessExit {
+    field(writer, owner);
+    span(writer, source);
+    span(writer, path);
+}
+
+public machine unit(writer: @mutable Writer, owner: u64, path: @[u8], source: @[u8]) reaches |process|::StandardOutput + |exit|::ProcessExit {
+    writer.units = writer.units + 1;
+    source_row(writer, owner, path, source);
+}
+
+public machine selected(writer: @mutable Writer, requester: u64, ordinal: u64) reaches |process|::StandardOutput + |exit|::ProcessExit {
+    field(writer, requester);
+    field(writer, ordinal);
+}
+
+public machine file(writer: @mutable Writer, owner: u64, path: @[u8], source: @[u8]) reaches |process|::StandardOutput + |exit|::ProcessExit {
+    writer.files = writer.files + 1;
+    source_row(writer, owner, path, source);
+}
+
+public machine header(writer: @Writer, version: u64, declared_size: u64, entry_name_size: u64)
+reaches |process|::StandardOutput + |exit|::ProcessExit {
+    word(0);
+    word(version);
+    word(writer.packages as - |policy|::Saturating);
+    word(writer.edges as - |policy|::Saturating);
+    word(writer.units as - |policy|::Saturating);
+    word(0);
+    word(0);
+    word(entry_name_size);
+    word(declared_size);
+    transition version == 2 {
+        true -> word(writer.files as - |policy|::Saturating),
+        false -> done()
+    }
+    machine done() { }
+}
