@@ -33,6 +33,44 @@ enum PackageWorkflow {
     Staged,
 }
 
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IncompleteExpectation {
+    code: u16,
+    resource: String,
+    obligation_contains: String,
+}
+
+impl IncompleteExpectation {
+    fn judge(&self, exit: Option<i32>, diagnostics: &str) -> Result<(), String> {
+        if exit != Some(2) {
+            return Err(format!(
+                "expected incomplete exit 2, got {exit:?}\n{}",
+                diagnostics.trim()
+            ));
+        }
+        let provision = format!("[Incomplete code {} ({}):", self.code, self.resource);
+        let mut matched = false;
+        for error in diagnostics
+            .lines()
+            .filter_map(|line| line.trim_start().strip_prefix("error: "))
+        {
+            if !error.contains(&provision) {
+                return Err(format!("expected {provision} in diagnostic: {error}"));
+            }
+            matched |= error.contains(&self.obligation_contains);
+        }
+        if !matched {
+            return Err(format!(
+                "missing incomplete diagnostic for {:?} at {provision}\n{}",
+                self.obligation_contains,
+                diagnostics.trim()
+            ));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct SampleProject {
     pub directory: PathBuf,
@@ -47,8 +85,15 @@ pub struct SampleProject {
     pub rejection: Vec<String>,
     pub rejection_any: Vec<String>,
     pub rejection_casefold: bool,
+    incomplete: Option<IncompleteExpectation>,
     /// Fragments from [`NATIVE_REJECTION_FILE`]; `None` when it is absent.
     pub native_rejection: Option<Vec<String>>,
+}
+
+impl SampleProject {
+    pub fn expects_incomplete(&self) -> bool {
+        self.incomplete.is_some()
+    }
 }
 
 fn strip_comments(text: &str) -> String {
@@ -174,6 +219,26 @@ pub fn project_at(directory: &Path, repo: &Path) -> Result<SampleProject, String
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
 
+    let incomplete: Option<IncompleteExpectation> = meta
+        .get("incomplete")
+        .map(|value| serde_json::from_value(value.clone()))
+        .transpose()
+        .map_err(|e| format!("{}: incomplete: {e}", meta_path.display()))?;
+    if (role == "expected-incomplete") != incomplete.is_some() {
+        return Err(format!(
+            "{}: expected-incomplete role requires its own incomplete expectation",
+            meta_path.display()
+        ));
+    }
+    if let Some(expected) = &incomplete
+        && (expected.resource.trim().is_empty() || expected.obligation_contains.trim().is_empty())
+    {
+        return Err(format!(
+            "{}: incomplete expectation needs a resource and obligation",
+            meta_path.display()
+        ));
+    }
+
     let package_workflow = meta
         .get("package_workflow")
         .map(|value| serde_json::from_value(value.clone()))
@@ -187,7 +252,9 @@ pub fn project_at(directory: &Path, repo: &Path) -> Result<SampleProject, String
         .map_err(|e| format!("{}: psi_work_budget: {e}", meta_path.display()))?;
     let entry_name: Option<String> = if let Some(s) = meta.get("entry").and_then(|v| v.as_str()) {
         Some(s.to_owned())
-    } else if role == "intended-invalid" && build_raw.is_some() {
+    } else if matches!(role.as_str(), "intended-invalid" | "expected-incomplete")
+        && build_raw.is_some()
+    {
         // The control's Build supplies its dependencies and target bindings.
         Some("build.omg".to_owned())
     } else if directory.join("main.omg").is_file() {
@@ -258,6 +325,7 @@ pub fn project_at(directory: &Path, repo: &Path) -> Result<SampleProject, String
         rejection,
         rejection_any,
         rejection_casefold,
+        incomplete,
         native_rejection,
     })
 }
@@ -739,7 +807,10 @@ fn parse_cli_args(
         tokens.push(s.to_owned());
     }
 
-    let is_check_role = matches!(role, "check-only" | "intended-invalid" | "library");
+    let is_check_role = matches!(
+        role,
+        "check-only" | "intended-invalid" | "expected-incomplete" | "library"
+    );
     let mut i = 0;
     while i < tokens.len() {
         let token = tokens[i].as_str();
@@ -770,7 +841,7 @@ fn parse_cli_args(
         };
         if spec.requires_check_role && !is_check_role {
             return Err(format!(
-                "{}: cli_args `{token}` requires role check-only, intended-invalid, or library (got `{role}`)",
+                "{}: cli_args `{token}` requires role check-only, intended-invalid, expected-incomplete, or library (got `{role}`)",
                 meta_path.display()
             ));
         }
@@ -1210,19 +1281,22 @@ fn verify_sample_in_mode(
     let Some(entry) = &project.entry else {
         return Err("missing unambiguous entry".to_owned());
     };
-    if project.role == "intended-invalid" {
-        expectations_usable(project)?;
+    if project.role == "intended-invalid" || project.expects_incomplete() {
+        if !project.expects_incomplete() {
+            expectations_usable(project)?;
+        }
         let mut cmd = cli.command();
         cmd.args(["--check", "--target", target]);
         with_cli_args(&mut cmd, &project.cli_args, CliCommand::Check);
         with_source_inputs(&mut cmd, &project.source_inputs);
         cmd.arg(entry).stdin(Stdio::null());
         let out = execution::output(&mut cmd, evidence, "check")?;
-        judge_rejection(
-            project,
-            out.status.code(),
-            &String::from_utf8_lossy(&out.stderr),
-        )?;
+        let diagnostics = String::from_utf8_lossy(&out.stderr);
+        if let Some(expected) = &project.incomplete {
+            expected.judge(out.status.code(), &diagnostics)?;
+            return Ok("incomplete".to_owned());
+        }
+        judge_rejection(project, out.status.code(), &diagnostics)?;
         return Ok("rejected".to_owned());
     }
 
@@ -1519,6 +1593,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
                 .split('/')
                 .any(|part| matches!(part, "probes" | "controls"))
                 && p.role != "intended-invalid"
+                && !p.expects_incomplete()
         });
     }
     if projects.is_empty() {
@@ -2003,6 +2078,39 @@ mod tests {
         )
         .unwrap();
         assert_eq!(entry().as_ref(), Some(&module));
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn expected_incomplete_checks_the_obligation_and_provision_together() {
+        let directory = execution::reserve_directory(&std::env::temp_dir()).unwrap();
+        fs::write(directory.join("build.omg"), "").unwrap();
+        let metadata = directory.join("sample.json");
+        fs::write(&metadata, r#"{"role":"expected-incomplete","incomplete":{"code":37,"resource":"proof_search_goal_steps","obligation_contains":"checked_sum"}}"#).unwrap();
+        let project = project_at(&directory, &directory).unwrap();
+        assert_eq!(
+            project.entry.as_deref(),
+            Some(directory.join("build.omg").as_path())
+        );
+        let expected = project.incomplete.as_ref().unwrap();
+        let error = "  error: not supported yet: checked_sum [Incomplete code 37 (proof_search_goal_steps): obligation 3]";
+        assert!(expected.judge(Some(2), error).is_ok());
+        for status in [Some(0), Some(1), Some(101), None] {
+            assert!(expected.judge(status, error).is_err());
+        }
+        for wrong in [
+            error.replace(
+                "37 (proof_search_goal_steps)",
+                "36 (coverage_proof_goal_forms)",
+            ),
+            error.replace("checked_sum", "other_sum"),
+            format!("{error}\n  error: internal compiler error: checked_sum"),
+            error.replace("error: not supported yet: ", "note: "),
+        ] {
+            assert!(expected.judge(Some(2), &wrong).is_err(), "{wrong}");
+        }
+        fs::write(&metadata, r#"{"role":"expected-incomplete"}"#).unwrap();
+        assert!(project_at(&directory, &directory).is_err());
         fs::remove_dir_all(directory).unwrap();
     }
 
@@ -3243,6 +3351,7 @@ mod result_file_tests {
             rejection: Vec::new(),
             rejection_any: Vec::new(),
             rejection_casefold: false,
+            incomplete: None,
             native_rejection: None,
         };
         let projects = [

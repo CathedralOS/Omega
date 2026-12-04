@@ -391,6 +391,51 @@ mod tests {
         );
     }
 
+    #[test]
+    fn incomplete_lowered_goals_keep_their_provision_and_authored_span() {
+        use diagnostics::{CoverageForm, RefusalKind};
+        use semantic_vocabulary::{MachineId, ObligationId};
+        use source_text::{SourceId, SourceSpan, Span};
+        use terminal_check_tables::{obligations::ObligationKind, program::SourceOrigin};
+
+        let row = ObligationId::new(7).unwrap();
+        let span = SourceSpan::new(SourceId(2), Span::new(10, 15));
+        for (cause, provision) in [
+            (
+                UnprovedCause::NoRuleForGoalForm,
+                CoverageForm::ProofGoalForm.exceeded(row.get()),
+            ),
+            (
+                UnprovedCause::GoalStepsExhausted { limit: 8192 },
+                CoverageForm::ProofGoalSteps.exceeded_at(row.get(), 8192),
+            ),
+        ] {
+            let obligation = crate::UnprovedObligation {
+                machine: MachineId::new(1).unwrap(),
+                source: crate::ObligationSource::Lowered(row),
+                site: SourceOrigin::Authored(span),
+                kind: ObligationKind::RecordIndexCompatibility { index: 0 },
+                cause,
+                statement: "cannot prove same-family record indices are equal".to_owned(),
+                detail: cause.describe().to_owned(),
+                consumed: None,
+            };
+            let diagnostics =
+                accept_compilation(vec![Ok(RouteVerdict::Incomplete(vec![obligation]))])
+                    .unwrap_err();
+            let [diagnostic] = diagnostics.as_slice() else {
+                panic!("expected one unfinished proof")
+            };
+            assert_eq!(
+                diagnostic.refusal_kind,
+                Some(RefusalKind::Checking(CheckingRefusalKind::IncompleteProof))
+            );
+            assert_eq!(diagnostic.source_span, Some(span));
+            assert_eq!(diagnostic.exceeded_provision, Some(provision));
+            assert!(diagnostic.message.contains("same-family record indices"));
+        }
+    }
+
     /// A goal of a form the prover has rules for, left unproved, is a
     /// refusal: it names no coverage provision, so the request rejects.
     #[test]
