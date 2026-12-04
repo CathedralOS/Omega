@@ -87,6 +87,19 @@ def main():
     for name, accepted in (("local", True), ("invalid_local", False)):
         check(compilers, aliases / name, "main.omg", name, accepted)
 
+    # Copying a record can discharge a field precondition on the way to a
+    # recursive call. The cycle must still strictly decrease its named measure.
+    ranks = aliases.parent / "nested_machine_lexicographic_rank"
+    check(compilers, ranks / "local", "main.omg", "record rank decreases", True)
+    check(compilers, ranks / "invalid_local", "main.omg", "record rank preserved", False,
+          ("cannot prove the `terminates by` measure decreases", "termination measure does not strictly decrease"))
+
+    termination = fixtures.parent / "termination"
+    for tier, accepted in (("pass", True), ("fail", False)):
+        directory = termination / tier / "record_rank_field_write"
+        check(compilers, directory, "main.omg", f"{tier} ranked field write", accepted,
+              ("cannot prove the `terminates by` measure decreases", "termination measure does not strictly decrease"))
+
     # The self-host currently refuses standing data invariants through @write at
     # the field read. A declared machine contract can observe its own parameters.
     standing = aliases.parent / "data_where_standing" / "write_only" / "controls"

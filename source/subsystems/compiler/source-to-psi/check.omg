@@ -2406,7 +2406,9 @@ requires dst < 128 terminates? {
         cs.place_lo_neg[d] = match live && s < 128 { true -> cs.place_lo_neg[s], false -> 1 };
         cs.place_hi_neg[d] = match live && s < 128 { true -> cs.place_hi_neg[s], false -> 0 };
         cs.place_live[d] = 1;
-        cs.place_val[d] = 0;
+        cs.place_val[d] = match cs.entry_rank_arity > 0 && live && s < 128 {
+            true -> cs.place_val[s], false -> 0
+        };
         write_record_bounds(dst, source, count, k + 1, cs)
     }
 }
@@ -9849,6 +9851,74 @@ machine record_term_edge(cs: @mutable CheckState, eid: u64, step: u8) terminates
     }
 }
 
+// A rank component selected from compact record storage can retain the scalar
+// expression written to its own field, including through a by-value copy.
+machine rank_component_slot(ir: @|fir|::FlatIR, v: u64, end: u64) -> u64 terminates? {
+    transition v > 0 && v < 1024 {
+        true -> from_value(ir, ir.vals[v].def_inst, end), false -> 0
+    }
+    machine from_value(ir: @|fir|::FlatIR, def: u64, end: u64) -> u64 terminates? {
+        transition def > 0 && def < end && def < 1024 && |fir|::observed_place_unchanged(ir, def + 1, end) {
+            true -> from_inst(ir, ir.insts[def]), false -> 0
+        }
+    }
+    machine from_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst) -> u64 terminates? {
+        let pid: u64 = ins.arg0;
+        transition ins.op == |fir|::OP_FIELD_READ && pid > 0 && pid < 128 && ir.places[pid].field_count <= 16
+            && ins.arg1 < ir.places[pid].field_count && (ir.place_flags[pid] & |fir|::PLACE_COLLAPSE_SLOTS) == 0 {
+            true -> { let slot: u64 = place_slot(ir, pid); match slot < 128 && ins.arg1 < 16 { true -> slot + ins.arg1, false -> 0 } }, false -> 0
+        }
+    }
+}
+
+// A scalar selected from mutable storage is an observation at one instruction.
+// Only use read-expression identity while the selected field retains that value.
+machine rank_field_stable(ir: @|fir|::FlatIR, ev: u64, nv: u64) -> bool terminates? {
+    transition ev != nv && ev > 0 && ev < 1024 && nv > 0 && nv < 1024 {
+        true -> definitions(ir, ir.vals[ev].def_inst, ir.vals[nv].def_inst), false -> true
+    }
+    machine definitions(ir: @|fir|::FlatIR, entry: u64, next: u64) -> bool terminates? {
+        transition entry > 0 && entry < 1024 && next > 0 && next < 1024 {
+            true -> {
+                let obs: |fir|::Inst = ir.insts[entry];
+                let pid: u64 = obs.arg0;
+                match obs.op == |fir|::OP_FIELD_READ && pid > 0 && pid < 128 && ir.places[pid].mutable_flag != 0 {
+                    true -> match entry <= next {
+                        true -> unchanged(ir, pid, obs.arg1, entry + 1, next),
+                        false -> unchanged(ir, pid, obs.arg1, next + 1, entry)
+                    }, false -> true
+                }
+            }, false -> false
+        }
+    }
+    machine unchanged(ir: @|fir|::FlatIR, pid: u64, field: u64, i: u64, end: u64) -> bool terminates? {
+        transition i < end && i < 1024 {
+            true -> {
+                let op: |fir|::Inst = ir.insts[i];
+                let disjoint: bool = (op.op == |fir|::OP_STORE && op.dst != pid)
+                    || (op.op == |fir|::OP_FIELD_WRITE && (op.dst != pid || op.arg1 > field
+                        || (op.arg1 < field && |fir|::int_bit_width(op.type_id) > 0)));
+                let control: bool = op.op == |fir|::OP_BRANCH || op.op == |fir|::OP_JUMP || op.op == |fir|::OP_RANK_CAPTURE;
+                match disjoint || control || |fir|::observed_place_unchanged(ir, i, i + 1) {
+                    true -> unchanged(ir, pid, field, i + 1, end), false -> false
+                }
+            }, false -> true
+        }
+    }
+}
+
+machine stored_rank_component(ir: @|fir|::FlatIR, cs: @CheckState, slot: u64, v: u64) -> u64 terminates? {
+    transition v > 0 && v < 1024 && slot > 0 && slot < 128 && cs.place_live[slot] == 1 {
+        true -> from_slot(ir, cs, cs.place_val[slot], v), false -> v
+    }
+    machine from_slot(ir: @|fir|::FlatIR, cs: @CheckState, source: u64, v: u64) -> u64
+    requires v < 1024 terminates? {
+        transition source > 0 && source < 1024 && ir.vals[source].type_id == ir.vals[v].type_id && cs.val_known[source] == 1 {
+            true -> source, false -> v
+        }
+    }
+}
+
 machine check_rank_capture_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool terminates? {
     let rv: u64 = ins.arg0;
     let k: u64 = ins.arg1;
@@ -9865,13 +9935,18 @@ machine check_rank_capture_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, 
             _ -> prove_val_le(cs, ir, fv, rv)
         });
         transition nn_ok {
-            true -> commit(rv, k, fv, cs),
+            true -> commit(ir, idx, rv, k, fv, cs),
             _ -> reject(cs, CHK_TERM_NONNEGATIVE, idx, ins.src_tok)
         }
     }
-    machine commit(rv: u64, k: u64, fv: u64, cs: @mutable CheckState) -> bool
+    machine commit(ir: @|fir|::FlatIR, idx: u64, rv: u64, k: u64, fv: u64, cs: @mutable CheckState) -> bool
     requires k < 4 terminates? {
-        cs.entry_rank_val[k] = rv;
+        let slot: u64 = rank_component_slot(ir, rv, idx);
+        let source: u64 = stored_rank_component(ir, cs, slot, rv);
+        match slot > 0 && slot < 128 && cs.place_live[slot] == 1 {
+            true -> { cs.place_val[slot] = source; }, false -> {}
+        };
+        cs.entry_rank_val[k] = source;
         cs.entry_rank_floor[k] = fv;
         let next_a: u8 = (k + 1) as u8;
         match next_a > cs.entry_rank_arity {
@@ -9981,9 +10056,21 @@ machine check_rank_check_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs
     }
     machine do_lex(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, callee: u64, first_a: u64, ca_i: u64, eid: u64, arity: u64, k: u64, fail_code: u8, cs: @mutable CheckState) -> bool
     requires arity <= 4, k < arity, first_a < 512, ca_i < 512, first_a + arity <= 512 terminates? {
-        let nv: u64 = ir.call_args[ca_i];
+        let v: u64 = ir.call_args[ca_i];
+        let nv: u64 = stored_rank_component(ir, cs, rank_component_slot(ir, v, idx), v);
         let ev: u64 = cs.entry_rank_val[k];
+        let stable: bool = rank_field_stable(ir, ev, nv);
         transition {
+            !stable && nv < 1024 && ev < 1024 && cs.val_known[nv] == 1 && cs.val_known[ev] == 1 -> {
+                let high: SmInt = SmInt { neg: cs.val_hi_neg[nv], mag: cs.val_hi[nv] };
+                let low: SmInt = SmInt { neg: cs.val_lo_neg[ev], mag: cs.val_lo[ev] };
+                match {
+                    sm_lt(high, low) -> finish_strict(eid, cs),
+                    sm_le(high, low) -> check_lex(ir, ins, idx, callee, first_a, eid, arity, k + 1, fail_code, cs),
+                    _ -> reject(cs, fail_code, idx, ins.src_tok)
+                }
+            },
+            !stable -> reject(cs, fail_code, idx, ins.src_tok),
             prove_struct_subterm(cs, ir, nv, ev) -> finish_strict(eid, cs),
             prove_val_lt(cs, ir, nv, ev) -> finish_strict(eid, cs),
             prove_val_le(cs, ir, nv, ev) -> check_lex(ir, ins, idx, callee, first_a, eid, arity, k + 1, fail_code, cs),

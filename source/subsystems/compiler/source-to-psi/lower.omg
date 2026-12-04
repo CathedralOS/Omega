@@ -1057,7 +1057,7 @@ machine lower_contract_leaf(
         let ins: |fir|::Inst = ir.insts[di];
         let pid: u64 = ins.arg0;
         let saved: u64 = match di < 1023 && di + 1 <= ir.inst_count {
-            true -> saved_record(ir, ins.dst, di + 1), false -> 0
+            true -> saved_record_place(ir, ins.dst, di + 1), false -> 0
         };
         let loan_field: bool = ins.op == |fir|::OP_BORROW_FIELD || (ins.op == |fir|::OP_REBORROW && ins.arg1 != |fir|::FIELD_WHOLE);
         let value_field: bool = ins.op == |fir|::OP_FIELD_READ || ins.op == |fir|::OP_DEREF_FIELD_READ;
@@ -1076,16 +1076,6 @@ machine lower_contract_leaf(
             (ins.op == |fir|::OP_READ || (ins.op == |fir|::OP_MOVE && ins.arg1 == |fir|::FIELD_WHOLE) || ins.op == |fir|::OP_BORROW || ins.op == |fir|::OP_REBORROW) && current && pid > 0 && pid < 128
                 -> chk_place_field(src, prog, ts, i, ins.arg0, exp_ty, pos, base, ir),
             _ -> err_expr_d(ir, 112, pos)
-        }
-    }
-    machine saved_record(ir: @|fir|::FlatIR, vid: u64, idx: u64) -> u64
-    requires idx < 1024 terminates? {
-        let store: |fir|::Inst = ir.insts[idx];
-        let pid: u64 = store.dst;
-        match store.op == |fir|::OP_STORE && store.arg0 == vid && (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0
-            && pid > 0 && pid < 128 && (ir.place_flags[pid] & |fir|::PLACE_ERASED) != 0
-            && ir.places[pid].kind == |fir|::PLACE_LOCAL && ir.places[pid].mutable_flag == 0 {
-            true -> pid, false -> 0
         }
     }
     machine try_place_field(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, i: u64, pos: u64, len: u64, exp_ty: u16, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
@@ -2422,6 +2412,17 @@ machine lower_rank_span_expr(
     }
 }
 
+machine saved_record_place(ir: @|fir|::FlatIR, vid: u64, idx: u64) -> u64
+requires idx < 1024 terminates? {
+    let store: |fir|::Inst = ir.insts[idx];
+    let pid: u64 = store.dst;
+    match store.op == |fir|::OP_STORE && store.arg0 == vid && (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0
+        && pid > 0 && pid < 128 && (ir.place_flags[pid] & |fir|::PLACE_ERASED) != 0
+        && ir.places[pid].kind == |fir|::PLACE_LOCAL && ir.places[pid].mutable_flag == 0 {
+        true -> pid, false -> 0
+    }
+}
+
 machine lower_one_rank_comp(
     src: @[u8],
     prog: @|arena|::ProgramArena,
@@ -2433,10 +2434,46 @@ machine lower_one_rank_comp(
     ir: @mutable |fir|::FlatIR
 ) -> u64 terminates? {
     transition {
+        view == |arena|::RANK_VIEW_NAMED -> fail_zero(ir, err_pos),
+        view == |arena|::RANK_VIEW_RECORD_FIELDS -> do_field(src, prog, comp, subst_did, subst_ca, err_pos, ir),
         view == |arena|::RANK_VIEW_INC_TO -> do_diff(src, prog, comp, |fir|::ARITH_EXACT, subst_did, subst_ca, err_pos, ir),
         view == |arena|::RANK_VIEW_BOUNDED_DIST -> do_diff(src, prog, comp, |fir|::ARITH_SAT, subst_did, subst_ca, err_pos, ir),
         view == |arena|::RANK_VIEW_SLICE_LEN -> do_slice_len(src, prog, comp, subst_did, subst_ca, err_pos, ir),
         _ -> lower_rank_span_expr(src, prog, comp.start, comp.len, subst_did, subst_ca, err_pos, ir).val_id
+    }
+    machine do_field(src: @[u8], prog: @|arena|::ProgramArena, comp: |arena|::RankCompSpan,
+        subst_did: u64, subst_ca: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
+        let subject: ExprResult = lower_rank_span_expr(src, prog, comp.start, comp.len, subst_did, subst_ca, pos, ir);
+        let did: u64 = |fir|::data_decl_id(|fir|::strip_domains(prog, subject.type_id));
+        transition subject.val_id > 0 && subject.val_id < 1024 && did > 0 && did == comp.projection_owner as u64 {
+            true -> {
+                let field: FieldInfo = find_data_field(src, prog, did, comp.aux_start, comp.aux_len);
+                let pid: u64 = record_place(ir, ir.vals[subject.val_id].def_inst, subject.val_id);
+                let ty: u16 = |fir|::strip_domains(prog, field.type_id);
+                let numeric: bool = ty == |fir|::TY_NAT || (ty != |fir|::TY_BOOL && |fir|::int_bit_width(ty) > 0);
+                match field.found && numeric && pid > 0 {
+                    true -> emit_val_inst_local(|fir|::OP_FIELD_READ, field.type_id, pid, field.leaf_slot, field.byte_off, pos, ir),
+                    false -> fail_zero(ir, pos)
+                }
+            },
+            false -> fail_zero(ir, pos)
+        }
+    }
+    machine record_place(ir: @|fir|::FlatIR, def: u64, vid: u64) -> u64 terminates? {
+        transition def > 0 && def <= ir.inst_count && def < 1024 && ir.inst_count < 1024 {
+            true -> {
+                let ins: |fir|::Inst = ir.insts[def];
+                let saved: u64 = match def < ir.inst_count && def < 1023 {
+                    true -> saved_record_place(ir, vid, def + 1), false -> 0
+                };
+                match {
+                    saved > 0 -> saved,
+                    (ins.op == |fir|::OP_READ || (ins.op == |fir|::OP_MOVE && ins.arg1 == |fir|::FIELD_WHOLE))
+                        && ins.arg0 > 0 && ins.arg0 < 128 && |fir|::observed_place_unchanged(ir, def + 1, ir.inst_count + 1) -> ins.arg0,
+                    _ -> 0
+                }
+            }, false -> 0
+        }
     }
     machine do_diff(src: @[u8], prog: @|arena|::ProgramArena, comp: |arena|::RankCompSpan, mode: u64, subst_did: u64, subst_ca: u64, err_pos: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
         let lim: ExprResult = lower_rank_span_expr(src, prog, comp.aux_start, comp.aux_len, subst_did, subst_ca, err_pos, ir);
@@ -4963,7 +5000,7 @@ requires i < 4092 terminates? {
 machine remember_record_argument(src: @[u8], prog: @|arena|::ProgramArena, owner: u64, a: ExprResult, pos: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
     let ty: u16 = |fir|::strip_domains(prog, a.type_id);
     let did: u64 = |fir|::data_decl_id(ty);
-    transition owner > 0 && owner < 512 && prog.decls[owner].contract_count > 0 && did > 0 && did < 512
+    transition owner > 0 && owner < 512 && (prog.decls[owner].contract_count > 0 || prog.term.rank_view[owner] == |arena|::RANK_VIEW_RECORD_FIELDS) && did > 0 && did < 512
         && a.val_id > 0 && a.val_id < 1024 && ir.vals[a.val_id].def_inst == ir.inst_count
         && (prog.decls[did].flags & |arena|::FLAG_IS_SUM) == 0 && prog.decls[did].copy_kind == |arena|::COPY_COPY
         && |fir|::type_cleanup_decl(prog, a.type_id) == 0 {
