@@ -79,7 +79,7 @@ input and can publish a generated module larger than 4 MiB.
 The seed-built Epsilon constructor has replayed this same 256-file v1
 construction application at successive revisions. The 2,106,243-byte request
 has SHA-256 `66964065c58c771db3046c807f4fe509ccb796ba30b223ecae84536fdd5f2f06`.
-Each row is the first Incomplete result on the complete request.
+Each row gives the first source refusal on the complete request.
 
 | Constructor revision | Packed source byte | Source location |
 | --- | ---: | --- |
@@ -91,6 +91,7 @@ Each row is the first Incomplete result on the complete request.
 | Epsilon source closure `a8e289da6ebe` | 1,412,570 | `core/access/access.omg:222`, the member selection after `ResourceProfileSupply::<Role>` |
 | `2339828e952` | 1,417,459 | `core/activation.omg:18`, the `suspends?` clause on the bodyless boundary machine |
 | Epsilon source closure `f425e307f7f1` | 1,432,796 | `core/allocator.omg:48`, the linear structural property on a record |
+| `ab4ba62f41b` | 1,434,144 | `core/allocator.omg:81`, the opening brace of an irrefutable record binding (reported Invalid) |
 
 These runs produced zero tape bytes. A self-rebuild requires the successive
 compiler executions described below.
