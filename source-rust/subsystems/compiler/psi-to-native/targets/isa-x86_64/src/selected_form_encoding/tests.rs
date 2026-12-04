@@ -470,7 +470,7 @@ fn scalar_and_control_golden_vectors_round_trip_and_reject_mutations() {
         let planned = catalog
             .declarations
             .iter()
-            .flat_map(|declaration| &declaration.alternatives)
+            .flat_map(|declaration| declaration.alternatives.iter())
             .find(|alternative| alternative.key == key)
             .unwrap();
         assert_eq!(
