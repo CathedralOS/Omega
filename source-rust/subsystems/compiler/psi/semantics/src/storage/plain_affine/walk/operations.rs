@@ -92,12 +92,34 @@ impl<'a> Analysis<'a> {
         for argument in terminal_psi::call_structural_arguments(&operation.kind) {
             self.resident_call_argument(state, argument, site)?;
         }
+        // Claims moved or stored through a reference live at its exact
+        // backing, which the availability checks below resolve the same way.
+        let window = match &operation.kind {
+            Op::MoveStructuralField { source, path, .. }
+                if self.claim_flow.is_some() && path.contains(&StructuralPathSegment::Referent) =>
+            {
+                self.backings(state, *source, path, site, None)?.exact()
+            }
+            Op::StoreStructuralField {
+                destination, path, ..
+            } if self.claim_flow.is_some()
+                && path.contains(&StructuralPathSegment::Referent) =>
+            {
+                if self.references.is_some() {
+                    self.backings(state, *destination, path, site, None)?.exact()
+                } else {
+                    Some((*destination, path.clone()))
+                }
+            }
+            _ => None,
+        };
         if let Some(flow) = &mut self.claim_flow {
             flow.operation(
                 &mut state.claims,
                 operation,
                 self.types,
                 &self.roots,
+                window.as_ref(),
                 settled,
             )?;
         }

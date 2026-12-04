@@ -383,6 +383,19 @@ impl<'types> Catalogues<'types> {
         Ok(paths.as_deref().expect("queried claim catalogue retained"))
     }
 }
+/// The storage an access names: itself, or for a path through a reference,
+/// the reference's exact backing when the caller resolved one.
+fn backing<'a>(
+    place: PlaceId,
+    path: &'a [Path],
+    window: Option<&'a (PlaceId, Vec<Path>)>,
+) -> Option<(PlaceId, &'a [Path])> {
+    if path.contains(&Path::Referent) {
+        window.map(|(place, path)| (*place, path.as_slice()))
+    } else {
+        Some((place, path))
+    }
+}
 fn fresh(next: &mut u64) -> Result<ClaimId, Error> {
     let id = ClaimId::new(*next).ok_or_else(|| Error::malformed("claim identity overflows"))?;
     *next = next
@@ -762,10 +775,11 @@ impl<'types> Flow<'types> {
                     | Op::BoundaryCall { .. } => {
                         assigned.extend(result.claims.iter().map(|binding| binding.claim));
                     }
-                    Op::MoveStructuralField { source, .. }
-                        if machine.signature_structural_parameter(*source).is_some_and(
-                            |parameter| parameter.access == StructuralAccess::MutableBorrow,
-                        ) =>
+                    Op::MoveStructuralField { source, path, .. }
+                        if path.contains(&Path::Referent)
+                            || machine.signature_structural_parameter(*source).is_some_and(
+                                |parameter| parameter.access == StructuralAccess::MutableBorrow,
+                            ) =>
                     {
                         assigned.extend(result.claims.iter().map(|binding| binding.claim));
                     }
@@ -1073,8 +1087,20 @@ impl<'types> Flow<'types> {
         operation: &Operation,
         types: &[StructuralTypeDeclaration],
         roots: &[Option<super::Root>],
+        window: Option<&(PlaceId, Vec<Path>)>,
         settled: bool,
     ) -> Result<(), Error> {
+        let root = |place: PlaceId| {
+            roots
+                .get(super::index(place.get())?)
+                .map(Option::as_ref)
+                .ok_or_else(|| Error::malformed("claim place is outside the machine"))
+        };
+        // Storage reached through a reference belongs to the reference's
+        // backing (`window`), not to the carrier that spells the access.
+        let lent_input = |place: PlaceId| -> Result<bool, Error> {
+            Ok(root(place)?.is_some_and(|root| root.parameter && root.exclusive))
+        };
         let root_type = |place: PlaceId| {
             roots
                 .get(super::index(place.get())?)
@@ -1224,12 +1250,20 @@ impl<'types> Flow<'types> {
                     path,
                     field,
                 } => {
-                    if roots
-                        .get(super::index(source.get())?)
-                        .and_then(Option::as_ref)
-                        .is_some_and(|root| root.parameter && root.exclusive)
-                        && let Some(result) = operation.result.as_structural()
-                    {
+                    let Some(result) = operation.result.as_structural() else {
+                        return self.finish_operation(operation, state, settled);
+                    };
+                    let carried = !self.catalogues.paths(result.structural_type)?.is_empty();
+                    let (source, path) = match backing(*source, path, window) {
+                        Some(found) => found,
+                        None if carried => {
+                            return Err(Error::unsupported(
+                                "a claim moved through a reference has no exact backing",
+                            ));
+                        }
+                        None => return self.finish_operation(operation, state, settled),
+                    };
+                    if lent_input(source)? {
                         // A move through an exclusive input brings the selected
                         // payload into this activation for the first time.
                         let bindings = self.fresh_result(operation.id).unwrap_or_default().to_vec();
@@ -1246,16 +1280,12 @@ impl<'types> Flow<'types> {
                         }
                         return self.record_result(operation, state);
                     }
-                    let selected = if state.at(*source).next().is_some() {
-                        super::field_path(types, root_type(*source)?, path, *field)?
-                    } else {
-                        Vec::new()
-                    };
-                    if let Some(result) = operation.result.as_structural() {
+                    if state.at(source).next().is_some() {
+                        let selected = super::field_path(types, root_type(source)?, path, *field)?;
                         Self::relocate(
                             state,
                             &StructuralArgument {
-                                place: *source,
+                                place: source,
                                 path: selected,
                                 access: StructuralAccess::Owned,
                             },
@@ -1271,20 +1301,26 @@ impl<'types> Flow<'types> {
                     value,
                     ..
                 } => {
-                    if roots
-                        .get(super::index(destination.get())?)
-                        .and_then(Option::as_ref)
-                        .is_some_and(|root| root.parameter && root.exclusive)
-                    {
+                    let carried = state.at(value.place).next().is_some();
+                    let (destination, path) = match backing(*destination, path, window) {
+                        Some(found) => found,
+                        None if carried => {
+                            return Err(Error::unsupported(
+                                "a claim stored through a reference has no exact backing",
+                            ));
+                        }
+                        None => return self.finish_operation(operation, state, settled),
+                    };
+                    if lent_input(destination)? {
                         // The checked store restores the caller's storage. Its
                         // replacement claims leave this activation with it.
                         state.take(value)?;
                         return Ok(());
                     }
-                    if state.at(value.place).next().is_some() {
+                    if carried {
                         let selected =
-                            super::field_path(types, root_type(*destination)?, path, *field)?;
-                        Self::relocate(state, value, *destination, &selected)?;
+                            super::field_path(types, root_type(destination)?, path, *field)?;
+                        Self::relocate(state, value, destination, &selected)?;
                     }
                 }
                 Op::EstablishRecord { fields } | Op::EstablishStructuralCase { fields, .. } => {
@@ -1385,6 +1421,14 @@ impl<'types> Flow<'types> {
                 _ => {}
             }
         }
+        self.finish_operation(operation, state, settled)
+    }
+    fn finish_operation(
+        &mut self,
+        operation: &Operation,
+        state: &ClaimsState,
+        settled: bool,
+    ) -> Result<(), Error> {
         if settled {
             self.record_result(operation, state)?;
         }
