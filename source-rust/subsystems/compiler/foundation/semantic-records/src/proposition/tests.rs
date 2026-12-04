@@ -1707,3 +1707,33 @@ fn logical_hash_keeps_the_derived_ordered_field_protocol() {
         );
     }
 }
+
+#[test]
+fn float_bits_are_the_unsigned_integer_as_wide_as_the_format() {
+    use crate::{IeeeFloatFormat, IeeeFloatValue};
+    let float = ScalarTerm::value(
+        ValueId::FIRST,
+        ScalarType::IeeeFloat(IeeeFloatFormat::Binary32),
+    );
+    let bits = ScalarTerm::ieee_float_bits(IeeeFloatFormat::Binary32, float.clone())
+        .expect("matching format");
+    let u32_type = IntegerType::new(IntegerSign::Unsigned, 32).expect("u32");
+    assert_eq!(bits.scalar_type(), ScalarType::Integer(u32_type));
+    assert!(ScalarTerm::ieee_float_bits(IeeeFloatFormat::Binary64, float).is_err());
+    // A literal writes its bits, so a signaling NaN's payload survives.
+    let literal = ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary32(0xff80_0123));
+    assert_eq!(
+        ScalarTerm::ieee_float_bits(IeeeFloatFormat::Binary32, literal),
+        ScalarTerm::integer(u32_type, IntegerValue::Unsigned(0xff80_0123)),
+    );
+    let wide = ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary64(0x7ff4_0000_0000_0001));
+    assert_eq!(
+        ScalarTerm::ieee_float_bits(IeeeFloatFormat::Binary64, wide)
+            .expect("matching format")
+            .integer_value(),
+        Some((
+            IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"),
+            IntegerValue::Unsigned(0x7ff4_0000_0000_0001)
+        )),
+    );
+}

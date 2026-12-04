@@ -295,6 +295,7 @@ data OmegaRootKind {
     case Trait;
     case Const;
     case InstructionEffect;
+    case TraitRefinement;
 }
 
 data OmegaRootSyntax {
@@ -348,6 +349,48 @@ data OmegaBoundaryTraitSyntax {
 
 // An ordinary trait never enters the boundary-service directory. Its signatures
 // share the parser's requirement arena and retain their source-owned range.
+// A refinement restricts an existing trait. Its members refer to inherited
+// operations and never declare new callable signatures.
+data OmegaRefinementModality {
+    case Inherited;
+    case May;
+    case Must;
+    case Never;
+}
+data OmegaRefinementAxis {
+    case Ensures;
+    case Reaches;
+    case Suspends;
+    case Blocks;
+    case Terminates;
+    case Other;
+}
+data OmegaRefinedMember {
+    qualifier: OmegaRelativeSpan;
+    target: OmegaRelativeSpan;
+    wildcard: i32;
+    first_predicate: i32;
+    predicate_count: i32;
+    reach_clause: i32;
+    suspends: OmegaRefinementModality;
+    blocks: OmegaRefinementModality;
+    may_diverge: i32;
+    start: i32;
+    end: i32;
+}
+data OmegaTraitRefinementSyntax {
+    name: OmegaRelativeSpan;
+    base_type: i32;
+    first_static_parameter: i32;
+    static_parameter_count: i32;
+    first_member: i32;
+    member_count: i32;
+    is_public: i32;
+    is_boundary: i32;
+    start: i32;
+    end: i32;
+}
+
 data OmegaTraitSyntax {
     first_parent: i32;
     parent_count: i32;
@@ -465,6 +508,7 @@ data OmegaDataMemberKind {
 }
 
 data OmegaGrammarGoal {
+    case StaticValue;
     case SourceUnit;
     case AppliedOperand;
 }
@@ -474,6 +518,7 @@ data OmegaTypeConsumer {
     case StaticCallOperand;
     case ExpressionOperand;
     case ImplementationTrait;
+    case RefinementBase;
     case AliasTarget;
     case Argument;
     case ArrayElement;
@@ -560,7 +605,29 @@ data OmegaTypeArrayFrame {
     length_end: i32;
 }
 
+// Source schema identities are u64 numbers, independent of storage offsets and
+// runtime discriminants. A zero end marks an unnumbered member (including
+// when another member explicitly has identity #0).
+data OmegaSchemaIdentity {
+    end: i32;
+    low: i32;
+    high: i32;
+}
+
+data OmegaSchemaScope {
+    case RecordFields;
+    case SumCases;
+    case PayloadFields;
+}
+
+data OmegaNaturalMagnitude {
+    case Value(low: i32, high: i32);
+    case Invalid(offset: i32);
+    case OutOfRange;
+}
+
 data OmegaDataFieldSyntax {
+    identity: OmegaSchemaIdentity;
     name: OmegaRelativeSpan;
     type_reference: i32;
     start: i32;
@@ -568,6 +635,7 @@ data OmegaDataFieldSyntax {
 }
 
 data OmegaDataCaseSyntax {
+    identity: OmegaSchemaIdentity;
     name: OmegaRelativeSpan;
     first_payload_field: i32;
     payload_field_count: i32;
@@ -627,6 +695,7 @@ data OmegaPredicateDirection {
 }
 
 data OmegaRequirementSyntax {
+    label: OmegaRelativeSpan;
     direction: OmegaPredicateDirection;
     expression: i32;
     start: i32;
@@ -1179,6 +1248,9 @@ data OmegaMachineSyntax {
     clause_count: i32;
     is_public: i32;
     is_bodyless: i32;
+    // Build lookup can retain only the braces and header of a free machine.
+    // Its executable body is checked by the Product compilation.
+    deferred_body: OmegaRelativeSpan;
     is_boundary: i32;
     has_target: i32;
     target: OmegaRelativeSpan;
@@ -1209,6 +1281,7 @@ data OmegaParseDiagnosticCode {
     case ExpectedDataProperty;
     case ExpectedDataPropertyEnd;
     case ExpectedDataMemberOrEnd;
+    case InvalidSchemaIdentity;
     case ExpectedDataCaseName;
     case ExpectedDataCaseEnd;
     case ExpectedDataPayloadFieldOrEnd;
@@ -1324,6 +1397,7 @@ data OmegaParserResource {
     case PathMembers;
     case DataMembers;
     case TypeNodes;
+    case RefinementMembers;
     case TypeDomains;
     case TypeDepth;
     case ExpressionDepth;
@@ -1443,6 +1517,7 @@ data OmegaParser {
     nested_type_depth: i32;
     nested_type_frames: [OmegaNestedTypeFrame; 128];
     applied_type: i32;
+    static_value_ready: i32;
     selector_alias: OmegaRelativeSpan;
     selector_member: OmegaRelativeSpan;
     sources: OmegaSourceSet;
@@ -1469,6 +1544,12 @@ data OmegaParser {
     static_parameter_count: i32;
     // Both trait kinds publish one distinct root, after the whole body closes.
     pending_trait: OmegaTraitSyntax;
+    refinements: [OmegaTraitRefinementSyntax; 4096];
+    refinement_count: i32;
+    refined_members: [OmegaRefinedMember; 16384];
+    refined_member_count: i32;
+    refinement_first_member: i32;
+    refinement_base: i32;
     pending_trait_is_boundary: i32;
     callable_signatures: [OmegaCallableSignatureSyntax; 16384];
     boundary_trait_count: i32;
@@ -1617,6 +1698,7 @@ data OmegaParser {
     data_first_case: i32;
     data_first_requirement: i32;
     requirement_start: i32;
+    requirement_label: OmegaRelativeSpan;
     requirement_owner: OmegaRequirementOwner;
     predicate_direction: OmegaPredicateDirection;
     data_is_public: i32;
@@ -1643,7 +1725,10 @@ data OmegaParser {
     type_required_nodes: i32;
     type_array_emit_index: i32;
     case_start: i32;
-    case_keyword_end: i32;
+    member_identity: OmegaSchemaIdentity;
+    member_start: i32;
+    case_identity: OmegaSchemaIdentity;
+    case_keyword: OmegaRelativeSpan;
     case_name_start: i32;
     case_name_end: i32;
     case_body_end: i32;
@@ -1686,6 +1771,7 @@ data OmegaParser {
     machine_clause_subject_member_count: i32;
     machine_clause_start: i32;
     machine_is_bodyless: i32;
+    deferred_body: OmegaRelativeSpan;
     machine_is_boundary: i32;
     machine_parameter_is_const: i32;
     machine_parameter_is_leading_mutable: i32;
@@ -1820,6 +1906,7 @@ data OmegaParser {
     // Streaming multi-unit parse mode resets syntax arenas after each
     // completed top-level declaration and accumulates totals here.
     streaming: i32;
+    defer_free_bodies: i32;
     stream_unit_count: i32;
     stream_root_count: i32;
     stream_machine_count: i32;

@@ -49,7 +49,7 @@ pub(super) fn is_recovery_candidate(
             register
                 .scalar_type
                 .as_integer()
-                .is_some_and(|integer| matches!(integer.bits(), Some(8 | 16 | 32 | 64 | 128)))
+                .is_some_and(|integer| matches!(integer.bits(), Some(8 | 16 | 32 | 64 | 128 | 256)))
                 || body
                     .blocks
                     .instruction_block(instruction)

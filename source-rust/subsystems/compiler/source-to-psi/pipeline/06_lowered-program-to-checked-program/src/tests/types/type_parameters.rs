@@ -379,6 +379,7 @@ fn lowered(machines: Vec<Shape>, contracts: &[u64]) -> crate::lowering::Elaborat
         signatures.push(Signature {
             membership_requires: Vec::new(),
             membership_ensures: Vec::new(),
+            termination_premises: Vec::new(),
             content_ensures: Vec::new(),
             operational: Default::default(),
             parameters: machine.parameters,
@@ -700,6 +701,7 @@ fn rigid_result_transport(
         signatures.push(Signature {
             membership_requires: Vec::new(),
             membership_ensures: Vec::new(),
+            termination_premises: Vec::new(),
             content_ensures: Vec::new(),
             operational: Default::default(),
             parameters: vec![input_type],
@@ -1039,6 +1041,7 @@ fn a_real_helper_cannot_supply_an_unresolved_requirements_service_reach() {
         signatures.push(Signature {
             membership_requires: Vec::new(),
             membership_ensures: Vec::new(),
+            termination_premises: Vec::new(),
             content_ensures: Vec::new(),
             operational: Default::default(),
             parameters: Vec::new(),
@@ -3977,5 +3980,50 @@ fn const_conformance_parameter_mismatch_rejects_with_selected_implementations() 
                 .detail
                 .contains("these types select different implementations"),
         "{refusal:?}"
+    );
+}
+
+#[test]
+fn an_explicit_instance_fills_a_callback_binder_sized_by_its_owners_const() {
+    // `CountedCallback<Count>` sizes the binder by `apply`'s own `Count`. The
+    // binder header resolves that argument, the explicit `measure::<FOUR>`
+    // matches it, and `apply`'s generic body reads it as the form's input.
+    let source = r#"
+const FOUR: u64 = 4;
+const TWO: u64 = 2;
+machine measure<'borrow, const Length: u64>(value: @'borrow [u8; Length]) -> u64 { Length }
+data CountedCallback<const Count: u64> = machine(value: @[u8; Count]) -> u64;
+machine apply<const Count: u64, const Callback: CountedCallback<Count>>(value: @[u8; Count]) -> u64
+{ Callback(value) }
+machine main() -> bool {
+    let four: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let two: [u8; 2] = [5u8, 6u8];
+    let first: u64 = apply::<FOUR, measure::<FOUR>>(@four);
+    let second: u64 = apply::<TWO, measure::<TWO>>(@two);
+    first == second
+}
+"#;
+    let verdicts = judge_prepared_source(source);
+    assert!(
+        !verdicts.is_empty()
+            && verdicts
+                .iter()
+                .all(|verdict| matches!(verdict, Ok(RouteVerdict::Accepted(_)))),
+        "{verdicts:?}"
+    );
+    let unapplied = source
+        .replace("measure::<FOUR>>", "measure>")
+        .replace("measure::<TWO>>", "measure>");
+    let errors = crate::preparation::prepare_typed_trees(
+        crate::tests::boundary_calls::typed(&unapplied),
+        &[],
+        &[],
+    )
+    .expect_err("a generic machine does not fill a non-generic binder unapplied");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("its static parameters do not match")),
+        "{errors:?}"
     );
 }

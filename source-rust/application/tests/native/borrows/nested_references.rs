@@ -2,6 +2,36 @@
 //! recovers the inner reference and its own backing.
 use super::{Program, READ, UPGRADE};
 
+#[test]
+fn copying_through_incoming_references_selects_each_named_field() {
+    let program = Program::new(
+        r#"
+public data Pair<'a> { left: @'a u16; right: @'a u16; }
+public data Choices<'a> { first: @'a Pair<'a>; second: @'a Pair<'a>; }
+
+public data Envelope<'a> { choices: @'a Choices<'a>; }
+
+machine selected<'a>(input: @Envelope<'a>) -> u16 {
+    let value: @'a u16 = input.choices.second.right;
+    $value
+}
+machine main() crashes? Trap {
+    let first: u16 = 11;
+    let other: u16 = 23;
+    let expected: u16 = 37;
+    let a: Pair = Pair { left: @first, right: @other };
+    let b: Pair = Pair { left: @other, right: @expected };
+    let choices: Choices = Choices { first: @a, second: @b };
+    let envelope: Envelope = Envelope { choices: @choices };
+    transition selected(@envelope) == 37 { true -> {}, false -> wrong() }
+    machine wrong() crashes? Trap { crash Trap; }
+}"#,
+        &[],
+    );
+    program.assert_psi_returns();
+    program.assert_native_returns();
+}
+
 fn inspect(formation: &str, grants: &[&str]) -> Program {
     let source = format!(
         r#"

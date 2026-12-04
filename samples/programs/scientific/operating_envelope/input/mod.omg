@@ -1,0 +1,108 @@
+use {omega}/language/core/numeric_conversion.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+
+// A complete newline-terminated packet of at most 26 signed decimal integers.
+// Magnitudes are checked before multiplication, so hostile input cannot wrap.
+public data Packet {
+    values: [i32; 26];
+    count: i32 in |numeric_policy|::Wrapping;
+    valid: bool;
+}
+public machine parse(packet: @mutable Packet, bytes: @[u8; 256]) terminates? {
+    packet.count = 0 as + |numeric_policy|::Wrapping;
+    packet.valid = false;
+    transition { _ -> scan(packet, bytes, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, false, false) }
+    machine scan(packet: @mutable Packet, bytes: @[u8; 256], cursor: i32 in |numeric_policy|::Wrapping,
+               value: i32 in |numeric_policy|::Wrapping, negative: bool, started: bool) terminates? {
+        transition cursor >= 0 && cursor < 256 {
+            true -> byte(packet, bytes, cursor, value, negative, started),
+            _ -> done()
+        }
+    }
+    machine byte(packet: @mutable Packet, bytes: @[u8; 256], cursor: i32 in |numeric_policy|::Wrapping,
+               value: i32 in |numeric_policy|::Wrapping, negative: bool, started: bool) terminates? {
+        let character: i32 = |numeric_conversion|::widen_u8_to_i32(bytes[cursor as - |numeric_policy|::Wrapping]);
+        transition character {
+            10 -> finish(packet, value, negative, started),
+            32 -> separate(packet, bytes, cursor, value, negative, started),
+            45 -> sign(packet, bytes, cursor, value, negative, started),
+            _ -> digit(packet, bytes, cursor, value, negative, character)
+        }
+    }
+    machine sign(packet: @mutable Packet, bytes: @[u8; 256], cursor: i32 in |numeric_policy|::Wrapping,
+               value: i32 in |numeric_policy|::Wrapping, negative: bool, started: bool) terminates? {
+        transition started || negative {
+            true -> done(),
+            _ -> scan(packet, bytes, cursor + 1, value, true, false)
+        }
+    }
+    machine digit(packet: @mutable Packet, bytes: @[u8; 256], cursor: i32 in |numeric_policy|::Wrapping,
+                value: i32 in |numeric_policy|::Wrapping, negative: bool, character: i32) terminates? {
+        transition character >= 48 && character <= 57 && value <= 10000000 {
+            true -> accumulate(packet, bytes, cursor, value, negative, character),
+            _ -> done()
+        }
+    }
+    machine accumulate(packet: @mutable Packet, bytes: @[u8; 256], cursor: i32 in |numeric_policy|::Wrapping,
+                     value: i32 in |numeric_policy|::Wrapping, negative: bool, character: i32) terminates? {
+        let next: i32 in |numeric_policy|::Wrapping = value * 10 + (character as + |numeric_policy|::Wrapping) - 48;
+        transition next <= 100000000 {
+            true -> scan(packet, bytes, cursor + 1, next, negative, true),
+            _ -> done()
+        }
+    }
+    machine separate(packet: @mutable Packet, bytes: @[u8; 256], cursor: i32 in |numeric_policy|::Wrapping,
+                   value: i32 in |numeric_policy|::Wrapping, negative: bool, started: bool) terminates? {
+        transition started {
+            true -> store(packet, bytes, cursor, value, negative),
+            _ -> blank(packet, bytes, cursor, negative)
+        }
+    }
+    machine blank(packet: @mutable Packet, bytes: @[u8; 256], cursor: i32 in |numeric_policy|::Wrapping, negative: bool) terminates? {
+        transition negative {
+            true -> done(),
+            _ -> scan(packet, bytes, cursor + 1, 0 as + |numeric_policy|::Wrapping, false, false)
+        }
+    }
+    machine store(packet: @mutable Packet, bytes: @[u8; 256], cursor: i32 in |numeric_policy|::Wrapping,
+                value: i32 in |numeric_policy|::Wrapping, negative: bool) terminates? {
+        let ok: bool = append(packet, value, negative);
+        transition ok {
+            true -> scan(packet, bytes, cursor + 1, 0 as + |numeric_policy|::Wrapping, false, false),
+            _ -> done()
+        }
+    }
+    machine finish(packet: @mutable Packet, value: i32 in |numeric_policy|::Wrapping, negative: bool, started: bool) {
+        transition started {
+            true -> final_value(packet, value, negative),
+            _ -> empty_tail(packet, negative)
+        }
+    }
+    machine final_value(packet: @mutable Packet, value: i32 in |numeric_policy|::Wrapping, negative: bool) {
+        packet.valid = append(packet, value, negative);
+    }
+    machine empty_tail(packet: @mutable Packet, negative: bool) { packet.valid = !negative; }
+    machine done() { }
+}
+machine append(packet: @mutable Packet, value: i32 in |numeric_policy|::Wrapping, negative: bool) -> bool {
+    transition packet.count >= 0 && packet.count < 26 {
+        true -> write(packet, value, negative),
+        _ -> false
+    }
+    machine write(packet: @mutable Packet, value: i32 in |numeric_policy|::Wrapping, negative: bool) -> bool {
+        transition negative {
+            true -> minus(packet, value),
+            _ -> plus(packet, value)
+        }
+    }
+    machine minus(packet: @mutable Packet, value: i32 in |numeric_policy|::Wrapping) -> bool {
+        packet.values[packet.count as - |numeric_policy|::Wrapping] = (0 - value) as - |numeric_policy|::Wrapping;
+        packet.count = packet.count + 1;
+        true
+    }
+    machine plus(packet: @mutable Packet, value: i32 in |numeric_policy|::Wrapping) -> bool {
+        packet.values[packet.count as - |numeric_policy|::Wrapping] = value as - |numeric_policy|::Wrapping;
+        packet.count = packet.count + 1;
+        true
+    }
+}

@@ -281,7 +281,27 @@ impl<'scope> Initializers<'scope> {
             .map(|scope| (scope.target.as_str(), scope.facts.as_ref()))
             .collect::<Vec<_>>();
         let plan = round.calls().plan_entry(symbol, entry, &[])?;
-        let mut invocation = round.calls().demand_entry(&plan, judged)?;
+        let mut invocation = match round.calls().demand_entry(&plan, judged) {
+            Ok(invocation) => invocation,
+            Err(initial_err) => {
+                if !self.providers.build.is_empty() || !self.providers.defaults.is_empty() {
+                    let defaults: Vec<_> = self
+                        .providers
+                        .defaults
+                        .iter()
+                        .flat_map(|wrapper| wrapper.selections.iter().cloned())
+                        .collect();
+                    round.calls().prepare_planned_with_providers(
+                        &plan,
+                        self.providers.targets,
+                        self.providers.build,
+                        &defaults,
+                    )?
+                } else {
+                    return Err(initial_err);
+                }
+            }
+        };
         use crate::compile_time_invocations::PreparedBuildMachineEntry;
         let dispatch = super::providers::bind(
             &format!("constant `{}`", program.symbols.name(symbol)),

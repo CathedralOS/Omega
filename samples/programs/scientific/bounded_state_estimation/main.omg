@@ -1,0 +1,108 @@
+use domain/filter/filter.omg;
+use domain/matrix/matrix.omg;
+use io/input/input.omg;
+use io/trace/trace.omg;
+use {omega}/language/core/float_operations.omg;
+use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/process_exit.omg;
+use {system}/console.omg;
+// Expected exit: 64 (empty stdin is a missing configuration).
+// A complete stream application.
+data Main { filter: |filter|::Filter; line: [u8; 16]; }
+machine main(main: @mutable Main) blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+    let result: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable main.line[..]);
+    transition result {
+        |console|::LineReadResult::LineComplete { count } -> blocks? header(main, count),
+        _ -> bad_input(main)
+    }
+    machine header(main: @mutable Main, count: u64) blocks? terminates? {
+        transition |input|::configuration(@main.line, count) {
+            true -> blocks? configure(main),
+            false -> bad_input(main)
+        }
+    }
+    machine configure(main: @mutable Main) blocks? terminates? {
+        |filter|::initialize(@mutable main.filter, |input|::unsigned_value(main.line[2]), |input|::unsigned_value(main.line[4]), |input|::unsigned_value(main.line[6]));
+        |console|::Console::write_line("IND06 millionths: step position velocity p00 p01 p10 p11 innovation variance policy");
+        transition { _ -> blocks? read(main, 0) }
+    }
+    machine read(main: @mutable Main, step: u64) requires step <= 8 blocks? terminates? {
+        let result: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable main.line[..]);
+        transition result {
+            |console|::LineReadResult::LineComplete { count } -> blocks? capacity(main, step, count),
+            |console|::LineReadResult::EndOfInput { count } -> end(main, step, count),
+            _ -> bad_input(main)
+        }
+    }
+    machine end(main: @mutable Main, step: u64, count: u64) terminates? {
+        transition count == 0 && step > 0 {
+            true -> success(main),
+            false -> bad_input(main)
+        }
+    }
+    machine capacity(main: @mutable Main, step: u64, count: u64) requires step <= 8 blocks? terminates? {
+        transition step < 8 {
+            true -> blocks? row(main, step + 1, count),
+            false -> limit(main)
+        }
+    }
+    machine row(main: @mutable Main, step: u64, count: u64) requires step <= 8 blocks? terminates? {
+        transition count == 2 && main.line[0] == 77 && main.line[1] == 10 {
+            true -> blocks? missing(main, step),
+            false -> blocks? measurement(main, step, count)
+        }
+    }
+    machine measurement(main: @mutable Main, step: u64, count: u64) requires step <= 8 blocks? terminates? {
+        transition |input|::reading(@main.line, count) {
+            true -> blocks? numeric(main, step),
+            false -> bad_input(main)
+        }
+    }
+    machine numeric(main: @mutable Main, step: u64) requires step <= 8 blocks? terminates? {
+        |filter|::predict(@mutable main.filter);
+        let accepted: bool = |filter|::observe(@mutable main.filter, |input|::measured_value(@main.line), main.line[0] == 80);
+        transition accepted { true -> blocks? checked(main, step), false -> singular(main, step) }
+    }
+    machine missing(main: @mutable Main, step: u64) requires step <= 8 blocks? terminates? {
+        |filter|::predict(@mutable main.filter);
+        transition { _ -> blocks? checked(main, step) }
+    }
+    machine checked(main: @mutable Main, step: u64) requires step <= 8 blocks? terminates? {
+        transition |matrix|::covariance_valid(main.filter.covariance)
+            && |float_operations|::F64::is_finite(main.filter.estimate.position) && |float_operations|::F64::is_finite(main.filter.estimate.velocity) {
+            true -> blocks? output(main, step),
+            false -> invariant(main)
+        }
+    }
+    machine output(main: @mutable Main, step: u64) requires step <= 8 blocks? terminates? {
+        |trace|::emit(@main.filter, step);
+        transition { _ -> blocks? read(main, step) }
+    }
+    machine singular(main: @mutable Main, step: u64) requires step <= 8 terminates? {
+        |trace|::emit(@main.filter, step);
+        |console|::Console::write_line("ERROR singular innovation covariance");
+        |process_exit|::ProcessExit::exit_process(65);
+    }
+    machine bad_input(main: @mutable Main) terminates? {
+        |console|::Console::write_line("ERROR input: expected C [1..3] [0..3] [0..3], then P/V signed digit or M; LF required");
+        |process_exit|::ProcessExit::exit_process(64);
+    }
+    machine limit(main: @mutable Main) terminates? {
+        |console|::Console::write_line("ERROR capacity: at most eight observations");
+        |process_exit|::ProcessExit::exit_process(66);
+    }
+    machine invariant(main: @mutable Main) terminates? {
+        |console|::Console::write_line("ERROR covariance or estimate invariant");
+        |process_exit|::ProcessExit::exit_process(67);
+    }
+    machine success(main: @mutable Main) terminates? {
+        |console|::Console::write_line("DONE covariance symmetric and positive semidefinite");
+        |process_exit|::ProcessExit::exit_process(0);
+    }
+}
+
+// The entry owns ordinary local state; selection supplies no context.
+machine entry_start() blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+    let mutable entry_storage: Main;
+    blocks? main(@mutable entry_storage);
+}

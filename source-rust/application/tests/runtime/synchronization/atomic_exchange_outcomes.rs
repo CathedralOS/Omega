@@ -4,9 +4,9 @@
 use super::program;
 
 const OBSERVING: &str =
-    include_str!("../../../../../samples/cli/facts/extended/atomic_compare_exchange_once/main.omg");
+    include_str!("../../../../../samples/spec/language/atomic_compare_exchange_once/main.omg");
 const RETAINING: &str = include_str!(
-    "../../../../../samples/cli/facts/extended/atomic_try_exchange_once/local/main.omg"
+    "../../../../../samples/spec/language/atomic_try_exchange_once/local/main.omg"
 );
 
 #[test]

@@ -1,0 +1,131 @@
+use geometry/mod.omg;
+use {omega}/language/core/float_operations.omg;
+use {omega}/language/core/process_authority.omg;
+use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+
+// Integer text emission uses the existing byte provider; decimal coordinates
+// and areas are emitted in micro-units, with truncation error below one unit.
+public machine integer(value: i32) reaches |process_authority|::StandardOutput
+invokes |console|::Console terminates?
+{
+    transition value < 0 {
+        true -> negative(value as i32 + |numeric_policy|::Wrapping),
+        _ -> digits(value as i32 + |numeric_policy|::Wrapping, 1000000000 as + |numeric_policy|::Wrapping, false)
+    }
+    machine negative(value: i32 in |numeric_policy|::Wrapping) terminates? {
+        |console|::Console::write_byte(45);
+        transition { _ -> digits(0 - value, 1000000000 as + |numeric_policy|::Wrapping, false) }
+    }
+    machine digits(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, started: bool) terminates? {
+        transition divisor > 0 {
+            true -> quotient(value, divisor, started),
+            _ -> done()
+        }
+    }
+    machine quotient(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, started: bool) terminates? {
+        let digit: i32 in |numeric_policy|::Wrapping = value / divisor;
+        transition digit != 0 || started || divisor == 1 {
+            true -> emit(value, divisor, digit),
+            _ -> digits(value, divisor / 10, false)
+        }
+    }
+    machine emit(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, digit: i32 in |numeric_policy|::Wrapping) terminates? {
+        |console|::Console::write_byte((digit + 48) as - |numeric_policy|::Wrapping);
+        transition divisor > 1 {
+            true -> digits(value % divisor, divisor / 10, true),
+            _ -> done()
+        }
+    }
+    machine done() { }
+}
+public machine micro(value: f64) reaches |process_authority|::StandardOutput
+invokes |console|::Console terminates?
+{
+    let converted: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(value * 1000000.0);
+    integer(converted as - |numeric_policy|::Saturating);
+}
+public machine report(envelope: @|mod|::Envelope) reaches |process_authority|::StandardOutput
+invokes |console|::Console terminates?
+{
+    transition envelope.count == 0 {
+        true -> empty(envelope),
+        _ -> window(envelope)
+    }
+    machine empty(envelope: @|mod|::Envelope) terminates? {
+        |console|::Console::write_line("status empty-in-window");
+        transition { _ -> summary(envelope) }
+    }
+    machine window(envelope: @|mod|::Envelope) terminates? {
+        transition envelope.window_active {
+            true -> limited(envelope),
+            _ -> bounded(envelope)
+        }
+    }
+    machine limited(envelope: @|mod|::Envelope) terminates? {
+        |console|::Console::write_line("status window-limited-unboundedness-undetermined");
+        transition { _ -> summary(envelope) }
+    }
+    machine bounded(envelope: @|mod|::Envelope) terminates? {
+        |console|::Console::write_line("status bounded");
+        transition { _ -> summary(envelope) }
+    }
+    machine summary(envelope: @|mod|::Envelope) terminates? {
+        |console|::Console::write("vertices "); integer(envelope.count as - |numeric_policy|::Wrapping as i32); |console|::Console::write_byte(10);
+        // Split area at its integral part: the maximum 40000 square units
+        // cannot fit in i32 micro-units as a single number.
+        let whole: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(envelope.area);
+        |console|::Console::write("area_whole "); integer(whole as - |numeric_policy|::Saturating); |console|::Console::write_byte(10);
+        |console|::Console::write("area_fraction_micro ");
+        micro(envelope.area - |float_operations|::F64::from_i32(whole as - |numeric_policy|::Saturating)); |console|::Console::write_byte(10);
+        transition { _ -> scan_vertex(envelope, 0 as + |numeric_policy|::Wrapping) }
+    }
+    machine scan_vertex(envelope: @|mod|::Envelope, index: i32 in |numeric_policy|::Wrapping) terminates? {
+        transition index >= 0 && index < envelope.count && index < 32 {
+            true -> emit_vertex(envelope, index),
+            _ -> done()
+        }
+    }
+    machine emit_vertex(envelope: @|mod|::Envelope, index: i32 in |numeric_policy|::Wrapping) terminates? {
+        |console|::Console::write("vertex "); integer(index as - |numeric_policy|::Wrapping); |console|::Console::write_byte(32);
+        micro(envelope.x[index as - |numeric_policy|::Wrapping]); |console|::Console::write_byte(32); micro(envelope.y[index as - |numeric_policy|::Wrapping]); |console|::Console::write_byte(10);
+        transition { _ -> certificate(envelope, index, 0 as + |numeric_policy|::Wrapping) }
+    }
+    machine certificate(
+        envelope: @|mod|::Envelope,
+        vertex: i32 in |numeric_policy|::Wrapping,
+        constraint: i32 in |numeric_policy|::Wrapping
+    ) terminates? {
+        transition vertex >= 0 && vertex < 32 && constraint >= 0 && constraint < envelope.constraints && constraint < 8 {
+            true -> residual(envelope, vertex, constraint),
+            _ -> next_vertex(envelope, vertex)
+        }
+    }
+    machine residual(
+        envelope: @|mod|::Envelope,
+        vertex: i32 in |numeric_policy|::Wrapping,
+        constraint: i32 in |numeric_policy|::Wrapping
+    ) terminates? {
+        let residual: f64 = envelope.a[constraint as - |numeric_policy|::Wrapping] * envelope.x[vertex as - |numeric_policy|::Wrapping]
+                         + envelope.b[constraint as - |numeric_policy|::Wrapping] * envelope.y[vertex as - |numeric_policy|::Wrapping] - envelope.limit[constraint as - |numeric_policy|::Wrapping];
+        |console|::Console::write("certificate "); integer(vertex as - |numeric_policy|::Wrapping); |console|::Console::write_byte(32);
+        integer(constraint as - |numeric_policy|::Wrapping); |console|::Console::write_byte(32); micro(residual / 100.0); |console|::Console::write_byte(10);
+        transition residual >= -0.00000001 && residual <= 0.00000001 {
+            true -> active(envelope, vertex, constraint),
+            _ -> certificate(envelope, vertex, constraint + 1)
+        }
+    }
+    machine active(
+        envelope: @|mod|::Envelope,
+        vertex: i32 in |numeric_policy|::Wrapping,
+        constraint: i32 in |numeric_policy|::Wrapping
+    ) terminates? {
+        |console|::Console::write("active "); integer(vertex as - |numeric_policy|::Wrapping); |console|::Console::write_byte(32);
+        integer(constraint as - |numeric_policy|::Wrapping); |console|::Console::write_byte(10);
+        transition { _ -> certificate(envelope, vertex, constraint + 1) }
+    }
+    machine next_vertex(envelope: @|mod|::Envelope, vertex: i32 in |numeric_policy|::Wrapping) terminates? {
+        transition { _ -> scan_vertex(envelope, vertex + 1) }
+    }
+    machine done() { }
+}

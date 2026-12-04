@@ -19,6 +19,11 @@ use symbols::{SymbolHandle, SymbolKind};
 impl Extend<SymbolHandle> for Capture<'_> {
     fn extend<T: IntoIterator<Item = SymbolHandle>>(&mut self, symbols: T) {
         for symbol in symbols {
+            // An open template call names no declaration itself; its
+            // authored occurrence carries every alternative's selection.
+            if self.completed_open_call(symbol).is_some() {
+                continue;
+            }
             if self
                 .next_authored_symbol
                 .is_some_and(|(target, _)| target == symbol)
@@ -371,6 +376,36 @@ impl TypedReferences for Capture<'_> {
             self.runtime_statement
         }
         .filter(|runtime| runtime.occurrence == occurrence);
+        // A generic template's call left open by an operand of a type
+        // parameter's type selects, per type alternative, the machine that
+        // alternative's read chose. Each is a question of this occurrence.
+        if runtime.is_none()
+            && designation.is_none()
+            && row.target()
+                == AuthoredDeclarationSelectionTarget::LateBound(
+                    AuthoredDeclarationSelectionLateBinding::CheckedCall,
+                )
+            && let Some(scope) = self.expressions.last()
+        {
+            let selected = self
+                .completed_operators
+                .calls(self.owner, scope.expression, occurrence);
+            if !selected.is_empty() {
+                for symbol in selected {
+                    let Some(target) = self.target(symbol) else {
+                        return;
+                    };
+                    self.output.questions.push(RawSelectionQuestion {
+                        lexical_owner: self.owner,
+                        occurrence,
+                        role,
+                        target,
+                        designation: None,
+                    });
+                }
+                return;
+            }
+        }
         let target = if let Some(runtime) = runtime {
             if designation.is_some() {
                 self.fail("computed runtime call is also a Product designation");
@@ -496,6 +531,16 @@ impl TypedReferences for Capture<'_> {
         }
     }
     fn callable_use(&mut self, symbol: SymbolHandle) {
+        if let Some(selected) = self.completed_open_call(symbol) {
+            for symbol in selected {
+                self.dependency(
+                    symbol,
+                    RawSelectionRole::Execution,
+                    RawDependencyKind::Invocation,
+                );
+            }
+            return;
+        }
         self.dependency(
             symbol,
             RawSelectionRole::Execution,
@@ -563,5 +608,30 @@ impl TypedReferences for Capture<'_> {
             RawSelectionRole::Execution,
             RawDependencyKind::Layout,
         );
+    }
+}
+
+impl Capture<'_> {
+    /// The machines this form's reads selected for the call now being
+    /// walked, when its generic template left the call open. `None` for any
+    /// other symbol, so a missing target elsewhere still reaches admission.
+    fn completed_open_call(&self, symbol: SymbolHandle) -> Option<Vec<SymbolHandle>> {
+        if symbol.is_valid() {
+            return None;
+        }
+        let scope = self.expressions.last()?;
+        let ExpressionNode::Call(call) = self.typed.expression_table.expression(scope.expression)
+        else {
+            return None;
+        };
+        if call.target_symbol.is_valid() {
+            return None;
+        }
+        let selected = self.completed_operators.calls(
+            self.owner,
+            scope.expression,
+            call.authored_call_selection?,
+        );
+        (!selected.is_empty()).then_some(selected)
     }
 }

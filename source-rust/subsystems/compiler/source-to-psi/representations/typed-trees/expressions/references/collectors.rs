@@ -355,7 +355,7 @@ pub fn collect_selected_program_type_occurrences(
 pub fn collect_layout_type_occurrences(
     program: &TypedTrees,
 ) -> (Vec<TypeOccurrence>, Vec<TypeOccurrence>) {
-    let occurrences = type_occurrences_in(program, &DeclarationSelection::default());
+    let occurrences = type_occurrences_with(program, &DeclarationSelection::default(), true);
     let mut recasts = Vec::new();
     for occurrence in &occurrences.seen_expressions.rows {
         let ExpressionNode::Cast(cast) = program.expression_table.expression(occurrence.reference)
@@ -391,8 +391,17 @@ pub(super) fn type_occurrences_in(
     program: &TypedTrees,
     selection: &DeclarationSelection,
 ) -> TypeOccurrences {
+    type_occurrences_with(program, selection, false)
+}
+
+fn type_occurrences_with(
+    program: &TypedTrees,
+    selection: &DeclarationSelection,
+    skip_published_data_layouts: bool,
+) -> TypeOccurrences {
     let mut occurrences = TypeOccurrences {
         selection: selection.clone(),
+        skip_published_data_layouts,
         ..TypeOccurrences::default()
     };
     visit_program(program, &mut occurrences);
@@ -443,6 +452,10 @@ pub fn collect_program_application_occurrences(
 pub(super) struct TypeOccurrences {
     pub(super) selection: DeclarationSelection,
     pub(super) skip_proof_operands: bool,
+    /// A layout inventory reads what the program writes. A plan already
+    /// installed on a data declaration is a result of that inventory, not a
+    /// storage type the declaration writes.
+    pub(super) skip_published_data_layouts: bool,
     pub(super) owner: SymbolHandle,
     pub(super) outer_owners: Vec<SymbolHandle>,
     pub(super) types: Vec<TypeOccurrence>,
@@ -492,6 +505,10 @@ impl Extend<SymbolHandle> for TypeOccurrences {
 }
 
 impl TypedReferences for TypeOccurrences {
+    fn published_data_layouts(&self) -> bool {
+        !self.skip_published_data_layouts && self.derived_declaration_references()
+    }
+
     fn applied_data_members(&mut self, program: &TypedTrees, reference: TypeReferenceHandle) {
         if self.operand_owners_only {
             visit_applied_data_members(program, self, reference);

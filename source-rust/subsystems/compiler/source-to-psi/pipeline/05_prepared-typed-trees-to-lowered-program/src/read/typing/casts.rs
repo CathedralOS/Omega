@@ -130,6 +130,11 @@ impl Program<'_> {
             if let Some(fixed) = self.view_fixed_array(id, slots, cast, expected, source)? {
                 return Ok(fixed);
             }
+            if access == ReferenceAccess::Shared
+                && let Some(window) = self.window_recast(id, slots, cast, expected, source)?
+            {
+                return Ok(window);
+            }
             if fixed_window {
                 return unserved(
                     "exclusive storage view without establishment and handback evidence",

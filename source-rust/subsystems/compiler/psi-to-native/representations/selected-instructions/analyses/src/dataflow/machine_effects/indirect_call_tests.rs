@@ -110,6 +110,7 @@ pub(crate) fn selected_call(
                     output: 1,
                 },
                 ownership: Vec::new(),
+                inlined_from_callee: false,
             }],
             normalized_foreign_calls: Vec::new(),
             memory_accesses: Vec::new(),

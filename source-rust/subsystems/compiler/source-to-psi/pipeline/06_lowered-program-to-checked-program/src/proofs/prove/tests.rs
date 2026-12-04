@@ -24,6 +24,29 @@ fn result_searches_carry_the_spent_proof_allowance_forward_once() {
     assert_eq!(activity.exhausted_steps, EXHAUSTED_SCOPE_ALLOWANCE);
 }
 
+// A case branch restarts bound searches its parent still has open, so the
+// nesting, not only the step count, needs a limit. A goal opened at that
+// limit is a resource limit: it is not proved and not reported as false.
+#[test]
+fn a_goal_opened_at_the_search_depth_limit_is_a_resource_limit() {
+    let context = PropositionContext::default();
+    let values = IdTable::<ValueId, ValueRow>::default();
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &[], &[], &values, &mut activity);
+    prover.search_depth = SEARCH_DEPTH_LIMIT;
+    assert!(matches!(
+        prover.prove(&Proposition::Truth),
+        Err(reason) if reason == SEARCH_DEPTH_EXHAUSTED
+    ));
+    assert!(prover.steps_exhausted());
+    assert_eq!(prover.search_depth, SEARCH_DEPTH_LIMIT);
+
+    prover.search_depth = 0;
+    prover.prove(&Proposition::Truth).unwrap();
+    assert!(!prover.steps_exhausted());
+    assert_eq!(prover.search_depth, 0);
+}
+
 mod exact_fact_index {
     use super::*;
 

@@ -1,0 +1,123 @@
+use terrain/raster/raster.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+
+// Dijkstra over max(path height), using a bounded linear priority scan.
+// Strict improvement and ascending cell scan fix ties reproducibly. Each
+// interior parent was settled earlier, so equal-height plateaus cannot cycle.
+public machine fill(raster: @mutable |raster|::Raster) -> bool terminates? {
+    transition { _ -> initialize(raster, 0 as + |numeric_policy|::Wrapping) }
+    machine initialize(raster: @mutable |raster|::Raster, index: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        transition index >= 0 && index < 25 {
+            true -> initialize_cell(raster, index),
+            _ -> scan(raster, 0 as + |numeric_policy|::Wrapping, (0 - 1) as + |numeric_policy|::Wrapping, 99 as + |numeric_policy|::Wrapping)
+        }
+    }
+    machine initialize_cell(raster: @mutable |raster|::Raster, index: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        raster.settled[index as - |numeric_policy|::Wrapping] = false;
+        raster.volumes[index as - |numeric_policy|::Wrapping] = 0 as + |numeric_policy|::Wrapping;
+        raster.parents[index as - |numeric_policy|::Wrapping] = index;
+        raster.outlets[index as - |numeric_policy|::Wrapping] = index;
+        transition index / 5 == 0 || index / 5 == 4 || index % 5 == 0 || index % 5 == 4 {
+            true -> initialize_boundary(raster, index),
+            _ -> interior(raster, index)
+        }
+    }
+    machine initialize_boundary(raster: @mutable |raster|::Raster, index: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        raster.filled[index as - |numeric_policy|::Wrapping] = raster.heights[index as - |numeric_policy|::Wrapping];
+        transition { _ -> initialize(raster, index + 1) }
+    }
+    machine interior(raster: @mutable |raster|::Raster, index: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        raster.filled[index as - |numeric_policy|::Wrapping] = 99 as + |numeric_policy|::Wrapping;
+        transition { _ -> initialize(raster, index + 1) }
+    }
+    machine scan(raster: @mutable |raster|::Raster, index: i32 in |numeric_policy|::Wrapping,
+               best: i32 in |numeric_policy|::Wrapping, level: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        transition index >= 0 && index < 25 {
+            true -> candidate(raster, index, best, level),
+            _ -> selected(raster, best)
+        }
+    }
+    machine candidate(raster: @mutable |raster|::Raster, index: i32 in |numeric_policy|::Wrapping,
+                    best: i32 in |numeric_policy|::Wrapping, level: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        let cost: i32 in |numeric_policy|::Wrapping = raster.filled[index as - |numeric_policy|::Wrapping];
+        let done: bool = raster.settled[index as - |numeric_policy|::Wrapping];
+        transition !done && cost < level {
+            true -> scan(raster, index + 1, index, cost),
+            _ -> scan(raster, index + 1, best, level)
+        }
+    }
+    machine selected(raster: @mutable |raster|::Raster, best: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        transition best >= 0 && best < 25 {
+            true -> settle(raster, best),
+            _ -> true
+        }
+    }
+    machine settle(raster: @mutable |raster|::Raster, best: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        raster.settled[best as - |numeric_policy|::Wrapping] = true;
+        transition { _ -> neighbors(raster, best, 0 as + |numeric_policy|::Wrapping) }
+    }
+    machine neighbors(raster: @mutable |raster|::Raster, best: i32 in |numeric_policy|::Wrapping,
+                    index: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        transition index >= 0 && index < 25 && best >= 0 && best < 25 {
+            true -> adjacent(raster, best, index),
+            _ -> scan(raster, 0 as + |numeric_policy|::Wrapping, (0 - 1) as + |numeric_policy|::Wrapping, 99 as + |numeric_policy|::Wrapping)
+        }
+    }
+    machine adjacent(raster: @mutable |raster|::Raster, best: i32 in |numeric_policy|::Wrapping,
+                   index: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        let adjacent: bool = (index / 5 == best / 5 && (index == best + 1 || best == index + 1))
+            || (index % 5 == best % 5 && (index == best + 5 || best == index + 5));
+        transition adjacent && !raster.settled[index as - |numeric_policy|::Wrapping] {
+            true -> elevation(raster, best, index),
+            _ -> neighbors(raster, best, index + 1)
+        }
+    }
+    machine elevation(raster: @mutable |raster|::Raster, best: i32 in |numeric_policy|::Wrapping,
+                    index: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        let level: i32 in |numeric_policy|::Wrapping = raster.filled[best as - |numeric_policy|::Wrapping];
+        let height: i32 in |numeric_policy|::Wrapping = raster.heights[index as - |numeric_policy|::Wrapping];
+        transition height > level {
+            true -> improve(raster, best, index, height),
+            _ -> improve(raster, best, index, level)
+        }
+    }
+    machine improve(raster: @mutable |raster|::Raster, best: i32 in |numeric_policy|::Wrapping,
+                  index: i32 in |numeric_policy|::Wrapping, level: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        transition level < raster.filled[index as - |numeric_policy|::Wrapping] {
+            true -> update(raster, best, index, level),
+            _ -> neighbors(raster, best, index + 1)
+        }
+    }
+    machine update(raster: @mutable |raster|::Raster, best: i32 in |numeric_policy|::Wrapping,
+                 index: i32 in |numeric_policy|::Wrapping, level: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        raster.filled[index as - |numeric_policy|::Wrapping] = level;
+        raster.parents[index as - |numeric_policy|::Wrapping] = best;
+        raster.outlets[index as - |numeric_policy|::Wrapping] = raster.outlets[best as - |numeric_policy|::Wrapping];
+        transition { _ -> neighbors(raster, best, index + 1) }
+    }
+}
+
+public machine sum_volumes(raster: @mutable |raster|::Raster) -> bool terminates? {
+    raster.total = 0 as + |numeric_policy|::Wrapping;
+    transition { _ -> cell(raster, 0 as + |numeric_policy|::Wrapping) }
+    machine cell(raster: @mutable |raster|::Raster, index: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        transition index >= 0 && index < 25 {
+            true -> label(raster, index),
+            _ -> true
+        }
+    }
+    machine label(raster: @mutable |raster|::Raster, index: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        let outlet: i32 in |numeric_policy|::Wrapping = raster.outlets[index as - |numeric_policy|::Wrapping];
+        let depth: i32 in |numeric_policy|::Wrapping = raster.filled[index as - |numeric_policy|::Wrapping] - raster.heights[index as - |numeric_policy|::Wrapping];
+        transition outlet >= 0 && outlet < 25 && depth >= 0 && depth <= 9 {
+            true -> accumulate(raster, index, outlet, depth),
+            _ -> false
+        }
+    }
+    machine accumulate(raster: @mutable |raster|::Raster, index: i32 in |numeric_policy|::Wrapping,
+                     outlet: i32 in |numeric_policy|::Wrapping, depth: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        raster.volumes[outlet as - |numeric_policy|::Wrapping] = raster.volumes[outlet as - |numeric_policy|::Wrapping] + depth;
+        raster.total = raster.total + depth;
+        transition { _ -> cell(raster, index + 1) }
+    }
+}

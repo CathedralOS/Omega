@@ -1,0 +1,171 @@
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use terrain/model/model.omg;
+machine append_segment(graph: @mutable |model|::Contours, cell_index: u64, first: u64, second: u64) {
+    transition graph.count < 8 && first < 12 && second < 12 {
+        true -> store(graph, cell_index, first, second),
+        false -> failed(graph)
+    }
+    machine store(graph: @mutable |model|::Contours, cell_index: u64, first: u64, second: u64) requires graph.count < 8 requires first < 12 requires second < 12 {
+        graph.owner[graph.count] = cell_index;
+        graph.first[graph.count] = first;
+        graph.second[graph.count] = second;
+        graph.degree[first] = graph.degree[first] + 1;
+        graph.degree[second] = graph.degree[second] + 1;
+        graph.count = graph.count + 1;
+    }
+    machine failed(graph: @mutable |model|::Contours) { graph.valid = false; }
+}
+public machine extract(terrain: @|model|::Terrain, graph: @mutable |model|::Contours) terminates? {
+    graph.valid = true;
+    graph.count = 0;
+    graph.saddles = 0 as + |numeric_policy|::Wrapping;
+    transition { _ -> clear(terrain, graph, 0) }
+    machine clear(terrain: @|model|::Terrain, graph: @mutable |model|::Contours, index: u64) terminates? {
+        transition index < 12 { true -> zero(terrain, graph, index), false -> cell(terrain, graph, 0) }
+    }
+    machine zero(terrain: @|model|::Terrain, graph: @mutable |model|::Contours, index: u64) terminates? requires index < 12 {
+        graph.degree[index] = 0 as + |numeric_policy|::Wrapping;
+        transition { _ -> clear(terrain, graph, index + 1) }
+    }
+    machine cell(terrain: @|model|::Terrain, graph: @mutable |model|::Contours, cell_index: u64) terminates? {
+        transition cell_index < 4 { true -> locate(terrain, graph, cell_index), false -> done() }
+    }
+    machine locate(terrain: @|model|::Terrain, graph: @mutable |model|::Contours, cell_index: u64) terminates? requires cell_index < 4 {
+        let column: u64 = cell_index % 2;
+        let row: u64 = cell_index / 2;
+        let start: u64 = row * 3 + column;
+        transition { _ -> guard(terrain, graph, cell_index, start, row * 2 + column, 6 + row * 3 + column + 1, (row + 1) * 2 + column, 6 + row * 3 + column) }
+    }
+    machine guard(terrain: @|model|::Terrain, graph: @mutable |model|::Contours, cell_index: u64, start: u64, top: u64, right: u64, bottom: u64, left: u64) terminates? requires cell_index < 4 {
+        transition start < 5 { true -> classify(terrain, graph, cell_index, start, top, right, bottom, left), false -> failed(graph) }
+    }
+    machine classify(terrain: @|model|::Terrain, graph: @mutable |model|::Contours, cell_index: u64, start: u64, top: u64, right: u64, bottom: u64, left: u64) terminates? requires start < 5 && cell_index < 4 {
+        let mutable mask: u64 = 0;
+        transition { _ -> corner_a(terrain, graph, cell_index, start, top, right, bottom, left, mask) }
+    }
+    machine corner_a(terrain: @|model|::Terrain, graph: @mutable |model|::Contours, cell_index: u64, start: u64, top: u64, right: u64, bottom: u64, left: u64, mask: u64) terminates? requires start < 5 && mask < 1 && cell_index < 4 {
+        transition terrain.heights[start + 0] > terrain.level {
+            true -> corner_b(terrain, graph, cell_index, start, top, right, bottom, left, mask + 1),
+            false -> corner_b(terrain, graph, cell_index, start, top, right, bottom, left, mask)
+        }
+    }
+    machine corner_b(terrain: @|model|::Terrain, graph: @mutable |model|::Contours, cell_index: u64, start: u64, top: u64, right: u64, bottom: u64, left: u64, mask: u64) terminates? requires start < 5 && mask < 2 && cell_index < 4 {
+        transition terrain.heights[start + 1] > terrain.level {
+            true -> corner_c(terrain, graph, cell_index, start, top, right, bottom, left, mask + 2),
+            false -> corner_c(terrain, graph, cell_index, start, top, right, bottom, left, mask)
+        }
+    }
+    machine corner_c(terrain: @|model|::Terrain, graph: @mutable |model|::Contours, cell_index: u64, start: u64, top: u64, right: u64, bottom: u64, left: u64, mask: u64) terminates? requires start < 5 && mask < 4 && cell_index < 4 {
+        transition terrain.heights[start + 4] > terrain.level {
+            true -> corner_d(terrain, graph, cell_index, start, top, right, bottom, left, mask + 4),
+            false -> corner_d(terrain, graph, cell_index, start, top, right, bottom, left, mask)
+        }
+    }
+    machine corner_d(terrain: @|model|::Terrain, graph: @mutable |model|::Contours, cell_index: u64, start: u64, top: u64, right: u64, bottom: u64, left: u64, mask: u64) terminates? requires start < 5 && mask < 8 && cell_index < 4 {
+        transition terrain.heights[start + 3] > terrain.level {
+            true -> dispatch(terrain, graph, cell_index, start, top, right, bottom, left, mask + 8),
+            false -> dispatch(terrain, graph, cell_index, start, top, right, bottom, left, mask)
+        }
+    }
+    machine dispatch(terrain: @|model|::Terrain, graph: @mutable |model|::Contours, cell_index: u64, start: u64, top: u64, right: u64, bottom: u64, left: u64, mask: u64) terminates? requires cell_index < 4 {
+        transition mask {
+            0 -> case_0(terrain, graph, cell_index, top, right, bottom, left),
+            1 -> case_1(terrain, graph, cell_index, top, right, bottom, left),
+            2 -> case_2(terrain, graph, cell_index, top, right, bottom, left),
+            3 -> case_3(terrain, graph, cell_index, top, right, bottom, left),
+            4 -> case_4(terrain, graph, cell_index, top, right, bottom, left),
+            5 -> case_5(terrain, graph, cell_index, top, right, bottom, left),
+            6 -> case_6(terrain, graph, cell_index, top, right, bottom, left),
+            7 -> case_7(terrain, graph, cell_index, top, right, bottom, left),
+            8 -> case_8(terrain, graph, cell_index, top, right, bottom, left),
+            9 -> case_9(terrain, graph, cell_index, top, right, bottom, left),
+            10 -> case_10(terrain, graph, cell_index, top, right, bottom, left),
+            11 -> case_11(terrain, graph, cell_index, top, right, bottom, left),
+            12 -> case_12(terrain, graph, cell_index, top, right, bottom, left),
+            13 -> case_13(terrain, graph, cell_index, top, right, bottom, left),
+            14 -> case_14(terrain, graph, cell_index, top, right, bottom, left),
+            15 -> case_15(terrain, graph, cell_index, top, right, bottom, left),
+            _ -> failed(graph)
+        }
+    }
+    machine case_0(terrain: @|model|::Terrain, graph: @mutable |model|::Contours, cell_index: u64, top: u64, right: u64, bottom: u64, left: u64) terminates? requires cell_index < 4 {
+        transition { _ -> cell(terrain, graph, cell_index + 1) }
+    }
+    machine case_1(terrain: @|model|::Terrain, graph: @mutable |model|::Contours, cell_index: u64, top: u64, right: u64, bottom: u64, left: u64) terminates? requires cell_index < 4 {
+        append_segment(graph, cell_index, top, left);
+        transition { _ -> cell(terrain, graph, cell_index + 1) }
+    }
+    machine case_2(terrain: @|model|::Terrain, graph: @mutable |model|::Contours, cell_index: u64, top: u64, right: u64, bottom: u64, left: u64) terminates? requires cell_index < 4 {
+        append_segment(graph, cell_index, top, right);
+        transition { _ -> cell(terrain, graph, cell_index + 1) }
+    }
+    machine case_3(terrain: @|model|::Terrain, graph: @mutable |model|::Contours, cell_index: u64, top: u64, right: u64, bottom: u64, left: u64) terminates? requires cell_index < 4 {
+        append_segment(graph, cell_index, left, right);
+        transition { _ -> cell(terrain, graph, cell_index + 1) }
+    }
+    machine case_4(terrain: @|model|::Terrain, graph: @mutable |model|::Contours, cell_index: u64, top: u64, right: u64, bottom: u64, left: u64) terminates? requires cell_index < 4 {
+        append_segment(graph, cell_index, right, bottom);
+        transition { _ -> cell(terrain, graph, cell_index + 1) }
+    }
+    machine case_5(terrain: @|model|::Terrain, graph: @mutable |model|::Contours, cell_index: u64, top: u64, right: u64, bottom: u64, left: u64) terminates? requires cell_index < 4 {
+        graph.saddles = graph.saddles + 1;
+        transition terrain.policy == 0 {
+            true -> pair_a(terrain, graph, cell_index, top, right, bottom, left),
+            false -> pair_b(terrain, graph, cell_index, top, right, bottom, left)
+        }
+    }
+    machine case_6(terrain: @|model|::Terrain, graph: @mutable |model|::Contours, cell_index: u64, top: u64, right: u64, bottom: u64, left: u64) terminates? requires cell_index < 4 {
+        append_segment(graph, cell_index, top, bottom);
+        transition { _ -> cell(terrain, graph, cell_index + 1) }
+    }
+    machine case_7(terrain: @|model|::Terrain, graph: @mutable |model|::Contours, cell_index: u64, top: u64, right: u64, bottom: u64, left: u64) terminates? requires cell_index < 4 {
+        append_segment(graph, cell_index, left, bottom);
+        transition { _ -> cell(terrain, graph, cell_index + 1) }
+    }
+    machine case_8(terrain: @|model|::Terrain, graph: @mutable |model|::Contours, cell_index: u64, top: u64, right: u64, bottom: u64, left: u64) terminates? requires cell_index < 4 {
+        append_segment(graph, cell_index, bottom, left);
+        transition { _ -> cell(terrain, graph, cell_index + 1) }
+    }
+    machine case_9(terrain: @|model|::Terrain, graph: @mutable |model|::Contours, cell_index: u64, top: u64, right: u64, bottom: u64, left: u64) terminates? requires cell_index < 4 {
+        append_segment(graph, cell_index, top, bottom);
+        transition { _ -> cell(terrain, graph, cell_index + 1) }
+    }
+    machine case_10(terrain: @|model|::Terrain, graph: @mutable |model|::Contours, cell_index: u64, top: u64, right: u64, bottom: u64, left: u64) terminates? requires cell_index < 4 {
+        graph.saddles = graph.saddles + 1;
+        transition terrain.policy == 1 {
+            true -> pair_a(terrain, graph, cell_index, top, right, bottom, left),
+            false -> pair_b(terrain, graph, cell_index, top, right, bottom, left)
+        }
+    }
+    machine case_11(terrain: @|model|::Terrain, graph: @mutable |model|::Contours, cell_index: u64, top: u64, right: u64, bottom: u64, left: u64) terminates? requires cell_index < 4 {
+        append_segment(graph, cell_index, right, bottom);
+        transition { _ -> cell(terrain, graph, cell_index + 1) }
+    }
+    machine case_12(terrain: @|model|::Terrain, graph: @mutable |model|::Contours, cell_index: u64, top: u64, right: u64, bottom: u64, left: u64) terminates? requires cell_index < 4 {
+        append_segment(graph, cell_index, left, right);
+        transition { _ -> cell(terrain, graph, cell_index + 1) }
+    }
+    machine case_13(terrain: @|model|::Terrain, graph: @mutable |model|::Contours, cell_index: u64, top: u64, right: u64, bottom: u64, left: u64) terminates? requires cell_index < 4 {
+        append_segment(graph, cell_index, top, right);
+        transition { _ -> cell(terrain, graph, cell_index + 1) }
+    }
+    machine case_14(terrain: @|model|::Terrain, graph: @mutable |model|::Contours, cell_index: u64, top: u64, right: u64, bottom: u64, left: u64) terminates? requires cell_index < 4 {
+        append_segment(graph, cell_index, top, left);
+        transition { _ -> cell(terrain, graph, cell_index + 1) }
+    }
+    machine case_15(terrain: @|model|::Terrain, graph: @mutable |model|::Contours, cell_index: u64, top: u64, right: u64, bottom: u64, left: u64) terminates? requires cell_index < 4 {
+        transition { _ -> cell(terrain, graph, cell_index + 1) }
+    }
+    machine pair_a(terrain: @|model|::Terrain, graph: @mutable |model|::Contours, cell_index: u64, top: u64, right: u64, bottom: u64, left: u64) terminates? requires cell_index < 4 {
+        append_segment(graph, cell_index, top, left);
+        append_segment(graph, cell_index, right, bottom);
+        transition { _ -> cell(terrain, graph, cell_index + 1) }
+    }
+    machine pair_b(terrain: @|model|::Terrain, graph: @mutable |model|::Contours, cell_index: u64, top: u64, right: u64, bottom: u64, left: u64) terminates? requires cell_index < 4 {
+        append_segment(graph, cell_index, top, right);
+        append_segment(graph, cell_index, bottom, left);
+        transition { _ -> cell(terrain, graph, cell_index + 1) }
+    }
+    machine failed(graph: @mutable |model|::Contours) { graph.valid = false; }
+    machine done() { }
+}

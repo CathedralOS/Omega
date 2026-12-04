@@ -131,7 +131,7 @@ fn layout_facts(profile: &str) -> LayoutTargetFacts {
 
 #[test]
 fn embedded_entry_lends_protected_record_and_rejects_missing_or_forged_backing() {
-    let probe_dir = fixture_repository::root().join("samples/cli/probes/placed_entry_ram");
+    let probe_dir = fixture_repository::root().join("samples/spec/build/placed_entry_ram");
     let initial_bytes =
         decode_hex(&std::fs::read_to_string(probe_dir.join("entry_ram.hex")).unwrap());
     let expected_backing = decode_hex(

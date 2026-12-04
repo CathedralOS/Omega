@@ -198,6 +198,15 @@ fn check_prepared_machine(
                     };
                     equal
                 }
+                places::IndexRelation::LessOrEqual => {
+                    let Some(a) = super::goals::captured_index_term(tables, graph, left)? else {
+                        return Ok(false);
+                    };
+                    let Some(b) = super::goals::captured_index_term(tables, graph, right)? else {
+                        return Ok(false);
+                    };
+                    Proposition::LessOrEqual(a, b)
+                }
             };
             super::goals::decide_storage_predicate(
                 context,
@@ -1375,8 +1384,9 @@ pub(super) fn fill_contract_facts<'a>(
         // Resolve callee guarantees against call inputs and outputs before updating `tables`.
         let mut propositions = Vec::new();
         for (position, clause) in ensures {
+            let clause = crate::static_contracts::forwarded_at_site(tables, row.site, clause);
             if let Some(bound) = returned_guarantee(
-                clause,
+                &clause,
                 &mut ErasedTerms {
                     terms: &erased,
                     runtime: &mut returned,

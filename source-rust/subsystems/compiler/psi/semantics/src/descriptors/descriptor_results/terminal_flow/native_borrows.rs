@@ -70,6 +70,27 @@ pub(crate) fn captured_storage_source(
         .iter()
         .position(|segment| matches!(segment, StructuralPathSegment::RuntimeIndex { .. }))
         .unwrap_or(path.len());
+    // A recast of a literal fixed-array window lends the array's storage
+    // and starts at the window; the window is the capture's projection.
+    if prefix_length == path.len()
+        && let Some((window @ StructuralPathSegment::FixedRange { .. }, array)) = path.split_last()
+    {
+        let location = descriptor_location(types, source, root_type, array, None)?;
+        let array_type = descriptor_location_type(types, root_type, &location.path)?;
+        if !plain_owned_shape(types.iter(), array_type)
+            || !matches!(
+                find_structural_type(types, array_type)?.shape,
+                StructuralTypeShape::FixedArray { .. }
+            )
+        {
+            return None;
+        }
+        return Some((
+            location,
+            Some(Projection::new(std::slice::from_ref(window)).at(position)),
+            CapturedBacking::StorageAddress,
+        ));
+    }
     let location = descriptor_location(types, source, root_type, &path[..prefix_length], None)?;
     if prefix_length == path.len() {
         return Some((location, None, CapturedBacking::StorageAddress));

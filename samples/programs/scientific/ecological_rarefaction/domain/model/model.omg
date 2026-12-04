@@ -1,0 +1,137 @@
+// Integer coefficients count labeled samples, not equiprobable species sets.
+// Each species contributes 1 + y*sum_{k=1..a} choose(a,k)*x^k.
+// Bounded convolution retains all depths and richness bins, including zeros.
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+public data Community {
+    counts: [u64 in |numeric_policy|::Wrapping; 12];
+    depths: [u64 in |numeric_policy|::Wrapping; 16];
+    species: u64 in |numeric_policy|::Wrapping;
+    queries: u64 in |numeric_policy|::Wrapping;
+    total: u64 in |numeric_policy|::Wrapping;
+    weights: [[u64 in |numeric_policy|::Wrapping; 13]; 33];
+    next: [[u64 in |numeric_policy|::Wrapping; 13]; 33];
+}
+public machine choose(total: u64 in |numeric_policy|::Wrapping, depth: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping terminates? {
+    transition depth <= total { true -> accumulate(total, depth, 1 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping), false -> 0 as + |numeric_policy|::Wrapping }
+    machine accumulate(total: u64 in |numeric_policy|::Wrapping, depth: u64 in |numeric_policy|::Wrapping,
+                     position: u64 in |numeric_policy|::Wrapping, value: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping terminates? {
+        transition position <= depth && position > 0 {
+            true -> step(total, depth, position, value),
+            false -> value
+        }
+    }
+    machine step(total: u64 in |numeric_policy|::Wrapping, depth: u64 in |numeric_policy|::Wrapping,
+               position: u64 in |numeric_policy|::Wrapping, value: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping
+    requires position > 0 terminates? {
+        transition { _ -> accumulate(total, depth, position+1, value*(total-position+1)/position) }
+    }
+}
+// Loan the selected DP row; writes retain the matrix's original backing.
+machine select_row(matrix: @mutable [[u64 in |numeric_policy|::Wrapping; 13]; 33], depth: u64 in |numeric_policy|::Wrapping)
+    -> @mutable [u64 in |numeric_policy|::Wrapping; 13]
+requires depth < 33 { @mutable matrix[depth as - |numeric_policy|::Wrapping] }
+machine accumulate_row(row: @mutable [u64 in |numeric_policy|::Wrapping; 13], richness: u64 in |numeric_policy|::Wrapping,
+                       weight: u64 in |numeric_policy|::Wrapping)
+requires richness < 13 { row[richness as - |numeric_policy|::Wrapping] = row[richness as - |numeric_policy|::Wrapping]+weight; }
+public machine analyze(community: @mutable Community) terminates? {
+    community.weights[0][0] = 1 as + |numeric_policy|::Wrapping;
+    transition { _ -> species(community, 0 as + |numeric_policy|::Wrapping) }
+    machine species(community: @mutable Community, species_index: u64 in |numeric_policy|::Wrapping) terminates? {
+        transition species_index < community.species && species_index < 12 {
+            true -> clear(community, species_index, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping),
+            false -> done()
+        }
+    }
+    machine clear(community: @mutable Community, species_index: u64 in |numeric_policy|::Wrapping,
+                depth: u64 in |numeric_policy|::Wrapping, richness: u64 in |numeric_policy|::Wrapping) terminates? {
+        transition depth < 33 && richness < 13 {
+            true -> clear_cell(community, species_index, depth, richness),
+            false -> source_depth(community, species_index, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping)
+        }
+    }
+    machine clear_cell(community: @mutable Community, species_index: u64 in |numeric_policy|::Wrapping,
+                     depth: u64 in |numeric_policy|::Wrapping, richness: u64 in |numeric_policy|::Wrapping)
+    requires depth < 33 && richness < 13 terminates? {
+        community.next[depth as - |numeric_policy|::Wrapping][richness as - |numeric_policy|::Wrapping] = 0 as + |numeric_policy|::Wrapping;
+        transition richness < 12 {
+            true -> clear(community, species_index, depth, richness+1),
+            false -> clear(community, species_index, depth+1, 0 as + |numeric_policy|::Wrapping)
+        }
+    }
+    machine source_depth(community: @mutable Community, species_index: u64 in |numeric_policy|::Wrapping,
+                       depth: u64 in |numeric_policy|::Wrapping, richness: u64 in |numeric_policy|::Wrapping) terminates? {
+        transition depth < 33 && richness < 13 && species_index < 12 {
+            true -> source_cell(community, species_index, depth, richness),
+            false -> copy(community, species_index, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping)
+        }
+    }
+    machine source_cell(community: @mutable Community, species_index: u64 in |numeric_policy|::Wrapping,
+                      depth: u64 in |numeric_policy|::Wrapping, richness: u64 in |numeric_policy|::Wrapping)
+    requires depth < 33 && richness < 13 && species_index < 12 terminates? {
+        let weight: u64 in |numeric_policy|::Wrapping = community.weights[depth as - |numeric_policy|::Wrapping][richness as - |numeric_policy|::Wrapping];
+        transition weight > 0 {
+            true -> contribution(community, species_index, depth, richness, 0 as + |numeric_policy|::Wrapping, weight),
+            false -> advance(community, species_index, depth, richness)
+        }
+    }
+    machine contribution(community: @mutable Community, species_index: u64 in |numeric_policy|::Wrapping,
+                       depth: u64 in |numeric_policy|::Wrapping, richness: u64 in |numeric_policy|::Wrapping,
+                       taken: u64 in |numeric_policy|::Wrapping, weight: u64 in |numeric_policy|::Wrapping)
+    requires species_index < 12 terminates? {
+        transition taken <= community.counts[species_index as - |numeric_policy|::Wrapping] && depth+taken < 33 {
+            true -> select_richness(community, species_index, depth, richness, taken, weight),
+            false -> advance(community, species_index, depth, richness)
+        }
+    }
+    machine select_richness(community: @mutable Community, species_index: u64 in |numeric_policy|::Wrapping,
+                         depth: u64 in |numeric_policy|::Wrapping, richness: u64 in |numeric_policy|::Wrapping,
+                         taken: u64 in |numeric_policy|::Wrapping, weight: u64 in |numeric_policy|::Wrapping) terminates? {
+        transition taken == 0 {
+            true -> add(community, species_index, depth, richness, taken, weight, richness),
+            false -> add(community, species_index, depth, richness, taken, weight, richness+1)
+        }
+    }
+    machine add(community: @mutable Community, species_index: u64 in |numeric_policy|::Wrapping,
+              depth: u64 in |numeric_policy|::Wrapping, richness: u64 in |numeric_policy|::Wrapping,
+              taken: u64 in |numeric_policy|::Wrapping, weight: u64 in |numeric_policy|::Wrapping,
+              target_richness: u64 in |numeric_policy|::Wrapping) terminates? {
+        transition depth+taken < 33 && target_richness < 13 && species_index < 12 {
+            true -> add_cell(community, species_index, depth, richness, taken, weight, target_richness),
+            false -> advance(community, species_index, depth, richness)
+        }
+    }
+    machine add_cell(community: @mutable Community, species_index: u64 in |numeric_policy|::Wrapping,
+                   depth: u64 in |numeric_policy|::Wrapping, richness: u64 in |numeric_policy|::Wrapping,
+                   taken: u64 in |numeric_policy|::Wrapping, weight: u64 in |numeric_policy|::Wrapping,
+                   target_richness: u64 in |numeric_policy|::Wrapping)
+    requires depth+taken < 33 && target_richness < 13 && species_index < 12 terminates? {
+        let multiplier: u64 in |numeric_policy|::Wrapping = choose(community.counts[species_index as - |numeric_policy|::Wrapping], taken);
+        let row: @mutable [u64 in |numeric_policy|::Wrapping; 13] = select_row(@mutable community.next, depth+taken);
+        accumulate_row(row, target_richness, weight*multiplier);
+        transition { _ -> contribution(community, species_index, depth, richness, taken+1, weight) }
+    }
+    machine advance(community: @mutable Community, species_index: u64 in |numeric_policy|::Wrapping,
+                  depth: u64 in |numeric_policy|::Wrapping, richness: u64 in |numeric_policy|::Wrapping) terminates? {
+        transition richness < 12 {
+            true -> source_depth(community, species_index, depth, richness+1),
+            false -> source_depth(community, species_index, depth+1, 0 as + |numeric_policy|::Wrapping)
+        }
+    }
+    machine copy(community: @mutable Community, species_index: u64 in |numeric_policy|::Wrapping,
+               depth: u64 in |numeric_policy|::Wrapping, richness: u64 in |numeric_policy|::Wrapping) terminates? {
+        transition depth < 33 && richness < 13 {
+            true -> copy_cell(community, species_index, depth, richness),
+            false -> species(community, species_index+1)
+        }
+    }
+    machine copy_cell(community: @mutable Community, species_index: u64 in |numeric_policy|::Wrapping,
+                    depth: u64 in |numeric_policy|::Wrapping, richness: u64 in |numeric_policy|::Wrapping)
+    requires depth < 33 && richness < 13 terminates? {
+        community.weights[depth as - |numeric_policy|::Wrapping][richness as - |numeric_policy|::Wrapping] = community.next[depth as - |numeric_policy|::Wrapping][richness as - |numeric_policy|::Wrapping];
+        transition richness < 12 {
+            true -> copy(community, species_index, depth, richness+1),
+            false -> copy(community, species_index, depth+1, 0 as + |numeric_policy|::Wrapping)
+        }
+    }
+    machine done() {}
+}

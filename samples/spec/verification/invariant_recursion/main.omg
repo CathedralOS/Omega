@@ -1,0 +1,47 @@
+// Measured tail-recursion with a multi-clause requires roster. `triangle`
+// accumulates twice the triangle number, so `triangle(4, 0)` is 20 and
+// every bound stays integral: the nonlinear arrival invariant
+// `acc + (n + 1) * n <= 10100` relates BOTH parameters. Independent
+// bounds would admit `triangle(100, 10100)`, whose next step violates the
+// bound; the recursive step preserves the total exactly, and the
+// invariant bounds the next accumulator because `2 * n <= (n + 1) * n`
+// once `1 <= n`. `terminates by n` measures the descent.
+//
+//   * `requires n <= 100, acc <= 10100, acc + (n + 1) * n <= 10100;` —
+//     comma-separated clause roster, one nonlinear.
+//   * One-arm `transition n == 0 { true -> acc }` then a bare
+//     `triangle(n - 1, acc + 2 * n)` tail call as the body tail.
+//   * `hits` records the reached arm.
+//
+// Compile-checked only: no standard-library dependency, no ProcessExit
+// provider.
+
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+machine triangle(n: u64, acc: u64) -> u64
+requires n <= 100, acc <= 10100,
+    acc + (n + 1) * n <= 10100
+terminates by n
+{
+    transition n == 0 {
+        true -> acc,
+        false -> triangle(n - 1, acc + 2 * n)
+    }
+}
+
+data Main { hits: i32 in |numeric_policy|::Wrapping; }
+
+machine exercise(main: @mutable Main) {
+    main.hits = (0i32) as + |numeric_policy|::Wrapping;
+    transition triangle(4, 0) == 20 {
+        true -> pass(main),
+        _ -> fail(main)
+    }
+    machine pass(main: @mutable Main) { main.hits = (1i32) as + |numeric_policy|::Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as + |numeric_policy|::Wrapping; }
+}
+
+// The entry owns ordinary local state; selection supplies no context.
+machine entry_start() {
+    let mutable entry_storage: Main;
+    exercise(@mutable entry_storage);
+}

@@ -52,9 +52,12 @@ impl<'a> Storage<'a> {
         &self,
         f: impl FnOnce(&terminal_semantics::plain_affine::IndexRelations) -> R,
     ) -> R {
-        let relations = self
-            .index_relations
-            .get_or_init(|| terminal_semantics::plain_affine::IndexRelations::new(self.lowered));
+        let relations = self.index_relations.get_or_init(|| {
+            terminal_semantics::plain_affine::IndexRelations::with_module(
+                self.lowered,
+                Some(self.module),
+            )
+        });
         f(relations)
     }
 

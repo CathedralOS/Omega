@@ -85,12 +85,11 @@ impl<'t> Program<'t> {
                 (row.declaring_trait, requirement)
             }
         };
-        let (owner, requirement) = context;
+        let (owner, _) = context;
         let definition = self
             .typed
             .trait_definition_by_symbol(owner)
             .ok_or_else(|| unserved("conformer lost its originating trait declaration"))?;
-        self.requirement_termination(id, requirement)?;
         // A parent edge leaves the requirement's own contract as declared;
         // its application is judged with the trait (`served_trait_header`).
         if crate::read::subjects::served_trait_header(typed, definition).is_err() {
@@ -220,7 +219,7 @@ impl<'t> Program<'t> {
             return Ok(());
         };
         if matches!(signature.termination, Termination::Silent) {
-            signature.termination = self.requirement_termination(id, requirement)?;
+            signature.termination = self.requirement_termination(requirement);
         }
         let clauses = span(
             |span| self.typed.signature_contracts.span(span),
@@ -278,6 +277,11 @@ impl<'t> Program<'t> {
             signature
                 .membership_requires
                 .extend(inherited.membership_requires);
+            // Progress premises come with the requirement's `requires`
+            // clauses: the implementation owes the same exact subjects.
+            signature
+                .termination_premises
+                .extend(inherited.termination_premises);
             let mut clauses = std::mem::take(&mut signature.requires);
             clauses.extend(inherited.requires);
             let mut texts = std::mem::take(&mut names.requires);

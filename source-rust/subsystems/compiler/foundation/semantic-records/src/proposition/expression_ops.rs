@@ -638,6 +638,7 @@ const fn scalar_term_rank(term: &ScalarTerm) -> u8 {
         ScalarTerm::SaturatingIntegerMultiply { .. } => 40,
         ScalarTerm::ByteSequencePredicate { .. } => 41,
         ScalarTerm::WideInteger { .. } => 42,
+        ScalarTerm::IeeeFloatBits { .. } => 43,
     }
 }
 
@@ -792,6 +793,16 @@ fn eq_scalar_term_bounded(left: &ScalarTerm, right: &ScalarTerm, depth: u8) -> b
                 right: r2,
             },
         ) => eq_scalar_term_bounded(l1, l2, depth - 1) && eq_scalar_term_bounded(r1, r2, depth - 1),
+        (
+            IeeeFloatBits {
+                format: t1,
+                operand: o1,
+            },
+            IeeeFloatBits {
+                format: t2,
+                operand: o2,
+            },
+        ) => t1 == t2 && eq_scalar_term_bounded(o1, o2, depth - 1),
         (
             IntegerBitwiseNot {
                 scalar_type: t1,
@@ -1332,6 +1343,23 @@ fn eq_scalar_term_iterative(left: &ScalarTerm, right: &ScalarTerm) -> bool {
                     right: r2,
                 },
             ) => same_binary!(l1, r1, l2, r2),
+            (
+                IeeeFloatBits {
+                    format: t1,
+                    operand: o1,
+                },
+                IeeeFloatBits {
+                    format: t2,
+                    operand: o2,
+                },
+            ) => {
+                if t1 != t2 {
+                    false
+                } else {
+                    current = (o1.as_ref(), o2.as_ref());
+                    continue;
+                }
+            }
             (
                 IntegerBitwiseNot {
                     scalar_type: t1,
@@ -1932,6 +1960,24 @@ impl Ord for ScalarTerm {
                     },
                 ) => cmp_binary!(l1, r1, l2, r2),
                 (
+                    IeeeFloatBits {
+                        format: t1,
+                        operand: o1,
+                    },
+                    IeeeFloatBits {
+                        format: t2,
+                        operand: o2,
+                    },
+                ) => {
+                    let head = t1.cmp(t2);
+                    if head != Ordering::Equal {
+                        head
+                    } else {
+                        current = CmpStep::Term(o1.as_ref(), o2.as_ref());
+                        continue;
+                    }
+                }
+                (
                     IntegerBitwiseNot {
                         scalar_type: t1,
                         operand: o1,
@@ -2449,6 +2495,10 @@ fn hash_scalar_term_bounded<H: Hasher>(term: &ScalarTerm, state: &mut H, depth: 
             hash_scalar_term_bounded(left, state, depth - 1);
             hash_scalar_term_bounded(right, state, depth - 1);
         }
+        IeeeFloatBits { format, operand } => {
+            format.hash(state);
+            hash_scalar_term_bounded(operand, state, depth - 1);
+        }
         IntegerBitwiseNot {
             scalar_type,
             operand,
@@ -2733,6 +2783,11 @@ fn hash_scalar_term_iterative<H: Hasher>(root: &ScalarTerm, state: &mut H) {
             BooleanEqual { left, right } => {
                 pending.push(right.as_ref());
                 current = left.as_ref();
+                continue;
+            }
+            IeeeFloatBits { format, operand } => {
+                format.hash(state);
+                current = operand.as_ref();
                 continue;
             }
             IntegerBitwiseNot {

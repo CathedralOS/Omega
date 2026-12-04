@@ -619,6 +619,14 @@ pub(crate) fn prepare_lower_and_check(
                     &usage_roots,
                     &roster.supplies,
                 )
+                .and_then(|()| {
+                    declaration_usage.observe_claims(
+                        &judged.program,
+                        &[pass.inputs.subject],
+                        source_provenance::DependencyScope::Product,
+                        &admitted.grants,
+                    )
+                })
                 .map_err(|reason| {
                     vec![
                         Diagnostic::error(reason).with_refusal_kind(

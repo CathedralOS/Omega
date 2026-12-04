@@ -25,7 +25,7 @@ mbx xtask sample-gate --filter <consumer>
 mbx xtask qualify --samples <consumer-path> --output <new-directory>
 ```
 
-Consumers stay at their paths. `samples/cli/scientific/w100`, for example,
+Consumers stay at their paths. `samples/programs/scientific/w100`, for example,
 contains separate build roots and rejection controls; its directory is not one
 program. [Sample discovery](../../samples/README.md#project-roles-and-discovery)
 defines those roles. Focused programs read by Rust tests live in `tests/fixtures/`.
@@ -173,7 +173,7 @@ instantiated from the supplied implementation. A service-free requirement writes
 `reaches none`, not a bare `reaches` clause. Broader callback behavior follows
 [published operational dependencies](../../wiki/spec/language/effects.md#static-callback-operational-dependencies).
 
-Hollow's [input routing](../../samples/gui/dungeon_crawler/engine/control/routing/routing.omg)
+Hollow's [input routing](../../samples/programs/gui/dungeon_crawler/engine/control/routing/routing.omg)
 is a consumer, not proof that every callback combination runs. Existing callback
 and iteration tasks own remaining coverage. Wrappers may use the
 [forwarded callback rule](../../wiki/spec/language/generics.md#forwarded-callback-requirements)
@@ -213,8 +213,8 @@ in [the core C layout file](core/c_layout.omg). The policy computes offsets, ali
 trailing padding. Geometry grants no storage, foreign, atomic or access authority.
 
 The scoped consumers are the
-[scalar record](../../samples/cli/facts/extended/c_layout_scalar_record/README.md) and
-[explicit nested representation](../../samples/cli/facts/extended/c_layout_nested_representation/README.md)
+[scalar record](../../samples/spec/layouts/c_layout_scalar_record/README.md) and
+[explicit nested representation](../../samples/spec/layouts/c_layout_nested_representation/README.md)
 examples. Use their actual execution evidence rather than treating the alias
 as implementation support for every record or target. The full
 [representation contract](../../wiki/spec/layouts/plans.md#representation-applications)

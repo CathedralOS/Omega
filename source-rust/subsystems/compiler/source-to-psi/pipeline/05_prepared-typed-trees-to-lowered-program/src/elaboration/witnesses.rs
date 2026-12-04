@@ -27,6 +27,8 @@ pub(crate) struct WitnessInputs<'scope> {
     pub(crate) purpose: source_provenance::DependencyScope,
     pub(crate) outcome_subjects: Option<&'scope [Option<PackageKeyIdentity>]>,
     pub(crate) callee_summaries: Option<&'scope CalleeSummaries>,
+    pub(crate) selected_boundary_providers:
+        Option<&'scope std::collections::BTreeMap<(u32, u32), Option<SymbolHandle>>>,
     pub(crate) parallel_machines: bool,
 }
 
@@ -61,6 +63,7 @@ pub fn elaborate_witness(
             purpose: declaration_context(typed, implementation),
             outcome_subjects: None,
             callee_summaries: None,
+            selected_boundary_providers: None,
             parallel_machines: worker_budget::current_workers() > 1,
         },
     )
@@ -78,6 +81,9 @@ fn witness_program<'source>(
         .is_some_and(|machine| is_generic_template(typed, machine));
     let mut program =
         read::Program::with_captures(typed, generic, inputs.purpose, inputs.captures.clone());
+    if let Some(providers) = inputs.selected_boundary_providers {
+        program.selected_boundary_providers = providers.clone();
+    }
     program.local_summary_scope = inputs
         .outcome_subjects
         .map(|subjects| read::LocalSummaryScope::Witness(subjects.to_vec()));
@@ -266,6 +272,7 @@ fn witness_call(
                                 access: borrowed.access,
                                 place: Box::new(place),
                                 home: borrowed.home.clone(),
+                                window: None,
                             },
                             result: Some(*value_type),
                             source,

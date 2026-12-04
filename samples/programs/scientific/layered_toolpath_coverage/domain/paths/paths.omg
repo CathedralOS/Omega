@@ -1,0 +1,195 @@
+use domain/model/model.omg;
+use domain/report/report.omg;
+use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+// Scan maximal occupied runs. Gaps end deposition and cause travel to the next run.
+machine magnitude(value: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
+    transition value < 0 { true -> (0 - value), _ -> value }
+}
+machine occupied(job: @|model|::Job, layer: i32 in |numeric_policy|::Wrapping, lane: i32 in |numeric_policy|::Wrapping,
+    along: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
+    let width: i32 in |numeric_policy|::Wrapping = job.width;
+    let plane: i32 in |numeric_policy|::Wrapping = job.width * job.height;
+    transition job.orientation == 0 {
+        true -> index(job, layer * plane + lane * width + along),
+        _ -> index(job, layer * plane + along * width + lane)
+    }
+    machine index(job: @|model|::Job, index: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
+        transition index >= 0 && index < 256 {
+            true -> read(job, index),
+            _ -> ((0 - 1) as + |numeric_policy|::Wrapping)
+        }
+    }
+    machine read(job: @|model|::Job, index: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
+        job.mask[index as - |numeric_policy|::Wrapping] as i32 + |numeric_policy|::Wrapping
+    }
+}
+machine cover(job: @mutable |model|::Job, layer: i32 in |numeric_policy|::Wrapping, lane: i32 in |numeric_policy|::Wrapping,
+    along: i32 in |numeric_policy|::Wrapping) -> bool {
+    let width: i32 in |numeric_policy|::Wrapping = job.width;
+    let plane: i32 in |numeric_policy|::Wrapping = job.width * job.height;
+    transition job.orientation == 0 {
+        true -> index(job, layer * plane + lane * width + along),
+        _ -> index(job, layer * plane + along * width + lane)
+    }
+    machine index(job: @mutable |model|::Job, index: i32 in |numeric_policy|::Wrapping) -> bool {
+        transition index >= 0 && index < 256 {
+            true -> write(job, index),
+            _ -> false
+        }
+    }
+    machine write(job: @mutable |model|::Job, index: i32 in |numeric_policy|::Wrapping) -> bool {
+        let previous: i32 in |numeric_policy|::Wrapping = job.covered[index as - |numeric_policy|::Wrapping] as i32 + |numeric_policy|::Wrapping;
+        job.covered[index as - |numeric_policy|::Wrapping] = (previous + 1) as - |numeric_policy|::Wrapping;
+        true
+    }
+}
+machine emit_run(job: @mutable |model|::Job, layer: i32 in |numeric_policy|::Wrapping, lane: i32 in |numeric_policy|::Wrapping,
+    start: i32 in |numeric_policy|::Wrapping, end: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {
+    transition job.orientation == 0 {
+        true -> move(job, start, lane, layer, end, lane),
+        _ -> move(job, lane, start, layer, lane, end)
+    }
+    machine move(job: @mutable |model|::Job, x: i32 in |numeric_policy|::Wrapping, y: i32 in |numeric_policy|::Wrapping, z: i32 in |numeric_policy|::Wrapping,
+        end_x: i32 in |numeric_policy|::Wrapping, end_y: i32 in |numeric_policy|::Wrapping) {
+        let distance: i32 in |numeric_policy|::Wrapping = magnitude(x - job.previous_x)
+            + magnitude(y - job.previous_y) + magnitude(z - job.previous_z);
+        transition distance > 0 {
+            true -> travel(job, x, y, z, end_x, end_y, distance),
+            _ -> deposit(job, x, y, z, end_x, end_y)
+        }
+    }
+    machine travel(job: @mutable |model|::Job, x: i32 in |numeric_policy|::Wrapping, y: i32 in |numeric_policy|::Wrapping, z: i32 in |numeric_policy|::Wrapping,
+        end_x: i32 in |numeric_policy|::Wrapping, end_y: i32 in |numeric_policy|::Wrapping, distance: i32 in |numeric_policy|::Wrapping) {
+        |report|::segment(false, job.previous_x, job.previous_y, job.previous_z, x, y, z);
+        job.travel = job.travel + distance;
+        job.travel_segments = job.travel_segments + 1;
+        transition { _ -> deposit(job, x, y, z, end_x, end_y) }
+    }
+    machine deposit(job: @mutable |model|::Job, x: i32 in |numeric_policy|::Wrapping, y: i32 in |numeric_policy|::Wrapping, z: i32 in |numeric_policy|::Wrapping,
+        end_x: i32 in |numeric_policy|::Wrapping, end_y: i32 in |numeric_policy|::Wrapping) {
+        |report|::segment(true, x, y, z, end_x, end_y, z);
+        job.deposition = job.deposition + end_x - x + end_y - y;
+        job.deposition_segments = job.deposition_segments + 1;
+        job.previous_x = end_x;
+        job.previous_y = end_y;
+        job.previous_z = z;
+    }
+}
+public machine paths(job: @mutable |model|::Job) -> bool reaches |process_authority|::StandardOutput terminates? {
+    job.previous_x = 0 as + |numeric_policy|::Wrapping; job.previous_y = 0 as + |numeric_policy|::Wrapping; job.previous_z = 0 as + |numeric_policy|::Wrapping;
+    job.deposition = 0 as + |numeric_policy|::Wrapping; job.travel = 0 as + |numeric_policy|::Wrapping;
+    job.deposition_segments = 0 as + |numeric_policy|::Wrapping; job.travel_segments = 0 as + |numeric_policy|::Wrapping;
+    job.region = 0 as + |numeric_policy|::Wrapping; job.covered_count = 0 as + |numeric_policy|::Wrapping; job.missed = 0 as + |numeric_policy|::Wrapping;
+    job.waste = 0 as + |numeric_policy|::Wrapping; job.duplicate = 0 as + |numeric_policy|::Wrapping;
+    let width: i32 in |numeric_policy|::Wrapping = job.width;
+    let height: i32 in |numeric_policy|::Wrapping = job.height;
+    transition job.orientation == 0 {
+        true -> layer(job, 0 as + |numeric_policy|::Wrapping, height, width),
+        _ -> layer(job, 0 as + |numeric_policy|::Wrapping, width, height)
+    }
+    machine layer(job: @mutable |model|::Job, layer_index: i32 in |numeric_policy|::Wrapping,
+        lanes: i32 in |numeric_policy|::Wrapping, length: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        transition layer_index < job.layers {
+            true -> lane(job, layer_index, 0 as + |numeric_policy|::Wrapping, lanes, length),
+            _ -> audit_cells(job, 0 as + |numeric_policy|::Wrapping)
+        }
+    }
+    machine lane(job: @mutable |model|::Job, layer_index: i32 in |numeric_policy|::Wrapping, lane_index: i32 in |numeric_policy|::Wrapping,
+        lanes: i32 in |numeric_policy|::Wrapping, length: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        transition lane_index < lanes {
+            true -> find(job, layer_index, lane_index, lanes, length, 0 as + |numeric_policy|::Wrapping),
+            _ -> layer(job, layer_index + 1, lanes, length)
+        }
+    }
+    machine find(job: @mutable |model|::Job, layer_index: i32 in |numeric_policy|::Wrapping, lane_index: i32 in |numeric_policy|::Wrapping,
+        lanes: i32 in |numeric_policy|::Wrapping, length: i32 in |numeric_policy|::Wrapping, along: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        let next_lane: i32 in |numeric_policy|::Wrapping = lane_index + job.stride;
+        transition along < length {
+            true -> test(job, layer_index, lane_index, lanes, length, along),
+            _ -> lane(job, layer_index, next_lane, lanes, length)
+        }
+    }
+    machine test(job: @mutable |model|::Job, layer_index: i32 in |numeric_policy|::Wrapping, lane_index: i32 in |numeric_policy|::Wrapping,
+        lanes: i32 in |numeric_policy|::Wrapping, length: i32 in |numeric_policy|::Wrapping, along: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        let value: i32 in |numeric_policy|::Wrapping = occupied(job, layer_index, lane_index, along);
+        transition value {
+            1 -> extend(job, layer_index, lane_index, lanes, length, along, along),
+            0 -> find(job, layer_index, lane_index, lanes, length, along + 1),
+            _ -> false
+        }
+    }
+    machine extend(job: @mutable |model|::Job, layer_index: i32 in |numeric_policy|::Wrapping, lane_index: i32 in |numeric_policy|::Wrapping,
+        lanes: i32 in |numeric_policy|::Wrapping, length: i32 in |numeric_policy|::Wrapping, start: i32 in |numeric_policy|::Wrapping,
+        end: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        transition end < length {
+            true -> extend_test(job, layer_index, lane_index, lanes, length, start, end),
+            _ -> emit(job, layer_index, lane_index, lanes, length, start, end)
+        }
+    }
+    machine extend_test(job: @mutable |model|::Job, layer_index: i32 in |numeric_policy|::Wrapping, lane_index: i32 in |numeric_policy|::Wrapping,
+        lanes: i32 in |numeric_policy|::Wrapping, length: i32 in |numeric_policy|::Wrapping, start: i32 in |numeric_policy|::Wrapping,
+        end: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        let value: i32 in |numeric_policy|::Wrapping = occupied(job, layer_index, lane_index, end);
+        transition value {
+            1 -> mark(job, layer_index, lane_index, lanes, length, start, end),
+            0 -> emit(job, layer_index, lane_index, lanes, length, start, end),
+            _ -> false
+        }
+    }
+    machine mark(job: @mutable |model|::Job, layer_index: i32 in |numeric_policy|::Wrapping, lane_index: i32 in |numeric_policy|::Wrapping,
+        lanes: i32 in |numeric_policy|::Wrapping, length: i32 in |numeric_policy|::Wrapping, start: i32 in |numeric_policy|::Wrapping,
+        end: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        let valid: bool = cover(job, layer_index, lane_index, end);
+        transition valid {
+            true -> extend(job, layer_index, lane_index, lanes, length, start, end + 1),
+            _ -> false
+        }
+    }
+    machine emit(job: @mutable |model|::Job, layer_index: i32 in |numeric_policy|::Wrapping, lane_index: i32 in |numeric_policy|::Wrapping,
+        lanes: i32 in |numeric_policy|::Wrapping, length: i32 in |numeric_policy|::Wrapping, start: i32 in |numeric_policy|::Wrapping,
+        end: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        emit_run(job, layer_index, lane_index, start, end);
+        transition { _ -> find(job, layer_index, lane_index, lanes, length, end) }
+    }
+    machine audit_cells(job: @mutable |model|::Job, index: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        transition index < job.width * job.height * job.layers {
+            true -> audit_bounds(job, index),
+            _ -> true
+        }
+    }
+    machine audit_bounds(job: @mutable |model|::Job, index: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        transition index >= 0 && index < 256 {
+            true -> audit_read(job, index),
+            _ -> false
+        }
+    }
+    machine audit_read(job: @mutable |model|::Job, index: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        let mask: i32 in |numeric_policy|::Wrapping = job.mask[index as - |numeric_policy|::Wrapping] as i32 + |numeric_policy|::Wrapping;
+        let visits: i32 in |numeric_policy|::Wrapping = job.covered[index as - |numeric_policy|::Wrapping] as i32 + |numeric_policy|::Wrapping;
+        transition mask == 1 {
+            true -> region_cell(job, index, visits),
+            _ -> outside_cell(job, index, visits)
+        }
+    }
+    machine region_cell(job: @mutable |model|::Job, index: i32 in |numeric_policy|::Wrapping, visits: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        job.region = job.region + 1;
+        transition visits > 0 {
+            true -> covered_cell(job, index, visits),
+            _ -> missed_cell(job, index)
+        }
+    }
+    machine covered_cell(job: @mutable |model|::Job, index: i32 in |numeric_policy|::Wrapping, visits: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        job.covered_count = job.covered_count + 1;
+        job.duplicate = job.duplicate + visits - 1;
+        transition { _ -> audit_cells(job, index + 1) }
+    }
+    machine missed_cell(job: @mutable |model|::Job, index: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        job.missed = job.missed + 1;
+        transition { _ -> audit_cells(job, index + 1) }
+    }
+    machine outside_cell(job: @mutable |model|::Job, index: i32 in |numeric_policy|::Wrapping, visits: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        job.waste = job.waste + visits;
+        transition { _ -> audit_cells(job, index + 1) }
+    }
+}

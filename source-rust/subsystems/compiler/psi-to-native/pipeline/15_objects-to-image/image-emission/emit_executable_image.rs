@@ -655,6 +655,12 @@ impl ExecutableImage {
         })
     }
 
+    /// Return addresses of this image's never-returning foreign calls; see
+    /// [`linux_x64_foreign_exit_returns`].
+    pub fn linux_x64_process_exit_returns(&self) -> Vec<u64> {
+        linux_x64_foreign_exit_returns(self.target, &self.foreign_calls, &self.output)
+    }
+
     pub fn foreign_calls(&self) -> &[crate::ObjectForeignCall] {
         &self.foreign_calls
     }
@@ -678,4 +684,34 @@ impl ExecutableImage {
     pub const fn final_image_symbol_digest(&self) -> image::FinalImageSymbolDigest {
         self.final_image_symbol_digest
     }
+}
+
+/// Return addresses of the foreign calls that never return normally, such as
+/// a bound libc `exit`. A dynamically linked program makes its exit system
+/// call inside the library, so the host attributes that call to Omega by
+/// finding one of these addresses as the first program frame of its stack.
+pub(crate) fn linux_x64_foreign_exit_returns(
+    target: NativeTarget,
+    calls: &[crate::ObjectForeignCall],
+    output: &EmittedImageOutput,
+) -> Vec<u64> {
+    if target != NativeTarget::linux_x64() {
+        return Vec::new();
+    }
+    calls
+        .iter()
+        .filter(|call| {
+            matches!(
+                call.owner,
+                target_vocabulary::CallSiteOwner::ExternalCompletion(_)
+                    | target_vocabulary::CallSiteOwner::InvokeNoNormal(_)
+            )
+        })
+        .filter_map(|call| {
+            output
+                .final_image_layout
+                .text_address
+                .checked_add(u64::try_from(call.return_text_offset).ok()?)
+        })
+        .collect()
 }

@@ -118,7 +118,7 @@ fn a_requirement_reaches_the_service_it_declares() {
          boundary trait MotorControl { machine stop() reaches Other; } \
          machine go() reaches MotorControl { MotorControl::stop(); }",
     );
-    assert!(other.contains("main.omg::Other"), "{other}");
+    assert!(other.ends_with("which adds `Other`"), "{other}");
 }
 
 const DRIVER: &str = "data Fn = machine() reaches none;
@@ -194,7 +194,10 @@ fn each_entry_argument_is_its_own_entry_and_brings_no_parent() {
     let missing = exceeded(&caller("invokes Handler<17u64>"));
     assert!(missing.contains("arguments(integer(17))"), "{missing}");
     let parent = exceeded(&caller("invokes Parent<0u64>"));
-    assert!(parent.contains("main.omg::Parent"), "{parent}");
+    assert!(
+        parent.starts_with("machine `caller` invokes `Parent` but"),
+        "{parent}"
+    );
 }
 
 /// `C` declares no member of its own and inherits `id` from its parent `Q`.

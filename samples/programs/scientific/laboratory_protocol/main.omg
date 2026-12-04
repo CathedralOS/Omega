@@ -1,0 +1,105 @@
+use protocol/model/model.omg;
+use protocol/report/report.omg;
+use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/process_exit.omg;
+use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+// Offline stdin interpreter. At most 64 commands; each line is exactly an
+// uppercase opcode and one digit. Overlong lines are drained and rejected
+// atomically. EOF commits a final unterminated line. No equipment is accessed.
+
+data Main {
+    laboratory: |model|::Laboratory;
+    first: i32;
+    second: i32;
+    length: i32 in |numeric_policy|::Saturating;
+    commands: i32 in |numeric_policy|::Saturating;
+    decision: i32;
+}
+
+machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
+    |console|::Console::write_line("IND22 offline laboratory protocol; deadline=5; capacity=64");
+    transition { _ -> blocks? read(main) }
+    machine read(main: @mutable Main) blocks? terminates? {
+        let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
+        transition observed {
+            |console|::ByteRead::Error -> |process_exit|::ProcessExit::exit_process(74),
+            |console|::ByteRead::Byte { value } -> blocks? character(main, value),
+            |console|::ByteRead::Eof -> blocks? end(main)
+        }
+    }
+    machine character(main: @mutable Main, character: i32) blocks? terminates? {
+        transition character == 10 {
+            true -> blocks? commit(main, false),
+            false -> blocks? collect(main, character)
+        }
+    }
+    machine collect(main: @mutable Main, character: i32) blocks? terminates? {
+        transition main.length {
+            0 -> blocks? first(main, character),
+            1 -> blocks? second(main, character),
+            _ -> blocks? overflow(main)
+        }
+    }
+    machine first(main: @mutable Main, character: i32) blocks? terminates? {
+        main.first = character;
+        main.length = 1 as + |numeric_policy|::Saturating;
+        transition { _ -> blocks? read(main) }
+    }
+    machine second(main: @mutable Main, character: i32) blocks? terminates? {
+        main.second = character;
+        main.length = 2 as + |numeric_policy|::Saturating;
+        transition { _ -> blocks? read(main) }
+    }
+    machine overflow(main: @mutable Main) blocks? terminates? {
+        main.length = 3 as + |numeric_policy|::Saturating;
+        transition { _ -> blocks? read(main) }
+    }
+    machine end(main: @mutable Main) blocks? terminates? {
+        transition main.length > 0 {
+            true -> blocks? commit(main, true),
+            false -> done(main)
+        }
+    }
+    machine commit(main: @mutable Main, final: bool) blocks? terminates? {
+        transition main.commands < 64 {
+            true -> blocks? grammar(main, final),
+            false -> exhausted(main)
+        }
+    }
+    machine grammar(main: @mutable Main, final: bool) blocks? terminates? {
+        main.commands = main.commands + 1;
+        main.decision = 12;
+        transition main.length == 2 && main.second >= 48 && main.second <= 57 {
+            true -> blocks? interpret(main, final),
+            false -> blocks? report(main, final)
+        }
+    }
+    machine interpret(main: @mutable Main, final: bool) blocks? terminates? {
+        let argument: i32 in |numeric_policy|::Saturating = (main.second - 48) as i32 + |numeric_policy|::Saturating;
+        main.decision = |model|::apply(@mutable main.laboratory, main.first, argument);
+        transition { _ -> blocks? report(main, final) }
+    }
+    machine report(main: @mutable Main, final: bool) blocks? terminates? {
+        |report|::row(@main.laboratory, main.decision);
+        main.length = 0 as + |numeric_policy|::Saturating;
+        transition final {
+            true -> done(main),
+            false -> blocks? read(main)
+        }
+    }
+    machine exhausted(main: @mutable Main) {
+        |console|::Console::write_line("BUDGET_EXHAUSTED");
+        |process_exit|::ProcessExit::exit_process(65);
+    }
+    machine done(main: @mutable Main) {
+        |console|::Console::write_line("END");
+        |process_exit|::ProcessExit::exit_process(0);
+    }
+}
+
+// The entry owns ordinary local state; selection supplies no context.
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
+    let mutable entry_storage: Main;
+    blocks? main(@mutable entry_storage);
+}

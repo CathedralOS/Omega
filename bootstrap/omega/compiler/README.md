@@ -64,6 +64,18 @@ The [quotient regression](../../../tests/fixtures/bootstrap/compiler_cases/math_
 constructs all twenty quotient declarations. It checks that each has a type and
 that exactly the seven axiom declarations omit a body.
 
+Calls and arrays in static type arguments retain their ordinary expression
+nodes. For example, a domain's access plan can name an array of reflected
+operations. The type application records the expression handle, so later
+checking can inspect the selected operations and their source sites.
+[Static arguments](parser/type_operands.epsilon)
+
+Transparent trait refinements retain their base type, inherited operation selectors,
+postconditions and authored operational bounds. An omitted bound inherits the
+base contract. The construction compiler reports incomplete coverage when it
+must check a refinement as conformance evidence.
+[Transparent refinements](../../../wiki/spec/language/conformances.md#transparent-refinements)
+
 Boundary traits and their operations retain separate static parameter ranges.
 Each applied reach operand keeps its own type arguments. The native bootstrap
 services accept monomorphic identities. [Service specialization controls](../../../tests/fixtures/bootstrap/compiler_cases/applied_service_reach)
@@ -165,6 +177,12 @@ empty activated core default. It checks the application role, the authored
 six supported targets. Local Build helpers receive the caller's mutable Build
 handle. Every helper body is checked. Only executed calls contribute a
 selection, and each target retains its own provider. The file's own imports resolve each designated Product operand.
+During Build lookup, Product machine headers retain their parameters, return
+types and source spans. Free machine bodies occupy one brace-delimited span.
+Provider implementations retain the bodies used to check their forwarding
+contracts. Product compilation checks the deferred bodies before publication.
+[Build designators](../../../wiki/spec/build/declarations.md)
+
 An incomplete activation stops before code publication. A completed pure
 application compiles from its resolved entry declaration. The selected
 terminal provider remains separate from the runtime's process-domain grant.
@@ -187,9 +205,8 @@ canonical path relative to the application. The capture supplies the default
 alias and source bytes. Every registered package runs its own Build, selects
 a `BuildProduct::Package`, and may select providers for its targets. Conflicting
 selections for the same service and target refuse the deployment. A captured
-core package supplies its empty default Build. Registrations made by a
-dependency, bundled registrations and per-edge service grants need further
-coverage. To prepare this embedding, pass the snapshot, immutable commit,
+core package supplies its empty default Build. Transitive dependency registration and per-edge service grants still
+need implementation. To prepare this embedding, pass the snapshot, immutable commit,
 request, output path and package roots in ordinal order to the origin verifier
 with `--embedding FILE`. The hosted command uses `omega` on `PATH` to build
 its version-two source-row reader. Use `--omega PATH` to choose the compiler
@@ -205,10 +222,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,858,055 bytes with SHA-256
-`b9644dea42ddfd4e5dd6dd6dfd1a671c52bcbcff7293fb1a65998986ade1bacc`.
-The manifest itself is 12,130 bytes, SHA-256
-`a0b40583660b76a54a1a634abe96a0ed6a47e92be77f7514177af938e880dc30`;
+The manifest materializes 1,913,570 bytes with SHA-256
+`4020a7cf6b31d80f797efe75c9abb9f4dbdcb575b9a64013b7a3aa1ba42cec7b`.
+The manifest itself is 12,486 bytes, SHA-256
+`dad96c2b027d16cb79630ce96866b9590c084828c664bcd05799e0e5a6f47020`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -353,6 +370,21 @@ private records. Every supplied declaration is checked, including unused
 units and bodies. Run `python3 tests/bootstrap/independent/directory_names.py CONSTRUCTOR`
 to check file selection, visibility, path validation and rejection of retired
 imports. Successful cases execute the emitted Alpha tape.
+
+The constructor checks each direct Product dependency's reach ceiling at the
+calls reachable from the selected entry. The Build reflects boundary services
+with `Build::service` and supplies a shared view of those identities to
+`|dependency|::add`. Omitting the view admits an empty set. Reflection
+currently accepts monomorphic services. The Product checker expands their
+boundary ancestors and checks each package crossing independently.
+[Dependency reach](construction/dependency_reach.epsilon)
+
+The ground Build evaluator resolves immutable locals within the declaring machine.
+A source value can pass through a dependency description before registration.
+Evaluating the registration publishes one edge even when its result is discarded.
+A path selects an invocation-supplied package root. A bundled name selects the
+invocation's designated bundled package by identity.
+[Build value evaluation](construction/dependencies.epsilon)
 
 The construction application is [construct_omega.epsilon](../construct_omega.epsilon).
 It reads package, direct-alias and unit rows followed by a shared 8 MiB arena
@@ -1384,6 +1416,13 @@ retains optional `const`, leading `mutable`, and shared/mutable/write-only
 binding-reference forms. Omega writes these as `@T`, `@mutable T` and
 `@write T`. Borrow expressions use the same `@` marker. Binary `&`
 computes bitwise AND.
+Record fields, sum cases and the fields of each case payload have independent
+schema-number scopes. The parser retains each authored u64 identity, including
+`#0`, and checks duplicates and mixed numbering within its scope. The first
+declared case remains the zero representation regardless of its schema number.
+Retirement declarations still report incomplete bootstrap coverage.
+[Case identity](../../../wiki/spec/language/data_and_literals.md#construction-and-case-identity)
+
 Machine parameters retain `name: Type`. The parser rejects the retired `self` receiver. Parameter types, data
 fields, case-payload fields, and immediate machine return types share one engine
 for bare named/Self/Unit, outer references, unqualified domains, inclusive
