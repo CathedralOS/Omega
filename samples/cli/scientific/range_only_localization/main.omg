@@ -18,8 +18,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     let mutable problem: |model|::Problem;
     let observed: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable bytes[..]);
     transition observed {
-        |console|::LineReadResult::EndOfInput { count } -> input(@bytes, count, @mutable problem),
-        |console|::LineReadResult::LineComplete { count } -> input(@bytes, count, @mutable problem),
+        |console|::LineReadResult::EndOfInput { count } -> input(@bytes[..], count, @mutable problem),
+        |console|::LineReadResult::LineComplete { count } -> input(@bytes[..], count, @mutable problem),
         _ -> invalid()
     }
     machine input(bytes: @[u8], count: u64, problem: @mutable |model|::Problem) terminates? {
@@ -38,7 +38,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
     machine demo(problem: @mutable |model|::Problem) terminates? {
         // Three exact circles through (3,4): radii 5,5,3.
-        problem.values[0] = (-8) as + |numeric_policy|::Wrapping; problem.values[1] = 8;
+        problem.values[0] = (-8) as + |numeric_policy|::Wrapping; problem.values[1] = 8 as + |numeric_policy|::Wrapping;
         problem.values[2] = -8; problem.values[3] = 8;
         problem.values[4] = 3;
         problem.values[5] = 0; problem.values[6] = 0;
@@ -47,7 +47,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         problem.values[11] = 5; problem.values[12] = 5;
         problem.values[13] = 3; problem.values[14] = 1;
         problem.values[15] = 3; problem.values[16] = 3;
-        transition { _ -> search(problem, problem.values[0], problem.values[2], 0) }
+        transition { _ -> search(problem, problem.values[0], problem.values[2], 0 as + |numeric_policy|::Wrapping) }
     }
     machine decode(bytes: @[u8], problem: @mutable |model|::Problem) terminates? {
         let parsed: bool = |parser|::parse(bytes, problem);

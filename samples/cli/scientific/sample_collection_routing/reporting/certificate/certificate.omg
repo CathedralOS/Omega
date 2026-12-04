@@ -8,7 +8,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 machine number(value: i32 in |numeric_policy|::Saturating) reaches |process_authority|::StandardOutput
 invokes |console|::Console
 {
-    |console|::Console::write_byte(((value / 100) % 10 + 48) as i32);
+    |console|::Console::write_byte(((value / 100) % 10 + 48) as - |numeric_policy|::Saturating as i32);
     |console|::Console::write_byte(((value / 10) % 10 + 48) as - |numeric_policy|::Saturating as i32);
     |console|::Console::write_byte((value % 10 + 48) as - |numeric_policy|::Saturating);
     |console|::Console::write_byte(10);
@@ -100,7 +100,7 @@ invokes |console|::Console
         route_event(certificate.best.route[1]);
         route_event(certificate.best.route[2]);
         route_event(certificate.best.route[3]);
-        number(0);
+        number(0 as + |numeric_policy|::Saturating);
         |console|::Console::write_line("service_starts");
         number(certificate.best.arrivals[0]);
         number(certificate.best.arrivals[1]);

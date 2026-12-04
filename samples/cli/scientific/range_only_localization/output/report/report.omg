@@ -67,7 +67,7 @@ invokes |console|::Console terminates?
     machine digit_ready(decimal: @mutable Decimal)
     requires decimal.divisor >= 1 && decimal.divisor <= 1000000000 && decimal.count < 11 terminates?
     {
-        decimal.bytes[decimal.count] = |numeric_conversion|::narrow_i32_to_u8_wrapping((-(decimal.value / decimal.divisor) + 48) as i32);
+        decimal.bytes[decimal.count] = |numeric_conversion|::narrow_i32_to_u8_wrapping((-(decimal.value / decimal.divisor) + 48) as - |numeric_policy|::Wrapping as i32);
         decimal.count = decimal.count + 1;
         transition decimal.divisor >= 10 && decimal.count < 11 {
             true -> next(decimal),

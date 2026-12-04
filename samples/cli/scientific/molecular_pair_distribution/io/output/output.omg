@@ -9,10 +9,10 @@ public machine integer(value: i64 in |numeric_policy|::Wrapping) reaches |proces
 invokes |console|::Console
 crashes? Trap terminates?
 {
-    transition value < 0 { true -> negative(value), _ -> digits(value, 1000000000000, false) }
+    transition value < 0 { true -> negative(value), _ -> digits(value, 1000000000000 as + |numeric_policy|::Wrapping, false) }
     machine negative(value: i64 in |numeric_policy|::Wrapping) terminates? {
         |console|::Console::write("-");
-        transition { _ -> digits(0 - value, 1000000000000, false) }
+        transition { _ -> digits(0 - value, 1000000000000 as + |numeric_policy|::Wrapping, false) }
     }
     machine digits(value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping, started: bool)
     requires divisor > 0 terminates?
@@ -43,13 +43,13 @@ crashes? Trap terminates?
 // Scientific decimal output keeps the absolute error below 1e-8 for the
 // qualification envelope, without saturating an integer scaled g(r).
 public machine real(value: f64) reaches |process_authority|::StandardOutput invokes |console|::Console crashes? Trap terminates? {
-    transition value == 0.0 { true -> zero(), _ -> normalize(value, 0) }
+    transition value == 0.0 { true -> zero(), _ -> normalize(value, 0 as + |numeric_policy|::Wrapping) }
     machine zero() { |console|::Console::write("0"); }
     machine normalize(value: f64, exponent: i64 in |numeric_policy|::Wrapping) terminates? {
         transition value >= 10.0 { true -> normalize(value / 10.0, exponent + 1), _ -> raise(value, exponent) }
     }
     machine raise(value: f64, exponent: i64 in |numeric_policy|::Wrapping) terminates? {
-        transition value < 1.0 { true -> normalize(value * 10.0, exponent - 1), _ -> digit(value, exponent, 0) }
+        transition value < 1.0 { true -> normalize(value * 10.0, exponent - 1), _ -> digit(value, exponent, 0 as + |numeric_policy|::Wrapping) }
     }
     machine digit(value: f64, exponent: i64 in |numeric_policy|::Wrapping, position: i32 in |numeric_policy|::Wrapping) terminates? {
         let converted: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(value);
@@ -68,13 +68,13 @@ public machine real(value: f64) reaches |process_authority|::StandardOutput invo
 }
 
 public machine precise_real(value: |precision|::Precise) reaches |process_authority|::StandardOutput invokes |console|::Console crashes? Trap terminates? {
-    transition value.high == 0.0 { true -> zero(), _ -> normalize(value, 0) }
+    transition value.high == 0.0 { true -> zero(), _ -> normalize(value, 0 as + |numeric_policy|::Wrapping) }
     machine zero() { |console|::Console::write("0"); }
     machine normalize(value: |precision|::Precise, exponent: i64 in |numeric_policy|::Wrapping) terminates? {
         transition value.high >= 10.0 { true -> reduce(value, exponent), _ -> settle(value, exponent) }
     }
     machine settle(value: |precision|::Precise, exponent: i64 in |numeric_policy|::Wrapping) terminates? {
-        transition value.high < 1.0 { true -> increase(value, exponent), _ -> digit(value, exponent, 0) }
+        transition value.high < 1.0 { true -> increase(value, exponent), _ -> digit(value, exponent, 0 as + |numeric_policy|::Wrapping) }
     }
     machine reduce(value: |precision|::Precise, exponent: i64 in |numeric_policy|::Wrapping) terminates? {
         let reciprocal: |precision|::Precise = |precision|::Precise { high: 0.1, low: -0.000000000000000005551115123125782702118 };
@@ -91,7 +91,7 @@ public machine precise_real(value: |precision|::Precise) reaches |process_author
         }
     }
     machine emit(value: |precision|::Precise, exponent: i64 in |numeric_policy|::Wrapping, position: i32 in |numeric_policy|::Wrapping, whole: i32 in |numeric_policy|::Wrapping) terminates? {
-        |console|::Console::write_byte((48 + whole) as i32);
+        |console|::Console::write_byte((48 + whole) as - |numeric_policy|::Wrapping as i32);
         transition position == 0 { true -> point(value, exponent, position, whole), _ -> next(value, exponent, position, whole) }
     }
     machine point(value: |precision|::Precise, exponent: i64 in |numeric_policy|::Wrapping, position: i32 in |numeric_policy|::Wrapping, whole: i32 in |numeric_policy|::Wrapping) terminates? {

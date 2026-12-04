@@ -22,7 +22,7 @@ machine number(main: @mutable Main, value: i64 in |numeric_policy|::Wrapping) re
         transition divisor > 0 { true -> emit(main, value, divisor), _ -> done() }
     }
     machine emit(main: @mutable Main, value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping) terminates? {
-        |console|::Console::write_byte((((value/divisor)%10) as i32) + 48);
+        |console|::Console::write_byte((((value/divisor)%10) as - |numeric_policy|::Wrapping as i32) + 48);
         transition { _ -> digits(main, value, divisor/10) }
     }
     machine done() { }
@@ -31,7 +31,7 @@ machine rational(main: @mutable Main, numerator: i64 in |numeric_policy|::Wrappi
     number(main, numerator); |console|::Console::write("/"); number(main, denominator);
 }
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
-    main.bytes = 0 as - |numeric_policy|::Wrapping as + |numeric_policy|::Wrapping; main.used = 0;
+    main.bytes = 0 as + |numeric_policy|::Wrapping; main.used = 0 as + |numeric_policy|::Wrapping;
     transition { _ -> blocks? mode(main) }
     machine mode(main: @mutable Main) blocks? terminates? {
         let byte: |console|::ByteRead = blocks? |console|::Console::read_byte();
@@ -43,7 +43,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
     machine mode_start(main: @mutable Main, value: i32) blocks? terminates? {
         transition value { 32 -> blocks? mode(main), 9 -> blocks? mode(main), 10 -> blocks? mode(main), 13 -> blocks? mode(main),
-            108 -> blocks? mode_tail(main, 1 as + |numeric_policy|::Wrapping, 1), 113 -> blocks? mode_tail(main, 2, 1), _ -> invalid(main) }
+            108 -> blocks? mode_tail(main, 1 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping), 113 -> blocks? mode_tail(main, 2 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping), _ -> invalid(main) }
     }
     machine mode_tail(main: @mutable Main, degree: i64 in |numeric_policy|::Wrapping, position: i64 in |numeric_policy|::Wrapping) blocks? terminates? {
         let byte: |console|::ByteRead = blocks? |console|::Console::read_byte();
@@ -68,7 +68,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
     machine begin_numbers(main: @mutable Main, degree: i64 in |numeric_policy|::Wrapping) blocks? terminates? {
         main.design.degree = degree;
-        transition { _ -> blocks? read(main, 0 as + |numeric_policy|::Wrapping, 1, 0, 0) }
+        transition { _ -> blocks? read(main, 0 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping) }
     }
     machine read(main: @mutable Main, accumulator: i64 in |numeric_policy|::Wrapping, sign: i64 in |numeric_policy|::Wrapping, active: i64 in |numeric_policy|::Wrapping, digits: i64 in |numeric_policy|::Wrapping) blocks? terminates? {
         let byte: |console|::ByteRead = blocks? |console|::Console::read_byte();
@@ -76,22 +76,22 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         transition byte {
             |console|::ByteRead::Error -> invalid(main),
             |console|::ByteRead::Byte { value } -> blocks? bounded(main, accumulator, sign, active, digits, value),
-            |console|::ByteRead::Eof -> eof(main, accumulator, sign, active, digits)
+            |console|::ByteRead::Eof -> blocks? eof(main, accumulator, sign, active, digits)
         }
     }
     machine bounded(main: @mutable Main, value: i64 in |numeric_policy|::Wrapping, sign: i64 in |numeric_policy|::Wrapping, active: i64 in |numeric_policy|::Wrapping,
                   digits: i64 in |numeric_policy|::Wrapping, character: i32) blocks? terminates? {
-        transition main.bytes <= 512 { true -> token(main, value, sign, active, digits, character), _ -> invalid(main) }
+        transition main.bytes <= 512 { true -> blocks? token(main, value, sign, active, digits, character), _ -> invalid(main) }
     }
     machine token(main: @mutable Main, value: i64 in |numeric_policy|::Wrapping, sign: i64 in |numeric_policy|::Wrapping, active: i64 in |numeric_policy|::Wrapping,
                 digits: i64 in |numeric_policy|::Wrapping, character: i32) blocks? terminates? {
         transition character >= 48 && character <= 57 {
-            true -> digit(main, value, sign, digits, character),
-            _ -> separator(main, value, sign, active, digits, character)
+            true -> blocks? digit(main, value, sign, digits, character),
+            _ -> blocks? separator(main, value, sign, active, digits, character)
         }
     }
     machine digit(main: @mutable Main, value: i64 in |numeric_policy|::Wrapping, sign: i64 in |numeric_policy|::Wrapping, digits: i64 in |numeric_policy|::Wrapping, character: i32) blocks? terminates? {
-        transition digits < 2 { true -> append(main, value, sign, digits, character), _ -> invalid(main) }
+        transition digits < 2 { true -> blocks? append(main, value, sign, digits, character), _ -> invalid(main) }
     }
     machine append(main: @mutable Main, value: i64 in |numeric_policy|::Wrapping, sign: i64 in |numeric_policy|::Wrapping, digits: i64 in |numeric_policy|::Wrapping, character: i32) blocks? terminates? {
         transition { _ -> blocks? read(main, value*10+(character as i64 + |numeric_policy|::Wrapping)-48, sign, 1 as + |numeric_policy|::Wrapping, digits+1) }
@@ -99,25 +99,25 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     machine separator(main: @mutable Main, value: i64 in |numeric_policy|::Wrapping, sign: i64 in |numeric_policy|::Wrapping, active: i64 in |numeric_policy|::Wrapping,
                     digits: i64 in |numeric_policy|::Wrapping, character: i32) blocks? terminates? {
         transition character == 32 || character == 9 || character == 10 || character == 13 {
-            true -> separated(main, value, sign, active, digits),
-            _ -> minus(main, active, character)
+            true -> blocks? separated(main, value, sign, active, digits),
+            _ -> blocks? minus(main, active, character)
         }
     }
     machine minus(main: @mutable Main, active: i64 in |numeric_policy|::Wrapping, character: i32) blocks? terminates? {
-        transition active == 0 && character == 45 { true -> blocks? read(main, 0 as + |numeric_policy|::Wrapping, -1, 1, 0), _ -> invalid(main) }
+        transition active == 0 && character == 45 { true -> blocks? read(main, 0 as + |numeric_policy|::Wrapping, (-1) as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping), _ -> invalid(main) }
     }
     machine separated(main: @mutable Main, value: i64 in |numeric_policy|::Wrapping, sign: i64 in |numeric_policy|::Wrapping, active: i64 in |numeric_policy|::Wrapping, digits: i64 in |numeric_policy|::Wrapping) blocks? terminates? {
-        transition active == 0 { true -> blocks? read(main, 0 as + |numeric_policy|::Wrapping, 1, 0, 0), _ -> store(main, value, sign, digits, 0) }
+        transition active == 0 { true -> blocks? read(main, 0 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping), _ -> blocks? store(main, value, sign, digits, 0 as + |numeric_policy|::Wrapping) }
     }
     machine eof(main: @mutable Main, value: i64 in |numeric_policy|::Wrapping, sign: i64 in |numeric_policy|::Wrapping, active: i64 in |numeric_policy|::Wrapping, digits: i64 in |numeric_policy|::Wrapping) blocks? terminates? {
-        transition active == 0 { true -> header(main), _ -> store(main, value, sign, digits, 1 as + |numeric_policy|::Wrapping) }
+        transition active == 0 { true -> header(main), _ -> blocks? store(main, value, sign, digits, 1 as + |numeric_policy|::Wrapping) }
     }
     machine store(main: @mutable Main, value: i64 in |numeric_policy|::Wrapping, sign: i64 in |numeric_policy|::Wrapping, digits: i64 in |numeric_policy|::Wrapping, eof: i64 in |numeric_policy|::Wrapping) blocks? terminates? {
-        transition digits > 0 && main.used >= 0 && main.used < 29 { true -> save(main, value, sign, eof), _ -> invalid(main) }
+        transition digits > 0 && main.used >= 0 && main.used < 29 { true -> blocks? save(main, value, sign, eof), _ -> invalid(main) }
     }
     machine save(main: @mutable Main, value: i64 in |numeric_policy|::Wrapping, sign: i64 in |numeric_policy|::Wrapping, eof: i64 in |numeric_policy|::Wrapping) blocks? terminates? {
         main.tokens[main.used as - |numeric_policy|::Wrapping] = value*sign; main.used = main.used+1;
-        transition eof == 1 { true -> header(main), _ -> blocks? read(main, 0, 1, 0, 0) }
+        transition eof == 1 { true -> header(main), _ -> blocks? read(main, 0 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping) }
     }
     machine header(main: @mutable Main) terminates? {
         let count: i64 in |numeric_policy|::Wrapping = main.tokens[0];
@@ -140,13 +140,13 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
     machine candidate_values(main: @mutable Main, index: i64 in |numeric_policy|::Wrapping) terminates? {
         let setting: i64 in |numeric_policy|::Wrapping = main.tokens[(2*index+2) as - |numeric_policy|::Wrapping];
-        let precision: i64 in |numeric_policy|::Wrapping = main.tokens[2*index+3];
+        let precision: i64 in |numeric_policy|::Wrapping = main.tokens[(2*index+3) as - |numeric_policy|::Wrapping];
         transition setting >= -10 && setting <= 10 && precision >= 1 && precision <= 10 {
             true -> candidate_store(main, index, setting, precision), _ -> invalid(main)
         }
     }
     machine candidate_store(main: @mutable Main, index: i64 in |numeric_policy|::Wrapping, setting: i64 in |numeric_policy|::Wrapping, precision: i64 in |numeric_policy|::Wrapping) terminates? {
-        main.design.settings[index as - |numeric_policy|::Wrapping] = setting; main.design.precisions[index] = precision;
+        main.design.settings[index as - |numeric_policy|::Wrapping] = setting; main.design.precisions[index as - |numeric_policy|::Wrapping] = precision;
         transition { _ -> candidate(main, index+1) }
     }
     machine prediction(main: @mutable Main, index: i64 in |numeric_policy|::Wrapping) terminates? {
@@ -170,7 +170,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         transition { _ -> selected(main, 0 as + |numeric_policy|::Wrapping) }
     }
     machine selected(main: @mutable Main, index: i64 in |numeric_policy|::Wrapping) terminates? {
-        transition index >= 0 && index < 12 { true -> selected_value(main, index), _ -> information(main, 0 as + |numeric_policy|::Wrapping, 0) }
+        transition index >= 0 && index < 12 { true -> selected_value(main, index), _ -> information(main, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping) }
     }
     machine selected_value(main: @mutable Main, index: i64 in |numeric_policy|::Wrapping) terminates? {
         transition main.design.selected[index as - |numeric_policy|::Wrapping] == 1 { true -> selected_emit(main, index), _ -> selected(main, index+1) }
@@ -209,7 +209,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
     machine identifiable(main: @mutable Main) terminates? {
         |console|::Console::write_line("status identifiable");
-        transition { _ -> covariance(main, 0 as + |numeric_policy|::Wrapping, 0) }
+        transition { _ -> covariance(main, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping) }
     }
     machine covariance(main: @mutable Main, row: i64 in |numeric_policy|::Wrapping, column: i64 in |numeric_policy|::Wrapping) terminates? {
         transition row <= main.design.degree { true -> covariance_label(main, row, column), _ -> variances(main, 0 as + |numeric_policy|::Wrapping) }

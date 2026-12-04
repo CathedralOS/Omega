@@ -10,9 +10,9 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 machine main() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput invokes |console|::Console blocks? crashes? Trap terminates? {
     let mutable reader: |input|::InputReader;
-    reader.remaining = 32768; reader.exhausted = false;
+    reader.remaining = 32768 as + |numeric_policy|::Wrapping; reader.exhausted = false;
     let mutable distribution: |model|::Distribution;
-    transition { _ -> blocks? read(@mutable reader, @mutable distribution, 0) }
+    transition { _ -> blocks? read(@mutable reader, @mutable distribution, 0 as + |numeric_policy|::Wrapping) }
     machine read(reader: @mutable |input|::InputReader, distribution: @mutable |model|::Distribution, position: i32 in |numeric_policy|::Wrapping) blocks? terminates? {
         let observed: |input|::Token = blocks? |input|::token(reader);
         transition observed {
@@ -33,25 +33,25 @@ machine main() reaches |process_exit|::ProcessExit + |process_authority|::Standa
         transition value >= 2 && value <= 1000 { true -> blocks? set_box(reader, distribution, value), _ -> invalid() }
     }
     machine set_box(reader: @mutable |input|::InputReader, distribution: @mutable |model|::Distribution, value: i32) blocks? terminates? {
-        distribution.box = value; transition { _ -> blocks? read(reader, distribution, 1) }
+        distribution.box = value; transition { _ -> blocks? read(reader, distribution, 1 as + |numeric_policy|::Wrapping) }
     }
     machine particles(reader: @mutable |input|::InputReader, distribution: @mutable |model|::Distribution, value: i32) blocks? terminates? {
         transition value >= 2 && value <= 32 { true -> blocks? set_particles(reader, distribution, value), _ -> invalid() }
     }
     machine set_particles(reader: @mutable |input|::InputReader, distribution: @mutable |model|::Distribution, value: i32) blocks? terminates? {
-        distribution.particles = value as + |numeric_policy|::Wrapping; transition { _ -> blocks? read(reader, distribution, 2) }
+        distribution.particles = value as + |numeric_policy|::Wrapping; transition { _ -> blocks? read(reader, distribution, 2 as + |numeric_policy|::Wrapping) }
     }
     machine snapshots(reader: @mutable |input|::InputReader, distribution: @mutable |model|::Distribution, value: i32) blocks? terminates? {
         transition value >= 1 && value <= 8 { true -> blocks? set_snapshots(reader, distribution, value), _ -> invalid() }
     }
     machine set_snapshots(reader: @mutable |input|::InputReader, distribution: @mutable |model|::Distribution, value: i32) blocks? terminates? {
-        distribution.snapshots = value as + |numeric_policy|::Wrapping; transition { _ -> blocks? read(reader, distribution, 3) }
+        distribution.snapshots = value as + |numeric_policy|::Wrapping; transition { _ -> blocks? read(reader, distribution, 3 as + |numeric_policy|::Wrapping) }
     }
     machine bins(reader: @mutable |input|::InputReader, distribution: @mutable |model|::Distribution, value: i32) blocks? terminates? {
         transition value >= 1 && value <= 16 { true -> blocks? set_bins(reader, distribution, value), _ -> invalid() }
     }
     machine set_bins(reader: @mutable |input|::InputReader, distribution: @mutable |model|::Distribution, value: i32) blocks? terminates? {
-        distribution.bins = value as + |numeric_policy|::Wrapping; transition { _ -> blocks? read(reader, distribution, 4) }
+        distribution.bins = value as + |numeric_policy|::Wrapping; transition { _ -> blocks? read(reader, distribution, 4 as + |numeric_policy|::Wrapping) }
     }
     machine body(reader: @mutable |input|::InputReader, distribution: @mutable |model|::Distribution, position: i32 in |numeric_policy|::Wrapping, value: i32) blocks? terminates? {
         transition position < 4 + distribution.bins {
@@ -73,11 +73,11 @@ machine main() reaches |process_exit|::ProcessExit + |process_authority|::Standa
         }
     }
     machine compare(reader: @mutable |input|::InputReader, distribution: @mutable |model|::Distribution, index: i32 in |numeric_policy|::Wrapping, value: i32) blocks? terminates? {
-        transition value > distribution.edges[index - 1] { true -> blocks? edge(reader, distribution, index, value), _ -> invalid() }
+        transition value > distribution.edges[(index - 1) as - |numeric_policy|::Wrapping] { true -> blocks? edge(reader, distribution, index, value), _ -> invalid() }
     }
     machine edge(reader: @mutable |input|::InputReader, distribution: @mutable |model|::Distribution, index: i32 in |numeric_policy|::Wrapping, value: i32) blocks? terminates? {
-        distribution.edges[index] = value;
-        distribution.counts[index] = 0;
+        distribution.edges[index as - |numeric_policy|::Wrapping] = value;
+        distribution.counts[index as - |numeric_policy|::Wrapping] = 0;
         transition { _ -> blocks? read(reader, distribution, 5 + index) }
     }
     machine coordinate_guard(reader: @mutable |input|::InputReader, distribution: @mutable |model|::Distribution, position: i32 in |numeric_policy|::Wrapping, value: i32) blocks? terminates? {
@@ -87,7 +87,7 @@ machine main() reaches |process_exit|::ProcessExit + |process_authority|::Standa
         }
     }
     machine coordinate(reader: @mutable |input|::InputReader, distribution: @mutable |model|::Distribution, index: i32 in |numeric_policy|::Wrapping, value: i32) blocks? terminates? {
-        distribution.coordinates[index] = value;
+        distribution.coordinates[index as - |numeric_policy|::Wrapping] = value;
         let next: i32 in |numeric_policy|::Wrapping = 5 + distribution.bins + index;
         transition index + 1 == 3 * distribution.particles * distribution.snapshots {
             true -> blocks? tail(reader, distribution), _ -> blocks? read(reader, distribution, next)

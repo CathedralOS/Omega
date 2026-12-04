@@ -13,9 +13,9 @@ use {system}/console.omg;
 data Main {lab:|model|::Lab; choice:i32;}
 machine main(main:@mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
  let input:|console|::ByteRead=blocks? |console|::Console::read_byte();
- transition input {|console|::ByteRead::Byte{value} -> choice(main,value), _ -> invalid(main)}
+ transition input {|console|::ByteRead::Byte{value} -> blocks? choice(main,value), _ -> invalid(main)}
  machine choice(main:@mutable Main,value:i32) blocks? terminates? {
-  transition value >= 48 && value <= 57 {true -> newline(main,value), _ -> invalid(main)}
+  transition value >= 48 && value <= 57 {true -> blocks? newline(main,value), _ -> invalid(main)}
  }
  machine newline(main:@mutable Main,digit:i32) requires digit >= 48 && digit <= 57 blocks? terminates? {
   main.choice=digit-48;

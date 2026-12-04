@@ -38,7 +38,7 @@ invokes |console|::Console terminates?
     number(result.denominator); |console|::Console::write_line("");
     transition result.mass > 0 {
         true -> marginal(pedigree, result, 0 as + |numeric_policy|::Wrapping),
-        _ -> witness(pedigree, result, 0)
+        _ -> witness(pedigree, result, 0 as + |numeric_policy|::Wrapping)
     }
     machine marginal(pedigree: @|model|::Pedigree, result: @|solver|::Inference,
                    position: i32 in |numeric_policy|::Wrapping) terminates? {

@@ -14,9 +14,9 @@ data Main {
 }
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
     let first: |console|::ByteRead = blocks? |console|::Console::read_byte();
-    transition first { |console|::ByteRead::Byte { value } -> digit(main, value), _ -> invalid(main) }
+    transition first { |console|::ByteRead::Byte { value } -> blocks? digit(main, value), _ -> invalid(main) }
     machine digit(main: @mutable Main, value: i32) blocks? terminates? {
-        transition value >= 48 && value <= 57 { true -> newline(main, value), _ -> invalid(main) }
+        transition value >= 48 && value <= 57 { true -> blocks? newline(main, value), _ -> invalid(main) }
     }
     machine newline(main: @mutable Main, code: i32) requires code >= 48 && code <= 57 blocks? terminates? {
         main.mode = (code - 48) as u64;

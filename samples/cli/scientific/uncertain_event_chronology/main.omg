@@ -39,7 +39,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |console|::Console::write("feasible count=");
         number(main, result.count);
         |console|::Console::write_line("");
-        transition { _ -> event(main, result, 0) }
+        transition { _ -> event(main, result, 0 as + |numeric_policy|::Wrapping) }
     }
     machine event(main: @mutable Main, result: @|model|::Reconciliation, index: i32 in |numeric_policy|::Wrapping) terminates? {
         transition index >= 0 && index < 3 {
@@ -54,9 +54,9 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |console|::Console::write("event ");
         number(main, index);
         |console|::Console::write(" range=");
-        number(main, result.lower[index] as i32 + |numeric_policy|::Wrapping);
+        number(main, result.lower[index as - |numeric_policy|::Wrapping] as i32 + |numeric_policy|::Wrapping);
         |console|::Console::write("..");
-        number(main, result.upper[index] as i32 + |numeric_policy|::Wrapping);
+        number(main, result.upper[index as - |numeric_policy|::Wrapping] as i32 + |numeric_policy|::Wrapping);
         |console|::Console::write_line("");
         transition { _ -> event(main, result, index + 1) }
     }
@@ -78,7 +78,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 machine number(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput terminates? {
-    transition { _ -> write_digits(main, value, 1000, false) }
+    transition { _ -> write_digits(main, value, 1000 as + |numeric_policy|::Wrapping, false) }
     machine write_digits(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, started: bool) terminates? {
         transition divisor > 0 {
             true -> extract(main, value, divisor, started),

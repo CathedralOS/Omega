@@ -59,8 +59,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         main.position = 0 as + |numeric_policy|::Wrapping;
         main.points = count;
         main.budget = main.protocol.fields[8] as i32 + |numeric_policy|::Wrapping;
-        main.converged = 0;
-        main.failed = 0;
+        main.converged = 0 as + |numeric_policy|::Wrapping;
+        main.failed = 0 as + |numeric_policy|::Wrapping;
         main.circuit.resistance = main.protocol.fields[3] as f64;
         let saturation: f64 = main.protocol.fields[4] as f64;
         main.circuit.saturation = saturation / 1000000000000.0;

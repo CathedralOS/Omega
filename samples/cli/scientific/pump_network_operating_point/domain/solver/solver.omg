@@ -85,12 +85,12 @@ invokes |console|::Console terminates?
     machine initial(solver: @mutable Solver) terminates? {
         transition |network|::residual(@solver.network, 0) == 0 {
             true -> zero(solver),
-            false -> scan(solver, 0)
+            false -> scan(solver, 0 as + |numeric_policy|::Wrapping)
         }
     }
     machine zero(solver: @mutable Solver) terminates? {
-        report(solver, 0 as + |numeric_policy|::Wrapping, 0);
-        transition { _ -> scan(solver, 0) }
+        report(solver, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping);
+        transition { _ -> scan(solver, 0 as + |numeric_policy|::Wrapping) }
     }
     machine scan(solver: @mutable Solver, lower: i64 in |numeric_policy|::Wrapping) terminates? {
         transition lower < solver.network.maximum * 1024 {

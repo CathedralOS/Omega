@@ -11,7 +11,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 2. Empty stdin is invalid; valid problems return 0.
 // Expected output contains: INVALID quantum input
 data Main { reader: |input|::Reader; problem: |model|::Problem; }
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
+machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? crashes? Trap terminates? {
     let count: |input|::Number = blocks? |input|::number(@mutable main.reader);
     let spacing: |input|::Number = blocks? |input|::number(@mutable main.reader);
     let timestep: |input|::Number = blocks? |input|::number(@mutable main.reader);
@@ -119,7 +119,7 @@ machine energy(problem: @|model|::Problem) -> f64 terminates? {
 machine absolute(value: f64) -> f64 { transition value < 0.0 { true -> (0.0 - value), false -> (value) } }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? crashes? Trap terminates? {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

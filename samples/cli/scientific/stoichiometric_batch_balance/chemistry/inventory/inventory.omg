@@ -17,7 +17,7 @@ requires balance.coefficients[0] > 0 && balance.coefficients[1] > 0 {
     batch.inventory[3] = reaction.stock[3];
     batch.overflow = false;
     batch.limiting = 0 as + |numeric_policy|::Wrapping;
-    batch.cap_limited = 0;
+    batch.cap_limited = 0 as + |numeric_policy|::Wrapping;
     let first: i64 in |numeric_policy|::Wrapping = reaction.stock[0] / balance.coefficients[0];
     let second: i64 in |numeric_policy|::Wrapping = reaction.stock[1] / balance.coefficients[1];
     let capacity: i64 in |numeric_policy|::Wrapping = minimum(first, second);

@@ -27,13 +27,13 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
         application.solver.metabolites = |numeric_conversion|::narrow_i64_to_i32_wrapping((metabolites / 1000000000) as - |numeric_policy|::Wrapping) as i32 + |numeric_policy|::Wrapping;
         application.solver.reactions = |numeric_conversion|::narrow_i64_to_i32_wrapping((reactions / 1000000000) as - |numeric_policy|::Wrapping) as i32 + |numeric_policy|::Wrapping;
         application.solver.biomass = |numeric_conversion|::narrow_i64_to_i32_wrapping((biomass / 1000000000) as - |numeric_policy|::Wrapping) as i32 + |numeric_policy|::Wrapping;
-        transition { _ -> blocks? matrix_row(application, 0, 0) }
+        transition { _ -> blocks? matrix_row(application, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping) }
     }
     machine matrix_row(application: @mutable Application, row: i32 in |numeric_policy|::Wrapping, column: i32 in |numeric_policy|::Wrapping) blocks? terminates? {
-        transition row < application.solver.metabolites { true -> blocks? matrix_column(application, row, column), _ -> blocks? bound(application, 0) }
+        transition row < application.solver.metabolites { true -> blocks? matrix_column(application, row, column), _ -> blocks? bound(application, 0 as + |numeric_policy|::Wrapping) }
     }
     machine matrix_column(application: @mutable Application, row: i32 in |numeric_policy|::Wrapping, column: i32 in |numeric_policy|::Wrapping) blocks? terminates? {
-        transition column < application.solver.reactions { true -> blocks? coefficient(application, row, column), _ -> blocks? matrix_row(application, row + 1, 0) }
+        transition column < application.solver.reactions { true -> blocks? coefficient(application, row, column), _ -> blocks? matrix_row(application, row + 1, 0 as + |numeric_policy|::Wrapping) }
     }
     machine coefficient(application: @mutable Application, row: i32 in |numeric_policy|::Wrapping, column: i32 in |numeric_policy|::Wrapping) blocks? terminates? {
         let value: |input|::Number = blocks? |input|::number(@mutable application.reader);
@@ -75,10 +75,10 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
         |console|::Console::write_line("OPTIMAL");
         let numerator: i64 in |numeric_policy|::Wrapping = |solver|::read_six(@application.solver.best, application.solver.biomass);
         |report|::rational(@mutable application.reader, "objective_pico=", numerator, application.solver.best_denominator);
-        transition { _ -> flux(application, 0) }
+        transition { _ -> flux(application, 0 as + |numeric_policy|::Wrapping) }
     }
     machine flux(application: @mutable Application, index: i32 in |numeric_policy|::Wrapping) terminates? {
-        transition index < application.solver.reactions { true -> reaction_report(application, index), _ -> residual(application, 0, 0, 0) }
+        transition index < application.solver.reactions { true -> reaction_report(application, index), _ -> residual(application, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping) }
     }
     machine reaction_report(application: @mutable Application, index: i32 in |numeric_policy|::Wrapping) terminates? {
         let numerator: i64 in |numeric_policy|::Wrapping = |solver|::read_six(@application.solver.best, index);
@@ -104,7 +104,7 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
     }
     machine residual_emit(application: @mutable Application, row: i32 in |numeric_policy|::Wrapping, sum: i64 in |numeric_policy|::Wrapping) terminates? {
         |report|::rational(@mutable application.reader, "residual_pico=", sum, application.solver.best_denominator);
-        transition { _ -> residual(application, row + 1, 0, 0) }
+        transition { _ -> residual(application, row + 1, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping) }
     }
     machine done(application: @mutable Application) { |process_exit|::ProcessExit::exit_process(0); }
 }

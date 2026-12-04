@@ -130,7 +130,7 @@ public machine analyze(community: @mutable Community) terminates? {
         community.weights[depth as - |numeric_policy|::Wrapping][richness as - |numeric_policy|::Wrapping] = community.next[depth as - |numeric_policy|::Wrapping][richness as - |numeric_policy|::Wrapping];
         transition richness < 12 {
             true -> copy(community, species_index, depth, richness+1),
-            false -> copy(community, species_index, depth+1, 0)
+            false -> copy(community, species_index, depth+1, 0 as + |numeric_policy|::Wrapping)
         }
     }
     machine done() {}

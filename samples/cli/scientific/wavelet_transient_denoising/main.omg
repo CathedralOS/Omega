@@ -82,9 +82,9 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
     requires first >= 0 && first < 64 && second >= 0 && second < 64 && detail >= 0 && detail < 64
     requires application.index >= 0 && application.index < 32 terminates?
     {
-        let left: f64 = application.original[first as - |numeric_policy|::Wrapping]; let right: f64 = application.original[second];
-        application.scratch[application.index][0] = (left + right) * 0.7071067811865475244;
-        application.scratch[application.index][1] = (left - right) * 0.7071067811865475244;
+        let left: f64 = application.original[first as - |numeric_policy|::Wrapping]; let right: f64 = application.original[second as - |numeric_policy|::Wrapping];
+        application.scratch[application.index as - |numeric_policy|::Wrapping][0] = (left + right) * 0.7071067811865475244;
+        application.scratch[application.index as - |numeric_policy|::Wrapping][1] = (left - right) * 0.7071067811865475244;
         application.index = application.index + 1;
         transition { _ -> forward_pair(application) }
     }
@@ -102,14 +102,14 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
     requires detail >= 0 && detail < 64
     requires application.index >= 0 && application.index < 32 terminates?
     {
-        let packet: [f64; 2] = pair(@application.scratch, application.index as u64);
-        application.original[application.index] = packet[0];
-        application.original[detail] = packet[1];
+        let packet: [f64; 2] = pair(@application.scratch, application.index as - |numeric_policy|::Wrapping as u64);
+        application.original[application.index as - |numeric_policy|::Wrapping] = packet[0];
+        application.original[detail as - |numeric_policy|::Wrapping] = packet[1];
         application.index = application.index + 1; transition { _ -> copy(application) }
     }
     machine next_forward(application: @mutable Application) terminates? { application.width = application.width / 2; transition { _ -> forward_stage(application) } }
     machine shrink_start(application: @mutable Application) terminates? {
-        application.cutoff = application.length; application.depth = 0 as - |numeric_policy|::Wrapping as + |numeric_policy|::Wrapping;
+        application.cutoff = application.length; application.depth = 0 as + |numeric_policy|::Wrapping;
         transition { _ -> select(application) }
     }
     machine select(application: @mutable Application) terminates? {
@@ -132,7 +132,7 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
             true -> soft_threshold(value, application.threshold),
             _ -> value
         };
-        application.retained[application.index] = retained;
+        application.retained[application.index as - |numeric_policy|::Wrapping] = retained;
         application.coefficient_energy = application.coefficient_energy + value * value;
         application.retained_energy = application.retained_energy + retained * retained;
         |report|::field(@mutable application.reader, "original_pico=", value * 1000000000000.0);
@@ -161,9 +161,9 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
     requires first >= 0 && first < 64 && second >= 0 && second < 64 && detail >= 0 && detail < 64
     requires application.index >= 0 && application.index < 32 terminates?
     {
-        let approximation: f64 = application.retained[application.index as - |numeric_policy|::Wrapping]; let difference: f64 = application.retained[detail];
-        application.scratch[application.index][0] = (approximation + difference) * 0.7071067811865475244;
-        application.scratch[application.index][1] = (approximation - difference) * 0.7071067811865475244;
+        let approximation: f64 = application.retained[application.index as - |numeric_policy|::Wrapping]; let difference: f64 = application.retained[detail as - |numeric_policy|::Wrapping];
+        application.scratch[application.index as - |numeric_policy|::Wrapping][0] = (approximation + difference) * 0.7071067811865475244;
+        application.scratch[application.index as - |numeric_policy|::Wrapping][1] = (approximation - difference) * 0.7071067811865475244;
         application.index = application.index + 1; transition { _ -> inverse_pair(application) }
     }
     machine inverse_copy_start(application: @mutable Application) terminates? { application.index = 0 as + |numeric_policy|::Wrapping; transition { _ -> inverse_copy(application) } }
@@ -183,13 +183,13 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
     requires first >= 0 && first < 64 && second >= 0 && second < 64
     requires application.index >= 0 && application.index < 32 terminates?
     {
-        let packet: [f64; 2] = pair(@application.scratch, application.index as u64);
-        application.retained[first] = packet[0];
-        application.retained[second] = packet[1];
+        let packet: [f64; 2] = pair(@application.scratch, application.index as - |numeric_policy|::Wrapping as u64);
+        application.retained[first as - |numeric_policy|::Wrapping] = packet[0];
+        application.retained[second as - |numeric_policy|::Wrapping] = packet[1];
         application.index = application.index + 1; transition { _ -> inverse_copy(application) }
     }
     machine next_inverse(application: @mutable Application) terminates? { application.width = application.width * 2; transition { _ -> inverse_stage(application) } }
-    machine report_start(application: @mutable Application) terminates? { application.index = 0 as - |numeric_policy|::Wrapping as + |numeric_policy|::Wrapping; transition { _ -> report(application) } }
+    machine report_start(application: @mutable Application) terminates? { application.index = 0 as + |numeric_policy|::Wrapping; transition { _ -> report(application) } }
     machine report(application: @mutable Application) terminates? {
         transition application.index >= 0 && application.index < application.length && application.index < 64 { true -> reconstruction(application), _ -> done(application) }
     }

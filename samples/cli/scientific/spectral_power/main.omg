@@ -67,7 +67,7 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
         transition complete { true -> initialize(application), _ -> invalid(application) }
     }
     machine initialize(application: @mutable Application) terminates? {
-        application.index = 0 as + |numeric_policy|::Wrapping; application.start = 0; application.segments = 0;
+        application.index = 0 as + |numeric_policy|::Wrapping; application.start = 0 as + |numeric_policy|::Wrapping; application.segments = 0 as + |numeric_policy|::Wrapping;
         transition { _ -> clear(application) }
     }
     machine clear(application: @mutable Application) terminates? {
@@ -95,8 +95,8 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
         let position: f64 = |float_operations|::F64::from_i32(application.index as - |numeric_policy|::Wrapping);
         let size: f64 = |float_operations|::F64::from_i32(application.size as - |numeric_policy|::Wrapping);
         let weight: f64 = match application.window == 0 { true -> 1.0, _ -> 0.5 - 0.5 * |math|::cos(6.283185307179586 * position / size) };
-        application.real[application.index] = application.samples[source as - |numeric_policy|::Wrapping] * weight;
-        application.imaginary[application.index] = 0.0;
+        application.real[application.index as - |numeric_policy|::Wrapping] = application.samples[source as - |numeric_policy|::Wrapping] * weight;
+        application.imaginary[application.index as - |numeric_policy|::Wrapping] = 0.0;
         application.energy = application.energy + weight * weight;
         application.index = application.index + 1;
         transition { _ -> window(application) }
@@ -118,7 +118,7 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
         // Real-valued input resets every imaginary entry to zero each segment.
         // Bit reversal therefore needs to permute only the real entries.
         let temporary: f64 = application.real[application.index as - |numeric_policy|::Wrapping];
-        application.real[application.index] = application.real[reversed]; application.real[reversed] = temporary;
+        application.real[application.index as - |numeric_policy|::Wrapping] = application.real[reversed as - |numeric_policy|::Wrapping]; application.real[reversed as - |numeric_policy|::Wrapping] = temporary;
         transition { _ -> next_reverse(application) }
     }
     machine next_reverse(application: @mutable Application) terminates? { application.index = application.index + 1; transition { _ -> reverse(application) } }
@@ -147,11 +147,11 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
     {
         let angle: f64 = -6.283185307179586 * |float_operations|::F64::from_i32(application.butterfly as - |numeric_policy|::Wrapping) / |float_operations|::F64::from_i32(application.width as - |numeric_policy|::Wrapping);
         let cosine: f64 = |math|::cos(angle); let sine: f64 = |math|::sin(angle);
-        let real: f64 = application.real[second as - |numeric_policy|::Wrapping] * cosine - application.imaginary[second] * sine;
-        let imaginary: f64 = application.real[second] * sine + application.imaginary[second] * cosine;
-        let before_real: f64 = application.real[first]; let before_imaginary: f64 = application.imaginary[first];
-        application.real[first] = before_real + real; application.imaginary[first] = before_imaginary + imaginary;
-        application.real[second] = before_real - real; application.imaginary[second] = before_imaginary - imaginary;
+        let real: f64 = application.real[second as - |numeric_policy|::Wrapping] * cosine - application.imaginary[second as - |numeric_policy|::Wrapping] * sine;
+        let imaginary: f64 = application.real[second as - |numeric_policy|::Wrapping] * sine + application.imaginary[second as - |numeric_policy|::Wrapping] * cosine;
+        let before_real: f64 = application.real[first as - |numeric_policy|::Wrapping]; let before_imaginary: f64 = application.imaginary[first as - |numeric_policy|::Wrapping];
+        application.real[first as - |numeric_policy|::Wrapping] = before_real + real; application.imaginary[first as - |numeric_policy|::Wrapping] = before_imaginary + imaginary;
+        application.real[second as - |numeric_policy|::Wrapping] = before_real - real; application.imaginary[second as - |numeric_policy|::Wrapping] = before_imaginary - imaginary;
         application.butterfly = application.butterfly + 1;
         transition { _ -> butterfly(application) }
     }
@@ -163,8 +163,8 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
     }
     machine power(application: @mutable Application) terminates? {
         let multiplier: f64 = match application.index == 0 || application.index == application.size / 2 { true -> 1.0, _ -> 2.0 };
-        let real: f64 = application.real[application.index as - |numeric_policy|::Wrapping]; let imaginary: f64 = application.imaginary[application.index];
-        application.density[application.index] = application.density[application.index] + multiplier * (real * real + imaginary * imaginary) / (application.sampling * application.energy);
+        let real: f64 = application.real[application.index as - |numeric_policy|::Wrapping]; let imaginary: f64 = application.imaginary[application.index as - |numeric_policy|::Wrapping];
+        application.density[application.index as - |numeric_policy|::Wrapping] = application.density[application.index as - |numeric_policy|::Wrapping] + multiplier * (real * real + imaginary * imaginary) / (application.sampling * application.energy);
         application.index = application.index + 1;
         transition { _ -> accumulate(application) }
     }

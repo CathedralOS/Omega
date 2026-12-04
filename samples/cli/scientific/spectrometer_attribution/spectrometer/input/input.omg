@@ -30,8 +30,8 @@ terminates?
     }
     machine sign(application: @mutable |model|::Spectrometer, byte: i32) -> |model|::IntegerRead blocks? terminates? {
         transition byte == 45 {
-            true -> blocks? following(application, 0, -1, false),
-            false -> blocks? digit(application, byte, 0, 1, false)
+            true -> blocks? following(application, 0 as + |numeric_policy|::Wrapping, (-1) as + |numeric_policy|::Wrapping, false),
+            false -> blocks? digit(application, byte, 0 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping, false)
         }
     }
     machine digit(application: @mutable |model|::Spectrometer, byte: i32,
@@ -85,7 +85,7 @@ terminates?
 // The validated integer inventory is converted once into floating coordinates.
 // Baseline endpoints are supplied calibration data, not estimated from peaks.
 public machine load_spectrum(application: @mutable |model|::Spectrometer) -> bool terminates? {
-    transition { _ -> samples(application, 0) }
+    transition { _ -> samples(application, 0 as + |numeric_policy|::Wrapping) }
     machine samples(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
         transition index >= 0 && index < 16 {
             true -> sample(application, index),
@@ -93,7 +93,7 @@ public machine load_spectrum(application: @mutable |model|::Spectrometer) -> boo
         }
     }
     machine sample(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
-        let value: i32 in |numeric_policy|::Wrapping = application.raw[index];
+        let value: i32 in |numeric_policy|::Wrapping = application.raw[index as - |numeric_policy|::Wrapping];
         transition value >= 0 && value <= 1000 {
             true -> save(application, index, value),
             false -> false
@@ -101,7 +101,7 @@ public machine load_spectrum(application: @mutable |model|::Spectrometer) -> boo
     }
     machine save(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping,
                value: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
-        application.spectrum.samples[index] = |float_operations|::F64::from_i32(value as - |numeric_policy|::Wrapping);
+        application.spectrum.samples[index as - |numeric_policy|::Wrapping] = |float_operations|::F64::from_i32(value as - |numeric_policy|::Wrapping);
         transition { _ -> samples(application, index + 1) }
     }
     machine configuration(application: @mutable |model|::Spectrometer) -> bool terminates? {
@@ -124,7 +124,7 @@ public machine load_spectrum(application: @mutable |model|::Spectrometer) -> boo
         application.spectrum.spacing = |float_operations|::F64::from_i32(application.raw[20] as i32);
         application.spectrum.calibration = |float_operations|::F64::from_i32(application.raw[21] as i32);
         application.spectrum.tolerance = |float_operations|::F64::from_i32(application.raw[22] as i32);
-        transition { _ -> catalog(application, 0) }
+        transition { _ -> catalog(application, 0 as + |numeric_policy|::Wrapping) }
     }
     machine catalog(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
         transition index >= 0 && index < 4 {
@@ -141,7 +141,7 @@ public machine load_spectrum(application: @mutable |model|::Spectrometer) -> boo
     }
     machine read_line(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping,
                     offset: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
-        let value: i32 in |numeric_policy|::Wrapping = application.raw[offset];
+        let value: i32 in |numeric_policy|::Wrapping = application.raw[offset as - |numeric_policy|::Wrapping];
         transition value >= 0 && value <= 1000000 {
             true -> save_line(application, index, value),
             false -> false
@@ -149,7 +149,7 @@ public machine load_spectrum(application: @mutable |model|::Spectrometer) -> boo
     }
     machine save_line(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping,
                     value: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
-        application.spectrum.lines[index] = |float_operations|::F64::from_i32(value as - |numeric_policy|::Wrapping);
+        application.spectrum.lines[index as - |numeric_policy|::Wrapping] = |float_operations|::F64::from_i32(value as - |numeric_policy|::Wrapping);
         transition { _ -> catalog(application, index + 1) }
     }
 }

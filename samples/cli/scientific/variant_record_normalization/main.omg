@@ -21,17 +21,17 @@ data Application {
     rejected: u64 in |numeric_policy|::Wrapping;
 }
 
-machine main(main: @mutable Main)(reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates?) as + |numeric_policy|::Wrapping {
+machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
     let mutable application: Application;
     |console|::Console::write_line("VARIANT_NORMALIZATION|1");
-    transition { _ -> read(@mutable application) }
+    transition { _ -> blocks? read(@mutable application) }
     machine read(application: @mutable Application) blocks? terminates? {
         let mutable line: [u8; 64];
         let result: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable line[..]);
         transition result {
             |console|::LineReadResult::Error { count } -> exit(74),
-            |console|::Line(ReadResult::LineComplete) as + |numeric_policy|::Wrapping { count } -> process(application, @line, count as + |numeric_policy|::Wrapping, false),
-            |console|::LineReadResult::EndOfInput { count } -> eof(application, @line, count),
+            |console|::LineReadResult::LineComplete { count } -> blocks? process(application, @line, count as + |numeric_policy|::Wrapping, false),
+            |console|::LineReadResult::EndOfInput { count } -> blocks? eof(application, @line, count),
             |console|::LineReadResult::Full { count } -> overflow(application),
             |console|::LineReadResult::Invalid -> overflow(application)
         }
@@ -39,12 +39,12 @@ machine main(main: @mutable Main)(reaches |process_exit|::ProcessExit + |process
     machine eof(application: @mutable Application, line: @[u8; 64], count: u64 in |numeric_policy|::Wrapping) blocks? terminates? {
         transition count == 0 {
             true -> finish(application),
-            _ -> process(application, line, count, true)
+            _ -> blocks? process(application, line, count, true)
         }
     }
     machine process(application: @mutable Application, line: @[u8; 64], count: u64 in |numeric_policy|::Wrapping, last: bool) blocks? terminates? {
         transition application.line_number < 512 {
-            true -> bounded_process(application, line, count, last),
+            true -> blocks? bounded_process(application, line, count, last),
             _ -> record_capacity(application)
         }
     }
@@ -59,19 +59,19 @@ machine main(main: @mutable Main)(reaches |process_exit|::ProcessExit + |process
         |input|::parse(line, count, @mutable input);
         let reason: u64 in |numeric_policy|::Wrapping = consume(application, @input);
         transition reason == 0 {
-            true -> next(application, last),
-            _ -> reject(application, last, reason)
+            true -> blocks? next(application, last),
+            _ -> blocks? reject(application, last, reason)
         }
     }
     machine reject(application: @mutable Application, last: bool, reason: u64 in |numeric_policy|::Wrapping) blocks? terminates? {
         application.rejected = application.rejected + 1;
         |console|::Console::write("REJECT|"); |report|::number(application.line_number); |report|::separator(); |report|::number(reason); |report|::newline();
-        transition { _ -> next(application, last) }
+        transition { _ -> blocks? next(application, last) }
     }
     machine next(application: @mutable Application, last: bool) blocks? terminates? {
         transition last {
             true -> finish(application),
-            _ -> read(application)
+            _ -> blocks? read(application)
         }
     }
     machine overflow(application: @mutable Application) terminates? {
@@ -196,7 +196,7 @@ machine render_ledger(ledger: @|ledger|::Ledger) reaches |process_exit|::Process
     machine read(ledger: @|ledger|::Ledger, index: u64 in |numeric_policy|::Wrapping) terminates? {
         let variant: |normalization|::Variant = ledger.variants[index as - |numeric_policy|::Wrapping];
         |console|::Console::write("MERGE|"); |report|::number(index); |report|::separator(); |report|::variant_row(@variant); |report|::newline();
-        transition { _ -> pairs(ledger, index, @variant, 0) }
+        transition { _ -> pairs(ledger, index, @variant, 0 as + |numeric_policy|::Wrapping) }
     }
     machine pairs(ledger: @|ledger|::Ledger, index: u64 in |numeric_policy|::Wrapping, variant: @|normalization|::Variant, previous: u64 in |numeric_policy|::Wrapping) terminates? {
         transition previous < index && previous < 32 {

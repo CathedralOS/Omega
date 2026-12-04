@@ -18,8 +18,8 @@ public machine stitch(graph: @mutable |model|::Contours, paths: @mutable Paths) 
     paths.valid = true;
     paths.count = 0;
     paths.size = 0;
-    paths.boundary = 0;
-    paths.loops = 0;
+    paths.boundary = 0 as + |numeric_policy|::Wrapping;
+    paths.loops = 0 as + |numeric_policy|::Wrapping;
     transition { _ -> clear(graph, paths, 0) }
     machine clear(graph: @mutable |model|::Contours, paths: @mutable Paths, index: u64) terminates? {
         transition index < 8 { true -> zero(graph, paths, index), false -> degree(graph, paths, 0) }

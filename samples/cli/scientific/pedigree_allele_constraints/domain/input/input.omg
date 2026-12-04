@@ -46,36 +46,36 @@ terminates?
     }
     machine store(pedigree: @mutable |model|::Pedigree, tokens: @Tokens, index: i32 in |numeric_policy|::Wrapping,
                 first: i32 in |numeric_policy|::Wrapping, second: i32 in |numeric_policy|::Wrapping, third: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
-        pedigree.father[index as - |numeric_policy|::Wrapping] = tokens.values[first];
-        pedigree.mother[index] = tokens.values[second];
-        pedigree.observed[index] = tokens.values[third];
+        pedigree.father[index as - |numeric_policy|::Wrapping] = tokens.values[first as - |numeric_policy|::Wrapping];
+        pedigree.mother[index as - |numeric_policy|::Wrapping] = tokens.values[second as - |numeric_policy|::Wrapping];
+        pedigree.observed[index as - |numeric_policy|::Wrapping] = tokens.values[third as - |numeric_policy|::Wrapping];
         transition { _ -> row(pedigree, tokens, index + 1) }
     }
 }
 
 machine scan(tokens: @mutable Tokens) -> bool reaches |process_authority|::StandardInput blocks? terminates? {
-    transition { _ -> byte(tokens) }
+    transition { _ -> blocks? byte(tokens) }
     machine byte(tokens: @mutable Tokens) -> bool blocks? terminates? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Error -> false,
             |console|::ByteRead::Eof -> true,
-            |console|::ByteRead::Byte { value } -> classify(tokens, value)
+            |console|::ByteRead::Byte { value } -> blocks? classify(tokens, value)
         }
     }
     machine classify(tokens: @mutable Tokens, value: i32) -> bool blocks? terminates? {
         transition value == 32 || value == 10 || value == 13 || value == 9 {
-            true -> space(tokens),
-            _ -> digit(tokens, value)
+            true -> blocks? space(tokens),
+            _ -> blocks? digit(tokens, value)
         }
     }
     machine space(tokens: @mutable Tokens) -> bool blocks? terminates? {
         tokens.separated = true;
-        transition { _ -> byte(tokens) }
+        transition { _ -> blocks? byte(tokens) }
     }
     machine digit(tokens: @mutable Tokens, value: i32) -> bool blocks? terminates? {
         transition value >= 48 && value <= 57 && tokens.separated && tokens.count >= 0 && tokens.count < 19 {
-            true -> store(tokens, value - 48),
+            true -> blocks? store(tokens, value - 48),
             _ -> false
         }
     }
@@ -83,6 +83,6 @@ machine scan(tokens: @mutable Tokens) -> bool reaches |process_authority|::Stand
         tokens.values[tokens.count as - |numeric_policy|::Wrapping] = value;
         tokens.count = tokens.count + 1;
         tokens.separated = false;
-        transition { _ -> byte(tokens) }
+        transition { _ -> blocks? byte(tokens) }
     }
 }

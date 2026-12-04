@@ -19,7 +19,7 @@ public data Schedule {
 public machine reset_schedule(schedule: @mutable Schedule) {
     schedule.starts = [0 - 1, 0 - 1, 0 - 1, 0 - 1];
     schedule.ends = [0, 0, 0, 0];
-    schedule.makespan = 0;
+    schedule.makespan = 0 as + |numeric_policy|::Wrapping;
     schedule.feasible = false;
 }
 // Integer division decodes one predecessor bit without an imported bitset.

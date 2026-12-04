@@ -8,10 +8,10 @@ public data Feed { count: u32; fractions: [f64; 8]; ratios: [f64; 8]; }
 // Finite decimal grammar, 1023 bytes, 32 characters/token, 17 tokens.
 // No floating parser can manufacture NaN/Inf; exponent and sign tokens refuse.
 public machine parse(raw: @mutable Raw) -> bool reaches |process_authority|::StandardInput invokes |console|::Console blocks? crashes? Trap terminates? {
-    transition { _ -> read(raw, 0.0, 1.0, false, false, false, 0, 0) }
+    transition { _ -> blocks? read(raw, 0.0, 1.0, false, false, false, 0, 0) }
     machine read(raw: @mutable Raw, value: f64, scale: f64, active: bool, dot: bool, digits: bool, length: u32, bytes: u32) -> bool blocks? terminates? {
         transition bytes < 1024 {
-            true -> receive(raw, value, scale, active, dot, digits, length, bytes),
+            true -> blocks? receive(raw, value, scale, active, dot, digits, length, bytes),
             false -> bad()
         }
     }
@@ -20,60 +20,60 @@ public machine parse(raw: @mutable Raw) -> bool reaches |process_authority|::Sta
         transition observed {
             |console|::ByteRead::Error -> bad(),
             |console|::ByteRead::Eof -> finish(raw, value, active, digits),
-            |console|::ByteRead::Byte { value as character } -> classify(raw, value, scale, active, dot, digits, length, bytes, character)
+            |console|::ByteRead::Byte { value as character } -> blocks? classify(raw, value, scale, active, dot, digits, length, bytes, character)
         }
     }
     machine classify(raw: @mutable Raw, value: f64, scale: f64, active: bool, dot: bool, digits: bool, length: u32, bytes: u32, character: i32) -> bool blocks? terminates? {
         transition length < 32 && character >= 48 && character <= 57 {
-            true -> digit(raw, value, scale, dot, length, bytes, character),
-            false -> punctuation(raw, value, scale, active, dot, digits, length, bytes, character)
+            true -> blocks? digit(raw, value, scale, dot, length, bytes, character),
+            false -> blocks? punctuation(raw, value, scale, active, dot, digits, length, bytes, character)
         }
     }
     machine digit(raw: @mutable Raw, value: f64, scale: f64, dot: bool, length: u32, bytes: u32, character: i32) -> bool blocks? terminates? {
         let digit: f64 = (character as f64) - 48.0;
         transition dot {
-            true -> fractional(raw, value, scale, digit, length, bytes),
-            false -> integral(raw, value, digit, length, bytes)
+            true -> blocks? fractional(raw, value, scale, digit, length, bytes),
+            false -> blocks? integral(raw, value, digit, length, bytes)
         }
     }
     machine fractional(raw: @mutable Raw, value: f64, scale: f64, digit: f64, length: u32, bytes: u32) -> bool blocks? terminates? {
-        transition { _ -> read(raw, value + digit * scale / 10.0, scale / 10.0, true, true, true, length + 1, bytes + 1) }
+        transition { _ -> blocks? read(raw, value + digit * scale / 10.0, scale / 10.0, true, true, true, length + 1, bytes + 1) }
     }
     machine integral(raw: @mutable Raw, value: f64, digit: f64, length: u32, bytes: u32) -> bool blocks? terminates? {
         let next: f64 = value * 10.0 + digit;
         transition next <= 20.0 {
-            true -> read(raw, next, 1.0, true, false, true, length + 1, bytes + 1),
+            true -> blocks? read(raw, next, 1.0, true, false, true, length + 1, bytes + 1),
             false -> bad()
         }
     }
     machine punctuation(raw: @mutable Raw, value: f64, scale: f64, active: bool, dot: bool, digits: bool, length: u32, bytes: u32, character: i32) -> bool blocks? terminates? {
         transition character == 46 && !dot && length < 32 {
-            true -> read(raw, value, scale, true, true, digits, length + 1, bytes + 1),
-            false -> delimiter(raw, value, active, digits, bytes, character)
+            true -> blocks? read(raw, value, scale, true, true, digits, length + 1, bytes + 1),
+            false -> blocks? delimiter(raw, value, active, digits, bytes, character)
         }
     }
     machine delimiter(raw: @mutable Raw, value: f64, active: bool, digits: bool, bytes: u32, character: i32) -> bool blocks? terminates? {
         transition character == 32 || character == 9 || character == 10 || character == 13 {
-            true -> separate(raw, value, active, digits, bytes),
+            true -> blocks? separate(raw, value, active, digits, bytes),
             false -> bad()
         }
     }
     machine separate(raw: @mutable Raw, value: f64, active: bool, digits: bool, bytes: u32) -> bool blocks? terminates? {
         transition active {
-            true -> capacity(raw, value, digits, bytes),
-            false -> read(raw, 0.0, 1.0, false, false, false, 0, bytes + 1)
+            true -> blocks? capacity(raw, value, digits, bytes),
+            false -> blocks? read(raw, 0.0, 1.0, false, false, false, 0, bytes + 1)
         }
     }
     machine capacity(raw: @mutable Raw, value: f64, digits: bool, bytes: u32) -> bool blocks? terminates? {
         transition raw.count < 17 && digits {
-            true -> store(raw, value, bytes),
+            true -> blocks? store(raw, value, bytes),
             false -> bad()
         }
     }
     machine store(raw: @mutable Raw, value: f64, bytes: u32) -> bool requires raw.count < 17 blocks? terminates? {
         raw.values[raw.count] = value;
         raw.count = raw.count + 1;
-        transition { _ -> read(raw, 0.0, 1.0, false, false, false, 0, bytes + 1) }
+        transition { _ -> blocks? read(raw, 0.0, 1.0, false, false, false, 0, bytes + 1) }
     }
     machine finish(raw: @mutable Raw, value: f64, active: bool, digits: bool) -> bool {
         transition !active {

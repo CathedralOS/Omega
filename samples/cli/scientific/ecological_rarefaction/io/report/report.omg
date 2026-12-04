@@ -79,7 +79,7 @@ invokes |console|::Console terminates?
                     index: u64 in |numeric_policy|::Wrapping, denominator: u64 in |numeric_policy|::Wrapping,
                     first: u64 in |numeric_policy|::Wrapping, second: u64 in |numeric_policy|::Wrapping)
     requires denominator > 0 terminates? {
-        // floor(E) centers before squaring. E[(R-center)^2] <= 37,
+        // floor(E) centers before squaring. E[((R-center)^2) as - |numeric_policy|::Wrapping] <= 37,
         // so products fit u64 even when an uncentered second moment does not.
         // choose(32,16)^2 * 37 < 2^64; the residual mean is less than 1.
         let center: u64 in |numeric_policy|::Wrapping = first/denominator;

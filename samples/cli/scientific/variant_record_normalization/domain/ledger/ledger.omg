@@ -12,7 +12,7 @@ public data Ledger {
     merged: u64 in |numeric_policy|::Wrapping;
 }
 public machine source_mask(source: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
-    transition { _ -> double(source, 0 as + |numeric_policy|::Wrapping, 1) }
+    transition { _ -> double(source, 0 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping) }
     machine double(source: u64 in |numeric_policy|::Wrapping, index: u64 in |numeric_policy|::Wrapping, value: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
         transition index < source && index < 8 {
             true -> double(source, index + 1, value * 2),
@@ -41,7 +41,7 @@ public machine add(ledger: @mutable Ledger, variant: @|normalization|::Variant) 
         let previous: |normalization|::Variant = ledger.variants[index as - |numeric_policy|::Wrapping];
         let mutable combined: |normalization|::Variant = previous;
         combined.provenance = previous.provenance | variant.provenance;
-        ledger.variants[index] = combined;
+        ledger.variants[index as - |numeric_policy|::Wrapping] = combined;
         ledger.merged = ledger.merged + 1;
         (1)
     }

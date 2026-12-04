@@ -43,7 +43,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         let intake: i32 in |numeric_policy|::Saturating = blocks? |input|::read_number();
         let efficiency: i32 in |numeric_policy|::Saturating = blocks? |input|::read_number();
         transition source >= 0 && source < 3 && destination >= 0 && destination < 3 && source != destination && intake >= 0 && efficiency >= 0 && efficiency <= 100 {
-            true -> blocks? apply(main, count, index, source as u64, destination as - |numeric_policy|::Saturating as u64, intake, efficiency),
+            true -> blocks? apply(main, count, index, source as - |numeric_policy|::Saturating as u64, destination as - |numeric_policy|::Saturating as u64, intake, efficiency),
             false -> invalid(main)
         }
     }
@@ -63,7 +63,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
     machine end_input(main: @mutable Main) blocks? terminates? {
         let ended: bool = blocks? |input|::require_end();
-        transition ended { true -> report_nodes(main, 0, 0 as + |numeric_policy|::Saturating, 0, 0), false -> invalid(main) }
+        transition ended { true -> report_nodes(main, 0, 0 as + |numeric_policy|::Saturating, 0 as + |numeric_policy|::Saturating, 0 as + |numeric_policy|::Saturating), false -> invalid(main) }
     }
     machine report_nodes(main: @mutable Main, node: u64, balances: i32 in |numeric_policy|::Saturating, deficits: i32 in |numeric_policy|::Saturating, supplies: i32 in |numeric_policy|::Saturating) requires node < 3 {
         let balance: i32 in |numeric_policy|::Saturating = |reconcile|::residual(@main.web, node);

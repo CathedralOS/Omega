@@ -6,7 +6,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Coordinates are checked before linearization, preventing row wrapping.
 public machine label_regions(image: @mutable |input|::Image) -> bool terminates? {
     image.components = 0 as + |numeric_policy|::Wrapping;
-    transition { _ -> scan(image, 0) }
+    transition { _ -> scan(image, 0 as + |numeric_policy|::Wrapping) }
     machine scan(image: @mutable |input|::Image, position: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
         transition position >= 0 && position < 64 && position < image.length {
             true -> candidate(image, position),
@@ -15,7 +15,7 @@ public machine label_regions(image: @mutable |input|::Image) -> bool terminates?
     }
     machine candidate(image: @mutable |input|::Image, position: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
         let intensity: i32 in |numeric_policy|::Wrapping = image.pixels[position as - |numeric_policy|::Wrapping] as i32 + |numeric_policy|::Wrapping;
-        let label: i32 = image.labels[position];
+        let label: i32 = image.labels[position as - |numeric_policy|::Wrapping];
         transition intensity >= image.threshold && label == 0 {
             true -> seed(image, position),
             false -> scan(image, position + 1)
@@ -23,10 +23,10 @@ public machine label_regions(image: @mutable |input|::Image) -> bool terminates?
     }
     machine seed(image: @mutable |input|::Image, position: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
         image.components = image.components + 1;
-        image.labels[position as - |numeric_policy|::Wrapping] = image.components as i32;
+        image.labels[position as - |numeric_policy|::Wrapping] = image.components as - |numeric_policy|::Wrapping as i32;
         image.queue[0] = position as - |numeric_policy|::Wrapping;
-        image.head = 0;
-        image.tail = 1;
+        image.head = 0 as + |numeric_policy|::Wrapping;
+        image.tail = 1 as + |numeric_policy|::Wrapping;
         transition { _ -> dequeue(image, position) }
     }
     machine dequeue(image: @mutable |input|::Image, seed: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
@@ -38,7 +38,7 @@ public machine label_regions(image: @mutable |input|::Image) -> bool terminates?
     machine cell(image: @mutable |input|::Image, seed: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
         let cell: i32 in |numeric_policy|::Wrapping = image.queue[image.head as - |numeric_policy|::Wrapping] as i32 + |numeric_policy|::Wrapping;
         image.head = image.head + 1;
-        transition { _ -> offsets(image, seed, cell, 0) }
+        transition { _ -> offsets(image, seed, cell, 0 as + |numeric_policy|::Wrapping) }
     }
     machine offsets(image: @mutable |input|::Image, seed: i32 in |numeric_policy|::Wrapping, cell: i32 in |numeric_policy|::Wrapping, direction: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
         transition direction < 9 {
@@ -72,7 +72,7 @@ public machine label_regions(image: @mutable |input|::Image) -> bool terminates?
     }
     machine inspect(image: @mutable |input|::Image, seed: i32 in |numeric_policy|::Wrapping, cell: i32 in |numeric_policy|::Wrapping, direction: i32 in |numeric_policy|::Wrapping, neighbour: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
         let intensity: i32 in |numeric_policy|::Wrapping = image.pixels[neighbour as - |numeric_policy|::Wrapping] as i32 + |numeric_policy|::Wrapping;
-        let label: i32 = image.labels[neighbour];
+        let label: i32 = image.labels[neighbour as - |numeric_policy|::Wrapping];
         transition intensity >= image.threshold && label == 0 {
             true -> capacity(image, seed, cell, direction, neighbour),
             false -> offsets(image, seed, cell, direction + 1)
@@ -85,8 +85,8 @@ public machine label_regions(image: @mutable |input|::Image) -> bool terminates?
         }
     }
     machine enqueue(image: @mutable |input|::Image, seed: i32 in |numeric_policy|::Wrapping, cell: i32 in |numeric_policy|::Wrapping, direction: i32 in |numeric_policy|::Wrapping, neighbour: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
-        image.labels[neighbour as - |numeric_policy|::Wrapping] = image.components as i32;
-        image.queue[image.tail] = neighbour as - |numeric_policy|::Wrapping;
+        image.labels[neighbour as - |numeric_policy|::Wrapping] = image.components as - |numeric_policy|::Wrapping as i32;
+        image.queue[image.tail as - |numeric_policy|::Wrapping] = neighbour as - |numeric_policy|::Wrapping;
         image.tail = image.tail + 1;
         transition { _ -> offsets(image, seed, cell, direction + 1) }
     }
@@ -102,9 +102,9 @@ public data Region {
     max_y: i32 in |numeric_policy|::Wrapping;
 }
 public machine measure(image: @|input|::Image, label: i32 in |numeric_policy|::Wrapping, region: @mutable Region) terminates? {
-    region.area = 0 as + |numeric_policy|::Wrapping; region.sum_x = 0; region.sum_y = 0;
-    region.min_x = 8; region.min_y = 8; region.max_x = 0; region.max_y = 0;
-    transition { _ -> scan(image, label, region, 0) }
+    region.area = 0 as + |numeric_policy|::Wrapping; region.sum_x = 0 as + |numeric_policy|::Wrapping; region.sum_y = 0 as + |numeric_policy|::Wrapping;
+    region.min_x = 8 as + |numeric_policy|::Wrapping; region.min_y = 8 as + |numeric_policy|::Wrapping; region.max_x = 0 as + |numeric_policy|::Wrapping; region.max_y = 0 as + |numeric_policy|::Wrapping;
+    transition { _ -> scan(image, label, region, 0 as + |numeric_policy|::Wrapping) }
     machine scan(image: @|input|::Image, label: i32 in |numeric_policy|::Wrapping, region: @mutable Region, position: i32 in |numeric_policy|::Wrapping) terminates? {
         transition position >= 0 && position < 64 && position < image.length {
             true -> inspect(image, label, region, position),

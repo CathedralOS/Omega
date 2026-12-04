@@ -74,9 +74,9 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         main.steps = main.input.values[8];
         main.previous = (main.input.values[9] as f64) / 1000.0;
         main.step = 0 as + |numeric_policy|::Wrapping;
-        main.last_bad = -1;
+        main.last_bad = (-1) as + |numeric_policy|::Wrapping;
         main.first_recovered = -1;
-        main.overload_count = 0;
+        main.overload_count = 0 as + |numeric_policy|::Wrapping;
         main.equilibrium = |model|::equilibria(main.circuit, main.first_drive);
         |console|::Console::write_line("rail_limited_amplifier v1; voltage=uv; q=ppm");
         equilibrium_row(main, 0);

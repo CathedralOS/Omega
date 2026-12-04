@@ -23,7 +23,7 @@ public machine normalize(reference: @|sequence|::Sequence, position: u64 in |num
     transition reference.length <= 8 && position <= reference.length
         && removed.length <= 4 && inserted.length <= 4
         && position + removed.length <= reference.length {
-        true -> reference_match(reference, position, removed, inserted, result, 0),
+        true -> reference_match(reference, position, removed, inserted, result, 0 as + |numeric_policy|::Wrapping),
         _ -> stop()
     }
     machine reference_match(reference: @|sequence|::Sequence, position: u64 in |numeric_policy|::Wrapping,
@@ -67,7 +67,7 @@ public machine normalize(reference: @|sequence|::Sequence, position: u64 in |num
     machine noop(result: @mutable Normalization) { result.status = 3 as + |numeric_policy|::Wrapping; }
     machine start(reference: @|sequence|::Sequence, result: @mutable Normalization) terminates? {
         result.cost = 25 as + |numeric_policy|::Wrapping;
-        transition { _ -> position_scan(reference, result, 0) }
+        transition { _ -> position_scan(reference, result, 0 as + |numeric_policy|::Wrapping) }
     }
     machine position_scan(reference: @|sequence|::Sequence, result: @mutable Normalization, position: u64 in |numeric_policy|::Wrapping) terminates? {
         transition position <= reference.length {

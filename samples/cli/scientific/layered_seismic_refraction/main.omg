@@ -23,60 +23,60 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
  requires offsets >= 0.0 && offsets <= 16.0 terminates? {
   main.model.layers = |float_operations|::I32::from_f64(layers) as i32 + |numeric_policy|::Wrapping;
   main.model.offsets = |float_operations|::I32::from_f64(offsets) as i32 + |numeric_policy|::Wrapping;
-  let layer_value: f64 = main.model.layers as f64; let offset_value: f64 = main.model.offsets as f64;
+  let layer_value: f64 = main.model.layers as - |numeric_policy|::Wrapping as f64; let offset_value: f64 = main.model.offsets as - |numeric_policy|::Wrapping as f64;
   transition layers == layer_value && offsets == offset_value && main.protocol.position == 1 + 2 * main.model.layers + main.model.offsets {
-   true -> velocity(main, 0, 0.0), false -> syntax(main)
+   true -> velocity(main, 0 as + |numeric_policy|::Wrapping, 0.0), false -> syntax(main)
   }
  }
  machine velocity(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping, previous: f64) terminates? {
   transition index >= 0 && index < main.model.layers && index < 4 {
-   true -> velocity_record(main, index, previous), false -> thickness(main, 0)
+   true -> velocity_record(main, index, previous), false -> thickness(main, 0 as + |numeric_policy|::Wrapping)
   }
  }
  machine velocity_record(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping, previous: f64)
  requires index >= 0 && index < 4 terminates? {
-  let value: f64 = main.protocol.fields[2 + index];
+  let value: f64 = main.protocol.fields[(2 + index) as - |numeric_policy|::Wrapping];
   transition value >= 0.000001 && value <= 1000000.0 && value > previous {
    true -> store_velocity(main, index, value), false -> range(main)
   }
  }
  machine store_velocity(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping, value: f64)
  requires index >= 0 && index < 4 terminates? {
-  main.model.velocities[index] = value;
-  main.model.numerators[index] = main.protocol.numerators[2 + index];
-  main.model.scales[index] = main.protocol.scales[2 + index];
+  main.model.velocities[index as - |numeric_policy|::Wrapping] = value;
+  main.model.numerators[index as - |numeric_policy|::Wrapping] = main.protocol.numerators[(2 + index) as - |numeric_policy|::Wrapping];
+  main.model.scales[index as - |numeric_policy|::Wrapping] = main.protocol.scales[(2 + index) as - |numeric_policy|::Wrapping];
   transition { _ -> velocity(main, index + 1, value) }
  }
  machine thickness(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping) terminates? {
   let position: i32 in |numeric_policy|::Wrapping = 2 + main.model.layers + index;
   transition index >= 0 && index < main.model.layers - 1 && index < 3 && position >= 0 && position < 25 {
-   true -> thickness_record(main, index, position), false -> prepare(main, 1)
+   true -> thickness_record(main, index, position), false -> prepare(main, 1 as + |numeric_policy|::Wrapping)
   }
  }
  machine thickness_record(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping, position: i32 in |numeric_policy|::Wrapping)
  requires index >= 0 && index < 3
  requires position >= 0 && position < 25 terminates? {
-  let value: f64 = main.protocol.fields[position];
+  let value: f64 = main.protocol.fields[position as - |numeric_policy|::Wrapping];
   transition value >= 0.000001 && value <= 1000000.0 {
    true -> store_thickness(main, index, value), false -> range(main)
   }
  }
  machine store_thickness(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping, value: f64)
  requires index >= 0 && index < 3 terminates? {
-  main.model.thicknesses[index] = value;
+  main.model.thicknesses[index as - |numeric_policy|::Wrapping] = value;
   transition { _ -> thickness(main, index + 1) }
  }
  machine prepare(main: @mutable Main, refractor: i32 in |numeric_policy|::Wrapping) terminates? {
   transition refractor >= 1 && refractor < main.model.layers && refractor < 4 {
-   true -> compute_branch(main, refractor), false -> offset(main, 0)
+   true -> compute_branch(main, refractor), false -> offset(main, 0 as + |numeric_policy|::Wrapping)
   }
  }
  machine compute_branch(main: @mutable Main, refractor: i32 in |numeric_policy|::Wrapping)
  requires refractor >= 1 && refractor < 4 terminates? {
   |model|::branch(@mutable main.model, refractor);
   |console|::Console::write("B "); |protocol|::integer(@mutable main.protocol, refractor);
-  |console|::Console::write(" "); |protocol|::number(@mutable main.protocol, main.model.critical[refractor]);
-  |console|::Console::write(" "); |protocol|::number(@mutable main.protocol, main.model.intercept[refractor]);
+  |console|::Console::write(" "); |protocol|::number(@mutable main.protocol, main.model.critical[refractor as - |numeric_policy|::Wrapping]);
+  |console|::Console::write(" "); |protocol|::number(@mutable main.protocol, main.model.intercept[refractor as - |numeric_policy|::Wrapping]);
   |console|::Console::write_line("");
   transition { _ -> prepare(main, refractor + 1) }
  }
@@ -88,7 +88,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
  }
  machine offset_record(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping, position: i32 in |numeric_policy|::Wrapping)
  requires position >= 0 && position < 25 terminates? {
-  let distance: f64 = main.protocol.fields[position];
+  let distance: f64 = main.protocol.fields[position as - |numeric_policy|::Wrapping];
   transition distance >= 0.0 && distance <= 1000000.0 {
    true -> direct(main, index, distance), false -> range(main)
   }
@@ -97,10 +97,10 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
   let offset: f64 in |model|::f64::SurfaceOffset = distance as + |model|::f64::SurfaceOffset;
   let speed: f64 in |model|::f64::Velocity = main.model.velocities[0] as f64 +Velocity;
   let duration: f64 in |model|::f64::TravelTime = |model|::direct_time(offset, speed);
-  main.best_time = duration as f64; main.best_branch = 0;
+  main.best_time = duration as f64; main.best_branch = 0 as + |numeric_policy|::Wrapping;
   let time: f64 = main.best_time;
-  emit(main, "R ", index, 0, distance, time);
-  transition { _ -> head(main, index, distance, 1) }
+  emit(main, "R ", index, 0 as + |numeric_policy|::Wrapping, distance, time);
+  transition { _ -> head(main, index, distance, 1 as + |numeric_policy|::Wrapping) }
  }
  machine head(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping, distance: f64, refractor: i32 in |numeric_policy|::Wrapping) terminates? {
   transition refractor >= 1 && refractor < main.model.layers && refractor < 4 {
@@ -109,13 +109,13 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
  }
  machine admissible(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping, distance: f64, refractor: i32 in |numeric_policy|::Wrapping)
  requires refractor >= 1 && refractor < 4 terminates? {
-  transition distance >= main.model.critical[refractor] {
+  transition distance >= main.model.critical[refractor as - |numeric_policy|::Wrapping] {
    true -> arrival(main, index, distance, refractor), false -> head(main, index, distance, refractor + 1)
   }
  }
  machine arrival(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping, distance: f64, refractor: i32 in |numeric_policy|::Wrapping)
  requires refractor >= 1 && refractor < 4 terminates? {
-  let time: f64 = main.model.intercept[refractor] + distance / main.model.velocities[refractor];
+  let time: f64 = main.model.intercept[refractor as - |numeric_policy|::Wrapping] + distance / main.model.velocities[refractor as - |numeric_policy|::Wrapping];
   emit(main, "R ", index, refractor, distance, time);
   // Ascending branches keep the lowest ID on numerical equality. Tolerance
   // absorbs roundoff at analytic crossovers without changing reported times.

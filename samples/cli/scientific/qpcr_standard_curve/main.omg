@@ -33,13 +33,13 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
     machine counts(application: @mutable Application, standards: f64, unknowns: f64) blocks? terminates? {
         let count: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(standards);
         let unknown_count: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(unknowns);
-        transition |float_operations|::F64::from_i32(count as i32) == standards && |float_operations|::F64::from_i32(unknown_count as i32) == unknowns {
-            true -> blocks? configure(application, count as i32 + |numeric_policy|::Wrapping, unknown_count as i32 + |numeric_policy|::Wrapping), _ -> invalid(application)
+        transition |float_operations|::F64::from_i32(count as - |numeric_policy|::Saturating as i32) == standards && |float_operations|::F64::from_i32(unknown_count as - |numeric_policy|::Saturating as i32) == unknowns {
+            true -> blocks? configure(application, count as - |numeric_policy|::Saturating as i32 + |numeric_policy|::Wrapping, unknown_count as - |numeric_policy|::Saturating as i32 + |numeric_policy|::Wrapping), _ -> invalid(application)
         }
     }
     machine configure(application: @mutable Application, count: i32 in |numeric_policy|::Wrapping, unknowns: i32 in |numeric_policy|::Wrapping) blocks? terminates? {
         application.standards = count; application.unknown_count = unknowns;
-        application.index = 0; application.mean_x = 0.0; application.mean_y = 0.0;
+        application.index = 0 as + |numeric_policy|::Wrapping; application.mean_x = 0.0; application.mean_y = 0.0;
         application.minimum_x = 6.0; application.maximum_x = 0.0;
         application.minimum_y = 50.0; application.maximum_y = 0.0;
         transition { _ -> blocks? read_standard(application) }
@@ -54,7 +54,7 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
     }
     machine store_standard(application: @mutable Application, copies: f64, cq: f64) blocks? terminates? {
         let logarithm: f64 = |math|::logarithm(copies);
-        application.logarithms[application.index] = logarithm; application.cycles[application.index] = cq;
+        application.logarithms[application.index as - |numeric_policy|::Wrapping] = logarithm; application.cycles[application.index as - |numeric_policy|::Wrapping] = cq;
         application.mean_x = application.mean_x + logarithm; application.mean_y = application.mean_y + cq;
         application.minimum_x = match logarithm < application.minimum_x { true -> logarithm, _ -> application.minimum_x };
         application.maximum_x = match logarithm > application.maximum_x { true -> logarithm, _ -> application.maximum_x };
@@ -62,7 +62,7 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
         application.maximum_y = match cq > application.maximum_y { true -> cq, _ -> application.maximum_y };
         application.index = application.index + 1; transition { _ -> blocks? read_standard(application) }
     }
-    machine unknown_start(application: @mutable Application) blocks? terminates? { application.index = 0; transition { _ -> blocks? read_unknown(application) } }
+    machine unknown_start(application: @mutable Application) blocks? terminates? { application.index = 0 as + |numeric_policy|::Wrapping; transition { _ -> blocks? read_unknown(application) } }
     machine read_unknown(application: @mutable Application) blocks? terminates? {
         transition application.index >= 0 && application.index < application.unknown_count && application.index < 8 { true -> blocks? unknown(application), _ -> blocks? finish_input(application) }
     }
@@ -71,7 +71,7 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
         transition cq.valid && margin.valid && cq.value >= 0.0 && cq.value <= 50.0 && margin.value >= 0.0 { true -> blocks? store_unknown(application, cq.value, margin.value), _ -> invalid(application) }
     }
     machine store_unknown(application: @mutable Application, cq: f64, margin: f64) blocks? terminates? {
-        application.unknowns[application.index] = cq; application.margins[application.index] = margin;
+        application.unknowns[application.index as - |numeric_policy|::Wrapping] = cq; application.margins[application.index as - |numeric_policy|::Wrapping] = margin;
         application.index = application.index + 1; transition { _ -> blocks? read_unknown(application) }
     }
     machine finish_input(application: @mutable Application) blocks? terminates? {
@@ -82,14 +82,14 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
         let count: f64 = |float_operations|::F64::from_i32(application.standards as - |numeric_policy|::Wrapping);
         application.mean_x = application.mean_x / count; application.mean_y = application.mean_y / count;
         application.variance_x = 0.0; application.variance_y = 0.0; application.covariance = 0.0;
-        application.index = 0; transition { _ -> moments(application) }
+        application.index = 0 as + |numeric_policy|::Wrapping; transition { _ -> moments(application) }
     }
     machine moments(application: @mutable Application) terminates? {
         transition application.index >= 0 && application.index < application.standards && application.index < 8 { true -> moment(application), _ -> fit(application) }
     }
     machine moment(application: @mutable Application) terminates? {
-        let x: f64 = application.logarithms[application.index] - application.mean_x;
-        let y: f64 = application.cycles[application.index] - application.mean_y;
+        let x: f64 = application.logarithms[application.index as - |numeric_policy|::Wrapping] - application.mean_x;
+        let y: f64 = application.cycles[application.index as - |numeric_policy|::Wrapping] - application.mean_y;
         application.variance_x = application.variance_x + x*x; application.variance_y = application.variance_y + y*y;
         application.covariance = application.covariance + x*y;
         application.index = application.index + 1; transition { _ -> moments(application) }
@@ -113,13 +113,13 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
         let cycles: @[f64] = @application.cycles[0..application.standards];
         let residual_slice: @mutable [f64] = @mutable application.residual_values[0..application.standards];
         application.residual_square = |math|::residual_sum(logarithms, cycles, residual_slice, application.slope, application.intercept);
-        application.index = 0; transition { _ -> residuals(application) }
+        application.index = 0 as + |numeric_policy|::Wrapping; transition { _ -> residuals(application) }
     }
     machine residuals(application: @mutable Application) terminates? {
         transition application.index >= 0 && application.index < application.standards && application.index < 8 { true -> residual(application), _ -> summary(application) }
     }
     machine residual(application: @mutable Application) terminates? {
-        let residual: f64 = application.residual_values[application.index];
+        let residual: f64 = application.residual_values[application.index as - |numeric_policy|::Wrapping];
         |report|::field(@mutable application.reader, "residual=", residual);
         application.index = application.index + 1; transition { _ -> residuals(application) }
     }
@@ -131,13 +131,13 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
         let efficiency: f64 = |math|::exponential(argument) - 1.0;
         |report|::field(@mutable application.reader, "r2=", 1.0 - application.residual_square / application.variance_y);
         |report|::field(@mutable application.reader, "efficiency=", efficiency);
-        application.index = 0; transition { _ -> quantify(application) }
+        application.index = 0 as + |numeric_policy|::Wrapping; transition { _ -> quantify(application) }
     }
     machine quantify(application: @mutable Application) terminates? {
         transition application.index >= 0 && application.index < application.unknown_count && application.index < 8 { true -> invert(application), _ -> done(application) }
     }
     machine invert(application: @mutable Application) terminates? {
-        let cq: f64 = application.unknowns[application.index]; let margin: f64 = application.margins[application.index];
+        let cq: f64 = application.unknowns[application.index as - |numeric_policy|::Wrapping]; let margin: f64 = application.margins[application.index as - |numeric_policy|::Wrapping];
         let central: f64 = (cq - application.intercept) / application.slope;
         let lower: f64 = (cq + margin - application.intercept) / application.slope;
         let upper: f64 = (cq - margin - application.intercept) / application.slope;

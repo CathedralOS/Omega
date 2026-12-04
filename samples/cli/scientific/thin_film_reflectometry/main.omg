@@ -55,7 +55,7 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
         }
     }
     machine store_layer(application: @mutable Application, index: f64, thickness: f64) blocks? terminates? {
-        application.indices[application.index as - |numeric_policy|::Wrapping] = index; application.thicknesses[application.index] = thickness;
+        application.indices[application.index as - |numeric_policy|::Wrapping] = index; application.thicknesses[application.index as - |numeric_policy|::Wrapping] = thickness;
         application.index = application.index + 1;
         transition { _ -> blocks? read_layer(application) }
     }
@@ -91,7 +91,7 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
     }
     machine matrix(application: @mutable Application) terminates? {
         let index: f64 = application.indices[application.layer as - |numeric_policy|::Wrapping];
-        let phase: f64 = 6.283185307179586 * index * application.thicknesses[application.layer] / application.wavelengths[application.index];
+        let phase: f64 = 6.283185307179586 * index * application.thicknesses[application.layer as - |numeric_policy|::Wrapping] / application.wavelengths[application.index as - |numeric_policy|::Wrapping];
         let cosine: f64 = |math|::cos(phase); let sine: f64 = |math|::sin(phase);
         let a: f64 = application.a * cosine + application.b * index * sine;
         let b: f64 = -application.a * sine / index + application.b * cosine;
@@ -117,7 +117,7 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
         let transmission_imaginary: f64 = transmission.imaginary;
         let reflectance: f64 = |complex_complex|::norm::<f64, |complex_complex|::Double>(reflection);
         let transmittance: f64 = application.substrate / application.ambient * |complex_complex|::norm::<f64, |complex_complex|::Double>(transmission);
-        |report|::field(@mutable application.reader, "wavelength_pico_nm=", application.wavelengths[application.index] * 1000000000000.0);
+        |report|::field(@mutable application.reader, "wavelength_pico_nm=", application.wavelengths[application.index as - |numeric_policy|::Wrapping] * 1000000000000.0);
         |report|::field(@mutable application.reader, "r_real_pico=", reflection_real * 1000000000000.0);
         |report|::field(@mutable application.reader, "r_imaginary_pico=", reflection_imaginary * 1000000000000.0);
         |report|::field(@mutable application.reader, "t_real_pico=", transmission_real * 1000000000000.0);

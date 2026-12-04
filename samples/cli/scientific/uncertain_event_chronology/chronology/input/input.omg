@@ -10,7 +10,7 @@ public machine parse(bytes: @[u8; 32], count: u64, model: @mutable |model|::Chro
     }
     machine ending(bytes: @[u8; 32], count: u64, model: @mutable |model|::Chronology, digits: @mutable Digits) -> bool terminates? {
         transition count == 19 || bytes[19] == 10 {
-            true -> digit(bytes, model, digits, 0),
+            true -> digit(bytes, model, digits, 0 as + |numeric_policy|::Wrapping),
             false -> false
         }
     }
@@ -24,7 +24,7 @@ public machine parse(bytes: @[u8; 32], count: u64, model: @mutable |model|::Chro
     requires index >= 0
     requires index < 19 terminates?
     {
-        let byte: u8 = bytes[index];
+        let byte: u8 = bytes[index as - |numeric_policy|::Wrapping];
         transition byte >= 48 && byte <= 57 {
             true -> store(bytes, model, digits, index, byte),
             false -> false
@@ -35,7 +35,7 @@ public machine parse(bytes: @[u8; 32], count: u64, model: @mutable |model|::Chro
     requires index < 19 terminates?
     {
         let value: i32 in |numeric_policy|::Wrapping = byte as i32 + |numeric_policy|::Wrapping;
-        digits.values[index] = (value - 48) as - |numeric_policy|::Wrapping;
+        digits.values[index as - |numeric_policy|::Wrapping] = (value - 48) as - |numeric_policy|::Wrapping;
         transition { _ -> digit(bytes, model, digits, index + 1) }
     }
     machine intervals(model: @mutable |model|::Chronology, digits: @Digits) -> bool terminates? {
@@ -46,7 +46,7 @@ public machine parse(bytes: @[u8; 32], count: u64, model: @mutable |model|::Chro
         model.lag = [digits.values[9],digits.values[12],digits.values[15],digits.values[18]];
         model.enabled = [0,0,0,0];
         transition digits.values[0] <= digits.values[1] && digits.values[2] <= digits.values[3] && digits.values[4] <= digits.values[5] && digits.values[6] <= 4 {
-            true -> edge(model, digits.values[6] as i32 + |numeric_policy|::Wrapping, 0),
+            true -> edge(model, digits.values[6] as i32 + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping),
             false -> false
         }
     }
@@ -60,7 +60,7 @@ public machine parse(bytes: @[u8; 32], count: u64, model: @mutable |model|::Chro
     requires index >= 0
     requires index < 4 terminates?
     {
-        transition model.source[index] < 3 && model.destination[index] < 3 {
+        transition model.source[index as - |numeric_policy|::Wrapping] < 3 && model.destination[index as - |numeric_policy|::Wrapping] < 3 {
             true -> enable(model, count, index),
             false -> false
         }
@@ -69,7 +69,7 @@ public machine parse(bytes: @[u8; 32], count: u64, model: @mutable |model|::Chro
     requires index >= 0
     requires index < 4 terminates?
     {
-        model.enabled[index] = 1;
+        model.enabled[index as - |numeric_policy|::Wrapping] = 1;
         transition { _ -> edge(model, count, index + 1) }
     }
 }

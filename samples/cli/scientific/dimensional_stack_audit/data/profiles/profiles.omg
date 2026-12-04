@@ -27,12 +27,12 @@ public machine load(assembly: @mutable |audit|::Assembly, profile: i32 in |numer
         assembly.contributors[2].thermal = 0;
         assembly.contributors[2].gauge_a = 0;
         assembly.contributors[2].gauge_b = 0;
-        assembly.gauge_a_low = -2;
-        assembly.gauge_a_high = 2;
-        assembly.gauge_b_low = -1;
-        assembly.gauge_b_high = 1;
-        assembly.fit_low = -1;
-        assembly.fit_high = 1;
+        assembly.gauge_a_low = (-2) as + |numeric_policy|::Saturating;
+        assembly.gauge_a_high = 2 as + |numeric_policy|::Saturating;
+        assembly.gauge_b_low = (-1) as + |numeric_policy|::Saturating;
+        assembly.gauge_b_high = 1 as + |numeric_policy|::Saturating;
+        assembly.fit_low = (-1) as + |numeric_policy|::Saturating;
+        assembly.fit_high = 1 as + |numeric_policy|::Saturating;
     }
     machine profile_2(assembly: @mutable |audit|::Assembly) {
         assembly.contributors[0].nominal = 100 as + |numeric_policy|::Saturating;
@@ -50,12 +50,12 @@ public machine load(assembly: @mutable |audit|::Assembly, profile: i32 in |numer
         assembly.contributors[2].thermal = 0;
         assembly.contributors[2].gauge_a = 1;
         assembly.contributors[2].gauge_b = -1;
-        assembly.gauge_a_low = -2;
-        assembly.gauge_a_high = 2;
-        assembly.gauge_b_low = -1;
-        assembly.gauge_b_high = 1;
-        assembly.fit_low = 18;
-        assembly.fit_high = 32;
+        assembly.gauge_a_low = (-2) as + |numeric_policy|::Saturating;
+        assembly.gauge_a_high = 2 as + |numeric_policy|::Saturating;
+        assembly.gauge_b_low = (-1) as + |numeric_policy|::Saturating;
+        assembly.gauge_b_high = 1 as + |numeric_policy|::Saturating;
+        assembly.fit_low = 18 as + |numeric_policy|::Saturating;
+        assembly.fit_high = 32 as + |numeric_policy|::Saturating;
     }
     machine profile_3(assembly: @mutable |audit|::Assembly) {
         assembly.contributors[0].nominal = 100 as + |numeric_policy|::Saturating;
@@ -73,12 +73,12 @@ public machine load(assembly: @mutable |audit|::Assembly, profile: i32 in |numer
         assembly.contributors[2].thermal = 0;
         assembly.contributors[2].gauge_a = 1;
         assembly.contributors[2].gauge_b = -1;
-        assembly.gauge_a_low = -2;
-        assembly.gauge_a_high = 2;
-        assembly.gauge_b_low = -1;
-        assembly.gauge_b_high = 1;
-        assembly.fit_low = 20;
-        assembly.fit_high = 40;
+        assembly.gauge_a_low = (-2) as + |numeric_policy|::Saturating;
+        assembly.gauge_a_high = 2 as + |numeric_policy|::Saturating;
+        assembly.gauge_b_low = (-1) as + |numeric_policy|::Saturating;
+        assembly.gauge_b_high = 1 as + |numeric_policy|::Saturating;
+        assembly.fit_low = 20 as + |numeric_policy|::Saturating;
+        assembly.fit_high = 40 as + |numeric_policy|::Saturating;
     }
     machine profile_4(assembly: @mutable |audit|::Assembly) {
         assembly.contributors[0].nominal = 100 as + |numeric_policy|::Saturating;
@@ -96,12 +96,12 @@ public machine load(assembly: @mutable |audit|::Assembly, profile: i32 in |numer
         assembly.contributors[2].thermal = 1;
         assembly.contributors[2].gauge_a = 0;
         assembly.contributors[2].gauge_b = -1;
-        assembly.gauge_a_low = -2;
-        assembly.gauge_a_high = 2;
-        assembly.gauge_b_low = -1;
-        assembly.gauge_b_high = 1;
-        assembly.fit_low = 0;
-        assembly.fit_high = 40;
+        assembly.gauge_a_low = (-2) as + |numeric_policy|::Saturating;
+        assembly.gauge_a_high = 2 as + |numeric_policy|::Saturating;
+        assembly.gauge_b_low = (-1) as + |numeric_policy|::Saturating;
+        assembly.gauge_b_high = 1 as + |numeric_policy|::Saturating;
+        assembly.fit_low = 0 as + |numeric_policy|::Saturating;
+        assembly.fit_high = 40 as + |numeric_policy|::Saturating;
     }
     machine profile_5(assembly: @mutable |audit|::Assembly) {
         assembly.contributors[0].nominal = 30 as + |numeric_policy|::Saturating;
@@ -119,12 +119,12 @@ public machine load(assembly: @mutable |audit|::Assembly, profile: i32 in |numer
         assembly.contributors[2].thermal = 0;
         assembly.contributors[2].gauge_a = 0;
         assembly.contributors[2].gauge_b = 0;
-        assembly.gauge_a_low = -3;
-        assembly.gauge_a_high = 1;
-        assembly.gauge_b_low = 2;
-        assembly.gauge_b_high = 4;
-        assembly.fit_low = 5;
-        assembly.fit_high = 47;
+        assembly.gauge_a_low = (-3) as + |numeric_policy|::Saturating;
+        assembly.gauge_a_high = 1 as + |numeric_policy|::Saturating;
+        assembly.gauge_b_low = 2 as + |numeric_policy|::Saturating;
+        assembly.gauge_b_high = 4 as + |numeric_policy|::Saturating;
+        assembly.fit_low = 5 as + |numeric_policy|::Saturating;
+        assembly.fit_high = 47 as + |numeric_policy|::Saturating;
     }
     machine profile_6(assembly: @mutable |audit|::Assembly) {
         assembly.contributors[0].nominal = 90 as + |numeric_policy|::Saturating;
@@ -142,11 +142,11 @@ public machine load(assembly: @mutable |audit|::Assembly, profile: i32 in |numer
         assembly.contributors[2].thermal = 0;
         assembly.contributors[2].gauge_a = 0;
         assembly.contributors[2].gauge_b = 0;
-        assembly.gauge_a_low = -2;
-        assembly.gauge_a_high = 2;
-        assembly.gauge_b_low = -1;
-        assembly.gauge_b_high = 1;
-        assembly.fit_low = -5;
-        assembly.fit_high = 5;
+        assembly.gauge_a_low = (-2) as + |numeric_policy|::Saturating;
+        assembly.gauge_a_high = 2 as + |numeric_policy|::Saturating;
+        assembly.gauge_b_low = (-1) as + |numeric_policy|::Saturating;
+        assembly.gauge_b_high = 1 as + |numeric_policy|::Saturating;
+        assembly.fit_low = (-5) as + |numeric_policy|::Saturating;
+        assembly.fit_high = 5 as + |numeric_policy|::Saturating;
     }
 }

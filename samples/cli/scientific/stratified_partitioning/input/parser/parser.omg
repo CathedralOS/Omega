@@ -19,10 +19,10 @@ crashes? Trap
 terminates?
 {
     tokens.valid = true;
-    transition { _ -> scan(tokens) }
+    transition { _ -> blocks? scan(tokens) }
     machine scan(tokens: @mutable Tokens) blocks? terminates? {
         transition tokens.bytes < 256 {
-            true -> pull(tokens),
+            true -> blocks? pull(tokens),
             _ -> reject(tokens)
         }
     }
@@ -32,50 +32,50 @@ terminates?
         transition observed {
             |console|::ByteRead::Error -> reject(tokens),
             |console|::ByteRead::Eof -> finish(tokens),
-            |console|::ByteRead::Byte { value } -> classify(tokens, value)
+            |console|::ByteRead::Byte { value } -> blocks? classify(tokens, value)
         }
     }
     machine classify(tokens: @mutable Tokens, byte: i32) blocks? terminates? {
         transition byte >= 48 && byte <= 57 {
-            true -> digit(tokens, byte),
-            _ -> separator(tokens, byte)
+            true -> blocks? digit(tokens, byte),
+            _ -> blocks? separator(tokens, byte)
         }
     }
     machine digit(tokens: @mutable Tokens, byte: i32) blocks? terminates? {
         transition tokens.value < 100 {
-            true -> accumulate(tokens, byte),
+            true -> blocks? accumulate(tokens, byte),
             _ -> reject(tokens)
         }
     }
     machine accumulate(tokens: @mutable Tokens, byte: i32) blocks? terminates? {
         tokens.value = tokens.value * 10 + (byte as + |numeric_policy|::Saturating) - 48;
         tokens.digits = true;
-        transition { _ -> scan(tokens) }
+        transition { _ -> blocks? scan(tokens) }
     }
     machine separator(tokens: @mutable Tokens, byte: i32) blocks? terminates? {
         transition byte == 32 || byte == 9 || byte == 10 || byte == 13 {
-            true -> flush(tokens),
+            true -> blocks? flush(tokens),
             _ -> reject(tokens)
         }
     }
     machine flush(tokens: @mutable Tokens) blocks? terminates? {
         transition tokens.digits {
-            true -> capacity(tokens),
-            _ -> scan(tokens)
+            true -> blocks? capacity(tokens),
+            _ -> blocks? scan(tokens)
         }
     }
     machine capacity(tokens: @mutable Tokens) blocks? terminates? {
         transition tokens.count >= 0 && tokens.count < 51 {
-            true -> store(tokens),
+            true -> blocks? store(tokens),
             _ -> reject(tokens)
         }
     }
     machine store(tokens: @mutable Tokens) blocks? terminates? {
-        tokens.values[tokens.count] = tokens.value;
+        tokens.values[tokens.count as - |numeric_policy|::Saturating] = tokens.value;
         tokens.count = tokens.count + 1;
-        tokens.value = 0;
+        tokens.value = 0 as + |numeric_policy|::Saturating;
         tokens.digits = false;
-        transition { _ -> scan(tokens) }
+        transition { _ -> blocks? scan(tokens) }
     }
     machine finish(tokens: @mutable Tokens) {
         transition tokens.digits {
@@ -90,7 +90,7 @@ terminates?
         }
     }
     machine final_store(tokens: @mutable Tokens) {
-        tokens.values[tokens.count] = tokens.value;
+        tokens.values[tokens.count as - |numeric_policy|::Saturating] = tokens.value;
         tokens.count = tokens.count + 1;
     }
     machine done(tokens: @mutable Tokens) { }
@@ -103,5 +103,5 @@ public machine at(tokens: @Tokens, index: i32 in |numeric_policy|::Saturating) -
     }
     machine read(tokens: @Tokens, index: i32 in |numeric_policy|::Saturating) -> i32 in |numeric_policy|::Saturating
     requires index >= 0 && index < 51
-    { tokens.values[index] }
+    { tokens.values[index as - |numeric_policy|::Saturating] }
 }

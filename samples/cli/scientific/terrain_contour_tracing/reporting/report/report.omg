@@ -23,11 +23,11 @@ public machine report(context: @mutable Main) reaches |process_authority|::Stand
     |console|::Console::write(" paths=");
     number(|numeric_conversion|::narrow_u64_to_i32_wrapping(context.paths.count) as i32 + |numeric_policy|::Wrapping, context);
     |console|::Console::write(" loops=");
-    number(|numeric_conversion|::narrow_u64_to_i32_wrapping(context.paths.loops as u64) as i32 + |numeric_policy|::Wrapping, context);
+    number(|numeric_conversion|::narrow_u64_to_i32_wrapping(context.paths.loops as - |numeric_policy|::Wrapping as u64) as i32 + |numeric_policy|::Wrapping, context);
     |console|::Console::write(" exits=");
-    number(|numeric_conversion|::narrow_u64_to_i32_wrapping(context.paths.boundary as u64) as i32 + |numeric_policy|::Wrapping, context);
+    number(|numeric_conversion|::narrow_u64_to_i32_wrapping(context.paths.boundary as - |numeric_policy|::Wrapping as u64) as i32 + |numeric_policy|::Wrapping, context);
     |console|::Console::write(" saddles=");
-    number(|numeric_conversion|::narrow_u64_to_i32_wrapping(context.graph.saddles as u64) as i32 + |numeric_policy|::Wrapping, context);
+    number(|numeric_conversion|::narrow_u64_to_i32_wrapping(context.graph.saddles as - |numeric_policy|::Wrapping as u64) as i32 + |numeric_policy|::Wrapping, context);
     |console|::Console::write_line("");
     transition { _ -> segment(context, 0) }
     machine segment(context: @mutable Main, segment: u64) terminates? {

@@ -80,11 +80,11 @@ invokes |console|::Console terminates?
 {
     transition value < 0 {
         true -> negative(value as i32 + |numeric_policy|::Wrapping),
-        _ -> digits(value as i32 + |numeric_policy|::Wrapping, 1000000000, false)
+        _ -> digits(value as i32 + |numeric_policy|::Wrapping, 1000000000 as + |numeric_policy|::Wrapping, false)
     }
     machine negative(value: i32 in |numeric_policy|::Wrapping) terminates? {
         |console|::Console::write_byte(45);
-        transition { _ -> digits(0 - value, 1000000000, false) }
+        transition { _ -> digits(0 - value, 1000000000 as + |numeric_policy|::Wrapping, false) }
     }
     machine digits(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, started: bool) terminates? {
         transition divisor > 0 {
@@ -109,7 +109,7 @@ invokes |console|::Console terminates?
     machine done() { }
 }
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput terminates? {
-    let total: u64 in |numeric_policy|::Trapping = doubled_sum(1);
+    let total: u64 in |numeric_policy|::Trapping = doubled_sum(1 as + |numeric_policy|::Trapping);
     transition total == 1120 {
         true -> good(main),
         _ -> bad(main)

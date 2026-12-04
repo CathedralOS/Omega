@@ -21,12 +21,13 @@ in its private named `Input` record and uses ordinary named-record state loans.
 ```text
 mkdir -p samples/cli/independent/resource_scheduler/build/reproduction
 cp samples/cli/independent/resource_scheduler/validation/reproduction/main.omg samples/cli/independent/resource_scheduler/build/reproduction/main.omg
-cp samples/cli/independent/resource_scheduler/validation/reproduction/build.source.omg samples/cli/independent/resource_scheduler/build/reproduction/build.omg
+cp samples/cli/independent/resource_scheduler/validation/reproduction/build.omg.txt samples/cli/independent/resource_scheduler/build/reproduction/build.omg
 OMEGA_LIBRARY_ROOT="$PWD/source/library" /path/to/verified/omega packages update --project samples/cli/independent/resource_scheduler/build/reproduction --target linux_x86_64
 ```
 
 This is retained as a source-backed compiler-gap report. It is not counted as
 a passing application test or an intended source rejection.
 
-The metadata fixture is named `build.source.omg` to keep normal passing-sample
-discovery from treating this retained compiler-gap witness as a passing sample.
+The metadata fixture is named `build.omg.txt` so neither sample discovery nor the
+parent package's source inventory treats this retained compiler-gap witness as
+Omega source (a Build file inside a package is refused outside Build scope).

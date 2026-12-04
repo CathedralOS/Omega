@@ -131,41 +131,41 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |console|::Console::write("TRACK "); |report|::number(main.frame);
         |console|::Console::write(" "); |report|::number(main.best_lag);
         |console|::Console::write(" ");
-        transition main.best_lag > 0 { true -> pitch(main), _ -> no_pitch(main) }
+        transition main.best_lag > 0 { true -> blocks? pitch(main), _ -> blocks? no_pitch(main) }
     }
     machine pitch(main: @mutable Main) blocks? terminates? {
         |report|::number(8000 / main.best_lag);
-        transition { _ -> status(main) }
+        transition { _ -> blocks? status(main) }
     }
     machine no_pitch(main: @mutable Main) blocks? terminates? {
         |report|::number(0 as + |numeric_policy|::Wrapping);
-        transition { _ -> status(main) }
+        transition { _ -> blocks? status(main) }
     }
     machine status(main: @mutable Main) blocks? terminates? {
         |console|::Console::write(" "); |report|::number(main.status); |console|::Console::write_line("");
         transition main.previous > 0 && main.best_lag > 0 && main.previous != main.best_lag {
-            true -> change(main),
-            _ -> uncertainty(main)
+            true -> blocks? change(main),
+            _ -> blocks? uncertainty(main)
         }
     }
     machine change(main: @mutable Main) blocks? terminates? {
         |console|::Console::write("CHANGE "); |report|::number(main.frame);
         |console|::Console::write(" "); |report|::number(main.previous);
         |console|::Console::write(" "); |report|::number(main.best_lag); |console|::Console::write_line("");
-        transition { _ -> uncertainty(main) }
+        transition { _ -> blocks? uncertainty(main) }
     }
     machine uncertainty(main: @mutable Main) blocks? terminates? {
         main.previous = main.best_lag;
         transition main.status == 1 && main.uncertain_start >= 0 {
-            true -> segment(main),
-            _ -> remember(main)
+            true -> blocks? segment(main),
+            _ -> blocks? remember(main)
         }
     }
     machine segment(main: @mutable Main) blocks? terminates? {
         |console|::Console::write("SEGMENT "); |report|::number(main.uncertain_start);
         |console|::Console::write(" "); |report|::number(main.frame); |console|::Console::write_line("");
         main.uncertain_start = (-1) as + |numeric_policy|::Wrapping;
-        transition { _ -> remember(main) }
+        transition { _ -> blocks? remember(main) }
     }
     machine remember(main: @mutable Main) blocks? terminates? {
         main.uncertain_start = match main.status != 1 && main.uncertain_start < 0 { true -> main.frame, _ -> main.uncertain_start };

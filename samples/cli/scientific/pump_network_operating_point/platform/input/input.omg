@@ -23,10 +23,10 @@ blocks?
 crashes? Trap
 terminates?
 {
-    transition { _ -> next(input) }
+    transition { _ -> blocks? next(input) }
     machine next(input: @mutable Input) blocks? terminates? {
         transition input.count < 96 {
-            true -> byte(input),
+            true -> blocks? byte(input),
             false -> reject(input)
         }
     }
@@ -35,32 +35,32 @@ terminates?
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Error -> reject(input),
-            |console|::ByteRead::Eof -> finish(input),
-            |console|::ByteRead::Byte { value } -> classify(input, value)
+            |console|::ByteRead::Eof -> blocks? finish(input),
+            |console|::ByteRead::Byte { value } -> blocks? classify(input, value)
         }
     }
     machine classify(input: @mutable Input, value: i32) blocks? terminates? {
         transition value {
-            10 -> finish(input),
-            32 -> separate(input),
-            45 -> sign(input),
-            _ -> digit(input, value)
+            10 -> blocks? finish(input),
+            32 -> blocks? separate(input),
+            45 -> blocks? sign(input),
+            _ -> blocks? digit(input, value)
         }
     }
     machine sign(input: @mutable Input) blocks? terminates? {
         transition input.active {
             true -> reject(input),
-            false -> set_sign(input)
+            false -> blocks? set_sign(input)
         }
     }
     machine set_sign(input: @mutable Input) blocks? terminates? {
         input.active = true;
         input.negative = true;
-        transition { _ -> next(input) }
+        transition { _ -> blocks? next(input) }
     }
     machine digit(input: @mutable Input, value: i32) blocks? terminates? {
         transition value >= 48 && value <= 57 && input.digits < 4 {
-            true -> accumulate(input, value),
+            true -> blocks? accumulate(input, value),
             false -> reject(input)
         }
     }
@@ -69,39 +69,39 @@ terminates?
         input.magnitude = input.magnitude * 10 + (value as i64 + |numeric_policy|::Wrapping) - 48;
         input.active = true;
         input.digit_seen = true;
-        transition { _ -> next(input) }
+        transition { _ -> blocks? next(input) }
     }
     machine separate(input: @mutable Input) blocks? terminates? {
         transition input.active {
-            true -> store(input, false),
-            false -> next(input)
+            true -> blocks? store(input, false),
+            false -> blocks? next(input)
         }
     }
     machine finish(input: @mutable Input) blocks? terminates? {
         transition input.active {
-            true -> store(input, true),
+            true -> blocks? store(input, true),
             false -> complete(input)
         }
     }
     machine store(input: @mutable Input, finished: bool) blocks? terminates? {
         transition input.index < 9 && input.digit_seen {
-            true -> save(input, finished),
+            true -> blocks? save(input, finished),
             false -> reject(input)
         }
     }
     machine save(input: @mutable Input, finished: bool) blocks? terminates? {
         transition input.negative {
-            true -> negative(input, finished),
-            false -> positive(input, finished)
+            true -> blocks? negative(input, finished),
+            false -> blocks? positive(input, finished)
         }
     }
     machine negative(input: @mutable Input, finished: bool) blocks? terminates? {
         input.values[input.index] = -input.magnitude;
-        transition { _ -> advance(input, finished) }
+        transition { _ -> blocks? advance(input, finished) }
     }
     machine positive(input: @mutable Input, finished: bool) blocks? terminates? {
         input.values[input.index] = input.magnitude;
-        transition { _ -> advance(input, finished) }
+        transition { _ -> blocks? advance(input, finished) }
     }
     machine advance(input: @mutable Input, finished: bool) blocks? terminates? {
         input.index = input.index + 1;
@@ -112,7 +112,7 @@ terminates?
         input.digit_seen = false;
         transition finished {
             true -> complete(input),
-            false -> next(input)
+            false -> blocks? next(input)
         }
     }
     machine complete(input: @mutable Input) { input.accepted = input.index == 9; }

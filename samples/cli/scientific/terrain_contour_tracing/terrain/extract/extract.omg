@@ -17,7 +17,7 @@ machine append_segment(graph: @mutable |model|::Contours, cell: u64, first: u64,
 public machine extract(terrain: @|model|::Terrain, graph: @mutable |model|::Contours) terminates? {
     graph.valid = true;
     graph.count = 0;
-    graph.saddles = 0;
+    graph.saddles = 0 as + |numeric_policy|::Wrapping;
     transition { _ -> clear(terrain, graph, 0) }
     machine clear(terrain: @|model|::Terrain, graph: @mutable |model|::Contours, index: u64) terminates? {
         transition index < 12 { true -> zero(terrain, graph, index), false -> cell(terrain, graph, 0) }

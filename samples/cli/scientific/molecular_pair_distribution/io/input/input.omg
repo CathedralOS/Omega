@@ -66,8 +66,8 @@ terminates?
     }
     machine sign(reader: @mutable InputReader, byte: i32) -> Token blocks? terminates? {
         transition byte == 45 {
-            true -> blocks? next(reader, 0, 0, true),
-            _ -> blocks? digit(reader, byte, 0, 0, false)
+            true -> blocks? next(reader, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, true),
+            _ -> blocks? digit(reader, byte, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, false)
         }
     }
     machine digit(reader: @mutable InputReader, byte: i32, magnitude: i32 in |numeric_policy|::Wrapping,

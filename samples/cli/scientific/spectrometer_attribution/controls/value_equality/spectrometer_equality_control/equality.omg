@@ -34,3 +34,14 @@ terminates?
     }
     machine bad(application: @mutable Main) { |process_exit|::ProcessExit::exit_process(3); }
 }
+
+// The entry owns ordinary local state; selection supplies no context.
+public machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
+invokes |console|::Console
+blocks?
+crashes? Trap
+terminates?
+{
+    let mutable entry_storage: Main;
+    blocks? main(@mutable entry_storage);
+}

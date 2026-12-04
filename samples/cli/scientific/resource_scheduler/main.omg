@@ -56,7 +56,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     machine verify_result(main: @mutable Main, problem: @|model|::Problem, result: @|model|::Schedule) terminates? {
         let valid: bool = |verify|::verify(problem, result);
         transition valid {
-            true -> render(main, problem, result, 0),
+            true -> render(main, problem, result, 0 as + |numeric_policy|::Wrapping),
             _ -> internal_failure(main)
         }
     }
@@ -72,9 +72,9 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |console|::Console::write("TASK ");
         print_number(main, index);
         |console|::Console::write(" START ");
-        print_number(main, result.starts[index]);
+        print_number(main, result.starts[index as - |numeric_policy|::Wrapping]);
         |console|::Console::write(" END ");
-        print_number(main, result.ends[index]);
+        print_number(main, result.ends[index as - |numeric_policy|::Wrapping]);
         |console|::Console::write_line("");
         transition { _ -> render(main, problem, result, index + 1) }
     }

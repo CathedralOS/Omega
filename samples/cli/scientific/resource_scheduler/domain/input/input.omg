@@ -12,9 +12,9 @@ public data Tokens {
 // oversized, non-decimal and excess tokens fail before scheduling begins.
 public machine parse(text: @Input, length: i32 in |numeric_policy|::Wrapping, tokens: @mutable Tokens) -> bool terminates? {
     tokens.values = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-    tokens.count = 0;
+    tokens.count = 0 as + |numeric_policy|::Wrapping;
     transition length >= 0 && length <= 256 {
-        true -> scan(text, length, tokens, 0, 0, false),
+        true -> scan(text, length, tokens, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, false),
         _ -> false
     }
     machine scan(text: @Input, length: i32 in |numeric_policy|::Wrapping, tokens: @mutable Tokens,
@@ -26,7 +26,7 @@ public machine parse(text: @Input, length: i32 in |numeric_policy|::Wrapping, to
     }
     machine byte(text: @Input, length: i32 in |numeric_policy|::Wrapping, tokens: @mutable Tokens,
                position: i32 in |numeric_policy|::Wrapping, value: i32 in |numeric_policy|::Wrapping, active: bool) -> bool terminates? {
-        let observed: i32 in |numeric_policy|::Wrapping = text.bytes[position] as i32 + |numeric_policy|::Wrapping;
+        let observed: i32 in |numeric_policy|::Wrapping = text.bytes[position as - |numeric_policy|::Wrapping] as i32 + |numeric_policy|::Wrapping;
         transition observed >= 48 && observed <= 57 {
             true -> digit(text, length, tokens, position, value * 10 + observed - 48),
             _ -> separator(text, length, tokens, position, value, active, observed)
@@ -51,7 +51,7 @@ public machine parse(text: @Input, length: i32 in |numeric_policy|::Wrapping, to
                 position: i32 in |numeric_policy|::Wrapping, value: i32 in |numeric_policy|::Wrapping, active: bool) -> bool terminates? {
         transition active {
             true -> store(text, length, tokens, position, value),
-            _ -> scan(text, length, tokens, position + 1, 0, false)
+            _ -> scan(text, length, tokens, position + 1, 0 as + |numeric_policy|::Wrapping, false)
         }
     }
     machine store(text: @Input, length: i32 in |numeric_policy|::Wrapping, tokens: @mutable Tokens,
@@ -63,9 +63,9 @@ public machine parse(text: @Input, length: i32 in |numeric_policy|::Wrapping, to
     }
     machine write(text: @Input, length: i32 in |numeric_policy|::Wrapping, tokens: @mutable Tokens,
                 position: i32 in |numeric_policy|::Wrapping, value: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
-        tokens.values[tokens.count] = value;
+        tokens.values[tokens.count as - |numeric_policy|::Wrapping] = value;
         tokens.count = tokens.count + 1;
-        transition { _ -> scan(text, length, tokens, position + 1, 0, false) }
+        transition { _ -> scan(text, length, tokens, position + 1, 0 as + |numeric_policy|::Wrapping, false) }
     }
     machine finish(tokens: @mutable Tokens, value: i32 in |numeric_policy|::Wrapping, active: bool) -> bool {
         transition active {
@@ -80,7 +80,7 @@ public machine parse(text: @Input, length: i32 in |numeric_policy|::Wrapping, to
         }
     }
     machine last_write(tokens: @mutable Tokens, value: i32 in |numeric_policy|::Wrapping) -> bool {
-        tokens.values[tokens.count] = value;
+        tokens.values[tokens.count as - |numeric_policy|::Wrapping] = value;
         tokens.count = tokens.count + 1;
         transition { _ -> true }
     }
@@ -102,7 +102,7 @@ public machine decode(tokens: @Tokens, problem: @mutable |model|::Problem) -> bo
     }
     machine size(tokens: @Tokens, problem: @mutable |model|::Problem) -> bool terminates? {
         transition tokens.count == 3 + 4 * problem.count {
-            true -> task(tokens, problem, 0),
+            true -> task(tokens, problem, 0 as + |numeric_policy|::Wrapping),
             _ -> false
         }
     }
@@ -121,20 +121,20 @@ public machine decode(tokens: @Tokens, problem: @mutable |model|::Problem) -> bo
     }
     machine load(tokens: @Tokens, problem: @mutable |model|::Problem, index: i32 in |numeric_policy|::Wrapping,
                offset: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
-        problem.durations[index] = tokens.values[offset];
-        problem.demand_a[index] = tokens.values[offset + 1];
-        problem.demand_b[index] = tokens.values[offset + 2];
-        problem.predecessors[index] = tokens.values[offset + 3];
-        transition problem.durations[index] >= 1 && problem.durations[index] <= 5
-            && problem.demand_a[index] >= 0 && problem.demand_a[index] <= 4
-            && problem.demand_b[index] >= 0 && problem.demand_b[index] <= 4
-            && problem.predecessors[index] >= 0 && problem.predecessors[index] <= 15 {
+        problem.durations[index as - |numeric_policy|::Wrapping] = tokens.values[offset as - |numeric_policy|::Wrapping];
+        problem.demand_a[index as - |numeric_policy|::Wrapping] = tokens.values[(offset + 1) as - |numeric_policy|::Wrapping];
+        problem.demand_b[index as - |numeric_policy|::Wrapping] = tokens.values[(offset + 2) as - |numeric_policy|::Wrapping];
+        problem.predecessors[index as - |numeric_policy|::Wrapping] = tokens.values[(offset + 3) as - |numeric_policy|::Wrapping];
+        transition problem.durations[index as - |numeric_policy|::Wrapping] >= 1 && problem.durations[index as - |numeric_policy|::Wrapping] <= 5
+            && problem.demand_a[index as - |numeric_policy|::Wrapping] >= 0 && problem.demand_a[index as - |numeric_policy|::Wrapping] <= 4
+            && problem.demand_b[index as - |numeric_policy|::Wrapping] >= 0 && problem.demand_b[index as - |numeric_policy|::Wrapping] <= 4
+            && problem.predecessors[index as - |numeric_policy|::Wrapping] >= 0 && problem.predecessors[index as - |numeric_policy|::Wrapping] <= 15 {
             true -> mask(problem, tokens, index),
             _ -> false
         }
     }
     machine mask(problem: @mutable |model|::Problem, tokens: @Tokens, index: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
-        let self_edge: bool = |model|::predecessor(problem.predecessors[index], index);
+        let self_edge: bool = |model|::predecessor(problem.predecessors[index as - |numeric_policy|::Wrapping], index);
         let count: i32 in |numeric_policy|::Wrapping = problem.count;
         transition self_edge {
             true -> false,
@@ -150,7 +150,7 @@ public machine decode(tokens: @Tokens, problem: @mutable |model|::Problem) -> bo
     }
     machine check_bit(problem: @mutable |model|::Problem, tokens: @Tokens, index: i32 in |numeric_policy|::Wrapping,
                     other: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
-        let exists: bool = |model|::predecessor(problem.predecessors[index], other);
+        let exists: bool = |model|::predecessor(problem.predecessors[index as - |numeric_policy|::Wrapping], other);
         transition exists {
             true -> false,
             _ -> outside(problem, tokens, index, other + 1)

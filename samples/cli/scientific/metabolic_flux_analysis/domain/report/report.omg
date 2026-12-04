@@ -21,7 +21,7 @@ invokes |console|::Console terminates?
         transition { _ -> digits(reader, absolute as - |numeric_policy|::Wrapping) }
     }
     machine digits(reader: @mutable |input|::Reader, value: i64) terminates? {
-        transition { _ -> seek(reader, value as i64 + |numeric_policy|::Wrapping, 1) }
+        transition { _ -> seek(reader, value as i64 + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping) }
     }
     machine seek(reader: @mutable |input|::Reader, value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping) terminates? {
         transition divisor > 0 && divisor <= value / 10 {

@@ -49,15 +49,15 @@ public machine determinant(design: @Design) -> i64 in |numeric_policy|::Wrapping
 // for fixed subset size. No floating comparison participates in selection.
 public machine solve(design: @mutable Design) terminates? {
     design.determinant = (-1) as + |numeric_policy|::Wrapping;
-    design.key = -1;
-    transition { _ -> visit_mask(design, 1) }
+    design.key = (-1) as + |numeric_policy|::Wrapping;
+    transition { _ -> visit_mask(design, 1 as + |numeric_policy|::Wrapping) }
     machine visit_mask(design: @mutable Design, mask: i64 in |numeric_policy|::Wrapping) terminates? {
         transition mask < 4096 { true -> clear(design, mask), _ -> finish(design) }
     }
     machine clear(design: @mutable Design, mask: i64 in |numeric_policy|::Wrapping) terminates? {
         design.moments[0] = 0 as + |numeric_policy|::Wrapping; design.moments[1] = 0;
         design.moments[2] = 0; design.moments[3] = 0; design.moments[4] = 0;
-        transition { _ -> scan(design, mask, mask, 0, 0, 0) }
+        transition { _ -> scan(design, mask, mask, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping) }
     }
     machine scan(design: @mutable Design, mask: i64 in |numeric_policy|::Wrapping, remaining: i64 in |numeric_policy|::Wrapping,
                index: i64 in |numeric_policy|::Wrapping, count: i64 in |numeric_policy|::Wrapping, key: i64 in |numeric_policy|::Wrapping) terminates? {
@@ -83,7 +83,7 @@ public machine solve(design: @mutable Design) terminates? {
     machine accumulate(design: @mutable Design, mask: i64 in |numeric_policy|::Wrapping, remaining: i64 in |numeric_policy|::Wrapping,
                      index: i64 in |numeric_policy|::Wrapping, count: i64 in |numeric_policy|::Wrapping, key: i64 in |numeric_policy|::Wrapping) terminates? {
         let x: i64 in |numeric_policy|::Wrapping = design.settings[index as - |numeric_policy|::Wrapping];
-        let w: i64 in |numeric_policy|::Wrapping = design.precisions[index];
+        let w: i64 in |numeric_policy|::Wrapping = design.precisions[index as - |numeric_policy|::Wrapping];
         design.moments[0] = design.moments[0]+w;
         design.moments[1] = design.moments[1]+w*x;
         design.moments[2] = design.moments[2]+w*x*x;

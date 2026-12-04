@@ -39,12 +39,12 @@ terminates?
     machine sign(reader: @mutable Reader, value: i32) -> Number blocks? terminates? {
         transition value == 45 {
             true -> blocks? negative(reader),
-            _ -> blocks? digit(reader, value, 1, 0, 0, 0, false, 1)
+            _ -> blocks? digit(reader, value, 1 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0, 0, false, 1 as + |numeric_policy|::Wrapping)
         }
     }
     machine negative(reader: @mutable Reader) -> Number blocks? terminates? {
         let value: i32 = blocks? character(reader);
-        transition { _ -> blocks? digit(reader, value, -1, 0, 0, 0, false, 1) }
+        transition { _ -> blocks? digit(reader, value, (-1) as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0, 0, false, 1 as + |numeric_policy|::Wrapping) }
     }
     machine digit(reader: @mutable Reader, value: i32, sign: i64 in |numeric_policy|::Wrapping, accumulated: i64 in |numeric_policy|::Wrapping, digits: i32, fraction: i32, decimal: bool, divisor: i64 in |numeric_policy|::Wrapping) -> Number blocks? terminates? {
         transition value >= 48 && value <= 57 && digits >= 0 && digits < 13 && fraction >= 0 && fraction < 9 {
@@ -72,12 +72,12 @@ terminates?
     }
     machine point(reader: @mutable Reader, sign: i64 in |numeric_policy|::Wrapping, accumulated: i64 in |numeric_policy|::Wrapping, digits: i32) -> Number blocks? terminates? {
         let observed: i32 = blocks? character(reader);
-        transition { _ -> blocks? digit(reader, observed, sign, accumulated, digits, 0, true, 1) }
+        transition { _ -> blocks? digit(reader, observed, sign, accumulated, digits, 0, true, 1 as + |numeric_policy|::Wrapping) }
     }
     machine finish(value: i32, sign: i64 in |numeric_policy|::Wrapping, accumulated: i64 in |numeric_policy|::Wrapping, digits: i32, fraction: i32, decimal: bool, divisor: i64 in |numeric_policy|::Wrapping) -> Number {
         transition divisor > 0 && digits > 0 && accumulated <= 1000 * divisor && (!decimal || fraction > 0) && (whitespace(value) || value == -1) {
             true -> Number { valid: true, value: sign * accumulated * (1000000000 / divisor) },
-            _ -> Number { valid: false, value: 0 }
+            _ -> Number { valid: false, value: 0 as + |numeric_policy|::Wrapping }
         }
     }
 }

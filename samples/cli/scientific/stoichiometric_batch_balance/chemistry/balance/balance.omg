@@ -7,7 +7,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // A three-species reaction has no fourth product. The match arms are calls,
 // and each call returns a fresh signature record.
 machine absent_signature(first: i64 in |numeric_policy|::Wrapping, second: i64 in |numeric_policy|::Wrapping, third: i64 in |numeric_policy|::Wrapping) -> |model|::Signature {
-    |model|::Signature { active: 3 as + |numeric_policy|::Wrapping, fourth: 0 }
+    |model|::Signature { active: 3 as + |numeric_policy|::Wrapping, fourth: 0 as + |numeric_policy|::Wrapping }
 }
 
 machine present_signature(first: i64 in |numeric_policy|::Wrapping, second: i64 in |numeric_policy|::Wrapping, third: i64 in |numeric_policy|::Wrapping, fourth: i64 in |numeric_policy|::Wrapping) -> |model|::Signature {
@@ -59,7 +59,7 @@ ensures result.length == 2 {
 machine write_reactants(window: @mutable [i64 in |numeric_policy|::Wrapping])
 requires window.length >= 2 {
     window[0] = 2 as + |numeric_policy|::Wrapping;
-    window[1] = 1;
+    window[1] = 1 as + |numeric_policy|::Wrapping;
 }
 
 machine read_window(window: @[i64 in |numeric_policy|::Wrapping]) -> i64 in |numeric_policy|::Wrapping
@@ -86,12 +86,12 @@ machine conserved(atoms: @[i64 in |numeric_policy|::Wrapping; 4], coefficient_fi
 // Retaining the first tuple at coefficient_first minimum sum gives the declared tie break.
 machine solve(reaction: @|model|::Reaction, result: @mutable |model|::Balance) terminates? {
     result.coefficients[0] = 0 as + |numeric_policy|::Wrapping;
-    result.coefficients[1] = 0;
+    result.coefficients[1] = 0 as + |numeric_policy|::Wrapping;
     result.coefficients[2] = 0;
     result.coefficients[3] = 0;
-    result.solutions = 0;
-    result.sum = 33;
-    transition { _ -> scan(reaction, result, 0) }
+    result.solutions = 0 as + |numeric_policy|::Wrapping;
+    result.sum = 33 as + |numeric_policy|::Wrapping;
+    transition { _ -> scan(reaction, result, 0 as + |numeric_policy|::Wrapping) }
     machine scan(reaction: @|model|::Reaction, result: @mutable |model|::Balance, ordinal: i64 in |numeric_policy|::Wrapping) terminates? {
         transition ordinal < 4096 {
             true -> decode(reaction, result, ordinal),

@@ -5,8 +5,8 @@ use domain/records/records.omg;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 public machine analyze(records: @mutable |records|::Beamforming) -> u64 terminates? {
-    records.active = 0;
-    records.best = 0;
+    records.active = 0 as + |numeric_policy|::Wrapping;
+    records.best = 0 as + |numeric_policy|::Wrapping;
     transition { _ -> decode(records, 0) }
     machine decode(records: @mutable |records|::Beamforming, channel: u64) -> u64
     requires channel < 3 terminates? {
@@ -86,7 +86,7 @@ public machine analyze(records: @mutable |records|::Beamforming) -> u64 terminat
     machine direction(records: @mutable |records|::Beamforming, direction: u64) -> u64
     requires direction < 4 terminates? {
         records.energy[direction] = 0;
-        transition { _ -> accumulate(records, direction, 0, 0, 0) }
+        transition { _ -> accumulate(records, direction, 0, 0, 0 as + |numeric_policy|::Wrapping) }
     }
     machine accumulate(records: @mutable |records|::Beamforming, direction: u64, position: u64,
                      channel: u64, total: i64 in |numeric_policy|::Wrapping) -> u64
@@ -143,7 +143,7 @@ public machine analyze(records: @mutable |records|::Beamforming) -> u64 terminat
         records.energy[direction] = records.energy[direction] + total * total;
         let next: u64 = position + 1;
         transition next < 4 {
-            true -> accumulate(records, direction, next, 0, 0),
+            true -> accumulate(records, direction, next, 0, 0 as + |numeric_policy|::Wrapping),
             false -> score(records, direction)
         }
     }

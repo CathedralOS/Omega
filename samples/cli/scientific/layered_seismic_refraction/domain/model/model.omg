@@ -23,7 +23,7 @@ public data Model {
 }
 // Newton's positive square root; the iteration bound is independent of input.
 machine square_root(value: f64) -> f64 {
- transition { _ -> iterate(value, 1.0, 0) }
+ transition { _ -> iterate(value, 1.0, 0 as + |numeric_policy|::Wrapping) }
  machine iterate(value: f64, estimate: f64, count: i32 in |numeric_policy|::Wrapping) -> f64 {
   let next: f64 = 0.5 * (estimate + value / estimate);
   transition count < 63 { true -> iterate(value, next, count + 1), false -> done(next) }
@@ -34,8 +34,8 @@ machine square_root(value: f64) -> f64 {
 // offset includes both inclined legs; the half-space leg is nonnegative.
 public machine branch(model: @mutable Model, refractor: i32 in |numeric_policy|::Wrapping)
 requires refractor >= 1 && refractor < 4 terminates? {
- model.critical[refractor] = 0.0; model.intercept[refractor] = 0.0;
- transition { _ -> layer(model, refractor, 0) }
+ model.critical[refractor as - |numeric_policy|::Wrapping] = 0.0; model.intercept[refractor as - |numeric_policy|::Wrapping] = 0.0;
+ transition { _ -> layer(model, refractor, 0 as + |numeric_policy|::Wrapping) }
  machine layer(model: @mutable Model, refractor: i32 in |numeric_policy|::Wrapping, index: i32 in |numeric_policy|::Wrapping)
  requires refractor >= 1 && refractor < 4 terminates? {
   transition index >= 0 && index < refractor && index < 3 {
@@ -45,15 +45,15 @@ requires refractor >= 1 && refractor < 4 terminates? {
  machine accumulate(model: @mutable Model, refractor: i32 in |numeric_policy|::Wrapping, index: i32 in |numeric_policy|::Wrapping)
  requires refractor >= 1 && refractor < 4
  requires index >= 0 && index < 3 terminates? {
-  let ratio: f64 = model.velocities[index] / model.velocities[refractor];
+  let ratio: f64 = model.velocities[index as - |numeric_policy|::Wrapping] / model.velocities[refractor as - |numeric_policy|::Wrapping];
   // Decimal numerators retain small velocity gaps before binary64 division.
   // Near-equal bounded tokens align within 12 exact integer digits. For
   // widely separated velocities any rounding is small relative to the gap.
-  let gap: f64 = velocity_gap(model.numerators[index], model.scales[index], model.numerators[refractor], model.scales[refractor]);
-  let cosine: f64 = square_root((gap / model.velocities[refractor]) * (1.0 + ratio));
-  let depth: f64 = 2.0 * model.thicknesses[index];
-  model.critical[refractor] = model.critical[refractor] + depth * ratio / cosine;
-  model.intercept[refractor] = model.intercept[refractor] + depth * cosine / model.velocities[index];
+  let gap: f64 = velocity_gap(model.numerators[index as - |numeric_policy|::Wrapping], model.scales[index as - |numeric_policy|::Wrapping], model.numerators[refractor as - |numeric_policy|::Wrapping], model.scales[refractor as - |numeric_policy|::Wrapping]);
+  let cosine: f64 = square_root((gap / model.velocities[refractor as - |numeric_policy|::Wrapping]) * (1.0 + ratio));
+  let depth: f64 = 2.0 * model.thicknesses[index as - |numeric_policy|::Wrapping];
+  model.critical[refractor as - |numeric_policy|::Wrapping] = model.critical[refractor as - |numeric_policy|::Wrapping] + depth * ratio / cosine;
+  model.intercept[refractor as - |numeric_policy|::Wrapping] = model.intercept[refractor as - |numeric_policy|::Wrapping] + depth * cosine / model.velocities[index as - |numeric_policy|::Wrapping];
   transition { _ -> layer(model, refractor, index + 1) }
  }
  machine done() { }

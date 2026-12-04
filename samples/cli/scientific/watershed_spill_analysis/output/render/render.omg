@@ -10,11 +10,11 @@ public machine number(value: i32 in |numeric_policy|::Wrapping) reaches |process
         _ -> digit(value)
     }
     machine higher(value: i32 in |numeric_policy|::Wrapping) {
-        |console|::Console::write_byte(((value / 10) + 48) as i32);
+        |console|::Console::write_byte(((value / 10) + 48) as - |numeric_policy|::Wrapping as i32);
         transition { _ -> digit(value % 10) }
     }
     machine digit(value: i32 in |numeric_policy|::Wrapping) {
-        |console|::Console::write_byte((value + 48) as - |numeric_policy|::Wrapping as - |numeric_policy|::Wrapping);
+        |console|::Console::write_byte((value + 48) as - |numeric_policy|::Wrapping);
     }
 }
 
