@@ -402,12 +402,17 @@ machine entry() -> bool {{
 
 #[test]
 fn a_qualified_collection_selects_its_exact_borrowed_operator() {
-    let supplied = include_str!("../../../../tests/fixtures/operators/pass/qualified_collection/main.omg");
-    let unrelated = include_str!("../../../../tests/fixtures/operators/fail/qualified_collection/main.omg");
+    let supplied =
+        include_str!("../../../../tests/fixtures/operators/pass/qualified_collection/main.omg");
+    let unrelated =
+        include_str!("../../../../tests/fixtures/operators/fail/qualified_collection/main.omg");
     let evaluate = |source| operator_program(&crate::tests::boundary_calls::typed(source));
     assert_operator_value(evaluate(supplied), true);
     let missing = evaluate(unrelated).expect_err("another collection domain cannot supply []");
-    assert!(missing.contains("no `[]` declaration accepts collection") && missing.contains("Ready"), "{missing}");
+    assert!(
+        missing.contains("no `[]` declaration accepts collection") && missing.contains("Ready"),
+        "{missing}"
+    );
 }
 
 #[test]
