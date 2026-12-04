@@ -361,12 +361,14 @@ fn a_call_through_a_joined_machine_value_invokes_each_formal_that_reaches_it() {
                 .retain(|entry| *entry != TerminalCallableInvocation::Parameter(2));
         })
         .rejected();
-    assert_eq!(
-        rejection.exceeded,
-        [
-            "machine `choose` invokes `parameter 2` but its call of `evaluated callable \
-             value 8` contributes `parameter 2 + parameter 3`, which adds `parameter 3`"
-        ],
+    // The callee's value number is the lowering's own and is not pinned.
+    assert!(
+        matches!(rejection.exceeded.as_slice(), [only]
+            if only.starts_with(
+                "machine `choose` invokes `parameter 2` but its call of `evaluated callable value "
+            ) && only.ends_with(
+                "` contributes `parameter 2 + parameter 3`, which adds `parameter 3`"
+            )),
         "{rejection:?}"
     );
 
