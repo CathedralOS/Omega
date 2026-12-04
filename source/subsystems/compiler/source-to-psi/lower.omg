@@ -1852,8 +1852,12 @@ machine lower_scalar_membership(src: @[u8], prog: @|arena|::ProgramArena, de: |a
                 let last: u64 = match qualified { true -> 5, _ -> 3 };
                 let end: u64 = ctok_abs_start(@ts, last, start);
                 let len: u64 = ctok_len(@ts, last);
-                let bit: u8 = match end >= ns && end <= src.length && len <= src.length - end {
-                    true -> |fir|::lookup_domain_bit(src, prog, ty, ns, (end - ns) + len),
+                let stop: u64 = match end <= src.length && len <= src.length - end {
+                    true -> end + len,
+                    _ -> 0
+                };
+                let bit: u8 = match stop > ns {
+                    true -> |fir|::lookup_domain_bit(src, prog, ty, ns, stop - ns),
                     _ -> 0
                 };
                 next_domain(src, prog, bit, de.decl_id, ty, self_vid, raw_ty, seen, pos, ir)
