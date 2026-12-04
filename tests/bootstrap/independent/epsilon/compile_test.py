@@ -358,6 +358,9 @@ def stored_customers(work, observe, compile_delta, reference, compiler, pack):
         b'\x01\x02T',    # left division by zero precedes the call that writes A
         b'\x01\x02TA',   # the left call writes A before division by a literal zero
         b'\x01\x07T',    # invalid left Boolean precedes its right call
+        b'\0' + struct.pack('<i', 0) + b'T',  # named false skips the effect
+        b'\0' + struct.pack('<i', 1) + b'TA',
+        b'\x01\x07T',  # invalid named Boolean traps before the right operand
     ]):
         argument = bytes([mode])
         native = observe(executable, argument)
