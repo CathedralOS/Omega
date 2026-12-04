@@ -39,9 +39,8 @@ impl<'t> Program<'t> {
                 _ => None,
             })
             .collect::<Vec<_>>();
-        // A value of mathematical data (`C: Ctx` of a theorem over a family
-        // indexed by data) is no input of the machine: only the family's
-        // clauses name it (`families::index_place`).
+        // Skip mathematical data parameters (e.g. `C: Ctx`); they are not
+        // machine inputs and appear only in family clauses (`families::index_place`).
         let mut binders = binders;
         binders.retain(|(_, type_reference)| !self.names_mathematical_data(id, *type_reference));
         let mut symbols = binders
@@ -65,9 +64,8 @@ impl<'t> Program<'t> {
             extra_scalar_binders,
         )?;
         self.const_scope = inputs;
-        // These exact constants already have checking inputs. Retaining their
-        // source binders lets nominal record headers keep symbolic extents;
-        // it does not choose a size or grant executable layout.
+        // Record these const binders in `source_scope` so record headers keep
+        // symbolic array extents without fixing a concrete layout size.
         let mut source = (*self.source_scope).clone();
         source
             .rigid_parameters
@@ -76,11 +74,9 @@ impl<'t> Program<'t> {
         Ok(prepared)
     }
 
-    /// The const inputs of a bodyless requirement read rigidly: its `const`
-    /// binders, as scalar formals after the authored ones, in the order
-    /// `contract` gives the rigid binders. generics.md, "An extent index
-    /// specifies logical shape": `[u8; Count]` under `const Count: u64` is a
-    /// static extent, so a formal of that type names this input.
+    /// Allocates scalar input slots for a bodyless requirement's `const`
+    /// parameters after its normal parameters, in `contract` binder order
+    /// (generics.md, "An extent index specifies logical shape").
     pub(super) fn requirement_const_inputs(
         &mut self,
         id: MachineId,
@@ -114,10 +110,9 @@ impl<'t> Program<'t> {
             .1)
     }
 
-    /// The input values a signature with these formals, `const` binders and
-    /// result will have, and the binders' inputs sorted by symbol. Shape
-    /// preparation emits no storage, regions or types; `contract` must
-    /// reproduce this exact allocation.
+    /// Precomputes input value IDs for a signature's parameters, `const`
+    /// binders, and result, returning the `const` bindings sorted by symbol.
+    /// Emits no storage or regions; `contract` must match this allocation.
     pub(super) fn const_inputs(
         &mut self,
         id: MachineId,
@@ -145,8 +140,8 @@ impl<'t> Program<'t> {
                 _ => (formal.type_reference, false),
             };
             let erased = formal.relevance == language_core::BindingRelevance::Erased;
-            // Erased evidence of indexed data is a witness of its own
-            // (`families::evidence_witness`), as `formal` reads it.
+            // Erased indexed-data proofs use their own value shape
+            // (`families::evidence_witness`), matching `formal`.
             let declared = if erased
                 && !borrowed
                 && !self.mathematical
@@ -187,9 +182,8 @@ impl<'t> Program<'t> {
         let values = crate::body::formal_value_ids(shapes.iter().copied(), result);
         let mut inputs = Vec::new();
         for (position, (symbol, type_reference)) in binders.iter().enumerate() {
-            // Dependent integer carriers are read after their width inputs
-            // have been prepared, as before. Array extents currently require
-            // a closed carrier, so only direct scalar binders enter this map.
+            // Add only direct scalar binders here; width-dependent integer
+            // types are read later, and array extents require a closed type.
             if !shapes[formals.len() + position].declared
                 || !matches!(
                     typed.type_reference_table.type_reference(*type_reference),
@@ -225,9 +219,8 @@ impl<'t> Program<'t> {
         ))
     }
 
-    /// Unspecialized machines and requirements receive the same typed input
-    /// for a static value. A structural constant occupies a place of its
-    /// declared carrier just as a closed application does.
+    /// Builds a typed `ValueBinder` for a `const` or value parameter on an
+    /// unspecialized machine or requirement.
     pub(super) fn static_value_binder(
         &mut self,
         id: MachineId,
@@ -238,9 +231,9 @@ impl<'t> Program<'t> {
             self.typed,
             type_reference,
         );
-        // Reflection descriptors borrow immutable constant program storage, not
-        // a caller's runtime loan, so an elided `'text` on `const R: CallableInfo`
-        // must not mint an extra input lifetime on the enclosing machine.
+        // Reflection descriptors borrow static program data rather than a
+        // caller loan, so elided `'text` on `const R: CallableInfo` must not
+        // add an input lifetime to the machine.
         let saved_elision = is_callable_info.then(|| {
             std::mem::replace(
                 &mut self.elision,
@@ -253,11 +246,9 @@ impl<'t> Program<'t> {
                 .type_reference_table
                 .type_reference(type_reference)
         {
-            // Expose the immutable compile-time reflection sequence as an
-            // unborrowed `[|reflect|::CallableInfo]` value for `Issuance::Only`
-            // and `allow_readers` / `allow_writers`. Its element type is checked
-            // by `unborrowed_element_sequence_type`, and each concrete
-            // application's exact length is validated by static operand binding.
+            // Treat compile-time reflection arrays as unborrowed
+            // `[|reflect|::CallableInfo]` sequences for `Issuance::Only`,
+            // `allow_readers`, and `allow_writers`; static binding checks length.
             self.unborrowed_element_sequence_type(id, type_reference, element_type)
         } else {
             self.value_type(id, type_reference)
@@ -306,13 +297,9 @@ impl<'t> Program<'t> {
         })
     }
 
-    /// The value parameters of a generic check form's entry, in declaration
-    /// order: each `const` binder with its carrier type. generics.md, "Value
-    /// binders and const requirements": a `const Count: u32` binds a value
-    /// that "must be statically known within the compiled specialization",
-    /// so the unspecialized body knows only its carrier and what the
-    /// `requires` say of it. An integer carrier and `bool` are served: each
-    /// is an ordinary scalar formal of that type with no definition.
+    /// Returns a generic machine's `const` and value parameters in declaration
+    /// order. Unspecialized bodies see only each parameter's type and `requires`
+    /// clauses (generics.md, "Value binders and const requirements").
     pub(super) fn value_binders(
         &mut self,
         id: MachineId,
@@ -339,11 +326,11 @@ impl<'t> Program<'t> {
                 ));
             }
             if self.record_parameter(parameter.symbol).is_some() {
-                // The complete source-only schema account owns this value and its members.
+                // Handled by the source-only schema record table.
                 continue;
             }
             if self.names_mathematical_data(id, type_reference) {
-                // As `prepare_const_scope` leaves it out.
+                // Omitted here to match `prepare_const_scope`.
                 continue;
             }
             binders.push(self.static_value_binder(id, parameter.symbol, type_reference)?);
@@ -351,10 +338,9 @@ impl<'t> Program<'t> {
         Ok(binders)
     }
 
-    /// A generic body may use its own structural requirements as definitions.
-    /// Each definition is read before the frame that binds its left side, so
-    /// dependent definitions are installed first. Actual applications keep
-    /// their supplied tuple and prove the original clause instead.
+    /// Installs a generic machine's declared type equations in topological order
+    /// so dependent definitions resolve first. Concrete instantiations prove
+    /// these clauses instead.
     pub(super) fn assume_type_equations(
         &mut self,
         id: MachineId,
@@ -386,8 +372,7 @@ impl<'t> Program<'t> {
             if !typed.contains_type_reference(equation.definition) {
                 return Err(unavailable("structural definition lost its retained type"));
             }
-            // A finite alternative already chose this binder. Its requirement
-            // still has to agree with that choice; it cannot overwrite it.
+            // Only bind still-rigid parameters; do not overwrite a chosen value.
             if matches!(bound, ValueType::Rigid(_)) {
                 definitions.push((*symbol, equation.definition));
             }

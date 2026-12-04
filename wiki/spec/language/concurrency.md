@@ -15,7 +15,32 @@ ownership are tracked independently.
 
 ## Atomic operations
 
-Atomics are dedicated core types, not ordinary integers made implicitly atomic.
+Atomics are dedicated core storage cells, not ordinary integers made implicitly
+atomic. `Atomic<T>` parameterizes an atomic cell by its resident value type `T`,
+which must have an admitted hardware atomic scalar carrier (`bool`, `i8`, `i16`,
+`i32`, `i64`, `u8`, `u16`, `u32`, or `u64`), optionally qualified by a domain
+(`T in D`, such as `Atomic<u32 in AtMost<100>>`). `AtomicBool`,
+`AtomicI8`–`AtomicI64`, and `AtomicU8`–`AtomicU64` are unqualified shorthands
+for `Atomic<bool>`, `Atomic<i8>`–`Atomic<i64>`, and `Atomic<u8>`–`Atomic<u64>`.
+Non-hardware integer widths (such as `u23` or `u69`), aggregates, and other
+non-atomic types reject: arithmetic capability never creates hardware support,
+and Omega never widens a carrier or inserts hidden software locks.
+
+Standing invariants over an atomic cell's resident value belong on `T`'s domain,
+never on an enclosing `data` declaration's `requires` clause:
+
+- Zero-initialization and construction must prove the initial value satisfies
+  `T`'s domain.
+- `load` returns `T` (preserving its domain); `store`, `swap`, and
+  `compare_exchange` take `T` and return displaced or prior values in `T`.
+- Read-modify-write `fetch_*` operations are permitted on `Atomic<T>` only when
+  the operation proves the resulting value stays in `T`'s domain for every
+  possible prior value in `T` (for example, `fetch_and(mask)` preserves
+  `AtMost<100>`, while an unbounded `fetch_add` on `AtMost<100>` rejects in
+  favor of a checked `compare_exchange` loop).
+- Borrowing an atomic field yields `@Atomic<T>`, preserving `T`'s domain so no
+  callee can bypass the standing bound through an unconstrained `@AtomicU32`.
+
 Generic code uses one sealed core requirement per primitive operation, shared by
 ordinary atomics and admitted accessors:
 
@@ -110,9 +135,23 @@ keeps the baseline unless its complete composition is proved.
 `Atomic::fence` takes a dedicated `FenceOrdering` of
 `Receive | Publish | ReceivePublish`. It emits a normalized language event even
 when a target needs no machine instruction. A fence alone publishes no memory;
-synchronization still needs a matching atomic observation. A publication fence
-followed by a no-ordering store synchronizes with a no-ordering load followed by
-a receive fence only when that load reads from that store.
+synchronization still needs a matching atomic observation.
+
+A publication—a `Publish`, `ReceivePublish`, or `GlobalOrder` store or
+read-modify-write, or a `Publish` / `ReceivePublish` fence followed by a
+`NoOrdering` store—heads a **publication sequence** on that atomic location. The
+sequence consists of that heading write followed by any maximal contiguous chain
+of successful atomic read-modify-write operations (`fetch_*`, `swap`,
+`compare_exchange`, or `try_exchange`, of any ordering including `NoOrdering`)
+on the same location, where each read-modify-write reads from the immediately
+preceding write in the sequence. A `Receive`, `ReceivePublish`, or
+`GlobalOrder` load or read-modify-write—or a `NoOrdering` load followed by a
+`Receive` / `ReceivePublish` fence—that reads from any write in that publication
+sequence `synchronizes_with` the heading publication (or publication fence),
+establishing `happens_before` for all operations sequenced before it. A separate
+plain `NoOrdering` store by any participant does not extend the publication
+sequence and breaks it: a `Receive` reading from that store does not synchronize
+with the earlier publication.
 
 The memory model keeps the relation names `sequenced_before`, `reads_from`,
 `modification_order`, `synchronizes_with`, `happens_before`, and

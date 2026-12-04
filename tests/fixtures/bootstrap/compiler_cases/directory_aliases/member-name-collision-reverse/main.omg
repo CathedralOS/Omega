@@ -1,0 +1,1 @@
+use api.omg;machine main()->u8{|api|::mabz()}

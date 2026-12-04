@@ -2,24 +2,20 @@ use assembly.omg;
 use {omega}/language/core/layout.omg;
 use {omega}/language/core/reflect/reflect.omg as reflect;
 
-// Core interrupt obligations (IDT3).
+// Core interrupt masking and acknowledgement types.
 //
-// Masking and acknowledgement are distinct authority/debt relationships.
-// A mask guard remembers the provider's exact prior mask state; restoring it
-// consumes the guard, so nested save/restore composes without an unsafe
-// unconditional `enable` operation. An acknowledgement is minted by an inbound
-// interrupt provider and must be completed exactly once.
+// Interrupt masking and interrupt acknowledgement are tracked separately.
+// `InterruptMaskGuard` saves the previous interrupt mask state and restores
+// it when consumed, so nested critical sections compose safely without an
+// unconditional `enable`. `InterruptAcknowledgement` is passed into an
+// interrupt handler and must be completed exactly once before returning.
 //
-// Both obligations are public opaque linear data. Their runtime identities are
-// owned by the selected provider and are not source-level representation. A
-// runtime by-value use therefore demands one build-selected, target-closed
-// `OpaqueRepresentation` application before calling-plan evaluation; every
-// producer and consumer must retain that same application.
-// Active guards use an exact routed result; acknowledgement entry occurrence
-// evidence is bound at runtime. Pending names one stable core-owned entry
-// requirement through `access |layout|::IssuedBy<...>`; installation makes its
-// matching parameter inbound. No package can reconstruct either obligation from
-// fields.
+// Both types are opaque linear handles owned by the selected provider.
+// Passing either by value at runtime requires a build-selected
+// `OpaqueRepresentation` shared by all producers and consumers. `Active`
+// guards come only from `InterruptMaskControl::save_and_mask`, and `Pending`
+// acknowledgements come only from installed `InterruptEntry::enter` handlers;
+// user code cannot forge either from fields.
 
 
 public boundary data InterruptMaskGuard [linear];
@@ -28,8 +24,8 @@ public boundary data InterruptAcknowledgement [linear];
 public domain InterruptMaskGuard::Active
 access |layout|::IssuedBy<|reflect|::callable(InterruptMaskControl::save_and_mask)>;
 
-// The capability that may change the current activation's interrupt mask.
-// Saving returns the only authority that can restore that exact prior state.
+// Saves and masks the current activation's interrupts, returning the linear
+// guard needed to restore the prior state.
 public boundary trait InterruptMaskControl {
     machine save_and_mask() -> InterruptMaskGuard in Active
     reaches |assembly|::InterruptControl
@@ -38,13 +34,10 @@ public boundary trait InterruptMaskControl {
     crashes? Trap crashes? Abort;
 }
 
-// One stable semantic requirement owns inbound acknowledgement establishment.
-// Platform interrupt roots inherit this requirement. Installation—not an
-// ordinary call—turns the exact explicit parameter route into an introduction.
-// Entry and completion own distinct installation-selected reach rows beneath
-// the same conservative hardware-access ceiling. Installation resolves this
-// entry row to the selected provider's exact reach; provider/token lineage,
-// never equality of the two rows, binds completion to the same execution.
+// Marks an inbound `InterruptAcknowledgement` as pending completion.
+// Platform interrupt handlers inherit `InterruptEntry`; installing the
+// handler introduces `Pending` for each interrupt invocation, and completion
+// checks that the acknowledgement belongs to the same active invocation.
 public domain InterruptAcknowledgement::Pending
 access |layout|::IssuedBy<|reflect|::callable(InterruptEntry::enter)>;
 

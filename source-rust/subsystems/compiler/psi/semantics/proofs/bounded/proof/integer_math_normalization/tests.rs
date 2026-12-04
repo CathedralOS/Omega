@@ -397,3 +397,65 @@ fn embedded_endpoints_preserve_projection_and_operation_meaning() {
         .is_err()
     );
 }
+
+/// Under the impossible case `224 == 0`, the prover derives the math relation
+/// `160 <= 0` from `160 <= 224` and the case, then restates it as the `u8`
+/// relation the goal asks for (the UTF-8 check of zeroed `[u8; N] in Utf8`
+/// storage). Two bare literals name no carrier, so the kernel compares the
+/// restatement by lifting the claimed `u8` relation. A restatement that
+/// changes a literal is still refused.
+#[test]
+fn a_closed_math_relation_restates_as_the_fixed_relation_it_lifts_from() {
+    let byte = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    let u8_literal = |value| ScalarTerm::integer(byte, IntegerValue::Unsigned(value)).unwrap();
+    let math = |value| IntegerMathTerm::literal(IntegerValue::Unsigned(value));
+    let node = |conclusion, rule| ProofNode { conclusion, rule };
+    let closed = || ProofRule::Primitive(terminal_psi::PrimitiveJudgment::ClosedIntegerRelation);
+    let impossible = Proposition::Equal(u8_literal(224), u8_literal(0));
+    let derived = node(
+        Proposition::IntegerMathLessOrEqual(math(160), math(0)),
+        ProofRule::IntegerLessOrEqualTransitivity {
+            left_less_or_equal_middle: Box::new(node(
+                Proposition::IntegerMathLessOrEqual(math(160), math(224)),
+                closed(),
+            )),
+            middle_less_or_equal_right: Box::new(node(
+                Proposition::IntegerMathLessOrEqual(math(224), math(0)),
+                ProofRule::IntegerOrderSubstitution {
+                    relation: Box::new(node(
+                        Proposition::IntegerMathLessOrEqual(math(224), math(224)),
+                        closed(),
+                    )),
+                    equality: Box::new(node(
+                        Proposition::IntegerMathEqual(math(0), math(224)),
+                        ProofRule::Assumption { index: 0 },
+                    )),
+                    endpoint: 1,
+                },
+            )),
+        },
+    );
+    let context = PropositionContext::default();
+    let under_case = |claimed: Proposition| {
+        let goal = Proposition::Implication {
+            premise: Box::new(impossible.clone()),
+            conclusion: Box::new(claimed.clone()),
+        };
+        let proof = node(
+            goal.clone(),
+            ProofRule::ImplicationIntroduction {
+                body: Box::new(crate::restate_integer_relation(claimed, derived.clone(), 1)),
+            },
+        );
+        check_certificate(&context, &goal, &[], &[], &proof)
+    };
+    under_case(Proposition::LessOrEqual(u8_literal(160), u8_literal(0))).unwrap();
+    assert!(matches!(
+        under_case(Proposition::LessOrEqual(u8_literal(161), u8_literal(0))),
+        Err(crate::ProofError::AssumptionConclusionMismatch(1, _))
+    ));
+    assert!(matches!(
+        under_case(Proposition::LessOrEqual(u8_literal(0), u8_literal(160))),
+        Err(crate::ProofError::AssumptionConclusionMismatch(1, _))
+    ));
+}

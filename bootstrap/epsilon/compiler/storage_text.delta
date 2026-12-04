@@ -65,9 +65,9 @@
       (bytes_concat (epsilon_emit_case (epsilon_emit_call "EpsilonContinueValue" fields) continuation)
         "((EpsilonStopValue ep_terminal) ep_terminal)\n"))))
 
-; Read the integer in an immutable formal once. Invalid storage shapes
+; Read the integer in an immutable binding once. Invalid storage shapes
 ; keep the same internal diagnostic as a scalar read through the store.
-(def epsilon_emit_stored_parameter_scalar ((value Bytes) (coordinate Int)
+(def epsilon_emit_stored_binding_scalar ((value Bytes) (coordinate Int)
   (store Bytes) (output Bytes) (continuation Bytes)) Bytes
   (let failure Bytes (epsilon_emit_stored_internal coordinate)
     (epsilon_emit_match value

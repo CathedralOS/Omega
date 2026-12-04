@@ -1,0 +1,2 @@
+use {dep}/read.omg;
+boundary trait LocalDevice: |read|::Device {} machine main()->u8 {42}

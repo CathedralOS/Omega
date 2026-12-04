@@ -1,41 +1,39 @@
 use {omega}/language/core/option.omg;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
-// An explicitly retained, immutable graph in this program's own constant data.
-// Its bytes contain descriptive identities, never compiler pointers or access
-// authority. Copying the facade shares immutable program storage. Node views
-// borrow records inside that same graph; indices have no cross-graph meaning.
+// Immutable reflection graph stored in the program's constant data. Its
+// bytes hold schema metadata only (no compiler pointers or access rights).
+// Copying `TypeSchema` shares the same underlying byte slice, and node
+// indices are valid only within the same graph.
 public data TypeSchema<'graph> [copy] { storage: @'graph [u8]; }
 public data SchemaNode<'graph> [copy] { graph: @'graph [u8]; storage: @'graph [u8]; }
 public data SchemaMembers<'graph> [copy] { graph: @'graph [u8]; handles: @'graph [u8]; role: u64; }
 
-// Only this exact toolchain declaration is elaborated by Psi. The occurrence
-// retains its lexical author's visibility, including through generic helpers.
+// Compiler primitive evaluated at compile time using the caller's lexical
+// visibility, including when called through generic helpers.
 public machine schema<T>() -> TypeSchema { TypeSchema { storage: "" } }
 
-// These bytes describe the selected declaration and its chosen arguments.
-// They grant no right to call it or establish a domain. A policy consumer must
-// authenticate the description against its own checked source.
+// Metadata describing a machine declaration and its type/const arguments.
+// Holding a `CallableInfo` does not grant permission to call it or issue a
+// domain.
 public data CallableInfo<'text> [copy] {
     case Machine(declaration_identity: @'text [u8], callable_identity: @'text [u8], source_revision: @'text [u8]);
     case Requirement(declaration_identity: @'text [u8], callable_identity: @'text [u8], source_revision: @'text [u8]);
 }
 
-// Only this core query interprets its operand as a declaration path. Ordinary
-// machines cannot receive a declaration in place of a runtime value.
+// Compiler primitive that turns a declaration path into a `CallableInfo`;
+// ordinary machines cannot take declaration paths as values.
 public machine callable(declaration: ()) -> CallableInfo {
     CallableInfo::Machine { declaration_identity: "", callable_identity: "", source_revision: "" }
 }
 
-// An ordinary size observation used when choosing owned image storage. It
-// returns no address and does not perform another structural query.
+// Returns the byte length of the serialized reflection graph.
 public machine schema_image_length(graph: @TypeSchema) -> u64 reaches none {
     graph.storage.length
 }
 
-// The image version and scalar encoding are a library representation of the
-// existing semantic graph. These ordinary readers cannot authorize a query,
-// project a value, establish a domain, or select a layout from supplied bytes.
+// Low-level readers for the reflection graph's binary format. Pure data
+// decoding only; they grant no reflection or layout permissions.
 machine schema_word(bytes: @[u8], start: u64) -> u64 crashes? Trap {
     transition start <= bytes.length {
         true -> extent(@bytes[start..]),
@@ -84,9 +82,8 @@ public machine schema_node<'graph>(graph: @TypeSchema<'graph>, handle: u64) -> S
     graph_node(graph.storage, handle)
 }
 
-// Node views retain the graph's actual immutable bytes, rather than an
-// additional reference to its copyable facade. Every relationship indexes
-// this same borrowed graph and preserves the ordinary source lifetime.
+// Node views borrow the graph's byte slice directly rather than the copyable
+// `TypeSchema` wrapper, keeping the original `'text` lifetime.
 machine graph_node<'graph>(graph: @'graph [u8], handle: u64) -> SchemaNode<'graph> crashes? Trap {
     let version: u64 = schema_word(graph, 0u64);
     let count: u64 = schema_word(graph, 8u64);
@@ -178,8 +175,8 @@ public machine schema_cases<'graph>(graph: @TypeSchema<'graph>) -> SchemaMembers
     SchemaMembers { graph: graph.storage, handles: schema_span(root.storage, 192u64), role: 3u64 }
 }
 
-// Filtering follows the root's authored member sequence. Stable numbers are
-// descriptive history, not array indexes or a request to reorder that sequence.
+// Iterates fields in declaration order; stable field numbers are metadata,
+// not array indices.
 public machine members_count<'graph>(members: @SchemaMembers<'graph>) -> u64 crashes? Trap {
     transition { _ -> scan(members.graph, members.handles, members.role, 0u64) }
     machine scan(graph: @'graph [u8], handles: @'graph [u8], role: u64, count: u64) -> u64
@@ -209,8 +206,8 @@ public machine members_count<'graph>(members: @SchemaMembers<'graph>) -> u64 cra
         }
     }
 }
-// Schema node zero is reserved. Return a handle while walking the roster so
-// only a successful lookup needs to borrow and return a node from the graph.
+// Node index 0 is reserved. Walk the table by index so only a matching
+// lookup constructs a borrowed `NodeView`.
 machine member_handle<'graph>(members: @SchemaMembers<'graph>, index: u64) -> u64 crashes? Trap {
     transition { _ -> scan(members.graph, members.handles, members.role, index) }
     machine scan(graph: @'graph [u8], handles: @'graph [u8], role: u64, index: u64) -> u64
@@ -255,8 +252,8 @@ public machine members_get<'graph>(members: @SchemaMembers<'graph>, index: u64) 
     machine missing() -> SchemaNode<'graph> crashes Trap { crash Trap; }
 }
 
-// Descriptive context for one typed field invocation. Text is immutable
-// literal storage; none of these descriptions grants access to a value.
+// Metadata passed to field visitors; strings borrow constant literal data
+// and grant no access to the field's value.
 public data FieldInfo<'text> {
     member_identity: @'text [u8];
     case_identity: @'text [u8];
@@ -271,9 +268,7 @@ public data FieldInfo<'text> {
     source_revision: @'text [u8];
 }
 
-// A collection borrows the immutable graph the query retained. Looking up a
-// field reads its description, including the application and source revision
-// of the owning declaration, from that same graph.
+// Borrowed view of a type's fields within a `TypeSchema` graph.
 public data FieldCollection<'graph> [copy] { storage: @'graph [u8]; }
 
 public machine fields(subject: ()) -> FieldCollection crashes? Trap { crash Trap; }
@@ -324,9 +319,8 @@ public machine fields_get<'graph>(fields: @FieldCollection<'graph>, index: u64) 
     machine bad() -> |option|::Optional<FieldInfo<'graph>> crashes Trap { crash Trap; }
 }
 
-// A checked declaration query must produce the field description. If this
-// fallback body is reached, no description is returned: ordinary execution
-// cannot replace the query's owner/application/revision correspondence.
+// Compiler-evaluated field lookup by name; the placeholder body runs only
+// if no compile-time match exists and returns `None`.
 public machine field(declaration: ()) -> FieldInfo
 reaches none
 crashes? Trap
@@ -334,8 +328,8 @@ crashes? Trap
     crash Trap;
 }
 
-// A formal description retains its complete requirement application because
-// its declared lifetimes can relate it to other arguments and the result.
+// Metadata for one parameter of a reflected callable, including its
+// declared lifetime relationships.
 public data ParameterInfo<'text> {
     requirement_identity: @'text [u8];
     requirement_application: @'text [u8];
@@ -352,10 +346,9 @@ crashes? Trap
     crash Trap;
 }
 
-// A compiler-known operation on this exact toolchain declaration. It closes
-// into ordinary typed projections and callback calls in the lexical author's
-// scope. The context and subject are evaluated once, and each invocation
-// receives fresh subloans. Library policies supply the callback explicitly.
+// Compiler primitive that expands at compile time into typed calls to
+// `Visit` for each field of `subject` in the caller's lexical scope.
+// Evaluates `context` and `subject` once and borrows each field separately.
 public data RuntimeFieldVisitor<Context> = machine<Kind>(context: @mutable Context, field: @FieldInfo, value: @Kind);
 public data RuntimeFieldVisitorMut<Context> = machine<Kind>(context: @mutable Context, field: @FieldInfo, value: @mutable Kind);
 public data RecordFieldInspector<Context> = machine<Kind>(context: @mutable Context, field: @FieldInfo);
@@ -364,18 +357,18 @@ public data ActiveCaseVisitor<Context> = machine(context: @mutable Context, sele
 public machine visit_runtime_fields<T, const Visitor: RuntimeFieldVisitor<Context>, Context>(value: @T, context: @mutable Context)
 {}
 
-// Editing uses the same exact member applications and ordinary write authority.
-// Each field is reborrowed exclusively only for its selected invocation.
+// Mutable counterpart of `for_each_field`: passes each field by exclusive
+// borrow for the duration of its callback call.
 public machine visit_runtime_fields_mut<T, const Visitor: RuntimeFieldVisitorMut<Context>, Context>(value: @mutable T, context: @mutable Context)
 {}
 
-// Declaration inspection needs no runtime T. Erased members are described too;
-// this callback receives no field loan or construction authority.
+// Visits every declared field of `T` (including erased fields) without
+// needing a runtime instance of `T`.
 public machine inspect_record_fields<T, const Visitor: RecordFieldInspector<Context>, Context>(context: @mutable Context)
 {}
 
-// Sum visitation reports the active case once and then visits its payload.
-// The case test and ordinary borrow checks govern access to the payload.
+// Visits the active case of a sum value and then its payload fields under
+// normal borrow checking.
 public data CaseInfo<'text> {
     member_identity: @'text [u8];
     owner_identity: @'text [u8];
@@ -385,7 +378,7 @@ public data CaseInfo<'text> {
     has_stable_number: bool;
     stable_number: u64;
 }
-// Select a case declaration of an exact type application without an instance.
+// Visits the declaration of a single sum case by name without a runtime value.
 public machine case_of(declaration: ()) -> CaseInfo
 reaches none
 crashes? Trap

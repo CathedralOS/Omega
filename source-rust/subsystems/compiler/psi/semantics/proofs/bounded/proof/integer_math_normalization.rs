@@ -93,12 +93,20 @@ pub fn lower_integer_math_relation(proposition: &Proposition) -> Option<Proposit
     })
 }
 
+/// Whether a cited premise and the relation a proof step claims from it are
+/// the same integer relation, spelled once over fixed carriers and once over
+/// mathematical integers. Lifting a fixed relation is exact, so it decides
+/// both directions. Lowering the cited math relation is not enough on its own:
+/// a relation between two bare literals, such as `160 <= 0` derived under the
+/// impossible case `224 == 0`, names no carrier to lower into, and only the
+/// claimed `u8` relation does.
 pub(crate) fn propositions_match_under_integer_math_normalization(
     retained: &Proposition,
     requested: &Proposition,
 ) -> bool {
     retained == requested
         || lift_fixed_integer_relation(retained).as_ref() == Some(requested)
+        || lift_fixed_integer_relation(requested).as_ref() == Some(retained)
         || lower_integer_math_relation(retained).as_ref() == Some(requested)
 }
 

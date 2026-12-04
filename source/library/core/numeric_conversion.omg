@@ -1,25 +1,21 @@
-// Ordinary numeric conversion operations.
+// Explicit fixed-width integer conversions.
 //
-// Every numeric `as` preserves the mathematical value. Arithmetic-policy
-// qualification changes future operations; it cannot narrow a value by loss,
-// saturation, or trapping. These named machines implement those contracts
-// visibly before their final exact carrier conversions.
+// Numeric `as` in Omega is always exact and never truncates, clamps, or
+// traps. These named machines make lossy narrowing, clamping, and trapping
+// conversions explicit before performing the final exact conversion.
 //
-// Wrapping selects the low destination-width bits. A signed source first
-// widens exactly to i64, preserving its sign, before a shared same-width view
-// reads the two's-complement representation. Unsigned bit patterns become
-// signed results through the corresponding total shared representation view.
-// All fixed-width signed and unsigned carriers admit every bit pattern, so
-// these views satisfy ordinary recast geometry and validity obligations.
+// - Wrapping conversions keep the low destination-width bits (sign-extending
+//   signed inputs to `i64` first, then reinterpreting the two's-complement
+//   bit pattern).
+// - Saturating conversions clamp out-of-range inputs to the target's `min` or
+//   `max`.
+// - Trapping conversions branch to `crash Trap` when out of range and prove
+//   fit on the normal path.
+// - Widening conversions are named `widen_*` only when every source value
+//   fits in the target type, and expose the source bounds in `ensures`.
 //
-// Saturating machines select a representable endpoint or retain an in-range
-// value. Trapping machines have explicit `crash Trap` states; the successful
-// path proves representability before its exact conversion. Every public
-// result is Exact, so callers explicitly choose any policy for later work.
-//
-// Widening publishes the source carrier's bounds where later Exact arithmetic
-// needs them. A widening name is used only when the complete source range fits
-// the target; changing signedness can narrow a range despite increasing width.
+// All results are plain (unqualified) integers; callers apply a numeric
+// policy domain with `as` if needed.
 
 machine numeric_conversion_signed_bits(value: i64) -> u64 {
     let bits: @u64 = @value as @u64;

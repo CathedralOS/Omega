@@ -17,12 +17,12 @@ public machine residual(feed: @|input|::Feed, beta: f64) -> f64 terminates? {
             false -> done(total)
         }
     }
-    machine term(feed: @|input|::Feed, beta: f64, position: u32, total: f64) -> f64 terminates? requires position < 8 {
+    machine term(feed: @|input|::Feed, beta: f64, position: u32, total: f64) -> f64 requires position < 8 terminates? {
         let difference: f64 = feed.ratios[position] - 1.0;
         let value: f64 = feed.fractions[position] * difference / (1.0 + beta * difference);
         transition { _ -> scan(feed, beta, position + 1, total + value) }
     }
-    machine done(total: f64) -> f64 { total }
+    machine done(total: f64) -> f64 terminates? { total }
 }
 public machine solve(feed: @|input|::Feed, solution: @mutable Solution) terminates? {
     transition { _ -> identifiable(feed, solution, 0) }
@@ -32,13 +32,13 @@ public machine solve(feed: @|input|::Feed, solution: @mutable Solution) terminat
             false -> ambiguous(solution)
         }
     }
-    machine active(feed: @|input|::Feed, solution: @mutable Solution, position: u32) terminates? requires position < 8 {
+    machine active(feed: @|input|::Feed, solution: @mutable Solution, position: u32) requires position < 8 terminates? {
         transition feed.fractions[position] > 0.0 && feed.ratios[position] != 1.0 {
             true -> endpoints(feed, solution),
             false -> identifiable(feed, solution, position + 1)
         }
     }
-    machine ambiguous(solution: @mutable Solution) { solution.status = 3; }
+    machine ambiguous(solution: @mutable Solution) terminates? { solution.status = 3; }
     machine endpoints(feed: @|input|::Feed, solution: @mutable Solution) terminates? {
         let bubble: f64 = residual(feed, 0.0);
         let dew: f64 = residual(feed, 1.0);
@@ -96,13 +96,13 @@ machine compose(feed: @|input|::Feed, solution: @mutable Solution) terminates? {
             false -> done()
         }
     }
-    machine phase(feed: @|input|::Feed, solution: @mutable Solution, position: u32) terminates? requires position < 8 {
+    machine phase(feed: @|input|::Feed, solution: @mutable Solution, position: u32) requires position < 8 terminates? {
         transition solution.status == 2 {
             true -> split(feed, solution, position),
             false -> single(feed, solution, position)
         }
     }
-    machine split(feed: @|input|::Feed, solution: @mutable Solution, position: u32) terminates? requires position < 8 {
+    machine split(feed: @|input|::Feed, solution: @mutable Solution, position: u32) requires position < 8 terminates? {
         let liquid: f64 = feed.fractions[position] / (1.0 + solution.beta * (feed.ratios[position] - 1.0));
         let vapor: f64 = feed.ratios[position] * liquid;
         solution.liquid[position] = liquid;
@@ -110,25 +110,25 @@ machine compose(feed: @|input|::Feed, solution: @mutable Solution) terminates? {
         solution.reconstructed[position] = (1.0 - solution.beta) * liquid + solution.beta * vapor;
         transition { _ -> closure(feed, solution, position) }
     }
-    machine single(feed: @|input|::Feed, solution: @mutable Solution, position: u32) terminates? requires position < 8 {
+    machine single(feed: @|input|::Feed, solution: @mutable Solution, position: u32) requires position < 8 terminates? {
         solution.reconstructed[position] = feed.fractions[position];
         transition solution.beta == 0.0 {
             true -> liquid(feed, solution, position),
             false -> vapor(feed, solution, position)
         }
     }
-    machine liquid(feed: @|input|::Feed, solution: @mutable Solution, position: u32) terminates? requires position < 8 { solution.liquid[position] = feed.fractions[position]; transition { _ -> closure(feed, solution, position) } }
-    machine vapor(feed: @|input|::Feed, solution: @mutable Solution, position: u32) terminates? requires position < 8 { solution.vapor[position] = feed.fractions[position]; transition { _ -> closure(feed, solution, position) } }
-    machine closure(feed: @|input|::Feed, solution: @mutable Solution, position: u32) terminates? requires position < 8 {
+    machine liquid(feed: @|input|::Feed, solution: @mutable Solution, position: u32) requires position < 8 terminates? { solution.liquid[position] = feed.fractions[position]; transition { _ -> closure(feed, solution, position) } }
+    machine vapor(feed: @|input|::Feed, solution: @mutable Solution, position: u32) requires position < 8 terminates? { solution.vapor[position] = feed.fractions[position]; transition { _ -> closure(feed, solution, position) } }
+    machine closure(feed: @|input|::Feed, solution: @mutable Solution, position: u32) requires position < 8 terminates? {
         let error: f64 = solution.reconstructed[position] - feed.fractions[position];
         transition error < 0.0 {
             true -> negative(feed, solution, position, error),
             false -> positive(feed, solution, position, error)
         }
     }
-    machine negative(feed: @|input|::Feed, solution: @mutable Solution, position: u32, error: f64) terminates? requires position < 8 { solution.closure[position] = 0.0 - error; transition { _ -> scan(feed, solution, position + 1) } }
-    machine positive(feed: @|input|::Feed, solution: @mutable Solution, position: u32, error: f64) terminates? requires position < 8 { solution.closure[position] = error; transition { _ -> scan(feed, solution, position + 1) } }
-    machine done() { }
+    machine negative(feed: @|input|::Feed, solution: @mutable Solution, position: u32, error: f64) requires position < 8 terminates? { solution.closure[position] = 0.0 - error; transition { _ -> scan(feed, solution, position + 1) } }
+    machine positive(feed: @|input|::Feed, solution: @mutable Solution, position: u32, error: f64) requires position < 8 terminates? { solution.closure[position] = error; transition { _ -> scan(feed, solution, position + 1) } }
+    machine done() terminates? { }
 }
 // Refuse a numerical result if closure or present-phase normalization fails.
 public machine verify(feed: @|input|::Feed, solution: @Solution) -> bool terminates? {
@@ -139,16 +139,16 @@ public machine verify(feed: @|input|::Feed, solution: @Solution) -> bool termina
             false -> sums(solution, liquid_sum, vapor_sum)
         }
     }
-    machine row(feed: @|input|::Feed, solution: @Solution, position: u32, liquid_sum: f64, vapor_sum: f64) -> bool terminates? requires position < 8 {
+    machine row(feed: @|input|::Feed, solution: @Solution, position: u32, liquid_sum: f64, vapor_sum: f64) -> bool requires position < 8 terminates? {
         transition solution.closure[position] <= 0.0000000001 {
             true -> scan(feed, solution, position + 1, liquid_sum + solution.liquid[position], vapor_sum + solution.vapor[position]),
             false -> bad()
         }
     }
-    machine sums(solution: @Solution, liquid_sum: f64, vapor_sum: f64) -> bool {
+    machine sums(solution: @Solution, liquid_sum: f64, vapor_sum: f64) -> bool terminates? {
         (solution.beta == 1.0 || (liquid_sum >= 0.99999999 && liquid_sum <= 1.00000001)) && (solution.beta == 0.0 || (vapor_sum >= 0.99999999 && vapor_sum <= 1.00000001))
     }
-    machine bad() -> bool { false }
+    machine bad() -> bool terminates? { false }
 }
 
 // Bound cancellation roundoff relative to endpoint term magnitudes, so a small
@@ -161,7 +161,7 @@ machine magnitude(feed: @|input|::Feed, beta: f64) -> f64 terminates? {
             false -> done(total)
         }
     }
-    machine term(feed: @|input|::Feed, beta: f64, position: u32, total: f64) -> f64 terminates? requires position < 8 {
+    machine term(feed: @|input|::Feed, beta: f64, position: u32, total: f64) -> f64 requires position < 8 terminates? {
         let difference: f64 = feed.ratios[position] - 1.0;
         let value: f64 = feed.fractions[position] * difference / (1.0 + beta * difference);
         transition value < 0.0 {
@@ -169,5 +169,5 @@ machine magnitude(feed: @|input|::Feed, beta: f64) -> f64 terminates? {
             false -> scan(feed, beta, position + 1, total + value)
         }
     }
-    machine done(total: f64) -> f64 { total }
+    machine done(total: f64) -> f64 terminates? { total }
 }

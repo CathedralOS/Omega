@@ -2,18 +2,12 @@ use calling.omg as abi;
 use clock.omg as clock;
 use posix_byte_view_calling.omg as byte_views;
 
-// Linux x86-64 timed waiting uses poll with no descriptors. Its timeout is
-// an integer millisecond count; nanosleep instead needs a timespec pointer,
-// so binding Clock::sleep's u32 directly to nanosleep would not implement it.
-// The raw kernel ABI (fs/select.c), unlike libc's nfds_t spelling, takes an
-// unsigned int descriptor count and signed int timeout.
+// Linux x86-64 timed waiting uses `poll(NULL, 0, timeout_ms)`.
+// Unlike libc's `nfds_t`, the raw kernel syscall (`fs/select.c`) takes an
+// `unsigned int` descriptor count and a signed `int` timeout in milliseconds.
 // https://man7.org/linux/man-pages/man2/poll.2.html
-// Admission retains the selected syscall and its exact ABI. Native execution
-// still requires general syscall lowering and emission; this checked adapter
-// supplies neither target instructions nor fabricated import-stack evidence.
 
-// The raw poll wait is its own boundary trait. Selecting `Clock` does not
-// grant this seam; the requirement names `Clock` as its explicit reach.
+// Raw `poll` syscall trait bound in `system/build.omg`.
 boundary trait LinuxClockWait: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
     machine poll(descriptors: u64, descriptor_count: u32, timeout_milliseconds: i32)
     reaches

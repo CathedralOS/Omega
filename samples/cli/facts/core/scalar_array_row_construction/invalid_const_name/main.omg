@@ -1,5 +1,5 @@
 // A nested scalar array construction [a, b] flattens fixed-array rows into row-major element reads of their storage, preserving each row's element values across all nine places.
-// Invalid: the second row's element carrier is [u32; 2], so its element reads cannot supply [u64; 2] leaves.
+// Invalid: the first row's carrier is [u32; 2], so it cannot supply the required [u64; 2] row.
 // Expected exit: 0
 const FIRST: [u32; 2] = [3, 5];
 

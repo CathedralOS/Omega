@@ -12,9 +12,8 @@ const PREFIX: &str = "#omega-const:";
 const MAX_ENCODING_BYTES: usize = 64 * 1024;
 const MAX_DECODED_NODES: usize = 4_096;
 const MAX_DECODE_DEPTH: usize = 64;
-// A declaration's own value, such as a lookup table, is read once from its
-// declaration and never becomes part of an application or index key, so it
-// may be far larger than a key. Depth stays bounded the same way.
+// Declaration values (e.g. lookup tables) never enter application keys, so
+// they allow much larger byte and node limits while keeping the same depth cap.
 const MAX_DECLARATION_ENCODING_BYTES: usize = 32 * 1024 * 1024;
 const MAX_DECLARATION_NODES: usize = 1 << 20;
 
@@ -45,8 +44,7 @@ pub enum DecodedCanonicalConstValue {
         format: FloatFormat,
         bits: u64,
     },
-    /// Exact static selection only. These identities grant no execution or
-    /// source authority; the receiving owner authenticates their association.
+    /// Identifies a selected callable; carries no call rights until verified.
     StaticCallable {
         declaration: String,
         application: Option<String>,
@@ -67,9 +65,8 @@ pub enum DecodedCanonicalConstValue {
     },
 }
 
-/// A closed scalar member of an enumerable value family. Consumers retain the
-/// value; the canonical application key is an output, never a value encoding
-/// for execution to parse back.
+/// Closed scalar value used as an enum/family index. The canonical identity is
+/// a one-way key, not a format for runtime parsing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum FiniteScalarValue {
     Integer(i128),
@@ -158,13 +155,12 @@ impl CanonicalConstValue {
     pub const MAXIMUM_DEPTH: usize = MAX_DECODE_DEPTH;
     pub const MAXIMUM_NODES: usize = MAX_DECODED_NODES;
     pub const MAXIMUM_ENCODING_BYTES: usize = MAX_ENCODING_BYTES;
-    /// The bounds on a constant declaration's own value.
+    /// Size limits for a constant declaration's own value.
     pub const MAXIMUM_DECLARATION_NODES: usize = MAX_DECLARATION_NODES;
     pub const MAXIMUM_DECLARATION_ENCODING_BYTES: usize = MAX_DECLARATION_ENCODING_BYTES;
 
-    /// Preserves the established application key without a display-text
-    /// round trip. Integer carriers are supplied by the receiving binder;
-    /// other canonical atoms retain the existing typed encoding in the key.
+    /// Builds the canonical application key directly from the encoded value.
+    /// Integer types come from the binder; other values keep their typed encoding.
     pub fn application_identity(&self) -> Option<String> {
         let decoded = self.decode_encoding()?;
         if let DecodedCanonicalConstValue::Integer { value, .. } = decoded {
@@ -176,8 +172,7 @@ impl CanonicalConstValue {
         ))
     }
 
-    /// Scalar application arguments retain their checked carrier and value;
-    /// diagnostic display text does not supply either.
+    /// Returns true if the encoded value is an integer or boolean scalar.
     pub fn is_scalar(&self) -> bool {
         matches!(
             self.decode_encoding(),
@@ -187,8 +182,8 @@ impl CanonicalConstValue {
         )
     }
 
-    /// The closed static-value profile includes structural values and exact
-    /// callable atoms; diagnostic display never contributes semantic evidence.
+    /// Returns true if `type_name` is non-empty and `encoding` round-trips
+    /// through canonical decoding and encoding.
     pub fn is_canonical_static_value(&self) -> bool {
         !self.type_name.is_empty()
             && self.decode_encoding().is_some_and(|value| {
@@ -196,8 +191,8 @@ impl CanonicalConstValue {
             })
     }
 
-    /// Keep scalar keys unchanged; aggregates use the existing raw index
-    /// production rather than the named application-identity wrapper.
+    /// Returns the index key: scalar keys directly, or the raw compound form
+    /// for aggregates.
     pub fn index_identity(&self) -> Option<String> {
         if !self.is_canonical_static_value() {
             return None;
@@ -251,8 +246,7 @@ impl CanonicalConstValue {
         Self::from_decoded_in_type(type_name, value, display)
     }
 
-    /// The actual typed owner supplies a callable atom's carrier. Framing its
-    /// value does not infer that carrier or authenticate the selected body.
+    /// Encodes `value` under an explicit `type_name` and verifies it round-trips.
     pub fn from_decoded_in_type(
         type_name: impl Into<String>,
         value: &DecodedCanonicalConstValue,
@@ -377,8 +371,7 @@ fn decode_node(
         if type_name.is_empty() || !rest.is_empty() {
             return None;
         }
-        // Numeric meaning is decoded once at this wire boundary. Consumers keep
-        // the carrier metadata instead of reinterpreting an authored type name.
+        // Parse the integer type once on decode so callers use typed metadata.
         let integer_type = LandedIntegerType::from_name(type_name)?;
         if integer_type.name() != type_name {
             return None;

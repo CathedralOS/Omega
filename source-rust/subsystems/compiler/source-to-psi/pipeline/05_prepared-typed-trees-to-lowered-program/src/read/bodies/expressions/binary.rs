@@ -9,9 +9,9 @@ use crate::read::refuse_at;
 use crate::source_state::expression::BinaryOperator;
 use crate::{SourceOrigin, Unserved, reject};
 
-/// Address arithmetic keeps the offset's u64 carrier independent of its result.
-/// The shared source signatures distinguish offsets from address distances;
-/// an expected address result cannot turn an anonymous count into an address.
+/// Returns the expected type hint for the partner of a binary arithmetic
+/// operand. For address `+`/`-`, keeps the `u64` offset type instead of turning
+/// an untyped count literal into an address.
 pub(super) fn arithmetic_operand_hint(
     id: MachineId,
     operator: BinaryOperator,
@@ -47,8 +47,8 @@ pub(super) fn arithmetic_operand_hint(
     }
 }
 
-/// Reuse the source address/count signatures and the ordinary exact-fit
-/// judgment. Equal physical widths do not identify these operand carriers.
+/// Resolves the operation and result type for address `+`/`-` using source
+/// address/count signatures and exact-fit rules.
 fn address_arithmetic_result(
     id: MachineId,
     operator: BinaryOperator,
@@ -105,11 +105,9 @@ fn address_arithmetic_result(
     Ok((operation, result))
 }
 
-/// Builtin operator selection: which operation a binary operator names, and
-/// its operand and result types. Builtin meaning is all the subset has: an
-/// operator bound to a declared machine reaches the typed trees as a call.
-/// `anonymous` says which operands are wholly anonymous in the source: a
-/// literal that landed in its partner's carrier.
+/// Lowers a built-in binary operator (user-defined operators arrive as calls).
+/// `anonymous` marks operands that were untyped literals adopting their
+/// partner's type.
 pub(in crate::read) fn binary_expression(
     id: MachineId,
     operator: BinaryOperator,
@@ -181,9 +179,8 @@ pub(in crate::read) fn binary_expression(
     })
 }
 
-/// A contract and an executable expression select the same operator from
-/// the same operand types. The selected policy belongs to the operation;
-/// this query neither builds an operation nor proves its formation condition.
+/// Resolves a binary operator's operation, arithmetic policy, and result type.
+/// Shared by contract clauses and executable expressions.
 pub(in crate::read) fn binary_selection(
     id: MachineId,
     operator: BinaryOperator,
@@ -194,16 +191,15 @@ pub(in crate::read) fn binary_selection(
     (source, right_source): (SourceOrigin, SourceOrigin),
 ) -> Checked<(Option<Strict>, Option<Policy>, ValueType)> {
     enum Operands {
-        /// Same integer type; the result has it.
+        /// Same integer type; result has that type.
         Arithmetic,
-        /// Same integer carrier, retaining its selected qualification.
+        /// Same integer type, keeping its qualification.
         Bitwise,
-        /// Integer value and integer count, each its own type; the result
-        /// has the value's type.
+        /// Integer value and shift count (independent types); result has value's type.
         Shift,
-        /// Integer values, or two Booleans; the result is Boolean.
+        /// Two integers or two Booleans; result is `bool`.
         Equality,
-        /// Integer values; the result is Boolean.
+        /// Two integers; result is `bool`.
         Ordering,
     }
     let unserved = |what| refuse_at(id, Unserved::Expression(what));
@@ -232,8 +228,7 @@ pub(in crate::read) fn binary_selection(
                 }
             }
         }
-        // A suffix chooses a carrier-specific operation, so mismatched
-        // carriers are invalid source. Only a shift count keeps its own type.
+        // Policy suffixes require matching operand types except for shift counts.
         if !crate::policy::shifts(operation)
             && left.and_then(ValueType::scalar) != right.and_then(ValueType::scalar)
         {
@@ -248,13 +243,9 @@ pub(in crate::read) fn binary_selection(
     let (Some(left_type), Some(right_type)) = (left, right) else {
         return Err(typing("Unit operand"));
     };
-    // Core signatures accept plain scalars and single arithmetic policies.
-    // Declared domains need their own operator declaration and arrive as calls.
+    // Built-in operators accept plain or policy-qualified scalars only (domains.md);
+    // domain-qualified operands require user-defined operators and arrive as calls.
     let carried = |value_type| match value_type {
-        // domains.md, "Operands": builtin operators take unqualified
-        // operands only. An arithmetic policy is the one qualification that
-        // gives the bare operator a meaning; an operand that carries a
-        // declared domain has no builtin operator.
         ValueType::Scalar(carrier, qualification) if qualification.domains.is_empty() => {
             Some((carrier, qualification.policy))
         }
@@ -297,15 +288,14 @@ pub(in crate::read) fn binary_selection(
         BinaryOperator::Greater => (Strict::Greater, Operands::Ordering),
         BinaryOperator::GreaterOrEqual => (Strict::GreaterOrEqual, Operands::Ordering),
     };
-    // A count has its own carrier and qualification. Only the shifted value
-    // selects a shift policy. The other families require any two operand
-    // policies to agree, regardless of where a plain operand came from.
+    // Shifts take their policy from the shifted value only; other operators
+    // require matching policies on both operands.
     let operand_policy = operator
         .core_integer_policy(Policy::domain(left_policy), Policy::domain(right_policy))
         .map(Policy::of_domain)
         .ok_or_else(|| typing("operands under two arithmetic policies"))?;
-    // A qualified operand and a plain operand must share a carrier. A
-    // shift is exempt because its count has an independent type.
+    // Mixing a policy-qualified operand with a plain operand requires matching
+    // types (except for shift counts).
     if !operator.is_shift()
         && left_policy.is_some() != right_policy.is_some()
         && left_type != right_type
@@ -319,8 +309,7 @@ pub(in crate::read) fn binary_selection(
     }
     let integer = |scalar_type| matches!(scalar_type, ScalarType::Integer(_));
     let boolean = ValueType::plain(ScalarType::Boolean);
-    // Only an operand's qualification carries through to the computed value.
-    // A suffix selects the operation at this node and leaves the type bare.
+    // Only operand policies propagate to the result type; suffixes apply only to this op.
     let computed = |carrier| {
         let qualifications = operand_policy.map_or(Qualification::NONE, Qualification::of_policy);
         ValueType::Scalar(carrier, qualifications)
@@ -360,11 +349,8 @@ pub(in crate::read) fn binary_selection(
             ));
         }
         Operands::Shift if integer(left_type) && integer(right_type) => computed(left_type),
-        // A comparison compares the stored values, whatever policy either
-        // carries ("they compare the stored values and return `bool`").
-        // Terminal Psi comparisons retain both integer carriers and relate
-        // their exact values. They need no common carrier or inserted cast;
-        // native lowering implements that same mixed-sign relation.
+        // Integer comparisons relate exact stored values across widths and signs
+        // without inserting casts; native lowering implements the same comparison.
         Operands::Equality | Operands::Ordering
             if integer(left_type)
                 && integer(right_type)

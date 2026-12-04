@@ -1,9 +1,9 @@
 # Bootstrap-chain tooling
 
-This directory holds replaceable scripts that run the bootstrap chain, write
-tapes, build exact artifacts and check the chain's layout. It holds no
-language semantics, compiler source, proof, canonical artifact or test corpus.
-These temporary host scripts fall under the
+This directory holds replaceable helper scripts that run the bootstrap chain,
+stamp tapes, pack artifacts, and check repository layout. It contains no
+language rules, compiler source, proofs, canonical artifacts, or test suites.
+These temporary host scripts follow the
 [whole-chain minimization contract](../../bootstrap/MINIMIZATION.md).
 
 ```sh
@@ -11,113 +11,110 @@ sh tools/bootstrap/check-chain-hygiene.sh
 sh tests/bootstrap/interpreted/alpha-beta-edge.sh --edge
 ```
 
-The second command, kept with the cross-rung tests, checks the finished part
-of the chain: the audited Alpha seed's behavior and an exact rebuild of the
-trusted Beta compiler. No wrapper calls it a full chain run or prints status
-for compiler edges that do not exist.
+The second command lives with the cross-stage tests and checks the finished
+part of the chain: the audited Alpha seed's behavior and a byte-exact rebuild
+of the trusted Beta compiler. No script claims to run a full chain or reports
+status for compiler stages that do not exist yet.
 
 `tools/bootstrap/alpha/seed_env.sh` pins the exact size and SHA-256 of the
 audited Alpha container chosen in `bootstrap/alpha/README.md`;
-`stamp_seed` refuses any other bytes.
-`tools/bootstrap/beta/artifact_env.sh` pins the exact size and SHA-256 of
-`beta_compiler.beta` and `beta_compiler_bytecode.tape` and refuses any
-other bytes; these identities are audited in
+`stamp_seed` rejects any other bytes.
+`tools/bootstrap/beta/artifact_env.sh` pins `beta_compiler.beta` and
+`beta_compiler_bytecode.tape` the same way; those files are audited in
 `bootstrap/beta/AUDIT.md` and decoded by `tests/bootstrap/interpreted/beta/compiler/root-audit.py`.
 `tools/bootstrap/gamma/evaluator_env.sh` pins `gamma_evaluator.beta` and
-`gamma_evaluator_bytecode.tape` the same way against
-`bootstrap/gamma/interpreter/EVALUATOR_PROFILE.md`. A matching digest checks
-identity; it is not a proof.
+`gamma_evaluator_bytecode.tape` against
+`bootstrap/gamma/interpreter/EVALUATOR_PROFILE.md`. Matching digests check file
+identity, not correctness.
 
-`tools/bootstrap/delta/compiler_env.sh` pins the Delta edge's request entry,
-source manifest, ordered support-member manifest, `GammaComposedV2` record,
-repacked canonical closure and packed support section the same way against
-`bootstrap/delta/compiler/README.md` and `delta_compiler.composed`. It
-checks that the record names the chosen evaluator tape, packed closure
-and packed support section. It also pins the staged-compiler gate's
-`development_driver.gamma` diagnostic entry, packed on top of the pinned
-member bytes. The archived [_Delta identity test_](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/bootstrap/delta-identity.sh) records its refusal cases.
-`tools/bootstrap/epsilon/evaluator_env.sh` pins the
-`epsilon_compiler.delta.sources` manifest and repacked evaluator closure
-against `bootstrap/epsilon/interpreter/README.md`. Both refuse before writing if
-the bytes differ from the pins, including a changed manifest or member. The Epsilon file also pins the interpreted Omega executable gate’s private `execution_driver.delta`
-slice adapter and the evaluator receipt identity that the pinned Delta edge
-rebuilds from the pinned evaluator, driver and support section;
-the archived [Epsilon identity test](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/bootstrap/epsilon-identity.sh) records the driver and receipt refusals
-and every consuming gate's record.
+`tools/bootstrap/delta/compiler_env.sh` pins the Delta compiler's request entry,
+source manifest, ordered support manifest, `GammaComposedV2` record,
+packed source bundle, and packed support section against
+`bootstrap/delta/compiler/README.md` and `delta_compiler.composed`. It verifies
+that the record names the chosen evaluator tape, source bundle, and support
+section, and also pins the staged-compiler test's `development_driver.gamma`
+diagnostic entry on top of those members. The archived
+[_Delta identity test_](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/bootstrap/delta-identity.sh)
+lists its refusal cases.
 
-`tools/bootstrap/omega/compiler_env.sh` pins the
-`omega_compiler.epsilon.sources` manifest and repacked D closure against
-`bootstrap/omega/compiler/README.md` the same way. It also pins the
-entries the omega-parser, omega-outcome, omega-request and omega-executable
-gates append on top of the pinned member bytes, and
-the omega-request gate's canonical sealed request fixture; each gate's
-README records its own. The same file pins D's OCREQ request entry,
-`program.omg`: the canonical 180-byte Omega source the request compiles,
-SHA-256 `9cc2d065cf33e3a9de241d061f407665892f7171a431936a0e5ad9e5d3eeea85`.
-It is a separate input fed to the pinned customer entry as sealed bytes,
-not a manifest member.
+`tools/bootstrap/epsilon/evaluator_env.sh` pins
+`epsilon_compiler.delta.sources` and the packed evaluator bundle against
+`bootstrap/epsilon/interpreter/README.md`. Both helpers abort before writing if
+any byte, manifest, or member differs. The Epsilon helper also pins the
+interpreted Omega executable test's private `execution_driver.delta` adapter
+and the evaluator output hash rebuilt by the pinned Delta stage. The archived
+[Epsilon identity test](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/bootstrap/epsilon-identity.sh)
+records those driver and output refusals and every consuming test's record.
 
-The archived [identity gates](https://github.com/CathedralOS/Omega/tree/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/bootstrap) checked the exact bytes written
-and that corrupted or truncated bytes are refused, against the pins. They
-checked the records of the programs that use the bytes, but never grep
-documentation for copies of the hashes or byte counts: a pin repeated in
-prose proves nothing new. The cited audit and profile documents explain each
-artifact and its obligations.
+`tools/bootstrap/omega/compiler_env.sh` pins
+`omega_compiler.epsilon.sources` and the packed D bundle against
+`bootstrap/omega/compiler/README.md`. It also pins the entry files appended by
+the omega-parser, omega-outcome, omega-request, and omega-executable tests, plus
+the omega-request test's canonical sealed request fixture (each test's README
+documents its own). The same script pins D's OCREQ input file, `program.omg`
+(180 bytes, SHA-256 `9cc2d065cf33e3a9de241d061f407665892f7171a431936a0e5ad9e5d3eeea85`),
+which is passed as sealed stdin rather than listed in the manifest.
 
-`check-chain-hygiene.sh` verifies the Alpha and Beta artifacts and the
-declared compiler source closures. It checks that their manifest members and
-bootstrap steps omit the Rust producer. The Delta interpreter's ordered source
-list and the Epsilon compiler and runtime lists must resolve to source files
-under their respective language directories. Alpha and Beta have flat seed
-directories. Gamma, Delta, Epsilon and Omega keep implementations under their
-language. The Linux launcher and proof experiments live under
-[bootstrap tests](../../tests/bootstrap/). The [route reports](../../wiki/development/bootstrap/) record measured results.
+The archived
+[identity gates](https://github.com/CathedralOS/Omega/tree/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/bootstrap)
+verified exact output bytes and rejected corrupted or truncated inputs against
+these pins. They checked records produced by the programs that consume the
+bytes, never by grepping docs for copied hashes or sizes. The linked audit and
+profile docs describe each artifact and its requirements.
 
-The gate inspects tracked and untracked non-ignored files in a checkout,
-or the files present in a source archive. Empty owner directories left by a
-move are ignored. `sh tests/bootstrap/interpreted/chain-hygiene.sh` exercises
-both forms and checks that a new implementation can coexist with the tested
-routes.
+`check-chain-hygiene.sh` checks the Alpha and Beta artifacts and all declared
+compiler source bundles. It verifies that manifest members and bootstrap steps
+omit the Rust compiler, and that the Delta interpreter's source list and
+Epsilon compiler and runtime lists resolve to files inside their own language
+directories. Alpha and Beta use flat seed directories; Gamma, Delta, Epsilon,
+and Omega keep implementations under their language directories. The Linux
+launcher and proof experiments live in [bootstrap tests](../../tests/bootstrap/).
+[Route reports](../../wiki/development/bootstrap/) record measured results.
 
-`mbx xtask source-closure MANIFEST OUTPUT` checks source members, in the order
-the manifest gives, and concatenates them. `GammaSourceClosureV1` selects
-`.gamma` members for the Delta compiler and its runtime support; `DeltaSourceClosureV1` selects `.delta` members for the Epsilon
-evaluator; `EpsilonSourceClosureV1` selects `.epsilon` members for Omega D. All use
-the same rows: identity, length, digest and canonical relative path. The
-manifest's directory must list every source file in it: a missing, extra,
-wrong-language, stale or symlinked member is rejected before the output is
-replaced. `--prefix ENTRY` puts one non-member entry file, a marked entry or
-a gate's diagnostic header, before the packed members. It must be a regular file with the manifest's source suffix; a wrong
-language, symlink, non-regular path or forbidden bytes are rejected first. Walking the directory only checks
-membership, never choosing or ordering inputs.
+The hygiene check inspects tracked and untracked non-ignored files in a
+checkout, or all files in a source archive, ignoring empty directories left by
+moves. `sh tests/bootstrap/interpreted/chain-hygiene.sh` tests both modes and
+confirms that a new implementation can coexist with existing routes.
 
-`paths.sh` exports the canonical path of each chosen directory. It may name
-future compiler artifacts before they exist; the layout check does not treat
-them as present. The [proof test helper](../../tests/bootstrap/proofs/sources_env.sh)
-owns the paths and identity checks for the optional proof experiments.
-Shell scripts only invoke things and can be replaced. Source-closure packing,
-the Alpha Windows listing forge and Gamma evaluator runs are xtask commands.
-None of them may parse an accepted language, lower code, invent proof
-premises or decide admission.
+`mbx xtask source-closure MANIFEST OUTPUT` validates source files in manifest
+order and concatenates them. `GammaSourceClosureV1` packs `.gamma` files for
+the Delta compiler and runtime support; `DeltaSourceClosureV1` packs `.delta`
+files for the Epsilon evaluator; `EpsilonSourceClosureV1` packs `.epsilon`
+files for Omega D. Each row lists an ID, byte length, digest, and relative
+path. The manifest must list every source file in its directory; missing,
+extra, wrong-language, stale, or symlinked files fail before overwriting the
+output. `--prefix ENTRY` prepends one non-member entry file (a marked entry or
+diagnostic header) that must be a regular file with the matching suffix and no
+forbidden bytes. Directory scanning only verifies completeness—it never chooses
+or orders inputs.
 
-The subdirectories hold sourceable scripts that write artifacts, or explicit
-artifact build commands. Tests in `tests/` use them; canonical
-artifacts stay in their language's directory.
+`paths.sh` exports canonical paths for each directory. It may name future
+artifacts before they exist; the layout check does not require them to be
+present. The [proof test helper](../../tests/bootstrap/proofs/sources_env.sh)
+handles paths and identity checks for optional proof experiments. Shell scripts
+only launch tools and can be replaced. Source-bundle packing, forging the
+Windows Alpha binary, and running the Gamma evaluator are `xtask` commands.
+None of these helpers may parse an accepted language, lower code, invent proof
+premises, or decide language acceptance.
+
+Subdirectories contain sourceable scripts for building or verifying artifacts.
+Tests under `tests/` call them, while canonical artifacts stay in their
+language directories.
 
 ## Retention and deletion
 
 | Child/files | Present consumer | Deletion condition |
 | --- | --- | --- |
-| `paths.sh` | Alpha, Beta, Gamma, Delta, Epsilon, Omega, and topology gates that share exact owner paths | Absorb the remaining locators into a single cheaper canonical invocation mechanism, then delete this file and update every consumer atomically. |
-| `check-chain-hygiene.sh` | Checks language ownership, closed artifact identities and omission of the Rust producer from declared routes. | Replace it when another gate verifies the same inventories, identities and dependencies. |
-| `alpha/` | Alpha seed selection and tape stamping used by current tests and tools. | Delete only when every caller has an equally direct canonical invocation. |
-| `beta/` | Trusted Beta compiler materialization with the bound-identity check, and disposable program builds. | Delete only when every caller has an equally direct canonical invocation. |
-| `gamma/evaluator_env.sh` | Selected Beta-authored functional Gamma evaluator materialization. | Delete only when every caller has an equally direct canonical invocation. |
-| `delta/compiler_env.sh` | Bound identity and canonical closure materialization for the Gamma-authored Delta compiler, plus the bound staged-compiler development driver entry. | Delete only when every caller has an equally direct canonical invocation. |
-| `epsilon/evaluator_env.sh` | Bound identity and canonical closure materialization for the Delta-authored Epsilon evaluator. | Delete only when every caller has an equally direct canonical invocation. |
-| `omega/compiler_env.sh` | Bound identity and canonical closure materialization for the Epsilon-written Omega compiler D. | Delete only when every caller has an equally direct canonical invocation. |
-| `mbx xtask source-closure` | Byte-exact assembly of the Gamma-written Delta compiler, Delta-written Epsilon evaluator, and Epsilon-written Omega compiler source closures. | Delete only when the selected lower compilers accept the same canonical member closures directly. |
+| `paths.sh` | Alpha, Beta, Gamma, Delta, Epsilon, Omega, and layout tests that share canonical paths. | Move remaining paths into a single simpler runner, delete this file, and update all callers together. |
+| `check-chain-hygiene.sh` | Checks language layout, pinned artifact hashes, and that declared routes omit the Rust compiler. | Replace when another check verifies the same inventories, hashes, and dependencies. |
+| `alpha/` | Alpha seed selection and tape stamping for tests and tools. | Delete only when every caller has an equally direct runner. |
+| `beta/` | Trusted Beta compiler setup with hash verification, plus disposable builds. | Delete only when every caller has an equally direct runner. |
+| `gamma/evaluator_env.sh` | Setup for the Beta-written Gamma evaluator. | Delete only when every caller has an equally direct runner. |
+| `delta/compiler_env.sh` | Hash verification and source packing for the Gamma-written Delta compiler and its staged-compiler diagnostic entry. | Delete only when every caller has an equally direct runner. |
+| `epsilon/evaluator_env.sh` | Hash verification and source packing for the Delta-written Epsilon evaluator. | Delete only when every caller has an equally direct runner. |
+| `omega/compiler_env.sh` | Hash verification and source packing for the Epsilon-written Omega compiler D. | Delete only when every caller has an equally direct runner. |
+| `mbx xtask source-closure` | Byte-exact source packing for the Delta compiler, Epsilon evaluator, and Omega compiler bundles. | Delete only when the lower compilers read the same source manifests directly. |
 
-The retired `verify-lattice.sh`, `test-paths.sh`, old bootstrap-role
-wrapper, future-artifact locators, root compiler cache and receipt profiles
-checked nothing of their own. They remain in Git history.
+The retired `verify-lattice.sh`, `test-paths.sh`, old bootstrap-role wrapper,
+future-artifact paths, root compiler cache, and receipt profiles tested nothing
+of their own and remain in Git history.

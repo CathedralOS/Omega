@@ -1,19 +1,17 @@
-// Exact Windows filesystem native contracts and DLL locators. The public raw
-// service owns operations; this private, complete native map owns their ABI.
+// Private Win32/NT filesystem foreign-call declarations. Native DLL bindings
+// live in `system/build.omg`.
 use {omega}/language/core/filesystem_authority.omg as authority;
 
-// The exact fixed buffer is classified before foreign scanning can observe it.
-// Boundary contracts carry this structural identity, not an array read disguised
-// as a declaration-local scalar precondition. The last WCHAR bounds the scan.
-// Extended Win32 input paths may hold 32,767 UTF-16 units before their NUL.
+// NUL-terminated UTF-16 path buffer for Win32 `W` APIs (up to 32,767 code
+// units plus the required trailing NUL at index 32,767).
 // https://learn.microsoft.com/windows/win32/fileio/maximum-file-path-limitation
 domain [u16; 32768]::WindowsNativePath requires self[32767] == 0;
 
 data WindowsFilesystemIoStatus { status: i64; information: u64; }
 
-// Exact native contracts belong to one trait. In particular, the mode query is
-// not a generic metadata escape: its only admitted class is the four-byte
-// FileModeInformation record describing this open file object's I/O mode.
+// Native Win32/NT filesystem imports. `c_file_mode` is restricted to the
+// 4-byte `FileModeInformation` query (class 16) rather than arbitrary
+// `NtQueryInformationFile` classes.
 boundary trait WindowsFilesystemIo {
     machine c_create_file(path: @[u16; 32768] in WindowsNativePath, desired_access: u32, share_mode: u32, security_attributes: u64, creation_disposition: u32, flags_and_attributes: u32, template: u64) -> i64
     requires security_attributes == 0 && template == 0

@@ -1,6 +1,5 @@
-//! Close provider-body demand inside source settlement. Targets supply only
-//! declared numeric capabilities; this worklist cannot evaluate native ABI
-//! plans or emit code.
+//! Resolves provider bodies during source checking. Targets supply only
+//! declared numeric capabilities; native ABI planning and codegen run later.
 use crate::driver::judge_lowered_source;
 use checked_program_to_psi as production;
 use checked_program_to_psi::{
@@ -14,8 +13,8 @@ use prepared_typed_trees_to_lowered_program::LoweredRosterClosure;
 #[cfg(test)]
 mod tests;
 
-/// The slot and provider one selection names, as the roster states a supply.
-/// A selection of an operator family names each coordinate as its own slot.
+/// Maps a provider selection to roster supplies (one per coordinate for
+/// operator families).
 pub(crate) fn selected_supplies(
     selection: &crate::compile_product::provider_declarations::ProviderSelection,
 ) -> Vec<crate::source_state::trait_definition::Supply> {
@@ -40,9 +39,7 @@ pub(crate) fn selected_supplies(
     }
 }
 
-/// What a Product's lowered module is extended from before running the checker:
-/// the frozen source and lowered closure, with the supplies the Build and
-/// the target packages declare.
+/// Inputs for scanning provider demand on a lowered closure before Stage 06.
 pub(in super::super) struct LoweredSupplySource<'a> {
     pub targets: &'a [super::super::entries::source_targets::SourceTarget],
     pub lowered: &'a LoweredRosterClosure<'a>,
@@ -50,29 +47,24 @@ pub(in super::super) struct LoweredSupplySource<'a> {
     pub native_bindings: &'a [provider_choice_inputs::NativeBuildSupply],
     pub defaults: &'a [crate::compile_product::provider_declarations::TargetProviderDefaults],
     pub layout_prepared: &'a [ChosenDefaultLayout],
-    /// Whether `layout_prepared` came from [`predict_default_layouts`] and no
-    /// scan has confirmed it yet.
+    /// True if `layout_prepared` came from [`predict_default_layouts`] and is unconfirmed.
     pub predicted: bool,
 }
 
-/// What a Product's accepted module is extended from: the frozen source and
-/// the first judgment, with the supplies the Build and the target packages
-/// declare.
+/// Inputs for scanning provider demand on an accepted Product.
 pub(in super::super) struct ProductSupplySource<'a> {
     pub targets: &'a [super::super::entries::source_targets::SourceTarget],
-    /// The source and complete roster authenticated by one actual judgment.
+    /// Checked source and roster from the previous pass.
     pub publication: &'a judge_lowered_source::SourcePublication,
-    /// The evaluated Build's provider selections and the target packages'
-    /// defaults.
+    /// Build provider selections and target package defaults.
     pub build: &'a [crate::compile_product::provider_declarations::ProviderSelection],
     pub native_bindings: &'a [provider_choice_inputs::NativeBuildSupply],
     pub defaults: &'a [crate::compile_product::provider_declarations::TargetProviderDefaults],
-    /// The deferred defaults the source was laid out for, by target.
+    /// Target defaults whose layouts are already prepared.
     pub layout_prepared: &'a [ChosenDefaultLayout],
 }
 
-/// A dependency's default that one target chose, so the source must lay out
-/// the default's storage for that target
+/// Target default provider whose storage layouts must be prepared for `target`
 /// (wiki/spec/layouts/plans.md#layout-demand-and-validation).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChosenDefaultLayout {
@@ -80,44 +72,39 @@ pub struct ChosenDefaultLayout {
     pub selection: crate::compile_product::provider_declarations::ProviderSelection,
 }
 
-/// Work newly required by one scan of the accepted Product.
+/// Next step requested by a provider-demand scan.
 #[derive(Debug)]
 pub(in super::super) enum ProviderWork {
-    /// The current publication contains every provider chosen by a target.
+    /// Publication already includes every provider chosen by any target.
     Complete,
-    /// New providers are reachable on the current prepared source.
+    /// Additional reachable providers to check on the current prepared source.
     JudgeProviders(Vec<crate::source_state::trait_definition::Supply>),
-    /// A target chose a deferred default whose layouts the source was not
-    /// prepared for. The source owner prepares the source again for every
-    /// default listed here, those it was already prepared for included, and
-    /// judges again. Nothing was judged with the unprepared default.
+    /// Targets chose unprepared default layouts; re-prepare the source for all
+    /// listed defaults (existing plus new) and re-check.
     PrepareLayouts(Vec<ChosenDefaultLayout>),
 }
 
-/// What one scan of a lowered closure asks of the driver. Only a closure
-/// lowered from a source prepared for predicted defaults can be mispredicted.
+/// Result of scanning a lowered closure; can report `Mispredicted` only when
+/// prepared from predicted defaults.
 #[derive(Debug)]
 pub(in super::super) enum LoweredWork {
-    /// Settle as the scan found.
+    /// Proceed with the scanned work.
     Settle(ProviderWork),
-    /// The source was prepared for predicted defaults, and the targets did
-    /// not choose exactly those. The driver discards this source and its
-    /// charges and settles from an unprepared source, as if no prediction
-    /// had been made.
+    /// Targets did not match the predicted defaults; discard this source and
+    /// resolve from an unprepared source instead.
     Mispredicted,
 }
 
-/// One scan's work, with what confirms or refutes a prediction.
+/// Scan result plus fields used to confirm or reject a default prediction.
 struct ProviderScan {
     work: ProviderWork,
-    /// Every checked default a target chose, prepared or not.
+    /// All checked defaults chosen by targets (prepared or not).
     chosen_layouts: Vec<ChosenDefaultLayout>,
-    /// Whether every target's demand walk ran. A refused walk chooses
-    /// nothing, so it cannot confirm a prediction.
+    /// True if every target walk succeeded (failed walks cannot confirm predictions).
     every_target_walked: bool,
 }
 
-/// Lowered and checked products retain the same source requirements and member declarations.
+/// Shared view over a lowered or checked Product's requirements and declarations.
 enum ProviderEvidence<'a> {
     Lowered(&'a terminal_check_tables::program::Elaboration),
     Checked(&'a production::AcceptedTerminalSource),
@@ -147,10 +134,8 @@ impl<'a> ModuleDemand<'a> {
         let elaboration = evidence.elaboration();
         let declared = production::boundary_requirements_declared_for(source, elaboration)
             .map_err(|error| vec![error])?;
-        // Every entry the Build binds is a root of every target's walk. The
-        // Build binds an entry per target, so a program that binds different
-        // entries to different targets is asked on each for what any of
-        // them reaches, until the entry of one target is selected here.
+        // Treat every bound Build entry as a walk root across all targets
+        // until per-target entry selection narrows this.
         let mut roots = roster
             .entries
             .iter()
@@ -195,8 +180,7 @@ impl<'a> ModuleDemand<'a> {
         target: Option<&str>,
         numeric_support: Option<&language_core::float_operations::NumericTargetCapabilities>,
     ) -> Result<PreparedTargetSupply, Vec<Diagnostic>> {
-        // An entryless supplier can still call services from an exported
-        // operation. Follow those bodies just as for a bound program entry.
+        // Include exported provider members as roots so entryless suppliers walk their dependencies.
         let elaboration = self.evidence.elaboration();
         let module = &elaboration.module;
         let mut roots = std::borrow::Cow::Borrowed(self.roots.as_slice());
@@ -287,13 +271,11 @@ fn scan_provider_work(
                     chosen_layouts.push(layout);
                 }
             }
-            // The checked selection already supplied this exact body. Asking
-            // again by declaration alone would lose a generic provider's tuple.
+            // Skip already-checked bodies; re-adding by declaration loses generic tuples.
             if requirement.realization.is_some() {
                 continue;
             }
-            // A named provider may mix source bodies and external members. The
-            // exact external member already has a header for Stage 06 to check.
+            // Skip external members that already have a header for Stage 06.
             let template_slot = source
                 .closed_requirement_application(requirement.reached.requirement)
                 .map_or(requirement.reached.requirement, |closed| closed.template);
@@ -347,9 +329,8 @@ fn scan_provider_work(
     })
 }
 
-/// Order chosen defaults by target, then by where the target packages
-/// declare them. The prepared source then depends only on which defaults the
-/// targets chose, not on whether settlement found them in one round or several.
+/// Sorts chosen defaults by target order, then declaration order, so prepared
+/// sources do not depend on discovery order.
 fn order_layouts(
     layouts: &mut [ChosenDefaultLayout],
     targets: &[&str],
@@ -366,20 +347,15 @@ fn order_layouts(
     });
 }
 
-/// Read every target's choices from a lowered Product before running Stage 06.
-/// If lowering produced a formation failure or closure refusal, stop settling
-/// so Stage 06 reports that exact refusal unchanged.
-///
-/// A source prepared for predicted defaults stands only when every target's
-/// walk ran and the targets chose exactly the predicted defaults. The source
-/// then holds every chosen default's layouts and no other default's, as if
-/// settlement had found them one round at a time.
+/// Scans target provider choices from a lowered closure before Stage 06.
+/// Stops on lowering failures so Stage 06 reports them unchanged. Confirms a
+/// predicted source only when every target walk succeeds and chooses the exact
+/// predicted defaults.
 pub(in super::super) fn next_provider_work_from_lowered(
     source: LoweredSupplySource<'_>,
 ) -> Result<LoweredWork, Vec<Diagnostic>> {
     let Some(elaboration) = source.lowered.closure() else {
-        // A refusal from a source prepared for a prediction may belong to a
-        // default no target chose; only an unpredicted source reports it.
+        // Discard predicted sources on lowering failure so unchosen defaults do not cause errors.
         if source.predicted {
             return Ok(LoweredWork::Mispredicted);
         }
@@ -410,11 +386,9 @@ pub(in super::super) fn next_provider_work_from_lowered(
     Ok(LoweredWork::Settle(scan.work))
 }
 
-/// Read every target's choices from one accepted Product. Missing target-specific
-/// supply is reported when that target is requested. A chosen checked provider
-/// becomes a root in the shared Product, including all its transitive requirements.
-/// Layouts take precedence: the driver must prepare those selected defaults on
-/// their target before it can judge the providers on the resulting source.
+/// Scans target provider choices from an accepted Product. Chosen checked
+/// providers become roots; unprepared default layouts are prepared before
+/// checking those providers.
 pub(in super::super) fn next_provider_work(
     source: ProductSupplySource<'_>,
 ) -> Result<ProviderWork, Vec<Diagnostic>> {
@@ -438,25 +412,15 @@ pub(in super::super) fn next_provider_work(
     .map(|scan| scan.work)
 }
 
-/// Predict the defaults settlement will find a target choosing, so the driver
-/// can prepare and lower the source once instead of once per provider level.
+/// Predicts which target default providers resolution will choose, letting the
+/// driver prepare and lower once instead of once per provider nesting level.
 ///
-/// Settlement reads choices from the lowered call graph, which reaches only
-/// the bodies already prepared. `Console::write_line` chooses `WindowsConsole`
-/// on `windows_x86_64`, and only `WindowsConsole`'s lowered body shows that it
-/// calls `WindowsConsoleHost::write`, whose default is a further provider.
-/// That takes one preparation and lowering per level. The prediction follows
-/// the same chain through the declarations layout demand already reads
-/// ([`FixedLayoutTargetScope::demanded_declarations`]): the entries, the
-/// Build's providers for the target and each default predicted so far. A
-/// default is predicted when those declarations name one of its
-/// requirements, no Build selection or native binding outranks it, and no
-/// other default competes for the same slot.
+/// Follows transitive references via [`FixedLayoutTargetScope::demanded_declarations`]
+/// from entries, Build providers, and already-predicted defaults, selecting any
+/// uncontested, unoutranked default whose requirement is reached.
 ///
-/// The prediction only orders work. Settlement accepts it when the lowered
-/// walk chooses exactly the predicted defaults, and otherwise reports
-/// [`LoweredWork::Mispredicted`]; neither a missed nor an extra default can
-/// reach the checked program.
+/// Only an optimization: resolution confirms the lowered walk picks the exact
+/// predicted set and otherwise returns [`LoweredWork::Mispredicted`].
 pub(in super::super) fn predict_default_layouts(
     program: &crate::source_state::TypedTrees,
     roots: &[symbols::SymbolHandle],
@@ -520,8 +484,7 @@ pub(in super::super) fn predict_default_layouts(
             };
             scope.provider_declarations.extend(chosen.iter().cloned());
             let Ok(reached) = scope.demanded_declarations(program, &dependencies) else {
-                // An unreadable closure predicts nothing more; settlement
-                // still finds every choice the slow way.
+                // Stop predicting if the closure fails to load; normal resolution handles it.
                 break;
             };
             let before = chosen.len();

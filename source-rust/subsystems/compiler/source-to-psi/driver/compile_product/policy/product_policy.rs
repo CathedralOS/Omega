@@ -83,6 +83,7 @@ pub(in super::super) fn admit_product_policy(
                 request.operation,
                 BuildOperation::NativeBinding
                     | BuildOperation::ServiceAudit
+                    | BuildOperation::ServiceDescription
                     | BuildOperation::TestGroupRegistration
             ) || provider_requests::has_product_application(request)
         })?;
@@ -99,7 +100,9 @@ pub(in super::super) fn admit_product_policy(
         .filter(|(request, _)| {
             matches!(
                 request.operation,
-                BuildOperation::ServiceAudit | BuildOperation::TestGroupRegistration
+                BuildOperation::ServiceAudit
+                    | BuildOperation::ServiceDescription
+                    | BuildOperation::TestGroupRegistration
             )
         })
         .cloned()
@@ -185,6 +188,7 @@ pub(in super::super) fn admit_product_policy(
         activation,
         request.declared,
         request.executed,
+        &providers,
     )?;
     let exclusions = super::behavior_exclusions::admit(
         typed,

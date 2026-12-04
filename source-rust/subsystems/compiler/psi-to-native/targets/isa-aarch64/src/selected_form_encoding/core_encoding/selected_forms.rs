@@ -2,6 +2,7 @@ use super::super::movn_materialization::append_canonical_materialization;
 use super::super::{
     Aarch64SelectedFormEncodingError as Error, Aarch64SelectedFormFootprint as Footprint,
     ValidatedAarch64SelectedFormEncoding as Encoded, byte_sequences, enc, float_bits, packed_neon,
+    scalar_float_reg,
 };
 use crate::aarch64_physical_register_model_ref;
 use crate::saturating_forms::SaturatingRealization;
@@ -41,6 +42,9 @@ pub fn encode_aarch64_selected_form(
         return res;
     }
     if let Some(res) = packed_neon::try_encode(physical, kind, alternative, operands) {
+        return res;
+    }
+    if let Some(res) = scalar_float_reg::try_encode(physical, kind, alternative, operands) {
         return res;
     }
     if is_float_bit_transfer(kind) {

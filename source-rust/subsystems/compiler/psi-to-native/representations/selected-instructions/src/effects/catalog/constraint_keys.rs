@@ -429,6 +429,11 @@ impl SelectedConstraintKeys {
                 return self.rows.packed_clmul_xor_u64x2_reg;
             }
             MachineSemanticKind::PackedAddF32x4Reg => return self.rows.packed_add_f32x4_reg,
+            MachineSemanticKind::ScalarFloatBinaryReg => return self.rows.scalar_float_binary_reg,
+            MachineSemanticKind::ScalarFloatUnaryReg => return self.rows.scalar_float_unary_reg,
+            MachineSemanticKind::ScalarFloatCompareReg => {
+                return self.rows.scalar_float_compare_reg;
+            }
             MachineSemanticKind::PackedSubF32x4Reg => return self.rows.packed_sub_f32x4_reg,
             MachineSemanticKind::PackedMulF32x4Reg => return self.rows.packed_mul_f32x4_reg,
             MachineSemanticKind::PackedFmaF32x4Reg => return self.rows.packed_fma_f32x4_reg,

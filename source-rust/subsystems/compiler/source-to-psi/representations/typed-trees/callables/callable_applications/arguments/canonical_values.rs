@@ -1,7 +1,6 @@
 impl crate::source_state::TypedTrees {
-    /// Land a static scalar at its binder's carrier before either describing
-    /// or specializing the application. Names arrive already resolved; only
-    /// the canonical value codec, never a rendered decimal name, supplies a value.
+    /// Lands a static scalar in its parameter's type before describing or
+    /// specializing an application, reading values only from the canonical codec.
     pub fn prepare_callable_scalar_argument(
         &self,
         primitive: crate::source_state::types::PrimitiveType,
@@ -10,10 +9,8 @@ impl crate::source_state::TypedTrees {
         self.prepare_callable_scalar_argument_in(primitive, None, argument)
     }
 
-    /// Like [`Self::prepare_callable_scalar_argument`], preserving the exact
-    /// declared carrier (including any domain qualifications) so a named
-    /// constant must match that carrier and a bare literal cannot silently
-    /// enter a domain without checked evaluation.
+    /// Like [`Self::prepare_callable_scalar_argument`], preserving domain
+    /// qualifications so named constants match and bare literals cannot bypass checks.
     pub fn prepare_callable_scalar_argument_for_carrier(
         &self,
         carrier: crate::source_state::types::TypeReferenceHandle,
@@ -175,7 +172,7 @@ impl crate::source_state::TypedTrees {
         }
     }
 
-    /// The checked scalar value at a callable binder's declared carrier.
+    /// Returns the checked scalar value in its parameter's declared type.
     pub fn callable_scalar_value(
         &self,
         primitive: crate::source_state::types::PrimitiveType,
@@ -198,8 +195,8 @@ impl crate::source_state::TypedTrees {
         }
     }
 
-    /// The ordinary schema of a const operation-record parameter. This does
-    /// not admit its construction or provide callable refinement evidence.
+    /// Returns the schema of a const operation-record parameter without checking
+    /// construction or callable refinement.
     pub fn static_record_schema(
         &self,
         reference: crate::source_state::types::TypeReferenceHandle,
@@ -219,9 +216,8 @@ impl crate::source_state::TypedTrees {
         )
     }
 
-    /// The one canonical callable atom producer. Both named operation-record
-    /// fields and retained machine values supply the same exact code, static
-    /// application and requirement coordinates here.
+    /// Builds a canonical callable atom from its declaration, static application,
+    /// and optional requirement identity.
     pub fn canonical_callable_selection_value(
         &self,
         selected: &crate::source_state::expression::StaticMachineArgument,
@@ -287,9 +283,8 @@ impl crate::source_state::TypedTrees {
         )
     }
 
-    /// Read an existing checked machine-value selection as a canonical atom.
-    /// Its stored requirement is checked through its exact source row; encoding
-    /// the identity neither forms a new descriptor nor supplies refinement.
+    /// Encodes an existing checked machine value as a canonical atom after
+    /// verifying its stored requirement row.
     pub fn canonical_static_callable_value(
         &self,
         value: &crate::source_state::callable_values::MachineValue,
@@ -364,8 +359,8 @@ impl crate::source_state::TypedTrees {
             )
     }
 
-    /// Decode a closed struct literal expression (such as `Configuration { minimum: 7 }`)
-    /// into its canonical static aggregate value in `declared_type`.
+    /// Decodes a closed struct literal (such as `Configuration { minimum: 7 }`)
+    /// into its canonical static value in `declared_type`.
     fn canonical_struct_literal_value(
         &self,
         declared_type: crate::source_state::types::TypeReferenceHandle,
@@ -388,8 +383,7 @@ impl crate::source_state::TypedTrees {
         if !self.expression_table.expression_is_valid(expression) {
             return Err("a static aggregate lost its expression");
         }
-        // Resolve member field projections (`CONFIG.minimum`, `Outer.inner`)
-        // and fixed-array element projections (`ARR[1]`) over closed values.
+        // Resolve closed field (`CONFIG.minimum`) and array element (`ARR[1]`) projections.
         if let ExpressionNode::Member(member) = self.expression_table.expression(expression) {
             let receiver = self.decode_closed_const_untyped(member.receiver)?;
             let DecodedCanonicalConstValue::Record { fields, .. } = receiver else {
@@ -834,8 +828,7 @@ impl crate::source_state::TypedTrees {
         }
     }
 
-    /// Retain every field of an already evaluated aggregate value. The source
-    /// constant's declared carrier, rather than its display name, owns typing.
+    /// Encodes an evaluated aggregate argument using the constant's declared type.
     pub fn canonical_aggregate_argument(
         &self,
         declared_type: crate::source_state::types::TypeReferenceHandle,
@@ -887,9 +880,8 @@ impl crate::source_state::TypedTrees {
         Ok(value)
     }
 
-    /// Describe the resulting named record value in schema declaration order.
-    /// Construction and member refinement remain with ordinary source checking;
-    /// the canonical value retains the exact selections instead of its alias.
+    /// Encodes a named operation-record value in schema field order, retaining
+    /// concrete selections rather than aliases.
     pub fn canonical_operation_record_value(
         &self,
         symbol: symbols::SymbolHandle,
@@ -903,9 +895,8 @@ impl crate::source_state::TypedTrees {
         .map_err(|_| "a canonical operation record lost its finite selected-value identity")
     }
 
-    /// Like `canonical_operation_record_value`, for an invocation-scoped module
-    /// whose declarations may live in an anonymous source with no package or
-    /// toolchain owner.
+    /// Like `canonical_operation_record_value`, for invocation-scoped modules
+    /// whose declarations may live in an anonymous source.
     pub fn invocation_operation_record_value(
         &self,
         symbol: symbols::SymbolHandle,
@@ -923,8 +914,7 @@ impl crate::source_state::TypedTrees {
         .map_err(|_| "a canonical operation record lost its finite selected-value identity")
     }
 
-    /// Describe either a named implementation or a boundary-slot view of an
-    /// inherited ordinary parent as one canonical static record value.
+    /// Encodes a named implementation or boundary-slot view as one static record value.
     pub fn canonical_static_record_target_value(
         &self,
         target: crate::source_state::trait_definition::StaticRecordTarget,
@@ -941,9 +931,8 @@ impl crate::source_state::TypedTrees {
         }
     }
 
-    /// Like `canonical_static_record_target_value`, for Stage 04 preparation
-    /// and invocation-scoped modules whose implementations may live in an
-    /// anonymous source before publication mode is selected.
+    /// Like `canonical_static_record_target_value`, for Stage 04 preparation and
+    /// invocation-scoped modules before publication mode is chosen.
     pub fn invocation_static_record_target_value(
         &self,
         target: crate::source_state::trait_definition::StaticRecordTarget,
@@ -960,9 +949,8 @@ impl crate::source_state::TypedTrees {
         }
     }
 
-    /// Describe a boundary-slot view as a canonical static operation-record
-    /// value whose identity is `(boundary_slot, parent_application, member_mapping)`.
-    /// The selected provider is never part of this identity.
+    /// Encodes a boundary-slot view by `(boundary_slot, parent_application, member_mapping)`'s
+    /// identity; the selected provider is excluded.
     pub fn canonical_boundary_slot_view_value(
         &self,
         slot: symbols::SymbolHandle,
@@ -1159,9 +1147,8 @@ impl crate::source_state::TypedTrees {
         .ok_or("a canonical operation record exceeds the admitted static value profile")
     }
 
-    /// Form the declaration's complete supported tuple without requesting an
-    /// executable instance. The generic type node retains the selected owner
-    /// and arguments in that owner's exact binder order, including landed values.
+    /// Builds the declaration's static argument tuple in binder order without
+    /// instantiating an executable machine.
     pub(crate) fn prepare_callable_operand_application(
         &mut self,
         selected: &crate::source_state::expression::StaticMachineArgument,

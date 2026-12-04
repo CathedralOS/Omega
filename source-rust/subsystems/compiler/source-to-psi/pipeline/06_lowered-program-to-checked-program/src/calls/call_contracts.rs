@@ -375,8 +375,23 @@ pub(crate) fn tail_call<'a>(
                                     module, caller, callee, arguments, row,
                                 )
                         });
+                // A const-generic extent names its owning machine's own
+                // parameter, so the head and the callee spell `[T; Count]`
+                // with different identities. The jump's scalar actuals
+                // supply the substitution between them.
+                let extent_matches = actual.structural_type != formal.structural_type
+                    && terminal_semantics::calls::const_array_argument_matches(
+                        module,
+                        caller,
+                        callee,
+                        arguments,
+                        actual.structural_type,
+                        formal.structural_type,
+                    );
                 actual.position != formal.position
-                    || (actual.structural_type != formal.structural_type && !nominal_matches)
+                    || (actual.structural_type != formal.structural_type
+                        && !nominal_matches
+                        && !extent_matches)
                     || actual.multiplicity != formal.multiplicity
                     || actual.access != formal.access
                     || actual.qualifications != formal.qualifications

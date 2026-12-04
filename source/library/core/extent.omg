@@ -7,16 +7,17 @@ use {omega}/language/core/nat.omg;
 use {omega}/language/core/reflect/reflect.omg as reflect;
 use {omega}/language/core/run.omg;
 
-// Core concrete-range authority.
+// Owned memory ranges (`Extent`) and their permission domains.
 //
-// An `address` is only a number. `Extent` is linear data carrying runtime base and
-// `u64` length. Domain evidence states its grant, address space, rights,
-// provenance, and lifetime/era. Reconstructing the geometry does not establish
-// those facts.
+// An `address` is just a number. `Extent` is a linear record pairing a runtime
+// base address with a `u64` byte length; domain qualifications (`Granted`,
+// `Vacant`, `Resident`) record whether the range is backed, empty, or holds a
+// typed value. Constructing an `Extent` with the same `base` and `length` does
+// not grant any of those domains.
 //
-// The value is linear because losing an owned range may lose reclamation
-// debt or another exclusive authority. Zero-filled storage does not establish
-// an `Extent`; APIs that need an honest zero/empty state use `ExtentSlot`.
+// `Extent` is linear so callers cannot silently drop a range that must be
+// reclaimed or released. Zeroed memory is not a valid `Extent`; use
+// `ExtentSlot` when an empty state is needed.
 //
 
 public data Extent [linear] {
@@ -24,10 +25,10 @@ public data Extent [linear] {
     length: u64;
 }
 
-// These qualifications protect content custody independently of Granted.
-// Linearity and sibling domains are not issuer restrictions. A provider crossing
-// must establish the declared content state for this exact existing range;
-// the routes alone supply neither actual backing nor a Stable access profile.
+// `Vacant` and `Resident<P, T>` track what lives inside an `Extent`
+// independently of `Granted`. Only the listed provider and lifecycle machines
+// can establish them for a range; they do not themselves supply memory
+// backing or `Stable` access permissions.
 public domain Extent::Vacant
 access |layout|::IssuedByAny<
     6,
@@ -50,9 +51,9 @@ access |layout|::IssuedByAny<
     ]
 >;
 
-// Transfer an existing grant after an admitted provider establishes that its
-// exact range contains no live resident. This does not zero bytes, release the
-// range to an allocator, or permit reclassification by an ordinary checked call.
+// Marks an existing `Granted` range as `Vacant` once a provider proves it
+// holds no live value. Does not zero memory or return the range to an
+// allocator.
 public boundary trait VacantContentTransfer {
     machine transfer(storage: Extent in Granted) -> Extent
     reaches none
@@ -62,9 +63,8 @@ public boundary trait VacantContentTransfer {
     crashes? Trap crashes? Abort;
 }
 
-// Vacancy is absence of live content over an exact range, independently of
-// the backing grant. Its own content equation transfers that existing absence
-// across a partition; conservation of Granted alone cannot introduce vacancy.
+// Projects a `Vacant` extent to its half-open address interval so splitting
+// and merging conserve vacancy independently of `Granted`.
 public machine Vacant::content(extent: @Extent) -> |content|::IntervalSet<|nat|::Nat>
 satisfies |content|::Content<Extent, |content|::IntervalSet<|nat|::Nat>>::project
 {
@@ -74,16 +74,16 @@ satisfies |content|::Content<Extent, |content|::IntervalSet<|nat|::Nat>>::projec
     }
 }
 
-// Both independently conserved claims follow the exact disjoint partition.
-// This checked transformation is not another issuance or backing provider.
+// Two disjoint sub-ranges returned by `split_vacant_extent`, conserving both
+// `Granted` and `Vacant`.
 public data VacantExtentParts {
     taken: Extent in Granted & Vacant;
     rest: Extent in Granted & Vacant;
 }
 
-// Keep the prefix base explicit in the contract: an empty interval has no
-// location, so content equality alone cannot recover its representable base.
-// A zero-byte cut also leaves the suffix at the original base.
+// Splits a `Granted & Vacant` extent at `requested` bytes. Keeps `taken.base`
+// explicit in the contract because an empty interval carries no byte
+// addresses, and leaves `rest.base` at `whole.base` when `requested == 0`.
 public machine split_vacant_extent(whole: Extent in Granted & Vacant, requested: u64)
     -> VacantExtentParts
 requires requested <= whole.length
@@ -126,12 +126,10 @@ ensures
     }
 }
 
-// Recompose existing authority, without calling an issuer. Empty intervals
-// carry no bytes, so their stored base need not be adjacent: split deliberately
-// retains a representable base when the one-past endpoint is address::Bound.
-// Nonempty intervals must be ordered and adjacent, and the combined count must
-// fit u64 independently of the target's address width. Both content equations
-// are required: conservation of Granted does not establish Vacant.
+// Merges two adjacent `Granted & Vacant` extents without calling a provider.
+// Empty extents need not be adjacent (because splitting at `address::Bound`
+// keeps a representable base for an empty tail); non-empty extents must be
+// ordered and adjacent, and the combined length must fit in `u64`.
 public machine merge_vacant_extents(left: Extent in Granted & Vacant, right: Extent in Granted & Vacant)
     -> Extent in Granted & Vacant
 requires
@@ -159,10 +157,9 @@ ensures
     Extent { base: base, length: left_length + right_length } as +Granted +Vacant
 }
 
-// Import already-established resident content from an admitted provider.
-// Every closed P/T application shares this exact route. The provider must bind
-// complete value custody, access-plan identity and backing; equal addresses or a
-// result annotation cannot supply them. This is not Initialize or a byte cast.
+// Adopts an already-initialized value in a `Granted` extent as
+// `Resident<P, T>` from a provider that certifies the value, access policy `P`,
+// and backing. Does not initialize memory or cast raw bytes.
 public boundary trait ResidentContentTransfer<P, T> {
     machine transfer(storage: Extent in Granted) -> Extent
     reaches none
@@ -172,18 +169,15 @@ public boundary trait ResidentContentTransfer<P, T> {
     crashes? Trap crashes? Abort;
 }
 
-// Geometry is a transparent mathematical predicate. The endpoint lives in
-// unbounded proof Int, so a one-past endpoint may equal the exclusive bound
-// without becoming an address or narrowing the independent u64 count.
-// A bodyless boundary machine cannot substitute for this predicate: it would
-// turn every Granted fact into a runtime observation, not a proof formula.
+// Proof predicate ensuring `base + length` does not wrap past `address::Bound`.
+// Computed in unbounded `Int` so a one-past endpoint can equal `address::Bound`
+// without overflowing `address` or narrowing `u64` lengths.
 public let no_wrap(base: address, length: u64): |proof|::Strict<0> =
     embed(base) + embed(length) <= address::Bound;
 
-// `Granted` is authority evidence, not a structural invariant. Constructing
-// the geometry above does not establish it; checked transformations must
-// conserve an existing claim and admitted roots must inherit the exact
-// owner-authored boundary requirement.
+// Marks an `Extent` as granted backing memory that does not wrap the address
+// space. Only the listed providers and entry points can mint `Granted`; other
+// code can only split or merge existing `Granted` extents.
 public domain Extent::Granted
 requires
     no_wrap(self.base, self.length)
@@ -197,13 +191,10 @@ access |layout|::IssuedByAny<
     ]
 >;
 
-// One stable semantic entry requirement owns the loader-provisioned image and
-// initial-storage roots. The active physical entry stack remains a separate
-// execution resource. A target profile composes its separate physical
-// arrival contract with this exact semantic requirement; target ABI inputs do
-// not extend or refine this parameter list. Installation introduces these
-// parameter occurrences. An ordinary call merely supplies their Granted
-// preconditions and cannot mint either fact.
+// Entry contract receiving the loader-provided program image and initial
+// storage extents (separate from the physical startup stack). Target profiles
+// adapt their ABI startup inputs to this signature; normal calls must pass
+// already-`Granted` extents and cannot mint new ones.
 public boundary trait ProgramStorageEntry {
     machine enter(
         image: Extent in Granted,
@@ -212,22 +203,18 @@ public boundary trait ProgramStorageEntry {
         crashes? Trap crashes? Abort;
 }
 
-// Explicitly selected transport to this artifact's Build-bound continuation.
-// This call forwards two existing grants; it cannot introduce either root or
-// choose a continuation by spelling. The native bridge retains Build custody.
+// Native provider that forwards the loader's `image` and `initial_storage`
+// extents into the build-configured entry continuation.
 public ProgramStorageEntryNativeProvider satisfies ProgramStorageEntry {
     boundary machine enter(image: Extent in Granted, initial_storage: Extent in Granted)
     satisfies ProgramStorageEntry::enter
     reaches none crashes? Trap crashes? Abort;
 }
 
-// `Granted` owns one canonical half-open address interval. Runtime address
-// arithmetic must not define the one-past end: fixed-width values first embed
-// into proof Int, and their derived nonnegativity permits exact conversion to
-// these proof-Nat coordinates. Nat retains an end equal to the address-space
-// bound even when `address` cannot represent it. Both conversions remain visible:
-// embedding selects the uniform proof-Int meaning, while `as Nat` consumes its
-// derived nonnegative range fact at the content-algebra boundary.
+// Projects a `Granted` extent to its half-open `[start, end)` interval in
+// `Nat`. Both `base` and `length` are embedded into unbounded `Int` before
+// converting to `Nat` so an endpoint equal to `address::Bound` stays exact
+// without runtime address overflow.
 public machine Granted::content(extent: @Extent) -> |content|::IntervalSet<|nat|::Nat>
 satisfies |content|::Content<Extent, |content|::IntervalSet<|nat|::Nat>>::project
 {
@@ -237,11 +224,8 @@ satisfies |content|::Content<Extent, |content|::IntervalSet<|nat|::Nat>>::projec
     }
 }
 
-// The domain owner authorizes exactly this admitted root crossing. The caller
-// supplies ordinary geometry; the selected provider plan and its admission
-// receipt are what establish `Granted` on the returned carrier. One call
-// yields one root claim. Backing containment and richer space/rights facts join
-// the same receipt as the resource-frontier implementation lands.
+// Root provider trait that validates a raw `Extent` and returns it as
+// `Extent::Granted`.
 public boundary trait ExtentRootProvider {
     machine grant(root: Extent) -> Extent
     reaches none

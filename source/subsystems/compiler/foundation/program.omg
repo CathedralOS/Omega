@@ -535,7 +535,7 @@ public data LayoutPlanTable {
     entry_width: [u16; 256];      // Bit width (Bits)
     entry_aux: [u64; 256];        // Bits: (container_w<<32)|(dst_lsb<<16)|src_lsb; Wire: tag
 
-    // Parallel Member/Decl layout metadata (zero bloat on Member/Decl struct literals):
+    // Parallel Member/Decl layout metadata (keeps Member/Decl struct literals small):
     member_stable_id: [u64; 512];    // Stable #N identity per MemberId
     member_has_stable_id: [u8; 512]; // 1 if MemberId declared #N
     decl_layout_plan: [u16; 512];    // Associated plan_id (0 = home layout)
@@ -959,7 +959,7 @@ public data Decl [copy] {
     alias_type_len: u64;
     mono_origin_decl: u64;  // Template DeclId for monomorphized clones (0 for non-mono).
     mono_id: u64;           // 1-based MonoId in MonoTable (0 for non-mono).
-    // Disjoint M7 reuse (zero Decl layout bloat):
+    // Disjoint M7 field reuse (avoids growing Decl):
     // - DECL_TRAIT/BOUNDARY: first_member/member_count = trait_ops slice; first_req/req_count = trait_parents slice.
     // - DECL_SATISFIES: first_member/member_count = sat_rows slice; const_val = target trait DeclId; alias_type_start/len = trait args.
     // - DECL_MACHINE: const_val = exact-edge req DeclId or default-op sat_did; alias_type_start/len = exact-edge span.
@@ -1024,20 +1024,20 @@ public data EffectTable {
     invoke_name_len: [u64; 64];
     invoke_name_count: u8;
 
-    // Raw authored spans for post-scan resolution:
+    // Raw source spans resolved after scanning:
     reaches_start: [u64; 512];
     reaches_len: [u64; 512];
     invokes_start: [u64; 512];
     invokes_len: [u64; 512];
 
-    // Authored ceilings (immutable once Pass 1 finishes):
+    // Declared ceilings (read-only after Pass 1):
     decl_reaches: [u64; 512];
     decl_crashes: [u8; 512];
     decl_invokes: [u64; 512];
     decl_op_flags: [u8; 512];
     decl_must_flags: [u8; 512];
 
-    // Derived summaries (computed in Pass 3):
+    // Summaries computed in Pass 3:
     derived_reaches: [u64; 512];
     derived_crashes: [u8; 512];
     derived_invokes: [u64; 512];
@@ -1047,7 +1047,7 @@ public data EffectTable {
 public data ProgramArena {
     has_atomic_types: bool;
     private_progress_checked: bool;
-    // Populated by Pass 1, read-only afterward:
+    // Written by Pass 1, read-only afterward:
     files: [SourceFile; 64];   // :ProgramSentinelZero — live entries 1..=file_count.
     file_count: u64;           // Always <= 63.
     imports: [Import; 128];    // :ProgramSentinelZero — live entries 1..=import_count.
@@ -2901,14 +2901,14 @@ public machine lookup_qualified_decl_in_file(src: @[u8], prog: @ProgramArena, cu
     }
     machine lookup_vis(src: @[u8], prog: @ProgramArena, cur_fid: u64, target_fid: u64, name_s: u64, name_l: u64, want_kind: u8) -> u64
     requires cur_fid < 64, target_fid < 64 terminates? {
-        // Package-private declarations are accessible within their owning package;
-        // cross-package callers require a direct dependency and a `public` declaration.
+        // Package-private declarations are visible only inside their own package;
+        // cross-package callers need a direct dependency and a `public` declaration.
         let same_pkg: bool = prog.mods.file_pkg_id[cur_fid] == prog.mods.file_pkg_id[target_fid];
         lookup_decl_scoped(src, prog, 0, target_fid, want_kind, !same_pkg, name_s, name_l)
     }
 }
 
-// Canonical public declaration address keyed by (pkg_id, logical_file_path, decl_name).
+// Public declaration address keyed by (pkg_id, logical_file_path, decl_name).
 // Returns 0 for non-public declarations. Moving a public declaration to another logical file changes its address.
 public machine public_decl_address(src: @[u8], prog: @ProgramArena, did: u64) -> u64 terminates? {
     transition did > 0 && did <= prog.decl_count && did < 512 {
@@ -3408,7 +3408,7 @@ public machine reset_providers(prov: @mutable ProviderTable, active_target: u8) 
 }
 
 public machine enable_unsafe_atom(prov: @mutable ProviderTable, boundary_bit: u8) -> bool terminates? {
-    // Reject parent `Unsafe` (bit 2) and any non-unsafe bit; only child atoms 3..=7 are admissible.
+    // Reject parent `Unsafe` (bit 2) and any non-unsafe bit; allow only child atoms 3..=7.
     transition boundary_bit >= BOUNDARY_BIT_RAW_MEM_READ && boundary_bit <= BOUNDARY_BIT_FOREIGN_EXEC {
         true -> admit_atom(prov, boundary_bit),
         _ -> reject_atom(prov)
@@ -3483,7 +3483,7 @@ public machine bind_entry(prov: @mutable ProviderTable, entry_decl: u64) -> bool
 }
 
 // Probe ProviderTable for (slot_decl, slot_arg_hash, prov.active_target).
-// Target-specific match takes precedence over target_id == 0 fallback; duplicate matches at same specificity reject.
+// Target-specific matches beat target_id == 0 fallbacks; reject duplicate matches at equal specificity.
 public machine lookup_provider(prov: @ProviderTable, slot_decl: u64, slot_arg_hash: u64) -> ProviderLookupRes terminates? {
     walk(prov, slot_decl, slot_arg_hash, 1, 0, 0, 0, 0)
 
@@ -3589,9 +3589,9 @@ machine append_direct_parents(prog: @ProgramArena, tdid: u64, tas: u64, tal: u64
     }
 }
 
-// --- Persistent Cross-File / Cross-Batch Streaming Symbol & Type Summary Index ---
-// Allocated exclusively in CLI leaf frames (never inside `ProgramArena` or `CfgStates`),
-// so self-tests and Gate 2 Psi incur zero memory or reset overhead.
+// --- Persistent cross-file symbol and type summary index ---
+// Allocate only in CLI leaf frames (never in `ProgramArena` or `CfgStates`),
+// so self-tests and Gate 2 Psi pay no memory or reset cost.
 
 public const MAX_STREAM_DECLS: u64 = 8192;
 public const STREAM_DECL_BUCKETS: u64 = 8192;

@@ -257,6 +257,27 @@ fn selection_for_operands_in_scope(
             .with_source_span(span));
         }
     }
+    if candidates.is_empty() && !form.indexed {
+        let requirements = crate::source_state::operator::boundary_trait_operator_requirements(
+            program, spelling, operands, span,
+        );
+        return match requirements.as_slice() {
+            [] => Ok(None),
+            [requirement] => Ok(Some(SelectedOperator {
+                target: requirement.symbol,
+                result_type: Some(requirement.return_type),
+                label: requirement.name.clone(),
+                receiver: None,
+                arguments: Vec::new(),
+                collection_borrow: None,
+            })),
+            _ => Err(Diagnostic::error(
+                "operator matches several boundary-trait requirements; call one by name",
+            )
+            .with_refusal_kind(TypingRefusalKind::OperatorAmbiguous)
+            .with_source_span(span)),
+        };
+    }
     let selected = match candidates.as_slice() {
         [] => return Ok(None),
         [selected] => selected,

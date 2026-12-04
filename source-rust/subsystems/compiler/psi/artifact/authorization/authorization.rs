@@ -1,5 +1,5 @@
-//! Keep the receiving host's producer-trust decision beside the exact immutable
-//! artifact it authorizes. Canonical decoding supplies neither decision.
+//! Pairs the receiving host's producer-trust decision with the exact immutable
+//! artifact it authorizes. Decoding bytes alone grants no trust.
 
 #![forbid(unsafe_code)]
 
@@ -10,22 +10,21 @@ use std::sync::Arc;
 
 use terminal_codec::{CanonicalTerminalArtifact, TerminalArtifactIdentity};
 
-/// A receiving host's explicit acceptance of one producing process.
+/// Records the host's explicit trust in one producing process.
 ///
-/// This is a host capability, not an artifact field or a producer assertion.
-/// Reuse a clone for the same accepted producer; separate acceptances remain
-/// distinct even when their informational descriptions are identical.
+/// This is a host capability, not an artifact field or producer claim.
+/// Clone this value to reuse the same trust decision; separate calls to
+/// `accept` stay distinct even with identical descriptions.
 #[derive(Debug, Clone)]
 pub struct HostProducerTrust {
     identity: Arc<str>,
 }
 
 impl HostProducerTrust {
-    /// Records the host's decision to trust this producer's checked judgments.
+    /// Records that the host trusts this producer's checked results.
     ///
-    /// The host must establish the actual producing process independently of
-    /// untrusted artifact metadata. Calling this with an artifact's claimed
-    /// producer name does not perform that admission.
+    /// The host must verify the producing process independently of untrusted
+    /// artifact metadata; passing an artifact's claimed producer name does not.
     pub fn accept(producer_description: &str) -> Self {
         Self {
             identity: Arc::from(producer_description),
@@ -41,12 +40,11 @@ impl PartialEq for HostProducerTrust {
 
 impl Eq for HostProducerTrust {}
 
-/// An exact artifact authorized by the receiving host for checked execution.
+/// Exact artifact authorized by the receiving host for checked execution.
 ///
-/// This carrier cannot be decoded from bytes. It shares the immutable canonical
-/// product, so later stages need neither another byte realization nor another
-/// producer-trust decision. It does not expose the producer-wide capability:
-/// possession of this artifact must not authorize a different artifact.
+/// This wrapper cannot be decoded from bytes. It shares the immutable artifact
+/// so later stages neither re-decode bytes nor re-check producer trust. It does
+/// not expose producer-wide trust, so holding it cannot authorize another artifact.
 #[derive(Debug, Clone)]
 pub struct AuthorizedTerminalArtifact {
     artifact: Arc<CanonicalTerminalArtifact>,
@@ -158,10 +156,10 @@ impl std::fmt::Display for ArtifactTrustError {
 
 impl std::error::Error for ArtifactTrustError {}
 
-/// Binds an existing host trust decision to the exact canonical product.
+/// Binds a host trust decision to the exact canonical artifact.
 ///
-/// Absence of producer trust still permits inspection of `artifact`; it cannot
-/// establish checked judgments for execution, optimization or native lowering.
+/// Without producer trust, callers can still inspect `artifact`, but cannot
+/// reuse its checked results for execution, optimization, or native lowering.
 pub fn authorize_terminal_artifact(
     artifact: Arc<CanonicalTerminalArtifact>,
     producer: Option<&HostProducerTrust>,
@@ -181,14 +179,13 @@ pub fn authorize_terminal_artifact(
     })
 }
 
-/// An exact received artifact the host admitted for contained interpretation
-/// without trusting its producer.
+/// Exact received artifact accepted for contained interpretation without
+/// trusting its producer.
 ///
-/// It runs only on the interpreter, under host bindings that enforce what they
-/// rely on dynamically (`terminal_interpreter::TerminalProgram::admit_contained`).
-/// Its checked judgments are not reused: native lowering and fact-driven
-/// optimization take [`AuthorizedTerminalArtifact`] and refuse this one, and
-/// its inner artifact still requires host trust everywhere else.
+/// Runs only on the interpreter under host bindings that enforce dynamic checks
+/// (`terminal_interpreter::TerminalProgram::admit_contained`). Native lowering
+/// and fact-driven optimization require [`AuthorizedTerminalArtifact`] and
+/// refuse this wrapper; the inner artifact still requires host trust elsewhere.
 #[derive(Debug, Clone)]
 pub struct ContainedTerminalArtifact {
     artifact: Arc<CanonicalTerminalArtifact>,
@@ -250,15 +247,14 @@ pub fn admit_contained_interpretation(
     })
 }
 
-/// An artifact admitted to runtime admission: provider selection, target
-/// binding, abstract-operation lowering and realization admission.
+/// Artifact accepted for runtime setup: provider selection, target binding,
+/// abstract-operation lowering, and native preparation.
 ///
-/// Either the host trusts its producer, or the host admitted it only for
-/// contained interpretation. Every stage that runtime admission shares with
-/// native compilation takes this. The optimizer, image emission, component
-/// emission and foreign-adapter compilation take only the authorized form,
-/// through [`Self::authorized`], so a contained artifact never reaches native
-/// code or fact-driven optimization.
+/// Either the host trusts the producer (`Authorized`) or allows contained
+/// interpretation only (`Contained`). Shared runtime-setup stages take this
+/// enum; the optimizer, image/component emission, and foreign-adapter lowering
+/// require [`Self::authorized`] so contained artifacts never reach native code
+/// or fact-driven optimization.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AdmittedTerminalArtifact {
     Authorized(AuthorizedTerminalArtifact),
@@ -305,8 +301,7 @@ impl AdmittedTerminalArtifact {
             .verify_observation_profile_with_commitment(supplied, expected_commitment)
     }
 
-    /// The host-authorized form, required by every stage past runtime
-    /// admission.
+    /// Returns the host-authorized wrapper required by every stage past runtime setup.
     pub fn authorized(&self) -> Result<&AuthorizedTerminalArtifact, ArtifactTrustError> {
         match self {
             Self::Authorized(authorized) => Ok(authorized),
@@ -402,11 +397,9 @@ mod tests {
         assert!(decoded.requires_host_trust());
     }
 
-    /// Decoding checks canonical form and structure, so a host can inspect an
-    /// Execution preparation draws on the budget the artifact was loaded
-    /// under. A budget that pays for decoding but not for the replayed
-    /// judgments refuses authorization as exhausted work, not as a failed
-    /// check.
+    /// Execution preparation shares the load budget used by decoding. A budget
+    /// that covers decoding but not replayed checks fails as exhausted work,
+    /// not as a failed check.
     #[test]
     fn preparation_shares_the_load_budget_with_decoding() {
         let bytes = include_bytes!(

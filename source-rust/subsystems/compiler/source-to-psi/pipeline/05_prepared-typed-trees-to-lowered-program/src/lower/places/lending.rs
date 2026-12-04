@@ -124,8 +124,8 @@ impl<'a> Lowering<'a> {
         )?;
         // Whole records still select an element. Retain this descriptor's
         // current length immediately before the indexed copy or move.
-        if let Some((descriptor, _, _)) = &view {
-            self.collection_length_at(descriptor, source)?;
+        if view.is_some() {
+            self.measure_indexed_views(at.root, &at.path, source)?;
         }
         let operation = self.operation_identity(source);
         let path = self.storage_path(&at.path, ExecutionSite::Operation(operation), source)?;

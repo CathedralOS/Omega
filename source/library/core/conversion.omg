@@ -1,8 +1,9 @@
-// Fallible conversion is an explicitly selected ordinary implementation.
-// Both endpoints and the error carrier belong to its exact application; a
-// representation name or equal storage geometry selects no conversion.
-// Allocators, buffers and other resources must be explicit in Source when
-// needed. Err exposes no partially established Destination.
+// Fallible and infallible value conversions (`Result`, `TryFrom`, `From`).
+//
+// Conversions are chosen by explicit `TryFrom<Source, Destination, Error>`
+// implementations rather than matching layouts. Pass any needed allocators
+// or buffers inside `Source`. Returning `Err` never exposes a half-built
+// `Destination`.
 public data Result<Value, Error> {
     #0 case Err(error: Error);
     #1 case Ok(value: Value);
@@ -19,10 +20,9 @@ public machine convert<Source, Destination, Error,
     Selected::try_from(source)
 }
 
-// Composition crosses the semantic intermediate through the selected maps.
-// A failed first conversion never invokes the second. Both maps publish the
-// same explicit error carrier; adapters between error vocabularies are ordinary
-// authored conversions, rather than implicit error coercions.
+// Composes two `TryFrom` conversions through `Intermediate`, stopping on
+// error without running the second conversion. Both steps use the same
+// `Error` type (there are no implicit error conversions).
 public machine compose<Source, Intermediate, Destination, Error,
     const First: TryFrom<Source, Intermediate, Error>,
     const Second: TryFrom<Intermediate, Destination, Error>>
@@ -34,17 +34,15 @@ public machine compose<Source, Intermediate, Destination, Error,
     }
 }
 
-// A proved-total fallible conversion always returns Ok for every admitted input.
-// Totality must be established by the selected implementation's contract, never
-// assumed by a caller or by discarding an unproved Err branch.
+// Specialization of `TryFrom` whose contract proves `Result::Ok` for every
+// valid input.
 public trait TotalTryFrom<Source, Destination, Error> = TryFrom<Source, Destination, Error> {
     machine try_from
     ensures result in Result::Ok;
 }
 
-// Infallible conversion convenience for conversions whose totality is established.
-// Implementations delegate to the same checked TryFrom implementation when its
-// contract proves Result::Ok for every admitted input.
+// Infallible conversion trait for conversions proved total (usually wrapping
+// a `TotalTryFrom` implementation).
 public trait From<Source, Destination> {
     machine from(source: Source) -> Destination;
 }
