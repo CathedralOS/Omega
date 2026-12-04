@@ -646,12 +646,14 @@ impl<'a> DefaultRequirements<'a> {
                 .any(|(_, ty, _)| self.type_has_borrowed_storage(*ty)))
     }
 
-    /// True when this machine calls an operation whose structural result can
-    /// carry a reference back into caller storage.
-    pub fn has_borrowed_call_result(&self) -> bool {
+    /// A call result or a descriptor copied through a reference can carry a
+    /// scalar read back to storage under a different root.
+    pub fn has_borrowed_read_source(&self) -> bool {
         self.machine.operations().any(|operation| {
             (operation.kind.declared_invocation().is_some()
-                || operation.kind.callable_invocation().is_some())
+                || operation.kind.callable_invocation().is_some()
+                || matches!(&operation.kind, OperationKind::StructuralLeafCopy { path, .. }
+                    if path.contains(&StructuralPathSegment::Referent)))
                 && operation
                     .result
                     .structural()
@@ -716,7 +718,15 @@ impl<'a> DefaultRequirements<'a> {
             let DescriptorCallOrigin::Argument { source, projection } = origin else {
                 continue;
             };
-            let Some(mut selected) = projection.captured_storage_path() else {
+            if projection.is_native_enclosing_storage()
+                || projection.is_within_region_enclosing_storage()
+            {
+                continue;
+            }
+            // Naming a scalar snapshot can follow an exact referent crossing.
+            // This gives the checker a place to query for the read; its reaching
+            // storage analysis still decides which version, if any, is known.
+            let Ok(mut selected) = projection.captured_address_path() else {
                 continue;
             };
             selected.extend_from_slice(suffix);
