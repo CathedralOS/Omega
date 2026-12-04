@@ -646,6 +646,43 @@ machine main() {{ _ = bounded(-10i257, {divisor}i257); }}"
 }
 
 #[test]
+fn a_wide_runtime_divisor_keeps_remainder_contracts_in_the_floor() {
+    let one = bignum::BigInt::from_u64(1);
+    let unit = one.shl_bits(128);
+    let near = unit.shl_bits(1);
+    let far = near.add(&unit);
+    for (lower, upper) in [(near.clone(), far.clone()), (far.negate(), near.negate())] {
+        let program = |bound| {
+            format!(
+                "machine bounded(value: i257, divisor: i257) -> i257
+requires {min_value}i257 <= value
+requires value <= {max_value}i257
+requires {lower}i257 <= divisor
+requires divisor <= {upper}i257
+ensures result <= {bound}i257
+{{ value % divisor }}
+machine main() {{ _ = bounded({input}i257, {lower}i257); }}",
+                min_value = unit.shl_bits(2),
+                max_value = far.shl_bits(1),
+                input = near.add(&far),
+            )
+        };
+        let maximum = far.sub(&one);
+        Program::of(&program(maximum.clone()))
+            .judged_floor_only()
+            .accepted();
+        let refusal = Program::of(&program(maximum.sub(&one)))
+            .judged_floor_only()
+            .rejected();
+        assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
+        assert!(
+            refusal.unproved[0].starts_with("NormalGuarantee"),
+            "{refusal:?}"
+        );
+    }
+}
+
+#[test]
 fn wide_right_shift_maps_the_operands_upper_bound() {
     let source = "machine half(x: u257, limit: u257) -> u257
 requires x <= limit
