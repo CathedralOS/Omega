@@ -26,11 +26,11 @@ The nine transport places are [local](local/main.omg),
 through a named constant; the completed call still establishes its result
 contract. The nested-machine place uses nested `machine` declarations.
 
-Each `invalid/main.omg` changes only `quiet`'s declared reach to Extra. This
+Each negative twin changes only `quiet`'s declared reach to Extra. This
 exceeds StepContract's Console ceiling. The selection must reject even though
 the callback's body, numeric result and downstream subtraction are unchanged.
-The diagnostic includes `does not refine` / `service reach Extra exceeds its
-authored ceiling`, and the independently checked satisfaction also rejects.
+Each twin checks both the callback selection error and the conformance
+diagnostic naming the service that exceeds the ceiling.
 The positive fixtures additionally request `main closed-conformance-controls`:
 source-produced artifacts must survive canonical reload, and the corpus checks
 missing/changed invocation tuples, original schemas, commitments and

@@ -24,6 +24,7 @@ const FLAGS: RegisterClassId = RegisterClassId(6);
 
 const INSTRUCTION_POINTER: RegisterClassId = RegisterClassId(7);
 const FLOAT_CONTROL: RegisterClassId = RegisterClassId(8);
+pub(crate) const VECTOR256: RegisterClassId = RegisterClassId(9);
 
 pub fn x86_64_fixed_register_view(
     model: &ValidatedPhysicalRegisterModel,
@@ -88,6 +89,7 @@ fn build_x86_64_physical_register_model() -> PhysicalRegisterModel {
         "x86.flags",
         "x86.instruction-pointer",
         "x86.floating-control",
+        "x86.vector256",
     ]);
     let registers = [
         ("rax", "eax", "ax", "al", Some("ah")),
@@ -179,24 +181,31 @@ fn build_x86_64_physical_register_model() -> PhysicalRegisterModel {
         gpr_units.insert(full.into(), lanes);
     }
     let mut vector_units = Vec::new();
+    let mut vector_high_units = Vec::new();
     for index in 0..16 {
         let name = format!("xmm{index}");
-        let unit = builder.unit(
+        let low = builder.unit(
             format!("{name}.bits0_127"),
+            128,
+            RegisterUnitKind::VectorLane,
+        );
+        let high = builder.unit(
+            format!("ymm{index}.bits128_255"),
             128,
             RegisterUnitKind::VectorLane,
         );
         let view = builder.view(
             name.clone(),
             VECTOR128,
-            vec![unit],
-            vec![unit],
+            vec![low],
+            vec![low, high],
             128,
-            RegisterWriteSemantics::ExactView,
+            RegisterWriteSemantics::ZeroExtendsParent,
             true,
         );
         named_views.insert(name, view);
-        vector_units.push(unit);
+        vector_units.push(low);
+        vector_high_units.push(high);
     }
     let condition_flags = builder.unit("rflags.condition".into(), 6, RegisterUnitKind::Flags);
     let control_flags = builder.unit("rflags.control".into(), 58, RegisterUnitKind::Flags);
@@ -246,6 +255,21 @@ fn build_x86_64_physical_register_model() -> PhysicalRegisterModel {
         false,
     );
     named_views.insert("mxcsr".into(), mxcsr_view);
+    for index in 0..16 {
+        let name = format!("ymm{index}");
+        let low = vector_units[index];
+        let high = vector_high_units[index];
+        let view = builder.view(
+            name.clone(),
+            VECTOR256,
+            vec![low, high],
+            vec![low, high],
+            256,
+            RegisterWriteSemantics::ExactView,
+            true,
+        );
+        named_views.insert(name, view);
+    }
 
     let all_units = builder.unit_ids();
     let rsp = gpr_units["rsp"].clone();

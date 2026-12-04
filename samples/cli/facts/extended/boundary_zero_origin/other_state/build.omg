@@ -2,6 +2,7 @@ use main.omg as app;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "boundary_zero_origin_other_state" };
     Build::select_provider::<|app|::Io, |app|::Actual>(builder, linux_arm64);
+    Build::select_provider::<|app|::Io, |app|::Actual>(builder, windows_arm64);
     Build::select_provider::<|app|::Io, |app|::Actual>(builder, linux_x86_64);
     Build::select_provider::<|app|::Io, |app|::Actual>(builder, macos_arm64);
     Build::select_provider::<|app|::Io, |app|::Actual>(builder, macos_x86_64);
@@ -12,6 +13,7 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::Io, |app|::Actual>(builder, alpha_bootstrap);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);

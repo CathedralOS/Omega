@@ -1739,3 +1739,30 @@ machine entry() -> u64 reaches Reader {
         verdict(&read_while_live)
     );
 }
+
+#[test]
+fn a_successor_that_returns_its_view_keeps_the_view_length() {
+    let source = r#"
+machine window<'samples>(samples: @'samples mutable [f64; 4]) -> @'samples mutable [f64]
+ensures result.length == 2
+{
+    let selected: @mutable [f64] = @mutable samples[2..4];
+    transition { _ -> carry(selected) }
+    machine carry(selected: @'samples mutable [f64]) -> @'samples mutable [f64]
+    requires selected.length == 2
+    { selected }
+}
+"#;
+    let verdict = crate::tests::entryless::judged(source, false);
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+    let longer = source.replace("samples[2..4]", "samples[1..4]").replace(
+        "requires selected.length == 2",
+        "requires selected.length == 3",
+    );
+    let verdict = crate::tests::entryless::judged(&longer, false);
+    assert!(
+        matches!(&verdict, RouteVerdict::Rejected { unproved, .. }
+            if unproved.iter().any(|row| matches!(row.kind, ObligationKind::NormalGuarantee { .. }))),
+        "{verdict:?}"
+    );
+}

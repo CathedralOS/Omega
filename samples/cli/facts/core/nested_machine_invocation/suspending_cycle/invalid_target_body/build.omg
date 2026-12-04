@@ -11,8 +11,11 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::SelectedCycle, |app|::X86Cycle>(builder, macos_x86_64);
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::x86_entry);
     Build::select_provider::<|app|::Scheduler, |app|::InlineScheduler>(builder, linux_arm64);
+    Build::select_provider::<|app|::Scheduler, |app|::InlineScheduler>(builder, windows_arm64);
     Build::select_provider::<|app|::SelectedCycle, |app|::ArmCycle>(builder, linux_arm64);
+    Build::select_provider::<|app|::SelectedCycle, |app|::ArmCycle>(builder, windows_arm64);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::arm_entry);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::arm_entry);
     Build::select_provider::<|app|::Scheduler, |app|::InlineScheduler>(builder, macos_arm64);
     Build::select_provider::<|app|::SelectedCycle, |app|::ArmCycle>(builder, macos_arm64);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::arm_entry);

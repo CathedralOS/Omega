@@ -7,6 +7,7 @@ machine build(builder: @mutable BuildPlan) {
     |dependency|::with_alias(@mutable leaf_dependency, "leaf");
     let leaf_registration: DependencyRegistration = Build::dependency(builder, leaf_dependency);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::entry_start);

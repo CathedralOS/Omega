@@ -6,6 +6,7 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::SelectedForward, |app|::ArrayForward>(builder, linux_x86_64);
     Build::select_provider::<|app|::SelectedForward, |app|::ArrayForward>(builder, macos_arm64);
     Build::select_provider::<|app|::SelectedForward, |app|::ArrayForward>(builder, linux_arm64);
+    Build::select_provider::<|app|::SelectedForward, |app|::ArrayForward>(builder, windows_arm64);
     Build::select_provider::<|app|::SelectedForward, |app|::ArrayForward>(builder, macos_x86_64);
     builder.product = BuildProduct::Application { name: "alias_rhs_captured_supplier_target_body" };
     let mutable leaf_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "leaf" });
@@ -15,5 +16,6 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
 }

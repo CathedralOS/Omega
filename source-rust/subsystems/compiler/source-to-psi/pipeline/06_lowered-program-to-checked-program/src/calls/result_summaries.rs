@@ -1367,6 +1367,17 @@ fn summarize<'module>(
                             returned,
                             true,
                         )?);
+                        for fact in machine.storage.view_return_extent_facts(
+                            machine.references,
+                            scratch,
+                            *edge,
+                            declared_place,
+                            declared_type,
+                        )? {
+                            if !facts.contains(&fact) {
+                                facts.push(fact);
+                            }
+                        }
                     }
                     for &(formal_place, formal_type) in &writable_borrowed_formals {
                         for fact in machine.storage.structural_return_facts(

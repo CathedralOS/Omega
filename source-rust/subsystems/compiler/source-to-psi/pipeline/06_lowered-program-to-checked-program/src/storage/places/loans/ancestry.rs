@@ -1087,6 +1087,7 @@ impl<'a> super::super::Storage<'a> {
                         formed_in: target,
                         lifetime: Some(lifetime),
                         returned_by: None,
+                        holder: Some(parameter.place),
                     });
                 }
             }

@@ -1,0 +1,11 @@
+argument	exit	42
+tail	exit	42
+index	exit	42
+assign	exit	42
+call	exit	42
+plural-name	exit	42
+marker-target-name	exit	42
+retired	refuse	2
+retired-both	refuse	2
+missing	refuse	1
+current	exit	42

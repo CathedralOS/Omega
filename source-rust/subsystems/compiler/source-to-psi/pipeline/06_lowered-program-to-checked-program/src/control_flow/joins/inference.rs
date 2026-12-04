@@ -99,7 +99,13 @@ fn infer<'a>(
         let join = &lowered.blocks[candidate.position];
         let snapshots = &candidate.snapshots;
         let byte_predicates = storage.byte_arrival_predicates(join)?;
-        if join.parameters.is_empty() && snapshots.is_empty() && byte_predicates.is_empty() {
+        let view_extents =
+            forwarded_view_extents(storage.module(), lowered, tables, join, snapshots);
+        if join.parameters.is_empty()
+            && snapshots.is_empty()
+            && byte_predicates.is_empty()
+            && view_extents.is_empty()
+        {
             continue;
         }
         let declared = predicate_row(tables, join.id);
@@ -321,18 +327,21 @@ fn infer<'a>(
             )?);
         }
         let predicate = if skip || disjuncts.is_empty() {
-            if !candidate.recurrence {
+            let recurrence = candidate
+                .recurrence
+                .then(|| recurrence_input_invariant(lowered, join))
+                .flatten();
+            if recurrence.is_none() && view_extents.is_empty() {
                 continue;
             }
-            let Some(candidate) = recurrence_input_invariant(lowered, join) else {
-                continue;
-            };
-            candidate
+            connective(recurrence.into_iter().chain(view_extents).collect(), true)
         } else {
-            // Append byte predicates as destination conclusions checked on each arrival.
+            // Append byte predicates and forwarded view lengths as destination
+            // conclusions checked on each arrival.
             connective(
                 std::iter::once(joined_predicate(disjuncts))
                     .chain(byte_predicates)
+                    .chain(view_extents)
                     .collect(),
                 true,
             )
@@ -460,6 +469,212 @@ pub(crate) fn fit_inferred_predicate(
         kept.pop();
     }
     Proposition::Truth
+}
+
+/// A borrowed slice that a loop passes along whole keeps the length it entered
+/// with. Each state of the loop receives the slice as its own block parameter,
+/// and a backedge may pass another state's parameter rather than its own, so
+/// trace every arrival back to the machine's formal. When all arrivals of a
+/// parameter lead to one formal, propose `len(parameter) == len(formal)`, so an
+/// exit `ensures` over the formal's length can use a bound stated over the
+/// parameter. Every arrival still proves the equation before the block may
+/// assume it.
+fn forwarded_view_extents(
+    module: &terminal_psi::TerminalModule,
+    machine: &TerminalMachine,
+    tables: &MachineTables,
+    join: &terminal_psi::Block,
+    snapshots: &[(ValueId, ScalarType)],
+) -> Vec<Proposition> {
+    use semantic_vocabulary::PlaceId;
+    // Places are dense per machine, so rows are indexed by place.
+    let slot = |place: PlaceId| {
+        usize::try_from(place.get().checked_sub(1)?)
+            .ok()
+            .filter(|at| *at < machine.structural_places.len())
+    };
+    let is_view = |ty| {
+        module.structural_type(ty).is_some_and(|ty| {
+            matches!(
+                ty.shape,
+                terminal_psi::StructuralTypeShape::ElementView { .. }
+            )
+        })
+    };
+    if !join
+        .structural_parameters
+        .iter()
+        .any(|param| is_view(param.structural_type))
+    {
+        return Vec::new();
+    }
+    // Every view-typed block parameter, with the places its arrivals pass.
+    let mut arrivals: Vec<Option<Vec<Option<PlaceId>>>> =
+        vec![None; machine.structural_places.len()];
+    for block in &machine.blocks {
+        for param in &block.structural_parameters {
+            if is_view(param.structural_type)
+                && let Some(at) = slot(param.place)
+            {
+                arrivals[at] = Some(Vec::new());
+            }
+        }
+    }
+    // A whole copy of a view descriptor names the same window, so it keeps
+    // the length of its source.
+    for block in &machine.blocks {
+        for operation in &block.operations {
+            if let terminal_psi::OperationKind::StructuralLeafCopy { source, path } =
+                &operation.kind
+                && let Some(result) = operation.result.as_structural()
+                && is_view(result.structural_type)
+                && let Some(at) = slot(result.place)
+            {
+                arrivals[at]
+                    .get_or_insert_with(Vec::new)
+                    .push(path.is_empty().then_some(*source));
+            }
+        }
+    }
+    for block in &machine.blocks {
+        let mut record = |target: semantic_vocabulary::BlockId,
+                          actuals: &[terminal_psi::StructuralArgument]| {
+            let Some(destination) = machine.block(&target) else {
+                return;
+            };
+            for (param, actual) in destination.structural_parameters.iter().zip(actuals) {
+                if let Some(rows) = slot(param.place).and_then(|at| arrivals[at].as_mut()) {
+                    rows.push(actual.path.is_empty().then_some(actual.place));
+                }
+            }
+            for param in destination.structural_parameters.iter().skip(actuals.len()) {
+                if let Some(rows) = slot(param.place).and_then(|at| arrivals[at].as_mut()) {
+                    rows.push(None);
+                }
+            }
+        };
+        match &block.terminator {
+            terminal_psi::Terminator::Jump {
+                target,
+                structural_arguments,
+                ..
+            } => record(*target, structural_arguments),
+            terminal_psi::Terminator::Conditional {
+                when_true,
+                when_false,
+                ..
+            } => {
+                record(when_true.target, &when_true.structural_arguments);
+                record(when_false.target, &when_false.structural_arguments);
+            }
+            _ => {}
+        }
+    }
+    // Optimistic fixpoint: a parameter keeps the one formal all of its known
+    // arrivals lead to; any whole-place mismatch, projection or unknown
+    // source removes it.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Root {
+        Unknown,
+        Formal(PlaceId),
+        None,
+    }
+    let mut roots: Vec<Option<Root>> = arrivals
+        .iter()
+        .map(|rows| rows.as_ref().map(|_| Root::Unknown))
+        .collect();
+    loop {
+        let mut changed = false;
+        for (place, rows) in arrivals.iter().enumerate() {
+            let Some(rows) = rows else {
+                continue;
+            };
+            let mut found = Root::Unknown;
+            for row in rows {
+                let source = match row {
+                    None => Root::None,
+                    Some(actual) => match slot(*actual).and_then(|at| roots[at]) {
+                        Some(root) => root,
+                        None if machine.signature_structural_parameter(*actual).is_some() => {
+                            Root::Formal(*actual)
+                        }
+                        None => Root::None,
+                    },
+                };
+                found = match (found, source) {
+                    (_, Root::None) | (Root::None, _) => Root::None,
+                    (current, Root::Unknown) => current,
+                    (Root::Unknown, formal) => formal,
+                    (Root::Formal(left), Root::Formal(right)) if left == right => found,
+                    _ => Root::None,
+                };
+            }
+            if rows.is_empty() {
+                found = Root::None;
+            }
+            if roots[place] != Some(found) {
+                roots[place] = Some(found);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    // The parameter's length is named by its entry snapshot, the value its
+    // `requires` and its reads see; each arrival rebinds it to the length
+    // that edge passes.
+    let snapshot = |param: PlaceId| {
+        snapshots.iter().find_map(|(value, scalar_type)| {
+            let row = tables.values.get(*value)?;
+            let terminal_check_tables::values::ValueOrigin::StorageContent { place, after: None } =
+                row.origin
+            else {
+                return None;
+            };
+            use terminal_check_tables::bindings::{PlaceOrigin, Segment};
+            let PlaceOrigin::Projection {
+                parent,
+                segment: Segment::Extent,
+            } = tables.places.get(place)?.origin
+            else {
+                return None;
+            };
+            matches!(tables.places.get(parent)?.origin, PlaceOrigin::Root(root) if root == param)
+                .then(|| ScalarTerm::value(*value, *scalar_type))
+        })
+    };
+    // The formal's length is named by the value the entry block reads from
+    // it; an arrival can state the parameter's length, but not a raw formal
+    // extent, as a scalar.
+    let entry_length = |formal: PlaceId| {
+        machine
+            .block(&machine.entry)?
+            .operations
+            .iter()
+            .find_map(|operation| match &operation.kind {
+                terminal_psi::OperationKind::ElementViewLength { source }
+                    if source.place == formal && source.path.is_empty() =>
+                {
+                    let result = operation.result.as_scalar()?;
+                    Some(ScalarTerm::value(result.id, result.scalar_type))
+                }
+                _ => None,
+            })
+    };
+    join.structural_parameters
+        .iter()
+        .filter_map(|param| {
+            let root = slot(param.place).and_then(|at| roots[at])?;
+            match root {
+                Root::Formal(formal) if formal != param.place => Some(Proposition::Equal(
+                    snapshot(param.place)?,
+                    entry_length(formal)?,
+                )),
+                _ => None,
+            }
+        })
+        .collect()
 }
 
 /// Proposes loop-head invariants preserved across tail calls (verified on entry and backedges).

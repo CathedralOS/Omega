@@ -1,6 +1,6 @@
 {
   "role": "intended-invalid",
   "rejection_contains": [
-    "receives `values` as both mutable and read-only"
+    "as both mutable and read-only while local borrow `accepted` is still active"
   ]
 }
