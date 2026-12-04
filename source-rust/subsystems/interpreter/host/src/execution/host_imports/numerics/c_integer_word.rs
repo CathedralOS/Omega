@@ -1,7 +1,9 @@
-// Interpret exact C `abs` bindings (`AbsoluteValueImport`) over their admitted
-// signed 32-bit integer word. A public one-scalar record acts as a by-value ABI
-// envelope whose captured payload is read through the normal boundary storage
-// interface, and a `Unit` result explicitly discards the C return register.
+// Interpret exact C library bindings of the form `int f(int)` (`CIntegerWordImport`)
+// over their admitted signed 32-bit integer word: `abs` and `toupper` share one
+// ABI and differ only in the value they compute. A public one-scalar record acts
+// as a by-value ABI envelope whose captured payload is read through the normal
+// boundary storage interface, and a `Unit` result explicitly discards the C
+// return register.
 
 use calling_conventions::{
     BoundaryCallingApplication, BoundaryValueGraph, CallSignature, ValueShape,
@@ -9,7 +11,6 @@ use calling_conventions::{
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment, IntegerSign, IntegerType, IntegerValue, ScalarType,
 };
-use target::TargetProfile;
 use target_vocabulary::NormalizedForeignCallBinding;
 use terminal_interpreter::{
     TerminalBoundaryByteBuffer, TerminalBoundaryStorageBuffer, TerminalEffect,
@@ -23,25 +24,69 @@ use terminal_psi::{
 use super::super::TerminalRuntimeError;
 use super::super::native_word::native_word_envelope;
 
-pub(in crate::execution::host_imports) struct AbsoluteValueImport {
+/// A C library function that takes and returns one `int`. Each computes its
+/// result exactly as the C library does in the default "C" locale.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CIntegerWordFunction {
+    Abs,
+    ToUpper,
+}
+
+impl CIntegerWordFunction {
+    const ALL: [Self; 2] = [Self::Abs, Self::ToUpper];
+
+    fn symbol(self) -> &'static [u8] {
+        match self {
+            Self::Abs => b"abs",
+            Self::ToUpper => b"toupper",
+        }
+    }
+
+    fn evaluate(self, value: i128, word: IntegerType) -> Result<i128, TerminalEffectRejection> {
+        match self {
+            Self::Abs => value
+                .checked_abs()
+                .filter(|value| word.admits(IntegerValue::Signed(*value)))
+                .ok_or_else(|| {
+                    TerminalEffectRejection::new(
+                        "abs argument has no representable C signed integer result",
+                    )
+                }),
+            // C defines `toupper` only for EOF (-1) and values representable
+            // as `unsigned char`; any other argument is undefined behavior.
+            Self::ToUpper => match value {
+                -1..=255 => Ok(match u8::try_from(value) {
+                    Ok(byte) => i128::from(byte.to_ascii_uppercase()),
+                    Err(_) => value,
+                }),
+                _ => Err(TerminalEffectRejection::new(
+                    "toupper argument is neither EOF nor an unsigned char value",
+                )),
+            },
+        }
+    }
+}
+
+pub(in crate::execution::host_imports) struct CIntegerWordImport {
+    function: CIntegerWordFunction,
     signature: TerminalImportSignature,
     word: IntegerType,
     payload: Option<Vec<CanonicalStructuralPathSegment>>,
 }
 
-impl AbsoluteValueImport {
+impl CIntegerWordImport {
     pub(in crate::execution::host_imports) fn admit(
         program: &TerminalProgram,
         declaration: &BoundaryMachineDeclaration,
         binding: &NormalizedForeignCallBinding,
         application: Option<&BoundaryCallingApplication>,
     ) -> Result<Option<Self>, TerminalRuntimeError> {
-        if !matches_locator(binding)? {
+        let Some(function) = matches_locator(binding)? else {
             return Ok(None);
-        }
+        };
         let invalid = TerminalRuntimeError::InvalidProvision;
         let word = IntegerType::new(IntegerSign::Signed, 32)
-            .map_err(|_| invalid("abs requires a signed 32-bit integer carrier"))?;
+            .map_err(|_| invalid("a C int function requires a signed 32-bit integer carrier"))?;
         let scalar = ScalarType::Integer(word);
         let signature = TerminalImportSignature::from(declaration);
         let result = if signature.result.is_unit() {
@@ -50,7 +95,7 @@ impl AbsoluteValueImport {
             Some(ValueShape::integer(4, 4))
         } else {
             return Err(invalid(
-                "abs result must be i32 or an explicitly discarded Unit",
+                "a C int function result must be i32 or an explicitly discarded Unit",
             ));
         };
         let payload = if signature.scalar_parameters == [scalar]
@@ -61,7 +106,7 @@ impl AbsoluteValueImport {
         } else {
             let [parameter] = signature.structural_parameters.as_slice() else {
                 return Err(invalid(
-                    "abs requires exactly one signed integer-word argument",
+                    "a C int function requires exactly one signed integer-word argument",
                 ));
             };
             if !signature.scalar_parameters.is_empty()
@@ -69,7 +114,7 @@ impl AbsoluteValueImport {
                 || parameter.access != StructuralAccess::Owned
             {
                 return Err(invalid(
-                    "abs cannot receive borrowed or multiple argument lanes",
+                    "a C int function cannot receive borrowed or multiple argument lanes",
                 ));
             }
             Some(super::super::native_word::scalar_payload_path(
@@ -79,7 +124,7 @@ impl AbsoluteValueImport {
             )?)
         };
         let application = application.ok_or(invalid(
-            "abs requires its complete admitted calling application",
+            "a C int function requires its complete admitted calling application",
         ))?;
         if application.plan.plan() != &binding.boundary_entry_plan
             || application.commitment == [0; 32]
@@ -88,21 +133,21 @@ impl AbsoluteValueImport {
             || application.signature.result.is_some() != result.is_some()
         {
             return Err(invalid(
-                "abs calling application differs from its admitted signature",
+                "a C int function calling application differs from its admitted signature",
             ));
         }
         let parameter = application.signature.parameters[0];
         let envelope = native_word_envelope(&application.signature, parameter).map_err(invalid)?;
         if envelope.byte_size != 4 || envelope.alignment != 4 {
             return Err(invalid(
-                "abs native argument must occupy one aligned 32-bit integer word",
+                "a C int function native argument must occupy one aligned 32-bit integer word",
             ));
         }
         if let Some(root) = application.signature.result {
             let envelope = native_word_envelope(&application.signature, root).map_err(invalid)?;
             if envelope.byte_size != 4 || envelope.alignment != 4 || envelope.contains_record {
                 return Err(invalid(
-                    "abs native result must be one signed integer scalar",
+                    "a C int function native result must be one signed integer scalar",
                 ));
             }
         }
@@ -126,6 +171,7 @@ impl AbsoluteValueImport {
             },
         )?;
         Ok(Some(Self {
+            function,
             signature,
             word,
             payload,
@@ -135,9 +181,9 @@ impl AbsoluteValueImport {
 
 // Safe Rust over copied scalars and captured storage: nothing it touches
 // outlives the call or reaches the host.
-import_signature_via_clone!(AbsoluteValueImport, contained: |_adapter| true);
+import_signature_via_clone!(CIntegerWordImport, contained: |_adapter| true);
 
-impl TerminalEffectHandler for AbsoluteValueImport {
+impl TerminalEffectHandler for CIntegerWordImport {
     fn storage_requirements(
         &self,
         _: semantic_vocabulary::BoundaryMachineId,
@@ -149,7 +195,7 @@ impl TerminalEffectHandler for AbsoluteValueImport {
         }
     }
 
-    handle_effect_requires_dispatch!("abs requires exact typed result dispatch");
+    handle_effect_requires_dispatch!("a C int function requires exact typed result dispatch");
 
     fn handle_effect_with_buffers(
         &mut self,
@@ -158,7 +204,7 @@ impl TerminalEffectHandler for AbsoluteValueImport {
         storage: &mut [TerminalBoundaryStorageBuffer],
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
         let invalid =
-            super::super::refusal("abs arguments do not match the expected integer signature");
+            super::super::refusal("C int function arguments do not match the expected integer signature");
         let call = super::super::call_operands(effect, invalid)?;
         if *call.result != self.signature.result || !byte_buffers.is_empty() {
             return Err(invalid());
@@ -213,78 +259,39 @@ impl TerminalEffectHandler for AbsoluteValueImport {
         if scalar_type != self.word || !self.word.admits(IntegerValue::Signed(value)) {
             return Err(invalid());
         }
-        let absolute = value
-            .checked_abs()
-            .filter(|value| self.word.admits(IntegerValue::Signed(*value)))
-            .ok_or_else(|| {
-                TerminalEffectRejection::new(
-                    "abs argument has no representable C signed integer result",
-                )
-            })?;
+        let computed = self.function.evaluate(value, self.word)?;
         if self.signature.result.is_unit() {
             Ok(TerminalEffectResult::Unit)
         } else {
             Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
                 scalar_type: self.word,
-                value: IntegerValue::Signed(absolute),
+                value: IntegerValue::Signed(computed),
             }))
         }
     }
 }
 
-fn matches_locator(binding: &NormalizedForeignCallBinding) -> Result<bool, TerminalRuntimeError> {
-    let Some(locator) = binding.foreign_import_locator() else {
-        return Ok(false);
-    };
-    let target = locator.target();
-    let candidates = match target {
-        TargetProfile::WindowsX64 | TargetProfile::WindowsArm64 => {
-            vec![target::ForeignLocatorCandidate::PeByName {
-                library: b"msvcrt.dll".to_vec(),
-                export: b"abs".to_vec(),
-            }]
-        }
-        TargetProfile::LinuxX64 | TargetProfile::LinuxArm64 => {
-            vec![target::ForeignLocatorCandidate::ElfVersioned {
-                object: b"libc.so.6".to_vec(),
-                symbol: b"abs".to_vec(),
-                version: if target == TargetProfile::LinuxX64 {
-                    b"GLIBC_2.2.5".to_vec()
-                } else {
-                    b"GLIBC_2.17".to_vec()
-                },
-            }]
-        }
-        TargetProfile::MacosArm64 | TargetProfile::MacosX64 => [
-            b"/usr/lib/libSystem.B.dylib".as_slice(),
-            b"libSystem.B.dylib".as_slice(),
-        ]
-        .into_iter()
-        .map(
-            |library| target::ForeignLocatorCandidate::MachODylibSymbol {
-                install_name: library.to_vec(),
-                symbol: b"_abs".to_vec(),
-            },
-        )
-        .collect(),
-        _ => return Ok(false),
-    };
-    for candidate in candidates {
-        let offered = target::normalize_foreign_locator(candidate, target).map_err(|_| {
-            TerminalRuntimeError::InvalidProvision(
-                "abs implementation has an invalid native locator",
-            )
-        })?;
-        if offered == *locator {
-            return Ok(true);
+/// The C library function whose exact platform locator the binding names.
+fn matches_locator(
+    binding: &NormalizedForeignCallBinding,
+) -> Result<Option<CIntegerWordFunction>, TerminalRuntimeError> {
+    for function in CIntegerWordFunction::ALL {
+        if super::super::matches_c_library_symbol(
+            binding,
+            function.symbol(),
+            &[b"/usr/lib/libSystem.B.dylib", b"libSystem.B.dylib"],
+            Some(b"msvcrt.dll"),
+        )? {
+            return Ok(Some(function));
         }
     }
-    Ok(false)
+    Ok(None)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use target::TargetProfile;
 
     fn pe_binding(
         profile: TargetProfile,
@@ -321,11 +328,35 @@ mod tests {
     }
 
     #[test]
-    fn windows_x64_and_arm64_match_msvcrt_abs_and_reject_other_exports() {
+    fn windows_x64_and_arm64_match_msvcrt_int_functions_and_reject_other_exports() {
         for profile in [TargetProfile::WindowsX64, TargetProfile::WindowsArm64] {
-            assert!(matches_locator(&pe_binding(profile, b"msvcrt.dll", b"abs")).unwrap());
-            assert!(!matches_locator(&pe_binding(profile, b"kernel32.dll", b"abs")).unwrap());
-            assert!(!matches_locator(&pe_binding(profile, b"msvcrt.dll", b"labs")).unwrap());
+            let matched = |library: &[u8], export: &[u8]| {
+                matches_locator(&pe_binding(profile, library, export)).unwrap()
+            };
+            assert_eq!(matched(b"msvcrt.dll", b"abs"), Some(CIntegerWordFunction::Abs));
+            assert_eq!(
+                matched(b"msvcrt.dll", b"toupper"),
+                Some(CIntegerWordFunction::ToUpper)
+            );
+            assert_eq!(matched(b"kernel32.dll", b"abs"), None);
+            assert_eq!(matched(b"msvcrt.dll", b"labs"), None);
+            assert_eq!(matched(b"msvcrt.dll", b"tolower"), None);
         }
+    }
+
+    #[test]
+    fn toupper_maps_only_ascii_lowercase_and_refuses_values_c_leaves_undefined() {
+        let word = IntegerType::new(IntegerSign::Signed, 32).unwrap();
+        let upper = |value| CIntegerWordFunction::ToUpper.evaluate(value, word);
+        assert_eq!(upper(i128::from(b'f')).unwrap(), i128::from(b'F'));
+        assert_eq!(upper(i128::from(b'z')).unwrap(), i128::from(b'Z'));
+        for unchanged in [-1, 0, i128::from(b'4'), i128::from(b'F'), 0xe9, 255] {
+            assert_eq!(upper(unchanged).unwrap(), unchanged);
+        }
+        assert!(upper(-2).is_err());
+        assert!(upper(256).is_err());
+        let absolute = |value| CIntegerWordFunction::Abs.evaluate(value, word);
+        assert_eq!(absolute(-7).unwrap(), 7);
+        assert!(absolute(i128::from(i32::MIN)).is_err());
     }
 }
