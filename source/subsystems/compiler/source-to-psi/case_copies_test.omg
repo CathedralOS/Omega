@@ -31,7 +31,7 @@ public machine copied_case_guards(prog: @mutable |arena|::ProgramArena, ir: @mut
 // Narrow a borrowed sum and pass a reborrow to a helper. A shared helper
 // preserves the observation. A mutable helper can replace the entire sum.
 machine borrowed_after_call(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR,
-    state: @mutable |checker|::CheckState, access: u64) -> bool terminates? {
+    state: @mutable |checker|::CheckState, access: u64) -> bool requires access <= |fir|::ACCESS_MUT terminates? {
     |fir|::reset_flat_ir(ir);
     ir.ret_type = |fir|::TY_UNIT;
     ir.has_borrow = 1;
