@@ -38,6 +38,13 @@ impl TypeContracts for SourceContracts<'_> {
         }
     }
 
+    fn case_id(&self, index: usize, case: usize) -> Option<semantic_vocabulary::StructuralCaseId> {
+        match &self.record(index).shape {
+            StorageShape::Sum(cases) => cases.get(case).map(|variant| variant.id),
+            _ => None,
+        }
+    }
+
     fn visit_owned_fields(
         &self,
         index: usize,

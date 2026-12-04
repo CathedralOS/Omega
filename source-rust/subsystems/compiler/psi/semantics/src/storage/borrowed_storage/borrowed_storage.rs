@@ -356,6 +356,239 @@ pub fn call_write_regions(
     Ok(Some(regions))
 }
 
+/// Like [`call_write_regions`], but for direct calls whose callee body lives in
+/// `module` and has a checked `published_writes` frame, retains sum-case
+/// payload subpaths from the internal transitive write frame. Writes beneath a
+/// sum case invalidate that payload without claiming the sum's discriminant
+/// changed. Falls back to [`call_write_regions`] whenever no case-payload write
+/// appears or any target cannot be projected precisely.
+pub fn precise_call_write_regions(
+    module: &terminal_psi::TerminalModule,
+    caller: &terminal_psi::TerminalMachine,
+    operation: &terminal_psi::Operation,
+    analysis: &mut crate::descriptors::replay::DescriptorAnalysis<'_>,
+) -> Result<Option<Vec<CallWriteRegion>>, String> {
+    use crate::descriptors::descriptor_lifetimes::DescriptorPathSegment;
+    use crate::descriptors::replay::StorageWriteTarget;
+    use semantic_vocabulary::CanonicalStructuralPathSegment;
+
+    let Some(call) = terminal_psi::direct_call_parts(&operation.kind) else {
+        return Ok(None);
+    };
+    let mut callees = module
+        .machines
+        .iter()
+        .filter(|callee| callee.id == call.callee);
+    let callee = callees.next().ok_or("write-frame call has no callee")?;
+    if callees.next().is_some() {
+        return Err("write-frame call has an ambiguous callee".to_owned());
+    }
+    if callee
+        .contract
+        .published_writes
+        .as_ref()
+        .is_none_or(Vec::is_empty)
+        || callee.blocks.is_empty()
+    {
+        return call_write_regions(module, caller, operation);
+    }
+    let Some(targets) = analysis
+        .precise_write_frame(callee.id)
+        .map_err(str::to_owned)?
+    else {
+        return call_write_regions(module, caller, operation);
+    };
+    let has_case_write = targets.iter().any(|target| {
+        matches!(
+            target,
+            StorageWriteTarget::Storage(location)
+                if location
+                    .path
+                    .iter()
+                    .any(|segment| matches!(segment, DescriptorPathSegment::Case(_)))
+        )
+    });
+    if !has_case_write {
+        return call_write_regions(module, caller, operation);
+    }
+    if call.structural_arguments.len() != callee.structural_parameters.len() {
+        return Err("write-frame actuals do not match the structural telescope".to_owned());
+    }
+    let mut regions = Vec::with_capacity(targets.len());
+    for target in targets {
+        match target {
+            StorageWriteTarget::Unlocated => return call_write_regions(module, caller, operation),
+            StorageWriteTarget::NativeAddress(formal) => {
+                let Some(parameter) = callee
+                    .parameters
+                    .iter()
+                    .position(|parameter| parameter.id == formal)
+                else {
+                    return call_write_regions(module, caller, operation);
+                };
+                let actual = call
+                    .arguments
+                    .get(parameter)
+                    .ok_or("write frame has no scalar actual")?;
+                let address =
+                    crate::storage::native_borrows::address_origin(module, caller, *actual);
+                if address.expired
+                    || address.opaque
+                    || address.sources.is_empty()
+                    || !address.parameters.is_empty()
+                {
+                    return Ok(None);
+                }
+                for (at, source) in address.observed_sources() {
+                    let mut projection = Projection::new(&source.path);
+                    projection.captured_at = Some(at);
+                    regions.push(CallWriteRegion {
+                        region: Region {
+                            root: Some(source.place),
+                            projection,
+                        },
+                        shared_atomic: false,
+                    });
+                }
+            }
+            StorageWriteTarget::Storage(location) => {
+                let mut parameters = callee
+                    .structural_parameters
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, parameter)| parameter.place == location.root);
+                let (Some((position, formal)), None) = (parameters.next(), parameters.next())
+                else {
+                    return call_write_regions(module, caller, operation);
+                };
+                if formal.access == terminal_psi::StructuralAccess::SharedBorrow {
+                    return call_write_regions(module, caller, operation);
+                }
+                let actual = call
+                    .structural_arguments
+                    .get(position)
+                    .ok_or("write frame has no evaluated actual")?;
+                let root = caller
+                    .structural_place_type(actual.place)
+                    .ok_or("write-frame actual has no declared root")?;
+                let selected = crate::runtime_structural_path_tip(
+                    module.types.structural_types.iter(),
+                    root,
+                    &actual.path,
+                )
+                .map(|declaration| declaration.id)
+                .or_else(|| {
+                    crate::borrowed_primitive_projection_declaration(
+                        module.types.structural_types.iter(),
+                        root,
+                        &actual.path,
+                        Some(formal.structural_type),
+                    )
+                });
+                if selected != Some(formal.structural_type) {
+                    let actual_declaration = selected
+                        .and_then(|ty| module.structural_type(ty))
+                        .map(|ty| ty.declaration_identity);
+                    let formal_declaration = module
+                        .structural_type(formal.structural_type)
+                        .map(|ty| ty.declaration_identity);
+                    if actual_declaration.is_some_and(|identity| !identity.is_absent())
+                        && actual_declaration == formal_declaration
+                    {
+                        return Ok(None);
+                    }
+                    return Err(
+                        "write-frame actual does not have its formal's exact type".to_owned()
+                    );
+                }
+                if location
+                    .path
+                    .iter()
+                    .any(|segment| matches!(segment, DescriptorPathSegment::Referent))
+                {
+                    return call_write_regions(module, caller, operation);
+                }
+                let mut canonical_path = Vec::with_capacity(location.path.len());
+                for segment in &location.path {
+                    match segment {
+                        DescriptorPathSegment::Field(field) => {
+                            canonical_path.push(CanonicalStructuralPathSegment::Field(*field));
+                        }
+                        DescriptorPathSegment::Case(case) => {
+                            canonical_path.push(CanonicalStructuralPathSegment::Case(*case));
+                        }
+                        DescriptorPathSegment::FixedIndex(index) => {
+                            canonical_path.push(CanonicalStructuralPathSegment::FixedIndex(*index));
+                        }
+                        _ => break,
+                    }
+                }
+                while canonical_path.last().is_some_and(|segment| {
+                    matches!(segment, CanonicalStructuralPathSegment::Case(_))
+                }) {
+                    canonical_path.pop();
+                }
+                let Some(relative) = crate::canonical_storage_region(
+                    &module.types.structural_types,
+                    formal.structural_type,
+                    &canonical_path,
+                ) else {
+                    return call_write_regions(module, caller, operation);
+                };
+                if crate::shared_mutation(
+                    module.types.structural_types.iter(),
+                    formal.structural_type,
+                    &canonical_path,
+                ) == crate::SharedMutation::Unbounded
+                    || crate::canonical_structural_path_tip(
+                        module.types.structural_types.iter(),
+                        formal.structural_type,
+                        &canonical_path,
+                    )
+                    .is_some_and(|declaration| {
+                        matches!(
+                            declaration.shape,
+                            terminal_psi::StructuralTypeShape::Reference { .. }
+                                | terminal_psi::StructuralTypeShape::ElementView { .. }
+                                | terminal_psi::StructuralTypeShape::ByteSequence(_)
+                        )
+                    })
+                {
+                    return Ok(None);
+                }
+                let mut path = actual.path.clone();
+                path.extend(relative);
+                if path.iter().any(|step| {
+                    matches!(
+                        step,
+                        StructuralPathSegment::Referent
+                            | StructuralPathSegment::RepresentationView { .. }
+                    )
+                }) {
+                    return Ok(None);
+                }
+                let region = crate::projected_storage_region(
+                    module.types.structural_types.iter(),
+                    root,
+                    &path,
+                    None,
+                );
+                if region.indirect {
+                    return Ok(None);
+                }
+                regions.push(CallWriteRegion {
+                    region: Region {
+                        root: Some(actual.place),
+                        projection: Projection::new(&region.path),
+                    },
+                    shared_atomic: false,
+                });
+            }
+        }
+    }
+    Ok(Some(regions))
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Projection {
     address: Option<Vec<AddressStep>>,
