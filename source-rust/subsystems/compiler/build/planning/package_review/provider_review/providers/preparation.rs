@@ -338,90 +338,122 @@ impl PolicySource<'_> {
                 }
             };
             let selected = &provider_rows[index];
-            let &[(boundary_id, candidate)] = selected.candidates.as_slice() else {
+            let mut selected_method = None;
+            let mut retired = None;
+            for &(boundary_id, candidate) in &selected.candidates {
+                let index = declarations
+                    .boundaries
+                    .binary_search_by_key(&boundary_id, |boundary| boundary.id)
+                    .map_err(|_| unavailable("the accepted service requirement contract"))?;
+                let boundary = declarations.boundaries[index];
+                let service_id = boundary
+                    .owning_service
+                    .ok_or_else(|| unavailable("the accepted requirement's service"))?;
+                let original = declaration_symbols
+                    .get(boundary.id)
+                    .ok_or_else(|| unavailable("the accepted requirement's source declaration"))?;
+                let application = source.closed_requirement_application(*original);
+                let template = application.map_or(*original, |closed| closed.template);
+                let (declaring, signature) = signatures
+                    .get(&template)
+                    .copied()
+                    .ok_or_else(|| unavailable("one exact authored service requirement"))?;
+                if retired.is_some_and(|known| known != template) {
+                    return Err(unavailable("one exact authored service requirement"));
+                }
+                retired = Some(template);
+                let owner = declaring.declaration;
+                let expected_service = if owner.is_boundary {
+                    self.effect_identity(declaring)?
+                } else {
+                    receiver_identity.clone()
+                };
+                if source.trait_requirement_callable_identity_text(owner, signature) != canonical
+                    || source.trait_declaration_path(owner) != method.requirement_owner
+                    || source.symbols.symbol_package_identity(owner.symbol)
+                        != method.requirement_owner_package_identity
+                    || declarations.service(service_id)?.identity != expected_service
+                {
+                    return Err(unavailable(
+                        "the selected method's exact declaring receiver",
+                    ));
+                }
+                let checked_signature = if let Some(closed) = application {
+                    let local_parameters = source.state_signature_type_parameters(signature);
+                    let retained_local_arguments = all_local_arguments_retained(
+                        closed.local_arguments.len(),
+                        local_parameters.iter(),
+                    );
+                    if closed.declaring_trait != owner.symbol
+                        || !source
+                            .requirement_application_matches_contract_scope(*original, declaring)
+                        || (!closed.local_arguments.is_empty() && !retained_local_arguments)
+                    {
+                        return Err(unavailable("the selected provider's exact applied method"));
+                    }
+                    // Several checked instances of one generic method share
+                    // one plan row; the review then records its declared
+                    // signature rather than any single instance.
+                    if selected.candidates.len() > 1
+                        && !closed.local_arguments.is_empty()
+                        && declaring.keeps_declared_signatures(source)
+                    {
+                        signature
+                    } else {
+                        closed.signature
+                    }
+                } else if declaring.keeps_declared_signatures(source) {
+                    signature
+                } else {
+                    return Err(unavailable(
+                        "the selected provider's applied requirement signature",
+                    ));
+                };
+                let requirement = self.nominal(signature.symbol)?;
+                let row = self.prepare_row(
+                    declarations,
+                    canonical,
+                    signature.service_reach_is_installation_bound,
+                    candidate,
+                    boundary,
+                    requirement.clone(),
+                )?;
+                let (projected, _) = self.checked_method(
+                    checked_signature,
+                    boundary,
+                    method,
+                    &plan.schema,
+                    requirement,
+                    self.nominal(owner.symbol)?,
+                    Some(&expected_service),
+                    declarations,
+                )?;
+                // Each checked instance of a generic method realizes the same
+                // schema method and provider body; the review records it once.
+                match &selected_method {
+                    None => selected_method = Some((projected, row)),
+                    Some((first, first_row)) if *first == projected && *first_row == row => {}
+                    Some(_) => {
+                        return Err(unavailable(
+                            "one complete checked installation for the selected provider",
+                        ));
+                    }
+                }
+                review.boundaries.push(boundary.id);
+                review.services.push(service_id);
+                review.services.extend(&boundary.published_service_ceiling);
+                review
+                    .services
+                    .extend(&boundary.published_synchronous_entries);
+            }
+            let (Some((projected, row)), Some(template)) = (selected_method, retired) else {
                 return Err(unavailable(
                     "one complete checked installation for the selected provider",
                 ));
             };
-            let index = declarations
-                .boundaries
-                .binary_search_by_key(&boundary_id, |boundary| boundary.id)
-                .map_err(|_| unavailable("the accepted service requirement contract"))?;
-            let boundary = declarations.boundaries[index];
-            let service_id = boundary
-                .owning_service
-                .ok_or_else(|| unavailable("the accepted requirement's service"))?;
-            let original = declaration_symbols
-                .get(boundary.id)
-                .ok_or_else(|| unavailable("the accepted requirement's source declaration"))?;
-            let application = source.closed_requirement_application(*original);
-            let template = application.map_or(*original, |closed| closed.template);
-            let (declaring, signature) = signatures
-                .remove(&template)
-                .ok_or_else(|| unavailable("one exact authored service requirement"))?;
-            let owner = declaring.declaration;
-            let expected_service = if owner.is_boundary {
-                self.effect_identity(declaring)?
-            } else {
-                receiver_identity.clone()
-            };
-            if source.trait_requirement_callable_identity_text(owner, signature) != canonical
-                || source.trait_declaration_path(owner) != method.requirement_owner
-                || source.symbols.symbol_package_identity(owner.symbol)
-                    != method.requirement_owner_package_identity
-                || declarations.service(service_id)?.identity != expected_service
-            {
-                return Err(unavailable(
-                    "the selected method's exact declaring receiver",
-                ));
-            }
-            let checked_signature = if let Some(closed) = application {
-                let local_parameters = source.state_signature_type_parameters(signature);
-                let retained_local_arguments = all_local_arguments_retained(
-                    closed.local_arguments.len(),
-                    local_parameters.iter(),
-                );
-                if closed.declaring_trait != owner.symbol
-                    || !source.requirement_application_matches_contract_scope(*original, declaring)
-                    || (!closed.local_arguments.is_empty() && !retained_local_arguments)
-                {
-                    return Err(unavailable("the selected provider's exact applied method"));
-                }
-                closed.signature
-            } else if declaring.keeps_declared_signatures(source) {
-                signature
-            } else {
-                return Err(unavailable(
-                    "the selected provider's applied requirement signature",
-                ));
-            };
-            let requirement = self.nominal(signature.symbol)?;
-            let row = self.prepare_row(
-                declarations,
-                canonical,
-                signature.service_reach_is_installation_bound,
-                candidate,
-                boundary,
-                requirement.clone(),
-            )?;
-            let (projected, _) = self.checked_method(
-                checked_signature,
-                boundary,
-                method,
-                &plan.schema,
-                requirement,
-                self.nominal(owner.symbol)?,
-                Some(&expected_service),
-                declarations,
-            )?;
+            signatures.remove(&template);
             projected_methods.push(projected);
             rows.push(row);
-            review.boundaries.push(boundary.id);
-            review.services.push(service_id);
-            review.services.extend(&boundary.published_service_ceiling);
-            review
-                .services
-                .extend(&boundary.published_synchronous_entries);
         }
         if !signatures.is_empty() || projected_methods.len() != provider_rows.len() {
             return Err(unavailable("one selected row for the exact service method"));
