@@ -665,7 +665,7 @@ impl Program<'_> {
             }
         }
         if !saw_operator_selection {
-            if !known_intrinsic {
+            if !known_intrinsic && spelling.is_some() {
                 return Err(refuse(format!(
                     "completed operator {expression:?} lost its authored operator selection"
                 )));
