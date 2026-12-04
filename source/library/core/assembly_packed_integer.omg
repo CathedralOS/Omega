@@ -330,3 +330,20 @@ reaches none
 public machine vpunpckhqdq_u32x4<'left, 'right>(left: @'left [u32; 4], right: @'right [u32; 4]) -> [u32; 4]
 reaches none
 ;
+
+// AVX2 256-bit 8-lane binary32 dot product: out[0] = sum_{k=0..8} a[k] * b[k].
+public machine vdot1_f32x8<'a, 'b>(a: @'a [f32; 8], b: @'b [f32; 8]) -> [f32; 1]
+reaches none
+;
+
+// AVX2 256-bit 64-lane binary32 dot product with clamped ring offset (min(off[0], 64)):
+// out[0] = sum_{k=0..64} a[k] * b[k + offset].
+public machine vdot1_f32x64<'a, 'b, 'p>(a: @'a [f32; 64], b: @'b [f32; 128], off: @'p [u64; 1]) -> [f32; 1]
+reaches none
+;
+
+// AVX2 256-bit 4-lag binary32 dot product: m0 = min(params[0], 1020), count = min(params[1], 1024),
+// out[j] = sum_{k=0..count} a[k] * b[k + m0 + j] for j in 0..4.
+public machine vdot4_f32_1024_2048<'a, 'b, 'p>(a: @'a [f32; 1024], b: @'b [f32; 2048], params: @'p [u64; 2]) -> [f32; 4]
+reaches none
+;
