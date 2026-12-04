@@ -47,7 +47,7 @@ pub(crate) fn unproved(
     let names = elaboration.names.get(machine);
     match kind {
         ObligationKind::ExecutableMembership { .. } => {
-            String::from("the tested value must retain authorized provenance for this domain")
+            String::from("this executable membership test requires retained authorized provenance on the tested value")
         }
         ObligationKind::IrrefutableCase { .. } => String::from(
             "a case `let` pattern requires live facts that prove the subject holds that case",

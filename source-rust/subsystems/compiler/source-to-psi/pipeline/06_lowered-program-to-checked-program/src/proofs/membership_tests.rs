@@ -68,10 +68,10 @@ pub(crate) fn judge(
             Ok(Discharged::RetainedMembership)
         } else {
             Err(refusal(
-                RefusalReason::Unestablished,
+                RefusalReason::Unproved(terminal_check_tables::UnprovedCause::NoDerivation),
                 machine,
                 Construct::Obligation(id),
-                "this executable membership test requires retained authorized provenance on the tested value",
+                "the tested operand has no retained issuance on at least one incoming path",
             ))
         };
         (index, result)
