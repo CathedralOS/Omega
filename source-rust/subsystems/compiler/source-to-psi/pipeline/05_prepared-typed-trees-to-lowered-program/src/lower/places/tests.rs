@@ -290,6 +290,7 @@ fn scalar_homes_keep_their_identity_beside_qualified_array_elements() {
         result: Some(plain),
         membership_requires: Vec::new(),
         membership_ensures: Vec::new(),
+        termination_premises: Vec::new(),
         content_ensures: Vec::new(),
         requires: Vec::new(),
         ensures: Vec::new(),

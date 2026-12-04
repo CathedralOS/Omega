@@ -119,6 +119,7 @@ fn calls_with(argument: u128) -> (crate::lowering::Elaboration, Discharge) {
     let signature = |parameters: Vec<ValueType>, crashes| Signature {
         membership_requires: Vec::new(),
         membership_ensures: Vec::new(),
+        termination_premises: Vec::new(),
         content_ensures: Vec::new(),
         operational: Default::default(),
         parameters,

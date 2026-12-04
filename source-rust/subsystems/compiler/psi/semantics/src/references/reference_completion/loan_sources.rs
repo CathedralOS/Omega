@@ -1108,6 +1108,8 @@ pub fn borrowed_contents_loan_sources<'a>(
             );
         }
         let mut agreed: Option<BorrowedLoanSource> = None;
+        let mut element_loans = Vec::with_capacity(targets.len());
+        let mut ambiguous = false;
         for target in &targets {
             let DescriptorPayloadTarget::Storage { location, .. } = target else {
                 unreachable!()
@@ -1121,10 +1123,26 @@ pub fn borrowed_contents_loan_sources<'a>(
                 candidates.iter().copied(),
             )?
             .single()?;
-            if agreed.is_some_and(|previous| previous != source) {
+            if let BorrowedLoanSource::Loan(loan) = source {
+                element_loans.push(loan);
+            }
+            ambiguous |= agreed.is_some_and(|previous| previous != source);
+            agreed = Some(source);
+        }
+        if ambiguous {
+            // Different elements were lent by different loans. When every
+            // element carries a local loan, the reborrow descends from each
+            // one the selector may choose; mixing in owner, incoming or
+            // provider permission stays unsupported.
+            if element_loans.len() != targets.len() {
                 return Err("reference descriptor has ambiguous immediate loan occurrences");
             }
-            agreed = Some(source);
+            return Ok(BorrowedLoanSources::Selected(
+                crate::descriptor_lifetimes::DescriptorLoanChoice::elements(
+                    (at, query.observation()),
+                    element_loans,
+                ),
+            ));
         }
         return agreed
             .map(BorrowedLoanSources::Single)

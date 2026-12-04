@@ -379,6 +379,7 @@ fn lowered(machines: Vec<Shape>, contracts: &[u64]) -> crate::lowering::Elaborat
         signatures.push(Signature {
             membership_requires: Vec::new(),
             membership_ensures: Vec::new(),
+            termination_premises: Vec::new(),
             content_ensures: Vec::new(),
             operational: Default::default(),
             parameters: machine.parameters,
@@ -700,6 +701,7 @@ fn rigid_result_transport(
         signatures.push(Signature {
             membership_requires: Vec::new(),
             membership_ensures: Vec::new(),
+            termination_premises: Vec::new(),
             content_ensures: Vec::new(),
             operational: Default::default(),
             parameters: vec![input_type],
@@ -1039,6 +1041,7 @@ fn a_real_helper_cannot_supply_an_unresolved_requirements_service_reach() {
         signatures.push(Signature {
             membership_requires: Vec::new(),
             membership_ensures: Vec::new(),
+            termination_premises: Vec::new(),
             content_ensures: Vec::new(),
             operational: Default::default(),
             parameters: Vec::new(),

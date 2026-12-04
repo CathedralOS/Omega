@@ -1445,6 +1445,7 @@ impl<'a> Storage<'a> {
         if !borrowed_arrival && !place.segments.contains(&Segment::Referent) {
             return Ok(Some(Backing::direct(place.clone())));
         }
+        let requested = before;
         let before = crate::position(
             before.min(self.block(block)?.operations.len()),
             self.machine,
@@ -1456,6 +1457,24 @@ impl<'a> Storage<'a> {
             .unwrap_or(place.segments.len());
         let (prefix, suffix) = place.segments.split_at(split);
         if suffix.contains(&Segment::Referent) {
+            // `values[index].*` reads a reference the selector picks from a
+            // fixed array. Its storage is any element's referent, so the
+            // backing keeps every element's referent as a possible address.
+            if let Some(elements) = self.selected_reference_elements(place, split, concerns)? {
+                let mut parts = Vec::with_capacity(elements.len());
+                for element in &elements {
+                    let Some(backing) = self.optional_backing(
+                        references, element, block, requested, concerns, call_write,
+                    )?
+                    else {
+                        return Ok(None);
+                    };
+                    parts.push(backing);
+                }
+                return Backing::union(place, parts)
+                    .map(Some)
+                    .map_err(|detail| self.unsupported(concerns, detail));
+            }
             return Err(self.unsupported(
                 concerns,
                 "reference backing crosses a permission beneath an unresolved selector",
@@ -1552,6 +1571,52 @@ impl<'a> Storage<'a> {
         };
         self.captured_backing(place, suffix, addresses, owner, concerns)
             .map(Some)
+    }
+
+    /// The places a runtime selector at `segments[split]` may name when it
+    /// indexes a fixed array of literal length: one lineage per element,
+    /// with the selector replaced by that element's fixed index.
+    fn selected_reference_elements(
+        &self,
+        place: &Lineage,
+        split: usize,
+        concerns: Construct,
+    ) -> Checked<Option<Vec<Lineage>>> {
+        if !matches!(
+            place.segments.get(split),
+            Some(Segment::RuntimeIndex { .. })
+        ) {
+            return Ok(None);
+        }
+        let array = Lineage {
+            root: place.root,
+            segments: place.segments[..split].to_vec(),
+        };
+        let Some(array_type) = self.projection_type(&array, concerns) else {
+            return Ok(None);
+        };
+        let StructuralTypeShape::FixedArray {
+            length: terminal_psi::ArrayExtent::Literal(length),
+            ..
+        } = self.declaration(array_type, concerns)?.shape
+        else {
+            return Ok(None);
+        };
+        // Each element adds one possible address; a large array would
+        // multiply every later conflict check, so it stays unsupported.
+        const MAX_SELECTED_REFERENCES: u64 = 64;
+        if length == 0 || length > MAX_SELECTED_REFERENCES {
+            return Ok(None);
+        }
+        Ok(Some(
+            (0..length)
+                .map(|position| {
+                    let mut element = place.clone();
+                    element.segments[split] = Segment::FixedIndex(position);
+                    element
+                })
+                .collect(),
+        ))
     }
 
     /// A borrowed element and a read or write through a view can select the

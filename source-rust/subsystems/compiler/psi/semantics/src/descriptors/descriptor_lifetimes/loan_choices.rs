@@ -55,6 +55,16 @@ impl DescriptorLoanChoice {
         })
     }
 
+    /// One node over every element loan a runtime selector may read.
+    pub(crate) fn elements(root: LoanChoiceLocation, mut loans: Vec<ObligationId>) -> Self {
+        loans.sort_unstable();
+        loans.dedup();
+        Self {
+            nodes: BTreeMap::from([(root.clone(), LoanChoice::Elements(loans))]),
+            root,
+        }
+    }
+
     pub fn includes_incoming(&self) -> bool {
         self.nodes
             .values()
@@ -65,7 +75,7 @@ impl DescriptorLoanChoice {
         self.nodes.values().flat_map(|node| {
             let loans: &[ObligationId] = match node {
                 LoanChoice::Loan(parent) => std::slice::from_ref(parent),
-                LoanChoice::CallResult { loans, .. } => loans,
+                LoanChoice::CallResult { loans, .. } | LoanChoice::Elements(loans) => loans,
                 LoanChoice::Incoming(_) | LoanChoice::Arrivals(_) => &[],
             };
             loans.iter().copied()
@@ -83,6 +93,10 @@ pub enum LoanChoice {
         leaf: LoanChoiceLocation,
         loans: Vec<ObligationId>,
     },
+    /// A reference read through a runtime selector, such as `values[index]`.
+    /// The selector may choose any element, so every element's loan is a
+    /// possible parent and each one must permit the reborrow.
+    Elements(Vec<ObligationId>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

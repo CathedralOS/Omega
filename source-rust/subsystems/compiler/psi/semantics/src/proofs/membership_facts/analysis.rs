@@ -302,6 +302,11 @@ pub(super) fn analyze_observations(
                 .iter()
                 .map(|callable| &callable.proof),
         );
+    // Progress premises are judged like input memberships: each call binds
+    // them to its actual arguments and the caller's facts must cover them.
+    let has_progress_premises = contracts
+        .clone()
+        .any(|contract| !contract.termination_premises.is_empty());
     let headers = contracts
         .map(|contract| (&contract.membership_requires, &contract.membership_ensures))
         .chain(
@@ -311,13 +316,15 @@ pub(super) fn analyze_observations(
                 .iter()
                 .map(|boundary| (&boundary.membership_requires, &boundary.membership_ensures)),
         );
-    let (has_input_memberships, has_result_memberships) =
-        headers.fold((false, false), |(inputs, outputs), (requires, ensures)| {
+    let (has_input_memberships, has_result_memberships) = headers.fold(
+        (has_progress_premises, false),
+        |(inputs, outputs), (requires, ensures)| {
             (
                 inputs || !requires.is_empty(),
                 outputs || !ensures.is_empty(),
             )
-        });
+        },
+    );
     let promises = if has_result_memberships || has_input_memberships {
         validate_headers(module)?;
         let declared = module
@@ -392,7 +399,10 @@ pub(super) fn analyze_observations(
                             call.inputs.callee,
                             call.inputs.required_contract,
                         )
-                        .is_some_and(|header| !header.membership_requires.is_empty())
+                        .is_some_and(|header| {
+                            !header.membership_requires.is_empty()
+                                || !header.termination_premises.is_empty()
+                        })
                 }) || machine.boundary_invocations().any(|call| {
                     module
                         .boundary_machine(call.boundary)
@@ -402,7 +412,10 @@ pub(super) fn analyze_observations(
                         .execution
                         .callables
                         .contract(call.inputs.contract)
-                        .is_some_and(|contract| !contract.proof.membership_requires.is_empty())
+                        .is_some_and(|contract| {
+                            !contract.proof.membership_requires.is_empty()
+                                || !contract.proof.termination_premises.is_empty()
+                        })
                 });
                 if required {
                     observed.insert(machine.id);
@@ -506,12 +519,19 @@ pub(super) fn analyze_observations(
                 })?,
             );
             let mut required = Vec::new();
-            if let Some((_, call)) = block.terminator.declared_invocation()
-                && let Some((preconditions, _)) =
-                    call_contract(module, machine, Some(call), None, None)?
-            {
+            let mut premises = Vec::new();
+            if let Some((_, call)) = block.terminator.declared_invocation() {
                 let site = CallSite::Edge(block.terminator.edge());
-                required.extend(preconditions.into_iter().map(|fact| (site, fact)));
+                if let Some((preconditions, _)) =
+                    call_contract(module, machine, Some(call), None, None)?
+                {
+                    required.extend(preconditions.into_iter().map(|fact| (site, fact)));
+                }
+                premises.extend(
+                    call_premises(module, machine, Some(call), None)?
+                        .into_iter()
+                        .map(|fact| (site, fact)),
+                );
             }
             for (edge, actions) in block.terminator.cleanup_rosters() {
                 let mut prior_call = false;
@@ -521,6 +541,11 @@ pub(super) fn analyze_observations(
                         continue;
                     };
                     let call = invocation.module_invocation().declared();
+                    premises.extend(
+                        call_premises(module, machine, Some(call), None)?
+                            .into_iter()
+                            .map(|fact| (CallSite::Edge(edge), fact)),
+                    );
                     if let Some((preconditions, _)) =
                         call_contract(module, machine, Some(call), None, None)?
                     {
@@ -539,11 +564,12 @@ pub(super) fn analyze_observations(
                     prior_call = true;
                 }
             }
-            if !required.is_empty() {
+            if !required.is_empty() || !premises.is_empty() {
                 events.insert(
                     cut,
                     Event {
                         required,
+                        premises,
                         produced: Vec::new(),
                         declared: Vec::new(),
                     },
@@ -585,7 +611,12 @@ pub(super) fn analyze_observations(
             graph.entry,
             seed_entry(module, machine)?
                 .into_iter()
-                .chain(inputs::of_contract(module, &machine.contract, None)?),
+                .chain(inputs::of_contract(module, &machine.contract, None)?)
+                .chain(inputs::premises_of_contract(
+                    module,
+                    &machine.contract,
+                    None,
+                )?),
             &mut entry,
         );
         let mut before = BTreeMap::from([(graph.entry, entry)]);
@@ -607,6 +638,9 @@ pub(super) fn analyze_observations(
         }
         let mut completed = BTreeMap::new();
         let mut unsatisfied_calls = BTreeMap::new();
+        let terminates =
+            machine.contract.termination == semantic_vocabulary::Termination::Terminates;
+        let mut uncovered = None;
         let mut pending = BTreeSet::from([graph.entry]);
         let mut straight_line = None;
         loop {
@@ -726,6 +760,20 @@ pub(super) fn analyze_observations(
                 });
                 unsatisfied_calls.insert(position, missing);
             }
+            // A machine that promises termination covers each callee
+            // progress premise with its own premise on that exact subject
+            // or an issuer receipt (termination.md, "Opaque progress
+            // profiles"). Without a promise the premises bind nothing.
+            if terminates
+                && let Some(event) = events.get(&position)
+                && let Some(site) = event.premises.iter().find_map(|(site, goal)| {
+                    observe(module, machine, &mut storage, position, goal.clone())
+                        .is_none_or(|(goal, _)| !incoming.proves(module, &goal))
+                        .then_some(*site)
+                })
+            {
+                uncovered.get_or_insert(site);
+            }
             if let Some(observation) = edge_facts.get_mut(&position) {
                 *observation = Some(incoming.clone());
             }
@@ -831,6 +879,15 @@ pub(super) fn analyze_observations(
                     site,
                 },
                 detail: "call does not establish the routed membership of its actual input",
+            });
+        }
+        if let Some(site) = uncovered {
+            return Err(MembershipError {
+                failure: MembershipFailure::UnmetInput {
+                    machine: machine.id,
+                    site,
+                },
+                detail: "published termination contract does not cover that exact subject",
             });
         }
         if completed.values().any(|proved| !proved) {

@@ -55,6 +55,12 @@ table spelling. An entry count larger than the remaining bytes rejects as
 truncation before any entry is read. Encoding and decoding walk a table with an
 explicit stack; nesting depth never consumes host stack.
 
+Marker 321 appends `termination_premises` to each machine contract, after
+`membership_ensures`, in the same counted membership encoding. Each row names
+a progress-profile subject the contract's termination promise depends on; it
+is not an entry precondition. Earlier markers reject before reading the
+payload.
+
 Marker 320 appends the selected storage plan (`1` Fixed, `2` Split) to
 `TaskRuntime` section 54 origins and a `may_suspend` boolean after `entry` in
 each section 54 frame row, so retained and execution demands derive directly
@@ -3611,7 +3617,7 @@ outside this codec.
 <!-- envelope-markers -->
 | Envelope | Magic | `u16` marker | Vocabulary field |
 | --- | --- | --- | --- |
-| semantic module | `PSITERM\0` | 320 | yes |
+| semantic module | `PSITERM\0` | 321 | yes |
 | canonical artifact | `PSIART\0\0` | 3 | no |
 | published artifact | `PSIART\0\0` | 4 | no |
 | debug map | `PSIDBG\0\0` | 1 | yes |

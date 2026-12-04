@@ -135,7 +135,8 @@ impl<'t> Program<'t> {
             &[],
             bound,
         )?;
-        signature.termination = self.termination(id, machine)?;
+        signature.termination =
+            self.termination(id, machine, signature.termination_premises.len())?;
         signature.reaches = self.reach_ceiling(id, machine.symbol, machine.service_reach_row)?;
         signature.invokes = self.entry_ceiling(
             id,
@@ -354,7 +355,8 @@ impl<'t> Program<'t> {
             program.lifetime_owner = owner;
             program.elision = elision;
             let (mut signature, names) = read?;
-            signature.termination = program.termination(id, machine)?;
+            signature.termination =
+                program.termination(id, machine, signature.termination_premises.len())?;
             signature.reaches =
                 program.reach_ceiling(id, machine.symbol, machine.service_reach_row)?;
             signature.invokes = program.entry_ceiling(
@@ -534,6 +536,7 @@ impl<'t> Program<'t> {
             result,
             membership_requires: Vec::new(),
             membership_ensures: Vec::new(),
+            termination_premises: Vec::new(),
             content_ensures: Vec::new(),
             requires: terminal_semantics::numeric_primitives::requires(meaning)
                 .map_err(unavailable)?,
