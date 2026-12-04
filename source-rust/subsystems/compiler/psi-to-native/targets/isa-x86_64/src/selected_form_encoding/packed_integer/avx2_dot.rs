@@ -327,6 +327,7 @@ fn build_validated(
             .ok_or(Error::NonCanonicalPhysicalModel)?;
         clobber_units.extend_from_slice(&view.units);
     }
+    clobber_units.extend(super::avx2_vector256::ymm_high_units(physical)?);
     Ok(ValidatedX86_64SelectedFormEncoding {
         bytes,
         footprint: X86_64SelectedFormFootprint {

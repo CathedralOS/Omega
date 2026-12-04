@@ -133,6 +133,15 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | PackedMulAddI32x4Reg
         | PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. }
         | PackedCopy128Reg
+        | VZeroUpper
+        | PackedLoad256 { .. }
+        | PackedCopy256Reg
+        | PackedSplatF32x8Reg
+        | PackedAddF32x8Reg
+        | PackedSubF32x8Reg
+        | PackedMulF32x8Reg
+        | PackedFmaF32x8Reg
+        | PackedHsumF32x8ToF32Reg
         | PackedConcatU8x8Reg
         | PackedShuffleGeneralI16x8Reg { .. }
         | PackedDeinterleave3U8x16MemToRegs
@@ -201,6 +210,7 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | PackedDot1F32x64
         | PackedDot4F32x1024x2048
         | PackedStore128 { .. }
+        | PackedStore256 { .. }
         | PackedStore64 { .. }
         | PackedStore32 { .. }
         | PackedInterleave3U8x16RegsToMem
