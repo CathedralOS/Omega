@@ -4,3 +4,8 @@ Plural named proof lanes: three `proposition ... evidence Evidence` premises + `
 
 Compile-checked only: no standard-library dependency and
 no `Main::exit` — run a check target, not native.
+
+The checker refuses this probe: it declares `proposition` forms the specification
+excludes and names no replacement for. See the open
+[owner question](../../../../OWNER_QUESTIONS.md#open-questions) on formula-less and
+evidence-carrying propositions.
