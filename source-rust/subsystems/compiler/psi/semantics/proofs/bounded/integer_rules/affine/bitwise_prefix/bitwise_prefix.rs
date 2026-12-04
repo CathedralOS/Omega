@@ -83,9 +83,9 @@ pub(super) fn check_direct_witness(
         coefficient: 1,
         offset: 0,
         endpoint_steps: vec![if and {
-            CheckedIntegerEndpointStep::BitwiseAndMask(literal)
+            CheckedIntegerEndpointStep::BitwiseAndMask(bignum::BigInt::from_i128(literal))
         } else {
-            CheckedIntegerEndpointStep::BitwiseOrLiteralImage(literal)
+            CheckedIntegerEndpointStep::BitwiseOrLiteralImage(bignum::BigInt::from_i128(literal))
         }],
     }))
 }
@@ -151,9 +151,13 @@ pub(super) fn map(
 ) -> Result<Proposition, IntegerAffineBoundConversionError> {
     let mismatch = IntegerAffineBoundConversionError::RootBoundMismatch;
     let (literal, and) = match form.endpoint_steps.as_slice() {
-        [CheckedIntegerEndpointStep::BitwiseAndMask(mask)] => (*mask, true),
-        [CheckedIntegerEndpointStep::BitwiseOrLiteralImage(literal)] => (*literal, false),
+        [CheckedIntegerEndpointStep::BitwiseAndMask(mask)] => (mask.to_i128(), true),
+        [CheckedIntegerEndpointStep::BitwiseOrLiteralImage(literal)] => (literal.to_i128(), false),
         _ => return Err(mismatch),
+    };
+    // A full-width mask past `i128` has no image this rule computes.
+    let Some(literal) = literal else {
+        return Err(mismatch);
     };
     let Proposition::Conjunction(parts) = root_bound else {
         return Err(mismatch);
