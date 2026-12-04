@@ -81,7 +81,6 @@ def check(compilers, directory, entry, name, accepted,
             raise AssertionError(f"{name}, {compiler}: exit {result.returncode}\n{result.stdout}{result.stderr}")
 
 
-
 def executable_membership(compilers, samples, directory):
     check(compilers, samples / "local", "main.omg", "branch carries its predicate", True)
     mismatch = ("domain declared on another carrier", "domain classifies", "err=51, stage=lower")
@@ -90,28 +89,40 @@ def executable_membership(compilers, samples, directory):
     # Both outcomes of the same machine must execute on their actual operand.
     (directory / "build.omg").write_bytes((samples / "local" / "build.omg").read_bytes())
     (directory / "limits.omg").write_text("domain u16::Small requires self <= 20;\n")
-    header = "use limits.omg;\n" + SMALL
-    source = (
-        "machine local(v: u16) -> bool { v in Small } "
-        "machine arithmetic(v: u16) -> bool { v + 0u16 in u16::Small } "
-        "machine imported(v: u16) -> bool { v in |limits|::u16::Small } "
-        "machine main() crashes? Trap { "
-        "transition local(10u16) && !local(11u16) && arithmetic(10u16) && !arithmetic(11u16) "
-        "&& imported(20u16) && !imported(21u16) { true -> ok(), _ -> bad() } "
-        "machine ok() {} machine bad() crashes Trap { crash Trap; } }"
-    )
-    (directory / "main.omg").write_text(header + source + "\n")
+    source = """use limits.omg;
+domain u16::Small requires self <= 10;
+data Mode [copy] { case On; case Off; }
+
+machine local(v: u16) -> bool { v in Small }
+machine arithmetic(v: u16) -> bool { v + 0u16 in u16::Small }
+machine imported(v: u16) -> bool { v in |limits|::u16::Small }
+machine on(v: Mode) -> bool { v in Mode::On }
+
+machine main() crashes? Trap {
+    transition local(10u16) && !local(11u16)
+        && arithmetic(10u16) && !arithmetic(11u16)
+        && imported(20u16) && !imported(21u16)
+        && on(Mode::On) && !on(Mode::Off) {
+        true -> ok(), _ -> bad()
+    }
+    machine ok() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"""
+    (directory / "main.omg").write_text(source)
     for compiler in compilers:
-        subprocess.run(
+        result = subprocess.run(
             [compiler, "run", "--target", "linux_x86_64", "build.omg"],
-            cwd=directory, stdin=subprocess.DEVNULL, check=True, capture_output=True, timeout=120,
+            cwd=directory, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120,
         )
+        if result.returncode:
+            raise AssertionError(f"executable membership, {compiler}: {result.returncode}\n{result.stdout}{result.stderr}")
 
     # Isolate the executable carrier check from any machine contract diagnostics.
     (directory / "main.omg").write_text(
         SMALL + "machine fits(v: u8) -> bool { v in u16::Small } machine main() {}\n"
     )
-    check(compilers, directory, "main.omg", "unqualified u8 value against a u16 domain", False, mismatch)
+    check(compilers, directory, "main.omg", "wrong carrier in executable expression", False, mismatch)
 
 
 def main():
