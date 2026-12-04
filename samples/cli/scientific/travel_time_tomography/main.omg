@@ -8,10 +8,10 @@ use {system}/console.omg;
 // Entrypoint owns bounded input, private inverse solution, and reporting.
 
 data Main { input: |input|::Input; output: |report|::Output; }
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) crashes? Trap blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     blocks? |input|::read_input(@mutable main.input);
     transition main.input.valid { true -> compute(main), false -> invalid(main) }
-    machine compute(main: @mutable Main) {
+    machine compute(main: @mutable Main) terminates? {
         let problem: |model|::Problem = |input|::problem_from_input(@main.input);
         let fit: |model|::Fit = |solver|::solve(@problem);
         |report|::report(@mutable main.output, @problem, @fit);
@@ -24,7 +24,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() crashes? Trap blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

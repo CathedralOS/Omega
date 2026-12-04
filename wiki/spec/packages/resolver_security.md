@@ -4,10 +4,6 @@ This contract governs package source acquisition, not package acceptance or
 language syntax. [Source selection](sources.md) owns graph identity and member
 selection; [acceptance](acceptance.md) owns project decisions.
 
-Implementation entrances and host mechanisms live in
-[source acquisition](../../../source-rust/subsystems/package-manager/source-acquisition/README.md)
-and [resolver execution](../../../source-rust/subsystems/package-manager/source-acquisition/git/execution/README.md).
-
 ## Trust boundary
 
 The resolver is trusted application code running with the invoking user's host
@@ -159,7 +155,7 @@ immutable snapshot identity, entry/byte/depth measurements, and the
 compiler-owned limits applied to them.
 
 Those facts describe the resolved source, and the lock records its immutable
-pins and content identity. There is no canonical `GitSourceReceipt` over the
+pins and content identity. There is no canonical receipt over the
 fetching process. Chosen executables, prepared commands, completion order,
 platform-hardening dispositions, and operational telemetry neither mint source
 custody nor alter source identity. Persisted bytes never mint a live resolver

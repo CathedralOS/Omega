@@ -86,11 +86,20 @@ Equality and order between two closed literals of one fixed-integer or address c
 
 ### IntegerAffineBound
 
-Despite its historical name, this rule replays ordered endpoint transformations, not only affine maps. Its child proves the starting bound, and its witness names the root, target, source-ordered definition indices, and an aligned optional literal-landing index per definition.
+This rule replays ordered endpoint transformations, not only affine maps. Its child proves the starting bound, and its witness names the root, target, source-ordered definition indices, and an aligned optional literal-landing index per definition.
 
 Each non-chain literal is either embedded with its exact type or pinned by a strictly earlier same-carrier equality. Every cited landing enters premise closure before its definition. Missing, late, unused, ambiguous, redirected, or mistyped landings reject.
 
 The checker replays exact add, subtract, multiply, divide, remainder, and left/right shifts in definition order, checking continuity, carrier and operand identity, count bounds, and endpoint arithmetic. Zero divisors, signed exceptional division, mixed carriers, unlanded runtime counts, negative or out-of-width counts, stale or reordered definitions, and target drift reject. Endpoint arithmetic failure rejects rather than wrapping.
+
+A direct exact shift witness names the shifted value as its root and the shift
+expression as its target. Its child proves one literal endpoint of the value
+and fixes the count or bounds it within `0 <= count < width`. The kernel
+chooses the count endpoint that gives the weakest result bound for the
+requested direction and sign. It checks right shifts with sign extension on
+signed carriers and zero fill on unsigned carriers. A direct left shift maps
+the endpoint into mathematical integers so it can be used to prove
+representability before the operation runs.
 
 The checker also replays a same-carrier bitwise AND or OR step whose other operand is a literal (embedded or fixed by a cited landing):
 - `x & m` with literal `m >= 0` has image `0..=m` for any `x`, so a `Truth` child suffices.
@@ -103,6 +112,13 @@ Unsigned wrapping remainder also admits the nonzero-divisor remainder step, inte
 For a runtime unsigned fixed-carrier divisor, the witness may root at that divisor and cite either the remainder expression or one canonical `result = remainder(dividend, divisor)` definition. A checked `0 < divisor` or `1 <= divisor` child then proves `result < divisor` for Exact, Wrapping, and Saturating unsigned remainder. The dividend keeps its declared carrier and identity, and the definition stays in premise closure. A `Truth` child, an unrelated positive value, or a signed carrier rejects. Remainder formation and result availability remain separate verifier checks.
 
 For an exact remainder with a non-literal, unlanded divisor, the witness may root at the dividend and cite one canonical `result = remainder(dividend, divisor)` definition with no landing. Its child is the ordered conjunction of one nonstrict literal bound on the dividend and one divisor premise (`0 < divisor`, or `divisor < -1` on a signed carrier). The rule concludes `result <= max(U, 0)` from `dividend <= U`, or `min(L, 0) <= result` from `L <= dividend`: a truncating remainder is zero or matches its dividend's sign without exceeding its magnitude. It works for signed and unsigned fixed carriers of any width and never overflows endpoints. The divisor premise rules out zero, `-1`, and thus signed `MIN % -1`. Reject strict dividend bounds, `0 <= divisor`, `divisor < 0`, `divisor <= -1`, premises on other values, `Truth` children, Wrapping or Saturating remainders, or a dividend equal to the divisor or result. Acceptance records this as `IntegerRemainderWithinDividend`, a provisional row of the [certificate rules](../proofs/classicality.md), rather than `IntegerAffineBound`.
+
+For a direct exact remainder expression with a runtime divisor, four child
+bounds can establish that the inputs stay away from zero divisors and the
+signed minimum divided by `-1`. The kernel bounds the result by the
+dividend's sign and magnitude, and by one less than the greatest possible
+divisor magnitude. The bound uses the intersection of those limits, whether
+the divisor stays positive or stays negative.
 
 The same witness over an exact quotient `result = divide(dividend, divisor)` with a value divisor proves `result <= dividend`. Its child is the ordered conjunction of `L <= dividend` (for a carrier literal `L >= 0`) and `0 < divisor`: a nonnegative integer divided by a positive integer, truncating, lies between zero and the dividend. The dividend premise is required on unsigned carriers too (supplied by the carrier bound) and excludes negative dividends on signed carriers. The divisor premise excludes zero, negative divisors, and signed `MIN / -1`. It relates two values of one fixed carrier at any width without endpoint arithmetic. Reject strict or negative dividend bounds, `0 <= divisor`, premises on other values, swapped premise order, `Truth` children, strict or reversed conclusions, or Wrapping quotients. Acceptance records this as `IntegerQuotientAtMostDividend`, also a provisional row.
 

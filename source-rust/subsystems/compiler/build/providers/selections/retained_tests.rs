@@ -11,11 +11,11 @@ fn selection_identity_matches_the_published_v6_digest() {
             .unwrap();
     assert_eq!(
         wire::digest_encoder::hex(empty.identity_digest().as_bytes()),
-        "ec730138e882da5a89e820e855d4a91b275d9e7bd579dfecf770f41c4769a7f2"
+        "9dc5575919c534d6a04a6209cbf188df9a8f5295f8c25ce681f37b95d86a5193"
     );
     assert_eq!(
         wire::digest_encoder::hex(selected.identity_digest().as_bytes()),
-        "69fe35decb8617c3719d7965133a3874307cbfd59b09c5dd89fa4dd08f69c82c"
+        "7ce007d2b017a9bbf50f7a76d98c44cbbafca0a9ba0b03dd91572b46effbee72"
     );
 }
 

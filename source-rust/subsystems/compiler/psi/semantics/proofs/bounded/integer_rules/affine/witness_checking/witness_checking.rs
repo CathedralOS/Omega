@@ -174,7 +174,7 @@ fn identity_ring_target(target: &ScalarTerm, root: &ScalarTerm) -> Option<Intege
             left,
             right,
         } if left.as_ref() == root => (*scalar_type, left, right),
-        // Two-variable policy add/subtract and exact division use the direct
+        // Two-variable policy add/subtract, exact division and remainder use the direct
         // multi-bound routes; a literal second operand stays on the single-step
         // endpoint chain.
         ScalarTerm::WrappingIntegerAdd {
@@ -198,6 +198,11 @@ fn identity_ring_target(target: &ScalarTerm, root: &ScalarTerm) -> Option<Intege
             right,
         }
         | ScalarTerm::ExactIntegerDivide {
+            scalar_type,
+            left,
+            right,
+        }
+        | ScalarTerm::ExactIntegerRemainder {
             scalar_type,
             left,
             right,
@@ -321,7 +326,13 @@ pub fn check_integer_affine_witness(
             value_type,
             count_type,
             value,
-            count: _,
+            ..
+        }
+        | ScalarTerm::ExactIntegerShiftRight {
+            value_type,
+            count_type,
+            value,
+            ..
         } = &witness.target
         && value.as_ref() == &witness.root
         && value_type.carrier() == IntegerCarrier::Fixed

@@ -1,8 +1,5 @@
 # Dense owned runs
 
-Named decision: `typed-run-custody`, ratified 2026-11-02.
-Cell-transfer surface: `typed-run-cell-transfer-surface`, ratified 2026-11-07.
-
 A growable collection needs to own a runtime number of values without storing a
 tag beside every element. `Run<P, T>` provides that contract: contiguous cells
 holding established values with all ownership obligations intact. `Vec<T>` is
@@ -94,7 +91,7 @@ not promise mobility, and entering a run never makes pinned elements movable.
 supplied by the compiler. Callers invoke them as `|run|::split` and
 `|run|::merge`. The [sealed catalog](../language/machines.md#supply) identifies
 each by exact declaration and signature; matching a helper's name or listing it
-in `established by` confers no primitive semantics. `Run::Live<P, T>` includes
+as an issuance route confers no primitive semantics. `Run::Live<P, T>` includes
 both declarations among its authorized establishment routes alongside its empty,
 initialization, and relocation routes.
 

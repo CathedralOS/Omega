@@ -79,11 +79,11 @@ WriterProvider satisfies Writer {
         Buffer { pointer: pointer }
     }
 }
-machine round_trip(buffer: Buffer in Buffer::Owned) -> Buffer
+machine round_trip(buffer: Buffer in Buffer::Owned) -> Buffer in Buffer::Owned
 reaches Writer
-ensures result in Buffer::Owned, result.pointer == buffer.pointer {
-    let pending: PendingWrite in PendingWrite::Retained = Writer::submit(buffer);
-    Writer::complete(pending)
+ensures result.pointer == buffer.pointer {
+    let pending: PendingWrite in PendingWrite::Retained = Writer::submit(buffer) as +PendingWrite::Retained;
+    Writer::complete(pending) as +Buffer::Owned
 }
 boundary trait TargetTransport {
     machine transport(buffer: Buffer in Buffer::Owned) -> Buffer in Buffer::Owned
@@ -97,7 +97,7 @@ TargetTransportCode satisfies TargetTransport {
 }
 data Main {}
 machine main(context: @mutable Main) reaches InitialSupply + Writer + NativeBytes + TargetTransport crashes? Trap {
-    let buffer: Buffer in Buffer::Owned = InitialSupply::acquire();
+    let buffer: Buffer in Buffer::Owned = InitialSupply::acquire() as +Buffer::Owned;
     let original_pointer: address = buffer.pointer;
     let restored: Buffer in Buffer::Owned = TargetTransport::transport(buffer);
     let same_backing: bool = restored.pointer == original_pointer;

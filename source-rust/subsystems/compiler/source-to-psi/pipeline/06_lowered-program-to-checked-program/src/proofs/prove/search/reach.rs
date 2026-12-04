@@ -12,10 +12,8 @@ interval that says what the operation computes:
   `value & 63` for `value` in `112..=127` lies in `48..=63`, and the rules
   say `0..=63`. It "needs the operation evaluated", and closed evaluation
   covers add, subtract, multiply and left shift only;
-- a quotient, a remainder or a right shift whose divisor or count is a value
-  that no earlier result equation fixes to a literal: the endpoint chain
-  replays those steps only by a literal or landed operand, so the operand's
-  own interval, even `3..=3`, is not used.
+- a quotient or remainder without a proved nonzero sign or fixed divisor
+  can leave its result interval undecided.
 
 A goal that depends on such a value has no derivation in the rules whether
 or not the program is right, so failing to prove it says nothing about the
@@ -27,8 +25,8 @@ operation that defines it, which is what the goal says once its equations
 are substituted.
 
 The reading is by form alone, never by the outcome of a search: an operation
-the rules do bound exactly (add, subtract, multiply, a cast, a left shift, a
-divide or right shift by a literal) is reached, and a goal that fails on
+the rules bound (add, subtract, multiply, a cast, a shift, or a divide by a
+literal) is reached, and a goal that fails on
 those alone stays a rejection.
 
 Two kinds of value have no defining operation in the machine that names them
@@ -524,14 +522,15 @@ impl Prover<'_> {
         match definition {
             ScalarTerm::ExactIntegerDivide {
                 scalar_type, right, ..
+            }
+            | ScalarTerm::ExactIntegerRemainder {
+                scalar_type, right, ..
             } => {
                 self.is_fixed_operand(right, axiom)
                     || self.has_constant_nonzero_sign(right, *scalar_type)
             }
-            ScalarTerm::ExactIntegerRemainder { right, .. } => self.is_fixed_operand(right, axiom),
-            ScalarTerm::ExactIntegerShiftRight { count, .. } => self.is_fixed_operand(count, axiom),
             // Add, subtract, multiply, saturating add/sub/mul, a cast and a
-            // left shift map their operands' intervals exactly; a copy, a read,
+            // shifts map their operands' intervals; a copy, a read,
             // a literal or a Boolean is read through its own equation. A
             // failure on these is a failure of the program's facts.
             _ => true,

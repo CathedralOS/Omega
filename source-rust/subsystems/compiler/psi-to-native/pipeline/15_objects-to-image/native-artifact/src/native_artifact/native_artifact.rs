@@ -42,7 +42,7 @@ use identity::{
     NativeArtifactIdentityFields, derive_native_artifact_identity, foreign_call_custody_digest,
 };
 
-const CUSTODY_IDENTITY_DOMAIN: &[u8] = b"omega.native-artifact.d29-custody.sha256.v3\0";
+const CUSTODY_IDENTITY_DOMAIN: &[u8] = b"omega.native-artifact.d29-custody.blake3.v3\0";
 
 #[derive(Debug)]
 pub enum NativeArtifactValidationError {

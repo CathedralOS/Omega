@@ -30,13 +30,13 @@ ArmTransport satisfies SelectedTransport {
         transition tag == 29u64 { true -> read(message), _ -> 0 }
     }
 }
-machine x86_entry() reaches Scheduler crashes? Trap {
+machine x86_entry() reaches Scheduler suspends? crashes? Trap {
     let observed: i32 = suspends? SelectedTransport::transport(17u64);
     transition observed == 73 { true -> done(), _ -> bad() }
     machine done() {}
     machine bad() crashes? Trap { crash Trap; }
 }
-machine arm_entry() reaches Scheduler crashes? Trap {
+machine arm_entry() reaches Scheduler suspends? crashes? Trap {
     let observed: i32 = suspends? SelectedTransport::transport(29u64);
     transition observed == 73 { true -> done(), _ -> bad() }
     machine done() {}

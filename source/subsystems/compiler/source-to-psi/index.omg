@@ -3943,6 +3943,17 @@ machine resolve_scalar_tid(src: @[u8], start: u64, len: u64) -> u16 terminates? 
     }
 }
 
+// Streamed record stubs carry field types without source spans. Sum stubs
+// carry hashed variant names without spans, in the separate variants table.
+machine has_stub_members(prog: @|arena|::ProgramArena, d: |arena|::Decl) -> bool terminates? {
+    let first: u64 = d.first_member;
+    transition {
+        d.member_count == 0 || first == 0 -> false,
+        (d.flags & |arena|::FLAG_IS_SUM) != 0 -> (first < 128 && prog.variants[first].name_len == 0),
+        _ -> (first < 512 && prog.members[first].type_len == 0)
+    }
+}
+
 machine find_data_before(src: @[u8], prog: @|arena|::ProgramArena, start: u64, len: u64, max_did: u64) -> u64 terminates? {
     walk(src, prog, start, len, max_did, 1)
     machine walk(src: @[u8], prog: @|arena|::ProgramArena, start: u64, len: u64, max_did: u64, i: u64) -> u64 terminates? {
@@ -3957,7 +3968,7 @@ machine find_data_before(src: @[u8], prog: @|arena|::ProgramArena, start: u64, l
         let afid: u64 = prog.mods.active_fid;
         let fid_ok: bool = afid == 0 || d.file_id == afid;
         let is_stub: bool = i > max_did && d.byte_size > 0
-            && (d.member_count == 0 || (d.first_member < 512 && prog.members[d.first_member].type_len == 0));
+            && (d.member_count == 0 || has_stub_members(prog, d));
         let ord_ok: bool = i < max_did || is_stub;
         let name_ok: bool = match d.name_len == 0 {
             true -> d.name_start == |arena|::fnv1a_span(src, start, len),
@@ -4790,7 +4801,7 @@ requires did < 512 terminates? {
     let d: |arena|::Decl = prog.decls[did];
     let init_lfl: u8 = |arena|::TYF_NO_PADDING | |arena|::TYF_ALL_BITS_VALID;
     let is_stub_data: bool = (d.member_count == 0 && d.byte_size > 0)
-        || (d.member_count > 0 && d.first_member < 512 && prog.members[d.first_member].type_len == 0);
+        || has_stub_members(prog, d);
     transition {
         is_stub_data -> true,
         (d.flags & |arena|::FLAG_IS_SUM) != 0 -> layout_one_sum(src, prog, did),

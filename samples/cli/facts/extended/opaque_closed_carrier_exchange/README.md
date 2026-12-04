@@ -202,6 +202,17 @@ adapter and equal layouts do not establish the remaining acceptance.
 
 ## Independent closed Affine exchange
 
+**Current source check (2026-12-04, main `e9662f52`):** the 40 independent positives
+below are refused with "dependency `producer` exceeds its reach ceiling". Each
+`build.omg` registers `producer` with the default empty ceiling, and
+`AddressBridgeProvider` reaches the producer's own `AddressParts`. A Build cannot
+name `|producer|::AddressParts` in the stage that registers `producer`, and a second
+stage adds a file to this frozen set, so the repair waits on the open question
+"Can a Build name a dependency's own service in that dependency's reach ceiling
+without a second stage?" in [OWNER_QUESTIONS.md](../../../../../OWNER_QUESTIONS.md).
+The producers also need `Build::bind_native` rows for `macos_x86_64`. With both
+repairs applied to a copy, `independent/local` passes the source check.
+
 The [two-package root](independent/main.omg) and the places below keep the same
 fact, inputs and consuming operation. [The producing package](independent/producer/main.omg)
 returns each address through `AddressBridge::make`; the consumer selects

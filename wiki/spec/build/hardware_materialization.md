@@ -54,8 +54,6 @@ universal hardware-table or executable typestate algebra.
 
 ## Interrupt-table validation
 
-Named decision: `static-interrupt-validator-crash-ceiling`, settled 2026-11-15.
-
 [`StaticInterruptTableValidation::validate`](../../../source/library/core/static_interrupt.omg)
 declares `reaches none` and no crash routes, returning a Boolean satisfying
 `Valid(result, table)`. A policy-justified `false` causes
@@ -72,9 +70,9 @@ remaining `Trap` route fails conformance even though the enclosing scope permits
 `Trap` for its work callback and invocation-sequence exhaustion; scope ceilings
 never widen the validator's contract.
 
-This decision adds no termination promise to executable validation: logical
-`Valid` keeps its termination requirement, while executable `validate` opts out
-with `terminates?`.
+Executable validation carries no termination promise: logical `Valid` keeps its
+termination requirement, while executable `validate` opts out with
+`terminates?`.
 
 ## Bootstrap safety
 

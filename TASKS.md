@@ -22,6 +22,8 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 ## Immediate product closure
 
+- **SELFHOST-SAMPLE-VERDICTS.** Make the Omega-written compiler reject the same invalid projects as the Rust sample gate for the expected reasons. The audit at `86090d7` found 56 confirmed disagreements across 29 fixture families. Reproduce ordinary source checks with the [nominal type owner](samples/cli/facts/extended/nominal_declaration_owner) and [domain carrier](samples/cli/facts/core/domain_carrier_identity) twins. Reproduce Build checks with the [required output path](samples/cli/facts/extended/required_output_path) twins. Run each valid partner alongside its negative and compare the first diagnostic with the fixture expectation. [The audit](https://github.com/CathedralOS/Omega/pull/8468) records the 57 accepted paths and the Rust result for each.
+
 - **SELFHOST-LINUX-EMISSION-STORAGE.** Make `omega build --target linux_x86_64 source/application/build.omg` publish a runnable Omega-written compiler. At [#8405](https://github.com/CathedralOS/Omega/pull/8405) the full product passes source checking and publishes Psi. The native entry needs 14,903,528 bytes of stack on its deepest call path. Linux supplies 8,388,608 bytes, including 65,536 reserved for loader and host calls. The streaming build currently puts its 10 MiB code buffer in a local in [cli_live.omg](source/application/cli_live.omg). Preserve the supported emission capacity and the checked stack bound. Verify the resulting Linux compiler can run `batch-check` and build and run `samples/cli/arithmetic/led_mixer`.
 
 - **WINDOWS-PROGRAM-LAUNCH-STATUS.** Preserve the full `u32` exit status of a tool launched by a Build on Windows. Exercise the same granted tool in two modes on a Windows host. One mode exits normally with `0xC0000005` and must yield `Exited(0xC0000005)`. The other mode terminates with an unhandled access violation carrying the same code and must yield `AbnormalExit`. [Launch completion](wiki/spec/build/program_launch.md#completion) · [Windows launcher tests](source-rust/subsystems/compiler/build/evaluation/authority/program/tests/confined.rs)
@@ -113,9 +115,9 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 - **SAMPLE-SECTOR-REQUIRES-CONTRACT.** 55 failing samples. A session claimed this sector (requires-contract by family) on 2026-12-04. The families fail on different unproved facts, so work this one family at a time.
   - 55 samples: "cannot prove requires contract for call ...". Families: `machine_tuple_dispatch` 9, `nominal_loan_backing_cleanup` 9, `skipped_short_circuit_call` 9, `nested_array_element_projection` 8, and 11 more.
 
-- **SAMPLE-SECTOR-BITWISE-DISPATCH-ENTRY.** 78 failing samples. A session claimed this sector (bitwise, dispatch and hosted entry) on 2026-12-04.
+- **SAMPLE-SECTOR-BITWISE-DISPATCH-ENTRY.** 61 failing samples. A session claimed this sector (bitwise, dispatch and hosted entry) on 2026-12-04.
   - 29 samples: "not supported yet: cannot prove requires contract for call ...". Families: `signed_64bit_bitwise_and_mask_bound` 10, `unsigned_64bit_bitwise_or_bound` 10, `checked_asm_add_carry` 3, `signed_8bit_division_remainder_bound` 3, `checked_asm_flag_snapshot` 2, `runtime_count_index` 1.
-  - 26 samples: "unestablished storage: a dispatch selects no arm for a declared case". Families: `predicate_type_formation` 17, `contract_excluded_case` 9.
+  - 9 samples: "not supported yet: completion an empty scalar match". Families: `contract_excluded_case` 9. These are the intended-invalid twins: `extract_int<T>(v: Value<T>) -> T` lists only `Integer` with no `T == i32` in force, and typing owes "match does not cover its subject" for that generic body. They rejected (on a lowering refusal) until #8424 excluded the case from each closed application.
   - 23 samples: "hosted … exposes no arrival parameters, but … declares N visible parameters". Families: `installed_entry_storage` 19, `spectrometer_attribution` 2, `placed_entry_ram` 1, `zero_float_case_round` 1.
 
 - **SAMPLE-SECTOR-TERMINATION.** 72 failing samples. A session claimed this sector (asm and machine termination) on 2026-12-04.
@@ -143,9 +145,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 26 samples: "this value has scalar carrier … but the match's common result type requires …: there is no implicit scalar conversion at a receiving type". Families: `case_type_equation_recovery` 17, `case_dependent_default_domain` 9.
   - 8 samples: "not supported yet: expression cast to a type that is not a scalar". Families: `case_dependent_default_domain` 8.
 
-- **SAMPLE-SECTOR-SUSPENSION.** 29 failing samples. A session claimed this sector (suspension) on 2026-12-04.
-  - 29 samples: "call may suspend but its caller's suspends ceiling is false". Families: `nested_machine_invocation` 20, `suspension_transported_loan` 9.
-
 - **SAMPLE-SECTOR-AARCH64-ASSEMBLY.** 25 failing samples. A session claimed this sector (aarch64 targeting) on 2026-12-04. These programs contain AArch64 checked assembly and were checked for `linux_x86_64`; run them on an ARM64 target before treating them as defects.
   - 25 samples: "the … Build row: reachable machine … contains checked assembly that requires aarch64; the selected target is …". Families: `checked_asm_compare_preserves` 9, `checked_asm_arm_load` 8, `checked_asm_fence_contracts` 8.
 
@@ -159,8 +158,8 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 3 samples: "not supported yet: contract dynamic selection used as a static structural subject". Families: `partitioned_match_records` 1, `partitioned_scan_output` 1, `reborrowed_partition_output` 1.
   - 3 samples: "not supported yet: declaration proposition". Families: `named_proposition_roster` 1, `plural_named_witnesses` 1, `proposition_surface` 1.
 
-- **SAMPLE-SECTOR-ADDRESS-CASTS.** 2 failing samples. A session claimed this sector (address casts) on 2026-12-04.
-  - 2 samples: "not supported yet: expression cast to or from an address". Families: `address_model_package` 1, `exact_address_conversion` 1.
+- **SAMPLE-SECTOR-ADDRESS-CASTS.** 1 failing sample. A session claimed this sector (address casts) on 2026-12-04.
+  - `address_model_package`: `value as address` now checks. The package `model` then stops at "no `[]` declaration accepts collection `@[u8; 16]` and index `u64[in |numeric_policy|::Trapping]`". Its `read_word` indexes with a policy-qualified offset and recasts one borrowed byte to `@u64`, which [operand rules](wiki/spec/language/domains.md#operands) and [recasts](wiki/spec/layouts/recasts.md#shared-and-mutable-views) refuse, so the sample needs a valid read. With that read, package review refuses the public contract `offset <= 8` over a policy-qualified offset ("package review cannot retain the complete static, evidence or builtin arguments of this contract call").
 
 - **SAMPLE-SECTOR-UNCLAIMED.** 725 failing samples that no session has claimed. When you take a bullet, move it into its own sector item.
   - 18 samples: "storage is changed while a conflicting reference remains live (conflicting loans)". Families: `match_loan_last_use` 14, `reference_arrival_handoff` 2, `case_match_payload_loan` 1, `stamped_message_dispatch` 1.

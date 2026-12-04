@@ -1,102 +1,66 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="138" height="120" viewBox="0 0 138 120" role="img" aria-label="IDE Extension">
+<svg xmlns="http://www.w3.org/2000/svg" width="138" height="122" viewBox="0 0 138 122" role="img" aria-label="VS Code Extension">
   <defs>
-    <filter id="omega-nav-vscode-dark-glow-amber" x="-45%" y="-45%" width="190%" height="190%">
-      <feGaussianBlur stdDeviation="3.8" result="b1"/>
-      <feGaussianBlur stdDeviation="9.0" result="b2"/>
-      <feMerge>
-        <feMergeNode in="b2"/>
-        <feMergeNode in="b1"/>
-        <feMergeNode in="SourceGraphic"/>
-      </feMerge>
-    </filter>
-    <filter id="omega-nav-vscode-dark-glow-soft" x="-25%" y="-25%" width="150%" height="150%">
-      <feGaussianBlur stdDeviation="2.6" result="b"/>
-      <feMerge>
-        <feMergeNode in="b"/>
-        <feMergeNode in="SourceGraphic"/>
-      </feMerge>
-    </filter>
-    <filter id="omega-nav-vscode-dark-recess" x="-10%" y="-15%" width="120%" height="140%">
-      <feDropShadow dx="0" dy="2.2" stdDeviation="3.0" flood-color="#000000" flood-opacity="0.62"/>
-    </filter>
-    <linearGradient id="omega-nav-vscode-dark-stone-v" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#232d3e"/>
-      <stop offset="52%" stop-color="#1b2230"/>
-      <stop offset="100%" stop-color="#141923"/>
+    <linearGradient id="omega-nav-vscode-dark-stone" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#252f40"/>
+      <stop offset="55%" stop-color="#1a2230"/>
+      <stop offset="100%" stop-color="#121824"/>
     </linearGradient>
-    <linearGradient id="omega-nav-vscode-dark-column" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#0b0e14"/>
-      <stop offset="22%" stop-color="#36445c"/>
-      <stop offset="50%" stop-color="#232d3e"/>
-      <stop offset="78%" stop-color="#141923"/>
-      <stop offset="100%" stop-color="#0b0e14"/>
+    <linearGradient id="omega-nav-vscode-dark-plate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#192130"/>
+      <stop offset="100%" stop-color="#121824"/>
     </linearGradient>
-    <linearGradient id="omega-nav-vscode-dark-gold-h" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#9e6218" stop-opacity="0"/>
-      <stop offset="20%" stop-color="#e09f3e" stop-opacity="0.72"/>
-      <stop offset="50%" stop-color="#ffd98a" stop-opacity="0.95"/>
-      <stop offset="80%" stop-color="#e09f3e" stop-opacity="0.72"/>
-      <stop offset="100%" stop-color="#9e6218" stop-opacity="0"/>
-    </linearGradient>
-    <radialGradient id="omega-nav-vscode-dark-cobalt-glass" cx="50%" cy="40%" r="64%">
-      <stop offset="0%" stop-color="#5591ff"/>
-      <stop offset="46%" stop-color="#3570e0"/>
-      <stop offset="82%" stop-color="#193a87"/>
-      <stop offset="100%" stop-color="#0b1a47"/>
+    <radialGradient id="omega-nav-vscode-dark-glass" cx="50%" cy="38%" r="64%">
+      <stop offset="0%" stop-color="#2b5685"/>
+      <stop offset="58%" stop-color="#183457"/>
+      <stop offset="100%" stop-color="#0d1d33"/>
     </radialGradient>
-    <radialGradient id="omega-nav-vscode-dark-cobalt-spandrel" cx="50%" cy="50%" r="65%">
-      <stop offset="0%" stop-color="#3570e0"/>
-      <stop offset="65%" stop-color="#193a87"/>
-      <stop offset="100%" stop-color="#0b1a47"/>
-    </radialGradient>
-    <radialGradient id="omega-nav-vscode-dark-cobalt-halo" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="#fff2c6" stop-opacity="0.30"/>
-      <stop offset="32%" stop-color="#3570e0" stop-opacity="0.36"/>
-      <stop offset="70%" stop-color="#193a87" stop-opacity="0.12"/>
-      <stop offset="100%" stop-color="#0b1a47" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="omega-nav-vscode-dark-slate-glass" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#7992ba"/>
-      <stop offset="55%" stop-color="#344769"/>
-      <stop offset="100%" stop-color="#182338"/>
+    <linearGradient id="omega-nav-vscode-dark-spec" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="28%" stop-color="#ffffff" stop-opacity="0.14"/>
+      <stop offset="40%" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
     </linearGradient>
-    <linearGradient id="omega-nav-vscode-dark-silver-glass" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#e5eefb"/>
-      <stop offset="55%" stop-color="#9cb0cf"/>
-      <stop offset="100%" stop-color="#4a5c78"/>
-    </linearGradient>
-    <linearGradient id="omega-nav-vscode-dark-border-glass" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#51698f"/>
-      <stop offset="100%" stop-color="#1e2c45"/>
-    </linearGradient>
-    <radialGradient id="omega-nav-vscode-dark-amber-glass" cx="50%" cy="38%" r="68%">
-      <stop offset="0%" stop-color="#fff2c6"/>
-      <stop offset="48%" stop-color="#ffd98a"/>
-      <stop offset="85%" stop-color="#e09f3e"/>
-      <stop offset="100%" stop-color="#9e6218"/>
-    </radialGradient>
-    <linearGradient id="omega-nav-vscode-dark-omega-gold" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#fff4cc"/>
-      <stop offset="38%" stop-color="#f5bc51"/>
-      <stop offset="82%" stop-color="#f5bc51"/>
-      <stop offset="100%" stop-color="#cc821b"/>
-    </linearGradient>
-    <radialGradient id="omega-nav-vscode-dark-ruby-glass" cx="50%" cy="38%" r="65%">
-      <stop offset="0%" stop-color="#d4425d"/>
-      <stop offset="100%" stop-color="#611323"/>
-    </radialGradient>
+    <clipPath id="omega-nav-vscode-dark-arch-clip">
+      <path d="M 19 88 L 19 66 C 19 42 40 24 69 15 C 98 24 119 42 119 66 L 119 88 Z"/>
+    </clipPath>
   </defs>
-<defs><clipPath id="omega-nav-vscode-dark-gclip"><path d="M 20.00 90.00 L 20.00 68.00 C 20.00 38.32 47.44 22.42 69.00 15.00 C 90.56 22.42 118.00 38.32 118.00 68.00 L 118.00 90.00 Z"/></clipPath></defs>
-<style>.lbl { font-family: Georgia, 'Palatino Linotype', serif; font-weight: 600; }</style>
-<path d="M 9.00 117.00 L 9.00 68.00 C 9.00 32.72 42.60 13.82 69.00 5.00 C 95.40 13.82 129.00 32.72 129.00 68.00 L 129.00 117.00 Z" fill="url(#omega-nav-vscode-dark-stone-v)" stroke="#4e607d" stroke-width="0.95"/>
-<path d="M 15.00 92.00 L 15.00 68.00 C 15.00 35.52 45.24 18.12 69.00 10.00 C 92.76 18.12 123.00 35.52 123.00 68.00 L 123.00 92.00 Z" fill="#0b0e14" stroke="#07090d" stroke-width="0.65" opacity="0.65"/>
-<g clip-path="url(#omega-nav-vscode-dark-gclip)">
-  <path d="M 20.00 90.00 L 20.00 68.00 C 20.00 38.32 47.44 22.42 69.00 15.00 C 90.56 22.42 118.00 38.32 118.00 68.00 L 118.00 90.00 Z" fill="url(#omega-nav-vscode-dark-border-glass)"/><path d="M 29.00 90.00 L 29.00 68.00 C 29.00 43.36 51.40 30.16 69.00 24.00 C 86.60 30.16 109.00 43.36 109.00 68.00 L 109.00 90.00 Z" fill="url(#omega-nav-vscode-dark-slate-glass)" stroke="#090c12" stroke-width="1.1"/><line x1="69.0" y1="15" x2="69.0" y2="90" stroke="#090c12" stroke-width="0.85"/><line x1="21.0" y1="59.0" x2="117.0" y2="59.0" stroke="#090c12" stroke-width="0.85"/><circle cx="69.0" cy="44.0" r="12" fill="url(#omega-nav-vscode-dark-cobalt-glass)" stroke="#090c12" stroke-width="1.0"/><circle cx="69.0" cy="74.0" r="12" fill="url(#omega-nav-vscode-dark-cobalt-glass)" stroke="#090c12" stroke-width="1.0"/><circle cx="54.0" cy="59.0" r="12" fill="url(#omega-nav-vscode-dark-cobalt-glass)" stroke="#090c12" stroke-width="1.0"/><circle cx="84.0" cy="59.0" r="12" fill="url(#omega-nav-vscode-dark-cobalt-glass)" stroke="#090c12" stroke-width="1.0"/><rect x="53.0" y="43.0" width="32" height="32" rx="4" fill="url(#omega-nav-vscode-dark-cobalt-spandrel)" stroke="#e09f3e" stroke-width="0.8"/>
-  <polygon points="21.0,14 79.0,14 51.0,88 21.0,88" fill="#ffffff" opacity="0.08"/>
-</g>
-<path d="M 20.00 90.00 L 20.00 68.00 C 20.00 38.32 47.44 22.42 69.00 15.00 C 90.56 22.42 118.00 38.32 118.00 68.00 L 118.00 90.00 Z" fill="none" stroke="#090c12" stroke-width="1.2"/>
-<rect x="61.0" y="53.0" width="16" height="12" rx="1.5" fill="none" stroke="#ffd98a" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M 64.5 57.5 L 67.5 60.0 L 64.5 62.5 M 70.0 62.5 H 73.5" fill="none" stroke="#ffd98a" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-<rect x="9" y="88" width="120" height="28" fill="url(#omega-nav-vscode-dark-stone-v)" stroke="#4e607d" stroke-width="0.8"/>
-<line x1="15" y1="89.5" x2="123" y2="89.5" stroke="url(#omega-nav-vscode-dark-gold-h)" stroke-width="0.75"/>
-<text x="69.0" y="106" text-anchor="middle" class="lbl" font-size="10.2" letter-spacing="2.2" fill="#edf2f7">VSCODE</text>
+
+  <!-- Lightweight Gothic pointed-arch stone frame -->
+  <path d="M 10 90 L 10 64 C 10 36 35 16 69 6 C 103 16 128 36 128 64 L 128 90 Z" fill="url(#omega-nav-vscode-dark-stone)" stroke="#3f4f6b" stroke-width="1.05"/>
+  <path d="M 14.5 89 L 14.5 65 C 14.5 39 38 20 69 10.5 C 100 20 123.5 39 123.5 65 L 123.5 89" fill="none" stroke="#6e84a8" stroke-width="0.7" opacity="0.45"/>
+
+  <!-- Subtle apex gold diamond -->
+  <polygon points="69,5.5 71.8,9.0 69,12.5 66.2,9.0" fill="#ffe7a8" stroke="#d9a44a" stroke-width="0.6"/>
+
+  <!-- Stained-glass field -->
+  <g clip-path="url(#omega-nav-vscode-dark-arch-clip)">
+    <rect x="17" y="13" width="104" height="77" fill="url(#omega-nav-vscode-dark-glass)"/>
+    <g stroke="#0a0f18" stroke-width="0.95" opacity="0.34">
+        <line x1="24" y1="30" x2="84" y2="90"/>
+        <line x1="54" y1="16" x2="114" y2="76"/>
+        <line x1="114" y1="30" x2="54" y2="90"/>
+        <line x1="84" y1="16" x2="24" y2="76"/>
+    </g>
+    <!-- Soft diagonal daylight sheen -->
+    <rect x="17" y="13" width="104" height="77" fill="url(#omega-nav-vscode-dark-spec)"/>
+    <!-- Subtle inner arch shadow -->
+    <path d="M 19 88 L 19 66 C 19 42 40 24 69 15 C 98 24 119 42 119 66 L 119 88" fill="none" stroke="#0a0f18" stroke-width="3.2" opacity="0.32"/>
+    <!-- Calm translucent medallion backing so the icon reads effortlessly -->
+    <circle cx="69" cy="54" r="20.5" fill="#0e192e" fill-opacity="0.52" stroke="#d9a44a" stroke-width="0.95" stroke-opacity="0.78"/>
+    <!-- Crisp emblem -->
+    <g fill="none" stroke="#f7e6bd" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="54.5" y="44.0" width="29.0" height="20.0" rx="3.2" stroke-width="1.55" opacity="0.9"/>
+          <polyline points="60.5,50.5 65.0,54.0 60.5,57.5"/>
+          <line x1="68.5" y1="57.5" x2="76.5" y2="57.5"/>
+        </g>
+  </g>
+
+  <!-- Crisp glass rim & delicate gold fillet -->
+  <path d="M 19 88 L 19 66 C 19 42 40 24 69 15 C 98 24 119 42 119 66 L 119 88 Z" fill="none" stroke="#0a0f18" stroke-width="1.25" opacity="0.82"/>
+  <path d="M 17.2 88 L 17.2 65.5 C 17.2 40.5 39 22 69 13 C 99 22 120.8 40.5 120.8 65.5 L 120.8 88" fill="none" stroke="#d9a44a" stroke-width="0.6" opacity="0.62"/>
+
+  <!-- Clean architectural base sill & label -->
+  <rect x="10" y="88" width="118" height="27" rx="2.5" fill="url(#omega-nav-vscode-dark-plate)" stroke="#3f4f6b" stroke-width="1.0"/>
+  <line x1="12" y1="89.2" x2="126" y2="89.2" stroke="#d9a44a" stroke-width="0.7" opacity="0.65"/>
+  <path d="M44.26 105.68 40.85 98.14H42.28L44.7 104.12ZM44.26 105.68 44.19 104.65 46.94 98.11H47.65L44.81 104.43Q44.8 104.46 44.73 104.62Q44.66 104.78 44.57 104.98Q44.49 105.19 44.42 105.39Q44.36 105.58 44.35 105.68ZM46.64 98.85Q46.76 98.53 46.6 98.36Q46.44 98.19 46.23 98.19H46.14V98.08H48.34V98.19Q48.34 98.19 48.3 98.19Q48.25 98.19 48.25 98.19Q48.02 98.19 47.75 98.34Q47.49 98.49 47.32 98.85ZM42.57 98.85 41.17 98.85Q41.01 98.49 40.74 98.34Q40.48 98.19 40.24 98.19Q40.24 98.19 40.19 98.19Q40.15 98.19 40.15 98.19V98.08H43.06V98.19H42.97Q42.77 98.19 42.61 98.36Q42.46 98.53 42.57 98.85Z M53.25 97.93Q53.44 97.93 53.7 97.95Q53.96 97.97 54.22 98.01Q54.48 98.05 54.69 98.09Q54.9 98.12 54.98 98.16L54.92 99.48H54.82Q54.82 98.95 54.43 98.63Q54.05 98.32 53.46 98.32Q52.86 98.32 52.49 98.65Q52.12 98.97 52.11 99.43Q52.1 99.69 52.26 99.94Q52.41 100.19 52.71 100.41L54.76 102.01Q55.17 102.3 55.35 102.69Q55.53 103.09 55.51 103.55Q55.49 104.52 54.84 105.08Q54.2 105.65 53.09 105.65Q52.72 105.65 52.33 105.58Q51.93 105.51 51.6 105.38Q51.27 105.24 51.06 105.03Q51 104.83 51.01 104.54Q51.02 104.24 51.08 103.93Q51.15 103.62 51.26 103.39H51.35Q51.31 103.93 51.52 104.36Q51.74 104.8 52.16 105.04Q52.57 105.28 53.13 105.26Q53.77 105.24 54.17 104.88Q54.57 104.53 54.57 103.96Q54.57 103.65 54.42 103.39Q54.26 103.13 53.93 102.92L52 101.38Q51.54 101.07 51.35 100.64Q51.16 100.21 51.19 99.76Q51.21 99.26 51.46 98.84Q51.7 98.42 52.16 98.18Q52.61 97.93 53.25 97.93ZM54.99 98.04 54.98 98.26H53.94V98.04Z M65.95 102.4 65.95 104.15Q65.69 104.58 65.29 104.91Q64.88 105.25 64.31 105.45Q63.73 105.65 62.97 105.65Q61.76 105.64 60.84 105.17Q59.92 104.7 59.42 103.84Q58.91 102.98 58.91 101.78Q58.91 100.61 59.41 99.74Q59.91 98.88 60.83 98.41Q61.75 97.93 63.01 97.93Q63.83 97.93 64.48 98.12Q65.13 98.31 65.59 98.58L65.7 100.24H65.61Q65.35 99.25 64.66 98.78Q63.98 98.32 63.07 98.32Q62.19 98.32 61.54 98.74Q60.9 99.17 60.55 99.94Q60.2 100.71 60.2 101.76Q60.2 102.82 60.54 103.59Q60.89 104.37 61.51 104.81Q62.13 105.24 62.97 105.26Q63.75 105.26 64.35 104.99Q64.95 104.72 65.34 104.09Q65.72 103.46 65.86 102.4Z M73.45 97.93Q74.66 97.93 75.56 98.41Q76.46 98.88 76.96 99.75Q77.46 100.61 77.46 101.79Q77.46 102.96 76.96 103.83Q76.46 104.7 75.56 105.17Q74.66 105.65 73.45 105.65Q72.25 105.65 71.35 105.17Q70.45 104.7 69.95 103.83Q69.45 102.97 69.45 101.79Q69.45 100.62 69.95 99.75Q70.45 98.88 71.35 98.41Q72.25 97.93 73.45 97.93ZM73.45 105.26Q74.27 105.26 74.88 104.83Q75.48 104.4 75.81 103.62Q76.15 102.85 76.15 101.79Q76.15 100.73 75.81 99.96Q75.48 99.18 74.88 98.75Q74.27 98.32 73.45 98.32Q72.64 98.32 72.03 98.75Q71.43 99.18 71.1 99.96Q70.76 100.73 70.76 101.79Q70.76 102.85 71.1 103.62Q71.43 104.4 72.03 104.83Q72.64 105.26 73.45 105.26Z M84.51 98.08Q85.71 98.08 86.59 98.53Q87.47 98.99 87.96 99.82Q88.45 100.66 88.45 101.79Q88.45 102.92 87.96 103.75Q87.47 104.58 86.59 105.04Q85.71 105.5 84.51 105.5H82.1L82.09 105.11Q82.26 105.11 82.54 105.11Q82.83 105.11 83.16 105.11Q83.49 105.11 83.78 105.11Q84.07 105.11 84.26 105.11Q84.44 105.11 84.44 105.11Q85.27 105.11 85.88 104.7Q86.49 104.29 86.82 103.55Q87.16 102.8 87.16 101.79Q87.16 100.78 86.82 100.03Q86.49 99.29 85.88 98.88Q85.27 98.47 84.44 98.47Q84.44 98.47 84.25 98.47Q84.05 98.47 83.75 98.47Q83.44 98.47 83.1 98.47Q82.76 98.47 82.46 98.47Q82.16 98.47 81.99 98.47V98.08ZM82.77 98.08V105.5H81.6V98.08ZM81.63 104.73V105.5H80.78V105.39Q80.78 105.39 80.85 105.39Q80.92 105.39 80.92 105.39Q81.19 105.39 81.39 105.2Q81.58 105 81.6 104.73ZM81.63 98.85H81.6Q81.6 98.58 81.39 98.38Q81.19 98.19 80.92 98.19Q80.92 98.19 80.85 98.19Q80.79 98.19 80.79 98.19L80.78 98.08H81.63Z M93.74 98.08V105.5H92.57V98.08ZM96.56 105.1 96.7 105.5H93.7V105.1ZM96.14 101.65V102.04H93.7V101.65ZM96.63 98.08V98.48H93.7V98.08ZM97.28 103.54 96.73 105.5H94.8L95.18 105.1Q95.73 105.1 96.11 104.91Q96.49 104.72 96.75 104.36Q97.01 104.01 97.17 103.54ZM96.14 102.02V102.89H96.04V102.76Q96.04 102.46 95.83 102.25Q95.63 102.04 95.32 102.04V102.02ZM96.14 100.8V101.67H95.32V101.65Q95.63 101.64 95.83 101.43Q96.04 101.22 96.04 100.91V100.8ZM96.63 98.45V99.5H96.53V99.34Q96.53 98.96 96.29 98.72Q96.05 98.48 95.66 98.47V98.45ZM96.63 97.89V98.2L95.34 98.08Q95.57 98.08 95.83 98.05Q96.09 98.02 96.31 97.97Q96.54 97.93 96.63 97.89ZM92.6 104.73V105.5H91.75V105.39Q91.75 105.39 91.82 105.39Q91.89 105.39 91.89 105.39Q92.16 105.39 92.36 105.2Q92.56 105 92.57 104.73ZM92.6 98.85H92.57Q92.56 98.58 92.36 98.38Q92.16 98.19 91.89 98.19Q91.89 98.19 91.82 98.19Q91.76 98.19 91.76 98.19L91.75 98.08H92.6Z" fill="#eef3fa" aria-label="VSCODE"/>
 </svg>

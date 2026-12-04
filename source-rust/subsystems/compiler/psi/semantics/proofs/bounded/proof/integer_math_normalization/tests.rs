@@ -7,6 +7,92 @@ use semantic_vocabulary::{
 use std::slice::from_ref;
 use terminal_psi::{ProofNode, ProofRule};
 
+/// An exact cast between a count and an address changes the carrier and keeps
+/// the integer (counts_and_addresses.md: an exact conversion needs "positive
+/// evidence that the value fits", which the operation owes separately). Its
+/// lift is its operand's, so a cast that adds one is refused.
+#[test]
+fn an_exact_cast_between_a_count_and_an_address_keeps_its_mathematical_value() {
+    let address = IntegerType::supported_address_representation();
+    let count = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let wide = IntegerType::new(IntegerSign::Signed, 128).unwrap();
+    let a = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(address));
+    let n = ScalarTerm::value(ValueId::new(2).unwrap(), ScalarType::Integer(count));
+    let w = ScalarTerm::value(ValueId::new(3).unwrap(), ScalarType::Integer(wide));
+    let context = PropositionContext::from_value_types([
+        (ValueId::new(1).unwrap(), ScalarType::Integer(address)),
+        (ValueId::new(2).unwrap(), ScalarType::Integer(count)),
+        (ValueId::new(3).unwrap(), ScalarType::Integer(wide)),
+    ])
+    .unwrap();
+    let math = |term: &ScalarTerm| IntegerMathTerm::embed(term.clone()).unwrap();
+    let round_trip = ScalarTerm::integer_exact_cast(
+        address,
+        count,
+        ScalarTerm::integer_exact_cast(count, address, n.clone()).unwrap(),
+    )
+    .unwrap();
+    let cases = [
+        (
+            ScalarTerm::integer_exact_cast(count, address, n.clone()).unwrap(),
+            math(&n),
+        ),
+        (
+            ScalarTerm::integer_exact_cast(address, count, a.clone()).unwrap(),
+            math(&a),
+        ),
+        (
+            ScalarTerm::integer_exact_cast(wide, address, w.clone()).unwrap(),
+            math(&w),
+        ),
+        (
+            ScalarTerm::integer_exact_cast(address, wide, a.clone()).unwrap(),
+            math(&a),
+        ),
+        (round_trip, math(&n)),
+    ];
+    for (cast, expected) in cases {
+        assert_eq!(lift_exact_integer_term(&cast), Some(expected.clone()));
+        let embedded = math(&cast);
+        let equality = |mut left, mut right| {
+            if left > right {
+                std::mem::swap(&mut left, &mut right);
+            }
+            Proposition::IntegerMathEqual(left, right)
+        };
+        let rule = ProofRule::Primitive(terminal_psi::PrimitiveJudgment::ClosedIntegerRelation);
+        let goal = equality(embedded.clone(), expected.clone());
+        let proof = ProofNode {
+            conclusion: goal.clone(),
+            rule: rule.clone(),
+        };
+        check_certificate(&context, &goal, &[], &[], &proof).unwrap();
+        let wrong = equality(
+            embedded,
+            IntegerMathTerm::Add(
+                Box::new(expected),
+                Box::new(IntegerMathTerm::literal(IntegerValue::Unsigned(1))),
+            ),
+        );
+        let forged = ProofNode {
+            conclusion: wrong.clone(),
+            rule,
+        };
+        assert!(check_certificate(&context, &wrong, &[], &[], &forged).is_err());
+    }
+    // No exact conversion relates an address to an unbounded integer, so a
+    // term spelled that way has no lift.
+    let unbounded = IntegerType::unbounded(IntegerSign::Unsigned);
+    assert!(
+        lift_exact_integer_term(&ScalarTerm::IntegerExactCast {
+            source_type: address,
+            target_type: unbounded,
+            operand: Box::new(a),
+        })
+        .is_none()
+    );
+}
+
 #[test]
 fn exact_address_arithmetic_preserves_its_typed_mathematical_value() {
     let address = IntegerType::supported_address_representation();

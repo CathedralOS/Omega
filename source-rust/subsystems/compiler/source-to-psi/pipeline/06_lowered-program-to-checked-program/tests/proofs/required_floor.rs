@@ -519,6 +519,38 @@ machine main() { _ = remainder(2u257, 2u257); }";
 }
 
 #[test]
+fn signed_remainder_uses_both_ends_of_the_divisor_interval() {
+    for negative in [false, true] {
+        let program = |magnitude: i32| {
+            let (lower, upper, divisor) = if negative {
+                (-magnitude, -2, -3)
+            } else {
+                (2, magnitude, 3)
+            };
+            format!(
+                "machine bounded(value: i257, divisor: i257) -> i257
+requires {lower}i257 <= divisor
+requires divisor <= {upper}i257
+ensures -4i257 <= result
+ensures result <= 4i257
+{{ value % divisor }}
+machine main() {{ _ = bounded(-10i257, {divisor}i257); }}"
+            )
+        };
+        Program::of(&program(5)).judged_floor_only().accepted();
+        let refusal = Program::of(&program(6)).judged_floor_only().rejected();
+        assert_eq!(refusal.unproved.len(), 2, "{refusal:?}");
+        assert!(
+            refusal
+                .unproved
+                .iter()
+                .all(|error| error.starts_with("NormalGuarantee")),
+            "{refusal:?}"
+        );
+    }
+}
+
+#[test]
 fn wide_right_shift_maps_the_operands_upper_bound() {
     let source = "machine half(x: u257, limit: u257) -> u257
 requires x <= limit
@@ -529,6 +561,28 @@ machine main() { _ = half(2u257, 2u257); }";
     Program::of(source).judged_floor_only().accepted();
     let loose = source.replace("7072845824u257", "7072845826u257");
     let refusal = Program::of(&loose).judged_floor_only().rejected();
+    assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
+    assert!(
+        refusal.unproved[0].starts_with("NormalGuarantee"),
+        "{refusal:?}"
+    );
+}
+
+#[test]
+fn a_wide_right_shift_uses_the_runtime_count_interval() {
+    let program = |minimum| {
+        format!(
+            "machine half(x: u257, count: u257) -> u257
+requires x <= 1361129467683753853853498429727072845824u257
+requires count >= {minimum}u257
+requires count <= 2u257
+ensures result <= 680564733841876926926749214863536422912u257
+{{ x >> count }}
+machine main() {{ _ = half(12u257, 1u257); }}"
+        )
+    };
+    Program::of(&program(1)).judged_floor_only().accepted();
+    let refusal = Program::of(&program(0)).judged_floor_only().rejected();
     assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
     assert!(
         refusal.unproved[0].starts_with("NormalGuarantee"),

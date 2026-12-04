@@ -1,9 +1,7 @@
 # macOS application publication
 
-This is the required contract; MACOS-APPLICATION-PUBLICATION in
-[TASKS.md](../../../TASKS.md) tracks implementation. A flat executable can open
-a window: bundling is delivery, not GUI execution authority.
-[Component publication](component_publication.md) owns the separate
+A flat executable can open a window: bundling is delivery, not GUI execution
+authority. [Component publication](component_publication.md) owns the separate
 native/installed-product boundary.
 
 ## Intent and deliverable
@@ -36,8 +34,7 @@ a hosted console/GUI class.
 
 One validated application name supplies both the executable leaf and the `.app`
 basename. Reject invalid path components rather than running ad-hoc sanitizers
-or deriving names from source folders. This replaces the universal
-`omega-program` filename.
+or deriving names from source folders.
 
 An authored identifier supplies the GUI CodeDirectory signing identity and
 `CFBundleIdentifier`. `builder.identifier` is an ordinary `@[u8]` field
@@ -61,7 +58,7 @@ ad-hoc label (neither globally unique nor rename-stable).
 
 ## Assembly
 
-For `window-app`, the complete v1 tree is:
+For `window-app`, the complete bundle tree is:
 
 ```text
 window-app.app/
@@ -74,7 +71,7 @@ The plist sets package type `APPL`, `CFBundleExecutable` to the executable
 leaf, `CFBundleName` to the application name, and `CFBundleIdentifier` to the
 retained realization identity. Encoding, key order, and escaping are fixed, with
 no timestamps or ambient facts. Publication cannot replace the signed
-identifier.
+identifier and never changes the application's working directory silently.
 
 Realization and publication may run in separate invocations or on different
 machines. Carry artifact-bound realization inputs and publication metadata in
@@ -106,22 +103,6 @@ exposes neither a package nor an executable path.
 Ad-hoc executable signing does not sign the external plist, and package
 consistency proves neither distribution signing nor authenticity. Keep
 execution-required ad-hoc signing; credential-backed signing, notarization, and
-installation are separate operations with separate authority. Future external
-assemblers may produce untrusted contents that the publisher validates, while v1
-uses an internal publisher with no extension framework.
-
-## Bounded acceptance
-
-V1 ships only the executable and plist, with no resources. Validate procedural
-`window_app`, `window_demo`, and `windowed_calculator` on macOS after adding
-identifiers and reported-path consumers; source inspection is not a runtime
-pass. `image_viewer` is deferred because working-directory-relative BMP access
-needs resource inclusion and bundle-relative lookup—copying resources alone
-cannot fix it. Never change the process directory silently or claim Finder
-coverage for that sample.
-
-Cover deterministic assembly, identifier enforcement, Windows/console/Terminal
-and retained-native stops, cross-invocation publication without frontend state,
-identifier/plist/executable/path/shape tampering, partial output, unchanged flat
-v1 digests, and both checked paths. Report unavailable macOS runtime coverage
-explicitly.
+installation are separate operations with separate authority. External
+assemblers, if used, produce untrusted contents that the publisher validates;
+publication uses no extension framework.

@@ -36,7 +36,7 @@ machine exercise(main: @mutable Main) {
     transition { _ -> start(main) }
     machine start(main: @mutable Main) {
         let view: @[Entry] = @main.entries[..];
-        transition walk(main, view, 0) == 4 {
+        transition (walk(main, view, 0u64 as + |numeric_policy|::Wrapping) as - |numeric_policy|::Wrapping) == 4 {
             true -> pass(main),
             _ -> fail(main)
         }

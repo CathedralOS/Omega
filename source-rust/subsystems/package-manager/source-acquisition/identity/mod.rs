@@ -23,8 +23,6 @@ conflate transport syntax with authenticated source content.
 - Authenticated commit/tree and content resolutions: `resolution`
 */
 
-use sha2::{Digest, Sha256};
-
 macro_rules! domain_digest {
     ($name:ident, $domain:expr) => {
         #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -70,18 +68,20 @@ pub use local::{
 };
 pub use resolution::{GitCommitId, GitObjectIdAlgorithm, GitTreeId, ImmutableSourceResolution};
 
-pub(super) fn hash_field(hasher: &mut Sha256, bytes: &[u8]) {
-    hasher.update((bytes.len() as u64).to_be_bytes());
+pub(super) fn hash_field(hasher: &mut blake3::Hasher, bytes: &[u8]) {
+    hasher.update(&(bytes.len() as u64).to_be_bytes());
     hasher.update(bytes);
 }
 
-pub(super) fn hash_optional_field(hasher: &mut Sha256, bytes: Option<&[u8]>) {
+pub(super) fn hash_optional_field(hasher: &mut blake3::Hasher, bytes: Option<&[u8]>) {
     match bytes {
         Some(bytes) => {
-            hasher.update([1]);
+            hasher.update(&[1]);
             hash_field(hasher, bytes);
         }
-        None => hasher.update([0]),
+        None => {
+            hasher.update(&[0]);
+        }
     }
 }
 

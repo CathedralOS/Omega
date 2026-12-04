@@ -1,18 +1,15 @@
 # Checked assembly
 
-Named decision: `checked-assembly-machine-bodies`, settled 2026-10-29. Assembly
-machines use an explicit assembly body language under ordinary checked machine
-contracts, with nested assembly machines naming the basic blocks of one checked
-control-flow graph. This refines `checked-assembly-label-contracts`; colon labels
-and implicit inter-block fall-through are retired. Assembly has no weaker,
-asm-only proof system.
+Assembly machines use an explicit assembly body language under ordinary checked
+machine contracts, with nested assembly machines naming the basic blocks of one
+checked control-flow graph. Assembly has no weaker, asm-only proof system.
 
 `asm machine` declares an assembly-bodied machine, and `asm { ... }` embeds a
 checked assembly region in ordinary Omega code. The compiler parses both for the
 selected target instead of treating them as opaque text or bytes. Every accepted
 instruction has a compiler-owned contract; unknown instructions and raw emitted
 bytes reject. Prebuilt blobs are admitted foreign provider artifacts, not inline
-assembly. There is no compatibility `ForeignBinding::Instruction` form.
+assembly.
 
 Under [embedded interpretation](../build/embedding.md), supported instructions
 run their catalog semantics against ordinary values, storage, and an explicit

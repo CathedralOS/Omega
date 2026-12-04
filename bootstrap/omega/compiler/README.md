@@ -41,6 +41,13 @@ The [typechecker regression](../../../tests/bootstrap/independent/kernel_typing.
 adds the complete typing module. Its [driver](../../../tests/fixtures/bootstrap/kernel_terms/pass/typing/main.omg)
 checks a constructor against its type and requires the unbound-variable error
 when inferring a variable in an empty context.
+The [inductive regression](../../../tests/bootstrap/independent/kernel_inductive.py)
+adds the complete inductive checker. Its [driver](../../../tests/fixtures/bootstrap/kernel_terms/pass/inductive/main.omg)
+checks the two-constructor Nat family and requires the empty block to fail.
+The [signature regression](../../../tests/bootstrap/independent/kernel_signature.py)
+adds prefix signature checking. Its [driver](../../../tests/fixtures/bootstrap/kernel_terms/pass/signature/main.omg)
+checks the transitive assumption mask and rejects a declaration whose type
+refers to an unavailable declaration.
 The [quotient regression](../../../tests/bootstrap/independent/kernel_quotient.py)
 constructs all twenty quotient declarations. It checks that each has a type and
 that exactly the seven axiom declarations omit a body.
@@ -135,10 +142,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,728,219 bytes with SHA-256
-`e6ced563e1cd8b37c0f210faa61aadcb17acd51c43c1db5627ca9e41d07e03e5`.
+The manifest materializes 1,761,699 bytes with SHA-256
+`74fb1a31002c222054411d3ba6ea8acc7d2da9440f838ab195683064eae26265`.
 The manifest itself is 10,563 bytes, SHA-256
-`13955df3a868943e9bf9d35892506d1f08ecbbba10a15003d35fc441af546e67`;
+`e46908db4931bb1c9d7fb551400f20c570abe52a7806ea9152fea147a2c9264f`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -168,11 +175,12 @@ Alpha emission. When that tree fills, it retries with file-local arenas and a
 shared declaration directory. For multi-file inputs of at least 256 KiB it can
 index each file first. It keeps that result when the counted expressions or
 path members exceed the pooled table's capacity. Otherwise it uses the ordinary
-pooled parse, including its usual diagnostic order. With file-local arenas,
-the first eight files can reuse their parsed bodies across
-checking and emission. Each load sees the current whole-program declaration
-headers. Later files and files using compacted parameter slots are parsed on
-demand. The compiler releases retained syntax on success and refusal. A single
+pooled parse, including its usual diagnostic order. If all files fit the
+eight retained slots, the first load assigns program-wide declaration ordinals
+to their indexed syntax. Expressions, type references and statement handles
+stay file-local. Larger source sets populate the same cache on demand for the
+first eight files. Each load sees the latest program-wide declaration headers.
+Later files and files using compacted parameter slots are parsed on demand. The compiler releases retained syntax on success and refusal. A single
 file retains its original resource diagnostic. Free machines may take or return by-value scalars, records or sums,
 and may contain nested states. A [returned shared slice](../../../tests/bootstrap/independent/returned_views.py)
 can borrow quoted image bytes or the signature’s single shared reference input.
@@ -299,6 +307,11 @@ machines may use plain unsigned `u1` through `u32`, `i32`, `u64`, `bool`, `u32 i
 and Unit results. Omitted results independently mean Unit; a nested declaration
 never inherits its enclosing machine's result. Initialized and zero-established
 locals retain their declared types, and mutable bindings permit checked stores.
+A named record binding on a copyable value evaluates its initializer into one
+local. Each bound field reads that snapshot at its checked layout offset.
+The checker requires full field coverage or an explicit rest. Linear moves still
+require ownership checking before the bootstrap compiler can emit them.
+[Record binding controls](../../../tests/bootstrap/independent/record_bindings.py)
 It supports
 resolved ordinary free calls, nested argument calls, scalar comparisons,
 short-circuit Boolean operations, and parameterized same-owner tail transfers.
@@ -679,6 +692,17 @@ field ID. That field retains the resolved element type and logical count after
 the compiler releases the declaring file's syntax. Layout, indexed access and
 borrowed byte ranges all consult those same two values.
 
+A fixed-array store captures the address before checking its right-hand side.
+The captured backing remains available for shared reads through the store.
+The checker refuses a conflicting mutable borrow of the same backing.
+[Indexed store controls](../../../tests/bootstrap/independent/indexed_guard_values.py)
+
+Exact shifts check the original count against the shifted value's width.
+For a left shift the checker also bounds the significant bits of the result.
+These bounds can discharge a later exact narrowing. Unsigned complement uses
+the operand's own width, including for non-power-of-two carriers.
+[Word operation controls](../../../tests/bootstrap/independent/exact_word_operations.py)
+
 Records retain declaration identity, field qualification and copy/affine
 multiplicity. In the private Alpha layout, a scalar cell occupies one
 eight-byte word. A fixed array of plain `u8` stores one byte per element.
@@ -1004,6 +1028,15 @@ separate the cast from the comparison. A leading lifetime list
 belongs to its named constructor. Both closers in `>>` keep their own positions
 in type syntax. Generic layout and substitution still require resolution.
 [Type syntax tests](../../../tests/bootstrap/interpreted/omega-parser/main.epsilon)
+
+Machine, state and trait signatures retain `suspends` and `suspends?` as
+distinct clauses. Scalar construction reports incomplete at an unsupported
+suspension clause. Opaque data such as `ReadyActivation` uses the ordinary
+ordered lifetime, type and const parameter list before its multiplicity.
+Records and sums retain `[linear]` on the declaration. The scalar constructor
+reports incomplete when a layout would require exactly-once ownership checks.
+The [multiplicity controls](../../../tests/bootstrap/independent/data_multiplicity.py)
+exercise a copyable record, both linear shapes and conflicting properties.
 
 In `Supply::<Role>::profile::<Handler>(storage)`, the receiver is the
 applied type `Supply<Role>`. The call selects `profile` and owns the single

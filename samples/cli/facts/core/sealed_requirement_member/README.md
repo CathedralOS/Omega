@@ -5,6 +5,10 @@ Both require each input to be between 0 and 50 and promise a result between
 0 and 100. `probe` selects `Selected` explicitly when calling generic `apply`.
 The inline member and `add` keep distinct machine identities.
 
+`add` declares the edge `satisfies Sum::combine`, so calling it by name routes
+through that requirement. `Sum::combine` may block, so the inline member writes
+`blocks? add(left, right)`.
+
 Owning tasks: **STATIC-MACHINE-MIGRATION**, replacing old member-to-machine
 assignments with ordinary inline calls; and Build-owned target selection,
 replacing target prefixes with explicit Build selections, in

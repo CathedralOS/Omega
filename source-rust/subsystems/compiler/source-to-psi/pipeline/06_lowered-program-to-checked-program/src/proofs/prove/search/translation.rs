@@ -267,7 +267,8 @@ impl<'a> Prover<'a> {
             }
             ScalarTerm::WrappingIntegerAdd { .. }
             | ScalarTerm::WrappingIntegerSubtract { .. }
-            | ScalarTerm::ExactIntegerDivide { .. } => {
+            | ScalarTerm::ExactIntegerDivide { .. }
+            | ScalarTerm::ExactIntegerRemainder { .. } => {
                 return self
                     .four_corner_definition(axiom, subject, integer, expression, direction)
                     .or_else(|| self.chain_step(axiom, subject, integer, expression, direction));
@@ -293,10 +294,11 @@ impl<'a> Prover<'a> {
             ScalarTerm::IntegerWiden { .. } | ScalarTerm::IntegerExactCast { .. } => {
                 return self.cast_bound(axiom, subject, integer, expression, direction);
             }
-            ScalarTerm::ExactIntegerShiftLeft { value, count, .. } => {
+            ScalarTerm::ExactIntegerShiftLeft { .. }
+            | ScalarTerm::ExactIntegerShiftRight { .. } => {
                 return self
                     .chain_step(axiom, subject, integer, expression, direction)
-                    .or_else(|| self.shifted(axiom, subject, integer, value, count, direction));
+                    .or_else(|| self.shifted(axiom, subject, integer, expression, direction));
             }
             _ => return self.chain_step(axiom, subject, integer, expression, direction),
         };
@@ -364,7 +366,8 @@ impl<'a> Prover<'a> {
 
     /// Bounds an operation whose kernel route takes both lower and upper
     /// bounds of both operands (`Exact`/`Wrapping`/`Saturating` multiply,
-    /// `Wrapping` add/subtract, and constant-sign `Exact` divide).
+    /// `Wrapping` add/subtract, and exact divide/remainder with a divisor
+    /// of known sign).
     fn four_corner_definition(
         &mut self,
         axiom: usize,
@@ -381,7 +384,8 @@ impl<'a> Prover<'a> {
         | ScalarTerm::SaturatingIntegerMultiply { left, right, .. }
         | ScalarTerm::WrappingIntegerAdd { left, right, .. }
         | ScalarTerm::WrappingIntegerSubtract { left, right, .. }
-        | ScalarTerm::ExactIntegerDivide { left, right, .. }) = expression
+        | ScalarTerm::ExactIntegerDivide { left, right, .. }
+        | ScalarTerm::ExactIntegerRemainder { left, right, .. }) = expression
         else {
             return None;
         };
@@ -430,6 +434,11 @@ impl<'a> Prover<'a> {
                 right,
             }
             | ScalarTerm::ExactIntegerDivide {
+                scalar_type,
+                left,
+                right,
+            }
+            | ScalarTerm::ExactIntegerRemainder {
                 scalar_type,
                 left,
                 right,
@@ -504,37 +513,19 @@ impl<'a> Prover<'a> {
         self.transported(axiom, *id, integer, image, direction)
     }
 
-    /// A bound on the output of an exact left shift whose count is a value
-    /// no earlier result equation fixes to a literal, so `chain_step` has
-    /// no landing for it. The count is then known only from a hypothesis
-    /// (an entry `requires`, a guard, a callee `ensures`) or its own bound:
-    /// the kernel bounds the mathematical shift from the value's bound and
-    /// that knowledge (`shift_left_image`), and the bound is carried onto
-    /// the output through the result equation, as for a product.
-    pub(in crate::proofs::prove) fn shifted(
+    /// Carry the checked bound of a shift expression onto its named result.
+    fn shifted(
         &mut self,
         axiom: usize,
         subject: &ScalarTerm,
         integer: IntegerType,
-        value: &ScalarTerm,
-        count: &ScalarTerm,
+        expression: &ScalarTerm,
         direction: Direction,
     ) -> Option<Bound> {
         let ScalarTerm::Value { id, .. } = subject else {
             return None;
         };
-        let leaf = |term: &ScalarTerm| match term {
-            ScalarTerm::Value {
-                id,
-                scalar_type: ScalarType::Integer(source_type),
-            } => Some(IntegerMathTerm::MathValue {
-                source_type: *source_type,
-                value: *id,
-            }),
-            _ => None,
-        };
-        let (value, count) = (leaf(value)?, leaf(count)?);
-        let image = self.shift_left_image(&value, &count, direction).ok()?;
+        let image = self.shift_image(expression, direction).ok()?;
         self.transported(axiom, *id, integer, image, direction)
     }
 

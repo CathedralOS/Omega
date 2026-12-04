@@ -631,6 +631,8 @@ data OmegaMachineClauseKind {
     case Reaches;
     case MayCrash;
     case MustCrash;
+    case MaySuspend;
+    case MustSuspend;
     case Blocks;
     case BlocksFalse;
     case Terminates;
@@ -768,7 +770,20 @@ data OmegaAssignmentStatementSyntax {
     end: i32;
 }
 
+data OmegaLocalPatternPhase {
+    case Outside;
+    case Fields;
+    case Initializer;
+}
+
+data OmegaLocalBindingRole {
+    case Declared;
+    case Subject(pattern: OmegaPatternSyntax);
+    case Field(subject: i32, pattern_field: i32);
+}
+
 data OmegaLocalDataStatementSyntax {
+    role: OmegaLocalBindingRole;
     arm_scope: i32;
     name: OmegaRelativeSpan;
     type_reference: i32;
@@ -918,6 +933,7 @@ data OmegaBinaryExpressionSyntax {
 }
 
 data OmegaUnaryOperatorKind {
+    case Move;
     case BitwiseNot;
     case LogicalNot;
     case Negate;
@@ -1698,6 +1714,9 @@ data OmegaParser {
     local_data_type_reference: i32;
     local_data_has_initial_value: i32;
     local_data_initial_value: i32;
+    local_pattern_phase: OmegaLocalPatternPhase;
+    local_pattern: OmegaPatternSyntax;
+    enclosing_pattern: OmegaPatternSyntax;
     local_data_end: i32;
     cast_value_expression: i32;
     cast_result_consumer: OmegaExpressionConsumer;

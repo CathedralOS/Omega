@@ -1426,8 +1426,8 @@ defined by an operation the rules give no exact interval is unproved whether
 or not the program is right, so its cause is `NoRuleForGoalForm` and the
 route's verdict is `Incomplete`: the second and third items below, and any
 goal on an exclusive or, a bitwise and, or or not, a wrapping or saturating
-operation, or a quotient, remainder or right shift whose divisor or count no
-literal or earlier equation fixes. The dependence is read from the result
+operation, or a quotient or remainder whose divisor bounds do not establish
+a usable range. The dependence is read from the result
 equations of the values the goal names, never from how a search ended, and
 it follows an inferred input or result across a call (`Unreached`): a formal
 whose inferred condition describes such an actual, and the result of a
@@ -1442,8 +1442,7 @@ One case of the second kind is proved instead: a remainder by a divisor
 whose own bounds fix it to one literal (`divisor >= 16 && divisor <= 16`)
 takes the kernel's bound of the remainder by that literal spelled in place,
 carried onto the result through its equation and the proved `divisor == 16`
-(`remainder_by_fixed_divisor`). The kernel has no in-place form for a
-quotient or a right shift, so those stay unreached.
+(`remainder_by_fixed_divisor`).
 
 - *A contradiction between two order facts when neither is a taken guard.*
   Two bare facts `low <= high` and `high < low` (two `requires`, or a
@@ -1467,11 +1466,15 @@ quotient or a right shift, so those stay unreached.
 - *A relation through a multiply.* `value * value >= value` for
   `value >= 1`; beyond the floor, which propagates ranges only
   (`pass/arithmetic/nonlinear_square_positive_operand_exit`).
-- *A quotient or right shift by an operand fixed by its bounds.* The
-  endpoint chain lands a divisor or count only on an earlier result
-  equation `value == literal`, so a quotient or right shift by
-  `divisor >= 3 && divisor <= 3` is unreached. Transport lands such an
-  operand (below), but the chain does not consult it.
+An exact remainder by a divisor of known nonzero sign takes both operands'
+bounds. The kernel intersects the limits from the dividend's sign and
+magnitude with the greatest divisor magnitude minus one. It refuses intervals
+that include zero or allow the signed minimum with a divisor of `-1`.
+
+A shift by a runtime count takes its image from the value and count bounds.
+The kernel chooses the count that gives the weakest bound for the requested
+direction. The result equation carries the checked bound to the value it
+defines. A signed right shift extends the sign bit.
 
 A value whose two literal bounds meet is that literal ("An operand's bounds
 are the tightest literal bounds order reasoning gives it"), and transport
@@ -1603,7 +1606,7 @@ directly.
 `Discharge::operation_seals` turns each discharged `OperationSafety`
 obligation into a `terminal_codec::ObligationEvidenceSeal`: the obligation's
 machine and identity, its goal, the hypotheses and the certificate, and a
-SHA-256 fingerprint over their canonical encoding. Only that kind becomes an
+BLAKE3 fingerprint over their canonical encoding. Only that kind becomes an
 accepted fact in Omega 00. The caller hands the seals to Omega 00 with
 `lower_module_with_evidence`, the only way to attach them.
 
@@ -2246,3 +2249,14 @@ The prover's transport takes any proved definition of a Boolean value, not
 only an operation's result equation, and a goal whose transported denotation
 is `Truth` or a known fact closes by the same rule. A join on a cycle gets
 no predicate: cyclic cuts need induction, which this checker does not do.
+
+A callee guarantee `result == expression` over the call's own result is a
+definition of that result, like an operation's result equation
+(`is_definition` in [knowledge_index.rs](src/discharge/knowledge_index.rs)).
+The prover receives it with the operation equations, so two calls with the
+same guarantee and the same arguments return values it knows are equal, and a
+bound on one is a bound on the other. A domain's operators are such calls:
+`a + b >= 0 && a + b < 200` over `Wrapping` values calls the comparison
+machines in different blocks, and the `&&` join restates each result through
+its guarantee when the result itself is out of the join's scope. A result the
+join can still name keeps its own name.

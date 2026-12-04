@@ -61,6 +61,12 @@ pub(crate) fn parse_transition_block_target_with_bindings<'tokens, 'source>(
     ))
 }
 
+/// A bare machine name with arguments names the arm's successor. A call
+/// qualified by a trait, an implementation parameter or a record is an
+/// ordinary call whose value the arm yields: its qualifier selects a
+/// requirement, which only the expression route resolves once specialization
+/// closes the parameter (generics.md, "Each invocation of a static callable
+/// argument becomes a direct selected call after specialization").
 fn classify_transition_target_handle(
     syntax_trees: &mut SyntaxTrees,
     expression: ExpressionHandle,
@@ -72,7 +78,7 @@ fn classify_transition_target_handle(
                 && call.target_is_static
                 && call.machine_arguments.is_empty()
                 && let Some(receiver) = syntax_trees.expression_identifier_path(call.receiver)
-                && receiver.len() <= 1 =>
+                && receiver.is_empty() =>
         {
             TransitionTargetNode::Named(expression)
         }

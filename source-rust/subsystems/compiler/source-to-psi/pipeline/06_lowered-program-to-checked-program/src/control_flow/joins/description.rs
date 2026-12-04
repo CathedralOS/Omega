@@ -236,14 +236,31 @@ pub(super) fn describe(
                     Proposition::Equal(_, ScalarTerm::StructuralRead { .. })
                 ))
     };
+    // A callee's guarantee `result == expression` defines the call's result
+    // just as an operation's equation defines its own. `a >= 0 && a < 200`
+    // over a domain's comparison machines lowers to calls in different
+    // blocks, and the join can only restate their results through these
+    // equations. A result the join can still name stays under its own name,
+    // so later proofs keep citing the facts already stated about it. Every
+    // arrival still proves the predicate built from them.
+    let call_result_equation = |justification: &Justification, proposition: &Proposition| {
+        matches!(justification, Justification::CalleeGuarantee { .. })
+            && matches!(proposition, Proposition::Equal(ScalarTerm::Value { id, .. }, _)
+                if matches!(
+                    tables.values.get(*id).map(|row| row.origin),
+                    Some(ValueOrigin::Operation(_))
+                ) && !available_value(lowered, tables, dominating_bindings, join.id, *id))
+    };
     let mut equations: Vec<&Proposition> = available
         .iter()
         .filter(|(justification, proposition, _)| {
-            matches!(justification, Justification::OperationSemantics(_))
+            (matches!(justification, Justification::OperationSemantics(_))
+                || call_result_equation(justification, proposition))
                 && matches!(
                     proposition,
                     Proposition::Equal(subject @ ScalarTerm::Value { .. }, definition)
                         if (matches!(subject.scalar_type(), ScalarType::Boolean | ScalarType::Integer(_))
+                            || matches!(definition, ScalarTerm::IeeeFloatLiteral(_))
                             || entry_content(definition))
                             && !visible_as_itself(subject, proposition)
                 )
@@ -443,6 +460,54 @@ pub(super) fn describe(
         // A preceding join's result becomes this join's formal on this
         // exact edge. Its predicate follows that identity too, rather than
         // being discarded for naming the preceding result.
+        let denotation = rename(&denotation, &renaming);
+        parts.push(project(&denotation, &mut |atom| {
+            in_scope(atom).then(|| atom.clone())
+        }));
+    }
+    // A branch this edge follows decides a Boolean that a callee returned.
+    // The callee's guarantee states what that result implies, so the edge
+    // also knows the conclusion. The result itself may not cross the join,
+    // but the conclusion can once its operands are restated in scope.
+    for (justification, proposition, path) in &available {
+        if !*path || in_scope(proposition) {
+            continue;
+        }
+        let conclusion = match proposition {
+            Proposition::Implication {
+                premise,
+                conclusion,
+            } if available
+                .iter()
+                .any(|(_, known, _)| known == premise.as_ref()) =>
+            {
+                (**conclusion).clone()
+            }
+            // A guarantee may instead equate the result with a comparison.
+            // The decided literal then states that comparison's outcome.
+            Proposition::Equal(result @ ScalarTerm::Value { .. }, meaning)
+                if matches!(justification, Justification::CalleeGuarantee { .. })
+                    && result.scalar_type() == ScalarType::Boolean =>
+            {
+                let decided = available.iter().find_map(|(_, known, _)| match known {
+                    Proposition::Equal(subject, literal @ ScalarTerm::Boolean(_))
+                        if subject == result =>
+                    {
+                        Some(literal)
+                    }
+                    _ => None,
+                });
+                let Some(decided) = decided else {
+                    continue;
+                };
+                Proposition::Equal(meaning.clone(), decided.clone())
+            }
+            _ => continue,
+        };
+        let denotation = definitions
+            .as_ref()
+            .and_then(|definitions| definitions.denotation(&conclusion).ok())
+            .unwrap_or(conclusion);
         let denotation = rename(&denotation, &renaming);
         parts.push(project(&denotation, &mut |atom| {
             in_scope(atom).then(|| atom.clone())

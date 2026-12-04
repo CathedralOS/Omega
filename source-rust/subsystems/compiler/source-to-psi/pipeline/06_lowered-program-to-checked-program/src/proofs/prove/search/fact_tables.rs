@@ -207,7 +207,6 @@ impl ExactFactWork {
 /// searches, including contradiction, still read the complete fact context.
 pub(in crate::proofs::prove) struct BoundFacts {
     pub(in crate::proofs::prove) has_mixed_or_shifted_order: bool,
-    pub(in crate::proofs::prove) literal_order_sources: std::cell::OnceCell<Vec<usize>>,
     pub(in crate::proofs::prove) by_value: ValueRows<Vec<usize>>,
     pub(in crate::proofs::prove) fallback: Vec<usize>,
 }
@@ -225,7 +224,6 @@ impl BoundFacts {
     ) -> Self {
         let mut result = Self {
             has_mixed_or_shifted_order: false,
-            literal_order_sources: std::cell::OnceCell::new(),
             by_value: declarations.like(Vec::new()),
             fallback: Vec::new(),
         };

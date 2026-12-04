@@ -109,10 +109,13 @@ fn direct_remainder_rejects_zero_divisors_and_unbound_or_mismatched_terms() {
     for invalid_target in [
         target(other.clone(), literal(integer_type, 256)),
         target(literal(integer_type, 256), root.clone()),
-        target(root.clone(), other),
     ] {
         assert!(check_integer_affine_witness(&context, &[], &witness(invalid_target)).is_err());
     }
+    let runtime_divisor = witness(target(root.clone(), other));
+    let form = check_integer_affine_witness(&context, &[], &runtime_divisor).unwrap();
+    let dividend_only = Proposition::LessOrEqual(root.clone(), literal(integer_type, 57));
+    assert!(map_integer_affine_bound(&form, &dividend_only).is_err());
     let empty_context = PropositionContext::from_value_types([]).unwrap();
     assert!(matches!(
         check_integer_affine_witness(

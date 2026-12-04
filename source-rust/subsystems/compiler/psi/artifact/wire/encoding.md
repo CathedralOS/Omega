@@ -1069,7 +1069,7 @@ The decoder rejects their tags.
 | 4 | FloatMeaning | one clause row, below |
 | 5 | SelectedApplication | 32-byte selection commitment and counted `u32` positions of earlier arguments |
 
-A selected application's commitment is SHA-256 over the domain
+A selected application's commitment is BLAKE3 over the domain
 `omega.psi.selected-clause-operation.v1\0` followed by the canonical nominal
 identities of the supplying conformance, original public requirement and
 selected realization in that order. Each identity has its UTF-8 byte length

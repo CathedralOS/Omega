@@ -9,7 +9,7 @@ image_digest!(PlacedDataRegionBytesDigest);
 image_digest!(PlacedDataGapBytesDigest);
 image_digest!(PlacedDataRegionInventoryDigest);
 
-const PLACED_DATA_REGION_BYTES_DOMAIN: &[u8] = b"omega.placed-data-region-bytes.sha256.v1\0";
+const PLACED_DATA_REGION_BYTES_DOMAIN: &[u8] = b"omega.placed-data-region-bytes.blake3.v1\0";
 
 pub(crate) const DATA: ExtentKind = ExtentKind {
     name: "initialized-data",
@@ -17,10 +17,10 @@ pub(crate) const DATA: ExtentKind = ExtentKind {
     whole: "",
     exceeds: |length| format!("exceeds the {length}-byte extent"),
     preceding: "a preceding region",
-    extent_domain: b"omega.final-initialized-data.sha256.v1\0",
+    extent_domain: b"omega.final-initialized-data.blake3.v1\0",
     region_domain: PLACED_DATA_REGION_BYTES_DOMAIN,
-    gap_domain: b"omega.placed-data-gap-bytes.sha256.v1\0",
-    inventory_domain: b"omega.placed-data-region-inventory.sha256.v1\0",
+    gap_domain: b"omega.placed-data-gap-bytes.blake3.v1\0",
+    inventory_domain: b"omega.placed-data-region-inventory.blake3.v1\0",
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
