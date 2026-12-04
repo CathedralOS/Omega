@@ -64,6 +64,12 @@ The [quotient regression](../../../tests/fixtures/bootstrap/compiler_cases/math_
 constructs all twenty quotient declarations. It checks that each has a type and
 that exactly the seven axiom declarations omit a body.
 
+Transparent trait refinements retain their base type, inherited operation selectors,
+postconditions and authored operational bounds. An omitted bound inherits the
+base contract. The construction compiler reports incomplete coverage when it
+must check a refinement as conformance evidence.
+[Transparent refinements](../../../wiki/spec/language/conformances.md#transparent-refinements)
+
 Boundary traits and their operations retain separate static parameter ranges.
 Each applied reach operand keeps its own type arguments. The native bootstrap
 services accept monomorphic identities. [Service specialization controls](../../../tests/fixtures/bootstrap/compiler_cases/applied_service_reach)
@@ -211,10 +217,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,868,782 bytes with SHA-256
-`f04e23c3a48f953aa9fe75b6457c8976125673b218d89d4a96ffd5f2bca2278c`.
+The manifest materializes 1,885,824 bytes with SHA-256
+`7e54e1038303003299dbffeb1b27451c59f8e6c62b022e63ac966e8200da51bc`.
 The manifest itself is 12,304 bytes, SHA-256
-`983fb7df8803024363e61b29695126ecda4809ad0769085262496f98c1921b5d`;
+`ce88f4351f24f5886705b2b3eba6bfd6f1e70e3a020251aab3c40704bc375458`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.

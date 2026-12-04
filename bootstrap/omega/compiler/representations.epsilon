@@ -295,6 +295,7 @@ data OmegaRootKind {
     case Trait;
     case Const;
     case InstructionEffect;
+    case TraitRefinement;
 }
 
 data OmegaRootSyntax {
@@ -348,6 +349,48 @@ data OmegaBoundaryTraitSyntax {
 
 // An ordinary trait never enters the boundary-service directory. Its signatures
 // share the parser's requirement arena and retain their source-owned range.
+// A refinement restricts an existing trait. Its members refer to inherited
+// operations and never declare new callable signatures.
+data OmegaRefinementModality {
+    case Inherited;
+    case May;
+    case Must;
+    case Never;
+}
+data OmegaRefinementAxis {
+    case Ensures;
+    case Reaches;
+    case Suspends;
+    case Blocks;
+    case Terminates;
+    case Other;
+}
+data OmegaRefinedMember {
+    qualifier: OmegaRelativeSpan;
+    target: OmegaRelativeSpan;
+    wildcard: i32;
+    first_predicate: i32;
+    predicate_count: i32;
+    reach_clause: i32;
+    suspends: OmegaRefinementModality;
+    blocks: OmegaRefinementModality;
+    may_diverge: i32;
+    start: i32;
+    end: i32;
+}
+data OmegaTraitRefinementSyntax {
+    name: OmegaRelativeSpan;
+    base_type: i32;
+    first_static_parameter: i32;
+    static_parameter_count: i32;
+    first_member: i32;
+    member_count: i32;
+    is_public: i32;
+    is_boundary: i32;
+    start: i32;
+    end: i32;
+}
+
 data OmegaTraitSyntax {
     first_parent: i32;
     parent_count: i32;
@@ -474,6 +517,7 @@ data OmegaTypeConsumer {
     case StaticCallOperand;
     case ExpressionOperand;
     case ImplementationTrait;
+    case RefinementBase;
     case AliasTarget;
     case Argument;
     case ArrayElement;
@@ -650,6 +694,7 @@ data OmegaPredicateDirection {
 }
 
 data OmegaRequirementSyntax {
+    label: OmegaRelativeSpan;
     direction: OmegaPredicateDirection;
     expression: i32;
     start: i32;
@@ -1351,6 +1396,7 @@ data OmegaParserResource {
     case PathMembers;
     case DataMembers;
     case TypeNodes;
+    case RefinementMembers;
     case TypeDomains;
     case TypeDepth;
     case ExpressionDepth;
@@ -1496,6 +1542,12 @@ data OmegaParser {
     static_parameter_count: i32;
     // Both trait kinds publish one distinct root, after the whole body closes.
     pending_trait: OmegaTraitSyntax;
+    refinements: [OmegaTraitRefinementSyntax; 4096];
+    refinement_count: i32;
+    refined_members: [OmegaRefinedMember; 16384];
+    refined_member_count: i32;
+    refinement_first_member: i32;
+    refinement_base: i32;
     pending_trait_is_boundary: i32;
     callable_signatures: [OmegaCallableSignatureSyntax; 16384];
     boundary_trait_count: i32;
@@ -1644,6 +1696,7 @@ data OmegaParser {
     data_first_case: i32;
     data_first_requirement: i32;
     requirement_start: i32;
+    requirement_label: OmegaRelativeSpan;
     requirement_owner: OmegaRequirementOwner;
     predicate_direction: OmegaPredicateDirection;
     data_is_public: i32;
