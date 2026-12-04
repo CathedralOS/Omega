@@ -146,10 +146,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,776,179 bytes with SHA-256
-`129e598ab1798ddb23807696e8e49c267f3ee6579264041f536aeb0550dfc2ee`.
+The manifest materializes 1,777,858 bytes with SHA-256
+`02fa74e2335ed7148c5c52575f8b40b11943684e9a9b00c4d64cc5597d01dd1e`.
 The manifest itself is 10,563 bytes, SHA-256
-`44ade6046332e211575c6c58a5362ad6c2261b9a9acf9806d4013dcdecbf52ba`;
+`f6cc1ac36fe18d6624fc6de0ff857f6c033ba25ce9011b968c0f97815c7c8189`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -1127,7 +1127,9 @@ proof obligations.
 
 Domains, ordinary traits, free machines and nested states use the same ordered
 parameter list. A bare type binder such as `T` and a typed `const` binder
-have distinct kinds and share duplicate-name checking. For example, `posix_console_read_byte<const Raw:
+have distinct kinds and share duplicate-name checking. Each type binder retains
+its own optional `[copy]` or `[linear]` requirement, independently of the
+enclosing declaration and its other binders. For example, `posix_console_read_byte<const Raw:
 PosixConsoleRawOperations>()` in `source/library/system/console.omg` owns a
 parameter named `Raw` with that declared type. Nested states and sibling
 declarations own separate parameter ranges and may reuse a name. A duplicate
