@@ -1,0 +1,38 @@
+// Frozen runtime-input codegen benchmark kernel: `omega_lexer`.
+//
+// Compiles the real Omega-written lexer (`source/subsystems/source/lexer.omg`)
+// natively and times lexing frozen source files repeated `iters` times.
+
+use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/process_authority.omg as proc_auth;
+use {omega}/language/core/process_exit.omg as proc_exit;
+use {system}/time_host.omg as time_host;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "bench_runtime_omega_lexer" };
+    let allowed: [BoundaryServiceReference; 8] = [
+        Build::service::<|proc_auth|::ProcessArguments>(builder),
+        Build::service::<|proc_auth|::StandardOutput>(builder),
+        Build::service::<|proc_exit|::ProcessExit>(builder),
+        Build::service::<|time_host|::TimeHost>(builder),
+        Build::service::<|fs_auth|::FilesystemContentRead>(builder),
+        Build::service::<|fs_auth|::FilesystemContentWrite>(builder),
+        Build::service::<|fs_auth|::FilesystemMetadataMutation>(builder),
+        Build::service::<|fs_auth|::FilesystemNamespaceMutation>(builder)
+    ];
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(builder, system, @allowed[..]);
+    let harness: DependencyDescription = |dependency|::from_source(Source::Path { location: "../harness" });
+    _ = |dependency|::add(builder, harness);
+    let omega_source: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../../../source/subsystems/source" });
+    _ = |dependency|::add(builder, omega_source);
+
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
+}

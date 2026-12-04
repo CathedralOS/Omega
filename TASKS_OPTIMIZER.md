@@ -43,7 +43,5 @@ Measured on runtime-input Omega programs across hosted `x86_64` and `aarch64` ta
 
 ## Verification and rollout
 
-- **RUNTIME-CODEGEN-BENCHMARKS.** Add a small, frozen set of runtime-input Omega kernels (numerical, memory/aggregate, call-heavy, and SIMD) runnable alongside [tools/bench](tools/bench/README.md) so generated-code optimizations are gated by paired runtime wall time, code size, and native/Psi agreement on matching hosts.
-
 - **EXACT-RULE-PROMOTION.** Promote general, proven optimization rules out of `Experimental` under [release rollback and promotion](wiki/spec/build/optimizations.md#release-rollback-and-promotion).
   - Every promoted rule requires reviewed semantic, native/Psi differential, determinism, rollback (`--disable-optimization <ExactName>`), compile-time, code-size, and runtime evidence across hosted targets, plus explicit owner approval. Keep every rule opt-in until approved; never add an implicit default bundle.

@@ -1,12 +1,33 @@
-# Omega Compiler Benchmark Runner (`tools/bench/`)
+# Omega Compiler & Runtime Benchmark Runner (`tools/bench/`)
 
-`tools/bench/` is Omega's standardized compiler benchmark runner written in pure
-Omega and executed on Psi via `omega run`. For each workload in the frozen
-`suite/v1` roster, it answers in one screen: *Did the build get slower, which
-stage accounts for it, and did that stage receive more work or process the same
-work more slowly?*
+`tools/bench/` is Omega's standardized benchmark runner written in pure Omega
+and executed on Psi via `omega run`. It covers two distinct measurement suites:
 
-## Quick start
+1. **Compiler throughput (`suite/v1`)**: answers in one screen *Did the build
+   get slower, which stage accounts for it, and did that stage receive more work
+   or process the same work more slowly?*
+2. **Generated-code runtime speed (`runtime/v1`)**: verifies native/Psi
+   agreement on small runtime-supplied inputs, then times compiled native
+   executables over runtime-supplied iteration counts (reporting in-process
+   `TimeHost` kernel time, OS process wall/CPU/RSS, native binary size,
+   throughput, verified checksums, and head-to-head **Omega-in-Omega Lexer vs.
+   Rust `Psi 00` Lexer** parity on identical frozen source bytes).
+
+## Evaluation rules
+
+- **Generated-code optimizations (`runtime/v1` vs `suite/v1 --mode build`):**
+  Compile wall time is the *cost*; emitted runtime throughput (`omega_lexer`
+  MiB/s and tokens/s, plus `numerical`, `aggregate_memory`, `call_heavy`, and
+  `simd` kernel throughput) is the *payoff*. Keep compile cost and emitted
+  runtime payoff separate so a backend optimization is evaluated on its runtime
+  speedup against its compile-time cost.
+- **Compiler-throughput optimizations (`suite/v1`):** Always report
+  per-workload and per-stage numbers (`compiler_snapshot`, `filesystem`,
+  `numerical`, `proof_heavy`, `generics_heavy`, `codegen_heavy`, `scale_*_16x`,
+  and `floor` fixed overhead separately). Never let an unweighted geometric mean
+  over small workloads veto real wins on large workloads or target stages.
+
+## Quick start: Compiler throughput (`suite/v1`)
 
 Build a release `omega` binary, create an output directory, and run the suite:
 
@@ -42,21 +63,115 @@ New-Item -ItemType Directory -Force build/bench-out | Out-Null
 
 The default mode measures checking. Add `--mode build` after the `run` subcommand to include native stages. The work budget applies to the interpreted runner, which can exhaust its default budget while formatting all 13 build-mode reports.
 
+## Quick start: Generated-code runtime speed (`runtime/v1`)
+
+1. Build the 5 frozen runtime kernels natively with `omega build` and copy them
+   into `build/bench-out/bins/` (so the runner can also report exact native
+   binary sizes).
+2. Optionally build Rust `Psi 00`'s `lexing_lexer_timing` benchmark binary
+   (`cargo bench -p source-compiler --features test-support --bench lexing_lexer_timing --no-run`)
+   and pass it as `--run-program /tools/rust_lexer <path>` to include direct
+   **Omega-native vs. Rust `Psi 00` Lexer** parity.
+
+### Windows PowerShell
+
+```powershell
+$omega = (Resolve-Path target/release/omega.exe).Path
+New-Item -ItemType Directory -Force build/bench-out/bins | Out-Null
+foreach ($k in @('omega_lexer', 'numerical', 'aggregate_memory', 'call_heavy', 'simd')) {
+  & $omega build --build-dir "build/bench-out/build_$k" "tools/bench/runtime/$k/build.omg"
+  Copy-Item -Force "build/bench-out/build_$k/omega-program.exe" "build/bench-out/bins/bench_runtime_$k.exe"
+}
+
+& $omega run --psi-work-budget 100000000 `
+  --run-directories-readonly "$(Resolve-Path tools/bench/workloads)::/workloads" `
+  --run-directories-readonly "$(Resolve-Path tools/bench/runtime)::/tools/bench/runtime" `
+  --run-directories-readonly "$(Resolve-Path source/subsystems/source)::/source/subsystems/source" `
+  --run-directories-readwrite "$(Resolve-Path build/bench-out)::/out" `
+  --run-allow ProgramLaunch `
+  --run-program /tools/omega $omega `
+  --run-program-read workloads `
+  --run-program-read tools/bench/runtime `
+  --run-program-read source/subsystems/source `
+  --run-program-timeout 180000 `
+  --run-program /tools/rust_lexer (Resolve-Path build/bench-out/bins/rust_lexer.exe) `
+  --run-program-read workloads `
+  --run-program-timeout 120000 `
+  --run-program /kernels/omega_lexer (Resolve-Path build/bench-out/bins/bench_runtime_omega_lexer.exe) `
+  --run-program-read workloads `
+  --run-program-timeout 120000 `
+  --run-program /kernels/numerical (Resolve-Path build/bench-out/bins/bench_runtime_numerical.exe) `
+  --run-program-timeout 120000 `
+  --run-program /kernels/aggregate_memory (Resolve-Path build/bench-out/bins/bench_runtime_aggregate_memory.exe) `
+  --run-program-timeout 120000 `
+  --run-program /kernels/call_heavy (Resolve-Path build/bench-out/bins/bench_runtime_call_heavy.exe) `
+  --run-program-timeout 120000 `
+  --run-program /kernels/simd (Resolve-Path build/bench-out/bins/bench_runtime_simd.exe) `
+  --run-program-timeout 120000 `
+  tools/bench/build.omg -- runtime --runs 3 --out /out/runtime.tsv
+```
+
+### Linux / macOS
+
+```bash
+mkdir -p build/bench-out/bins
+for k in omega_lexer numerical aggregate_memory call_heavy simd; do
+  target/release/omega build --build-dir "build/bench-out/build_$k" "tools/bench/runtime/$k/build.omg"
+  cp "build/bench-out/build_$k/omega-program" "build/bench-out/bins/bench_runtime_$k"
+done
+
+target/release/omega run --psi-work-budget 100000000 \
+  --run-directories-readonly tools/bench/workloads::/workloads \
+  --run-directories-readonly tools/bench/runtime::/tools/bench/runtime \
+  --run-directories-readonly source/subsystems/source::/source/subsystems/source \
+  --run-directories-readwrite build/bench-out::/out \
+  --run-allow ProgramLaunch \
+  --run-program /tools/omega target/release/omega \
+  --run-program-read workloads \
+  --run-program-read tools/bench/runtime \
+  --run-program-read source/subsystems/source \
+  --run-program-timeout 180000 \
+  --run-program /kernels/omega_lexer build/bench-out/bins/bench_runtime_omega_lexer \
+  --run-program-read workloads \
+  --run-program-timeout 120000 \
+  --run-program /kernels/numerical build/bench-out/bins/bench_runtime_numerical \
+  --run-program-timeout 120000 \
+  --run-program /kernels/aggregate_memory build/bench-out/bins/bench_runtime_aggregate_memory \
+  --run-program-timeout 120000 \
+  --run-program /kernels/call_heavy build/bench-out/bins/bench_runtime_call_heavy \
+  --run-program-timeout 120000 \
+  --run-program /kernels/simd build/bench-out/bins/bench_runtime_simd \
+  --run-program-timeout 120000 \
+  tools/bench/build.omg -- runtime --runs 3 --out /out/runtime.tsv
+```
+
 ## Subcommands (after `--`)
 
-- `list`: prints the frozen `suite/v1` workload roster.
-- `run [--only <workload|scale_files|scale_joins>] [--runs <1..15>] [--target <hosted-target>] [--out </out/results.tsv>] [--mode check|build]`
+- `list`: prints the frozen `suite/v1` compiler workload roster.
+- `run [--only <workload|scale_files|scale_joins>] [--runs <1..15>] [--stage-runs <1..15>] [--target <hosted-target>] [--out </out/results.tsv>] [--mode check|build]`
   - Pass 1 runs `N` uninstrumented invocations of `/tools/omega` (default `3`), each in a fresh private scratch `--build-dir`, taking median wall time, CPU time, and peak RSS directly from OS process metrics (`CapturedRunResult`).
-  - Pass 2 runs 1 instrumented invocation with `--timings-tsv`, parses `# omega-timings-tsv/1` and `# omega-timings-counters/1`, and renders per-stage throughput denominated strictly in `input_units / wall_s` alongside `input -> output` counts.
+  - Pass 2 runs the compiler separately with `--timings-tsv`. Use `--stage-runs 5` for a median elapsed time and input units per second at each stage. The default is one instrumented build. Every repeat must report the same ordered stages, input and output units, measurement counts and compiler work counters. A mismatch fails the workload. Both passes use the upper middle observation for even sample counts.
+  - A repeated-stage report appends the instrumented build count to each `W` row after the existing counters. A row ending at the counters represents one instrumented build. The `measurements` field on an `S` row counts stage calls within one compiler invocation.
   - Any failing workload prints its stderr excerpt, records `FAIL` in `results.tsv`, and exits non-zero.
 - `diff </out/baseline.tsv> </out/candidate.tsv>`
   - Compares two `# omega-bench-results/1` files stage-by-stage (`Δ wall%`, `Δ input%`, `Δ rate%`, `Δ RSS`) and classifies slowdowns as `MORE INPUT`, `SLOWER RATE`, or `MORE INPUT + SLOWER`, plus scaling-ratio regression checks.
+- `runtime-list`: prints the frozen `runtime/v1` generated-code kernel roster.
+- `runtime [--only <kernel>] [--runs <1..15>] [--iters <N>] [--out </out/runtime.tsv>] [--skip-verify] [--skip-rust-lexer]`
+  - Verifies exact byte-for-byte native/Psi agreement on small runtime-supplied inputs before timing (unless `--skip-verify`), so zero wrong-code can look fast.
+  - Runs each native binary `N` times (default `3`), checking checksum invariance across every run, taking medians of in-process `TimeHost` `kernel_ns`, OS `wall_ns`, `cpu_ns`, and `peak_rss_bytes`, plus native binary size (`bin_bytes`).
+  - When `omega_lexer` runs and `/tools/rust_lexer` is bound, times Rust `Psi 00` on the exact same frozen `compiler_snapshot` bytes and reports the exact MiB/s parity ratio.
+  - Writes `# omega-runtime-bench-results/1` TSV when `--out` is supplied.
+- `runtime-diff </out/baseline.tsv> </out/candidate.tsv>`
+  - Compares two `# omega-runtime-bench-results/1` files kernel-by-kernel (`dKernel%`, `dRate%`, `dBin%`), failing closed (`CHECKSUM/FAIL`, exit 1) if any checksum or pass status changed.
 
-## Frozen `suite/v1` roster
+## Frozen `suite/v1` roster (compiler throughput)
 
-All static workloads under `tools/bench/workloads/` were frozen from `origin/main`
-commit `5c002ccf75663` so benchmark inputs stay invariant while `source/` and
-`samples/` evolve:
+The static workloads under `tools/bench/workloads/` originate at commit
+`5c002ccf75663`. The writable-local syntax migration refreshed 11 declarations
+across `filesystem`, `numerical`, `proof_heavy`, `generics_heavy` and
+`codegen_heavy`. Collect a new compilation timing baseline for those five
+workloads. The four `compiler_snapshot` files used for lexer parity retain
+their original bytes.
 
 | Workload | Source / origin (`5c002ccf75663`) | What it measures |
 | --- | --- | --- |
@@ -70,13 +185,30 @@ commit `5c002ccf75663` so benchmark inputs stay invariant while `source/` and
 | `scale_files_{1x,4x,16x}` | Generated deterministically into `/out/generated/` | Same 16 checked machines split across 1, 4, and 16 files (`> 5.0x` superlinear flag) |
 | `scale_joins_{1x,4x,16x}` | Generated deterministically into `/out/generated/` | Fixed machines with 4, 16, and 64 live locals crossing control-flow joins (`> 5.0x` flag) |
 
+## Frozen `runtime/v1` roster (generated-code speed)
+
+All runtime kernels live under `tools/bench/runtime/` and take runtime-supplied
+CLI iteration counts and seeds (preventing constant folding) while printing a
+checked checksum verified against Psi on small inputs:
+
+| Kernel | Source | Default timed work | What it measures |
+| --- | --- | --- | --- |
+| `omega_lexer` | `tools/bench/runtime/omega_lexer/` (imports live `source/subsystems/source/lexer.omg`) | 200× `compiler_snapshot` (`65.07 MB` / `62.06 MiB`, `12.41M` tokens) | Real Omega-in-Omega compiler frontend lexing speed (`MiB/s` & `Mtok/s`) vs Rust `Psi 00` |
+| `numerical` | `tools/bench/runtime/numerical/` | `25,000 × 256 = 6.4M` steps | Coupled IEEE-754 `f64` + wrapping `u64` math loop |
+| `aggregate_memory` | `tools/bench/runtime/aggregate_memory/` | `10,000 × 256 = 2.56M` records | Multi-field `Particle` record/slice traversal & mutation (SROA, load forwarding, bounds checks) |
+| `call_heavy` | `tools/bench/runtime/call_heavy/` | `40,000 × 128 = 5.12M` dispatches | 4-state dispatcher + 6-deep acyclic helper call chain (inlining, ABI frames) |
+| `simd` | `tools/bench/runtime/simd/` | `40,000 × 256 = 10.24M` lanes | Packed `i32x4` / `u32x4` SIMD vector loop via `{system}/simd/u32x4.omg` |
+
 ## Module layout
 
 - `build.omg`: Application manifest binding all six hosted targets and system services.
-- `main.omg`: CLI parser, two-pass runner loop, and command router (`list`, `run`, `diff`).
+- `main.omg`: CLI parser, command router (`list`, `run`, `diff`, `runtime-list`, `runtime`, `runtime-diff`), and `suite/v1` two-pass orchestrator.
 - `workloads.omg`: Frozen `suite/v1` roster and filter matching.
 - `scale_gen.omg`: Deterministic `.omg` source generator for `scale_files` and `scale_joins`.
+- `stage_samples.omg`: Compares stage work across repeated builds and computes elapsed-time medians.
 - `timings_tsv.omg`: `# omega-timings-tsv/1` and `# omega-timings-counters/1` parser.
 - `report.omg`: One-screen stage table, scaling-ratio summary, and `# omega-bench-results/1` serializer.
-- `diff.omg`: Paired TSV diff and slowdown-cause classifier.
+- `diff.omg`: Paired `suite/v1` TSV diff and slowdown-cause classifier.
+- `runtime_bench.omg`: Frozen `runtime/v1` native/Psi verifier, timed native runner, Rust `Psi 00` head-to-head parity comparator, `# omega-runtime-bench-results/1` serializer, and `runtime-diff`.
 - `text.omg`: Overflow-checked ASCII formatting, parsing, slicing, and median sorting primitives.
+- `runtime/`: Shared `harness/` package plus the 5 frozen runtime kernels (`omega_lexer/`, `numerical/`, `aggregate_memory/`, `call_heavy/`, `simd/`).

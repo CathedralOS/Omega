@@ -1,0 +1,212 @@
+// Runtime-input codegen benchmark: `aggregate_memory`.
+//
+// Usage: bench_runtime_aggregate_memory <iters> [seed]
+//
+// Traverses and mutates an array of 256 multi-field `Particle` records through
+// slice/record projections, updating velocities, positions, and running summary
+// structs each pass. Designed to expose SROA, aggregate-copy, store-to-load
+// forwarding, and bounds-check overhead.
+
+use {bench_runtime_harness}/harness.omg as h;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/process_authority.omg as proc_auth;
+use {omega}/language/core/process_exit.omg as proc_exit;
+use {system}/arguments.omg as args_svc;
+use {system}/console.omg as console;
+use {system}/time.omg as time;
+use {system}/time_host.omg as time_host;
+
+const N_RECORDS: u64 = 256;
+
+data Vec2 [copy] {
+    x: u64;
+    y: u64;
+}
+
+data Particle [copy] {
+    id: u32;
+    flags: u32;
+    pos: Vec2;
+    vel: Vec2;
+    energy: u64;
+}
+
+data Summary [copy] {
+    sum_x: u64;
+    sum_y: u64;
+    xor_e: u64;
+}
+
+data World {
+    items: [Particle; 256];
+    summary: Summary;
+}
+
+machine wrap_add(a: u64, b: u64) -> u64 terminates? {
+    let r: u64 in |numeric_policy|::Wrapping = (a as + |numeric_policy|::Wrapping) + (b as + |numeric_policy|::Wrapping);
+    r as - |numeric_policy|::Wrapping
+}
+
+machine wrap_sub(a: u64, b: u64) -> u64 terminates? {
+    let r: u64 in |numeric_policy|::Wrapping = (a as + |numeric_policy|::Wrapping) - (b as + |numeric_policy|::Wrapping);
+    r as - |numeric_policy|::Wrapping
+}
+
+machine wrap_mul(a: u64, b: u64) -> u64 terminates? {
+    let r: u64 in |numeric_policy|::Wrapping = (a as + |numeric_policy|::Wrapping) * (b as + |numeric_policy|::Wrapping);
+    r as - |numeric_policy|::Wrapping
+}
+
+machine vec_step(pos: Vec2, vel: Vec2, nbr: Vec2) -> Vec2 terminates? {
+    let dx: u64 = wrap_sub(nbr.x, pos.x) >> 3;
+    let dy: u64 = wrap_sub(nbr.y, pos.y) >> 3;
+    Vec2 {
+        x: wrap_add(pos.x, wrap_add(vel.x, dx)),
+        y: wrap_add(pos.y, wrap_add(vel.y, dy))
+    }
+}
+
+machine update_particle(cur: Particle, nbr: Particle, iter: u64) -> Particle terminates? {
+    let npos: Vec2 = vec_step(cur.pos, cur.vel, nbr.pos);
+    let nvel: Vec2 = Vec2 {
+        x: wrap_add(cur.vel.x ^ (nbr.vel.y >> 5), wrap_add(iter, 1)),
+        y: wrap_sub(cur.vel.y ^ (nbr.vel.x >> 5), (cur.id as u64) + 3)
+    };
+    let ne: u64 = wrap_add(cur.energy, wrap_add(npos.x ^ npos.y, nvel.x ^ nvel.y));
+    let nflags: u32 = cur.flags ^ ((ne & 65535) as u32);
+    Particle {
+        id: cur.id,
+        flags: nflags,
+        pos: npos,
+        vel: nvel,
+        energy: ne
+    }
+}
+
+machine init_world(w: @mutable World, seed: u64) terminates? {
+    w.summary = Summary { sum_x: 0, sum_y: 0, xor_e: seed };
+    walk(w, 0, seed)
+
+    machine walk(w: @mutable World, i: u64, s: u64)
+    requires i <= N_RECORDS terminates? {
+        transition i < N_RECORDS {
+            true -> step(w, i, s),
+            false -> {}
+        }
+    }
+    machine step(w: @mutable World, i: u64, s: u64)
+    requires i < N_RECORDS terminates? {
+        let s1: u64 = wrap_add(wrap_mul(s, 6364136223846793005), 1442695040888963407);
+        let s2: u64 = wrap_add(wrap_mul(s1, 6364136223846793005), i + 17);
+        w.items[i] = Particle {
+            id: i as u32,
+            flags: (s1 & 255) as u32,
+            pos: Vec2 { x: s1, y: s2 },
+            vel: Vec2 { x: s1 >> 17, y: s2 >> 19 },
+            energy: s1 ^ s2
+        };
+        transition { _ -> walk(w, i + 1, s2) }
+    }
+}
+
+machine sweep_once(items: @mutable [Particle], iter: u64, summary: @mutable Summary)
+requires items.length == N_RECORDS terminates? {
+    let sx0: u64 = summary.sum_x;
+    let sy0: u64 = summary.sum_y;
+    let xe0: u64 = summary.xor_e;
+    walk(items, 0, iter, sx0, sy0, xe0, summary)
+
+    machine walk(items: @mutable [Particle], i: u64, iter: u64, sx: u64, sy: u64, xe: u64, summary: @mutable Summary)
+    requires items.length == N_RECORDS && i <= N_RECORDS terminates? {
+        transition i < N_RECORDS {
+            true -> step(items, i, iter, sx, sy, xe, summary),
+            false -> {
+                summary.sum_x = sx;
+                summary.sum_y = sy;
+                summary.xor_e = xe;
+            }
+        }
+    }
+
+    machine step(items: @mutable [Particle], i: u64, iter: u64, sx: u64, sy: u64, xe: u64, summary: @mutable Summary)
+    requires items.length == N_RECORDS && i < N_RECORDS terminates? {
+        let next_i: u64 = (i + 1) & 255;
+        let cur: Particle = items[i];
+        let nbr: Particle = items[next_i];
+        let updated: Particle = update_particle(cur, nbr, iter);
+        items[i] = updated;
+        let nsx: u64 = wrap_add(sx, updated.pos.x);
+        let nsy: u64 = wrap_add(sy, updated.pos.y);
+        let nxe: u64 = xe ^ updated.energy ^ (updated.flags as u64);
+        transition { _ -> walk(items, i + 1, iter, nsx, nsy, nxe, summary) }
+    }
+}
+
+machine fold_world(w: @World) -> u64 terminates? {
+    let base: u64 = wrap_mul(w.summary.sum_x ^ w.summary.sum_y, 11400714819323198485) ^ w.summary.xor_e;
+    walk(w, 0, base)
+
+    machine walk(w: @World, i: u64, acc: u64) -> u64
+    requires i <= N_RECORDS terminates? {
+        transition i < N_RECORDS {
+            true -> step(w, i, acc),
+            false -> acc
+        }
+    }
+    machine step(w: @World, i: u64, acc: u64) -> u64
+    requires i < N_RECORDS terminates? {
+        let p: Particle = w.items[i];
+        let v: u64 = p.pos.x ^ p.pos.y ^ p.vel.x ^ p.vel.y ^ p.energy ^ ((p.flags as u64) << 32);
+        let next: u64 = wrap_mul(acc ^ v, 14029467366897019727);
+        transition { _ -> walk(w, i + 1, next ^ (next >> 27)) }
+    }
+}
+
+machine run_iters(w: @mutable World, iter: u64, iters: u64) terminates? {
+    transition iter < iters {
+        true -> {
+            sweep_once(@mutable w.items[..], iter, @mutable w.summary);
+            run_iters(w, iter + 1, iters)
+        },
+        false -> {}
+    }
+}
+
+public machine main()
+reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost
+terminates? {
+    mutable raw_cmd: [u8; 4096];
+    let cmd_len: u64 = |args_svc|::CommandLine::read_command_line(@mutable raw_cmd);
+    mutable args: |h|::ArgList;
+    |h|::tokenize_cmdline(@raw_cmd[0..cmd_len], @mutable args);
+
+    let p_iters: |h|::ParsedU64 = |h|::parse_arg_u64(@args, 1, 10000);
+    let p_seed: |h|::ParsedU64 = |h|::parse_arg_u64(@args, 2, 4242);
+    transition p_iters.ok && p_seed.ok && p_iters.value > 0 {
+        true -> run_it(p_iters.value, p_seed.value),
+        false -> {
+            |console|::Console::write_line("usage: bench_runtime_aggregate_memory <iters> [seed]");
+            |proc_exit|::ProcessExit::exit_process(2);
+        }
+    }
+
+    machine run_it(iters: u64, seed: u64)
+    reaches |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost
+    terminates? {
+        mutable world: World;
+        init_world(@mutable world, seed);
+        let start: |time|::Instant = |time|::instant_now();
+        run_iters(@mutable world, 0, iters);
+        let checksum: u64 = fold_world(@world);
+        let elapsed: |time|::Duration = |time|::elapsed_since(start);
+        let elapsed_ns: u64 = |h|::duration_to_ns(elapsed.seconds, elapsed.subsecond_nanoseconds);
+        let work_sat: u64 in |numeric_policy|::Saturating = (iters as + |numeric_policy|::Saturating) * (N_RECORDS as + |numeric_policy|::Saturating);
+        let work_units: u64 = work_sat as - |numeric_policy|::Saturating;
+        mutable tbuf: |h|::TextBuf;
+        |h|::format_result_line(@mutable tbuf, "aggregate_memory", iters, work_units, "records", checksum);
+        |console|::Console::write(@tbuf.bytes[0..tbuf.len]);
+        |h|::format_timing_line(@mutable tbuf, elapsed_ns);
+        |console|::Console::write(@tbuf.bytes[0..tbuf.len]);
+        |proc_exit|::ProcessExit::exit_process(0);
+    }
+}

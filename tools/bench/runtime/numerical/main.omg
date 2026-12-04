@@ -1,0 +1,150 @@
+// Runtime-input codegen benchmark: `numerical`.
+//
+// Usage: bench_runtime_numerical <iters> [seed]
+//
+// Runs `iters` outer iterations of `256` coupled IEEE-754 `f64` oscillator +
+// wrapping `u64` integer-mix steps (no FMA/libm ambiguity so native and Psi
+// agree bit-for-bit). Every value stays strictly bounded inside `[-2.0, 2.0]`.
+
+use {bench_runtime_harness}/harness.omg as h;
+use {omega}/language/core/float_operations.omg as fops;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/process_authority.omg as proc_auth;
+use {omega}/language/core/process_exit.omg as proc_exit;
+use {system}/arguments.omg as args_svc;
+use {system}/console.omg as console;
+use {system}/time.omg as time;
+use {system}/time_host.omg as time_host;
+
+const INNER_STEPS: u64 = 256;
+
+data NumState [copy] {
+    x: f64;
+    y: f64;
+    vx: f64;
+    vy: f64;
+    acc_u: u64;
+}
+
+machine wrap_add(a: u64, b: u64) -> u64 terminates? {
+    let r: u64 in |numeric_policy|::Wrapping = (a as + |numeric_policy|::Wrapping) + (b as + |numeric_policy|::Wrapping);
+    r as - |numeric_policy|::Wrapping
+}
+
+machine wrap_mul(a: u64, b: u64) -> u64 terminates? {
+    let r: u64 in |numeric_policy|::Wrapping = (a as + |numeric_policy|::Wrapping) * (b as + |numeric_policy|::Wrapping);
+    r as - |numeric_policy|::Wrapping
+}
+
+machine clamp_unit(v: f64) -> f64 terminates? {
+    transition v > 1.5 {
+        true -> (v - 2.0),
+        false -> check_lo(v)
+    }
+    machine check_lo(v: f64) -> f64 terminates? {
+        transition v < -1.5 {
+            true -> (v + 2.0),
+            false -> v
+        }
+    }
+}
+
+machine run_numerical(iters: u64, seed: u64) -> u64 terminates? {
+    let s0: i32 = ((seed % 1024) as i32) + 1;
+    let s1: i32 = (((seed >> 10) % 1024) as i32) + 1;
+    let init_x: f64 = |fops|::F64::from_i32(s0) * 0.0009765625;
+    let init_y: f64 = |fops|::F64::from_i32(s1) * 0.0009765625;
+    let st0: NumState = NumState {
+        x: init_x,
+        y: init_y,
+        vx: 0.25,
+        vy: -0.1875,
+        acc_u: seed ^ 14695981039346656037
+    };
+    let final_st: NumState = outer(0, iters, st0);
+    let qx: i32 in |numeric_policy|::Saturating = |fops|::I32::from_f64(final_st.x * 1000000.0);
+    let qy: i32 in |numeric_policy|::Saturating = |fops|::I32::from_f64(final_st.y * 1000000.0);
+    let qvx: i32 in |numeric_policy|::Saturating = |fops|::I32::from_f64(final_st.vx * 1000000.0);
+    let qvy: i32 in |numeric_policy|::Saturating = |fops|::I32::from_f64(final_st.vy * 1000000.0);
+    let ix: u64 = (((qx as - |numeric_policy|::Saturating) as i64) + 2147483648) as u64;
+    let iy: u64 = (((qy as - |numeric_policy|::Saturating) as i64) + 2147483648) as u64;
+    let ivx: u64 = (((qvx as - |numeric_policy|::Saturating) as i64) + 2147483648) as u64;
+    let ivy: u64 = (((qvy as - |numeric_policy|::Saturating) as i64) + 2147483648) as u64;
+    let h1: u64 = wrap_mul(final_st.acc_u ^ ix, 11400714819323198485);
+    let h2: u64 = wrap_mul(h1 ^ iy, 14029467366897019727);
+    let h3: u64 = wrap_mul(h2 ^ ivx, 1609587929392839161);
+    h3 ^ ivy
+
+    machine outer(iter: u64, iters: u64, st: NumState) -> NumState terminates? {
+        transition iter < iters {
+            true -> inner(iter, iters, 0, st.x, st.y, st.vx, st.vy, st.acc_u),
+            false -> st
+        }
+    }
+
+    machine inner(
+        iter: u64,
+        iters: u64,
+        k: u64,
+        x: f64,
+        y: f64,
+        vx: f64,
+        vy: f64,
+        acc_u: u64
+    ) -> NumState
+    requires iter < iters terminates? {
+        transition k < INNER_STEPS {
+            true -> {
+                // Symplectic velocity-Verlet-like step with bounded nonlinear coupling
+                // using exact dyadic constants so IEEE-754 results are deterministic.
+                let r2: f64 = x * x + y * y + 0.25;
+                let ax: f64 = -0.0625 * x - 0.015625 * y * r2;
+                let ay: f64 = -0.0625 * y + 0.015625 * x * r2;
+                let nvx: f64 = clamp_unit(vx + 0.125 * ax);
+                let nvy: f64 = clamp_unit(vy + 0.125 * ay);
+                let nx: f64 = clamp_unit(x + 0.125 * nvx);
+                let ny: f64 = clamp_unit(y + 0.125 * nvy);
+                let u1: u64 = wrap_add(wrap_mul(acc_u, 6364136223846793005), k ^ iter ^ 1442695040888963407);
+                let u2: u64 = u1 ^ (u1 >> 29);
+                inner(iter, iters, k + 1, nx, ny, nvx, nvy, u2)
+            },
+            false -> outer(iter + 1, iters, NumState { x: x, y: y, vx: vx, vy: vy, acc_u: acc_u })
+        }
+    }
+}
+
+public machine main()
+reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost
+terminates? {
+    mutable raw_cmd: [u8; 4096];
+    let cmd_len: u64 = |args_svc|::CommandLine::read_command_line(@mutable raw_cmd);
+    mutable args: |h|::ArgList;
+    |h|::tokenize_cmdline(@raw_cmd[0..cmd_len], @mutable args);
+
+    let p_iters: |h|::ParsedU64 = |h|::parse_arg_u64(@args, 1, 25000);
+    let p_seed: |h|::ParsedU64 = |h|::parse_arg_u64(@args, 2, 1337);
+    transition p_iters.ok && p_seed.ok && p_iters.value > 0 {
+        true -> run_it(p_iters.value, p_seed.value),
+        false -> {
+            |console|::Console::write_line("usage: bench_runtime_numerical <iters> [seed]");
+            |proc_exit|::ProcessExit::exit_process(2);
+        }
+    }
+
+    machine run_it(iters: u64, seed: u64)
+    reaches |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost
+    terminates? {
+        let start: |time|::Instant = |time|::instant_now();
+        let checksum: u64 = run_numerical(iters, seed);
+        let elapsed: |time|::Duration = |time|::elapsed_since(start);
+        let elapsed_ns: u64 = |h|::duration_to_ns(elapsed.seconds, elapsed.subsecond_nanoseconds);
+        let work_sat: u64 in |numeric_policy|::Saturating = (iters as + |numeric_policy|::Saturating) * (INNER_STEPS as + |numeric_policy|::Saturating);
+        let work_units: u64 = work_sat as - |numeric_policy|::Saturating;
+        mutable tbuf: |h|::TextBuf;
+        |h|::format_result_line(@mutable tbuf, "numerical", iters, work_units, "steps", checksum);
+        |console|::Console::write(@tbuf.bytes[0..tbuf.len]);
+        |h|::format_timing_line(@mutable tbuf, elapsed_ns);
+        |console|::Console::write(@tbuf.bytes[0..tbuf.len]);
+        |proc_exit|::ProcessExit::exit_process(0);
+    }
+}
