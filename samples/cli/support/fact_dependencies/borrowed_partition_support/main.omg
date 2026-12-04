@@ -9,21 +9,23 @@ use {omega}/language/core/reflect/reflect.omg as reflect;
 
 public data ByteUnit {}
 public data Region [linear] dropped by drop_region { length: u64; }
-public domain Region::Owned access |layout|::IssuedBy<|reflect|::callable(issue)>;
-public machine Owned::content(region: @Region) -> |content|::CountedQuantity<ByteUnit>
+public domain Region::Owned access |layout|::IssuedBy<|reflect|::callable(RegionSupply::acquire)>;
+machine Owned::content(region: @Region) -> |content|::CountedQuantity<ByteUnit>
 satisfies |content|::Content<Region, |content|::CountedQuantity<ByteUnit>>::project {
     |content|::CountedQuantity { magnitude: embed(region.length) as |nat|::Nat }
 }
-public machine issue() -> Region in Owned ensures result.length == 48 {
-    Region { length: 48 } as +Owned
+public boundary trait RegionSupply {
+    machine acquire() -> Region reaches none
+    ensures result in Owned, result.length == 48;
 }
 public machine drop_region(region: Region) { let Region { length as _ } = move region; }
-public data Parts { taken: Region in Owned; rest: Region in Owned; }
+data Parts { taken: Region in Owned; rest: Region in Owned; }
 public data Strategy requires remaining == tail.length {
     tail: Region in Owned;
     remaining: u64;
 }
-public machine partition(whole: Region in Owned, requested: u64) -> Parts
+machine partition(whole: Region in Owned, requested: u64) -> Parts
+reaches none
 requires requested <= whole.length
 ensures result.taken.length == requested,
     result.rest.length == whole.length - requested,

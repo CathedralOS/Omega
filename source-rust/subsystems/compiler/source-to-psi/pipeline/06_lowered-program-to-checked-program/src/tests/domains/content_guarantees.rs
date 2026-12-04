@@ -603,3 +603,94 @@ requires whole.base == 10 && whole.length == 48 {{
         );
     }
 }
+
+#[test]
+fn root_forming_content_cast_is_refused_with_a_verdict() {
+    let base = r#"
+use {omega}/language/core/content.omg;
+use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/nat.omg;
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+data Region [linear] { base: u64; length: u64; }
+machine drop_region(region: Region) { let Region { base as _, length as _ } = move region; }
+"#;
+    let check = |source: &str, entry_name: &str| {
+        let typed = with_content(source);
+        let entry = symbol(&typed, entry_name);
+        let prepared = crate::prepare_fixture(typed);
+        crate::verdict::judge(crate::lowering::elaborate_for(
+            prepared.trees(),
+            roster(&[entry], &[], DependencyScope::Product),
+            terminal_codec::TerminalPublication::Invocation,
+        ))
+    };
+
+    // Positive: forwarding an already-owned content parameter through a cast
+    // preserves its existing membership.
+    let positive = format!(
+        "{base}
+domain Region::Owned;
+machine Owned::content(region: @Region) -> |content|::IntervalSet<|nat|::Nat>
+satisfies |content|::Content<Region, |content|::IntervalSet<|nat|::Nat>>::project {{
+    |content|::IntervalSet {{ start: embed(region.base) as |nat|::Nat,
+        end: (embed(region.base) + embed(region.length)) as |nat|::Nat }}
+}}
+machine forward(whole: Region in Owned) -> Region in Owned {{
+    let bare: Region = whole as -Owned;
+    bare as +Owned
+}}"
+    );
+    let verdict = check(&positive, "forward").unwrap();
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+
+    // Negative 1: an unrestricted content-bearing domain still rejects an
+    // ordinary `as +Owned` cast over a bare local record with a verdict.
+    let unrestricted_mint = format!(
+        "{base}
+domain Region::Owned;
+machine Owned::content(region: @Region) -> |content|::IntervalSet<|nat|::Nat>
+satisfies |content|::Content<Region, |content|::IntervalSet<|nat|::Nat>>::project {{
+    |content|::IntervalSet {{ start: embed(region.base) as |nat|::Nat,
+        end: (embed(region.base) + embed(region.length)) as |nat|::Nat }}
+}}
+machine mint() -> Region in Owned {{
+    Region {{ base: 10, length: 48 }} as +Owned
+}}"
+    );
+    let verdict = check(&unrestricted_mint, "mint").unwrap();
+    let RouteVerdict::Rejected { violations, .. } = verdict else {
+        panic!("expected rejected verdict for unrestricted fresh content cast, got {verdict:?}");
+    };
+    assert!(
+        violations.iter().any(|v| v
+            .statement
+            .contains("fresh content needs an authorized introduction")),
+        "{violations:?}"
+    );
+
+    // Negative 2: even when a checked machine is listed in `IssuedBy`, an
+    // ordinary `as +Owned` cast in its body cannot mint fresh root content.
+    let routed_mint = format!(
+        "{base}
+domain Region::Owned access |layout|::IssuedBy<|reflect|::callable(issue)>;
+machine Owned::content(region: @Region) -> |content|::IntervalSet<|nat|::Nat>
+satisfies |content|::Content<Region, |content|::IntervalSet<|nat|::Nat>>::project {{
+    |content|::IntervalSet {{ start: embed(region.base) as |nat|::Nat,
+        end: (embed(region.base) + embed(region.length)) as |nat|::Nat }}
+}}
+machine issue() -> Region in Owned {{
+    Region {{ base: 10, length: 48 }} as +Owned
+}}"
+    );
+    let verdict = check(&routed_mint, "issue").unwrap();
+    let RouteVerdict::Rejected { violations, .. } = verdict else {
+        panic!("expected rejected verdict for routed fresh content cast, got {verdict:?}");
+    };
+    assert!(
+        violations.iter().any(|v| v
+            .statement
+            .contains("fresh content needs an authorized introduction")),
+        "{violations:?}"
+    );
+}

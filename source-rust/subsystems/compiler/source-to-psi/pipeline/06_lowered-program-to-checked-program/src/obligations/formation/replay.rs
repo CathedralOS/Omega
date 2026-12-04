@@ -47,6 +47,26 @@ fn denied_domain_cast(
     )
 }
 
+fn denied_fresh_content_cast(
+    elaboration: &terminal_check_tables::program::Elaboration,
+    denied: terminal_semantics::DeniedEstablishment,
+) -> Refusal {
+    let domain = elaboration
+        .domain_sources
+        .get(denied.domain)
+        .map(|source| source.label.clone())
+        .unwrap_or_else(|| format!("domain {}", denied.domain.get()));
+    crate::refusal(
+        RefusalReason::Violation,
+        denied.machine,
+        Construct::Edge(denied.edge),
+        &format!(
+            "this cast adds {domain} without a proved transfer of its content: \
+             fresh content needs an authorized introduction"
+        ),
+    )
+}
+
 pub fn prepare_replay<'source>(
     elaboration: &'source mut terminal_check_tables::program::Elaboration,
     activity: &mut crate::ProofSearchActivity,
@@ -248,6 +268,9 @@ pub fn prepare_replay<'source>(
             return match violation {
                 QualificationViolation::Establishment(denied) => {
                     denied_domain_cast(elaboration, denied)
+                }
+                QualificationViolation::FreshContentCast(denied) => {
+                    denied_fresh_content_cast(elaboration, denied)
                 }
                 QualificationViolation::Conservation {
                     machine,

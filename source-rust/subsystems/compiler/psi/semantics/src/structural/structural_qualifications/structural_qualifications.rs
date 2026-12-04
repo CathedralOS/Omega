@@ -59,6 +59,7 @@ pub struct StructuralQualificationError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QualificationViolation {
     Establishment(DeniedEstablishment),
+    FreshContentCast(DeniedEstablishment),
     Conservation {
         machine: MachineId,
         obligation: semantic_vocabulary::ObligationId,

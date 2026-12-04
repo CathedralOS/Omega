@@ -6,4 +6,10 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::accept_boundary::<|app|::TokenSupplyProvider>(builder);
+    Build::select_provider::<|app|::TokenSupply, |app|::TokenSupplyProvider>(builder, windows_x86_64);
+    Build::select_provider::<|app|::TokenSupply, |app|::TokenSupplyProvider>(builder, linux_x86_64);
+    Build::select_provider::<|app|::TokenSupply, |app|::TokenSupplyProvider>(builder, macos_arm64);
+    Build::select_provider::<|app|::TokenSupply, |app|::TokenSupplyProvider>(builder, macos_x86_64);
+    Build::select_provider::<|app|::TokenSupply, |app|::TokenSupplyProvider>(builder, linux_arm64);
 }

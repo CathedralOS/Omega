@@ -1,4 +1,5 @@
 use main.omg as app;
+use {borrowed_partition_support}/main.omg as borrowed_partition_support;
 use {omega}/build/dependency.omg;
 
 machine build(builder: @mutable BuildPlan) {
@@ -9,4 +10,10 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::accept_boundary::<|app|::RegionSupplyProvider>(builder);
+    Build::select_provider::<|borrowed_partition_support|::RegionSupply, |app|::RegionSupplyProvider>(builder, macos_arm64);
+    Build::select_provider::<|borrowed_partition_support|::RegionSupply, |app|::RegionSupplyProvider>(builder, macos_x86_64);
+    Build::select_provider::<|borrowed_partition_support|::RegionSupply, |app|::RegionSupplyProvider>(builder, linux_x86_64);
+    Build::select_provider::<|borrowed_partition_support|::RegionSupply, |app|::RegionSupplyProvider>(builder, linux_arm64);
+    Build::select_provider::<|borrowed_partition_support|::RegionSupply, |app|::RegionSupplyProvider>(builder, windows_x86_64);
 }

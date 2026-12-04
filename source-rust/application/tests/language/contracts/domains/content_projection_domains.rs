@@ -645,7 +645,7 @@ fn a_nested_state_conserves_the_content_its_body_returns() {
     assert_ne!(gapped, source);
     let (accepted, report) = check_authored_law(&gapped, "split_later");
     assert!(
-        !accepted && report.contains("needs a proved transfer of this exact content projection"),
+        !accepted && report.contains("fresh content needs an authorized introduction"),
         "{report}"
     );
 }

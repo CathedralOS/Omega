@@ -194,11 +194,36 @@ pub(super) fn validate_change(
             }
         }
         let establishment = change.establishments.iter().find(|row| row.domain == id);
-        if conserved && establishment.is_some() {
-            return malformed(
-                machine,
-                "transferring conserved content cannot also introduce it",
-            );
+        if conserved {
+            // Content-bearing qualifications are authority: an ordinary `as +D`
+            // cast may forward existing membership or realize a proved
+            // conservation transfer, never mint fresh root content.
+            if subject != DisplayedSubject::Whole || !forwarded {
+                let mut error = StructuralQualificationError {
+                    machine,
+                    detail: "fresh content needs an authorized introduction",
+                    violation: None,
+                };
+                if membership == Some(false)
+                    || (subject != DisplayedSubject::Whole && membership.is_some())
+                {
+                    error.violation = Some(QualificationViolation::FreshContentCast(
+                        DeniedEstablishment {
+                            machine: places.machine.id,
+                            edge: change.edge,
+                            domain: declared.semantic_domain,
+                        },
+                    ));
+                }
+                return Err(error);
+            }
+            if establishment.is_some() {
+                return malformed(
+                    machine,
+                    "transferring conserved content cannot also introduce it",
+                );
+            }
+            continue;
         }
         match (&declared.establishment_routes, establishment) {
             (None, None) => {}
@@ -247,12 +272,6 @@ pub(super) fn validate_change(
                     );
                 }
             }
-        }
-        if conserved && (subject != DisplayedSubject::Whole || !forwarded) {
-            return malformed(
-                machine,
-                "a structural cast needs a proved transfer of this exact content projection",
-            );
         }
     }
     if change

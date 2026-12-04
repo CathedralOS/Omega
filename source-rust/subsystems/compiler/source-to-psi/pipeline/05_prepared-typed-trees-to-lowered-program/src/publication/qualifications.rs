@@ -1287,7 +1287,9 @@ impl Qualifications {
                 .structural
                 .iter()
                 .find(|domain| domain.id == *id)
-                .is_some_and(|domain| domain.establishment_routes.is_some());
+                .is_some_and(|domain| {
+                    domain.establishment_routes.is_some() && domain.content_projection.is_none()
+                });
             if !routed {
                 continue;
             }

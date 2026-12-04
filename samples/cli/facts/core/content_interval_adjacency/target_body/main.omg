@@ -5,13 +5,25 @@ use {omega}/language/core/content.omg;
 use {omega}/language/core/foundation.omg as proof;
 use {omega}/language/core/nat.omg;
 use {omega}/language/core/drop.omg;
-data Region [linear] dropped by drop_region { base: u64; length: u64; }
-machine drop_region(region: Region) { let Region { base as _, length as _ } = move region; }
-domain Region::Held;
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+public data Region [linear] dropped by drop_region { base: u64; length: u64; }
+public machine drop_region(region: Region) { let Region { base as _, length as _ } = move region; }
+public domain Region::Held access |layout|::IssuedBy<|reflect|::callable(RegionSupply::acquire)>;
 machine Held::content(region: @Region) -> |content|::IntervalSet<|nat|::Nat>
 satisfies |content|::Content<Region, |content|::IntervalSet<|nat|::Nat>>::project {
     |content|::IntervalSet { start: embed(region.base) as |nat|::Nat,
         end: (embed(region.base) + embed(region.length)) as |nat|::Nat }
+}
+public boundary trait RegionSupply {
+    machine acquire(base: u64, length: u64) -> Region reaches none
+    ensures result in Held, result.base == base, result.length == length;
+}
+RegionSupplyProvider satisfies RegionSupply {
+    machine acquire(base: u64, length: u64) -> Region reaches none
+    ensures result.base == base, result.length == length {
+        Region { base: base, length: length }
+    }
 }
 data Pair { left: Region in Held; right: Region in Held; }
 boundary trait SelectedBodyCheck {
@@ -70,7 +82,9 @@ ArmForward satisfies SelectedForward {
 machine exercise(base: u64, length: u64, end: u64, tail: u64, selected: bool)
 requires embed(base) + embed(length) == embed(end)
 crashes? Trap {
-    let pair: Pair = SelectedForward::forward(Region { base: base, length: length } as +Held, Region { base: end, length: tail } as +Held);
+    let left_in: Region in Held = RegionSupply::acquire(base, length) as +Held;
+    let right_in: Region in Held = RegionSupply::acquire(end, tail) as +Held;
+    let pair: Pair = SelectedForward::forward(left_in, right_in);
     let correct: bool = pair.left.base == base && pair.left.length == length &&
         pair.right.base == end && pair.right.length == tail;
     let { left, right } = pair;

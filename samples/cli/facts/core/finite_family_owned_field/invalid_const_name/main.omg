@@ -2,15 +2,28 @@
 // Expected exit: 0
 use {omega}/language/core/content.omg;
 use {omega}/language/core/drop.omg;
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
 
-data Units {}
-domain u64::StoredValue requires self >= 0 && self <= 1000;
-data Token [linear] dropped by drop_token { value: u64 in StoredValue; }
-machine drop_token(token: Token) { let Token { value as _ } = move token; }
-domain Token::Owned;
+public data Units {}
+public domain u64::StoredValue requires self >= 0 && self <= 1000;
+public data Token [linear] dropped by drop_token { value: u64 in StoredValue; }
+public machine drop_token(token: Token) { let Token { value as _ } = move token; }
+public domain Token::Owned access |layout|::IssuedBy<|reflect|::callable(TokenSupply::acquire)>;
 machine Owned::content(token: @Token) -> |content|::CountedQuantity<Units>
 satisfies |content|::Content<Token, |content|::CountedQuantity<Units>>::project {
     |content|::CountedQuantity { magnitude: Nat::Succ { prev: Nat::Zero } }
+}
+
+public boundary trait TokenSupply {
+    machine acquire(value: u64 in StoredValue) -> Token reaches none
+    ensures result in Owned;
+}
+TokenSupplyProvider satisfies TokenSupply {
+    machine acquire(value: u64 in StoredValue) -> Token reaches none
+    {
+        Token { value: value }
+    }
 }
 
 data Packet { before: u64; owned: Token in Token::Owned; after: u64; }
@@ -38,23 +51,16 @@ ensures result >= 100
         false -> (ReadField::read::<32>(prefix, input))
     }
 }
-machine read_constant(value: u64 in StoredValue, width: u32) -> u64
-requires width == 16 || width == 32
-ensures result >= 100
-{
-    let packet: Packet = Packet { before: 17, owned: Token { value: value } as +Owned, after: 23 };
-    dispatch(29, packet, width)
-}
-const FIRST_16: u64 = read_constant(103, 16);
-const SECOND_16: u64 = read_constant(107, 16);
-const FIRST_32: u64 = read_constant(103, 32);
-const SECOND_32: u64 = read_constant(107, 32);
+const FIRST_VALUE: u64 = 103;
+const SECOND_VALUE: u64 = 107;
+const WIDTH_16: u32 = 16;
+const WIDTH_32: u32 = 32;
 machine exercise(value: u64 in StoredValue, width: u32, expected: u64) crashes? Trap
 requires width == 16 || width == 32
 {
     let packet: Packet = Packet {
         before: 17,
-        owned: Token { value: value } as +Owned,
+        owned: TokenSupply::acquire(value) as +Owned,
         after: 23,
     };
     let result: u64 = dispatch(29, packet, width);
@@ -64,18 +70,8 @@ requires width == 16 || width == 32
     machine bad() crashes Trap { crash Trap; }
 }
 machine main() crashes? Trap {
-    let first16: u64 = FIRST_16 - 100;
-    let second16: u64 = SECOND_16 - 100;
-    let first32: u64 = FIRST_32 - 100;
-    let second32: u64 = SECOND_32 - 100;
-    exercise(103 as +StoredValue, 16, 3);
-    exercise(107 as +StoredValue, 16, 7);
-    exercise(103 as +StoredValue, 32, 3);
-    exercise(107 as +StoredValue, 32, 7);
-    transition first16 == 3 && second16 == 7 && first32 == 3 && second32 == 7 {
-        true -> done(),
-        _ -> bad()
-    }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    exercise(FIRST_VALUE as +StoredValue, WIDTH_16, 3);
+    exercise(SECOND_VALUE as +StoredValue, WIDTH_16, 7);
+    exercise(FIRST_VALUE as +StoredValue, WIDTH_32, 3);
+    exercise(SECOND_VALUE as +StoredValue, WIDTH_32, 7);
 }

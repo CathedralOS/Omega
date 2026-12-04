@@ -118,7 +118,8 @@ pub(super) fn finish_storage(
                 QualificationViolation::Block { machine, block } => {
                     (machine, Construct::Block(block), None)
                 }
-                QualificationViolation::Establishment(denied) => (
+                QualificationViolation::Establishment(denied)
+                | QualificationViolation::FreshContentCast(denied) => (
                     denied.machine,
                     Construct::Edge(denied.edge),
                     sources

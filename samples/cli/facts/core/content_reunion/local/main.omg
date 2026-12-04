@@ -7,9 +7,9 @@ use {omega}/language/core/drop.omg;
 use {omega}/language/core/layout.omg as layout;
 use {omega}/language/core/reflect/reflect.omg as reflect;
 
-data Region [linear] dropped by drop_region { base: u64; length: u64; }
+public data Region [linear] dropped by drop_region { base: u64; length: u64; }
 
-domain Region::Owned access |layout|::IssuedBy<|reflect|::callable(issue)>;
+public domain Region::Owned access |layout|::IssuedBy<|reflect|::callable(RegionSupply::acquire)>;
 
 machine Owned::content(region: @Region) -> |content|::IntervalSet<|nat|::Nat>
 satisfies |content|::Content<Region, |content|::IntervalSet<|nat|::Nat>>::project {
@@ -17,11 +17,22 @@ satisfies |content|::Content<Region, |content|::IntervalSet<|nat|::Nat>>::projec
         end: (embed(region.base) + embed(region.length)) as |nat|::Nat }
 }
 
+public boundary trait RegionSupply {
+    machine acquire() -> Region reaches none
+    ensures result in Owned, result.base == 10, result.length == 48;
+}
+RegionSupplyProvider satisfies RegionSupply {
+    machine acquire() -> Region reaches none
+    ensures result.base == 10, result.length == 48 {
+        Region { base: 10, length: 48 }
+    }
+}
 machine issue() -> Region in Owned
+reaches RegionSupply
 ensures result.base == 10, result.length == 48
-{ Region { base: 10, length: 48 } as +Owned }
+{ RegionSupply::acquire() as +Owned }
 
-machine drop_region(region: Region) { let Region { base as _, length as _ } = move region; }
+public machine drop_region(region: Region) { let Region { base as _, length as _ } = move region; }
 
 data Parts { left: Region in Owned; right: Region in Owned; }
 

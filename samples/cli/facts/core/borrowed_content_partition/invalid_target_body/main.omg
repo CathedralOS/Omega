@@ -3,6 +3,14 @@
 // Numeric custody only; this does not supply physical backing.
 use {borrowed_partition_support}/main.omg as borrowed_partition_support;
 
+RegionSupplyProvider satisfies |borrowed_partition_support|::RegionSupply {
+    machine acquire() -> |borrowed_partition_support|::Region reaches none
+    ensures result.length == 48 {
+        |borrowed_partition_support|::Region { length: 48 }
+    }
+}
+
+
 boundary trait SelectedBodyCheck {
     machine require_tag(tag: u64) reaches none crashes? Trap;
 }
@@ -25,15 +33,15 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedProbe {
     machine exercise(select: bool) -> bool
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap;
+        reaches SelectedBodyCheck, |borrowed_partition_support|::RegionSupply invokes SelectedBodyCheck crashes? Trap;
 }
 
 ArmProbe satisfies SelectedProbe {
     machine exercise(select: bool) -> bool
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
+        reaches SelectedBodyCheck, |borrowed_partition_support|::RegionSupply invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(29u64);
-        let mutable strategy: |borrowed_partition_support|::Strategy = |borrowed_partition_support|::Strategy { tail: |borrowed_partition_support|::issue(), remaining: 48 };
+        let mutable strategy: |borrowed_partition_support|::Strategy = |borrowed_partition_support|::Strategy { tail: |borrowed_partition_support|::RegionSupply::acquire() as + |borrowed_partition_support|::Region::Owned, remaining: 48 };
         let first: |borrowed_partition_support|::Region in |borrowed_partition_support|::Region::Owned = |borrowed_partition_support|::carve(@mutable strategy, 48, 17);
         let second: |borrowed_partition_support|::Region in |borrowed_partition_support|::Region::Owned = |borrowed_partition_support|::carve(@mutable strategy, 32, 8);
         |borrowed_partition_support|::finish(strategy, first, second)
@@ -42,10 +50,10 @@ ArmProbe satisfies SelectedProbe {
 
 X86Probe satisfies SelectedProbe {
     machine exercise(select: bool) -> bool
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
+        reaches SelectedBodyCheck, |borrowed_partition_support|::RegionSupply invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(17u64);
-        let mutable strategy: |borrowed_partition_support|::Strategy = |borrowed_partition_support|::Strategy { tail: |borrowed_partition_support|::issue(), remaining: 48 };
+        let mutable strategy: |borrowed_partition_support|::Strategy = |borrowed_partition_support|::Strategy { tail: |borrowed_partition_support|::RegionSupply::acquire() as + |borrowed_partition_support|::Region::Owned, remaining: 48 };
         let first: |borrowed_partition_support|::Region in |borrowed_partition_support|::Region::Owned = |borrowed_partition_support|::carve(@mutable strategy, 48, 16);
         let second: |borrowed_partition_support|::Region in |borrowed_partition_support|::Region::Owned = |borrowed_partition_support|::carve(@mutable strategy, 32, 8);
         |borrowed_partition_support|::finish(strategy, first, second)
@@ -54,10 +62,10 @@ X86Probe satisfies SelectedProbe {
 
 ArmProbe2 satisfies SelectedProbe {
     machine exercise(select: bool) -> bool
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
+        reaches SelectedBodyCheck, |borrowed_partition_support|::RegionSupply invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(29u64);
-        let mutable strategy: |borrowed_partition_support|::Strategy = |borrowed_partition_support|::Strategy { tail: |borrowed_partition_support|::issue(), remaining: 48 };
+        let mutable strategy: |borrowed_partition_support|::Strategy = |borrowed_partition_support|::Strategy { tail: |borrowed_partition_support|::RegionSupply::acquire() as + |borrowed_partition_support|::Region::Owned, remaining: 48 };
         let first: |borrowed_partition_support|::Region in |borrowed_partition_support|::Region::Owned = |borrowed_partition_support|::carve(@mutable strategy, 48, 16);
         let second: |borrowed_partition_support|::Region in |borrowed_partition_support|::Region::Owned = |borrowed_partition_support|::carve(@mutable strategy, 32, 8);
         |borrowed_partition_support|::finish(strategy, first, second)
@@ -70,7 +78,7 @@ ArmProbe2 satisfies SelectedProbe {
 
 
 machine main()
-    reaches SelectedProbe, SelectedBodyCheck
+    reaches SelectedProbe, SelectedBodyCheck, |borrowed_partition_support|::RegionSupply
     crashes? Trap
 {
     let first: bool = SelectedProbe::exercise(true);
@@ -80,11 +88,11 @@ machine main()
     machine bad() crashes Trap { crash Trap; }
 }
 
-machine x86_entry() reaches SelectedProbe, SelectedBodyCheck crashes? Trap {
+machine x86_entry() reaches SelectedProbe, SelectedBodyCheck, |borrowed_partition_support|::RegionSupply crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() reaches SelectedProbe, SelectedBodyCheck crashes? Trap {
+machine arm_entry() reaches SelectedProbe, SelectedBodyCheck, |borrowed_partition_support|::RegionSupply crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

@@ -3,6 +3,14 @@
 // Numeric custody only; this does not supply physical backing.
 use {borrowed_partition_support}/main.omg as borrowed_partition_support;
 
+RegionSupplyProvider satisfies |borrowed_partition_support|::RegionSupply {
+    machine acquire() -> |borrowed_partition_support|::Region reaches none
+    ensures result.length == 48 {
+        |borrowed_partition_support|::Region { length: 48 }
+    }
+}
+
+
 machine consume(mutable strategy: |borrowed_partition_support|::Strategy) -> bool
 requires strategy.tail.length == 48 && strategy.remaining == 48
 {
@@ -11,7 +19,7 @@ requires strategy.tail.length == 48 && strategy.remaining == 48
     |borrowed_partition_support|::finish(strategy, first, second)
 }
 machine exercise(select: bool) -> bool {
-    consume(|borrowed_partition_support|::Strategy { tail: |borrowed_partition_support|::issue(), remaining: 48 })
+    consume(|borrowed_partition_support|::Strategy { tail: |borrowed_partition_support|::RegionSupply::acquire() as + |borrowed_partition_support|::Region::Owned, remaining: 48 })
 }
 
 machine main() crashes? Trap {
