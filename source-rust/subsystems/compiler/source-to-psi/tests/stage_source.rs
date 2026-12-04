@@ -1713,11 +1713,13 @@ fn a_generic_record_field_uses_the_product_of_its_const_arguments() {
     };
     assert!(!publish(source).unwrap().to_bytes().is_empty());
     let errors = publish(&source.replace("[u64; 6]", "[u64; 5]")).unwrap_err();
-    assert!(
-        errors
-            .iter()
-            .any(|error| error.message.contains("[u64; 5]") && error.message.contains("[u64; 6]")),
-        "{errors:?}"
+    let [error] = errors.as_slice() else {
+        panic!("expected one length mismatch, found {errors:?}");
+    };
+    assert_eq!(
+        error.message,
+        "the parameter it is passed for expects an array with 5 elements \
+         but the supplied array has 6 while reading the body of `read`"
     );
 }
 
