@@ -22,24 +22,34 @@ pub(super) fn examine_witnesses(
     laws: &[crate::laws::LawJudgment],
     activity: &mut crate::ProofSearchActivity,
 ) -> Vec<ExaminedWitness> {
+    schedule_witnesses(witnesses, activity, |witness, local| {
+        let mut further = Vec::new();
+        let witness_carried = witness
+            .as_ref()
+            .map(|elaboration| carried_for_witness(elaboration, forms))
+            .unwrap_or_default();
+        let examined = examine(witness, &witness_carried, laws, None, local, &mut further);
+        (examined, further)
+    })
+}
+
+fn schedule_witnesses<T: Send>(
+    witnesses: Vec<Checked<Elaboration>>,
+    activity: &mut crate::ProofSearchActivity,
+    examine: impl Fn(Checked<Elaboration>, &mut crate::ProofSearchActivity) -> T + Sync,
+) -> Vec<T> {
+    let examine_one = |witness, parent: &crate::ProofSearchActivity| {
+        let mut local = parent.independent_scope();
+        let result = examine(witness, &mut local);
+        (result, local)
+    };
     if worker_budget::current_workers() == 1 || witnesses.len() < 2 {
         return witnesses
             .into_iter()
             .map(|witness| {
-                let mut further = Vec::new();
-                let witness_carried = witness
-                    .as_ref()
-                    .map(|elaboration| carried_for_witness(elaboration, forms))
-                    .unwrap_or_default();
-                let examined = examine(
-                    witness,
-                    &witness_carried,
-                    laws,
-                    None,
-                    activity,
-                    &mut further,
-                );
-                (examined, further)
+                let (result, local) = examine_one(witness, activity);
+                activity.merge(local);
+                result
             })
             .collect();
     }
@@ -57,29 +67,10 @@ pub(super) fn examine_witnesses(
                 .sum::<usize>()
         }))
     });
-    let mode = activity.mode();
-    let expansion_terms = activity.index_expansion_terms();
     let mut results: Vec<_> = scheduled
         .into_par_iter()
         .with_max_len(1)
-        .map(|(index, witness)| {
-            let mut local_activity = crate::ProofSearchActivity::with_mode(mode);
-            local_activity.set_index_expansion_terms(expansion_terms);
-            let mut further = Vec::new();
-            let witness_carried = witness
-                .as_ref()
-                .map(|elaboration| carried_for_witness(elaboration, forms))
-                .unwrap_or_default();
-            let examined = examine(
-                witness,
-                &witness_carried,
-                laws,
-                None,
-                &mut local_activity,
-                &mut further,
-            );
-            (index, ((examined, further), local_activity))
-        })
+        .map(|(index, witness)| (index, examine_one(witness, activity)))
         .collect();
     results.sort_unstable_by_key(|(index, _)| *index);
     results
@@ -484,6 +475,47 @@ pub(super) fn examine_generic_forms(
         }
     }
     examined
+}
+
+#[cfg(test)]
+mod scheduling_tests {
+    use super::*;
+
+    #[test]
+    fn independent_witnesses_keep_the_product_policy_and_report_all_work() {
+        let context = semantic_vocabulary::PropositionContext::default();
+        let tables = terminal_check_tables::MachineTables::default();
+        for workers in [1, 3] {
+            worker_budget::ExecutionBudget::with_workers(workers)
+                .unwrap()
+                .run(|| {
+                    let mut activity = crate::ProofSearchActivity::default();
+                    activity.set_index_expansion_terms(7);
+                    let start_search = |activity: &mut crate::ProofSearchActivity| {
+                        let _ =
+                            crate::prove::Prover::new(&context, &[], &[], &tables.values, activity);
+                    };
+                    start_search(&mut activity);
+                    let witness = Err(refusal(
+                        RefusalReason::Unsupported,
+                        MachineId::new(1).unwrap(),
+                        Construct::Machine,
+                        "test witness",
+                    ));
+                    let results = schedule_witnesses(
+                        vec![witness.clone(), witness],
+                        &mut activity,
+                        |_, local| {
+                            let start = (local.started(), local.index_expansion_terms());
+                            start_search(local);
+                            start
+                        },
+                    );
+                    assert_eq!(results, [(0, 7); 2]);
+                    assert_eq!(activity.started(), 3);
+                });
+        }
+    }
 }
 
 #[cfg(test)]
