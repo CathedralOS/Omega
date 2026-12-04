@@ -1,0 +1,47 @@
+use input.omg;
+use instruction.omg;
+use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/process_exit.omg;
+
+// There are at most 240 fixed-size entries. The width byte is followed by
+// instruction bytes and then padding. Only referenced opcodes get decoded.
+public data Dictionary { bytes: [u8; 3840]; }
+
+public machine read(dictionary: @mutable Dictionary, size: u64) blocks? terminates?
+reaches |process|::StandardInput + |process|::StandardError + |process_exit|::ProcessExit {
+    transition { _ -> blocks? scan(dictionary, size, 0u64) }
+    machine scan(dictionary: @mutable Dictionary, size: u64, index: u64) blocks? terminates? {
+        transition index < size && index < 3840u64 {
+            true -> blocks? next(dictionary, size, index),
+            _ -> done()
+        }
+    }
+    machine next(dictionary: @mutable Dictionary, size: u64, index: u64)
+    requires index < 3840u64 blocks? terminates? {
+        let value: u8 = blocks? |input|::byte();
+        dictionary.bytes[index] = value;
+        transition index % 16u64 != 0u64 || (value >= 1 && value <= 11) {
+            true -> blocks? scan(dictionary, size, index + 1u64),
+            _ -> |input|::reject("invalid dictionary instruction width")
+        }
+    }
+    machine done() {}
+}
+
+public machine load(dictionary: @Dictionary, row: @mutable |instruction|::Instruction, start: u64) -> u64
+requires start <= 3824u64 {
+    let width: u64 = dictionary.bytes[start] as u64;
+    transition { _ -> copy(dictionary, row, start, width, 0u64, 11u64) }
+    machine copy(dictionary: @Dictionary, row: @mutable |instruction|::Instruction, start: u64, width: u64, index: u64, remaining: u64) -> u64
+    requires start <= 3824u64 terminates by remaining {
+        transition index < width && index < 11u64 && remaining > 0u64 {
+            true -> store(dictionary, row, start, width, index, remaining),
+            _ -> width
+        }
+    }
+    machine store(dictionary: @Dictionary, row: @mutable |instruction|::Instruction, start: u64, width: u64, index: u64, remaining: u64) -> u64
+    requires start <= 3824u64, index < 11u64, remaining > 0u64 terminates by remaining {
+        row.bytes[index] = dictionary.bytes[start + 1u64 + index];
+        transition { _ -> copy(dictionary, row, start, width, index + 1u64, remaining - 1u64) }
+    }
+}
