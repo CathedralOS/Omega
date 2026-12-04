@@ -32,4 +32,11 @@ Sealed `core/atomic.omg` defines `Atomic::fence` and copyable `FenceOrdering` ca
 
 Terminal `AtomicFence` carries only the ordering—no location, result, or observation edge—through abstract, target, and legalized operations. Instruction selection emits a register-free external-effect instruction (`DMB SY` on AArch64, `MFENCE` on x86-64) for all three orderings. These full barriers are at least as strong as requested, and the effect catalog and byte decoder distinguish them from no-ops and storage accesses. The Terminal interpreter steps past fences without inventing concurrent threads or synchronization; a fence alone proves no publication.
 
+## Publication-sequence coverage
+
+The ratified publication-sequence rule (`concurrency.md#fences-and-participants`—consecutive successful atomic RMWs of any ordering continue a `Publish` release sequence, while a separate plain `NoOrdering` store breaks it) holds across both native encoders and the abstract-operations event checker:
+- **x86-64 (`isa-x86_64/src/selected_form_encoding/system/atomic.rs`)**: loads emit TSO-acquire `MOV`, stores emit `MOV + MFENCE`, and every RMW (`CompareExchange`, `CompareExchangeOnce`, `Swap`, `FetchAdd`/`FetchSub`, bitwise `Fetch*`) emits a `LOCK`-prefixed instruction or implicit-lock `XCHG`, preserving release sequences across consecutive RMWs at full `GlobalOrder` strength.
+- **AArch64 (`isa-aarch64/src/selected_form_encoding/operations/atomic.rs`)**: loads emit `LDAR`, stores emit `STLR`, and every RMW emits `DMB ISH; LDXR; ...; STXR; ...; DMB ISH`, preserving ARMv8 atomic RMW release sequences at full `GlobalOrder` strength.
+- **Event checker (`abstract-operations/src/atomic.rs`)**: `AbstractAtomicEvent::{heads_publication_sequence, extends_publication_sequence, receives_publication}` and `publication_synchronizes_with` enforce that consecutive RMWs of any ordering extend a publication sequence while a plain `NoOrdering` store breaks it.
+
 Instruction mappings and serial differential tests do not prove concurrent behavior. Full memory-model and fence axioms, target-refinement proofs, real concurrent test coverage, and proof-scoped weaker acquire lowering remain tracked in [TASKS.md](../../../../../TASKS.md).

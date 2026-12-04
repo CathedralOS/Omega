@@ -15,8 +15,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 ## Lowering, checker, and data-flow
 
-- **ATOMIC-PUBLICATION-SEQUENCES.** Check the ratified publication-sequence rule (consecutive successful RMWs of any ordering continue a `Publish` release sequence; a separate plain `NoOrdering` store breaks it) against the x86-64 and AArch64 atomic encoders and the protocol/event checker. [Atomic ordering rules](wiki/spec/language/concurrency.md#fences-and-participants) · [Compiler coverage](source-rust/subsystems/compiler/foundation/language-core/atomic_operations.md)
-
 - **INTEGER-MULTIPLY-ORDER.** Implement the ratified provisional certificate rule `IntegerMultiplyOrder` ([elementary certificate rules](wiki/spec/terminal-psi/integer_certificates.md#elementary-certificate-rules), [classicality](wiki/spec/proofs/classicality.md#certificate-rules)) over mathematical integers: from `0 <= a` and `b <= c`, conclude `a * b <= a * c` (and the mirrored form `b * a <= c * a`).
   - Add `IntegerMultiplyOrder` to the proof certificate model, Psi wire codec and [encoding.md](source-rust/subsystems/compiler/psi/artifact/wire/encoding.md), kernel rule checker, and bounded-certificate denotation, with positive and negative twin tests proving unproved nonnegativity, strict or reversed premises, mismatched factors, and unproved operands reject.
   - Teach Stage 06 proof discharge to emit `IntegerMultiplyOrder` certificates for bounded product-order goals and verify `samples/cli/probes/invariant_recursion`.
