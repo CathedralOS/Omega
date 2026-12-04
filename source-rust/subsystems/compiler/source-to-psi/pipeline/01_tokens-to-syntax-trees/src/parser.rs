@@ -14,14 +14,25 @@ use source_text::{SourceId, SourcePosition};
 use syntax_trees::{ParsedRootItems, ParsedSource, SyntaxTrees, item::Item};
 use tokens::TokenStream;
 
+// A nested grammar entry takes its own empty stack while the outer entry
+// owns the active one. Completed entries leave storage for the next entry
+// in this file; an error drops the unfinished frames with their local state.
+#[derive(Default)]
+pub(crate) struct FileContext<'tokens, 'source> {
+    qualifiers: token_input::file_qualifiers::FileQualifiers<'tokens>,
+    expression: std::cell::Cell<expressions::parse::Machine<'tokens, 'source>>,
+    types: std::cell::Cell<Vec<types::references::TypeFrame<'tokens, 'source>>>,
+}
+
 pub fn parse_into(
     syntax_trees: &mut SyntaxTrees,
     source_id: SourceId,
     tokens: &TokenStream<'_>,
 ) -> Result<ParsedRootItems, ParseError> {
-    let qualifiers = token_input::file_qualifiers::FileQualifiers::default();
+    let file = FileContext::default();
+    let qualifiers = &file.qualifiers;
     let mut input = Input::new(source_id, tokens, syntax_trees);
-    input.file_qualifiers = Some(&qualifiers);
+    input.file = Some(&file);
     let mut roots = ParsedRootItems::default();
     while !input.tokens.is_empty() {
         let (declaration, rest) = parse_item(syntax_trees, input)?;
@@ -54,7 +65,7 @@ pub fn parse_into(
         crate::declarations::imports::import_packed_contracts(syntax_trees, &mut roots, site);
     }
     crate::declarations::imports::check_file_aliases(syntax_trees, &roots, tokens.source_text())?;
-    crate::declarations::imports::mark_product_operand_imports(syntax_trees, &roots, &qualifiers);
+    crate::declarations::imports::mark_product_operand_imports(syntax_trees, &roots, qualifiers);
     Ok(roots)
 }
 
