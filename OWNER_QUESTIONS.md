@@ -65,4 +65,4 @@ it instantiates. A reviewer verifies those citations before the framing.
 
 ## Open questions
 
-1. **Which public provision should identify exhaustion of `index_expansion_terms`?** A root can grant one summand to automatic record-index proofs. Expanding `A * (B + C)` needs two. With a grant of two, the same generic body checks. With one, the compiler reports exhaustion at the transport but the public request exits 1. A build service needs to distinguish an insufficient grant it can raise from a rejected product. The Build policy specifies the allowance. The request format assigns code 36 to an unsupported goal form and code 37 to proof steps. Neither counts summands. I propose a dedicated scalar-resource entry carrying the granted summands, the requested count, and the obligation coordinate, so this case can return `Incomplete` (exit 2). Should the request format adopt that entry? [Proof-work policy](wiki/spec/build/configuration.md#proof-work-policy) · [Request outcomes](wiki/spec/build/compiler_request.md#outcomes)
+None currently recorded.
