@@ -66,16 +66,14 @@ impl<'a> Prover<'a> {
         subject: &ScalarTerm,
         integer: IntegerType,
         m_val: &BoundLiteral,
-        delta: i128,
+        delta: &bignum::BigInt,
         direction: Direction,
     ) -> OffsetTranslation {
         let shifted = m_val
             .compact()
-            .and_then(|value| shift_integer_value(integer, value, delta))
+            .and_then(|value| shift_integer_value(integer, value, delta.to_i128()?))
             .map(BoundLiteral::from)
-            .or_else(|| {
-                BoundLiteral::from_big(integer, m_val.big().sub(&bignum::BigInt::from_i128(delta)))
-            });
+            .or_else(|| BoundLiteral::from_big(integer, m_val.big().sub(delta)));
         let Some(shifted) = shifted else {
             return OffsetTranslation::Original(le_proof);
         };
@@ -99,10 +97,7 @@ impl<'a> Prover<'a> {
         let Some(m_refl) = self.reflexive(Proposition::Equal(m_term.clone(), m_term)) else {
             return OffsetTranslation::Original(le_proof);
         };
-        let Some(negative_delta) = delta.checked_neg() else {
-            return OffsetTranslation::Original(le_proof);
-        };
-        let addend = IntegerMathTerm::literal(IntegerValue::Signed(negative_delta));
+        let addend = IntegerMathTerm::big_literal(&delta.negate());
         let Some(translation) =
             self.prepare_mathematical_order_translation(&embedded_le, addend, &goal)
         else {

@@ -1179,15 +1179,25 @@ impl<'a> Prover<'a> {
                     Direction::Upper => (&left, &right),
                     Direction::Lower => (&right, &left),
                 };
-                // Only `subject`, exact constant offsets, or monotone add/sub chains
-                // can extract a bound on `subject` after `compound_limit_as_le`.
-                // Skip non-extractable compound terms (such as policy ops) before
-                // recursing on `limit_side`, preventing deep dead-end chains.
-                if !Self::open_side_can_bound_subject(open_side, subject, integer, direction) {
+                let offset = (open_side != subject)
+                    .then(|| exact_constant_offset(open_side, subject, integer))
+                    .flatten();
+                // Check that the bounded expression can give its bound to
+                // the subject before searching for the limit's bound.
+                let can_translate = open_side == subject || offset.is_some();
+                if !can_translate && !Self::monotone_bound_can_reach(open_side, subject, direction)
+                {
                     return None;
                 }
                 let (m_val, le_proof) = self.compound_limit_as_le(
-                    open_side, limit_side, order, subject, integer, direction, current,
+                    open_side,
+                    limit_side,
+                    order,
+                    subject,
+                    integer,
+                    direction,
+                    current,
+                    can_translate,
                 )?;
                 if open_side == subject {
                     return Some(Bound {
@@ -1195,17 +1205,16 @@ impl<'a> Prover<'a> {
                         proof: le_proof,
                     });
                 }
-                let le_proof =
-                    if let Some(delta) = exact_constant_offset(open_side, subject, integer) {
-                        match self.translate_offset_bound(
-                            le_proof, subject, integer, &m_val, delta, direction,
-                        ) {
-                            OffsetTranslation::Translated(exact) => return Some(exact),
-                            OffsetTranslation::Original(proof) => proof,
-                        }
-                    } else {
-                        le_proof
-                    };
+                let le_proof = if let Some(delta) = &offset {
+                    match self.translate_offset_bound(
+                        le_proof, subject, integer, &m_val, delta, direction,
+                    ) {
+                        OffsetTranslation::Translated(exact) => return Some(exact),
+                        OffsetTranslation::Original(proof) => proof,
+                    }
+                } else {
+                    le_proof
+                };
                 self.monotone_open_bound(open_side, le_proof, subject, integer, m_val, direction)
             })
             .reduce(|best, next| direction.tighter(integer, best, next))
@@ -1226,20 +1235,17 @@ impl<'a> Prover<'a> {
                 .any(|branch| branch == sub || Self::below_compound_can_reach(branch, sub))
     }
 
-    fn open_side_can_bound_subject(
+    fn monotone_bound_can_reach(
         open_side: &ScalarTerm,
         subject: &ScalarTerm,
-        integer: IntegerType,
         direction: Direction,
     ) -> bool {
-        open_side == subject
-            || exact_constant_offset(open_side, subject, integer).is_some()
-            || match direction {
-                Direction::Upper => Self::below_compound_can_reach(open_side, subject),
-                Direction::Lower => {
-                    Self::upper_subterm_can_reach(open_side, |candidate| candidate == subject)
-                }
+        match direction {
+            Direction::Upper => Self::below_compound_can_reach(open_side, subject),
+            Direction::Lower => {
+                Self::upper_subterm_can_reach(open_side, |candidate| candidate == subject)
             }
+        }
     }
 
     /// Turns the selected order (`open_side R limit_side` for `Upper`, or
@@ -1254,6 +1260,7 @@ impl<'a> Prover<'a> {
         integer: IntegerType,
         direction: Direction,
         current: Option<&BoundLiteral>,
+        can_translate: bool,
     ) -> Option<(BoundLiteral, ProofNode)> {
         // A direct endpoint needs no later offset or monotone projection.
         // Settle the original queries first; only its unused proof is omitted.
@@ -1291,13 +1298,11 @@ impl<'a> Prover<'a> {
             let at_plain = self.literal_endpoint(order_proof, limit_side, &literal, direction)?;
             return step_strict(literal, at_plain);
         }
-        // If no operand bounds the expression, its arithmetic image can still
-        // bound the subject, as in total <= count * stride.
+        // A computed limit can bound a subject or its constant translation.
+        // Skip limits that mention the subject to avoid asking for its bound
+        // again while deriving it.
         let direct_image = |prover: &mut Self| {
-            if open_side != subject
-                || is_bare_scalar(limit_side)
-                || term_mentions(limit_side, subject)
-            {
+            if !can_translate || is_bare_scalar(limit_side) || term_mentions(limit_side, subject) {
                 return None;
             }
             let bound = prover

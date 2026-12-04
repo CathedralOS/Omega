@@ -683,6 +683,46 @@ machine main() {{ _ = bounded({input}i257, {lower}i257); }}",
 }
 
 #[test]
+fn a_computed_limit_bounds_a_value_with_a_wide_offset() {
+    let one = bignum::BigInt::from_u64(1);
+    let offset = one.shl_bits(128);
+    let mask = offset.shl_bits(1).sub(&one);
+    for subtract in [false, true] {
+        let (operator, safety, bound) = if subtract {
+            ("-", format!("{offset}u257 <= x"), mask.add(&offset))
+        } else {
+            (
+                "+",
+                format!("x <= {}u257", one.shl_bits(256)),
+                mask.sub(&offset),
+            )
+        };
+        let program = |guarantee| {
+            format!(
+                "machine bounded(x: u257, y: u257) -> u257
+requires {safety}
+requires y <= {mask}u257
+requires x {operator} {offset}u257 <= (y | {mask}u257)
+ensures result <= {guarantee}u257
+{{ x }}
+machine main() {{ _ = bounded({bound}u257, 0u257); }}"
+            )
+        };
+        Program::of(&program(bound.clone()))
+            .judged_floor_only()
+            .accepted();
+        let refusal = Program::of(&program(bound.sub(&one)))
+            .judged_floor_only()
+            .rejected();
+        assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
+        assert!(
+            refusal.unproved[0].starts_with("NormalGuarantee"),
+            "{refusal:?}"
+        );
+    }
+}
+
+#[test]
 fn a_computed_wide_bound_reaches_a_borrowed_member() {
     let one = bignum::BigInt::from_u64(1);
     let mask = one.shl_bits(129).sub(&one);
