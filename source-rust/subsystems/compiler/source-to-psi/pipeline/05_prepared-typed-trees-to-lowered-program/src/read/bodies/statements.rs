@@ -258,32 +258,26 @@ impl Program<'_> {
         match self.node(id, assignment.target)? {
             ExpressionNode::Name(path) => {
                 let slot = self.slot_of(id, slots, path)?;
+                if slots[slot].borrowed.is_some() {
+                    return Err(reject(
+                        id,
+                        source,
+                        "a bare reference binding cannot store into its referent; use `$` on the assignment target",
+                    ));
+                }
                 if !slots[slot].assignable {
                     return Err(write_refusal(
                         &slots[slot],
                         "assignment to an immutable binding",
                     ));
                 }
-                self.require_whole_replacement(id, slots, slot)?;
                 let value_type = slots[slot].value_type;
-                // The value's type first: a value that is not the place's
-                // type is wrong whoever may write the place. For an owned
-                // mutable local with an elided view lifetime, give the RHS a
-                // fresh covariant variable so evaluating it cannot pin the
-                // local's intersection variable to one input lifetime.
-                let rhs_expected = if slots[slot].borrowed.is_none() {
-                    self.match_arm_expected(id, value_type, false)
-                } else {
-                    value_type
-                };
+                // Evaluate the RHS with a fresh covariant variable so it
+                // cannot pin a mutable local's elided view lifetime to one input.
+                let rhs_expected = self.match_arm_expected(id, value_type, false);
                 let mut value =
                     self.initializer(id, slots, assignment.value, Some(rhs_expected), true)?;
-                let assigned_ok = if slots[slot].borrowed.is_none() {
-                    self.assigns_to_mutable_local(id, value.result, value_type)
-                } else {
-                    self.agrees(value.result, Some(value_type))
-                };
-                if !value.diverges() && !assigned_ok {
+                if !value.diverges() && !self.assigns_to_mutable_local(id, value.result, value_type) {
                     match self.transport_record_expression(id, value, value_type) {
                         Ok(transported) => value = transported,
                         Err(original) => return Err(assigned(self, &original, value_type)),
@@ -320,15 +314,13 @@ impl Program<'_> {
                     value
                 };
                 self.authorized(id, value_type, Access::Replace)?;
-                // A record local, a homed scalar and a borrowed formal all
+                // Record locals and homed scalars
                 // name storage that loans may still observe. Replace there
                 // through the same captured-place store as a field
                 // (structural_access.md: "Root, field, and indexed
                 // destinations do not change construction semantics"), so
                 // the checker sees the write.
-                let stored = slots[slot].homed
-                    || slots[slot].borrowed.is_some()
-                    || matches!(value_type, ValueType::Record(..));
+                let stored = slots[slot].homed || matches!(value_type, ValueType::Record(..));
                 // An outer scalar written by an arm, or a mutable scalar local
                 // governed by an access policy, needs a storage home so writes
                 // pass through checked storage operations.
