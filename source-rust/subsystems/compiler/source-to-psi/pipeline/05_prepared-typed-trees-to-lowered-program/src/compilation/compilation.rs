@@ -162,6 +162,13 @@ fn collect_callee_summaries(
     // destructor and its callees to establish that automatic cleanup returns.
     // An ordinary call summary carries no such evidence.
     let module = &prepared.program.module;
+    if root {
+        for id in &prepared.program.private_inputs {
+            if let Some(&symbol) = prepared.program.machines.get(*id) {
+                summaries.root_private_inputs.insert(symbol, ());
+            }
+        }
+    }
     let mut pending: Vec<_> = module
         .types
         .structural_types

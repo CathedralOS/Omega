@@ -188,11 +188,21 @@ impl<'t> Program<'t> {
     /// unserved selection refuses the whole route. Only direct calls remain
     /// for those helpers. A reached dependency need not include every caller,
     /// so its helpers and static requirement implementations keep their envelope.
+    ///
+    /// A conformance witness reads only the implementation and the helpers it
+    /// reaches, so none of them is its subject. `root_private` names the
+    /// helpers the root already found private over the whole program. The
+    /// witness infers their inputs from its own calls, as the root does from
+    /// all of them, and every call the witness contains still proves the
+    /// inferred condition.
     pub(crate) fn private_input_contracts(
         &self,
         entry: Option<MachineId>,
         diagnostic: MachineId,
+        root_private: Option<&arena::HandleKeyMap<SymbolHandle, ()>>,
     ) -> Checked<Vec<MachineId>> {
+        let inherited =
+            |symbol: &SymbolHandle| root_private.is_some_and(|set| set.contains_key(symbol));
         let mut private = Vec::new();
         let mut fixed = self.symbols.map(|_, _| false);
         for id in entry
@@ -233,7 +243,7 @@ impl<'t> Program<'t> {
             let Some(machine) = self.typed.machine_by_symbol(*symbol) else {
                 continue;
             };
-            if subjects.get(id) != Some(&true) {
+            if subjects.get(id) != Some(&true) && !inherited(symbol) {
                 let scope = self.typed.symbols.get(*symbol).parent;
                 if incomplete_scopes.contains_key(&scope)
                     || self
@@ -298,9 +308,12 @@ impl<'t> Program<'t> {
                 .declaration(*id, symbol)
                 .expect("candidate declaration was checked")
                 .1;
-            [symbol, state.symbol]
-                .iter()
-                .all(|symbol| !references.referenced_outside(*symbol, &lowered))
+            // The root decided an inherited helper against every use in the
+            // program; the callers this witness leaves out are among them.
+            inherited(&symbol)
+                || [symbol, state.symbol]
+                    .iter()
+                    .all(|symbol| !references.referenced_outside(*symbol, &lowered))
         });
         Ok(private)
     }

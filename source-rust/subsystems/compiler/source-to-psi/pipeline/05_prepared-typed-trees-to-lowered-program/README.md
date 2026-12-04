@@ -20,6 +20,13 @@ The witness receives a bodyless requirement that permits writes to the entire
 mutable argument. If the root body has a narrower write frame, lowering
 records the original declaration and root machine for stage 06 to check.
 
+A witness also reads the body of a helper whose inferred result its
+implementation uses. When the root checks that helper under the conditions
+its callers establish (`private_inputs`), the witness lists it the same way,
+so stage 06 infers the helper's inputs from the calls the witness contains.
+Without that, the witness would check the helper for every input and refuse
+a body the root accepts. The root alone decides which helpers qualify.
+
 An integer `Identity<T>(x, y)` in a contract retains its declared type and both operands in Psi. Naming that proposition with a `let` produces the same clause as writing it directly. The checker can then verify where a proof moves between typed identity and integer comparison.
 
 For a fixed array, lowering names the literal element paths that the machine or its contracts use. Dynamic indices retain the identity of their selector. Zero initialization and restoration still owe the requirements of the element type and any separately qualified index.

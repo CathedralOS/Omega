@@ -2225,7 +2225,12 @@ builds one per join, so no shape of join is special:
   the join's parameters): `p == a` with the argument `a` unfolded through the
   Boolean and literal definitions on that edge, and each path fact
   transported into its denotation. For the example: `(p == (9000 < total)
-  and 9000 < total) or (p == (total < 3) and total <= 9000)`.
+  and 9000 < total) or (p == (total < 3) and total <= 9000)`. An arrival
+  whose own facts denote a contradiction adds no alternative: after
+  `match true { true -> 17, false -> 5 }` the `false` edge knows
+  `(true == true) == false`, so the join's predicate is `p == 17` alone.
+  That edge's arrival obligation still has to prove the predicate, from the
+  same contradiction.
 - Each arrival obligation is that predicate with `p` replaced by the edge's
   argument, proved by the same prover and decided by the kernel. Only then is
   the predicate a `BlockInvariant` knowledge row at the join's entry. If any

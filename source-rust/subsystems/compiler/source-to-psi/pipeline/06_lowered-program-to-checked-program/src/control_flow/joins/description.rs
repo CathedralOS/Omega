@@ -448,10 +448,14 @@ pub(super) fn describe(
             in_scope(atom).then(|| atom.clone())
         }));
     }
-    // A part outside the scope, or one this route does not state (a
-    // contradiction, which would make the disjunct unprovable here), is left
-    // out: that weakens the disjunct, never strengthens it.
-    parts.retain(|part| *part != Proposition::Falsehood);
+    // Every fact above holds on this edge, and projecting one only weakens
+    // it. One that still denotes a contradiction, such as the `false` arm of
+    // `match true`, shows that control never takes the edge, so the edge adds
+    // no alternative to the join. Its arrival obligation must still prove the
+    // joined predicate, which it can do only from that same contradiction.
+    if parts.contains(&Proposition::Falsehood) {
+        return Ok(Proposition::Falsehood);
+    }
     Ok(super::inference::fit_inferred_predicate(
         None,
         connective(parts, true),

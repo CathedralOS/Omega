@@ -260,7 +260,8 @@ impl<'a> CallObservations<'_, 'a> {
 
     /// Callee names of the scalar fields, descriptor lengths and fixed array elements of each
     /// readable structural input, with the caller value each holds at this
-    /// arrival.
+    /// arrival. An input that refers to one scalar, such as `@i64`, crosses
+    /// as that single leaf.
     ///
     /// A value is named in the callee by the field it was read from. After
     /// `main.sp = main.k`, the value of `main.k` is also what `main.sp` holds,
@@ -473,6 +474,12 @@ impl<'a> CallObservations<'_, 'a> {
                     {
                         leaves.push((path, Read::Extent))
                     }
+                    // A reference to one scalar, such as `@i64`, holds a
+                    // single leaf at the storage itself. It crosses under the
+                    // name a clause `$place == 17` states for it.
+                    Some(StructuralTypeShape::PrimitiveScalar(
+                        scalar_type @ (ScalarType::Integer(_) | ScalarType::Boolean),
+                    )) => leaves.push((path, Read::Scalar(*scalar_type))),
                     _ => continue,
                 }
                 for (leaf_path, read) in leaves {

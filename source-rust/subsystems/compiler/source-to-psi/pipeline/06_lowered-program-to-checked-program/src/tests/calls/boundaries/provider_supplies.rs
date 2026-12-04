@@ -738,3 +738,46 @@ machine entry() {{
         "a provider callback tying its result to an outer method lifetime instead of its invocation lifetime must be refused: {refused}"
     );
 }
+
+/// A provider that states `requires $chosen == 17` forwards to a private
+/// helper, and the helper's read needs that fact. The provider's refinement
+/// witness reads the helper's body again, and must give it the caller's fact
+/// as the whole-program check does. The twin's helper selects the other
+/// reference, about which no caller says anything.
+#[test]
+fn a_provider_passes_its_requirement_to_a_private_helper() {
+    let text = r#"
+boundary trait Service {
+    machine go(chosen: @i64, spare: @i64) -> i64 requires $chosen == 17 reaches none;
+}
+Native satisfies Service {
+    machine go(chosen: @i64, spare: @i64) -> i64 requires $chosen == 17 reaches none {
+        apply(chosen, spare)
+    }
+}
+machine choose() -> bool ensures result == true { true }
+machine read_through(place: @i64) -> i64 requires $place == 17 { $place }
+machine apply(chosen: @i64, spare: @i64) -> i64 {
+    let joined: @i64 = match choose() {
+        true -> chosen,
+        false -> spare
+    };
+    read_through(joined)
+}
+machine entry() {
+    let chosen: i64 = 17;
+    let spare: i64 = 5;
+    let reply: i64 = Service::go(@chosen, @spare);
+}
+"#;
+    // The helper is private only in a package the compilation checks whole.
+    let subjects = [Some(crate::tests::build_purpose::package())];
+    supplied_with_subjects(text, "Service", &subjects)
+        .expect("every call of the helper passes a reference to 17");
+    let other = text
+        .replace("true -> chosen,", "true -> spare,")
+        .replace("false -> spare", "false -> chosen");
+    let refused = supplied_with_subjects(&other, "Service", &subjects)
+        .expect_err("no caller establishes `$spare == 17`");
+    assert!(refused.contains("rejected"), "{refused}");
+}
