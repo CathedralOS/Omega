@@ -22,10 +22,8 @@ use crate::SourceResolveError;
 use crate::error::{local_source_changed, too_many_files};
 use crate::limits::{DEFAULT_BUILD_OUTPUT_DIRECTORY, LocalSourceLimits};
 #[cfg(test)]
-use crate::tree::filesystem::CapturedEntryObservation;
-use crate::tree::filesystem::{
-    IoResultAt, io_error, open_captured_directory, raw_os_bytes, require_unchanged_entry,
-};
+use crate::tree::filesystem::{CapturedEntryObservation, require_unchanged_entry};
+use crate::tree::filesystem::{IoResultAt, io_error, open_captured_directory, raw_os_bytes};
 
 /// Cap retained capability directory handles so deep or wide trees never press
 /// against host file-descriptor limits while still avoiding per-file root walks.
