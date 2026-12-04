@@ -1,5 +1,5 @@
-//! Execute the scalar observations requested for a published Psi program against its sealed target inputs.
-//! Source completion prepares these inputs and charges each evaluation.
+//! Evaluates compile-time scalar observations for a published Psi program
+//! against its target inputs, charging work to the caller's meter.
 
 mod demand;
 mod receipts;
@@ -22,30 +22,23 @@ use terminal_interpreter::{
 };
 use terminal_semantics::entry_values::TerminalScalarValue;
 
-/// The selected target's execution of imports that have no checked body.
-///
-/// Constant evaluation runs on Terminal Psi, where a canonical float operation
-/// is a call to a bodyless boundary. The numeric values specification has the
-/// selected target's declared realization table decide how each such operation
-/// is realized, and that table belongs to the target's owner, outside this
-/// crate. The caller that names the target therefore supplies this, and an
-/// import it does not realize stays unavailable to constant evaluation.
+/// Supplies target-specific execution for bodyless imports (such as canonical
+/// float boundaries) during Terminal Psi constant evaluation. Any import left
+/// unimplemented stays unavailable to constant evaluation.
 pub trait TargetImportRealizations: Send + Sync {
-    /// Admit the realizations for the imports one entry demands. An import the
-    /// target does not realize is left out rather than refused here, so the
-    /// evaluator can name it.
+    /// Returns implementations for the imports an entry needs, omitting
+    /// unsupported imports so the evaluator can report them by name.
     fn admit(
         &self,
         imports: &[semantic_vocabulary::BoundaryMachineId],
     ) -> Result<Box<dyn AdmittedImportRealizations>, String>;
 }
 
-/// Realizations admitted for one entry's demanded imports.
+/// Implementations approved for one entry's imports.
 pub trait AdmittedImportRealizations {
     fn realizes(&self, boundary: semantic_vocabulary::BoundaryMachineId) -> bool;
 
-    /// Bind every realized import into the instance of the entry they were
-    /// admitted for.
+    /// Binds every implemented import into the interpreter instance.
     fn bind(
         &self,
         instance: &mut terminal_interpreter::TerminalInstance<'_, '_>,
@@ -200,7 +193,7 @@ fn execute_entry(
     Ok(EntryObservation { value, captured })
 }
 
-/// Actual execution data for one demanded application, including failures.
+/// Execution record and work usage for one evaluated application (including errors).
 pub(crate) struct ScalarExecutionReceipt {
     pub application: ScalarApplicationId,
     pub values: Vec<(ScalarApplicationId, TerminalScalarValue)>,

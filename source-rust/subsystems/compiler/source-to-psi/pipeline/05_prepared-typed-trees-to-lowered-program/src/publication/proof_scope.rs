@@ -1,6 +1,6 @@
-// Calling admission must follow the code and declarations in the shared
-// module after source is released. Retain that correspondence here, before
-// judgment; publishing it does not establish an input premise or a provider.
+// Call checks must match the shared module's declarations after source trees
+// are dropped. Record that mapping here before checking; publishing it does
+// not establish an input fact or select a provider.
 
 use crate::source_state::TypedTrees;
 use proof_applications::{ProofApplicationCall, ProofApplicationMachine, ProofCallMachine};
@@ -49,8 +49,8 @@ fn non_callable_source(
         }
         return Ok(Some("a logical requirement has no executable source body"));
     }
-    // An open template has a checking contract, while compiler evaluation
-    // requires an executable source declaration with a closed call graph.
+    // Open generic templates have checking contracts, but compile-time evaluation
+    // requires an executable declaration with a closed call graph.
     if machine.declaration.is_none()
         && elaboration
             .generic_callable_declarations
@@ -240,9 +240,8 @@ pub(crate) fn declare(
             declaration: id,
             callable: TargetMachineCallable::Boundary(boundary.id),
         });
-        // A boundary contributes its declaration, never an executable body
-        // or an invocation root. Actual call edges below activate only the
-        // realization selected for this exact requirement.
+        // A boundary supplies only a declaration, not a body or entry point.
+        // Call edges below activate only the implementation chosen for it.
         let executable = if let Some(callable) = &boundary.declaration {
             let symbol = *elaboration
                 .boundaries
@@ -348,8 +347,8 @@ pub(crate) fn declare(
             .as_ref()
             .expect("declarations were checked above");
         let mut calls = Vec::new();
-        // Boundary calls follow the direct calls, so the ordinal of a direct
-        // call in the summary is its ordinal among the machine's direct calls.
+        // Append boundary calls after direct calls so each direct call keeps its
+        // original index in the machine summary.
         let mut boundary_calls = Vec::new();
         let mut cleanup = Vec::new();
         let mut unavailable = None;
@@ -385,8 +384,8 @@ pub(crate) fn declare(
                         callee,
                         ..ProofApplicationCall::default()
                     });
-                    // Keep the call edge for custody even when this exact
-                    // declaration supplies an intrinsic compiler observation.
+                    // Keep the call edge for ownership tracking even when this
+                    // declaration is a built-in compiler observation.
                     if !executable {
                         invocation_refusal.get_or_insert_with(|| {
                             "compiler evaluation needs admitted boundary execution".into()
@@ -470,9 +469,9 @@ pub(crate) fn declare(
                     .is_some_and(|application| {
                         !application.suspension_dependency.parameters.is_empty()
                             || !application.blocking_dependency.parameters.is_empty()
-                            // A closed direct callback already contributes its
-                            // admitted reach and its callee above. Schema
-                            // dispatch still needs its proof correspondence.
+                            // Closed direct callbacks already record their reach
+                            // and callee above. Schema dispatch still needs its
+                            // proof mapping.
                             || application.parameters().any(|parameter| {
                                 matches!(parameter, terminal_psi::ClosedReachParameter::Machine(binding)
                                     if binding.callee.is_none() || binding.schema.is_some())
@@ -556,14 +555,13 @@ pub(crate) fn declare(
             callable: Ok(saved.callable),
             package,
             product_eligible: true,
-            // The declaration has been read, not accepted yet. The accepted
-            // closure marks only its exact discharged body as accepted.
+            // Mark the body unchecked here; the checker sets this only
+            // after verifying the body.
             supplies_checked_body: false,
             type_parameter_count: typed.machine_type_parameters(source).len(),
             compiler_evaluation: evaluation,
-            // A machine with no `invokes` clause declares the empty list. A
-            // written clause names requirement identities, which this header
-            // has no complete declaration for, so it is unavailable here.
+            // No `invokes` clause means an empty list. An explicit clause names
+            // requirements this header cannot resolve yet, so leave it unavailable.
             synchronous_invocations: if source.invokes.is_empty() {
                 Ok(Vec::new())
             } else {
@@ -659,8 +657,8 @@ pub(crate) fn declare(
     Ok(())
 }
 
-// A checked requirement is itself a source selection. Retain its custody
-// alongside the caller's, but leave execution to the installed provider.
+// Keep a checked requirement's ownership alongside the caller's,
+// and leave execution to the installed provider.
 fn boundary_header(
     typed: &TypedTrees,
     module: &terminal_psi::TerminalModule,
@@ -777,9 +775,8 @@ fn selection_requests(
                 .conformance_by_symbol(operand.symbol)
                 .ok_or("selected proof call lost its implementation declaration")?;
             let mut references = SelectionReferences::new(typed, supplier);
-            // The caller supplied this operand. The implementation declaration,
-            // separately, selected its trait and that trait's explicit arguments.
-            // Its source scope cannot replace the original caller's package edge.
+            // The caller supplied this operand, while the implementation chose its
+            // trait and trait arguments. Keep the caller's package edge separate.
             crate::source_state::references::visit_static_argument(
                 typed,
                 &mut references,
@@ -849,9 +846,9 @@ fn selection_requests(
     Ok(requests)
 }
 
-/// Use the existing source-reference walker for the operand's declaration
-/// choices. An alias retains its authored selection and arguments; its
-/// expanded carrier is a semantic dependency, not a new caller selection.
+/// Walks source references for an operand's chosen declarations.
+/// Aliases keep their written name and arguments; their expanded type
+/// is a semantic dependency, not a new caller choice.
 struct SelectionReferences<'source> {
     typed: &'source TypedTrees,
     supplier: symbols::SymbolHandle,

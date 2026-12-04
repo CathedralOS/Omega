@@ -16,8 +16,8 @@ impl<'a> Analysis<'a> {
             .ok_or(Error::malformed("place is outside the machine"))
     }
 
-    /// A reference carrier stays live while its exact captured lender holds
-    /// the window. Resolve at the use, so reassignment cannot retarget a hole.
+    /// Resolves a reference path's backing storage at its use site so reassignment
+    /// cannot retarget a vacancy.
     pub(super) fn backings(
         &mut self,
         state: &State,
@@ -90,8 +90,7 @@ impl<'a> Analysis<'a> {
                     if !trailing_path.is_empty() {
                         return Err(unresolved());
                     }
-                    // Only a handback may inspect the closed initializer's actual
-                    // lenders. This cannot authorize a move or receiving store.
+                    // Only handback checks may inspect closed initializer lenders, not moves.
                     let path = restoring_reference.ok_or_else(unresolved)?;
                     let homes = crate::packages::local_mutable_field_homes(
                         self.module.ok_or_else(unresolved)?,
@@ -157,8 +156,7 @@ impl<'a> Analysis<'a> {
                             _ => None,
                         })
                 }) else {
-                    // A resident extent names remote storage, never the fields of
-                    // the extent descriptor. It cannot supply a local vacancy.
+                    // Resident extents name remote storage, never local fields or vacancies.
                     if restoring_reference.is_some() {
                         continue;
                     }
@@ -192,9 +190,7 @@ impl<'a> Analysis<'a> {
         family
             .into_iter()
             .filter_map(|origin| {
-                // An opaque native address names live external storage. It has
-                // no local affine vacancy to update. Known address_of origins
-                // still resolve to their actual storage through the normal path.
+                // Opaque native addresses point to external storage with no local vacancy.
                 if matches!(
                     origin,
                     crate::descriptor_results::DescriptorCallOrigin::NativeAddress { .. }
@@ -209,11 +205,8 @@ impl<'a> Analysis<'a> {
                 else {
                     return Some(Err(unresolved()));
                 };
-                // A reference into a view's window, such as
-                // `@mutable row[a..b] as @mutable [T; N]`, or a `WithinRegion`
-                // callable result, names no static path of the lender. Only a
-                // move leaves a vacancy, and a move needs one exact backing, so
-                // it has none here.
+                // Sub-view references (e.g. `@mutable row[a..b] as @mutable [T; N]`) and
+                // `WithinRegion` results have no static lender path and cannot hold vacancies.
                 if projection.window.is_some() || projection.is_within_region_enclosing_storage() {
                     return None;
                 }
@@ -231,9 +224,7 @@ impl<'a> Analysis<'a> {
             .map(WindowBacking::Alternatives)
     }
 
-    /// A move or a receiving store changes one tracked vacancy. A family
-    /// can prove that every target was restored, but cannot identify which
-    /// target to remove from or add to the affine state.
+    /// Resolves one exact backing place for a move or store; fails if multiple targets exist.
     pub(super) fn backing(
         &mut self,
         state: &State,
@@ -299,9 +290,7 @@ impl<'a> Analysis<'a> {
         )
     }
 
-    /// Projected consumption can enter a nominal wrapper only after an
-    /// authorized decomposition has ended its disposition. Follow the type
-    /// and exact region together so nested wrappers use the same rule.
+    /// Returns true if every nominal-cleanup ancestor along `path` has been decomposed.
     pub(super) fn nominal_ancestors_partitioned(
         &mut self,
         state: &State,
@@ -335,9 +324,7 @@ impl<'a> Analysis<'a> {
             {
                 return Ok(false);
             }
-            // A case names a payload roster, not a value type of its own.
-            // Its field completes one typed step while both region segments
-            // retain their exact identity.
+            // A sum case selects a payload; pair it with its field as one typed step.
             let count = match path {
                 [
                     AffineSegment::Static(Segment::Case(_)),
@@ -350,9 +337,7 @@ impl<'a> Analysis<'a> {
                 _ => 1,
             };
             let (step, remaining) = path.split_at(count);
-            // Callers have already authenticated the complete canonical path.
-            // Only strict ancestors need a declaration here; a terminal scalar
-            // field need not have a separately materialized structural type.
+            // Only strict ancestors need a structural type; terminal scalar fields need not.
             if remaining.is_empty() {
                 return Ok(true);
             }
@@ -383,16 +368,11 @@ impl<'a> Analysis<'a> {
         Ok(true)
     }
 
-    /// The region an observation of `path` under `root` depends on, and
-    /// whether that region is exactly the projected place.
+    /// Returns the region that reading `path` under `root` depends on, and whether it is exact.
     ///
-    /// An inline projection (including runtime-indexed steps through inline
-    /// fixed arrays) has its own region. A reference or view's backing is
-    /// separate storage: an observation depends on the live descriptor, while
-    /// loan checking judges access to the backing. A runtime-indexed path that
-    /// exits inline storage falls back to the enclosing fixed array's region,
-    /// which requires the whole array to be intact and grants no move or vacant
-    /// initialization.
+    /// Inline projections (including runtime-indexed fixed arrays) use their own region.
+    /// Reads through a reference/view depend only on the live descriptor (loan checking checks
+    /// the backing). Non-inline runtime-indexed paths fall back to the enclosing fixed array.
     pub(super) fn observed(
         &self,
         root: PlaceId,
@@ -417,9 +397,7 @@ impl<'a> Analysis<'a> {
         let declaration = self
             .root(root)?
             .ok_or(Error::malformed("untracked affine root"))?;
-        // Reading any borrowed payload needs a live descriptor. Only its
-        // carrier has an inline region here; the payload address, access and
-        // index bounds are checked at the use. This cannot license a move.
+        // Reads through borrowed descriptors need a live descriptor; loan checking checks backing.
         let descriptor = path.iter().enumerate().find_map(|(position, segment)| {
             if !matches!(
                 segment,
@@ -445,9 +423,7 @@ impl<'a> Analysis<'a> {
             .ok_or(outside)?;
             return Ok((static_path(&descriptor), Observation::ThroughDescriptor));
         }
-        // A representation view reinterprets an established inline region under
-        // another total layout. The prefix before the view must stay available,
-        // and the reinterpreted suffix cannot license an owned move or vacancy.
+        // Representation views require the inline prefix to stay available and disallow moves.
         if let Some(position) = path
             .iter()
             .position(|segment| matches!(segment, StructuralPathSegment::RepresentationView { .. }))
@@ -543,8 +519,7 @@ impl<'a> Analysis<'a> {
         Ok(())
     }
 
-    /// An unrestricted child remains available after construction or field
-    /// replacement. Track its home until cleanup retires its own references.
+    /// Reads a stored argument; consumes it only if its multiplicity is not unrestricted.
     pub(super) fn stored_argument(
         &mut self,
         state: &mut State,
@@ -599,18 +574,9 @@ impl<'a> Analysis<'a> {
                     "projected owned transfer crosses an intact nominal wrapper",
                 ));
             }
-            // ownership.md, "Borrowed-storage invariant windows": "An owned
-            // move out of a place reached through `@mutable` may temporarily
-            // leave that place unestablished ... The move transfers the
-            // removed value's exact custody to its destination and records a
-            // restoration obligation on the original place and loan." The
-            // region below becomes vacant exactly as an owned root's does, so
-            // "the absent subtree cannot be read, borrowed as a value, moved
-            // again" and its ancestors are unavailable whole; a store into
-            // the exact vacant place makes it available again; and `walk`
-            // owes the obligation on every edge that leaves the machine. A
-            // shared loan lends no such window, and the whole referent is
-            // never the machine's to take.
+            // Owned moves out of `@mutable` borrows leave the subfield vacant until restored
+            // before exit (`ownership.md`, "Borrowed-storage invariant windows"). Shared
+            // borrows and whole referents cannot be moved out.
             if !owned && (!lends_window || path.is_empty()) {
                 return Err(Error::unsupported("owned extraction from borrowed storage"));
             }
@@ -619,8 +585,7 @@ impl<'a> Analysis<'a> {
         Ok(())
     }
 
-    /// Ordinary owned transfer ends its source home. A storage extraction
-    /// through a live reference instead uses `vacate_contents` and keeps it.
+    /// Vacates `path` under `place`, ending the root home for whole owned transfers.
     pub(super) fn vacate(
         &mut self,
         state: &mut State,
