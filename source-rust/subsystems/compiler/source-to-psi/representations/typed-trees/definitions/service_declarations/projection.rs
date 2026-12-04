@@ -1256,6 +1256,59 @@ fn service_surface_name(
     }
 }
 
+/// The services a generic requirement instance's declared row names at the
+/// instance's own method arguments: `forward::<Word, Other>` reaches
+/// `Identity<Word>` where its template declares `Identity<Value>`.
+/// Returns the declared names, over the method's own parameters, and the
+/// names at the instance's arguments. `None` for an instance of a
+/// requirement with no method parameters.
+pub fn closed_requirement_service_reach_names(
+    program: &crate::source_state::TypedTrees,
+    instance: symbols::SymbolHandle,
+) -> Option<Result<(Vec<String>, Vec<String>), &'static str>> {
+    use crate::source_state::static_applications::StaticMachineBindingValue;
+    let application = program.closed_requirement_application(instance)?;
+    if application.local_arguments.is_empty() {
+        return None;
+    }
+    Some((|| {
+        let (_, template) = program
+            .trait_machine_signature(application.template)
+            .ok_or("a requirement instance lost its exact template")?;
+        let receiver = application
+            .trait_scope
+            .scope(program)
+            .ok_or("a requirement instance lost its declaring application")?;
+        let arguments = program
+            .static_machine_application_bindings(application.application)
+            .iter()
+            .map(|binding| match &binding.value {
+                StaticMachineBindingValue::Type(reference)
+                | StaticMachineBindingValue::Const(reference) => {
+                    Ok((binding.parameter, *reference))
+                }
+                _ => Err("a requirement instance binds a non-type method argument"),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let lexical_owner = program
+            .static_machine_application(application.application)
+            .lexical_owner;
+        let declared =
+            service_reach_names(program, Some(&receiver), template.service_reach_row)?;
+        let receiver = receiver
+            .under_invocation(
+                program,
+                application.template,
+                lexical_owner,
+                &arguments,
+                &[],
+            )
+            .ok_or("a requirement instance's method arguments do not apply")?;
+        let applied = service_reach_names(program, Some(&receiver), template.service_reach_row)?;
+        Ok((declared, applied))
+    })())
+}
+
 fn service_reach_names<'program>(
     program: &'program crate::source_state::TypedTrees,
     receiver: Option<&AppliedTraitScope<'program>>,
