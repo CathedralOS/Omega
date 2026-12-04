@@ -150,15 +150,41 @@ pub(crate) fn copied_leaves(
     {
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
-    if is_native_window(function, types, live, source, &path) {
-        // The asserted address identifies the outer cell. The stored
-        // reference gets its backing from the checked read at this cut.
+    // Incoming references and native addresses need not point into a local home.
+    // A copy through either must obtain the inner reference's backing from the
+    // checked observation of that exact cell at this operation.
+    if path.contains(&StructuralPathSegment::Referent)
+        && window_descriptors(function, types, live, source, &path).is_ok_and(|descriptors| {
+            descriptors.iter().all(|descriptor| {
+                let origins = descriptor.root.origins();
+                !origins.is_empty()
+                    && origins.iter().all(|origin| {
+                        matches!(
+                            origin.base,
+                            target_operations::TargetReferenceOriginBase::IncomingContents { .. }
+                                | target_operations::TargetReferenceOriginBase::NativeAddress { .. }
+                        )
+                    })
+            })
+        })
+    {
         let invalid = || LoweringError::unsupported_control_flow(function.machine);
         for relative in leaf_paths(types, result.structural_type, 4096).ok_or_else(invalid)? {
             let mut selected = path.to_vec();
             selected.extend_from_slice(&relative);
-            let resident = observations::observe(function, live, types, source, &selected)
+            let mut resident = observations::observe(function, live, types, source, &selected)
                 .ok_or_else(invalid)?;
+            if let Some(package) = package
+                && (!relative.is_empty() || !package.open(&mut resident))
+            {
+                return Err(invalid());
+            }
+            if leaf_type(types, result.structural_type, &relative) != Some(resident.carrier_type)
+                || leaf_referent(types, result.structural_type, &relative)
+                    != Some(resident.referent)
+            {
+                return Err(invalid());
+            }
             copied.insert((result.place, relative), resident);
         }
         return Ok(copied);
