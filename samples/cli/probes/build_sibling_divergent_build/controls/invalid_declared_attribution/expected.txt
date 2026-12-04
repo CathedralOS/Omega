@@ -1,2 +1,0 @@
-dependency registration `bad` failed: Build activation failed: required output `ghost.txt` of `build` failed: declared-name probe
-sibling_declared

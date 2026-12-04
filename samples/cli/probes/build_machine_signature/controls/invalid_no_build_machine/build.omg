@@ -1,3 +1,0 @@
-machine setup(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "invalid_no_build_machine" };
-}

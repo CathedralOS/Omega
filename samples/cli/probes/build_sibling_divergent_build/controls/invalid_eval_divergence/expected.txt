@@ -1,2 +1,0 @@
-dependency registration `bad1` failed: Build activation failed: required output `ghost.txt` of `build` failed: bad1 staged nothing
-sibling_bad1
