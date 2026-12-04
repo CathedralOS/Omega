@@ -627,6 +627,21 @@ fn a_supplied_body_has_no_cached_or_selected_named_entry() {
 }
 
 #[test]
+fn a_unit_call_names_the_boundary_slot_for_a_supplied_provider() {
+    let source = r#"
+boundary trait Service { machine go() reaches none; }
+Native satisfies Service { machine go() reaches none {} }
+machine entry() { Service::go(); }
+"#;
+    supplied(source, "Service").expect("the unit call can use its supplied slot");
+    let direct = source.replace("Service::go();", "Native::go();");
+    let refusal = supplied(&direct, "Service").expect_err("a named provider has no unit entry");
+    assert!(refusal.contains("rejected:"), "{refusal}");
+    assert!(refusal.contains("Service::go"), "{refusal}");
+    assert!(refusal.contains("Native::go"), "{refusal}");
+}
+
+#[test]
 fn an_ordinary_policy_supply_checks_its_body_without_declaring_a_boundary() {
     let ordinary = |body| {
         program(CONTRACT, "", body)
