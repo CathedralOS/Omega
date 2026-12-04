@@ -1,0 +1,1 @@
+public machine take(high:u64,low:u64)->u8 requires low<=high {42}

@@ -331,24 +331,35 @@ fn specialize_application_with_mode(
     let supplying_is_generic = program
         .machine_by_symbol(supplying_owner)
         .is_some_and(|machine| !program.machine_callable_parameters(machine).is_empty());
+    let explicit_lifetimes = program
+        .static_application_lifetimes_for_declaration(application, callee)
+        .ok()
+        .map(std::borrow::Cow::into_owned)
+        .unwrap_or_default();
     let mut operands = Vec::with_capacity(parameters.len());
     for (parameter, argument) in parameters.iter().zip(arguments.iter()) {
         if matches!(parameter.kind, TypeParameterKind::Proof { .. }) {
             continue;
         }
-        let operand =
-            match Operand::read_after(program, parameter, argument, supplying_owner, &operands) {
-                Ok(operand) => operand,
-                Err(Stop::Unserved(_))
-                    if supplying_is_generic
-                        && !crate::source_state::domain::static_argument_is_closed(
-                            program, argument,
-                        ) =>
-                {
-                    return Ok(None);
-                }
-                Err(stop) => return Err(stop),
-            };
+        let operand = match Operand::read_after_with_lifetimes(
+            program,
+            parameter,
+            argument,
+            supplying_owner,
+            &operands,
+            &explicit_lifetimes,
+        ) {
+            Ok(operand) => operand,
+            Err(Stop::Unserved(_))
+                if supplying_is_generic
+                    && !crate::source_state::domain::static_argument_is_closed(
+                        program, argument,
+                    ) =>
+            {
+                return Ok(None);
+            }
+            Err(stop) => return Err(stop),
+        };
         if !allow_runtime_values
             && matches!(
                 operand.value,
@@ -374,7 +385,13 @@ fn specialize_application_with_mode(
     {
         return Ok(None);
     }
-    Operand::require_nominal_callbacks(program, parameters, &operands, supplying_owner)?;
+    Operand::require_nominal_callbacks_with_lifetimes(
+        program,
+        parameters,
+        &operands,
+        supplying_owner,
+        &explicit_lifetimes,
+    )?;
     // Explicit groups keep the original callable's formals and the caller's
     // supplying scope. Authenticate that relation before copying; absent groups
     // still leave ordinary invocation lifetime inference to the call checker.
@@ -809,14 +826,19 @@ fn enter_generated(
             "a copied callable template is outside its selected lexical owner",
         ));
     }
+    let binding_application = row.binding_application;
     let source_parameters = program.machine_callable_parameters(source);
     let operands = bound_arguments(
         program,
         &parameters,
         &source_parameters,
-        row.binding_application,
+        binding_application,
         arguments,
     )?;
+    if applied.application == binding_application {
+        site.enter(program, applied.target);
+        return Ok(());
+    }
     let runtime_subjects = operands
         .iter()
         .filter_map(|operand| match operand.value {

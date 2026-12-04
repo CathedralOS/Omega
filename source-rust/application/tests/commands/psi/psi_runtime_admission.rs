@@ -64,7 +64,7 @@ machine build(builder: @mutable BuildPlan) {{
 use {omega}/language/core/process_exit.omg;
 use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
-machine main() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput {
+machine main() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput blocks? terminates? {
     let read: |console|::ByteRead = blocks? |console|::Console::read_byte();
     transition read { |console|::ByteRead::Eof -> done(), _ -> unexpected() }
     machine done() { |process_exit|::ProcessExit::exit_process(0); }

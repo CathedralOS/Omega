@@ -1,2 +1,1 @@
-remains live, but its effective policy is `carry(suspension: forbidden
-while `cell` remains live
+storage is changed while a conflicting reference remains live (conflicting loans)

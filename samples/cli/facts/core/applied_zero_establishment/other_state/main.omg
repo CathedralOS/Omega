@@ -6,7 +6,7 @@ machine read_gate<const Selected: u64>(gate: @Gate<Selected>) -> u8 { gate.code 
 machine start() crashes? Trap {
     let initial: Gate<0>;
     transition { _ -> inspect(initial) }
-    machine inspect(value: Gate<0>) {
+    machine inspect(value: Gate<0>) crashes? Trap {
         let code: u8 = read_gate(@value);
         transition code == 0u8 { true -> done(), _ -> bad() }
     }

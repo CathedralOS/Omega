@@ -1,0 +1,4 @@
+use {records}/api.omg;machine main()->u8{let mutable p:|api|::Packet;p.length=2;checked(@mutable p,1)}machine checked(p:@mutable |api|::Packet,i:u32)->u8 {
+            let length:u32=p.length; p.length=0;
+            transition i<length {true->|api|::select(@p,i),_->7}
+        }

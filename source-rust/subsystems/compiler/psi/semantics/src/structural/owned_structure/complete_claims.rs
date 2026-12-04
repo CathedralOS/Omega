@@ -205,11 +205,12 @@ fn visit(
     if let Some((step, tail)) = region.split_first() {
         let fields = match (&row.shape, step) {
             (StructuralTypeShape::Record { fields, .. }, Path::Field(_))
-            | (StructuralTypeShape::Mixed { fields, .. }, Path::Field(_)) => fields,
-            (
-                StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. },
-                Path::Case(case),
-            ) => {
+            | (
+                StructuralTypeShape::Mixed { fields, .. }
+                | StructuralTypeShape::TargetSum { fields, .. },
+                Path::Field(_),
+            ) => fields,
+            (terminal_psi::sum_or_mixed_shape_pattern!(cases), Path::Case(case)) => {
                 let active = exactly_one(cases.iter(), |case| selected(path, case.id))
                     .ok_or("complete value region has no unique established case")?;
                 if active.id != *case {
@@ -284,13 +285,13 @@ fn visit(
     };
     match &row.shape {
         StructuralTypeShape::Record { fields: common, .. } => fields(common, path),
-        StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. } => {
+        terminal_psi::sum_or_mixed_shape_pattern!(cases) => {
             let case = exactly_one(cases.iter(), |case| selected(path, case.id))
                 .ok_or("complete value has no unique established case")?;
             path.push(Path::Case(case.id));
             let mut count = fields(&case.fields, path)?;
             path.pop();
-            if let StructuralTypeShape::Mixed { fields: common, .. } = &row.shape {
+            if let Some(common) = row.shape.direct_fields() {
                 count += fields(common, path)?;
             }
             Ok(count)

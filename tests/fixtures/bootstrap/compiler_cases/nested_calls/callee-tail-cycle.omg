@@ -1,0 +1,5 @@
+machine main() -> u8 {
+        helper(false)
+        machine helper(done: bool) -> u8 { transition done { true -> 42, _ -> step(true) } }
+        machine step(done: bool) -> u8 { transition { _ -> helper(done) } }
+    }

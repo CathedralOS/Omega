@@ -140,6 +140,35 @@ fn write_identity(
             }
         }
         match &value.operand {
+            ClauseOperand::ProjectedInput(subject) => {
+                // Internal ordering key for a generic obligation. Published clauses
+                // have already substituted the selected callback's guarantee.
+                writer.u8(6);
+                writer.id(subject.root);
+                writer.len("projected input", subject.path.len())?;
+                for step in &subject.path {
+                    match step {
+                        semantic_vocabulary::ScalarReadProjection::Index(index) => {
+                            writer.u8(1);
+                            encode_scalar_term(writer, index)?;
+                        }
+                        other => {
+                            let segment =
+                                other
+                                    .static_segment()
+                                    .ok_or(CodecError::MalformedProposition(
+                                    semantic_vocabulary::PropositionError::InvalidClauseIdentity,
+                                ))?;
+                            writer.u8(0);
+                            crate::structural_fields::encode_canonical_structural_path(
+                                writer,
+                                &[segment],
+                                "input projection",
+                            )?;
+                        }
+                    }
+                }
+            }
             ClauseOperand::Input(subject) => {
                 writer.u8(0);
                 encode_canonical_structural_field(

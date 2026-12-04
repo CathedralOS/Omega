@@ -25,9 +25,9 @@ impl MachineIdentityBytes for Vec<u8> {
     }
 }
 
-impl MachineIdentityBytes for sha2::Sha256 {
+impl MachineIdentityBytes for blake3::Hasher {
     fn identity_bytes(&mut self, bytes: &[u8]) {
-        sha2::Digest::update(self, bytes);
+        self.update(bytes);
     }
 }
 
@@ -185,7 +185,7 @@ pub fn machine_effect_catalog_identity(
             crate::MachineCleanupEffect::NoneV1 => 0,
         });
         encode_len(&mut bytes, declaration.alternatives.len());
-        for alternative in &declaration.alternatives {
+        for alternative in declaration.alternatives.iter() {
             encode_machine_alternative_identity(&mut bytes, alternative);
         }
     }
@@ -483,6 +483,12 @@ macro_rules! effect_tag_arms {
             $enum::PackedDeinterleave4U8x16MemToRegs => 397,
             $enum::PackedInterleave4U8x16RegsToMem => 398,
             $enum::PackedInterleave4U8x8RegsToMem => 399,
+            $enum::PackedDot1F32x8 => 400,
+            $enum::PackedDot1F32x64 => 401,
+            $enum::PackedDot4F32x1024x2048 => 402,
+            $enum::ScalarFloatBinaryReg => 403,
+            $enum::ScalarFloatUnaryReg => 404,
+            $enum::ScalarFloatCompareReg => 405,
             $enum::CopyBytes => 59,
             $enum::ScanByteSequence => 233,
             $enum::LoadEncodedScalar => 236,

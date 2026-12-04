@@ -80,7 +80,7 @@ ArmCompare satisfies SelectedCompare {
 }
 
 
-machine forward(seed: u32) -> u32 requires seed == 37 ensures result == 37 { SelectedCompare::compare(seed) }
+machine forward(seed: u32) -> u32 crashes? Trap requires seed == 37 ensures result == 37 { SelectedCompare::compare(seed) }
 machine finished() {}
 machine failed() crashes? Trap { crash Trap; }
 machine main() crashes? Trap {

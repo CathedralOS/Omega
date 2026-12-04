@@ -46,7 +46,7 @@ result or normal-return guarantee"). Both edges go to `Destination::NoNormal`.
 */
 
 mod boundaries;
-// Propagate a completed path without disguising it as a failed judgment.
+// Propagate a non-returning path without treating it as an error.
 macro_rules! continuing {
     ($evaluation:expr) => {
         match $evaluation? {
@@ -100,8 +100,7 @@ pub(crate) struct Lowered {
     pub machine: TerminalMachine,
     pub packages: terminal_psi::TerminalPackageCatalog,
     pub tables: MachineTables,
-    /// The write log this machine was lowered with. Production drops it with
-    /// the lowering; tests read it to see what each operation stored.
+    /// Write log captured during lowering (kept only in tests).
     #[cfg(test)]
     pub writes: Vec<places::WriteRow>,
     pub sources: MachineSources,
@@ -119,8 +118,7 @@ pub(crate) struct Lowered {
         crate::source_state::expression::ExpressionHandle,
     )>,
     pub source_folded_calls: Vec<crate::source_state::SourceCallCorrespondence<EdgeId>>,
-    /// The block invariant of each loop head whose member has a `requires`,
-    /// in head order: rows of the module's `scalar_block_invariants`.
+    /// Block invariants for loop heads with `requires` clauses, in head order.
     pub invariants: Vec<ScalarBlockInvariant>,
     pub value_qualifications: Vec<Option<crate::body::Qualification>>,
     pub coercions: Vec<terminal_psi::ScalarQualificationCoercion>,
@@ -128,21 +126,18 @@ pub(crate) struct Lowered {
     pub control_scalar_uses: Vec<(ScalarType, crate::body::Qualification)>,
 }
 
-/// One member of the call component being lowered as a loop: its head block
-/// and the block parameters that stand for its scalar formals.
+/// One cycle member lowered as a loop head, with its block and parameters.
 struct Head {
     member: MachineId,
     block: BlockId,
     parameters: Vec<ValueId>,
     erased_parameters: Vec<ValueDeclaration>,
     structural_parameters: Vec<StructuralParameterDeclaration>,
-    /// Each authored formal keeps its own slot, whichever runtime lane it uses.
+    /// Slot bindings for each authored parameter across all lanes.
     bindings: Vec<Option<Bound>>,
 }
 
-/// Lowers machine `id`. `component` holds the members of its call component
-/// when it lies on a call cycle (itself among them) and is empty otherwise;
-/// `bodies` is read for those members only.
+/// Lowers machine `id`; `component` lists its call-cycle members (empty if acyclic).
 #[cfg(test)]
 pub(crate) fn machine(
     id: MachineId,
@@ -175,6 +170,7 @@ pub(crate) fn machine(
         callables,
         boundaries,
         requirement,
+        &[],
         qualifications,
     )?;
     apply_machine_qualifications(&mut lowered, qualifications)?;
@@ -198,6 +194,7 @@ pub(crate) fn machine_with_read_only_qualifications(
     callables: &crate::callables::CallableNamespace,
     boundaries: &crate::declare::boundaries::BoundaryNamespace,
     requirement: bool,
+    realized_guarantees: &[terminal_check_tables::RealizedGuarantee],
     qualifications: &crate::qualifications::Qualifications,
 ) -> Checked<Lowered> {
     let body = terminal_check_tables::row(bodies, id, id, Construct::Machine)?;
@@ -226,15 +223,15 @@ pub(crate) fn machine_with_read_only_qualifications(
         qualifications,
         structural_types,
     )?;
+    lowering.tables.realized_guarantees = realized_guarantees.to_vec();
     lowering.frame_types = Some(frame_types);
     lowering.non_tail_component = non_tail_component.to_vec();
-    // A requirement is its formals, its result and its contract. It has no
-    // block: the entry block opened above for those identities is dropped.
+    // Bodyless requirements keep only their signature and drop the entry block.
     if requirement {
         lowering.blocks = IdTable::default();
         lowering.sources.blocks = IdTable::default();
     } else if component.is_empty() {
-        // Even an acyclic body must prove formation of its authored measure.
+        // Acyclic machines still check well-formedness of any authored ranking measure.
         lowering.begin_ranking(id)?;
         lowering.body(id, body)?;
     } else {
@@ -252,13 +249,11 @@ pub(crate) fn machine_with_read_only_qualifications(
     Ok(lowered)
 }
 
-/// A signature's declarations, shared by named bodies and stored callable
-/// contracts. This creates no named machine or implementation selection.
+/// Shared signature header for named machines and stored callable contracts.
 pub(crate) type SignatureHeader = crate::callables::headers::CallableHeader;
 
-/// The same header preparation as an ordinary machine, without a body. The
-/// context names an existing machine for diagnostics; it is not published as
-/// the identity of the callable contract.
+/// Builds a callable signature header without lowering a body; `context` is
+/// used only for diagnostics.
 pub(crate) fn signature_header(
     context: MachineId,
     signature: &Signature,
@@ -269,8 +264,8 @@ pub(crate) fn signature_header(
     boundaries: &crate::declare::boundaries::BoundaryNamespace,
     qualifications: &mut crate::qualifications::Qualifications,
 ) -> Checked<SignatureHeader> {
-    // Standalone callable signatures have no published machine contract.
-    // Actual requirements supply their allocated contract ID instead.
+    // Standalone callable types have no machine contract; requirements pass
+    // their own allocated `ContractId`.
     callable_header(
         context,
         ContractId::new(context.get()).expect("a machine identity is nonzero"),
@@ -327,8 +322,7 @@ fn callable_header(
     crash_policy: crate::callables::headers::CallableCrashPolicy,
     qualifications: &mut crate::qualifications::Qualifications,
 ) -> Checked<SignatureHeader> {
-    // Header preparation constructs formals and the result without lowering
-    // a body or looking up an invocation-specific public declaration.
+    // Builds parameters and result without lowering a body or reading a call target.
     let declarations = IdTable::default();
     let (lowering, _, formals, result) = begin(
         context,
@@ -367,8 +361,7 @@ fn callable_header(
         lowering.signature_header(contract, formals, result, routes)?;
     qualify_contract_declarations(qualifications, context, &value_qualifications, &mut proof)?;
     Ok(SignatureHeader {
-        // effects.md: a requirement that omits `crashes` admits any
-        // selection, so its header keeps the caller's open policy.
+        // Requirements omitting `crashes` keep an open crash policy (`effects.md`).
         crash_policy,
         scalar_parameters: proof.parameters.clone(),
         parameter_order: proof.parameter_order.clone(),
@@ -378,8 +371,7 @@ fn callable_header(
     })
 }
 
-/// Resolve the same scalar and structural identities that the enclosing
-/// signature uses. Formation has no executable call, block or result value.
+/// Resolves formal value and place IDs for contract clause calls without a body.
 pub(crate) fn clause_applications(
     id: MachineId,
     signature: &Signature,
@@ -440,8 +432,7 @@ fn begin<'a>(
     let entry = lowering.block(SourceOrigin::Unpositioned(Unpositioned::MachineEntry));
     let (formals, result) = lowering.formals()?;
     lowering.enter(entry);
-    // One published identity per `ensures` clause, the one `ContractClause`
-    // carries; every normal exit's guarantee names it.
+    // Allocate one `PublishedGuarantee` ID per `ensures` clause for normal exits.
     for clause in 0..signature.ensures.len() + signature.content_ensures.len() {
         let clause = lowering.position(clause)?;
         let published = lowering.obligation(
@@ -454,15 +445,13 @@ fn begin<'a>(
     Ok((lowering, entry, formals, result))
 }
 
-/// A machine's formals in Terminal Psi's two lanes, and the authored order
-/// that interleaves them.
+/// Machine parameters split into scalar and structural lanes, plus authored order.
 #[derive(Default)]
 struct Formals {
     scalars: Vec<ValueDeclaration>,
     records: Vec<StructuralParameterDeclaration>,
     order: Vec<BoundaryParameterKind>,
-    /// The `[erased]` scalar formals, in position order: declared in the
-    /// contract, absent from both runtime lanes and from `order`.
+    /// `[erased]` scalar parameters declared in the contract, omitted from runtime lanes.
     erased: Vec<ValueDeclaration>,
 }
 
@@ -511,9 +500,8 @@ fn contract_header(
     }
 }
 
-/// Read a requirement's full header through the same formal construction as a
-/// machine, without allocating a block or claiming a body. An omitted effect
-/// clause stays open in the declared fields; it gains no empty-effect promise.
+/// Builds a requirement's `MachineContract` using the normal formal setup
+/// without a body; omitted effect clauses stay open rather than empty.
 pub(crate) fn declaration_contract(
     caller: MachineId,
     id: ContractId,
@@ -584,9 +572,8 @@ pub(crate) fn declaration_contract(
     if selected.is_some() {
         contract.declared_service_reach = Some(outcome.service_reach.clone());
     }
-    // A declaration publishes its normal-result memberships with its
-    // content equations, as a machine does, so a conservation law over
-    // `result in D` finds the domain it observes.
+    // Publish normal-result memberships and content equations so conservation
+    // checks over `result in D` see the declared domain.
     lowering.qualify_contract(&mut contract)?;
     let value_qualifications = lowering.value_qualifications;
     qualify_contract_declarations(qualifications, caller, &value_qualifications, &mut contract)?;
@@ -666,17 +653,15 @@ impl<'a> Lowering<'a> {
             active_rank: None,
             member_rank_bounds: Vec::new(),
             successor_ranks: Vec::new(),
+            assembly_rank_transfers: Vec::new(),
             non_tail_component: Vec::new(),
         }
     }
 }
 
 impl Lowering<'_> {
-    /// A body and an interface declare the same scalar and storage formals.
-    /// Construct those identities once without inventing executable blocks
-    /// or guarantees for a bodyless declaration.
-    /// Machine entries and loop heads bind the same authored formals. Only
-    /// their declaration site differs; access and multiplicity stay unchanged.
+    /// Allocates scalar, structural, and erased parameter bindings for a
+    /// machine entry (`block = None`) or loop head (`block = Some(...)`).
     fn parameter_formals(
         &mut self,
         signature: &Signature,
@@ -688,10 +673,8 @@ impl Lowering<'_> {
             if signature.is_erased(position) {
                 continue;
             }
-            // A borrowed formal is a root place holding the caller's storage for
-            // the activation, declared with the reference's access; what it
-            // holds at entry is entry content. A scalar referent is a place of
-            // its primitive type, read and stored like a home.
+            // Borrowed parameters become root places with the reference's
+            // access (scalar referents use a primitive storage home).
             if let Some(borrowed) = signature.borrowed(position) {
                 let (referent, scalar) = match *value_type {
                     ValueType::Record(record, _, _) => (record, false),
@@ -716,10 +699,8 @@ impl Lowering<'_> {
                 if block.is_none() && place.get() != formals.records.len() as u64 + 1 {
                     return Err(self.internal("place formals are not the first places"));
                 }
-                // The referent's domains live on the formal place itself when
-                // the referent row is a bare carrier (records and plain scalar
-                // homes). Only a pre-qualified primitive array row keeps them
-                // in the scalar catalog instead.
+                // Attach referent domains on the parameter place unless a
+                // pre-qualified primitive array row already stores them.
                 let (qualifications, projected_qualifications) = if scalar
                     && self
                         .records
@@ -751,8 +732,7 @@ impl Lowering<'_> {
                 continue;
             }
             match *value_type {
-                // A formal of a rigid type is a value like a scalar formal: it
-                // has an identity, a call passes it, and nothing is known of it.
+                // Rigid-type parameters act like opaque scalar values with no facts.
                 ValueType::Scalar(..) | ValueType::Rigid(_) => {
                     let (scalar_type, rigid) = value_type
                         .declared()
@@ -774,8 +754,7 @@ impl Lowering<'_> {
                     if let Some(block) = block {
                         self.parameter(block, value, scalar_type)?;
                     }
-                    // Clause propositions name each value formal by the
-                    // identity `body::formal_values` gives it.
+                    // Clauses reference scalar parameters by the IDs from `body::formal_values`.
                     if block.is_none() && formal_values.get(position) != Some(&Some(value)) {
                         return Err(self.internal("scalar formals are not the first values"));
                     }
@@ -784,8 +763,7 @@ impl Lowering<'_> {
                     formals.order.push(BoundaryParameterKind::Scalar);
                     *self.slot_mut(position)? = Some(Bound::Scalar(value));
                 }
-                // A record formal is a root place the machine owns for the
-                // activation; what it holds at entry is entry content.
+                // Owned record parameters become root places holding entry content.
                 ValueType::Record(record, qualification, _) => {
                     let lane = self.position(formals.records.len())?;
                     let kind =
@@ -796,8 +774,7 @@ impl Lowering<'_> {
                             }
                         });
                     let (place, _) = self.root(kind, record)?;
-                    // Clause terms name the `k`-th record formal as place
-                    // `k + 1` (`Signature::requires`).
+                    // Clauses reference the `k`-th record parameter as place `k + 1`.
                     if block.is_none() && place.get() != formals.records.len() as u64 + 1 {
                         return Err(self.internal("place formals are not the first places"));
                     }
@@ -858,9 +835,8 @@ impl Lowering<'_> {
         let signature = self.signature;
         let mut formals = self.parameter_formals(signature, None)?;
         let formal_values = signature.formal_values();
-        // The scalar result pseudo-value comes right after the scalar formals,
-        // which is how `ensures` clauses name `result` (`Signature::result`). A
-        // record result is the machine's result place, a root of its own.
+        // Scalar results take the value ID right after scalar parameters (for
+        // `ensures` clauses); record results allocate a dedicated root place.
         let result = match signature.result {
             None => TerminalMachineResult::Unit,
             Some(value_type @ (ValueType::Scalar(..) | ValueType::Rigid(_))) => {
@@ -891,10 +867,8 @@ impl Lowering<'_> {
                 })
             }
         };
-        // The erased scalar formals come after the result pseudo-value. Each is
-        // an invocation formal with a value identity and no runtime lane:
-        // Terminal Psi declares it in the contract, not among the parameters
-        // (`source-rust/subsystems/compiler/psi/artifact/wire/encoding.md`: "Erased formals occupy no tag").
+        // Erased scalar parameters follow the result ID; they appear only in
+        // the contract and occupy no runtime lane (`encoding.md`).
         for position in &signature.erased {
             let Some(ValueType::Scalar(scalar_type, _)) =
                 signature.parameters.get(*position).copied()
@@ -926,8 +900,7 @@ impl Lowering<'_> {
                     .map(|exact| (formal.place, exact))
             })
             .collect::<Checked<_>>()?;
-        // A declared crash guard reads the inputs at entry like a `requires`,
-        // so its leaves are named even when the body never reads them.
+        // Name fields read by contract/crash clauses even if the body never reads them.
         for clause in signature.observing_clauses() {
             self.name_clause_contents(
                 clause,
@@ -950,35 +923,23 @@ struct Lowering<'a> {
     callables: &'a crate::callables::CallableNamespace,
     boundaries: &'a crate::declare::boundaries::BoundaryNamespace,
     qualifications: &'a crate::qualifications::Qualifications,
-    /// Complete declared types indexed by the values this lowering minted.
-    /// Synthetic proof temporaries have no qualification; expression results
-    /// and formals set theirs through the same owner before publication.
+    /// Declared qualifications per created value (`None` for synthetic proof values).
     value_qualifications: Vec<Option<crate::body::Qualification>>,
     coercions: Vec<terminal_psi::ScalarQualificationCoercion>,
     structural_changes: Vec<terminal_psi::StructuralQualificationChange>,
     control_scalar_uses: Vec<(ScalarType, crate::body::Qualification)>,
-    /// What each root place is and the record type it holds, indexed by its
-    /// `PlaceId`: the machine's structural place declarations.
+    /// Root structural places allocated in this machine, indexed by `PlaceId`.
     roots: IdTable<PlaceId, (StructuralPlaceKind, StructuralTypeId)>,
-    /// Scalar leaves requested by operations and clauses, indexed by exact
-    /// place. Final lowering allocates their entry and returned snapshots.
+    /// Scalar leaves read by operations or clauses, used to name entry/exit snapshots.
     demanded_contents: Vec<Option<ScalarType>>,
-    /// Sum places whose case is requested at the same boundaries as
-    /// `demanded_contents`, by exact place, with the sum's type. Final
-    /// lowering names one Boolean per declared case of each.
+    /// Sum places whose tags are read at boundaries; lowering names one Boolean per case.
     demanded_cases: Vec<Option<StructuralTypeId>>,
-    /// The branch decisions on the path to the open block, in program order:
-    /// each the branch value equal to the Boolean its edge took. Every arm
-    /// completes the machine, and a short-circuit or `match` rejoins its
-    /// own branches, so the path to a statement is one sequence. A case a
-    /// dispatch selected is not such a decision and is not here; see
-    /// `selected`.
+    /// Branch facts (`cond == bool`) on the path to `current`, in program
+    /// order. Case dispatch choices live in `selected`, not here.
     path: Vec<Proposition>,
     tables: MachineTables,
     pending_collection_contracts: Vec<crate::body::CollectionContract>,
-    /// What each operation stored and where, in program order
-    /// (`places::WriteRow`). Lowering scratch: no stage after this one
-    /// reads it.
+    /// Lowering-only log of storage writes in program order.
     writes: Vec<places::WriteRow>,
     sources: MachineSources,
     designated: Vec<(OperationId, crate::DesignatedOperands)>,
@@ -999,61 +960,48 @@ struct Lowering<'a> {
     source_folded_calls: Vec<crate::source_state::SourceCallCorrespondence<EdgeId>>,
     call_formations: Vec<terminal_psi::CallFormation>,
     blocks: IdTable<BlockId, Draft>,
-    /// Coordinates of emitted operations in this in-progress machine. A call
-    /// reads exact scalar definitions without rescanning all earlier blocks.
+    /// Block and index of each emitted operation for O(1) lookup.
     operation_locations: IdTable<OperationId, Option<(BlockId, usize)>>,
     scalar_constants: terminal_semantics::ScalarConstants,
-    /// The open block, `None` once it is terminated and no block is entered.
+    /// Currently open block, or `None` after a terminator.
     current: Option<BlockId>,
-    /// The program point after the last thing emitted in `current`.
+    /// Program point after the last emitted operation in `current`.
     point: Option<ProgramPoint>,
     slots: Vec<Option<Bound>>,
     erased_applications: Vec<semantic_vocabulary::ScalarTerm>,
-    /// Captured erased value-index terms per structural root, so reassigning
-    /// a mutable runtime-indexed local checks against its original index.
+    /// Original erased value-index terms per root for checking reassignments.
     place_value_indices: std::collections::HashMap<
         (PlaceId, semantic_vocabulary::StructuralFieldId),
         semantic_vocabulary::ScalarTerm,
     >,
-    /// The dispatch arms the open block lies in, outermost first: for a case
-    /// arm the sum it selected on, the case, and the block parameter each
-    /// scalar payload field arrived as.
+    /// Enclosing case-dispatch arms (outermost first) with their tag and payload bindings.
     selected: Vec<places::Chosen>,
     observed: Vec<places::Located>,
-    /// Anonymous `OwnedTemporary` roots materialized during the current
-    /// statement, in creation order, retired in reverse order when the
-    /// statement completes without retaining a reference into them.
+    /// `OwnedTemporary` roots created during the current statement, retired in
+    /// reverse order if the statement does not keep a reference into them.
     statement_temporaries: Vec<PlaceId>,
     scalar_subjects: Vec<(
         arena::Handle<crate::source_state::expression::CompletedValueCapture>,
         ValueId,
     )>,
-    /// The declared type of each slot, as the body states it.
+    /// Declared `ValueType` for each local slot.
     slot_types: std::borrow::Cow<'a, [ValueType]>,
     slot_homes: &'a [Option<StructuralTypeId>],
     join_reads: Option<join_reads::JoinReads>,
-    /// The `PublishedGuarantee` of each `ensures` clause, by position: the
-    /// identity Terminal Psi's `ContractClause` holds.
+    /// `PublishedGuarantee` ID for each `ensures` clause.
     published: Vec<ObligationId>,
-    /// The loop heads of this machine's call component, in member order;
-    /// empty for a machine on no call cycle.
+    /// Loop heads for this machine's call cycle (empty if acyclic).
     heads: Vec<Head>,
     invariants: Vec<ScalarBlockInvariant>,
-    /// The roots of this machine's borrowed formals: storage the caller
-    /// lent, in increasing place order. Formals allocate roots in that order.
-    /// A loan of a place beneath one reborrows the incoming loan
-    /// (`Lender::Incoming`) rather than lending owned storage.
+    /// Sorted borrowed parameter roots; borrows beneath them reborrow the
+    /// incoming borrow (`Lender::Incoming`) instead of owned storage.
     borrowed_roots: Vec<(PlaceId, StructuralAccess)>,
-    /// Only the machine that declares a body publishes its source advisories.
-    /// Other members of a terminal call cycle also contain its executable blocks.
+    /// True only for the machine that authored the current body (controls warnings).
     owns_body: bool,
     assembly_target_requirement: RegisterTargetApplicability,
-    /// The block a guarded arm's guard turns away to, when nothing has been
-    /// lowered into it yet: an unguarded arm that begins there is taken
-    /// only on that edge and is an authored branch too.
+    /// Empty fallthrough block after a guarded arm, used to record unguarded branches.
     fallthrough: Option<crate::Branch>,
-    /// A state-head measure remains the same observation in its implementation
-    /// blocks. Tail transfers separately measure the successor's actual values.
+    /// Ranking measures captured per block; tail jumps measure successor values separately.
     block_ranks: IdTable<BlockId, Option<Vec<terminal_psi::TerminalIntegerRankValue>>>,
     active_rank: Option<Vec<terminal_psi::TerminalIntegerRankValue>>,
     member_rank_bounds: Vec<terminal_psi::TerminalIntegerRankValue>,
@@ -1062,20 +1010,25 @@ struct Lowering<'a> {
         MachineId,
         Vec<terminal_psi::TerminalIntegerRankValue>,
     )>,
-    /// Members of this machine's non-tail ranked recursive component during
-    /// compile-time evaluation. Empty for runtime lowering and acyclic machines.
+    /// Each edge into a ranked `asm machine` block, from its source block to
+    /// its target, with the register value it passes as the target's rank.
+    assembly_rank_transfers: Vec<(
+        BlockId,
+        BlockId,
+        Vec<terminal_psi::TerminalIntegerRankValue>,
+    )>,
+    /// Non-tail ranked cycle members during compile-time evaluation (empty otherwise).
     non_tail_component: Vec<MachineId>,
 }
 
-/// What lowering an evaluation reached: its result, or the expression with
-/// no normal result at which every path of it ended.
+/// Outcome of lowering an expression: a value, or the non-returning site that ended control.
 #[derive(Debug)]
 pub(super) enum Reached<T> {
     Value(T),
     Ended(SourceOrigin),
 }
 
-/// An ended path is a successful lowering outcome, not a refusal.
+/// `Reached::Ended` is a normal lowering outcome, not a refusal.
 pub(super) type Evaluation<T> = Checked<Reached<T>>;
 
 impl<T> Reached<T> {
@@ -1099,7 +1052,7 @@ struct Draft {
 
 enum Value {
     Scalar(ValueId),
-    /// A root place holding the record value, which nothing else names.
+    /// Unaliased root place holding a record value.
     Record(PlaceId),
     Unit,
 }
@@ -1125,9 +1078,8 @@ fn successor(edge: EdgeId, target: BlockId, arguments: Vec<ValueId>) -> Successo
 }
 
 impl<'a> Lowering<'a> {
-    /// A real owned value whose declared domain excludes every inhabitant.
-    /// A borrowed referent, provider attachment or result placeholder is not
-    /// such a value and cannot eliminate its consumer's continuation.
+    /// True if `root` is an owned value of a proved-empty type (borrowed
+    /// places, attachments, and result placeholders return false).
     fn empty_owned_value(&self, root: PlaceId) -> bool {
         self.roots.get(root).is_some_and(|(kind, ty)| {
             !matches!(
@@ -1193,27 +1145,16 @@ impl<'a> Lowering<'a> {
         Ok(())
     }
 
-    /// Lowers one body's statements into the open block, and the implicit
-    /// Unit completion when they fall off the end.
+    /// Lowers a body's statements and adds an implicit Unit return if control
+    /// falls off the end.
     ///
-    /// `wiki/spec/language/state_contracts.md`, "Statements after a call
-    /// that never returns": "When checked call information excludes normal
-    /// return, the call has no normal successor." A statement every path of
-    /// which ends at such a call, written as the statement itself or inside
-    /// its expression (`let x: u32 = never();`), ends the body there, and
-    /// the statements after it are not lowered: "Unreachable statements
-    /// contribute no executed continuation, no synthetic Unit result, no
-    /// cleanup edge after the call, no ownership frontier, and no `ensures`
-    /// fact handed to a surviving continuation", and they owe "no fresh
-    /// proofs, resources or ownership dispositions". They are source all the
-    /// same, and the stages before this one checked their names and types
-    /// and the reader read them. The evidence is the callee's outcome
-    /// (`completes_normally`): a callee some path of which returns keeps its
-    /// continuation, and so does a statement some path of which goes on past
-    /// the call (the right operand of `&&`, one arm of a `match`).
+    /// When a statement ends all paths at a non-returning call
+    /// (`state_contracts.md`), lowering stops there and skips later statements
+    /// (recording the first unreachable one for diagnostics) because they add
+    /// no runtime code, cleanup, or proof checks.
     fn body(&mut self, member: MachineId, body: &Body) -> Checked<()> {
         self.owns_body = member == self.id;
-        // Recursive transition heads can contribute several source bodies to one Psi machine.
+        // Cycle folding can combine multiple source bodies into one Psi machine.
         self.assembly_target_requirement = self
             .assembly_target_requirement
             .intersect(body.assembly_target_requirement)
@@ -1241,9 +1182,8 @@ impl<'a> Lowering<'a> {
                 SourceOrigin::Unpositioned(reason)
             }
         };
-        // By-value formals are already bound here. Place them in their
-        // homes before a branch can borrow or write them. A local gets its
-        // home at its initializer.
+        // Move by-value parameters that need storage homes before branches can
+        // borrow or write them; locals create their homes at initialization.
         for (slot, home) in self.slot_homes.iter().copied().enumerate() {
             if let (Some(home), Some(Bound::Scalar(value))) = (home, *self.slot_mut(slot)?) {
                 let qualification = self.slot_type(slot)?.qualification();
@@ -1257,8 +1197,7 @@ impl<'a> Lowering<'a> {
             let Reached::Ended(call) = lowered else {
                 continue;
             };
-            // An erased binding evaluates nothing, so it is no executable
-            // statement and none is reported for it.
+            // Skip erased bindings and register declarations when finding unreachable statements.
             let first = statements.find_map(|statement| match statement {
                 Statement::Witness { .. } | Statement::AssemblyRegister { .. } => None,
                 Statement::Observe { value, .. }
@@ -1296,9 +1235,7 @@ impl<'a> Lowering<'a> {
                     self.return_unit(SourceOrigin::Unpositioned(Unpositioned::ImplicitReturn))?
                 }
                 Some(_) => {
-                    // Only a Unit result permits implicit Unit completion.
-                    // An unfinished value body supplies neither a result nor
-                    // a checked non-returning completion.
+                    // Non-Unit machines cannot fall off the end without returning or diverging.
                     return Err(reject(
                         self.id,
                         SourceOrigin::Unpositioned(Unpositioned::ImplicitReturn),
@@ -1310,26 +1247,10 @@ impl<'a> Lowering<'a> {
         Ok(())
     }
 
-    /// Lowers the call component of machine `id` as a loop inside its graph.
-    ///
-    /// `wiki/spec/terminal-psi/control_flow.md`: "Constant-stack terminal
-    /// cycles may become block backedges". Each member gets one head block
-    /// whose parameters are its scalar formals, and its body is lowered once
-    /// beneath it. The entry normally jumps to `id`'s own head; a separate
-    /// first body instead checks its incoming permissions before any cyclic
-    /// head joins them with local arrivals. Terminal member calls still jump
-    /// to those heads (`control`, `arrive`). The entry itself is not a head:
-    /// "The machine entry cannot carry a row: invocation supplies the
-    /// machine's declared preconditions rather than an explicit control-flow
-    /// edge."
-    ///
-    /// A member's `requires`, over its head's parameters, is that head's
-    /// block invariant (control_flow.md: "A scalar block invariant is a
-    /// semantic row identifying a machine, destination block, scalar
-    /// predicate, and one obligation for every actual incoming edge."),
-    /// because `wiki/spec/language/state_contracts.md` requires it of every
-    /// arrival: "Machine `requires` applies at every invocation, including
-    /// terminal and recursive calls."
+    /// Looks up a cycle member's signature (used by `component`, which lowers
+    /// tail-recursive cycles as block backedges with one head block per member,
+    /// turning each member's `requires` into a head `ScalarBlockInvariant` per
+    /// `control_flow.md` and `state_contracts.md`).
     pub(super) fn member_signature(
         &self,
         member: MachineId,
@@ -1407,9 +1328,7 @@ impl<'a> Lowering<'a> {
             for clause in &signature.requires {
                 self.name_clause_contents(clause, &bindings, None)?;
             }
-            // An unchanged const still denotes the invocation's input. Its
-            // nominal storage and every ordinary call in the loop use that
-            // same SSA value. The head and its arrivals retain every formal.
+            // Reuse the entry SSA value for forwarded constant inputs across the loop.
             for (&slot, &entry_slot) in forwarded_consts
                 .slots(*member)
                 .iter()
@@ -1428,17 +1347,14 @@ impl<'a> Lowering<'a> {
         }
         self.slots = entered_bindings;
         if separate_entry {
-            // The actual invocation keeps its incoming permissions here.
-            // Cyclic arrivals still enter the complete ordinary head graph.
+            // Separate entry keeps incoming permissions before entering the loop heads.
             let body = terminal_check_tables::row(bodies, id, id, Construct::Machine)?;
             self.slot_types = std::borrow::Cow::Borrowed(&body.slots);
             self.begin_ranking(id)?;
             self.body(id, body)?;
         } else {
-            // The invocation forwards these values into its first head without
-            // a source-level read. Name their scalar leaves just as an ordinary
-            // call capture does, so inferred head requirements can observe the
-            // exact invocation input. These names supply no predicates.
+            // Name scalar leaves of forwarded record parameters so inferred
+            // loop-head invariants can reference entry inputs.
             for formal in &formals.records {
                 let actual = self.exact_root(formal.place)?;
                 self.name_contents(actual, ValueType::record(formal.structural_type))?;
@@ -1472,8 +1388,7 @@ impl<'a> Lowering<'a> {
                 Some(frame_types) => frame_types.rebind_body(id, member, raw_body),
                 None => std::borrow::Cow::Borrowed(raw_body),
             };
-            // Every head binds its own arguments. Branch facts from a prior
-            // invocation cannot enter the next one without an invariant.
+            // Reset path facts at each head; only invariants carry facts across iterations.
             self.slot_types = match &body {
                 std::borrow::Cow::Borrowed(body) => std::borrow::Cow::Borrowed(&body.slots),
                 std::borrow::Cow::Owned(body) => std::borrow::Cow::Owned(body.slots.clone()),
@@ -1542,8 +1457,7 @@ impl<'a> Lowering<'a> {
         })
     }
 
-    /// A value of a rigid type: declared with the stand-in the lowered form
-    /// needs, and marked rigid in its row.
+    /// Allocates a rigid-type value using `RigidType::DECLARED_AS`.
     fn rigid_value(&mut self, rigid: RigidType, origin: ValueOrigin) -> ValueId {
         self.tables.values.push(ValueRow {
             scalar_type: RigidType::DECLARED_AS,
@@ -1566,10 +1480,8 @@ impl<'a> Lowering<'a> {
         obligation
     }
 
-    /// Record one core collection operation contract and mint one
-    /// `CollectionRequirement` obligation per `requires` clause at `point`.
-    /// Returns the first requirement obligation (the Terminal Psi bound
-    /// obligation when `requires` is non-empty).
+    /// Records a core collection contract and creates one `CollectionRequirement`
+    /// check per `requires` clause, returning the first check ID if any.
     #[allow(clippy::too_many_arguments)]
     fn collection_requirement(
         &mut self,
@@ -1620,10 +1532,8 @@ impl<'a> Lowering<'a> {
         Ok(terminal_obligation)
     }
 
-    /// Re-anchor one `RuntimeIndex` obligation (and every requirement clause of
-    /// its backing `CollectionOperationContract`) to `point`, used when the
-    /// owning operation or terminator is emitted after later arguments or
-    /// ranking observations advance `self.point`.
+    /// Moves a `RuntimeIndex` check (and its collection contract's checks) to
+    /// `point` when the owning operation or terminator is emitted later.
     pub(super) fn reanchor_runtime_index_obligation(
         &mut self,
         obligation: ObligationId,
@@ -1651,9 +1561,8 @@ impl<'a> Lowering<'a> {
         Ok(())
     }
 
-    /// A loop head can still observe a machine input when every transfer
-    /// forwards that exact scalar. State the equality at the head so that
-    /// ordinary arrival checking must prove it, including on every backedge.
+    /// Adds `param == entry_input` to loop-head invariants whenever every edge
+    /// forwards an integer machine input unchanged (so `ensures` can refer to it).
     fn forwarded_result_inputs(&mut self) -> Checked<()> {
         use semantic_vocabulary::ScalarTerm;
         use std::collections::{BTreeMap, BTreeSet};
@@ -1756,14 +1665,9 @@ impl<'a> Lowering<'a> {
         Ok(())
     }
 
-    /// A scalar or structural argument-passing edge owes `ArrivalInvariant`
-    /// at that edge. control_flow.md requires "one obligation for every
-    /// actual incoming edge", and fact_validity.md requires:
-    /// "Every arrival must check before the destination predicate can justify
-    /// downstream obligations." Only a `Jump` or a `Conditional` successor
-    /// passes arguments; a dispatch arm's parameters are bound from the
-    /// payload (`Justification::DispatchBinding`), not by an argument. The
-    /// predicate is the checker's; lowering only names the arrivals.
+    /// Creates one `ArrivalInvariant` check per incoming edge that passes
+    /// runtime arguments or targets an invariant block (`control_flow.md`,
+    /// `fact_validity.md`). Excludes dispatch arms, which bind from payloads.
     fn arrivals(&mut self) -> Checked<()> {
         let mut arrivals = Vec::new();
         for (_, draft) in self.blocks.iter() {
@@ -1791,11 +1695,7 @@ impl<'a> Lowering<'a> {
                 arrivals.push((edge, target, source));
             }
         }
-        // Blocks are not numbered in edge order: a loop head reached by a
-        // back edge from a block drafted earlier than its entry edge's source
-        // would list its arrivals out of order. Terminal Psi keeps each
-        // invariant's arrivals in increasing `EdgeId` order, so name them in
-        // that order here.
+        // Sort arrivals by `EdgeId` because Terminal Psi orders invariant arrivals that way.
         arrivals.sort_unstable_by_key(|(edge, _, _)| *edge);
         for (edge, target, source) in arrivals {
             let obligation = self.obligation(
@@ -1803,8 +1703,7 @@ impl<'a> Lowering<'a> {
                 ProgramPoint::Edge(edge),
                 source,
             );
-            // A loop head's declared invariant lists every arrival it owes;
-            // a join's predicate is the checker's and has no row here.
+            // Attach arrival checks to declared head invariants (joins have no invariant row).
             for invariant in &mut self.invariants {
                 if invariant.header == target {
                     invariant
@@ -1903,9 +1802,7 @@ impl<'a> Lowering<'a> {
             outcome,
         );
         self.qualify_contract(&mut contract)?;
-        // Literal ordinals enumerate literals, while roots also include
-        // records, parameters and operation results. Number the declarations
-        // once here so those interleaved roots cannot leave literal gaps.
+        // Number byte-literal declarations densely without gaps from other root kinds.
         let mut byte_literal_ordinal = 0;
         let structural_places = self
             .roots
@@ -1943,8 +1840,7 @@ impl<'a> Lowering<'a> {
         self.name_clause_structural_reads(&machine)?;
         self.name_default_contents(&machine, structural_types)?;
         self.name_storage_contents(&machine)?;
-        // A scalar machine has no structural place, so its place and root
-        // tables and its write log are empty; `places` filled them for every record.
+        // Purely scalar machines leave place tables and write logs empty.
         Ok(Lowered {
             machine,
             tables: self.tables,

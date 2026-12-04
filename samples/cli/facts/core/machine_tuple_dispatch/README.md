@@ -15,7 +15,14 @@ arm crashes.
 Before admission, a nested machine application whose static tuple contained a
 machine operand was not a completely admitted callable tuple.
 
-Each twin changes only `left`'s body from `kept` to `false`.
+A callback's result reaches a wrapper's caller only through an authored
+[callback result relation](../../../../../wiki/spec/language/effects.md#callback-result-relations),
+so each machine states what it returns. `left` ensures `result == kept` and
+`right` ensures `result == true`. `apply` ensures `Observe::ensures(kept, result)`.
+`pair` ensures the guarded alternative its branch produces:
+`(A::ensures(kept, true) && B::ensures(kept, result)) || (A::ensures(kept, false) && result == false)`.
+
+Each twin changes only `left`, which returns `false` and ensures `result == false`.
 
 | Place | Positive | Reject twin |
 | --- | --- | --- |
@@ -38,12 +45,13 @@ On Linux x86_64, all nine positives report native exit 0 and interpreter exit 0
 from the native/Psi comparison. All nine twins reject. Windows, macOS, and QEMU were
 not run.
 
-- **Establishment:** `left` returns the subject and `right` returns true. The
-  tuple does not establish itself.
+- **Establishment:** `left` returns the subject and `right` returns true, and
+  each ensures it. The tuple does not establish itself.
 - **Identity:** the two selected machines are `left` and `right`, in that
   order, under the one subject.
-- **Composition:** `apply` calls the selected tuple. `hold` reads the result.
-- **Soundness:** a `left` body of `false` leaves `true` unable to satisfy `hold`.
+- **Composition:** `apply` calls the selected tuple and forwards its result
+  relation. `hold` reads the result.
+- **Soundness:** a `left` that returns `false` leaves `true` unable to satisfy `hold`.
 - **Psi 06–08 through Omega 07–09:** the nine positives agree on this host.
   The other hosted targets are bound and not executed here.
 

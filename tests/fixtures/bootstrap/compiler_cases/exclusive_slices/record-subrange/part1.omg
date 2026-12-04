@@ -1,0 +1,5 @@
+use part2.omg;
+public machine set(rows:@mutable [|part2|::Row], i:u64, row:|part2|::Row)
+requires i < rows.length { rows[i] = row; }
+public machine call_set(rows:@mutable [|part2|::Row], row:|part2|::Row)
+requires rows.length>0 { set(rows, 0, row); }

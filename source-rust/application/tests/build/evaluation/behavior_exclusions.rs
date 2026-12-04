@@ -1,5 +1,5 @@
 //! End-to-end behavior exclusion verification from authored Build to installed
-//! product (`wiki/spec/build/behavior_exclusions.md#implementation-acceptance`).
+//! product (`wiki/spec/build/behavior_exclusions.md`).
 
 use super::project;
 

@@ -44,6 +44,7 @@ data Operands requires 0 <= left && left <= 50 && 0 <= right && right <= 50 {
 
 machine probe(operands: Operands) -> i32
 blocks?
+requires true
 ensures (result as i64) == (operands.left as i64) + (operands.right as i64)
 {
     blocks? apply::<Selected>(operands.left, operands.right)

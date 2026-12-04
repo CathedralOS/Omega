@@ -22,19 +22,24 @@ impl PublishedEntryNomination {
         target: Option<target::TargetProfile>,
     ) -> Result<Self, Vec<Diagnostic>> {
         let profile = target.unwrap_or_else(target::TargetProfile::host);
+        let refuse = |reason: String| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ProgramEntryInvalid),
+            ]
+        };
         let contract = module
             .program_entry_contract(profile.target_name())
-            .map_err(|reason| {
-                vec![
-                    Diagnostic::error(reason)
-                        .with_refusal_kind(diagnostics::NativeRefusalKind::ProgramEntryInvalid),
-                ]
-            })?;
-        let selected = SelectedCompilerProgramEntry::from_terminal(
-            module,
-            contract.entry,
-            profile.program_entry_slot(),
-        )?;
+            .map_err(&refuse)?;
+        let declared = module
+            .service_schema(contract.schema_declaration, contract.schema_application)
+            .map_err(&refuse)?;
+        let slot = profile
+            .entry_slot_for_boundary_schema(
+                declared.surface.identity_text(declared.surface.trait_name),
+            )
+            .unwrap_or_else(|| profile.program_entry_slot());
+        let selected = SelectedCompilerProgramEntry::from_terminal(module, contract.entry, slot)?;
         Ok(Self {
             program,
             selected,

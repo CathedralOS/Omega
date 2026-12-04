@@ -48,6 +48,10 @@ impl ObjectArtifact {
         self.emission_input.publication()
     }
 
+    pub fn emitted_byte_count(&self) -> u64 {
+        (self.text_bytes.len() + self.data_bytes.len()) as u64
+    }
+
     pub fn emission_facts(&self) -> &target_vocabulary::publication::SemanticEmissionFacts {
         &self.emission_input.emission_facts().semantic
     }

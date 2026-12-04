@@ -35,7 +35,7 @@ pub fn settle_rejoined_build_slice(
 ) -> Result<source_compiler::compile_time_invocations::SourceCompletionAccounting, CompileFailure> {
     if constants.folded_under_providers {
         return Err(vec![Diagnostic::error(
-            "no product route yet: Build admission folded a constant under its provider plans, and settling it on a Product frontier typed after Build ran requires the constant evaluator",
+            "unsupported Build constant: constants folded during Build cannot yet be used in a Product typed after Build",
         ).with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid)].into());
     }
     // A subject checked under a provisional owner still owes the check under
@@ -45,7 +45,7 @@ pub fn settle_rejoined_build_slice(
     }
     let refusals = constants.read.iter().filter(|read| read.declaration.is_none() || read.value.is_none()).map(|read| {
         Diagnostic::error(format!(
-            "no product route yet: the Build program reads constant `{}`, and settling it on a Product frontier typed after Build ran requires the constant evaluator", read.name
+            "unsupported Build constant `{}`: constants read by Build cannot yet be used in a Product typed after Build", read.name
         )).with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid)
     }).collect::<Vec<_>>();
     if !refusals.is_empty() {

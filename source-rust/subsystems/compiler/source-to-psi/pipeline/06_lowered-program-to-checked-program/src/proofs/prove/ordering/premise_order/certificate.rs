@@ -3,7 +3,7 @@
 //! endpoints, and the kernel checks both endpoint equalities.
 use super::super::super::{ProofRule, chain_math, node};
 use super::offset::{Edge, Relation, Subject, constant};
-use super::{IntegerMathTerm as Term, ProofNode, Proposition, Prover, Step, math_order};
+use super::{IntegerMathTerm as Term, Premise, ProofNode, Proposition, Prover, Step, math_order};
 use bignum::BigInt;
 use semantic_vocabulary::IntegerValue;
 
@@ -11,11 +11,24 @@ fn weak(left: Term, right: Term) -> Proposition {
     Proposition::IntegerMathLessOrEqual(left, right)
 }
 
-fn bare_order(p: &Proposition) -> bool {
-    matches!(
-        math_order(p),
-        Some((_, Term::MathValue { .. }, Term::MathValue { .. }))
-    )
+/// Transitivity alone suffices when the written endpoints already line up.
+fn chains_to(goal: &Proposition, premises: &[ProofNode]) -> bool {
+    let Some((goal_strict, start, end)) = math_order(goal) else {
+        return false;
+    };
+    let mut previous = start;
+    let mut strict = false;
+    for premise in premises {
+        let Some((step_strict, left, right)) = math_order(&premise.conclusion) else {
+            return false;
+        };
+        if left != previous {
+            return false;
+        }
+        previous = right;
+        strict |= step_strict;
+    }
+    previous == end && (strict || !goal_strict)
 }
 
 fn lifted(p: &Proposition) -> Proposition {
@@ -37,11 +50,8 @@ impl Prover<'_> {
     ) -> Option<ProofNode> {
         let math_goal = lifted(goal);
         let premises = self.order_premises(selected)?;
-        // Bare comparisons need only transitivity, with one possible
-        // weakening at the end. Preserve that smaller certificate.
         let count = premises.len();
-        let proof = if bare_order(&math_goal) && premises.iter().all(|p| bare_order(&p.conclusion))
-        {
+        let proof = if chains_to(&math_goal, &premises) {
             let mut proof = balanced(&mut premises.into_iter().map(Some), count, &chain_math)?;
             if matches!(math_goal, Proposition::IntegerMathLessOrEqual(..))
                 && let Some((true, l, r)) = math_order(&proof.conclusion)
@@ -116,9 +126,19 @@ impl Prover<'_> {
     }
 
     fn order_premise(&self, step: &Step) -> Option<ProofNode> {
-        let fact = &self.facts[step.fact];
-        let p = fact.proposition();
-        let mut proof = fact.proof(&self.facts);
+        let bound;
+        let (p, mut proof) = match step.premise {
+            Premise::Fact(index) => {
+                let fact = &self.facts[index];
+                (fact.proposition(), fact.proof(&self.facts))
+            }
+            Premise::Carrier(subject, direction) => {
+                bound = subject.carrier_bound(direction)?;
+                let rule = proof_admission::PrimitiveJudgment::IntegerCarrierBound;
+                proof_admission::decide_primitive(self.context, &bound, rule).ok()?;
+                (&bound, super::super::super::primitive(bound.clone(), rule))
+            }
+        };
         if let Some(math) = proof_admission::lift_fixed_integer_relation(p) {
             proof = proof_admission::restate_integer_relation(math, proof, self.assumptions.len());
         }
@@ -131,22 +151,32 @@ impl Prover<'_> {
             };
             let edge = Edge::of(&proof.conclusion)?;
             let (from, to) =
-                if edge.left.subject.id == source.subject.id && edge.left.offset == source.offset {
+                if edge.left.subject == source.subject && edge.left.offset == source.offset {
                     (l, r)
                 } else {
                     (r, l)
                 };
-            let reflexive = self.closed(weak(from.clone(), from.clone()))?;
-            proof = node(
-                weak(from.clone(), to.clone()),
-                ProofRule::IntegerOrderSubstitution {
-                    relation: Box::new(reflexive),
-                    equality: Box::new(proof),
-                    endpoint: 1,
-                },
-            );
+            let (from, to) = (from.clone(), to.clone());
+            proof = self.order_from_math_equality(proof, from, to)?;
         }
         Some(proof)
+    }
+
+    pub(in crate::proofs::prove) fn order_from_math_equality(
+        &self,
+        equality: ProofNode,
+        from: Term,
+        to: Term,
+    ) -> Option<ProofNode> {
+        let reflexive = self.closed(weak(from.clone(), from.clone()))?;
+        Some(node(
+            weak(from, to),
+            ProofRule::IntegerOrderSubstitution {
+                relation: Box::new(reflexive),
+                equality: Box::new(equality),
+                endpoint: 1,
+            },
+        ))
     }
 
     fn normalize_edge(&self, mut proof: ProofNode) -> Option<Segment> {

@@ -133,7 +133,14 @@ impl Held<'_, '_> {
                 let row = storage.log[begin..end]
                     .iter()
                     .rev()
-                    .find(|row| row.position <= self.up_to && overlap(&row.backing, &backed))
+                    .find(|row| {
+                        row.position <= self.up_to
+                            && crate::places::overlap(
+                                &self.storage.field_overlaps,
+                                &row.backing,
+                                &backed,
+                            )
+                    })
                     .ok_or(crate::Unbound::Unproved(
                         "the scalar observation has no local indexed store correspondence",
                     ))?;
@@ -210,7 +217,9 @@ impl Held<'_, '_> {
                                 return Ok(alternatives);
                             }
                         }
-                        Stored::MayChange { .. } | Stored::Established => {
+                        Stored::MayChange(_)
+                        | Stored::Established
+                        | Stored::IdentityTransfer(_) => {
                             alternatives.push(zero_term);
                             alternatives.push(one_term);
                             alternatives.sort();
@@ -232,7 +241,12 @@ impl Held<'_, '_> {
                     if row.backing.address_count() == 0
                         || !(0..row.backing.address_count()).all(|index| {
                             let address = row.backing.address(index);
-                            address == selected || !overlap(address, selected)
+                            address == selected
+                                || !crate::places::overlap(
+                                    &self.storage.field_overlaps,
+                                    address,
+                                    selected,
+                                )
                         })
                     {
                         return Err(crate::Unbound::Unproved(

@@ -45,8 +45,9 @@ fn catalog_handoff_keeps_supplied_catalogs_on_the_validation_path() {
         changed
             .declaration_by_semantic_mut(MachineSemanticKind::MaterializeI64)
             .unwrap()
-            .alternatives[0]
-            .size = MachineSizeKnowledge::ExactBytes(1);
+            .edit_alternatives(|alts| {
+                alts[0].size = MachineSizeKnowledge::ExactBytes(1);
+            });
         match target.architecture {
             Architecture::X86_64 => assert!(matches!(
                 target_x86_64::validate_x86_64_machine_effect_catalog(target, environment.constraints(), changed),

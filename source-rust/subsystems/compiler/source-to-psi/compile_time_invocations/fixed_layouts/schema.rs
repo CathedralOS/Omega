@@ -2,6 +2,7 @@
 //! Inactive array tails are valid records with alignment one; they do not name
 //! a field that a returned layout may place.
 
+use super::reflection::{LayoutCase, LayoutSchema};
 use crate::compile_time_invocations::BuildTimeValue as Value;
 use crate::source_state::{
     PlanLaidFieldLayoutSource, PlanLaidSchemaField, PlanLaidSchemaFieldKind,
@@ -74,64 +75,108 @@ fn field(field: Option<&PlanLaidSchemaField>) -> Value {
     )
 }
 
-fn vacant_case(placeholder: &Value) -> Value {
-    record(
-        "SchemaCase",
-        [
-            ("key", count(0)),
-            ("identity", optional_identity(None)),
-            (
-                "payload_fields",
-                Value::Array(vec![placeholder.clone(); CASE_PAYLOAD_CAPACITY]),
-            ),
-            ("payload_field_count", count(0)),
-            (
-                "retired_payload_identities",
-                Value::Array(vec![count(0); CASE_PAYLOAD_CAPACITY]),
-            ),
-            ("retired_payload_identity_count", count(0)),
-        ],
-    )
-}
-
-/// The core Schema has fixed array capacities. Preserve every actual field
-/// and retirement, or refuse before calling the policy; truncation could turn
-/// an incomplete plan into an apparently complete one.
-pub(super) fn record_argument(
+fn field_list(
     fields: &[PlanLaidSchemaField],
-    retired: &[u64],
+    placeholder: &Value,
+    capacity: usize,
 ) -> Result<Value, String> {
-    if fields.len() > FIELD_CAPACITY || retired.len() > FIELD_CAPACITY {
-        return Err("record exceeds the core layout Schema's complete field capacity".into());
+    if fields.len() > capacity {
+        return Err("layout exceeds the core Schema's complete field capacity".into());
     }
-    let placeholder = field(None);
     let mut values = fields
         .iter()
         .map(|entry| field(Some(entry)))
         .collect::<Vec<_>>();
-    values.resize(FIELD_CAPACITY, placeholder.clone());
-    let mut retirements = retired.iter().copied().map(count).collect::<Vec<_>>();
-    retirements.resize(FIELD_CAPACITY, count(0));
-    let fields = u64::try_from(fields.len()).map_err(|_| "layout field count exceeds u64")?;
-    let retired =
-        u64::try_from(retired.len()).map_err(|_| "layout retirement count exceeds u64")?;
+    values.resize(capacity, placeholder.clone());
+    Ok(Value::Array(values))
+}
+
+fn retirements(numbers: &[u64], capacity: usize) -> Result<Value, String> {
+    if numbers.len() > capacity {
+        return Err("layout exceeds the core Schema's complete retirement capacity".into());
+    }
+    let mut values = numbers.iter().copied().map(count).collect::<Vec<_>>();
+    values.resize(capacity, count(0));
+    Ok(Value::Array(values))
+}
+
+fn case_argument(member: Option<&LayoutCase>, placeholder: &Value) -> Result<Value, String> {
+    let fields = member.map_or(&[][..], |case| case.fields.as_slice());
+    let retired = member.map_or(&[][..], |case| case.retired.as_slice());
+    Ok(record(
+        "SchemaCase",
+        [
+            ("key", count(member.map_or(0, |case| case.key))),
+            (
+                "identity",
+                optional_identity(member.and_then(|case| case.identity)),
+            ),
+            (
+                "payload_fields",
+                field_list(fields, placeholder, CASE_PAYLOAD_CAPACITY)?,
+            ),
+            ("payload_field_count", count(fields.len() as u64)),
+            (
+                "retired_payload_identities",
+                retirements(retired, CASE_PAYLOAD_CAPACITY)?,
+            ),
+            (
+                "retired_payload_identity_count",
+                count(retired.len() as u64),
+            ),
+        ],
+    ))
+}
+
+/// Supply a complete checked schema, including valid inactive array tails.
+/// A top-level retirement belongs to the declaration's member scope.
+pub(super) fn argument(schema: &LayoutSchema) -> Result<Value, String> {
+    if schema.cases.len() > CASE_CAPACITY {
+        return Err("layout exceeds the core Schema's complete case capacity".into());
+    }
+    let placeholder = field(None);
+    let mut cases = schema
+        .cases
+        .iter()
+        .map(|case| case_argument(Some(case), &placeholder))
+        .collect::<Result<Vec<_>, _>>()?;
+    cases.resize(CASE_CAPACITY, case_argument(None, &placeholder)?);
+    let field_retirements = if !schema.fields.is_empty() || schema.cases.is_empty() {
+        schema.retired.as_slice()
+    } else {
+        &[]
+    };
+    let case_retirements = if schema.cases.is_empty() {
+        &[]
+    } else {
+        schema.retired.as_slice()
+    };
     Ok(record(
         "Schema",
         [
-            ("fields", Value::Array(values)),
-            ("field_count", count(fields)),
-            ("retired_field_identities", Value::Array(retirements)),
-            ("retired_field_identity_count", count(retired)),
             (
-                "cases",
-                Value::Array(vec![vacant_case(&placeholder); CASE_CAPACITY]),
+                "fields",
+                field_list(&schema.fields, &placeholder, FIELD_CAPACITY)?,
             ),
-            ("case_count", count(0)),
+            ("field_count", count(schema.fields.len() as u64)),
+            (
+                "retired_field_identities",
+                retirements(field_retirements, FIELD_CAPACITY)?,
+            ),
+            (
+                "retired_field_identity_count",
+                count(field_retirements.len() as u64),
+            ),
+            ("cases", Value::Array(cases)),
+            ("case_count", count(schema.cases.len() as u64)),
             (
                 "retired_case_identities",
-                Value::Array(vec![count(0); CASE_CAPACITY]),
+                retirements(case_retirements, CASE_CAPACITY)?,
             ),
-            ("retired_case_identity_count", count(0)),
+            (
+                "retired_case_identity_count",
+                count(case_retirements.len() as u64),
+            ),
         ],
     ))
 }

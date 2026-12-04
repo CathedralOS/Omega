@@ -208,6 +208,7 @@ pub fn admit_native_providers<'request>(
         input,
         &root_edges,
         request.profile,
+        request.engine,
         request.selected_provider_plans,
         &interrupt_mechanisms,
         &native_settlements,
@@ -352,6 +353,7 @@ pub fn admit_native_providers<'request>(
         terminal_authority_review::review_terminal_authority_closure(
             terminal_artifact_identity,
             request.profile,
+            request.engine,
             input,
             graph,
             root_edges,
@@ -485,6 +487,7 @@ fn require_reached_providers(
     input: &crate::AdmissionSource<'_>,
     reached: &ReachableAuthorityEdges,
     target_profile: target::TargetProfile,
+    engine: crate::ExecutionEngine,
     selected: &build_providers::selections::SelectedProviderPlanFacts,
     interrupt_mechanisms: &[AdmittedTerminalMechanism],
     native_settlements: &[AdmittedBoundarySettlement<'_>],
@@ -504,6 +507,17 @@ fn require_reached_providers(
                 )
             }) {
                 return None;
+            }
+            if terminal_semantics::hosted_program_launcher(input.module(), declaration).is_some() {
+                if engine == crate::ExecutionEngine::Psi {
+                    return None;
+                }
+                let requirement = plan.identities.text(declaration.identity)?;
+                return Some(Diagnostic::error(format!(
+                    "`{}` requires interpreted Psi execution (`omega run --run-allow ProgramLaunch`); no native provider is selected on target `{}`",
+                    requirement_path(requirement),
+                    target_profile.target_name(),
+                )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid));
             }
             if let Some(kind) = declaration
                 .declaration

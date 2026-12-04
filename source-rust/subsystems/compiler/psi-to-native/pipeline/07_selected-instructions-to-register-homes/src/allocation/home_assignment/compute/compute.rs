@@ -59,6 +59,24 @@ impl FunctionHomeReuse {
         });
     }
 
+    pub(crate) fn has_matching(
+        &self,
+        register_environment: TargetRegisterEnvironmentIdentity,
+        index: usize,
+        legality: &Arc<FunctionAllocationLegality>,
+        ranges: &Arc<FunctionLiveRanges>,
+    ) -> bool {
+        self.register_environment == Some(register_environment)
+            && self
+                .functions
+                .get(index)
+                .and_then(Option::as_ref)
+                .is_some_and(|prior| {
+                    (Arc::ptr_eq(&prior.legality, legality) || prior.legality == *legality)
+                        && (Arc::ptr_eq(&prior.ranges, ranges) || prior.ranges == *ranges)
+                })
+    }
+
     pub(crate) fn take_cached(&mut self, index: usize) -> Option<FunctionRegisterHomes> {
         self.functions
             .get_mut(index)

@@ -1,0 +1,1 @@
+use copy.omg as copy;machine main()->u8{|copy|::score()}

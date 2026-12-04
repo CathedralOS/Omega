@@ -54,15 +54,13 @@ pub(crate) fn parse_body<'tokens, 'source>(
                     .at_contextual("entry"))
         {
             return Err(input.error_here(
-                "explicit nested `entry` / `public entry` machine members are retired; put the callable signature on the `machine` head, put its entry statements directly in the machine body, and put visibility on the declaration as `public machine`",
+                "nested `entry` blocks were removed; put the signature on `machine` (or `public machine`) and statements directly in its body",
             ));
         }
 
         if starts_retired_invariant_member(input) {
             return Err(input.error_here(
-                "the `invariant` machine member is retired: state arrival facts use \
-                 `requires`, result facts use `ensures`, and loop facts are derived from \
-                 checked transitions",
+                "machine `invariant` members were removed; use `requires` for state entry facts and `ensures` for result facts",
             ));
         }
         return Err(input.expected_one_of_here(&["nested `machine` declaration", "`}`"]));

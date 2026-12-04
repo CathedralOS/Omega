@@ -104,16 +104,16 @@ pub fn publish_fragment_object(
             ));
         }
         if entry.source().target_slot().owner == target::TargetProfile::UefiX64 {
-            let adapter = entry.physical_adapter().ok_or_else(|| {
+            let physical_machine = entry.physical_entry_machine().ok_or_else(|| {
                 native_artifact_error(
                     "physical program entry",
                     "semantic entry requires an explicitly selected checked physical adapter",
                 )
             })?;
-            if object.entry() != adapter.machine() {
+            if object.entry() != physical_machine {
                 return Err(native_artifact_error(
                     "physical program entry",
-                    "emitted root is not the selected physical adapter",
+                    "emitted root is not the selected physical entry",
                 ));
             }
             let planned = request.physical_entry.ok_or_else(|| {
@@ -203,15 +203,13 @@ fn validate_emitted_receiver_binding(
                         .and_then(|contract| contract.guaranteed_entry_stack())
                         == Some(binding.arrival_stack())
             })
-            && settlement
-                .physical_adapter()
-                .is_some_and(|adapter| adapter.machine() == object.entry())
+            && settlement.physical_entry_machine() == Some(object.entry())
         {
             Ok(())
         } else {
             Err(native_artifact_error(
                 "ProgramEntry receiver provisioning",
-                "admitted UEFI physical adapter did not reach the emitted entry",
+                "admitted UEFI physical entry did not reach the emitted entry",
             ))
         };
     }

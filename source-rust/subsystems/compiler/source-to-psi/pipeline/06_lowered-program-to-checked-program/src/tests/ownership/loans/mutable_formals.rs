@@ -440,6 +440,44 @@ fn a_whole_borrowed_record_replacement_conflicts_with_a_live_child_loan() {
     );
 }
 
+/// A `mutable` parameter that holds a shared view is a working binding
+/// (state_contracts.md, "Contract inputs and working values"): the body may
+/// point it at another view of the same lifetime, and the binding still
+/// grants only shared access to whichever bytes it names.
+#[test]
+fn a_mutable_shared_view_parameter_rebinds_without_write_access() {
+    let source = r#"
+machine build_entry<'storage>(mutable selected: @'storage [u8], replacement: @'storage [u8]) -> u8
+requires selected.length == 1 && replacement.length == 1 {
+    selected = replacement;
+    selected[0]
+}
+"#;
+    let verdict = crate::tests::build_purpose::judge_build(source).unwrap();
+    let RouteVerdict::Accepted(_) = verdict else {
+        panic!("a mutable binding may replace the shared view it holds: {verdict:?}");
+    };
+    let written = source.replace(
+        "    selected[0]\n",
+        "    selected[0] = 99;\n    selected[0]\n",
+    );
+    assert_ne!(written, source);
+    let verdict = crate::tests::build_purpose::judge_build(&written).unwrap();
+    let RouteVerdict::Rejected { violations, .. } = &verdict else {
+        panic!("rebinding grants no write access through the view: {verdict:?}");
+    };
+    let [violation] = &violations[..] else {
+        panic!("one access violation: {violations:?}");
+    };
+    assert!(
+        violation.statement.starts_with(
+            "this place requires mutable source access, and the reference it is reached \
+             through grants shared access only"
+        ),
+        "{violation:?}"
+    );
+}
+
 #[test]
 fn a_slice_formal_does_not_gain_whole_view_replacement() {
     let source = r#"
@@ -454,5 +492,42 @@ machine build_entry<'storage>(view: @'storage mutable [u8]) {
     assert_eq!(
         refusal.detail,
         "statement whole assignment through a reference while reading the body of `build_entry`"
+    );
+}
+
+/// Lending one element at a runtime index through a held `@mutable` array
+/// reference lets the callee write that element, never the reference itself.
+/// The checker therefore keeps what `parent` points at across the call: the
+/// reborrow is accepted, and the loan `parent` holds still excludes a direct
+/// write to `cells` until its last use.
+#[test]
+fn an_indexed_reborrow_through_a_held_reference_keeps_that_reference() {
+    let source = r#"
+data Cell [copy] { padding: i64; value: i64; }
+machine replace(cell: @mutable Cell, value: i64) { cell.value = value; }
+machine build_entry(index: u64) -> i64 requires index < 2 {
+    let mutable cells: [Cell; 2] = [Cell { padding: 11, value: 85 }, Cell { padding: 23, value: 29 }];
+    let parent: @mutable [Cell; 2] = @mutable cells;
+    replace(@mutable parent[index], 7);
+    replace(@mutable parent[index], 8);
+    cells[index].value
+}
+"#;
+    let verdict = crate::tests::build_purpose::judge_build(source).unwrap();
+    let RouteVerdict::Accepted(_) = verdict else {
+        panic!("an element reborrow leaves its parent reference intact: {verdict:?}");
+    };
+    let conflict = source.replace(
+        "    replace(@mutable parent[index], 8);\n",
+        "    cells[0].value = 1;\n    replace(@mutable parent[index], 8);\n",
+    );
+    assert_ne!(conflict, source);
+    let verdict = crate::tests::build_purpose::judge_build(&conflict).unwrap();
+    let RouteVerdict::Rejected { conflicts, .. } = verdict else {
+        panic!("the parent's loan must still exclude a direct write: {verdict:?}");
+    };
+    assert!(
+        !conflicts.is_empty(),
+        "the rejection must retain the conflicting loan"
     );
 }

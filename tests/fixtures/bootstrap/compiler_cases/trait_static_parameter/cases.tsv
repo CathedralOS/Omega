@@ -1,0 +1,4 @@
+typed-static-trait-parameter	refuse	2	0	trait
+retired-trait-evidence-binder	refuse	1	0	satisfies
+duplicate-static-trait-parameter	refuse	1	0	Policy: B
+missing-static-trait-parameter-type	refuse	1	0	>

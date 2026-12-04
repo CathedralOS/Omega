@@ -44,33 +44,15 @@ machine OmegaScalarCompiler::prove_result_predicate(
     machine operator(row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
             OmegaBinaryOperatorKind::And -> conjunction(row)
-            _ -> result_place(row, self.parser.expressions[row.left])
+            _ -> result_place(row)
         }
     }
     machine conjunction(row: OmegaBinaryExpressionSyntax) {
         return (self.prove_result_predicate(source, state_index, before, result_expression, row.left) == 1) &&
             (self.prove_result_predicate(source, state_index, before, result_expression, row.right) == 1);
     }
-    machine result_place(row: OmegaBinaryExpressionSyntax, left: OmegaExpressionSyntax) {
-        transition left.kind {
-            OmegaExpressionKind::Path -> result_name(row, left)
-            _ -> unsupported()
-        }
-    }
-    machine result_name(row: OmegaBinaryExpressionSyntax, left: OmegaExpressionSyntax) {
-        transition left.path_kind {
-            OmegaPathExpressionKind::Name -> unqualified(row, left)
-            _ -> unsupported()
-        }
-    }
-    machine unqualified(row: OmegaBinaryExpressionSyntax, left: OmegaExpressionSyntax) {
-        transition (left.payload1 == 1) && (left.payload2 == 0) && (left.payload3 == 1) {
-            true -> binding(row, self.parser.members[left.payload0])
-            _ -> unsupported()
-        }
-    }
-    machine binding(row: OmegaBinaryExpressionSyntax, name: OmegaRelativeSpan) {
-        transition self.span_equals(source, name.start, name.end, "result") {
+    machine result_place(row: OmegaBinaryExpressionSyntax) {
+        transition self.is_result_binding(source, row.left) {
             1 -> bound(row, self.parser.expressions[row.right], self.state_types[state_index])
             _ -> unsupported()
         }
@@ -127,4 +109,18 @@ machine OmegaScalarCompiler::prove_result_predicate(
     }
     machine contradicted() { self.record_reject(-1, 4, self.diagnostic_offset); return 0; }
     machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
+}
+
+machine OmegaScalarCompiler::is_result_binding(@mutable self, source: @[u8], expression: i32) -> i32 {
+    let row: OmegaExpressionSyntax = self.parser.expressions[expression];
+    transition row.kind { OmegaExpressionKind::Path -> path(row) _ -> return 0 }
+    machine path(row: OmegaExpressionSyntax) {
+        transition row.path_kind { OmegaPathExpressionKind::Name -> parts(row) _ -> return 0 }
+    }
+    machine parts(row: OmegaExpressionSyntax) {
+        transition (row.payload1 == 1) && (row.payload2 == 0) && (row.payload3 == 1) {
+            true -> name(self.parser.members[row.payload0]) _ -> return 0
+        }
+    }
+    machine name(span: OmegaRelativeSpan) { return self.span_equals(source, span.start, span.end, "result"); }
 }

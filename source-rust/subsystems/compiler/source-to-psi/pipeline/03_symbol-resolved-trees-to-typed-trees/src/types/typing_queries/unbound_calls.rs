@@ -96,6 +96,20 @@ impl<'program> DeclaredCallTargets<'program> {
             SymbolKind::TypeParameter => {
                 return receiver.is_none() && program.proof_parameter_contract(symbol).is_some();
             }
+            // A relation parameter such as `R: C -> C -> Type` is applied
+            // through its written arity (`IsMere(R(a, b))`). Naming it proves
+            // nothing; the reader of the holding declaration binds it.
+            SymbolKind::PropositionParameter => {
+                return receiver.is_none()
+                    && program
+                        .first_data_type_parameter_by_symbol(symbol)
+                        .is_some_and(|parameter| {
+                            matches!(
+                                parameter.kind,
+                                crate::source_state::data::TypeParameterKind::Proposition { .. }
+                            )
+                        });
+            }
             _ => {}
         }
         // An evidence child belongs to its actual bound namespace. Reuse the
@@ -349,18 +363,18 @@ pub(crate) fn defer_unbound_calls_in_cohort(
                 CallReceiver::Value
             };
             if let Some(request) = targets.unserved(call.target_symbol, receiver) {
-                let request = case_call(program, request, receiver, call.target.as_str());
                 // A compiler operation the call was recognized as, or a
                 // selection bound some other way, is not a bare name.
-                let bare = if !call.static_machine_parameter.is_valid()
+                let authored = !call.static_machine_parameter.is_valid()
                     && call.static_requirement_dispatch.is_none()
                     && call.authored_call_binding.is_none()
                     && call.quotient_operation.is_none()
                     && call.private_layout_operation.is_none()
                     && call.installed_interrupt_operation.is_none()
                     && call.layout_query.is_none()
-                    && call.native_code_layout.is_none()
-                {
+                    && call.native_code_layout.is_none();
+                let request = case_call(program, request, receiver, call.target.as_str(), authored);
+                let bare = if authored {
                     program.expression_table.unresolved_name(handle)
                 } else {
                     Default::default()
@@ -435,11 +449,16 @@ pub(crate) fn defer_unbound_calls_in_cohort(
                             CallReceiver::Named(call.receiver_symbol)
                         };
                         if let Some(request) = targets.unserved(call.target_symbol, receiver) {
-                            let request =
-                                case_call(program, request, receiver, call.target.as_str());
-                            let bare = if call.installed_interrupt_operation.is_none()
-                                && !call.static_machine_parameter.is_valid()
-                            {
+                            let authored = call.installed_interrupt_operation.is_none()
+                                && !call.static_machine_parameter.is_valid();
+                            let request = case_call(
+                                program,
+                                request,
+                                receiver,
+                                call.target.as_str(),
+                                authored,
+                            );
+                            let bare = if authored {
                                 call.unresolved_name
                             } else {
                                 Default::default()
@@ -702,31 +721,37 @@ pub(super) fn complete_byte_domain_selection(
     Ok(())
 }
 
-/// A call typing left without a declared target, written `Sum::Case(..)`:
-/// its qualifier is a data declaration and its name one of that
-/// declaration's cases. That is an error in every program
-/// (`DeferredRequest::CaseCalledAsMachine`); any other request is returned
-/// as it came.
+/// A call typing left without a declared target and qualified by a data
+/// declaration. Written `Sum::Case(..)`, its name is one of that
+/// declaration's cases (`DeferredRequest::CaseCalledAsMachine`). Written
+/// `Data::name(..)` with a name that resolves to nothing, and not recognized
+/// as a compiler operation, it names a machine data cannot own
+/// (`DeferredRequest::MachineCalledOnData`). Both are errors in every
+/// program; any other request is returned as it came.
 pub(super) fn case_call(
     program: &TypedTrees,
     request: DeferredRequest,
     receiver: CallReceiver,
     written: &str,
+    authored: bool,
 ) -> DeferredRequest {
     let CallReceiver::Named(owner) = receiver else {
         return request;
     };
+    if !owner.is_valid() || program.symbols.get(owner).kind != SymbolKind::Data {
+        return request;
+    }
     let names_case = matches!(
         request,
         DeferredRequest::UnresolvedCallTarget | DeferredRequest::UncallableCallTarget
-    ) && owner.is_valid()
-        && program.symbols.get(owner).kind == SymbolKind::Data
-        && program
-            .symbols
-            .find_child_by_name_and_kind(owner, written, SymbolKind::Variant)
-            .is_some();
+    ) && program
+        .symbols
+        .find_child_by_name_and_kind(owner, written, SymbolKind::Variant)
+        .is_some();
     if names_case {
         DeferredRequest::CaseCalledAsMachine
+    } else if authored && request == DeferredRequest::UnresolvedCallTarget {
+        DeferredRequest::MachineCalledOnData
     } else {
         request
     }

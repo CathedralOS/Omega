@@ -10,7 +10,14 @@ machine Main::main(@mutable self) {
         0 -> normal()
         1 -> fail_left()
         2 -> fail_right()
-        _ -> bad_boolean()
+        3 -> bad_boolean()
+        4 -> named(0)
+        5 -> named(1)
+        6 -> named(2)
+        7 -> comparisons()
+        8 -> compare_left_failure()
+        9 -> compare_right_failure()
+        _ -> captured_locals()
     }
     machine normal() {
         let value: i32 = 0;
@@ -24,6 +31,18 @@ machine Main::main(@mutable self) {
         self.console.write_byte(self.count);
         self.console.exit_process(42);
     }
+    machine captured_locals() {
+        let original: i32 = self.mark();
+        let copy: i32 = original;
+        let assigned: i32 = copy;
+        assigned = assigned + 6;
+        let snapshot: i32 = assigned;
+        assigned = 9;
+        self.console.write_byte(snapshot);
+        self.console.write_byte(copy);
+        self.console.write_byte(assigned);
+        self.console.exit_process(self.count);
+    }
     machine fail_left() {
         self.console.write_byte(84);
         self.console.write_byte((10 / 0) + self.mark());
@@ -34,9 +53,31 @@ machine Main::main(@mutable self) {
         self.console.write_byte(self.mark() / (0));
         self.console.exit_process(99);
     }
+    machine named(value: i32) {
+        self.console.write_byte(84);
+        let result: i32 = (value) && self.mark();
+        self.console.exit_process(result);
+    }
+    machine comparisons() {
+        self.console.write_byte(relation_mask(-2147483647 - 1, 2147483647));
+        self.console.write_byte(relation_mask(-1, -1));
+        self.console.write_byte(relation_mask(2147483647, -2147483647 - 1));
+        self.console.write_byte(self.mark() > self.mark());
+        self.console.exit_process(self.count);
+    }
+    machine compare_left_failure() {
+        self.console.write_byte((1 / 0) <= self.mark());
+    }
+    machine compare_right_failure() {
+        self.console.write_byte(self.mark() >= (1 / 0));
+    }
     machine bad_boolean() {
         self.console.write_byte(84);
         self.console.write_byte((2) && self.mark());
         self.console.exit_process(99);
     }
+}
+machine relation_mask(left: i32, right: i32) -> i32 {
+    return (left == right) + 2 * (left != right) + 4 * (left < right)
+        + 8 * (left <= right) + 16 * (left > right) + 32 * (left >= right);
 }

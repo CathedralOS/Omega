@@ -64,16 +64,19 @@ pub enum PackedIntegerUnaryOperation {
     LoadLeU32x4,
 }
 
-/// Two four-lane binary32 arrays supply packed IEEE-754 floating-point arithmetic.
+/// Binary packed IEEE-754 binary32 operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PackedFloatBinaryOperation {
     AddF32x4,
     SubF32x4,
     MulF32x4,
+    Dot1F32x8,
 }
 
-/// Three four-lane binary32 arrays supply packed IEEE-754 fused multiply-add.
+/// Ternary packed IEEE-754 binary32 operations (FMA and offset/strided dot products).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PackedFloatTernaryOperation {
     FmaF32x4,
+    Dot1F32x64,
+    Dot4F32x1024x2048,
 }

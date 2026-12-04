@@ -177,26 +177,18 @@ pub(super) fn map_bound(
     ))
 }
 
-/// The remainder-within-dividend form: `result = dividend % divisor`, an
-/// exact remainder whose divisor is a value, rooted at the dividend.
+/// Checks the remainder-within-dividend proof form: `result = dividend % divisor`
+/// for a variable divisor, rooted at `dividend`.
 ///
-/// A truncating remainder is zero or has its dividend's sign, and is no
-/// larger in magnitude, so it lies between zero and the dividend:
-/// `min(dividend, 0) <= result <= max(dividend, 0)`. That holds for every
-/// fixed carrier, signed or unsigned, at any width, wherever the
-/// remainder is defined, and its endpoints are endpoints of the dividend
-/// or zero, so no arithmetic here can overflow. `map_dividend_bound`
-/// requires the divisor proved positive or proved below minus one, which
-/// excludes a zero divisor and, by excluding every `-1`, the signed
-/// `MIN % -1`.
+/// A truncating remainder is zero or shares the dividend's sign with no larger
+/// magnitude, so `min(dividend, 0) <= result <= max(dividend, 0)` holds for any
+/// fixed-width integer type where the remainder is defined, without overflow.
+/// `map_dividend_bound` requires `0 < divisor` or `divisor < -1`, ruling out
+/// zero and `-1` (including signed `MIN % -1`).
 ///
-/// Provisional (`AcceptedProofRule::IntegerRemainderWithinDividend`): the
-/// kernel trusts this statement; the mathematical core does not derive
-/// it. A divisor that is a literal, or that a cited landing fixes to one,
-/// is the endpoint chain's `Remainder` step and is not matched here.
-///
-/// The same witness over an exact quotient is the
-/// quotient-at-most-dividend form (`map_quotient_relation`).
+/// Provisional (`AcceptedProofRule::IntegerRemainderWithinDividend`): trusted
+/// by the kernel without derivation. Literal divisors use the endpoint chain's
+/// `Remainder` step instead. Also handles exact quotients (`map_quotient_relation`).
 pub(super) fn check_dividend_witness(
     context: &PropositionContext,
     semantic_axioms: &[Proposition],
@@ -268,28 +260,17 @@ pub(super) fn check_dividend_witness(
     }))
 }
 
-/// The quotient-at-most-dividend form: for `result = dividend / divisor`,
-/// an exact quotient whose divisor is a value, the relation
-/// `result <= dividend`. `check_dividend_witness` checks the witness as
-/// it does a remainder's.
+/// Maps `result = dividend / divisor` (variable divisor) to `result <= dividend`
+/// or `result < dividend`, using proofs checked by `check_dividend_witness`.
 ///
-/// Dividing a nonnegative integer by a positive one, truncating, gives a
-/// quotient between zero and the dividend. The child is the conjunction,
-/// in this order, of `L <= dividend` for a literal `L >= 0` of the
-/// carrier and `0 < divisor`. The first is needed on a signed carrier,
-/// where a negative dividend has a quotient above it (`-4 / 2 == -2`),
-/// and is required on an unsigned one too, where the carrier's own lower
-/// bound supplies it. The second excludes a zero divisor and every
-/// negative one, and with them the signed `MIN / -1`. Both operands are
-/// nonnegative, so truncation toward zero and flooring agree. The
-/// conclusion relates two values of one fixed carrier at any width and
-/// computes no endpoint, so nothing here can overflow. Positive numerators
-/// divided by more than one strictly decrease. Zero numerators and unit
-/// divisors can instead preserve the result.
+/// Requires the conjunction of `L <= dividend` (literal `L >= 0`) and
+/// `0 < divisor`, or `0 < dividend` and `1 < divisor` for strict decrease.
+/// The lower bound on `dividend` prevents negative signed quotients from
+/// exceeding the dividend (`-4 / 2 == -2`) and is required for unsigned types
+/// too; `0 < divisor` excludes zero, negatives, and signed `MIN / -1`.
 ///
-/// Provisional (`AcceptedProofRule::IntegerQuotientAtMostDividend`): the
-/// kernel trusts this statement; the mathematical core does not derive
-/// it.
+/// Provisional (`AcceptedProofRule::IntegerQuotientAtMostDividend`): trusted
+/// by the kernel without derivation.
 pub(super) fn map_quotient_relation(
     form: &CheckedIntegerAffineForm,
     root_bound: &Proposition,
@@ -331,13 +312,10 @@ pub(super) fn map_quotient_relation(
     }
 }
 
-/// The image of one bound on the dividend. The child is the conjunction
-/// of that bound, `dividend <= U` or `L <= dividend` against a literal of
-/// the carrier, and the divisor's premise, `0 < divisor` or
-/// `divisor < -1`, in that order. The image is `result <= max(U, 0)` or
-/// `min(L, 0) <= result`. A strict bound, a missing or weaker divisor
-/// premise (`0 <= divisor`, `divisor < 0`), or a premise about another
-/// value rejects.
+/// Maps a dividend bound to a remainder bound. Expects the conjunction of
+/// `dividend <= U` or `L <= dividend` (literal endpoint) and `0 < divisor` or
+/// `divisor < -1`, in that order. Returns `result <= max(U, 0)` or
+/// `min(L, 0) <= result`; rejects strict bounds or weaker divisor premises.
 pub(super) fn map_dividend_bound(
     form: &CheckedIntegerAffineForm,
     root_bound: &Proposition,
@@ -468,17 +446,14 @@ fn push_carrier_bounds(
     Some(())
 }
 
-/// The integer-multiple remainder form: for an exact remainder by a
-/// nonzero literal divisor (excluding signed `-1`), when the dividend
-/// expands over exact add, subtract, multiply, widen and exact cast into a
-/// polynomial whose every coefficient is divisible by the divisor, the
-/// remainder is zero (`0 <= target` and `target <= 0`).
+/// Checks the integer-multiple remainder form: for `dividend % divisor` with a
+/// nonzero literal divisor (excluding signed `-1`), if `dividend` expands over
+/// exact add, subtract, multiply, widen, and exact cast into a polynomial whose
+/// coefficients are all divisible by `divisor`, then `result == 0`.
 ///
-/// Provisional (`AcceptedProofRule::IntegerMultipleRemainder`): the kernel
-/// trusts this statement; the mathematical core does not derive it.
-/// Operations cited through `definition_axioms` already completed in the
-/// carrier; inline partial operations inside `dividend` owe their exact
-/// destination-carrier bounds in `root_bound`.
+/// Provisional (`AcceptedProofRule::IntegerMultipleRemainder`): trusted by the
+/// kernel without derivation. Operations in `definition_axioms` already ran in
+/// their types; inline partial ops in `dividend` require type bounds in `root_bound`.
 pub(super) fn check_multiple_witness(
     context: &PropositionContext,
     semantic_axioms: &[Proposition],

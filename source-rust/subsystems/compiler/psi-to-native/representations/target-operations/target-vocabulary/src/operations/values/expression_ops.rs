@@ -2,9 +2,7 @@ use super::{TargetBooleanExpression, TargetByteView, TargetIntegerExpression};
 use operation_operands::integer_arithmetic::{
     IntegerArithmetic, IntegerShiftDirection, IntegerShiftPolicy,
 };
-use semantic_vocabulary::{
-    IntegerType, IntegerValue, ObligationId, OperationId, PlaceId, StructuralTypeId, ValueId,
-};
+use semantic_vocabulary::{IntegerType, IntegerValue, ObligationId, OperationId, PlaceId, ValueId};
 use terminal_psi::StructuralPathSegment;
 
 impl Eq for TargetByteView {}
@@ -67,18 +65,9 @@ fn dummy_boolean() -> TargetBooleanExpression {
     }
 }
 
-fn dummy_byte_view() -> TargetByteView {
-    TargetByteView::Literal {
-        psi_operation: OperationId::new(1).expect("nonzero operation id"),
-        place: PlaceId::new(1).expect("nonzero place id"),
-        structural_type: StructuralTypeId::new(1).expect("nonzero structural type id"),
-    }
-}
-
 enum DropWork {
     Integer(TargetIntegerExpression),
     Boolean(TargetBooleanExpression),
-    ByteView(TargetByteView),
 }
 
 fn is_leaf_byte_view(view: &TargetByteView) -> bool {
@@ -122,15 +111,6 @@ fn push_boolean(expr: &mut TargetBooleanExpression, stack: &mut Vec<DropWork>) {
     }
 }
 
-fn push_byte_view(view: &mut TargetByteView, stack: &mut Vec<DropWork>) {
-    if !is_leaf_byte_view(view) {
-        stack.push(DropWork::ByteView(std::mem::replace(
-            view,
-            dummy_byte_view(),
-        )));
-    }
-}
-
 impl Drop for TargetByteView {
     fn drop(&mut self) {
         if is_leaf_byte_view(self) {
@@ -169,7 +149,6 @@ fn drain_drop_stack(mut stack: Vec<DropWork>) {
         match item {
             DropWork::Integer(mut expr) => drain_integer(&mut expr, &mut stack),
             DropWork::Boolean(mut expr) => drain_boolean(&mut expr, &mut stack),
-            DropWork::ByteView(mut view) => drain_byte_view(&mut view, &mut stack),
         }
     }
 }
@@ -218,11 +197,8 @@ fn drain_integer(expr: &mut TargetIntegerExpression, stack: &mut Vec<DropWork>) 
         | TargetIntegerExpression::Immediate { .. }
         | TargetIntegerExpression::Parameter { .. }
         | TargetIntegerExpression::StructuralField { .. } => {}
-        TargetIntegerExpression::ByteSequenceRead { view, index, .. } => {
-            push_byte_view(view, stack);
-            push_integer(index, stack);
-        }
-        TargetIntegerExpression::ElementViewRead { index, .. }
+        TargetIntegerExpression::ByteSequenceRead { index, .. }
+        | TargetIntegerExpression::ElementViewRead { index, .. }
         | TargetIntegerExpression::BitwiseNot { operand: index, .. }
         | TargetIntegerExpression::IntegerWiden { operand: index, .. }
         | TargetIntegerExpression::IntegerExactCast { operand: index, .. } => {
@@ -644,7 +620,7 @@ fn trees_equal(initial: EqWork<'_>) -> bool {
                             psi_operation: l_op,
                             source_value: l_val,
                             source: l_src,
-                            view: l_view,
+                            indices: l_indices,
                             index: l_index,
                             length: l_len,
                             obligation: l_ob,
@@ -653,7 +629,7 @@ fn trees_equal(initial: EqWork<'_>) -> bool {
                             psi_operation: r_op,
                             source_value: r_val,
                             source: r_src,
-                            view: r_view,
+                            indices: r_indices,
                             index: r_index,
                             length: r_len,
                             obligation: r_ob,
@@ -662,13 +638,13 @@ fn trees_equal(initial: EqWork<'_>) -> bool {
                         if l_op != r_op
                             || l_val != r_val
                             || l_src != r_src
+                            || l_indices != r_indices
                             || l_len != r_len
                             || l_ob != r_ob
                         {
                             return false;
                         }
                         stack.push(EqWork::Integer(l_index, r_index));
-                        stack.push(EqWork::ByteView(l_view, r_view));
                     }
                     (
                         TargetIntegerExpression::ByteSequenceLength {
@@ -1032,7 +1008,8 @@ enum CloneFrame {
     IntegerByteSequenceRead {
         psi_operation: OperationId,
         source_value: ValueId,
-        source: PlaceId,
+        source: terminal_psi::StructuralArgument,
+        indices: Vec<crate::TargetStructuralRuntimeIndex>,
         length: ValueId,
         obligation: ObligationId,
     },
@@ -1415,7 +1392,7 @@ fn run_clone<'a>(mut work: Vec<CloneWork<'a>>, built: &mut CloneBuffers) {
                     psi_operation,
                     source_value,
                     source,
-                    view,
+                    indices,
                     index,
                     length,
                     obligation,
@@ -1423,12 +1400,12 @@ fn run_clone<'a>(mut work: Vec<CloneWork<'a>>, built: &mut CloneBuffers) {
                     work.push(CloneWork::Build(CloneFrame::IntegerByteSequenceRead {
                         psi_operation: *psi_operation,
                         source_value: *source_value,
-                        source: *source,
+                        source: source.clone(),
+                        indices: indices.clone(),
                         length: *length,
                         obligation: *obligation,
                     }));
                     work.push(CloneWork::VisitInteger(index));
-                    work.push(CloneWork::VisitByteView(view));
                 }
                 TargetIntegerExpression::ElementViewRead {
                     psi_operation,
@@ -1684,18 +1661,18 @@ fn run_clone<'a>(mut work: Vec<CloneWork<'a>>, built: &mut CloneBuffers) {
                     psi_operation,
                     source_value,
                     source,
+                    indices,
                     length,
                     obligation,
                 } => {
                     let index = Box::new(built.integers.pop().expect("cloned index"));
-                    let view = Box::new(built.byte_views.pop().expect("cloned view"));
                     built
                         .integers
                         .push(TargetIntegerExpression::ByteSequenceRead {
                             psi_operation,
                             source_value,
                             source,
-                            view,
+                            indices,
                             index,
                             length,
                             obligation,
@@ -1927,28 +1904,12 @@ mod tests {
                 value: IntegerValue::Unsigned(0),
             };
             for _ in 0..(DEEP_CHAIN / 2) {
-                let view = TargetByteView::Subslice {
-                    psi_operation: op,
-                    place,
-                    source: source.clone(),
-                    indices: Vec::new(),
-                    start: Box::new(expr),
-                    end: Box::new(TargetIntegerExpression::Immediate {
-                        source_value: val,
-                        value: IntegerValue::Unsigned(1),
-                    }),
-                    length: val,
-                    obligation: ob,
-                };
                 expr = TargetIntegerExpression::ByteSequenceRead {
                     psi_operation: op,
                     source_value: val,
-                    source: place,
-                    view: Box::new(view),
-                    index: Box::new(TargetIntegerExpression::Immediate {
-                        source_value: val,
-                        value: IntegerValue::Unsigned(0),
-                    }),
+                    source: source.clone(),
+                    indices: Vec::new(),
+                    index: Box::new(expr),
                     length: val,
                     obligation: ob,
                 };
@@ -1957,6 +1918,26 @@ mod tests {
             assert_eq!(expr, cloned);
             drop(cloned);
             drop(expr);
+            let view = TargetByteView::Subslice {
+                psi_operation: op,
+                place,
+                source,
+                indices: Vec::new(),
+                start: Box::new(TargetIntegerExpression::Immediate {
+                    source_value: val,
+                    value: IntegerValue::Unsigned(0),
+                }),
+                end: Box::new(TargetIntegerExpression::Immediate {
+                    source_value: val,
+                    value: IntegerValue::Unsigned(1),
+                }),
+                length: val,
+                obligation: ob,
+            };
+            let cloned_view = view.clone();
+            assert_eq!(view, cloned_view);
+            drop(cloned_view);
+            drop(view);
         });
     }
 }

@@ -465,7 +465,8 @@ impl Program<'_> {
     /// `record`, read by the erased-term reader of an erased local's
     /// initializer: a literal, a binding or a denotational call, whose
     /// formation that reader checks. Scalar erased fields keep their term for
-    /// clause checking while still contributing no runtime storage. Evidence
+    /// clause checking while still contributing no runtime storage. A term
+    /// of data is checked and not kept (`erased_data_term`). Evidence
     /// is not read here: the mathematical signature checks that a literal
     /// supplies evidence at the field's index (`families::evidence_uses`).
     pub(super) fn erased_field_term(
@@ -486,11 +487,157 @@ impl Program<'_> {
         }
         let field_id = erased.id;
         let value_type = erased.value_type;
+        if let ValueType::Record(data, _, _) = value_type {
+            self.erased_data_term(id, data, value)?;
+            return Ok(None);
+        }
         let term = self.erased_term(id, slots, value, value_type.scalar())?;
         if term.result != Some(value_type) {
             return Err(refuse_at(id, Unserved::Typing("record literal field type")));
         }
         Ok(Some((field_id, term)))
+    }
+
+    /// Checks the term a literal writes for an erased field of data `data`.
+    /// The field has no storage and no clause reads it, so the term is
+    /// checked and then dropped. Only a constructor with nothing to supply
+    /// is served: a term with a payload would need its operands read as
+    /// erased terms too, and one that names a binding would need erased
+    /// bindings of data.
+    fn erased_data_term(
+        &mut self,
+        id: MachineId,
+        data: StructuralTypeId,
+        value: crate::source_state::expression::ExpressionHandle,
+    ) -> Checked<()> {
+        let unserved = |what| refuse_at(id, Unserved::Expression(what));
+        let Some(symbol) = self.named_case(value) else {
+            if let ExpressionNode::StructLiteral(literal) =
+                self.typed.expression_table.expression(value)
+                && literal.fields.is_empty()
+                && literal.case_symbol.is_none()
+                && self.source(id, data)?.declaration == literal.type_symbol
+                && self.nullary_constructors(id, data)? == Some(1)
+                && self.data_type(id, data)?.cases().is_empty()
+            {
+                return Ok(());
+            }
+            return Err(unserved(
+                "erased field of data supplied by a term other than a constructor without fields",
+            ));
+        };
+        let case = self
+            .source(id, data)?
+            .cases
+            .iter()
+            .position(|(case, _)| *case == symbol)
+            .ok_or_else(|| {
+                crate::reject(
+                    id,
+                    SourceOrigin::of(self.typed.expression_table.source_span(value)),
+                    "this erased field's term is a case of another type than the field's",
+                )
+            })?;
+        if !self.is_nullary_constructor(id, data, Some(case))? {
+            return Err(unserved(
+                "erased field of data supplied by a term other than a constructor without fields",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Whether constructing `case` of `data` (or `data` itself, a record)
+    /// takes no field and owes no proof: no runtime field, no erased field
+    /// and no `requires` on the declaration.
+    fn is_nullary_constructor(
+        &self,
+        id: MachineId,
+        data: StructuralTypeId,
+        case: Option<usize>,
+    ) -> Checked<bool> {
+        let declared = self.data_type(id, data)?;
+        let fields = match (&declared.shape, case) {
+            (StorageShape::Record(fields), None) => fields,
+            (StorageShape::Sum(cases), Some(case)) => match cases.get(case) {
+                Some(case) => &case.fields,
+                None => return Ok(false),
+            },
+            _ => return Ok(false),
+        };
+        Ok(fields.is_empty()
+            && declared.requires.is_empty()
+            && declared.erased.iter().all(|erased| erased.case != case))
+    }
+
+    /// How many constructors `data` has, when every one of them is nullary;
+    /// `None` when some constructor takes a field or owes a proof.
+    fn nullary_constructors(
+        &self,
+        id: MachineId,
+        data: StructuralTypeId,
+    ) -> Checked<Option<usize>> {
+        let cases = match &self.data_type(id, data)?.shape {
+            StorageShape::Record(_) => {
+                return Ok(self.is_nullary_constructor(id, data, None)?.then_some(1));
+            }
+            StorageShape::Sum(cases) => cases.len(),
+            _ => return Ok(None),
+        };
+        for case in 0..cases {
+            if !self.is_nullary_constructor(id, data, Some(case))? {
+                return Ok(None);
+            }
+        }
+        Ok(Some(cases))
+    }
+
+    /// Whether a literal in machine `id` may leave the erased field at
+    /// `position` of `record` out. contracts.md, "Explicit erased bindings":
+    /// "Construction supplies the erased term unless a visible accessible
+    /// nullary constructor determines it structurally". The field's type
+    /// determines its term when it is data with exactly one constructor and
+    /// that constructor is nullary; the literal's author can reach that
+    /// constructor when the data is public or declared in their package.
+    /// Anything else is no default: "there is no general implicit
+    /// inhabitance or default-value search".
+    pub(super) fn erased_field_determined(
+        &self,
+        id: MachineId,
+        record: StructuralTypeId,
+        position: usize,
+    ) -> Checked<bool> {
+        let erased = self
+            .data_type(id, record)?
+            .erased
+            .get(position)
+            .ok_or_else(|| refuse_at(id, Unserved::Typing("erased field position")))?;
+        let ValueType::Record(data, _, _) = erased.value_type else {
+            return Ok(false);
+        };
+        if erased.evidence || self.nullary_constructors(id, data)? != Some(1) {
+            return Ok(false);
+        }
+        let declaration = self.source(id, data)?.declaration;
+        if !declaration.is_valid() {
+            return Ok(false);
+        }
+        if crate::source_state::visibility::declaration_visibility(self.typed, declaration)
+            .is_some_and(|visibility| visibility.is_public())
+        {
+            return Ok(true);
+        }
+        let symbols = &self.typed.symbols;
+        let package = |symbol: SymbolHandle| {
+            let symbol = crate::template_of(self.typed, symbol).unwrap_or(symbol);
+            symbol
+                .is_valid()
+                .then(|| symbols.symbol_provenance_source_span(symbol))
+                .flatten()
+                .and_then(|span| symbols.source_file(span))
+                .map(|file| (file.origin, file.package_identity))
+        };
+        let author = self.symbols.get(id).copied().and_then(package);
+        Ok(author.is_some() && author == package(declaration))
     }
 
     /// Construct zero using the existing initialization logic, then check each

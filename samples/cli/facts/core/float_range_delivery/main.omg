@@ -4,12 +4,13 @@
 // one, and entry contracts.
 //
 //   * machine admit(value: f64) -> f64 requires value >= 0.0 && value <= 0.5
-//   * use {omega}/language/core/numeric_policy/numeric_policy.omg;
-orward(value: f64) -> f64 requires value >= 0.0 && value <= 0.25
-//     delivers to dmit — narrower contract satisfies wider.
+//   * machine forward(value: f64) -> f64 requires value >= 0.0 && value <= 0.25
+//     delivers to admit — narrower contract satisfies wider.
 //   * let bounded: f64 = value — local delivery.
 //
 // Expected exit: 0
+
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 
 machine admit(value: f64) -> f64

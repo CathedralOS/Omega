@@ -21,7 +21,7 @@ pub(super) fn complete_arguments(
         .find(|(index, _)| *index == selected)
     else {
         return Err(Diagnostic::error(
-            "retained machine structural equation requires its original syntax for discharge",
+            "internal compiler error: missing original syntax for machine structural equation",
         )
         .with_source_span(target.source_span())
         .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));

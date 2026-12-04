@@ -1,0 +1,9 @@
+data Cell [copy] {value:u8;} machine first()->Cell terminates? {
+        let mutable local:Cell; local.value=39;
+        transition {_ -> update(@mutable local,3)}
+    }
+    machine update(held:@mutable Cell, extra:u8)->Cell terminates? {
+        let scratch:Cell=Cell {value:extra};
+        held.value=match scratch.value==3 && held.value==39 {true->42,_->7}; $held
+    }
+    machine main()->u8 terminates? {let result:Cell=first(); result.value}

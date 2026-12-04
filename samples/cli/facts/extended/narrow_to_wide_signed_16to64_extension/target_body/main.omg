@@ -55,7 +55,7 @@ ArmExtTarget satisfies SelectedExtTarget {
     }
 }
 
-machine probe() -> i32 {
+machine probe() -> i32 crashes? Trap {
     SelectedExtTarget::ext_target(400i16)
 }
 

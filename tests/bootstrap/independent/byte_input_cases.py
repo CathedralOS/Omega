@@ -53,14 +53,14 @@ public machine main()->u8 crashes? Trap {
     source = program(42)
     renamed = source.replace(b'ByteRead', b'Result').replace(b'::Byte', b'::Item').replace(b'case Byte(', b'case Item(')
     yield trial('byte-input-renamed', renamed.replace(b'value', b'number'), 42)
-    for name, old, new in [
-        ('guard-lower', b'word >= 0 && word <= 255 {true', b'word <= 255 {true'),
-        ('guard-upper', b'word >= 0 && word <= 255 {true', b'word >= 0 {true'),
-        ('requires-lower', b'->ByteRead requires word >= 0 && word <= 255', b'->ByteRead requires word <= 255'),
-        ('requires-upper', b'->ByteRead requires word >= 0 && word <= 255', b'->ByteRead requires word >= 0'),
+    for name, old, new, marker in [
+        ('guard-lower', b'word >= 0 && word <= 255 {true', b'word <= 255 {true', b'byte(word)'),
+        ('guard-upper', b'word >= 0 && word <= 255 {true', b'word >= 0 {true', b'byte(word)'),
+        ('requires-lower', b'->ByteRead requires word >= 0 && word <= 255', b'->ByteRead requires word <= 255', b'machine decode'),
+        ('requires-upper', b'->ByteRead requires word >= 0 && word <= 255', b'->ByteRead requires word >= 0', b'machine decode'),
     ]:
         assert source.count(old) == 1
-        yield trial('byte-input-' + name, source.replace(old, new), (2, b'machine decode'))
+        yield trial('byte-input-' + name, source.replace(old, new), (2, marker))
 
     for value in (b'-1', b'256'):
         source = declaration + b'public machine main(){let r:ByteRead=ByteRead::Byte{value:' + value + b'};}'
@@ -77,7 +77,7 @@ public machine main()->u8 crashes? Trap {
     # With the range removed from the sum, matching its case gives only a plain i32.
     unrestricted = declaration.replace(b' && (self.value >= 0 && self.value <= 255)', b'')
     yield trial('byte-input-unbounded-binding', program(42).replace(declaration, unrestricted),
-                (2, b'public machine main'))
+                (2, b'byte(value)'))
 
     # The caller and both suppliers can give different meanings to ByteRead.
     # Each predicate must resolve under its declaring package and its file.
@@ -89,7 +89,7 @@ public machine main()->u8 crashes? Trap {
         ('unreachable-invalid-case', caller, declaration.replace(b'self in ByteRead::Eof', b'self in ByteRead::Missing'),
          (1, b'public data', 2)),
         ('bad-guard', caller.replace(b'word >= 0 && word <= 255 {true', b'word <= 255 {true'), declaration,
-         (0, b'machine decode', 2)),
+         (0, b'byte(word)', 2)),
         ('forbidden-crash', caller.replace(b'public machine main()->u8 crashes? Trap', b'public machine main()->u8'),
          declaration, (0, b'public machine main', 2)),
     ]:

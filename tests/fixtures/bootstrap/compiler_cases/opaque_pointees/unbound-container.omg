@@ -1,0 +1,1 @@
+public boundary data Handle; data Registration{token:Handle;count:u64;} machine observe(c:@Registration)->u8{42} machine main()->u8{42}

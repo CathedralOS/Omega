@@ -168,6 +168,24 @@ class RouteTests(unittest.TestCase):
                     self.assertEqual(refused.returncode, 2)
                     self.assertIn("--expect-omega-exit requires", refused.stderr)
 
+    def test_native_storage_selects_the_same_backend_for_cold_and_mixed_routes(self):
+        for host, live, target, options in (("native", True, "linux-live", ["--live-pairs"]),
+                                            ("native", False, "linux", []),
+                                            ("alpha", True, "alpha", ["--alpha"])):
+            with self.subTest(host=host, live=live):
+                args = argparse.Namespace(gamma=host, live_pairs=live, gamma_build=None, seconds=None)
+                route = Route(args, Path("/unused"))
+                route.prepare_gamma()
+                with patch("route.invoke") as invoke:
+                    route.steps[0][1]()
+                self.assertEqual(invoke.call_args.args[0][1:-2], options)
+                with patch("route.gamma_backend_source") as source:
+                    route.gamma_source(host)
+                    source.assert_called_once_with(target)
+                    source.reset_mock()
+                    route.gamma_source("native")
+                    source.assert_called_once_with("linux-live" if live else "linux")
+
     def test_each_plan_executes_the_selected_epsilon_target(self):
         for gamma, delta, epsilon in product(MODES, repeat=3):
             with self.subTest(gamma=gamma, delta=delta, epsilon=epsilon):

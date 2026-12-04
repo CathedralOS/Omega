@@ -391,7 +391,7 @@ fn validate_machine_service_reaches(
     ) && is_authored
     {
         return Err(Diagnostic::error(format!(
-            "external leaf `{}` repeats an authored `reaches` row, but `via` derives behavior from the satisfied requirement and admitted binding; remove the leaf's `reaches` clause",
+            "external leaf `{}` cannot repeat a `reaches` clause because `via` derives it from the requirement and binding; remove the leaf's `reaches` clause",
             machine.name,
         ))
         .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidServiceReach));

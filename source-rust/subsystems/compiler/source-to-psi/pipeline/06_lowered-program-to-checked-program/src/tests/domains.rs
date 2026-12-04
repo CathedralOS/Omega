@@ -2,6 +2,7 @@
 
 pub(super) mod address_bounds;
 pub(super) mod arithmetic_policies;
+pub(super) mod atomic_residents;
 pub(super) mod byte_domains;
 pub(super) mod byte_view_elements;
 pub(super) mod content_guarantees;

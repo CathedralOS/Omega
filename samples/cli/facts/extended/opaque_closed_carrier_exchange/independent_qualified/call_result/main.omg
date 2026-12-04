@@ -9,7 +9,7 @@ machine consume(first: |producer|::InternetAddress in |producer|::InternetAddres
     let old_host: u32 = |producer|::AddressBridge::classified_host(pair.first);
     pair.first = |producer|::classify(|producer|::AddressBridge::make(10, 1027));
     let sibling_host: u32 = |producer|::AddressBridge::host(pair.second);
-    let replacement_host: u32 = |producer|::AddressBridge::host(pair.first as |producer|::InternetAddress);
+    let replacement_host: u32 = |producer|::AddressBridge::host(pair.first as - |producer|::InternetAddress::Classified);
     old_host == 66051 && sibling_host == 513 && replacement_host == 1027
 }
 machine produce() -> |producer|::InternetAddress in |producer|::InternetAddress::Classified reaches |producer|::AddressParts, |producer|::AddressBridge { |producer|::classify(|producer|::AddressBridge::make(10, 66051)) }

@@ -87,7 +87,9 @@ fn refinement_invocation_scopes(
                     argument.type_reference
                 }
                 StaticMachineBindingValue::Proof(_) => {
-                    return Err("refinement invocation needs its retained logical evidence");
+                    return Err(
+                        "internal compiler error: refinement call is missing its recorded logical evidence",
+                    );
                 }
                 StaticMachineBindingValue::RuntimeValue { .. } => {
                     return Err(

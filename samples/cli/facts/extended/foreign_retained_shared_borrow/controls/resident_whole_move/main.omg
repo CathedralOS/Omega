@@ -32,7 +32,7 @@ public boundary trait Reader {
     machine release(capacity: Capacity in Capacity::Available) reaches none crashes? Trap;
 }
 data Envelope { payload: Buffer in Buffer::Owned; }
-machine relay(buffer: Buffer in Buffer::Owned) -> Buffer ensures result in Buffer::Owned { buffer }
+machine relay(buffer: Buffer in Buffer::Owned) -> Buffer in Buffer::Owned { buffer }
 data Main {}
 machine run_main(main: @mutable Main) reaches Reader crashes? Trap {
     let capacity: Capacity in Capacity::Available = Reader::acquire() as +Capacity::Available;

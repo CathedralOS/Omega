@@ -120,9 +120,171 @@ impl Program<'_> {
                         ));
                     }
                 }
-                None => return Err(unserved("unresolved array extent")),
+                // A generic check form reads a computed length it leaves
+                // open through the input `signature` reserved for it.
+                // A computed length whose operands a closed application
+                // supplied (`3u64 + Bias` in a member copy closed at
+                // `Selected::<3u64>`) is that literal, as in its type identity.
+                None if let FixedArrayLength::Expression(value) = extent
+                    && let crate::source_state::types::TypeReferenceNode::ConstExpression(
+                        expression,
+                    ) = self.typed.type_reference_table.type_reference(*value)
+                    && let Ok(owner) = self.machine_symbol(machine)
+                    && let Some(closed) =
+                        self.typed.closed_integer_value_in(*expression, owner)
+                    && let Some(symbols::PrimitiveType::Integer(carrier)) = closed.primitive
+                    && !carrier.is_signed()
+                    && carrier.width() <= 64 =>
+                {
+                    ArrayExtent::Literal(u64::try_from(&closed.value).map_err(|_| {
+                        unserved("array length does not fit an unsigned 64-bit extent")
+                    })?)
+                }
+                None => {
+                    let identity = self.typed.normalized_type_identity_text(reference);
+                    let Some(open) = self
+                        .open_extents
+                        .iter()
+                        .find(|open| open.identity == identity)
+                    else {
+                        return Err(unserved("unresolved array extent"));
+                    };
+                    ArrayExtent::Parameter {
+                        owner: open.owner,
+                        value: open.value,
+                    }
+                }
             })
         }
+    }
+
+    /// The canonical identities of the arrays in `state`'s formals and result
+    /// whose computed length is open, each once, in reading order. Only these
+    /// direct positions are served; an open length nested in an applied
+    /// record still refuses where it is read.
+    pub(in crate::read) fn open_extent_identities(
+        &self,
+        state: &crate::source_state::state::State,
+    ) -> Vec<(String, TypeReferenceHandle)> {
+        self.open_extent_identities_in(
+            self.typed
+                .state_parameters(state)
+                .iter()
+                .map(|formal| formal.type_reference)
+                .chain([state.return_type]),
+        )
+    }
+
+    /// `open_extent_identities` over these formal and result types. A type
+    /// parameter reads as the type its application supplies, as the
+    /// requirement a conformance witness reads at `Value = [u8; Count + Bias]`.
+    pub(in crate::read) fn open_extent_identities_in(
+        &self,
+        types: impl Iterator<Item = TypeReferenceHandle>,
+    ) -> Vec<(String, TypeReferenceHandle)> {
+        use crate::source_state::types::TypeReferenceNode;
+        let typed = self.typed;
+        let mut pending: Vec<TypeReferenceHandle> = types.collect();
+        pending.reverse();
+        let mut identities = Vec::new();
+        while let Some(reference) = pending.pop() {
+            if !reference.is_valid() || !typed.contains_type_reference(reference) {
+                continue;
+            }
+            match typed.type_reference_table.type_reference(reference) {
+                TypeReferenceNode::Reference { referee, .. } => pending.push(*referee),
+                TypeReferenceNode::FixedArray {
+                    element_type,
+                    length: FixedArrayLength::Expression(argument),
+                } if typed.closed_fixed_array_length(reference).is_none()
+                    && typed.declared_array_extent(reference).is_none() =>
+                {
+                    let identity = typed.normalized_type_identity_text(reference);
+                    if !identities.iter().any(|(known, _)| *known == identity) {
+                        identities.push((identity, *argument));
+                    }
+                    pending.push(*element_type);
+                }
+                TypeReferenceNode::FixedArray { element_type, .. } => pending.push(*element_type),
+                TypeReferenceNode::Named { symbol, .. } => {
+                    if let Some(argument) = self.source_scope.argument_for_parameter(*symbol)
+                        && let Ok(supplied) = argument
+                            .scope
+                            .supplied_type_reference(typed, argument.reference)
+                        && supplied.reference != reference
+                    {
+                        pending.push(supplied.reference);
+                    }
+                }
+                _ => {}
+            }
+        }
+        identities
+    }
+
+    /// Form an open computed length over the const binders it names, each
+    /// an opaque value of its declared carrier, as `template_array_extent`
+    /// forms a generic data declaration's length. `owner` answers the
+    /// length's operator selections.
+    pub(in crate::read) fn open_extent_length(
+        &mut self,
+        machine: MachineId,
+        owner: SymbolHandle,
+        argument: TypeReferenceHandle,
+    ) -> Checked<()> {
+        use crate::read::clause_terms::ClauseUse;
+        use crate::read::contracts::{ClauseScope, ResultTerm};
+        use crate::source_state::data::TypeParameterKind;
+        use crate::source_state::types::TypeReferenceNode;
+        use semantic_vocabulary::{ScalarTerm, ValueId};
+        let unavailable = |reason| refuse_at(machine, Unserved::Type(reason));
+        let TypeReferenceNode::ConstExpression(expression) =
+            *self.typed.type_reference_table.type_reference(argument)
+        else {
+            return Err(unavailable("array length without a constant expression"));
+        };
+        let referenced =
+            crate::source_state::references::collect_expression_references(self.typed, expression);
+        let mut bound = Vec::new();
+        for symbol in referenced.symbols {
+            let Some(TypeParameterKind::Const { type_reference }) = self
+                .typed
+                .data_type_parameter_by_symbol(symbol)
+                .map(|parameter| parameter.kind.clone())
+            else {
+                continue;
+            };
+            let scalar_type = self.scalar_type(machine, type_reference)?;
+            let value = ValueId::new(bound.len() as u64 + 1)
+                .ok_or_else(|| unavailable("too many scalar index parameters"))?;
+            bound.push((symbol, ScalarTerm::value(value, scalar_type)));
+        }
+        let scope = ClauseScope {
+            slots: &[],
+            values: &[],
+            bound: &bound,
+            owner,
+            result: ResultTerm::Absent("a static index has no result binding"),
+            subject: None,
+            formal_fields: false,
+            logical: None,
+        };
+        let (_, length) = self
+            .clause_term(machine, &scope, expression, ClauseUse::Scalar(None))?
+            .scalar(machine)?;
+        let Some(semantic_vocabulary::ScalarType::Integer(integer)) = length.scalar() else {
+            return Err(crate::reject(
+                machine,
+                crate::SourceOrigin::of(self.typed.expression_table.source_span(expression)),
+                "a fixed array length must be an integer",
+            ));
+        };
+        if !extent_carrier(integer) {
+            return Err(unavailable(
+                "array length needs an unsigned integer of at most 64 bits",
+            ));
+        }
+        Ok(())
     }
 
     /// Read a named extent where its static argument was supplied. A forwarded

@@ -2,6 +2,6 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "this write left the `requires` facts of `counter` (data `Counter`) unproved"
+    "a prior write left the clause unproved"
   ]
 }

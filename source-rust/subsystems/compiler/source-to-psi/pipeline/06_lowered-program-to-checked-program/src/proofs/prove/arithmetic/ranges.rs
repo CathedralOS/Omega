@@ -13,12 +13,10 @@ other operand on the earlier equation that fixes it to a literal
 prover supplies the root's own bound and reads the image the kernel computes
 (`map_integer_affine_bound`); it does no endpoint arithmetic itself.
 
-A left shift whose count is a value that no earlier result equation fixes
-(an entry `requires`, a guard or a callee `ensures` says what it is) has no
-landing. Its value is bounded instead by the kernel's direct shift form, the
-image of the value's bound under the count's literal or upper bound
-(`shift_left_image`), carried onto the result through its equation as a
-product's bound is.
+When a shift count has no earlier literal definition, the kernel applies
+`shift_image` to the expression's value and count bounds. The result
+equation carries that proof to the output. A left shift also uses the
+mathematical image to discharge representability.
 
 An unsigned remainder by a divisor that is not a literal has the kernel's
 relational form instead: `result < divisor` from `0 < divisor`
@@ -43,6 +41,12 @@ zero when its dividend expands over exact add, subtract, multiply, widen and
 exact cast into a polynomial whose every coefficient is divisible by the
 divisor (`multiple_remainder_bound`), another provisional rule
 (`AcceptedProofRule::IntegerMultipleRemainder`).
+
+A bitwise and or or with a nonnegative literal also takes a bound from both
+of its operand's bounds at once (`bitwise_within_prefix`): values between two
+nonnegative literals share their high bits, and the operation keeps them, so
+`112 <= raw <= 127` gives `48 <= raw & 63 <= 63`. This is the provisional
+rule `AcceptedProofRule::IntegerBitwiseLiteralWithinPrefix`.
 */
 
 use std::cmp::Ordering;
@@ -59,12 +63,11 @@ use semantic_vocabulary::{
 };
 
 use super::super::{
-    Bound, BoundFactCursor, Direction, ProofNode, Prover, Unproven, node, primitive,
+    Bound, BoundFactCursor, BoundLiteral, Direction, ProofNode, Prover, Unproven, node, primitive,
 };
 
-/// The operand an endpoint chain can root at and the one it must land, for
-/// each operation the chain replays with exactly one step. A shift's root is
-/// its value and never its count.
+/// Returns `(root, sibling)` operand pairs for one-step endpoint chains
+/// (shifts always root at the value, never the count).
 fn chain_operands(expression: &ScalarTerm) -> Vec<(&ScalarTerm, &ScalarTerm)> {
     match expression {
         ScalarTerm::ExactIntegerDivide { left, right, .. }
@@ -107,7 +110,7 @@ pub(in crate::proofs::prove) fn lift_endpoint_order(relation: ProofNode) -> Opti
     ))
 }
 
-/// One formed or named gap with the same origin as a source sum.
+/// Gap `end - origin` matching an addition's origin.
 #[derive(PartialEq)]
 struct OffsetRoom {
     origin: ScalarTerm,
@@ -117,8 +120,7 @@ struct OffsetRoom {
 }
 
 impl Prover<'_> {
-    /// The kernel identifies the headroom each wrapping step needs. Use the
-    /// same guard proofs for bounds against constants and against the input.
+    /// Maps an affine bound through `form`, proving any wrapping guards the kernel requests.
     fn affine_image_with_guards(
         &mut self,
         form: &CheckedIntegerAffineForm,
@@ -144,8 +146,7 @@ impl Prover<'_> {
         }
     }
 
-    /// Collect the input bounds on these words. The primitive proves only the
-    /// implication; the ordinary proof nodes supply each guard at this use.
+    /// Proves a guarded wrapping comparison by collecting input bounds on its words.
     pub(in crate::proofs::prove) fn guarded_wrapping_order(
         &self,
         goal: &Proposition,
@@ -236,8 +237,7 @@ impl Prover<'_> {
         ))
     }
 
-    /// A nonzero constant offset orders a wrapped result against its own
-    /// input only when the checked affine step proves no wrap occurred.
+    /// Orders a wrapped add/sub against its input when an affine step proves no wrap.
     pub(in crate::proofs::prove) fn relative_wrapping_order(
         &mut self,
         root: &ScalarTerm,
@@ -312,8 +312,7 @@ impl Prover<'_> {
         Some(witness)
     }
 
-    /// The earlier axiom that fixes `term` to a literal, which a chain step
-    /// cites as the landing of its literal operand.
+    /// Finds an earlier axiom fixing `term` to a literal.
     pub(in crate::proofs::prove) fn landing(
         &self,
         term: &ScalarTerm,
@@ -323,19 +322,17 @@ impl Prover<'_> {
             matches!(
                 axiom,
                 Proposition::Equal(subject, literal)
-                    if subject == term && literal.integer_value().is_some()
+                    if subject == term
+                        && (matches!(literal, semantic_vocabulary::scalar_integer_literal!())
+                            || literal.integer_big().is_some())
             )
         })
     }
 
-    /// A bound on `subject`, the output of the operation `expression` that
-    /// axiom `axiom` defines, through a one-step endpoint chain from the
-    /// operand that is not a literal. Both of the root's bounds are tried,
-    /// because a step may reverse the order (a negative divisor) or give the
-    /// same image from either (a mask).
+    /// Bounds an expression by replaying one operation from either operand bound.
     pub(in crate::proofs::prove) fn chain_step(
         &mut self,
-        axiom: usize,
+        axiom: Option<usize>,
         subject: &ScalarTerm,
         integer: IntegerType,
         expression: &ScalarTerm,
@@ -346,7 +343,7 @@ impl Prover<'_> {
             if !matches!(root, ScalarTerm::Value { .. }) {
                 continue;
             }
-            let Some(witness) = self.step_witness(root, sibling, subject, Some(axiom)) else {
+            let Some(witness) = self.step_witness(root, sibling, subject, axiom) else {
                 continue;
             };
             let Ok(form) = check_integer_affine_witness(self.context, self.axioms, &witness) else {
@@ -364,21 +361,21 @@ impl Prover<'_> {
                     (Proposition::LessOrEqual(left, right), Direction::Upper)
                         if left == subject =>
                     {
-                        right.integer_value()
+                        BoundLiteral::from_scalar(right)
                     }
                     (Proposition::LessOrEqual(left, right), Direction::Lower)
                         if right == subject =>
                     {
-                        left.integer_value()
+                        BoundLiteral::from_scalar(left)
                     }
                     _ => None,
                 };
-                let Some((_, literal)) = literal else {
+                let Some(literal) = literal else {
                     continue;
                 };
                 let better = best.as_ref().is_none_or(|best| {
                     matches!(
-                        (integer.compare(literal, best.literal), direction),
+                        (literal.compare(integer, &best.literal), direction),
                         (Some(Ordering::Less), Direction::Upper)
                             | (Some(Ordering::Greater), Direction::Lower)
                     )
@@ -396,13 +393,23 @@ impl Prover<'_> {
                     });
                 }
             }
+            if matches!(
+                expression,
+                ScalarTerm::IntegerBitwiseAnd { .. } | ScalarTerm::IntegerBitwiseOr { .. }
+            ) && let Some(within) =
+                self.bitwise_within_prefix(&form, &witness, root, subject, direction)
+            {
+                best = Some(match best.take() {
+                    Some(previous) => direction.tighter(integer, previous, within),
+                    None => within,
+                });
+            }
         }
         best
     }
 
-    /// `output < divisor` for an unsigned remainder (from `0 < divisor`) or a
-    /// signed exact remainder (from `0 <= dividend && 0 < divisor`): the
-    /// kernel's relational remainder form, rooted at the divisor.
+    /// Proves `output < divisor` for unsigned (`0 < divisor`) or signed exact
+    /// (`0 <= dividend && 0 < divisor`) remainders.
     pub(in crate::proofs::prove) fn remainder_below_divisor(
         &mut self,
         axiom: Option<usize>,
@@ -457,15 +464,160 @@ impl Prover<'_> {
             })
     }
 
-    /// A bound on `output == dividend % divisor`, an exact remainder whose
-    /// divisor is a value no literal fixes, from the dividend's bound: the
-    /// kernel's remainder-within-dividend form, a provisional rule
-    /// (`AcceptedProofRule::IntegerRemainderWithinDividend`). It needs the
-    /// divisor proved positive or proved below minus one, and maps
-    /// `dividend <= U` to `output <= max(U, 0)` and `L <= dividend` to
-    /// `min(L, 0) <= output`. `None` when the kernel refuses the witness (a
-    /// literal or landed divisor is `chain_step`'s) or either premise is
-    /// unproved.
+    /// Bounds `root & literal` or `root | literal` using both endpoints of `root`
+    /// (`AcceptedProofRule::IntegerBitwiseLiteralWithinPrefix`). Shared high bits
+    /// are preserved, e.g. `112 <= raw <= 127` implies `48 <= raw & 63`.
+    fn bitwise_within_prefix(
+        &mut self,
+        form: &CheckedIntegerAffineForm,
+        witness: &IntegerAffineWitness,
+        root: &ScalarTerm,
+        output: &ScalarTerm,
+        direction: Direction,
+    ) -> Option<Bound> {
+        let other = match direction {
+            Direction::Upper => Direction::Lower,
+            Direction::Lower => Direction::Upper,
+        };
+        let parts = vec![
+            self.evidence(root, direction).ok()?,
+            self.evidence(root, other).ok()?,
+        ];
+        let premises =
+            Proposition::Conjunction(parts.iter().map(|part| part.conclusion.clone()).collect());
+        let image = map_integer_affine_bound(form, &premises).ok()?;
+        let literal = match (&image, direction) {
+            (Proposition::LessOrEqual(left, right), Direction::Upper) if left == output => {
+                BoundLiteral::from_scalar(right)
+            }
+            (Proposition::LessOrEqual(left, right), Direction::Lower) if right == output => {
+                BoundLiteral::from_scalar(left)
+            }
+            _ => None,
+        }?;
+        Some(Bound {
+            literal,
+            proof: node(
+                image,
+                ProofRule::IntegerAffineBound {
+                    root_bound: Box::new(node(premises, ProofRule::ConjunctionIntroduction(parts))),
+                    witness: witness.clone(),
+                },
+            ),
+        })
+    }
+
+    /// Bounds a direct `root & literal` or `root | literal` term without a definition axiom.
+    pub(in crate::proofs::prove) fn bitwise_literal_expression_bound(
+        &mut self,
+        term: &ScalarTerm,
+        direction: Direction,
+    ) -> Option<Bound> {
+        let (ScalarTerm::IntegerBitwiseAnd { left, right, .. }
+        | ScalarTerm::IntegerBitwiseOr { left, right, .. }) = term
+        else {
+            return None;
+        };
+        let root = [left.as_ref(), right.as_ref()]
+            .into_iter()
+            .find(|operand| matches!(operand, ScalarTerm::Value { .. }))?;
+        let witness = IntegerAffineWitness {
+            root: root.clone(),
+            target: term.clone(),
+            definition_axioms: Vec::new(),
+            literal_axioms: Vec::new(),
+        };
+        let form = check_integer_affine_witness(self.context, self.axioms, &witness).ok()?;
+        self.bitwise_within_prefix(&form, &witness, root, term, direction)
+    }
+
+    /// Bounds `output == root & mask` or `root | mask` when `mask` has matching
+    /// upper/lower bounds, proving the literal form and transporting via `index`.
+    pub(in crate::proofs::prove) fn bitwise_with_fixed_operand(
+        &mut self,
+        index: usize,
+        output: &ScalarTerm,
+        integer: IntegerType,
+        expression: &ScalarTerm,
+        direction: Direction,
+    ) -> Option<Bound> {
+        for (root, sibling) in chain_operands(expression) {
+            let (ScalarTerm::Value { .. }, ScalarTerm::Value { id, .. }) = (root, sibling) else {
+                continue;
+            };
+            if root == sibling {
+                continue;
+            }
+            let Some(literal) = self
+                .landed_literal(*id, integer)
+                .and_then(|literal| literal.scalar(integer))
+            else {
+                continue;
+            };
+            // The same operation with the literal in the mask's place.
+            let place = |operand: &ScalarTerm| {
+                Box::new(if operand == sibling {
+                    literal.clone()
+                } else {
+                    operand.clone()
+                })
+            };
+            let closed = match expression {
+                ScalarTerm::IntegerBitwiseAnd {
+                    scalar_type,
+                    left,
+                    right,
+                } => ScalarTerm::IntegerBitwiseAnd {
+                    scalar_type: *scalar_type,
+                    left: place(left),
+                    right: place(right),
+                },
+                ScalarTerm::IntegerBitwiseOr {
+                    scalar_type,
+                    left,
+                    right,
+                } => ScalarTerm::IntegerBitwiseOr {
+                    scalar_type: *scalar_type,
+                    left: place(left),
+                    right: place(right),
+                },
+                _ => continue,
+            };
+            let Some(bound) = self.bitwise_literal_expression_bound(&closed, direction) else {
+                continue;
+            };
+            let Some(endpoint) = bound.literal.scalar(integer) else {
+                continue;
+            };
+            let goal = Self::oriented(output, endpoint, direction);
+            let Some(fixed) = self.landing_equality(*id, integer) else {
+                continue;
+            };
+            let equalities = vec![self.facts[index].proof_arc(&self.facts), Arc::new(fixed)];
+            let denotation = proof_admission::check_value_equality_denotation(
+                self.context,
+                &goal,
+                equalities.iter().map(|equality| &equality.conclusion),
+            );
+            if denotation.as_ref() == Ok(&bound.proof.conclusion) {
+                return Some(Bound {
+                    literal: bound.literal,
+                    proof: node(
+                        goal,
+                        ProofRule::ValueEqualityTransport {
+                            premise: Arc::new(bound.proof),
+                            equalities,
+                        },
+                    ),
+                });
+            }
+        }
+        None
+    }
+
+    /// Bounds exact `dividend % divisor` from `dividend`'s bound when `divisor` is
+    /// positive or `< -1` (`AcceptedProofRule::IntegerRemainderWithinDividend`):
+    /// `dividend <= U` gives `output <= max(U, 0)` and `L <= dividend` gives `min(L, 0) <= output`.
     pub(in crate::proofs::prove) fn remainder_within_dividend(
         &mut self,
         axiom: usize,
@@ -518,7 +670,7 @@ impl Prover<'_> {
         }?
         .1;
         Some(Bound {
-            literal,
+            literal: literal.into(),
             proof: node(
                 image,
                 ProofRule::IntegerAffineBound {
@@ -529,9 +681,7 @@ impl Prover<'_> {
         })
     }
 
-    /// Translate the branch order `lower < upper` by `-lower`. Integer
-    /// discreteness first gives `lower + 1 <= upper`, so the formed exact
-    /// difference has a positive value even when neither endpoint is literal.
+    /// Proves `0 < upper - lower` from `lower < upper` via integer discreteness.
     pub(in crate::proofs::prove) fn positive_difference(
         &mut self,
         goal: &Proposition,
@@ -628,9 +778,7 @@ impl Prover<'_> {
         })
     }
 
-    /// Ordered arguments and computed differences can both name the end
-    /// of an interval. Its presence nominates a possible bound; the proof
-    /// must still establish how the actual offset compares with this gap.
+    /// Finds interval gaps `end - origin` bounding `origin` for an exact sum.
     fn offset_rooms(&self, sum: &ScalarTerm) -> Vec<OffsetRoom> {
         let mut rooms = Vec::new();
         let ScalarTerm::ExactIntegerAdd { left, right, .. } = sum else {
@@ -675,8 +823,7 @@ impl Prover<'_> {
         rooms
     }
 
-    /// A stored sum remains below the original exclusive end. Later index
-    /// and increment obligations can chain through that checked endpoint.
+    /// Proves `output < end` for exact sums so later bounds can chain through `end`.
     pub(in crate::proofs::prove) fn interior_sum_edges(
         &mut self,
         output: &ScalarTerm,
@@ -694,9 +841,7 @@ impl Prover<'_> {
         edges
     }
 
-    /// Bound the mathematical sum even before the source addition has
-    /// proved its own fit. Translating an offset bound by its origin
-    /// recovers the original endpoint, whose upper bound then applies.
+    /// Bounds a mathematical sum via an interval gap before overflow is proved.
     pub(in crate::proofs::prove) fn remaining_capacity_image(
         &mut self,
         target: &ScalarTerm,
@@ -735,9 +880,7 @@ impl Prover<'_> {
         None
     }
 
-    /// The exact quotient is at most a nonnegative dividend for a positive
-    /// divisor. A positive dividend and a divisor greater than one give a
-    /// strict bound. The certificate also cites the operation defining output.
+    /// Proves exact `output <= dividend` (or `<` when `dividend > 0` and `divisor > 1`).
     pub(in crate::proofs::prove) fn quotient_order(
         &mut self,
         axiom: usize,
@@ -791,31 +934,28 @@ impl Prover<'_> {
         Some((dividend.clone(), proof))
     }
 
-    /// The kernel's image of an exact left shift's operand bounds: a bound in
-    /// `direction` on the mathematical term `value << count`, from the
-    /// value's bound and what is known of the count (its literal when any
-    /// hypothesis, an assumption as well as an axiom, fixes it, else its
-    /// upper bound, with `0 <= count` for a signed count). The kernel picks
-    /// the count endpoint by the sign of the value's bound
-    /// (`map_direct_shift_left_bound`). It serves both the shift's own
-    /// safety goal and, through `Prover::shifted`, the bound of the value
-    /// the shift defines.
-    pub(in crate::proofs::prove) fn shift_left_image(
+    /// Bounds an exact shift using value bounds and count equality or bounds.
+    pub(in crate::proofs::prove) fn shift_image(
         &mut self,
-        value: &IntegerMathTerm,
-        count: &IntegerMathTerm,
+        target: &ScalarTerm,
         direction: Direction,
     ) -> Result<ProofNode, Unproven> {
-        let leaf = |leaf: &IntegerMathTerm| match leaf {
-            IntegerMathTerm::MathValue { source_type, value } => Ok((
-                *source_type,
-                ScalarTerm::value(*value, ScalarType::Integer(*source_type)),
-            )),
-            _ => Err("shift operand is not a value"),
+        let (count_type, value, count, right_shift) = match target {
+            ScalarTerm::ExactIntegerShiftLeft {
+                count_type,
+                value,
+                count,
+                ..
+            } => (*count_type, value.as_ref(), count.as_ref(), false),
+            ScalarTerm::ExactIntegerShiftRight {
+                count_type,
+                value,
+                count,
+                ..
+            } => (*count_type, value.as_ref(), count.as_ref(), true),
+            _ => return Err("expected an exact shift"),
         };
-        let (value_type, value) = leaf(value)?;
-        let (count_type, count) = leaf(count)?;
-        let mut parts = vec![self.evidence(&value, direction)?];
+        let mut parts = vec![self.evidence(value, direction)?];
         let fixed = self
             .facts
             .iter()
@@ -825,56 +965,52 @@ impl Prover<'_> {
                 matches!(
                     fact.proposition(),
                     Proposition::Equal(left, right)
-                        if (left == &count && right.integer_value().is_some())
-                            || (right == &count && left.integer_value().is_some())
+                        if (left == count && right.integer_value().is_some())
+                            || (right == count && left.integer_value().is_some())
                 )
             })
             .map(|fact| fact.proof(&self.facts));
-        match fixed {
-            Some(fixed) => parts.push(fixed),
-            None => {
-                parts.push(self.evidence(&count, Direction::Upper)?);
-                if count_type.sign() == IntegerSign::Signed {
-                    let zero = ScalarTerm::integer(count_type, count_type.zero())
-                        .map_err(|_| "shift count zero")?;
-                    parts.push(self.prove(&Proposition::LessOrEqual(zero, count.clone()))?);
-                }
+        if let Some(fixed) = fixed {
+            parts.push(fixed);
+        } else if !matches!(count, semantic_vocabulary::scalar_integer_literal!()) {
+            parts.push(self.evidence(count, Direction::Upper)?);
+            if right_shift {
+                parts.push(self.evidence(count, Direction::Lower)?);
+            } else if count_type.sign() == IntegerSign::Signed {
+                let zero = ScalarTerm::integer(count_type, count_type.zero())
+                    .map_err(|_| "shift count zero")?;
+                parts.push(self.prove(&Proposition::LessOrEqual(zero, count.clone()))?);
             }
         }
-        let target = ScalarTerm::exact_integer_shift_left(
-            value_type,
-            count_type,
-            value.clone(),
-            count.clone(),
-        )
-        .map_err(|_| "shift term")?;
         let witness = IntegerAffineWitness {
-            root: value,
-            target,
+            root: value.clone(),
+            target: target.clone(),
             definition_axioms: Vec::new(),
             literal_axioms: Vec::new(),
         };
         let form = check_integer_affine_witness(self.context, self.axioms, &witness)
             .map_err(|_| "the kernel refuses the shift's witness")?;
-        let root =
-            Proposition::Conjunction(parts.iter().map(|part| part.conclusion.clone()).collect());
-        let image = map_integer_affine_bound(&form, &root)
+        let root_bound = if parts.len() == 1 {
+            parts.pop().expect("the shift has a value bound")
+        } else {
+            let root = Proposition::Conjunction(
+                parts.iter().map(|part| part.conclusion.clone()).collect(),
+            );
+            node(root, ProofRule::ConjunctionIntroduction(parts))
+        };
+        let image = map_integer_affine_bound(&form, &root_bound.conclusion)
             .map_err(|_| "the kernel maps no bound through the shift")?;
         Ok(node(
             image,
             ProofRule::IntegerAffineBound {
-                root_bound: Box::new(node(root, ProofRule::ConjunctionIntroduction(parts))),
+                root_bound: Box::new(root_bound),
                 witness,
             },
         ))
     }
 
-    /// A bound on `subject`, the output of the widening or exact cast
-    /// `expression` that axiom `axiom` defines: the operand's bound with its
-    /// literal restated in the output's carrier (`IntegerCastBound`; "A
-    /// checked root-bound child maps the same mathematical endpoint into the
-    /// final carrier"). An operand bound outside the output's carrier maps
-    /// to nothing, which leaves the output its carrier bound.
+    /// Maps a widening or exact cast operand's bound into the target integer type
+    /// via `IntegerCastBound` when the endpoint fits.
     pub(in crate::proofs::prove) fn cast_bound(
         &mut self,
         axiom: usize,
@@ -900,7 +1036,7 @@ impl Prover<'_> {
             return None;
         };
         let root = self.bound(*id, direction)?;
-        let literal = source_type.exact_cast_value_to(integer, root.literal)?;
+        let literal = source_type.exact_cast_value_to(integer, root.literal.compact()?)?;
         let conclusion = Self::oriented(
             subject,
             ScalarTerm::integer(integer, literal).ok()?,
@@ -914,7 +1050,7 @@ impl Prover<'_> {
         let chain = check_integer_cast_chain_witness(self.context, self.axioms, &witness).ok()?;
         check_integer_cast_bound_conversion(&chain, &root.proof.conclusion, &conclusion).ok()?;
         Some(Bound {
-            literal,
+            literal: literal.into(),
             proof: node(
                 conclusion,
                 ProofRule::IntegerCastBound {
@@ -925,9 +1061,7 @@ impl Prover<'_> {
         })
     }
 
-    /// Restate a value's carrier bound over its mathematical embedding. The
-    /// caller can compare that bound with a safety limit or transport it
-    /// through a public equality, using the same checked relation.
+    /// Lifts a value's integer bound to its mathematical embedding.
     pub(in crate::proofs::prove) fn value_image(
         &mut self,
         source_type: IntegerType,
@@ -936,12 +1070,11 @@ impl Prover<'_> {
         direction: Direction,
     ) -> Result<ProofNode, Unproven> {
         let subject = ScalarTerm::value(value, ScalarType::Integer(source_type));
-        // A value's own carrier bound speaks only for its declared type.
+        // A value's bound applies only to its declared integer type.
         let declared = self.values.scalar_type(value) == Some(ScalarType::Integer(source_type));
         let Some(bound) = declared.then(|| self.bound(value, direction)).flatten() else {
-            // Some carriers, including addresses, have mathematical bounds
-            // without a same-carrier scalar comparison rule. Ask the existing
-            // kernel judgment for this exact declared carrier and value.
+            // For types without scalar comparisons (such as addresses), ask the kernel
+            // directly for the mathematical type bound.
             let endpoint = match direction {
                 Direction::Lower => IntegerMathTerm::carrier_minimum(source_type),
                 Direction::Upper => IntegerMathTerm::carrier_maximum(source_type),
@@ -959,7 +1092,11 @@ impl Prover<'_> {
             .map_err(|_| "the kernel refuses this mathematical carrier bound")?;
             return Ok(primitive(goal, PrimitiveJudgment::IntegerCarrierBound));
         };
-        let literal = IntegerMathTerm::literal(bound.literal);
+        let literal = bound
+            .literal
+            .scalar(source_type)
+            .and_then(IntegerMathTerm::embed)
+            .ok_or("the bound is outside the declared carrier")?;
         let (restated, endpoint) = match direction {
             Direction::Upper => (
                 Proposition::IntegerMathLessOrEqual(term.clone(), literal),
@@ -970,8 +1107,7 @@ impl Prover<'_> {
                 1,
             ),
         };
-        // Substituting the value for itself changes nothing; the rule lets
-        // a carrier order conclude over the mathematical value.
+        // Reflexive equality lets `IntegerOrderSubstitution` lift to math integers.
         let unchanged = super::super::primitive(
             Proposition::Equal(subject.clone(), subject),
             PrimitiveJudgment::ReflexiveEquality,
@@ -988,14 +1124,8 @@ impl Prover<'_> {
 }
 
 impl Prover<'_> {
-    /// A bound on `output == dividend % divisor` whose divisor is a value
-    /// its own bounds fix to one literal (`divisor >= 16 && divisor <= 16`)
-    /// that no earlier result equation states, so `chain_step` has no
-    /// landing for it. The kernel bounds the remainder by that literal
-    /// spelled in place (`dividend % 16`), and the bound is carried onto the
-    /// output through its result equation and the proved `divisor == 16`
-    /// (`ValueEqualityTransport`). `None` unless the kernel's own
-    /// denotation of the conclusion is that image.
+    /// Bounds `dividend % divisor` when `divisor`'s bounds fix it to a literal:
+    /// proves `dividend % lit` and transports via `ValueEqualityTransport`.
     pub(in crate::proofs::prove) fn remainder_by_fixed_divisor(
         &mut self,
         axiom: usize,
@@ -1020,10 +1150,10 @@ impl Prover<'_> {
         }
         let lower = self.bound(*divisor_id, Direction::Lower)?;
         let upper = self.bound(*divisor_id, Direction::Upper)?;
-        if scalar_type.compare(lower.literal, upper.literal) != Some(Ordering::Equal) {
+        if lower.literal.compare(*scalar_type, &upper.literal) != Some(Ordering::Equal) {
             return None;
         }
-        let literal = ScalarTerm::integer(*scalar_type, lower.literal).ok()?;
+        let literal = lower.literal.scalar(*scalar_type)?;
         let fixed = Arc::new(node(
             Proposition::Equal(divisor.clone(), literal.clone()),
             ProofRule::IntegerOrderAntisymmetry {
@@ -1078,14 +1208,17 @@ impl Prover<'_> {
             }
             let better = best.as_ref().is_none_or(|best| {
                 matches!(
-                    (scalar_type.compare(found, best.literal), direction),
+                    (
+                        BoundLiteral::from(found).compare(*scalar_type, &best.literal),
+                        direction
+                    ),
                     (Some(Ordering::Less), Direction::Upper)
                         | (Some(Ordering::Greater), Direction::Lower)
                 )
             });
             if better {
                 best = Some(Bound {
-                    literal: found,
+                    literal: found.into(),
                     proof: node(
                         conclusion,
                         ProofRule::ValueEqualityTransport {
@@ -1105,8 +1238,8 @@ impl Prover<'_> {
         best
     }
 
-    /// Zero bound on an exact remainder whose dividend is an exact polynomial
-    /// multiple of its literal divisor (`AcceptedProofRule::IntegerMultipleRemainder`).
+    /// Proves remainder is zero when the dividend is a polynomial multiple of
+    /// the literal divisor (`AcceptedProofRule::IntegerMultipleRemainder`).
     pub(in crate::proofs::prove) fn multiple_remainder_bound(
         &mut self,
         target: &ScalarTerm,
@@ -1224,7 +1357,7 @@ impl Prover<'_> {
         };
         check_integer_affine_bound_conversion(&form, &root_bound.conclusion, &conclusion).ok()?;
         Some(Bound {
-            literal: zero_literal,
+            literal: zero_literal.into(),
             proof: node(
                 conclusion,
                 ProofRule::IntegerAffineBound {

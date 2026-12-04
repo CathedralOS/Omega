@@ -22,7 +22,7 @@ machine run(main: @mutable Main) crashes? Trap {
         _ -> bad(main)
     }
     machine good(main: @mutable Main, kept: i32) { let value: i32 = kept; }
-    machine bad(main: @mutable Main) { crash Trap; }
+    machine bad(main: @mutable Main) crashes Trap { crash Trap; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

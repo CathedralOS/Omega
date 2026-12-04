@@ -12,7 +12,7 @@ requires packet.bytes.length >= 4 {
     machine zero() -> u8 { 0 }
 }
 machine probe(packet: [u8; 4], tag: u8) -> u8 {
-    read_third(Input { tag: tag, bytes: @packet, tail: 9 })
+    read_third(Input { tag: tag, bytes: @packet[..], tail: 9 })
 }
 machine main() crashes? Trap {
     let mutable packet: [u8; 4];

@@ -21,8 +21,8 @@ pub fn selected_provider_grants<'grant>(
     selected: &SelectedProviderPlanFacts,
     authored: &'grant [AuthoredRootGrant],
 ) -> Result<Vec<(usize, Option<&'grant str>)>, Diagnostic> {
-    let matched = resolve_provider_grants(selected, authored)?;
-    if matched.len() != authored.len() {
+    let (matched, unselected) = resolve_provider_grants(selected, authored)?;
+    if matched.len() + unselected != authored.len() {
         return Err(Diagnostic::error(
             "a grant for a boundary requirement or an accepted machine requires its own admission check",
         ).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderCorrespondenceInvalid));
@@ -33,13 +33,20 @@ pub fn selected_provider_grants<'grant>(
         .collect())
 }
 
+/// Also counts the grants for providers the Build selects only on other
+/// targets: on this target they name no plan and grant nothing.
 fn resolve_provider_grants<'grant>(
     selected: &SelectedProviderPlanFacts,
     authored_grants: &'grant [AuthoredRootGrant],
-) -> Result<Vec<ProviderGrant<'grant>>, Diagnostic> {
+) -> Result<(Vec<ProviderGrant<'grant>>, usize), Diagnostic> {
     if authored_grants.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), 0));
     }
+    let mut targets = selected.plans().iter().map(|plan| plan.target.as_str());
+    let target = targets
+        .next()
+        .filter(|first| targets.all(|other| other == *first));
+    let mut unselected = 0;
     let mut selected_rows = selected.plans().iter().enumerate().collect::<Vec<_>>();
     selected_rows.sort_unstable_by(|(_, left), (_, right)| {
         application_key(left).cmp(&application_key(right))
@@ -64,6 +71,18 @@ fn resolve_provider_grants<'grant>(
         {
             matches = lookup((app, app));
         }
+        if matches.is_empty()
+            && !authored.selected_targets.is_empty()
+            && target.is_some_and(|target| {
+                !authored
+                    .selected_targets
+                    .iter()
+                    .any(|selected| selected == target)
+            })
+        {
+            unselected += 1;
+            continue;
+        }
         let [(index, plan)] = matches else {
             return Err(Diagnostic::error(format!(
                 "root grant `{}` has {} selected plans for its exact provider declaration and application",
@@ -84,5 +103,5 @@ fn resolve_provider_grants<'grant>(
             application: application.as_deref(),
         });
     }
-    Ok(resolved_authored)
+    Ok((resolved_authored, unselected))
 }

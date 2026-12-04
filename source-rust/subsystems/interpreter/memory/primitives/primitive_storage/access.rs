@@ -288,8 +288,7 @@ impl TerminalExecution<'_> {
             match (segment, &declaration.shape) {
                 (
                     semantic_vocabulary::CanonicalStructuralPathSegment::Case(case),
-                    terminal_psi::StructuralTypeShape::Sum { cases }
-                    | terminal_psi::StructuralTypeShape::Mixed { cases, .. },
+                    terminal_psi::sum_or_mixed_shape_pattern!(cases),
                 ) => {
                     if selected_case.is_some() {
                         return Err(malformed());
@@ -324,6 +323,8 @@ impl TerminalExecution<'_> {
                         && field.field_type.scalar_type() == Some(scalar_type)
                     {
                         let mut leaf = projected.clone();
+                        leaf.path
+                            .extend(payload_case.map(StructuralPathSegment::Case));
                         leaf.path.push(StructuralPathSegment::Field(field.identity));
                         if let Some((storage, logical_scalar)) =
                             self.reference_byte_region_access(backing_view, &leaf)?
@@ -550,8 +551,7 @@ impl TerminalExecution<'_> {
             _ => None,
         };
         let payload = match &declaration.shape {
-            terminal_psi::StructuralTypeShape::Sum { cases }
-            | terminal_psi::StructuralTypeShape::Mixed { cases, .. } => {
+            terminal_psi::sum_or_mixed_shape_pattern!(cases) => {
                 let stored = self.require_case(&parent_place)?;
                 if stored.structural_type != parent {
                     return Err(malformed());

@@ -1150,7 +1150,10 @@ impl WindowsFilesystem {
 
     fn create_directory_inner(&self, path: &[u16]) -> Result<(), u32> {
         let entry = self.resolve_utf16_path(path)?;
-        entry.require_mutable_name()?;
+        entry.require_writable()?;
+        if entry.root {
+            return Err(ERROR_ALREADY_EXISTS);
+        }
         let _created = nt_create_relative(
             entry.parent_handle(),
             &entry.leaf,

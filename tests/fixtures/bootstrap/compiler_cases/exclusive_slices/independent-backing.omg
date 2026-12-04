@@ -1,0 +1,3 @@
+machine edit(a:@mutable [u8],b:@mutable [u8]) requires a.length>0,b.length>0 {a[0]=12;b[0]=42;}
+machine main()->u8 {let mutable a:[u8;2];let mutable b:[u8;2];
+    edit(@mutable a[..],@mutable b[..]);match a[0]==12 {true->b[0],_->7}}

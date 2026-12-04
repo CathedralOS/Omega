@@ -2,8 +2,9 @@
 //! projection retains its bounds and the scalar value captured at execution.
 use super::super::{
     Construct, Lineage, MachineTables, OperationKind, PlaceId, ProgramPoint, ScalarTerm, Segment,
-    Storage, StructuralTypeShape, ValueId, ValueOrigin, extended,
+    Shape, Storage, StructuralTypeShape, ValueId, ValueOrigin, extended,
 };
+use arena::NumericId;
 use semantic_vocabulary::IntegerValue;
 use terminal_semantics::descriptor_results::TerminalScalarExpressions;
 
@@ -138,8 +139,10 @@ impl<'a> Storage<'a> {
             }
             match &operation.kind {
                 OperationKind::ByteSequenceRead { index, .. }
+                | OperationKind::ByteSequenceWrite { index, .. }
                 | OperationKind::StructuralByteSequenceFieldRead { index, .. }
-                | OperationKind::ElementViewRead { index, .. } => (self
+                | OperationKind::ElementViewRead { index, .. }
+                | OperationKind::ElementViewWrite { index, .. } => (self
                     .read_coordinate(tables, Segment::RuntimeIndex { selector: *index })
                     == expected)
                     .then_some(*index),
@@ -286,8 +289,9 @@ pub(in crate::storage::places) fn index_segment(
         let position = fixed_index(literal).ok_or(Unbound::Unproved(
             "contract selector is outside the collection index range",
         ))?;
-        let extent = match storage.projection_type(parent, Construct::Machine) {
-            Some(owner) => match storage
+        let (extent, is_view) = match storage.shape(parent, Construct::Machine) {
+            Ok(Shape::View) => (None, true),
+            Ok(Shape::Typed(owner)) => match storage
                 .declaration(owner, Construct::Machine)
                 .map_err(Unbound::Refused)?
                 .shape
@@ -295,13 +299,17 @@ pub(in crate::storage::places) fn index_segment(
                 StructuralTypeShape::FixedArray {
                     length: terminal_psi::ArrayExtent::Literal(length),
                     ..
-                } => Some(length),
+                } => (Some(length), false),
                 StructuralTypeShape::ByteSequence(
                     terminal_psi::ByteSequenceCarrier::BoundedView { capacity, .. },
-                ) => Some(capacity),
-                _ => None,
+                ) => (Some(capacity), false),
+                StructuralTypeShape::ByteSequence(
+                    terminal_psi::ByteSequenceCarrier::BorrowedView { .. },
+                )
+                | StructuralTypeShape::ElementView { .. } => (None, true),
+                _ => (None, false),
             },
-            None => None,
+            _ => (None, false),
         };
         match extent {
             Some(length) if position < length => Segment::FixedIndex(position),
@@ -310,6 +318,7 @@ pub(in crate::storage::places) fn index_segment(
                     "contract selector is outside the actual collection extent",
                 ));
             }
+            None if is_view => Segment::FixedIndex(position),
             None => Segment::RuntimeIndex {
                 selector: value
                     .or_else(|| storage.captured_read_selector(tables, term, at))
@@ -327,4 +336,31 @@ pub(in crate::storage::places) fn index_segment(
             "no captured storage selector names the indexed contract expression",
         ));
     })
+}
+
+impl Storage<'_> {
+    /// The entry value a body selector stands for: a value the body reads
+    /// from an input field that nothing in the machine writes is the value
+    /// that field held at entry, for the whole activation. A clause such as
+    /// `c.row.cells[c.idx] <= 80` selects its cell by that entry value, so
+    /// naming the body's `c.row.cells[i]` with it lets the two meet.
+    pub(in crate::storage::places) fn entry_value_of_selector(
+        &self,
+        tables: &MachineTables,
+        selector: ValueId,
+    ) -> Option<ValueId> {
+        let ValueOrigin::Operation(producer) = tables.values.get(selector)?.origin else {
+            return None;
+        };
+        let leaf = self.read_leaf(self.lowered.operation(producer)?).ok()??;
+        if self.storage_ever_written(leaf.root) {
+            return None;
+        }
+        let place = self.interned(tables, &leaf, Construct::Machine).ok()??;
+        self.boundaries
+            .entry
+            .get(super::super::index(place.get()))
+            .copied()
+            .flatten()
+    }
 }

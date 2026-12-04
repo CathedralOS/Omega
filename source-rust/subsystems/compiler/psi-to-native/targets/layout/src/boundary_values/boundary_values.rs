@@ -594,7 +594,9 @@ impl<'module> TerminalBoundaryRecipes<'module> {
             StructuralTypeShape::Record { fields, storage } => {
                 self.record(structural_type, fields, *storage)?
             }
-            StructuralTypeShape::Sum { .. } | StructuralTypeShape::Mixed { .. } => {
+            StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. } => {
                 return Err(
                     "case data is not yet classifiable as a boundary value; pass it by reference"
                         .into(),

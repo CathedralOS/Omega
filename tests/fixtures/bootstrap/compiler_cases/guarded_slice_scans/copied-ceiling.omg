@@ -1,0 +1,10 @@
+machine u32_inc(x: u32, d: u32) -> u32 terminates? {
+    let lim: u32 = 4294967295 - d;
+    let snapshot: u32 = lim;
+    match x <= snapshot {
+        true -> x + d,
+        _ -> 4294967295
+    }
+}
+
+machine main() -> u8 terminates? { match u32_inc(10, 32) == 42 { true -> 42, _ -> 7 } }

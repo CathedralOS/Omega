@@ -6,5 +6,6 @@
     "configure.omg",
     "dependency",
     "main.omg"
-  ]
+  ],
+  "package_workflow": "staged"
 }

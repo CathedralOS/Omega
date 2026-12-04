@@ -4,7 +4,7 @@ machine maybe_zero(value: i64) -> i64
 crashes? Trap value == 0
 {
     transition value == 0 { true -> bad(), false -> (value) }
-    machine bad() -> i64 { crash Trap; }
+    machine bad() -> i64 crashes Trap { crash Trap; }
 }
 boundary trait SelectedBodyCheck {
     machine require_tag(tag: u64) reaches none crashes? Trap;
@@ -42,6 +42,7 @@ ArmForward satisfies SelectedForward {
 }
 public machine read_bits(value: u64) -> i64
 reaches SelectedForward invokes SelectedForward
+crashes? Trap
 requires value == 7
 {
     let view: @i64 = @value as @i64;
@@ -51,7 +52,7 @@ requires value == 7
 machine main() crashes? Trap {
     let observed: i64 = read_bits(7);
     transition observed == 7 { true -> done(), _ -> bad() }
-    machine done() {} machine bad() { crash Trap; }
+    machine done() {} machine bad() crashes Trap { crash Trap; }
 }
 machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);

@@ -22,28 +22,28 @@ public data Solver {
 }
 
 public machine solve(circuit: @|shockley|::Circuit, solver: @mutable Solver, source: f64,
-    budget: i32 in |numeric_policy|::Wrapping) {
+    budget: i32 in |numeric_policy|::Wrapping) terminates? {
     solver.source = source;
-    solver.iterations = 0;
-    solver.evaluations = 1;
+    solver.iterations = 0i32 as + |numeric_policy|::Wrapping;
+    solver.evaluations = 1i32 as + |numeric_policy|::Wrapping;
     solver.status = 3;
     solver.previous_voltage = circuit.lower;
     solver.previous_residual = |shockley|::circuit_residual(circuit, circuit.lower, source);
     solver.scan_step = (circuit.upper - circuit.lower) / 64.0;
     solver.scan_position = 1.0;
-    solver.scan_count = 1;
+    solver.scan_count = 1i32 as + |numeric_policy|::Wrapping;
     transition solver.previous_residual == 0.0 {
         true -> endpoint(circuit, solver, circuit.lower),
         false -> scan(circuit, solver, budget)
     }
-    machine endpoint(circuit: @|shockley|::Circuit, solver: @mutable Solver, voltage: f64) {
+    machine endpoint(circuit: @|shockley|::Circuit, solver: @mutable Solver, voltage: f64) terminates? {
         solver.voltage = voltage;
         solver.current = |shockley|::diode_current(circuit, voltage);
         solver.residual = 0.0;
         solver.width = 0.0;
         solver.status = 1;
     }
-    machine scan(circuit: @|shockley|::Circuit, solver: @mutable Solver, budget: i32 in |numeric_policy|::Wrapping) {
+    machine scan(circuit: @|shockley|::Circuit, solver: @mutable Solver, budget: i32 in |numeric_policy|::Wrapping) terminates? {
         let offset: f64 = solver.scan_step * solver.scan_position;
         let voltage: f64 = circuit.lower + offset;
         let residual: f64 = |shockley|::circuit_residual(circuit, voltage, solver.source);
@@ -54,32 +54,32 @@ public machine solve(circuit: @|shockley|::Circuit, solver: @mutable Solver, sou
         }
     }
     machine bracket(circuit: @|shockley|::Circuit, solver: @mutable Solver, budget: i32 in |numeric_policy|::Wrapping,
-        voltage: f64, residual: f64) {
+        voltage: f64, residual: f64) terminates? {
         transition solver.previous_residual < 0.0 && residual > 0.0 {
             true -> start(circuit, solver, budget, voltage),
             false -> advance(circuit, solver, budget, voltage, residual)
         }
     }
     machine advance(circuit: @|shockley|::Circuit, solver: @mutable Solver, budget: i32 in |numeric_policy|::Wrapping,
-        voltage: f64, residual: f64) {
+        voltage: f64, residual: f64) terminates? {
         solver.previous_voltage = voltage;
         solver.previous_residual = residual;
         solver.scan_count = solver.scan_count + 1;
         solver.scan_position = solver.scan_position + 1.0;
-        transition solver.scan_count <= 64 {
+        transition (solver.scan_count as - |numeric_policy|::Wrapping) <= 64 {
             true -> scan(circuit, solver, budget),
             false -> absent(solver)
         }
     }
     machine absent(solver: @mutable Solver) { solver.status = 3; }
     machine start(circuit: @|shockley|::Circuit, solver: @mutable Solver, budget: i32 in |numeric_policy|::Wrapping,
-        voltage: f64) {
+        voltage: f64) terminates? {
         solver.lower = solver.previous_voltage;
         solver.upper = voltage;
         solver.width = solver.scan_step;
         transition { _ -> bisect(circuit, solver, budget) }
     }
-    machine bisect(circuit: @|shockley|::Circuit, solver: @mutable Solver, budget: i32 in |numeric_policy|::Wrapping) {
+    machine bisect(circuit: @|shockley|::Circuit, solver: @mutable Solver, budget: i32 in |numeric_policy|::Wrapping) terminates? {
         // Carry the nominal interval width through exact binary halvings.
         // Subtracting nearly equal endpoints loses relative diagnostic accuracy.
         let half: f64 = solver.width * 0.5;
@@ -97,25 +97,25 @@ public machine solve(circuit: @|shockley|::Circuit, solver: @mutable Solver, sou
         }
     }
     machine converged(solver: @mutable Solver) { solver.status = 1; }
-    machine limit(circuit: @|shockley|::Circuit, solver: @mutable Solver, budget: i32 in |numeric_policy|::Wrapping) {
-        transition solver.iterations >= budget {
+    machine limit(circuit: @|shockley|::Circuit, solver: @mutable Solver, budget: i32 in |numeric_policy|::Wrapping) terminates? {
+        transition (solver.iterations as - |numeric_policy|::Wrapping) >= (budget as - |numeric_policy|::Wrapping) {
             true -> exhausted(solver),
             false -> narrow(circuit, solver, budget)
         }
     }
     machine exhausted(solver: @mutable Solver) { solver.status = 2; }
-    machine narrow(circuit: @|shockley|::Circuit, solver: @mutable Solver, budget: i32 in |numeric_policy|::Wrapping) {
+    machine narrow(circuit: @|shockley|::Circuit, solver: @mutable Solver, budget: i32 in |numeric_policy|::Wrapping) terminates? {
         solver.width = solver.width * 0.5;
         transition solver.residual < 0.0 {
             true -> move_lower(circuit, solver, budget),
             false -> move_upper(circuit, solver, budget)
         }
     }
-    machine move_lower(circuit: @|shockley|::Circuit, solver: @mutable Solver, budget: i32 in |numeric_policy|::Wrapping) {
+    machine move_lower(circuit: @|shockley|::Circuit, solver: @mutable Solver, budget: i32 in |numeric_policy|::Wrapping) terminates? {
         solver.lower = solver.voltage;
         transition { _ -> bisect(circuit, solver, budget) }
     }
-    machine move_upper(circuit: @|shockley|::Circuit, solver: @mutable Solver, budget: i32 in |numeric_policy|::Wrapping) {
+    machine move_upper(circuit: @|shockley|::Circuit, solver: @mutable Solver, budget: i32 in |numeric_policy|::Wrapping) terminates? {
         solver.upper = solver.voltage;
         transition { _ -> bisect(circuit, solver, budget) }
     }

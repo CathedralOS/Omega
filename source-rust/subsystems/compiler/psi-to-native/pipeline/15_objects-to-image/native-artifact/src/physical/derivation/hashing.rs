@@ -67,9 +67,20 @@ pub(crate) fn hash_sum_layout(
 ) {
     hash_integer_shape(digest, layout.shape);
     digest.byte(match layout.discriminant {
+        calling_conventions::SumDiscriminantEncoding::Tagged
+            if layout.case_tag_values.is_some() =>
+        {
+            2
+        }
         calling_conventions::SumDiscriminantEncoding::Tagged => 0,
         calling_conventions::SumDiscriminantEncoding::ZeroSentinel => 1,
     });
+    if let Some(tags) = &layout.case_tag_values {
+        digest.u64(tags.len() as u64);
+        for tag in tags {
+            digest.u64(*tag);
+        }
+    }
     digest.raw(&layout.tag_byte_offset.to_le_bytes());
     hash_integer_shape(digest, layout.tag_shape);
     hash_packed_fields(digest, &layout.common_fields);
@@ -827,7 +838,7 @@ pub(crate) fn physical_evidence_gap_identity(
     subject: &NativePhysicalEvidenceGapSubject,
 ) -> [u8; 32] {
     let mut digest = crate::digest_encoder::DomainDigestEncoder::new(
-        b"omega.native-physical-evidence-gap.sha256.v1\0",
+        b"omega.native-physical-evidence-gap.blake3.v1\0",
     );
     match subject {
         NativePhysicalEvidenceGapSubject::UncoveredPrivateFunction { function } => {

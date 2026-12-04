@@ -53,7 +53,7 @@ ArmSubtractTargetBody satisfies SelectedSubtractTargetBody {
 }
 
 
-machine evaluate() -> i32 {
+machine evaluate() -> i32 crashes? Trap {
     SelectedSubtractTargetBody::subtract_target_body(90, 25)
 }
 

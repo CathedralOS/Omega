@@ -144,3 +144,48 @@ pub(crate) fn scalar_field_entails(
     )
     .is_some_and(|proof| checked.check_certificate(&context, &proof).is_ok())
 }
+
+/// Whether a scalar domain holds of its carrier's zero. Every atomic cell
+/// starts at zero (concurrency.md, "Atomic operations": "Zero-initialization
+/// and construction must prove the initial value satisfies `T`'s domain"),
+/// so a resident domain must. A routed domain is issued, never held by a
+/// value alone, and an absent predicate always holds.
+pub fn scalar_domain_admits_zero(domain: &terminal_psi::ScalarDomainDeclaration) -> bool {
+    use semantic_vocabulary::{IeeeFloatFormat, IeeeFloatValue};
+    if domain
+        .establishment_routes
+        .as_deref()
+        .is_some_and(|routes| !routes.is_empty())
+    {
+        return false;
+    }
+    let Some(predicate) = &domain.predicate else {
+        return true;
+    };
+    let zero = match domain.carrier {
+        ScalarType::Callable(_) => return false,
+        ScalarType::Boolean => ScalarTerm::Boolean(false),
+        ScalarType::Integer(integer) => ScalarTerm::Integer {
+            scalar_type: integer,
+            value: integer.zero(),
+        },
+        ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => {
+            ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary32(0))
+        }
+        ScalarType::IeeeFloat(IeeeFloatFormat::Binary64) => {
+            ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary64(0))
+        }
+    };
+    let Ok(context) = PropositionContext::from_value_types([(predicate.subject, domain.carrier)])
+    else {
+        return false;
+    };
+    let equation = Proposition::Equal(ScalarTerm::value(predicate.subject, domain.carrier), zero);
+    check_predicate_denotations_with_value_equalities(
+        &context,
+        &predicate.proposition,
+        &[],
+        &[equation],
+    )
+    .is_ok_and(|checked| *checked.goal() == Proposition::Truth)
+}

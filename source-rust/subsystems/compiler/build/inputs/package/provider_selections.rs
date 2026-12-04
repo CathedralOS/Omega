@@ -52,7 +52,7 @@ impl PackageCompilationInputs {
                                 let file =
                                     application.sources.get(span.source_id).ok_or_else(|| {
                                         vec![Diagnostic::error(
-                                            "native application has a foreign source coordinate",
+                                            "internal compiler error: native application has a foreign source location",
                                         ).with_refusal_kind(diagnostics::BuildRefusalKind::PackageConstructionInvalid)]
                                     })?;
                                 if file.resolution_stratum == SourceResolutionStratum::Base {
@@ -128,7 +128,10 @@ impl PackageCompilationInputs {
                 refuse("package provider activation is outside its original source root".into())
             })?;
         let root = self.package_root(bundle.package()).ok_or_else(|| {
-            refuse("package provider activation has no admitted source supplier".into())
+            refuse(
+                "internal compiler error: package provider has no configured source supplier"
+                    .into(),
+            )
         })?;
         if source.package_identity != Some(bundle.package())
             || bundle.selection_observation().is_none()
@@ -215,21 +218,21 @@ impl PackageCompilationInputs {
         let relative = source
             .path
             .strip_prefix(&source.package_root)
-            .map_err(|_| refuse("retained provider source is outside its supplier root".into()))?
+            .map_err(|_| refuse("provider source is outside its package root".into()))?
             .to_path_buf();
         if source.origin == SourceOrigin::Toolchain {
             let core = crate::source::source_imports::bundled_core_root()?;
             if !source.path.starts_with(core) {
                 return Err(refuse(
-                    "retained provider anchor is outside the closed core toolchain".into(),
+                    "provider anchor is outside the core toolchain".into(),
                 ));
             }
         } else {
             let owner = source.package_identity.ok_or_else(|| {
-                refuse("retained provider declaration has no immutable supplier package".into())
+                refuse("provider declaration has no immutable supplying package".into())
             })?;
             let root = self.package_root(owner).ok_or_else(|| refuse(
-                "retained provider declaration belongs to a package outside the admitted closure".into(),
+                "internal compiler error: saved provider declaration belongs to a package outside the accepted dependency set".into(),
             ))?;
             source.path = root.join(&relative);
             source.package_root = root.to_path_buf();
@@ -241,7 +244,7 @@ impl PackageCompilationInputs {
                     .read_to_string(&source.path)
                     .map_err(|error| {
                         refuse(format!(
-                            "cannot admit retained provider source {}: {error}",
+                            "cannot load provider source {}: {error}",
                             source.path.display()
                         ))
                     })?;
@@ -254,7 +257,7 @@ impl PackageCompilationInputs {
             SourceResolutionStratum::CurrentActivationExtension
             | SourceResolutionStratum::DependencyActivationExtension => {
                 let owner = source.package_identity.ok_or_else(|| {
-                    refuse("retained generated provider source has no supplying package".into())
+                    refuse("generated provider source has no supplying package".into())
                 })?;
                 let supplying_bundle = if owner == bundle.package() {
                     bundle
@@ -262,16 +265,35 @@ impl PackageCompilationInputs {
                     self.dependency_build_handoff_instances()
                         .find(|(scope, supplied)| *scope == DependencyPurpose::Product && supplied.package() == owner)
                         .map(|(_, supplied)| supplied)
-                        .ok_or_else(|| refuse("retained generated provider source has no handoff for its supplying package and purpose".into()))?
+                        .ok_or_else(|| refuse("generated provider source has no Build handoff for its supplying package and purpose".into()))?
                 };
-                let relative = source.path.strip_prefix(source.package_root.join(source_admission::GENERATED_SOURCE_DIRECTORY))
-                    .map_err(|_| refuse("retained generated provider source is outside its exact generated namespace".into()))?
+                let relative = source
+                    .path
+                    .strip_prefix(
+                        source
+                            .package_root
+                            .join(source_admission::GENERATED_SOURCE_DIRECTORY),
+                    )
+                    .map_err(|_| {
+                        refuse(
+                            "generated provider source is outside its generated namespace".into(),
+                        )
+                    })?
                     .to_path_buf();
-                let generated = supplying_bundle.generated_source(&[relative])
+                let generated = supplying_bundle
+                    .generated_source(&[relative])
                     .map_err(|reason| refuse(reason.into()))?
-                    .ok_or_else(|| refuse("retained generated provider declaration has no exact Build source handoff".into()))?;
+                    .ok_or_else(|| {
+                        refuse(
+                            "generated provider declaration has no matching Build source handoff"
+                                .into(),
+                        )
+                    })?;
                 if generated.bytes() != source.source.as_bytes() {
-                    return Err(refuse("retained generated provider declaration differs from its Build source handoff".into()));
+                    return Err(refuse(
+                        "generated provider declaration does not match its Build source handoff"
+                            .into(),
+                    ));
                 }
                 source.resolution_stratum = SourceResolutionStratum::DependencyActivationExtension;
             }

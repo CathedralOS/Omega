@@ -1,0 +1,1 @@
+public const TABLE: [u8; 3] = [7u8, 42u8, 8u8];

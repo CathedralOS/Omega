@@ -2628,7 +2628,7 @@ fn records() -> IdTable<StructuralTypeId, RecordType> {
             field(2, "y", ValueType::Scalar(u32_type(), Qualification::NONE)),
         ]),
         requires: Vec::new(),
-        authored_layout: false,
+        authored_layout: None,
         has_erased_lifetimes: false,
         erased: Vec::new(),
     });
@@ -2641,7 +2641,7 @@ fn records() -> IdTable<StructuralTypeId, RecordType> {
             field(4, "to", point()),
         ]),
         requires: Vec::new(),
-        authored_layout: false,
+        authored_layout: None,
         has_erased_lifetimes: false,
         erased: Vec::new(),
     });
@@ -3370,7 +3370,7 @@ fn a_subrecord_with_all_owned_fields_moved_out_can_be_filled_whole() {
             },
         ]),
         requires: Vec::new(),
-        authored_layout: false,
+        authored_layout: None,
         has_erased_lifetimes: false,
         erased: Vec::new(),
     });
@@ -3762,7 +3762,7 @@ fn sums() -> IdTable<StructuralTypeId, RecordType> {
         identity: String::from("Point"),
         shape: crate::StorageShape::Record(vec![field(1, "x", scalar), field(2, "y", scalar)]),
         requires: Vec::new(),
-        authored_layout: false,
+        authored_layout: None,
         has_erased_lifetimes: false,
         erased: Vec::new(),
     });
@@ -3781,7 +3781,7 @@ fn sums() -> IdTable<StructuralTypeId, RecordType> {
             case(4, "Empty", Vec::new()),
         ]),
         requires: Vec::new(),
-        authored_layout: false,
+        authored_layout: None,
         has_erased_lifetimes: false,
         erased: Vec::new(),
     });
@@ -4078,6 +4078,38 @@ fn a_dispatch_lists_every_declared_case_and_binds_scalar_payloads_as_block_param
         assert!(!entered[..at].contains(block));
     });
     assert_eq!(dead.machine.blocks.len(), 5);
+}
+
+#[test]
+fn a_value_match_left_with_no_arm_refuses_its_uncovered_cases() {
+    // f(s: Shape) -> u32 { match s {} }: a specialization can prune every
+    // arm. The tag dispatch still names each case that has no arm.
+    let scalar = ValueType::Scalar(u32_type(), Qualification::NONE);
+    let matched = of_type(
+        ExpressionKind::Match {
+            subjects: vec![crate::body::MatchOperand {
+                capture: arena::Handle::from_arena_index(1),
+                value: place(0, shape()),
+            }],
+            arms: Vec::new(),
+            default: None,
+        },
+        scalar,
+    );
+    let refused = try_lower_sums(
+        Body {
+            assembly_target_requirement: Default::default(),
+            slots: vec![shape()],
+            statements: vec![returns(matched)],
+        },
+        weighs(),
+    )
+    .unwrap_err();
+    assert_eq!(refused.reason, RefusalReason::Unestablished);
+    assert_eq!(
+        refused.detail,
+        "a dispatch selects no arm for a declared case"
+    );
 }
 
 #[test]
@@ -4735,7 +4767,7 @@ fn logical_claim_publication_preserves_two_siblings_across_an_ordinary_call() {
         identity: "linear-token".into(),
         shape: StorageShape::Record(Vec::new()),
         requires: Vec::new(),
-        authored_layout: false,
+        authored_layout: None,
         has_erased_lifetimes: false,
         erased: Vec::new(),
     });
@@ -4759,7 +4791,7 @@ fn logical_claim_publication_preserves_two_siblings_across_an_ordinary_call() {
             },
         ]),
         requires: Vec::new(),
-        authored_layout: false,
+        authored_layout: None,
         has_erased_lifetimes: false,
         erased: Vec::new(),
     });

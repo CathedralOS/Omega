@@ -10,7 +10,7 @@ X86Countdown satisfies Countdown {
         asm clobbers rax, rflags {
             mov eax, seed;
             jmp loop;
-            asm machine loop requires eax > 0 {
+            asm machine loop requires eax > 0 terminates by eax -> |nat|::Nat::Descending {
                 sub eax, 1;
                 jnz loop;
                 transition -> done;
@@ -29,7 +29,7 @@ ArmCountdown satisfies Countdown {
         asm clobbers x0, x1, nzcv {
             mov w0, seed;
             b loop;
-            asm machine loop requires w0 > 0 {
+            asm machine loop requires w0 > 0 terminates by w0 -> |nat|::Nat::Descending {
                 subs w1, w0, 1;
                 mov w0, w1;
                 b.ne loop;
@@ -51,7 +51,7 @@ X86ForwardCountdown satisfies ForwardCountdown {
     machine run(seed: u32, expected_tag: u32) -> u32 reaches Countdown crashes? Trap requires seed == 2 ensures result == 0 {
         transition expected_tag == 17 { true -> selected(seed), false -> wrong_body() }
         machine selected(value: u32) -> u32 requires value == 2 ensures result == 0 { Countdown::run(value) }
-        machine wrong_body() -> u32 { crash Trap; }
+        machine wrong_body() -> u32 crashes Trap { crash Trap; }
     }
 }
 
@@ -59,7 +59,7 @@ ArmForwardCountdown satisfies ForwardCountdown {
     machine run(seed: u32, expected_tag: u32) -> u32 reaches Countdown crashes? Trap requires seed == 2 ensures result == 0 {
         transition expected_tag == 29 { true -> selected(seed), false -> wrong_body() }
         machine selected(value: u32) -> u32 requires value == 2 ensures result == 0 { Countdown::run(value) }
-        machine wrong_body() -> u32 { crash Trap; }
+        machine wrong_body() -> u32 crashes Trap { crash Trap; }
     }
 }
 

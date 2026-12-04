@@ -35,12 +35,13 @@ requires index < 4
 data Main { }
 
 machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
-    let roadmap: Nodes<6> = Nodes { x: [0, 10, 3, 7, 3, 7] };
-    let quad: Nodes<4> = Nodes { x: [1, 2, 3, 4] };
+    let roadmap: Nodes<6> = Nodes { x: [0 as + |numeric_policy|::Wrapping, 10 as + |numeric_policy|::Wrapping, 3 as + |numeric_policy|::Wrapping, 7 as + |numeric_policy|::Wrapping, 3 as + |numeric_policy|::Wrapping, 7 as + |numeric_policy|::Wrapping] };
+    let quad: Nodes<4> = Nodes { x: [1 as + |numeric_policy|::Wrapping, 2 as + |numeric_policy|::Wrapping, 3 as + |numeric_policy|::Wrapping, 4 as + |numeric_policy|::Wrapping] };
     let paired: i64 in |numeric_policy|::Wrapping = coordinate(@roadmap, 1) + coordinate(@roadmap, 3);
     let start: u64 = origin::<4>();
     let roadmap_origin: u64 = origin::<6>();
-    let opened: i64 in |numeric_policy|::Wrapping = from_call(@quad, start) + coordinate(@quad, 2);
+    let called: i64 in |numeric_policy|::Wrapping = from_call(@quad, start);
+    let opened: i64 in |numeric_policy|::Wrapping = called + coordinate(@quad, 2);
     transition paired == 17 && opened == 4 && roadmap_origin == 0 {
         true -> report(main, paired),
         false -> |process_exit|::ProcessExit::exit_process(1)

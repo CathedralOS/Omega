@@ -1,0 +1,2 @@
+machine write(a:@[u16])->u16 requires a.length>0 {a[0]=513; a[0]}
+        machine main()->u8 {42}

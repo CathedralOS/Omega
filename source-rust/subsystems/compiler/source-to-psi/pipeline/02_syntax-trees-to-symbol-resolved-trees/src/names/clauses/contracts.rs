@@ -636,7 +636,13 @@ fn assign_contract_call_symbols(
                 membership.domain_arguments,
                 child_type_references,
             );
-            assign_membership_symbol(symbols, expression_table, membership.domain, expression);
+            assign_membership_symbol(
+                symbols,
+                None,
+                expression_table,
+                membership.domain,
+                expression,
+            );
         }
         ExpressionNode::Borrow(inner) => assign_calls!(inner.target),
         ExpressionNode::Range(range) => {
@@ -649,7 +655,7 @@ fn assign_contract_call_symbols(
             for field in fields {
                 assign_calls!(field.value);
             }
-            assign_struct_literal_symbols(symbols, expression_table, expression);
+            assign_struct_literal_symbols(symbols, None, expression_table, expression);
         }
         ExpressionNode::RequirementBinding(binding) => {
             assign_calls!(binding.machine);

@@ -34,6 +34,21 @@ out of a local array and reads the selected ticket in its caller. The
 [mutation case](invalid_returned_reference/main.omg) writes the ticket before
 that read and must report a conflicting loan.
 
+## Status
+
+On the current source all 21 programs pass. Package review records
+`Bytes::last`'s result `T` with no returned borrow, because the elided region
+of `bytes` cannot appear in a caller-chosen `T`. The nested `arrived` state
+declares `crashes? Trap`, since it transitions to `bad`. The
+[root program](main.omg) calls `last` at two instances (`u8` and `u16`); the
+checked plan keeps one row for the method, and review checks both instances
+and records the method once with its declared signature.
+
+The [returned reference](returned_reference/main.omg) closes `last` at
+`@'a Ticket`. Its checked boundary returns the lifetime stored in the array's
+elements. Review reads that lifetime through the element family of the
+borrowed array, so every element's reference answers for the result.
+
 ## What the programs check
 
 - The requirement and its selected implementation use the same count and

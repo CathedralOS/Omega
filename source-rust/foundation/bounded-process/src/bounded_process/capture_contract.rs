@@ -47,6 +47,18 @@ pub struct BoundedProcessOutput {
     pub limits_reached: Vec<crate::ProcessLimit>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoundedProcessTruncatedOutput {
+    pub status: BoundedProcessExitStatus,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+    pub stdout_truncated: bool,
+    pub stderr_truncated: bool,
+    pub elapsed: Duration,
+    pub resource_usage: Option<crate::ProcessResourceUsage>,
+    pub limits_reached: Vec<crate::ProcessLimit>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BoundedProcessStream {
     Stdout,

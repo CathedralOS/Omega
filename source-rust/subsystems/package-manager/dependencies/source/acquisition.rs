@@ -46,8 +46,22 @@ impl LocalWorkspaceMembers {
     }
 }
 
+pub(super) enum AcquisitionStorage<'operation> {
+    Ready(&'operation SourceResolver),
+    Lazy(&'operation crate::dependencies::prepare_project::LazyProjectStorage),
+}
+
+impl<'operation> AcquisitionStorage<'operation> {
+    pub(super) fn get(&self) -> Result<&'operation SourceResolver, String> {
+        match self {
+            Self::Ready(storage) => Ok(storage),
+            Self::Lazy(lazy) => lazy.get(),
+        }
+    }
+}
+
 pub struct BuildSourceAcquisitions<'operation> {
-    pub(super) storage: &'operation SourceResolver,
+    pub(super) storage: AcquisitionStorage<'operation>,
     pub(super) options: GitResolutionOptions<'operation>,
     root_request: PackageRootSourceRequest,
     locked_source: Option<&'operation CanonicalSourceClosureSubject>,
@@ -83,6 +97,22 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
 
     pub(crate) fn new(
         storage: &'operation SourceResolver,
+        options: GitResolutionOptions<'operation>,
+        root_request: PackageRootSourceRequest,
+    ) -> Self {
+        Self::from_storage(AcquisitionStorage::Ready(storage), options, root_request)
+    }
+
+    pub(crate) fn with_lazy_storage(
+        storage: &'operation crate::dependencies::prepare_project::LazyProjectStorage,
+        options: GitResolutionOptions<'operation>,
+        root_request: PackageRootSourceRequest,
+    ) -> Self {
+        Self::from_storage(AcquisitionStorage::Lazy(storage), options, root_request)
+    }
+
+    fn from_storage(
+        storage: AcquisitionStorage<'operation>,
         options: GitResolutionOptions<'operation>,
         root_request: PackageRootSourceRequest,
     ) -> Self {
@@ -359,7 +389,10 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
                             existing.capture.normalized(),
                         ) != super::PackageSourceMaterialization::from_local(source.local())
                     {
-                        return Err("Git requests for one source lineage select different immutable content".into());
+                        return Err(
+                            "Git requests for the same source history resolve to different commits"
+                                .into(),
+                        );
                     }
                     let mut acquired = existing.clone();
                     acquired.root_request = PackageRootSourceRequest::Git(request);
@@ -411,13 +444,11 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
             .options
             .exact_revision(request)
             .map_err(|error| error.to_string())?;
-        self.storage
+        let storage = self.storage.get()?;
+        storage
             .verify_path_identity()
             .map_err(|error| error.to_string())?;
-        let primary_git = self
-            .storage
-            .primary_git()
-            .map_err(|error| error.to_string())?;
+        let primary_git = storage.primary_git().map_err(|error| error.to_string())?;
         let source = if let Some(recorded) = recorded {
             resolve_git_source_at_revision_in_lane(
                 primary_git,
@@ -425,7 +456,7 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
                 &recorded.commit,
                 recorded.tree.as_ref(),
                 recorded.acquisition,
-                self.storage.git_sources(),
+                storage.git_sources(),
                 limits,
             )
         } else {
@@ -433,12 +464,12 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
                 primary_git,
                 request,
                 None,
-                self.storage.git_sources(),
+                storage.git_sources(),
                 limits,
             )
         }
         .map_err(|error| error.to_string())?;
-        self.storage
+        storage
             .verify_path_identity()
             .map_err(|error| error.to_string())?;
         self.git_sources.push((request.clone(), source.clone()));
@@ -760,7 +791,7 @@ impl AcquiredBuildSource {
         declaration: Option<&build_declarations::BuildDeclaration>,
         requests: impl Iterator<Item = &'request build_declarations::BuildRequest>,
     ) -> Result<DeclaredBuildSource, String> {
-        let declaration = declaration.ok_or("default Build has no authored named source owner")?;
+        let declaration = declaration.ok_or("default Build has no declared named source owner")?;
         let name = match declaration {
             build_declarations::BuildDeclaration::Package(package) => &package.name,
             build_declarations::BuildDeclaration::Application(application) => &application.name,

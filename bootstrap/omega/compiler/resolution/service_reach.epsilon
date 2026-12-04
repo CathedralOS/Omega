@@ -5,9 +5,13 @@ machine OmegaScalarCompiler::check_reach_clause(
     @mutable self, source: @[u8], state_index: i32, is_public: i32, clause: i32
 ) -> i32 {
     let row: OmegaMachineClauseSyntax = self.parser.machine_clauses[clause];
-    transition self.reach_clauses[state_index] < 0 {
-        true -> begin_owner(row)
-        _ -> member(row, 0)
+    // A requirement has no executable state until a provider is selected.
+    transition state_index < 0 { true -> member(row, 0) _ -> owner(row) }
+    machine owner(row: OmegaMachineClauseSyntax) {
+        transition self.reach_clauses[state_index] < 0 {
+            true -> begin_owner(row)
+            _ -> member(row, 0)
+        }
     }
     machine begin_owner(row: OmegaMachineClauseSyntax) {
         self.reach_clauses[state_index] = self.reach_member_count;
@@ -15,9 +19,15 @@ machine OmegaScalarCompiler::check_reach_clause(
         transition true { true -> member(row, 0) }
     }
     machine member(row: OmegaMachineClauseSyntax, index: i32) {
-        transition index < row.member_count {
-            true -> name(row, index, self.parser.members[row.first_member + index])
+        transition index < row.reach_operand_count {
+            true -> operand(row, index, self.parser.reach_operands[row.first_reach_operand + index])
             _ -> return 1
+        }
+    }
+    machine operand(row: OmegaMachineClauseSyntax, index: i32, service: OmegaReachOperand) {
+        transition service.application < 0 {
+            true -> name(row, index, service.name)
+            _ -> unsupported(service.name.start)
         }
     }
     machine name(row: OmegaMachineClauseSyntax, index: i32, name: OmegaRelativeSpan) {
@@ -38,7 +48,7 @@ machine OmegaScalarCompiler::check_reach_clause(
         }
     }
     machine empty(row: OmegaMachineClauseSyntax, name: OmegaRelativeSpan) {
-        transition row.member_count == 1 {
+        transition row.reach_operand_count == 1 {
             true -> return 1
             _ -> rejected(name.start)
         }
@@ -52,9 +62,12 @@ machine OmegaScalarCompiler::check_reach_clause(
     machine visibility(row: OmegaMachineClauseSyntax, index: i32, name: OmegaRelativeSpan, service: i32) {
         transition (is_public == 0) ||
             (self.declaration_public(OmegaDeclarationKind::Service, service) == 1) {
-            true -> capacity(row, index, name, service)
+            true -> publish(row, index, name, service)
             _ -> rejected(name.start)
         }
+    }
+    machine publish(row: OmegaMachineClauseSyntax, index: i32, name: OmegaRelativeSpan, service: i32) {
+        transition state_index < 0 { true -> member(row, index + 1) _ -> capacity(row, index, name, service) }
     }
     machine capacity(row: OmegaMachineClauseSyntax, index: i32, name: OmegaRelativeSpan, service: i32) {
         transition self.reach_member_count < 16384 {

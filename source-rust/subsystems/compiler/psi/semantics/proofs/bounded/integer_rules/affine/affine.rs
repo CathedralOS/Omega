@@ -6,6 +6,8 @@
     affine combinations and verify affine bound conversions without search.
 */
 
+#[path = "bitwise_prefix/bitwise_prefix.rs"]
+mod bitwise_prefix;
 #[path = "bound_mapping/bound_mapping.rs"]
 mod bound_mapping;
 #[path = "remainder/remainder.rs"]

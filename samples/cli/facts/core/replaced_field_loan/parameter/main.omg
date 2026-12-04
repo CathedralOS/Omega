@@ -12,7 +12,7 @@ machine store(target: @mutable Cell, value: i32) -> bool requires value == 41 {
     target.value == 41
 }
 machine consume<'storage>(message: Message<'storage>) -> bool {
-    store(@mutable message.body, 41)
+    store(message.body, 41)
 }
 machine exercise() -> bool {
     let mutable original: Cell = Cell { value: 17 };

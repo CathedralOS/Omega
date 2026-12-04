@@ -1,6 +1,6 @@
-//! Finish a Product's complete source worklist before native realization.
-//! Layout retries and logical provider closure stay inside this owner. A retry
-//! uses the original unprepared source, so demand remains lazy and target scoped.
+//! Compile a Product's source worklist before native codegen.
+//! Handles layout retries and provider closure internally; retries restart from
+//! the unprepared `TypedTrees` so demand stays lazy and per-target.
 
 use crate::driver::judge_lowered_source;
 use crate::driver::resolve_and_type;
@@ -32,10 +32,10 @@ use policy::product_policy::{self, AdmittedProductPolicy};
 use policy::{declarations, retained_application};
 pub(crate) use providers::provider_settlement;
 
-/// The source descriptions and events returned by the selected Build execution.
+/// Policy declarations and execution records returned by the Build.
 #[derive(Clone, Default)]
 pub struct ProductPolicyInputs<'a> {
-    /// Owner of the exact Build source selected by the issuing stage.
+    /// Package owning the executed Build source.
     pub activation_owner: Option<semantic_vocabulary::PackageKeyIdentity>,
     pub activation: Option<&'a source_admission::RetainedDeclaration>,
     pub declared: &'a [Arc<crate::declaration_selection::ProductDeclarationRequest>],
@@ -76,20 +76,20 @@ impl ProductPolicyInputs<'_> {
 #[derive(Clone)]
 pub struct ProductSourceInputs<'a> {
     pub reach_policy: Arc<semantic_vocabulary::dependency_reach::ExecutionReachPolicy>,
-    /// Costs of the Build that opened this Product, when it belongs to a project.
+    /// Resource accounting from the Build that opened this Product, if any.
     pub build_accounting: Option<&'a crate::compile_time_invocations::SourceCompletionAccounting>,
     pub declaration_scope: Option<Arc<declaration_scope::PackageDeclarationScope>>,
     pub build_host: semantic_vocabulary::source_selections::ProductTarget,
     pub targets: &'a [crate::compile_product::source_targets::SourceTarget],
-    /// Deployments requested for output from this checked Product.
+    /// Target deployments requested for output.
     pub realization_targets: &'a [&'a str],
-    /// Deployments whose calling contracts must be checked, including other bound entries.
+    /// Targets whose calling contracts must be checked, including bound entries.
     pub calling_targets: &'a [&'a str],
     pub subject: Option<semantic_vocabulary::PackageKeyIdentity>,
-    /// Entry selections from the authored Build or the core default.
+    /// Program entry bindings from the Build or default entry.
     pub root_binding_requests: &'a [crate::declaration_selection::ProductEntryBinding],
     pub policy: ProductPolicyInputs<'a>,
-    /// Package-authenticated declarations and closed operands from dependency Builds.
+    /// Verified default provider selections from dependency Builds.
     pub default_provider_selections: &'a [retained_product_selections::RetainedProviderSelection],
     pub native_bindings: NativeBindingInputs<'a>,
     pub optimizations: optimization::PsiOptimizationSelections,
@@ -117,8 +117,8 @@ impl CompletedProductSource {
         &self.terminal_publication
     }
 
-    /// An occurrence reviews every native decision its own Build made. A dependency's
-    /// Build has its own review, and only declarations present in this Product can use it.
+    /// Keeps native supplies for `target` owned by `package` or matching a
+    /// boundary requirement declared in this Product.
     pub(crate) fn retain_package_review_bindings(
         &mut self,
         package: semantic_vocabulary::PackageKeyIdentity,
@@ -165,7 +165,7 @@ impl CompletedProductSource {
         Ok(())
     }
 
-    /// A target-free result still rechecks all the deployments the Product requested.
+    /// Validates dependency reach policies across every selected deployment.
     pub(crate) fn admit_dependency_uses(&self) -> Result<(), Vec<Diagnostic>> {
         if self.reach_policy.edges.is_empty()
             && !self
@@ -200,7 +200,7 @@ impl CompletedProductSource {
         Ok(())
     }
 
-    /// Issue deployment facts from the same closed source and Build choices used for publication.
+    /// Builds deployment provider facts for `target` from the checked Product.
     pub fn prepare_provider_demand(
         &self,
         target: &str,
@@ -232,7 +232,7 @@ impl CompletedProductSource {
     }
 }
 
-/// Which declaration supplies the entry of this Product judgment.
+/// Selects the entry point for checking a Product.
 #[derive(Clone, Copy)]
 pub(crate) enum ProductEntry<'a> {
     BuildBindings,
@@ -265,8 +265,7 @@ pub(crate) fn prepare_lower_and_check(
         let (activation, mut admitted) = timings.record_scope(stages::ADMIT_POLICY, |_| {
             inputs.policy.admit(typed, inputs.subject, test)
         })?;
-        // An interpreter choice has already had its source checked. Only the
-        // interpreted successor prepares its body and acquires its dependencies.
+        // Interpreter providers are already checked; drop them before native prep.
         admitted.providers.retain(|choice| {
             choice.target
                 != Some(semantic_vocabulary::source_selections::ProductTarget::Interpreter)
@@ -377,9 +376,8 @@ pub(crate) fn prepare_lower_and_check(
         accounting,
         timings,
     };
-    // Prepare the source once for the defaults the targets are predicted to
-    // choose. Without a prediction, each level of providers a chosen
-    // default's body reaches costs another preparation and lowering.
+    // Pre-seed predicted default layouts to avoid repeated prepare/lower rounds
+    // as provider bodies pull in transitive defaults.
     let mut layouts = match &unprepared {
         Some(_) => predicted_default_layouts(&mut pass, &typed)?,
         None => Vec::new(),
@@ -398,10 +396,8 @@ pub(crate) fn prepare_lower_and_check(
             LoweredSupplySource, LoweredWork, ProductSupplySource, ProviderWork,
             next_provider_work, next_provider_work_from_lowered,
         };
-        // Settle layout defaults and provider supplies on the lowered closure
-        // before completing and checking it. Settlement reads only the
-        // closure, so a roster it replaces is never given its conformance
-        // witnesses or checked by Stage 06.
+        // Resolve default layouts and providers on the lowered closure before
+        // running Stage 06, avoiding wasted checks on replaced rosters.
         let lowered = loop {
             let closure = match judge_lowered_source::SourcePublication::lower_closure(
                 &current.source,
@@ -437,8 +433,7 @@ pub(crate) fn prepare_lower_and_check(
             predicted = false;
             match work {
                 LoweredWork::Settle(ProviderWork::Complete) => {
-                    // Settlement succeeded: drop the duplicate unprepared TypedTrees
-                    // before Stages 05–07 run.
+                    // Provider resolution finished; free the unprepared clone before Stages 05-07.
                     unprepared = None;
                     break judge_lowered_source::SourcePublication::complete_lowering(
                         closure,
@@ -456,7 +451,7 @@ pub(crate) fn prepare_lower_and_check(
                     let typed = unprepared.clone().ok_or_else(|| {
                         vec![
                             Diagnostic::error(
-                                "a target chose a provider default absent from the source preparation frontier",
+                                "internal compiler error: target selected a provider default missing from prepared sources",
                             )
                             .with_refusal_kind(DriverRefusalKind::ProviderDefaultInvalid),
                         ]
@@ -485,7 +480,7 @@ pub(crate) fn prepare_lower_and_check(
             publication,
             provider_defaults: current.provider_defaults,
         };
-        // Confirm completeness against the checked publication as well.
+        // Re-verify provider completeness against the checked publication.
         let confirm = pass.timings.record_result(
             artifacts::compile_timings::source::PROVIDER_SETTLEMENT,
             || {
@@ -511,14 +506,12 @@ pub(crate) fn prepare_lower_and_check(
                     provider_defaults: judged.provider_defaults,
                 };
             }
-            // Settlement on the lowered closure already chose every layout
-            // and dropped the unprepared source when it completed, so a
-            // layout the checked program asks for now has no source to
-            // prepare it from.
+            // The lowered-closure loop already finalized layouts and dropped
+            // `unprepared`, so requesting new layouts here is a compiler bug.
             ProviderWork::PrepareLayouts(_) => {
                 return Err(vec![
                     Diagnostic::error(
-                        "a target chose a provider default absent from the source preparation frontier",
+                        "internal compiler error: target selected a provider default missing from prepared sources",
                     )
                     .with_refusal_kind(DriverRefusalKind::ProviderDefaultInvalid),
                 ]);
@@ -544,8 +537,7 @@ pub(crate) fn prepare_lower_and_check(
     {
         entry_roots::check_test_invocation(&judged.publication, test, *application, target)?;
     }
-    // Layout retries can materialize additional Product receipts. Check the final
-    // charges and the originating Build's charges in their own evaluation contexts.
+    // Revalidate final Product and Build resource charges after any retries.
     pass.accounting.validate_charges().map_err(|reason| {
         vec![
             Diagnostic::error(reason)
@@ -636,10 +628,9 @@ pub(crate) fn prepare_lower_and_check(
                 })
         })?;
     }
-    // Refresh each native supply's service-declaration commitment on the final
-    // evaluated `TypedTrees` so domain `access Policy` plans (e.g. `IssuedBy`)
-    // that resolved during `prepare_roster` produce the same commitment as
-    // stage 05's boundary declarations.
+    // Recompute each native supply's service commitment from the final
+    // `TypedTrees` so domain `access Policy` plans resolved in `prepare_roster`
+    // match Stage 05's boundary declarations.
     for supply in &mut pass.native_supplies {
         if let Some((owner, _)) = judged
             .program
@@ -653,8 +644,12 @@ pub(crate) fn prepare_lower_and_check(
                 .map_err(|error| vec![error])?;
         }
     }
+    let reach_policy = resolve_deferred_services(
+        pass.inputs.reach_policy,
+        &pass.declarations.deferred_services,
+    )?;
     Ok(CompletedProductSource {
-        reach_policy: pass.inputs.reach_policy,
+        reach_policy,
         review_package: matches!(pass.entry, ProductEntry::PackageReview),
         program: judged.program,
         terminal_publication: judged.publication,
@@ -679,8 +674,7 @@ pub(crate) fn prepare_lower_and_check(
     })
 }
 
-/// The defaults [`provider_settlement::predict_default_layouts`] expects the
-/// targets to choose from the Product's entries, read from the unprepared source.
+/// Predicts default layouts for the Product's roots from the unprepared source.
 fn predicted_default_layouts(
     pass: &mut ProductSourcePass<'_, '_>,
     typed: &crate::source_state::TypedTrees,
@@ -717,9 +711,8 @@ fn predicted_default_layouts(
     )
 }
 
-/// Discard a source prepared for a wrong prediction, with every charge its
-/// preparation added, and prepare the source with no defaults, exactly as
-/// settlement starts without a prediction.
+/// Rolls back a mispredicted preparation and its accounting charges, then
+/// re-prepares from `unprepared` with no predicted layouts.
 fn prepare_unpredicted(
     pass: &mut ProductSourcePass<'_, '_>,
     unprepared: &Option<crate::source_state::TypedTrees>,
@@ -761,8 +754,7 @@ struct ProductSourcePass<'a, 'f> {
     timings: &'f mut crate::CompileTimings,
 }
 
-/// A Product source prepared for one set of chosen default layouts, with the
-/// roster to lower from it.
+/// Prepared Product source and lowering roster for one set of default layouts.
 struct PreparedProduct {
     program: Arc<crate::source_state::FrozenTypedTrees>,
     source: prepared_source::PreparedTypedTrees,
@@ -774,4 +766,47 @@ struct JudgedSource {
     program: Arc<crate::source_state::FrozenTypedTrees>,
     publication: Arc<judge_lowered_source::SourcePublication>,
     provider_defaults: Vec<provider_choice_inputs::TargetProviderDefaults>,
+}
+
+/// The root Build may name a dependency's own service in that dependency's
+/// ceiling before the dependency is admitted. Replace each such reference on
+/// the root's edges with the service the Product resolved it to.
+fn resolve_deferred_services(
+    policy: Arc<semantic_vocabulary::dependency_reach::ExecutionReachPolicy>,
+    resolved: &[(String, Vec<String>)],
+) -> Result<Arc<semantic_vocabulary::dependency_reach::ExecutionReachPolicy>, Vec<Diagnostic>> {
+    if !policy.edges.iter().any(|edge| {
+        edge.requester == policy.root && edge.max_reach.deferred_service_paths().next().is_some()
+    }) {
+        return Ok(policy);
+    }
+    let mut policy = Arc::unwrap_or_clone(policy);
+    let root = policy.root;
+    for edge in policy
+        .edges
+        .iter_mut()
+        .filter(|edge| edge.requester == root)
+    {
+        edge.max_reach = edge
+            .max_reach
+            .resolve_deferred(|path| {
+                resolved
+                    .iter()
+                    .find(|(authored, _)| authored == path)
+                    .map(|(_, identities)| identities.clone())
+                    .ok_or_else(|| {
+                        format!(
+                            "dependency `{}` ceiling names Build service `{path}`, which the Product did not resolve",
+                            edge.alias
+                        )
+                    })
+            })
+            .map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(DriverRefusalKind::BuildRequestOperandInvalid),
+                ]
+            })?;
+    }
+    Ok(Arc::new(policy))
 }

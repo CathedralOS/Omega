@@ -1,3 +1,4 @@
+use {omega}/language/core/nat.omg;
 // Expected exit: 0.
 // Stable in-place filtering retains complete records within a borrowed window.
 data Event [copy] {
@@ -21,7 +22,7 @@ ensures result <= events.length
     transition { _ -> scan(events, minimum, 0, 0) }
 
     machine scan(events: @mutable [T], minimum: u32, cursor: u64, retained: u64) -> u64
-    requires retained <= cursor && cursor <= events.length {
+    requires retained <= cursor && cursor <= events.length terminates by cursor -> |nat|::Nat::IncreasingTo(events.length) {
         transition cursor < events.length {
             true -> visit(events, minimum, cursor, retained),
             _ -> (retained)
@@ -29,7 +30,7 @@ ensures result <= events.length
     }
 
     machine visit(events: @mutable [T], minimum: u32, cursor: u64, retained: u64) -> u64
-    requires retained <= cursor && cursor < events.length {
+    requires retained <= cursor && cursor < events.length terminates by cursor -> |nat|::Nat::IncreasingTo(events.length) {
         let selected: bool = Predicate(@events[cursor], minimum);
         transition selected {
             true -> keep(events, minimum, cursor, retained),
@@ -38,7 +39,7 @@ ensures result <= events.length
     }
 
     machine keep(events: @mutable [T], minimum: u32, cursor: u64, retained: u64) -> u64
-    requires retained <= cursor && cursor < events.length {
+    requires retained <= cursor && cursor < events.length terminates by cursor -> |nat|::Nat::IncreasingTo(events.length) {
         events[retained] = events[cursor];
         transition { _ -> scan(events, minimum, cursor + 1, retained + 1) }
     }
@@ -81,5 +82,5 @@ machine main() crashes? Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

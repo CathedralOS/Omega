@@ -1,0 +1,65 @@
+; Assignment targets refer to checked local identities. A state parameter may
+; reuse a name from a sibling state without sharing its storage.
+(def epsilon_delta_context_writes ((ctx EpsilonDeltaContext)) EpsilonDeltaBindingWrites
+  (match ctx ((EpsilonDeltaContextAt source catalog references declaration writes) writes)))
+
+(def epsilon_delta_declaration_writes ((declaration EpsilonDeclaration) (refs EpsilonRuntimeReferences)) EpsilonDeltaBindingWrites
+  (match declaration
+    ((EpsilonDataDeclaration low high name members) NoEpsilonDeltaWrites)
+    ((EpsilonBoundaryDeclaration low high name members) NoEpsilonDeltaWrites)
+    ((EpsilonMachineDeclaration low high name inputs result body)
+      (match body ((EpsilonMachineBodySyntax start end statements terminal states)
+        (epsilon_delta_state_writes refs states (epsilon_delta_statement_writes refs statements NoEpsilonDeltaWrites)))))))
+
+(def epsilon_delta_state_writes ((refs EpsilonRuntimeReferences) (states EpsilonStateList) (writes EpsilonDeltaBindingWrites)) EpsilonDeltaBindingWrites
+  (match states
+    (NoEpsilonStates writes)
+    ((MoreEpsilonStates state rest)
+      (match state ((EpsilonStateSyntax start end name params body)
+        (match body ((EpsilonStateBodySyntax low high statements terminal)
+          (epsilon_delta_state_writes refs rest (epsilon_delta_statement_writes refs statements writes)))))))))
+
+(def epsilon_delta_statement_writes ((refs EpsilonRuntimeReferences) (statements EpsilonStatementList) (writes EpsilonDeltaBindingWrites)) EpsilonDeltaBindingWrites
+  (match statements
+    (NoEpsilonStatements writes)
+    ((MoreEpsilonStatements statement rest)
+      (epsilon_delta_statement_writes refs rest
+        (match statement
+          ((EpsilonAssignmentStatement start end target value) (epsilon_delta_target_writes refs target writes))
+          ((EpsilonLetStatement start end name typeValue initializer) writes)
+          ((EpsilonPostfixStatement start end value) writes)
+          ((EpsilonAssertStatement start end value) writes))))))
+
+; Checked scalar bindings have no addressable subplaces. A bare or grouped
+; assignment is the only way a later read can see a different scalar value.
+(def epsilon_delta_target_writes ((refs EpsilonRuntimeReferences) (target EpsilonExpression) (writes EpsilonDeltaBindingWrites)) EpsilonDeltaBindingWrites
+  (match target
+    ((EpsilonGroupedExpression low high value) (epsilon_delta_target_writes refs value writes))
+    ((EpsilonNameExpression low high name)
+      (match (epsilon_runtime_find_local_reference target refs)
+        ; A missing checked reference also makes assignment emission fail.
+        (NoEpsilonResolvedLocalReference writes)
+        ((OneEpsilonResolvedLocalReference binding)
+          (match binding
+            ((EpsilonMachineParameterLocal parameter) (epsilon_delta_mark_parameter parameter writes))
+            ((EpsilonStateParameterLocal parameter) (epsilon_delta_mark_parameter parameter writes))
+            ((EpsilonReceiverLocal receiverName typeValue) writes)
+            ((EpsilonLetLocal localName typeValue statement)
+              (MoreEpsilonDeltaWrites (epsilon_name_start localName) writes))
+            ((EpsilonTransitionBinderLocal pattern binderName) writes)))))
+    ((EpsilonIntegerExpression start end literal) writes)
+    ((EpsilonCharacterExpression start end literal) writes)
+    ((EpsilonStringExpression start end literal) writes)
+    ((EpsilonTrueExpression start end) writes)
+    ((EpsilonFalseExpression start end) writes)
+    ((EpsilonQualifiedExpression start end owner member args) writes)
+    ((EpsilonFieldExpression start end base field) writes)
+    ((EpsilonCallExpression start end head arguments) writes)
+    ((EpsilonIndexExpression start end base index) writes)
+    ((EpsilonSliceExpression start end base low high) writes)
+    ((EpsilonNegateExpression start end value) writes)
+    ((EpsilonBinaryExpression start end operator opStart opEnd left right) writes)))
+
+(def epsilon_delta_mark_parameter ((parameter EpsilonParameter) (writes EpsilonDeltaBindingWrites)) EpsilonDeltaBindingWrites
+  (match parameter ((EpsilonParameterSyntax low high name typeValue)
+    (MoreEpsilonDeltaWrites (epsilon_name_start name) writes))))

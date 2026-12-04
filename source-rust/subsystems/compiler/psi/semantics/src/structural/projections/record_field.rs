@@ -59,14 +59,13 @@ pub fn record_field_carrier<'types>(
     path: &[CanonicalStructuralPathSegment],
 ) -> Option<RecordFieldCarrier> {
     let (structural_type, runtime_path, _) = walk_record_fields(types.clone(), root, path)?;
-    matches!(
-        crate::structural_shape(types.clone(), structural_type)?,
-        StructuralTypeShape::Record { .. } | StructuralTypeShape::Mixed { .. }
-    )
-    .then_some(RecordFieldCarrier {
-        structural_type,
-        path: runtime_path,
-    })
+    crate::structural_shape(types.clone(), structural_type)?
+        .direct_fields()
+        .is_some()
+        .then_some(RecordFieldCarrier {
+            structural_type,
+            path: runtime_path,
+        })
 }
 
 pub struct CasePayloadCarrier<'types> {
@@ -85,11 +84,7 @@ pub fn case_payload_carrier<'types>(
         return None;
     };
     let (sum, runtime_path, _) = walk_record_fields(types.clone(), root, prefix)?;
-    let (StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. }) =
-        crate::structural_shape(types.clone(), sum)?
-    else {
-        return None;
-    };
+    let cases = crate::structural_shape(types.clone(), sum)?.sum_cases()?;
     let selected = find_structural_case(cases, *case)?;
     Some(CasePayloadCarrier {
         sum,

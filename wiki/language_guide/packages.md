@@ -1,13 +1,13 @@
 # Using source packages
 
-Omega installs source dependencies from Git or local paths and checks their
-reachable authority and contracts. It does not need a package-hosting service.
-The [acceptance contract](../spec/packages/acceptance.md) defines the guarantees;
-this page explains the workflow.
+Omega installs source dependencies directly from Git or local paths and checks
+their reachable services, authority, and contracts—no central registry needed.
+This guide covers the everyday workflow; see the
+[acceptance contract](../spec/packages/acceptance.md) for the full rules.
 
 ## Declare the project
 
-A library declares its own name in `build.omg`:
+A package declares itself in `build.omg`:
 
 ```omega
 machine build(builder: @mutable BuildPlan) {
@@ -15,11 +15,12 @@ machine build(builder: @mutable BuildPlan) {
 }
 ```
 
-An executable assigns `BuildProduct::Application { name: "editor" }` to the
-same field. A workspace returns a catalog of member paths.
+Use `BuildProduct::Application { name: "editor" }` for an executable, or
+`BuildProduct::Workspace` to group member directories:
 
 ```omega
 use {omega}/build/workspace.omg;
+
 machine build(plan: @mutable BuildPlan) {
     let packages: WorkspaceMembers = |workspace|::with_member(plan, WorkspaceMembers {}, "packages/kit");
     let members: WorkspaceMembers = |workspace|::with_member(plan, packages, "apps/editor");
@@ -27,33 +28,17 @@ machine build(plan: @mutable BuildPlan) {
 }
 ```
 
-Package and application names use lowercase underscore-separated words. The
-declared name is the default alias. Use `--as` to choose another.
-[Build declarations](../spec/build/declarations.md)
-
-Renaming a package changes its key, even when its directory and source locator
-stay the same. Existing locks require a fresh update/review after a declaration
-rename; old acceptance does not authorize the new identity. Hyphenated package
-declarations are not accepted through an implicit spelling conversion.
-
-The caller supplies the libraries that Build code imports. The Build selects
-the libraries its product can import. In
-`use {geometry}/math/vector.omg as vec;`, `geometry` identifies the registered
-dependency and `vec` names one file inside the importing source. [Chapter 15](chapter_15_modules_imports_visibility.md#build-helpers)
-shows the two dependency kinds.
-
-For a firmware application, the Build can bind
-`Build::bind(build, uefi_x86_64::ProgramEntry, |app|::start)`. Selecting
-`uefi_x86_64` selects the target package's entry contract, including its
-package-authored calling policy. The bind selects your machine. A dependency
-with its own `UefiApplication` declaration cannot change the firmware ABI.
-[UEFI handoff](../spec/build/uefi_entry.md#physical-arrival-and-semantic-roots)
+Names use lowercase underscore-separated words and double as the default import
+alias (override with `--as`). In `use {geometry}/math/vector.omg as vec;`,
+`geometry` names the registered dependency and `vec` names that file locally
+([Chapter 15](chapter_15_modules_imports_visibility.md#build-helpers),
+[build declarations](../spec/build/declarations.md)).
 
 ## Using the same console in a Build and an application
 
-In the staged design, `omega build build.omg` starts at the named file. Here
-the first entry prepares an interpreted Build. That Build prints a message
-and describes a Linux editor. Both programs import the same helper.
+A staged Build can prepare a second interpreted Build before producing the
+final application. Here `build.omg` configures `build_0.omg`, which logs a
+message and builds a Linux editor—both sharing `generated.omg`.
 
 ```omega
 // build.omg
@@ -75,10 +60,10 @@ machine build(build: @mutable BuildPlan) {
 }
 ```
 
-The driver selects `system` from the installed toolchain bundle. See
-[selecting a bundled package](../spec/packages/toolchain.md#selecting-a-bundled-package).
-The console references in the selection are designated product operands. The preparing entry never
-calls the console. Its caller supplies the child's admitted output sink.
+`Source::Bundled { name: "system" }` selects `system` from the installed
+toolchain ([selecting a bundled package](../spec/packages/toolchain.md#selecting-a-bundled-package)),
+and `Build::select_provider` wires `InterpreterConsole` for the next Build
+stage without `build.omg` calling the console itself.
 
 ```omega
 // build_0.omg
@@ -119,24 +104,18 @@ machine main() reaches |process|::StandardOutput {
 }
 ```
 
-The first message reaches the interpreter's diagnostic sink. When the editor
-runs, its message reaches Linux standard output through the provider selected
-by the `system` package for that target. The intermediate Build forwards the
-package once. Both entries read `generated.omg` from the supplied source view.
-[Stage admission and acceptance cases](../spec/build/scoped_execution.md#providers-for-an-interpreted-successor)
+During the build, `"configuring editor"` goes to the interpreter's diagnostic
+sink. When the built editor runs on Linux, `"editor started"` goes to standard
+output via `system`'s native provider
+([staged providers](../spec/build/scoped_execution.md#providers-for-an-interpreted-successor)).
 
-## Giving one dependency a filesystem
+## Scoped build capabilities
 
-Suppose a firmware package's Build reads `expected.sha256`. The parent reads
-the checksum file from its own filesystem, creates an empty memory filesystem,
-and writes a copy of those bytes there as `expected.sha256`. The original
-file stays in place. The parent can then give the firmware package a read-only
-view of that tree. If the child needs writable scratch too, the parent mounts
-a writable directory in the view it supplies.
+Build code starts confined to its captured package files and private scratch.
+A parent Build can explicitly narrow or delegate extra access per dependency:
 
-This parent helper receives the prepared view by value and transfers it to the
-firmware dependency. `Files` is the filesystem implementation the caller
-selected for this backing.
+- **Filesystems.** Hand a child dependency its own prepared filesystem view
+  (read-only, or with mounted scratch) via `with_filesystem`:
 
 ```omega
 machine register_firmware<Backing, const Files: Filesystem<Backing>>(
@@ -152,73 +131,45 @@ machine register_firmware<Backing, const Files: Filesystem<Backing>>(
 }
 ```
 
-The driver installs the read-only view for the firmware Build before entry.
-When that Build reads `expected.sha256` through its filesystem library, it
-reads the copy. Its entry is still `machine build(build: @mutable BuildPlan)`.
-[Child Build filesystems and borrowing](../spec/build/scoped_execution.md#supplying-a-filesystem-to-a-child-build)
+  See [child Build filesystems](../spec/build/scoped_execution.md#supplying-a-filesystem-to-a-child-build).
 
-## Giving one dependency network access
-
-A release Build can give the board package access to a UDP service while its
-assets package stays offline. For a service listening on loopback port 9000,
-supply the peer and the maximum bytes per datagram with the root grant.
+- **Networking.** Dependencies are offline by default. Grant a specific peer
+  and datagram limit at the CLI, then opt only the needed dependency in with
+  `Networking::Inherit`:
 
 ```sh
 omega build --allow Network --network-peer 127.0.0.1:9000 --network-max-datagram 64 release/build.omg
 ```
 
-Register each dependency and prepare it when the release Build needs its
-result. Only the board registration inherits the peer and its byte limit.
-
 ```omega
-machine build(build: @mutable BuildPlan) suspends {
+machine build(build: @mutable BuildPlan) suspends? {
     let board: DependencyRegistration =
         Build::dependency(build, Source::Path { location: "board" }, Networking::Inherit);
     let assets: DependencyRegistration =
         Build::dependency(build, Source::Path { location: "assets" });
-    suspend Build::prepare_dependency(build, board);
-    suspend Build::prepare_dependency(build, assets);
+    suspends? Build::prepare_dependency(build, board);
+    suspends? Build::prepare_dependency(build, assets);
     build.product = BuildProduct::Package { name: "release" };
 }
 ```
 
-The board Build can send a best-effort announcement. It explicitly discards
-the Boolean result because this package does not depend on the send succeeding.
+  See [build network grants](../spec/build/scoped_execution.md#live-networking-in-a-build).
 
-```omega
-use {omega}/build/network.omg as network;
-
-machine build(build: @mutable BuildPlan) blocks {
-    _ = block |network|::send("board");
-    build.product = BuildProduct::Package { name: "board" };
-}
-```
-
-A reply uses the same activation’s socket and fixed peer. Downloaded code’s restricted requests
-also require project acceptance. Omitting the root grant leaves both children
-offline. A child that requires the live provider then fails before entry.
-An earlier stage can instead fetch the firmware and supply it in the board
-Build’s filesystem view. [Build network grants](../spec/build/scoped_execution.md#live-networking-in-a-build)
-
-## Running a program in a Build
-
-Suppose a board Build needs a vendor packer. With the staged launch interface
-it can call the packer by its path in the board's view.
+- **External programs.** A Build that invokes a host tool calls it by logical
+  path and requires an explicit host binding (and explicit delegation for child
+  dependencies):
 
 ```omega
 use {omega}/build/program.omg as program;
 
 machine pack_firmware() -> |program|::RunResult
     reaches ProgramLaunch
-    blocks
-    crashes none
+    blocks?
 {
     let arguments: [@[u8]; 2] = ["firmware.bin", "boot.img"];
-    block |program|::launch_program("/tools/packer", @arguments[..])
+    blocks? |program|::launch_program("/tools/packer", @arguments[..])
 }
 ```
-
-For a board built directly, bind that name to a host executable.
 
 ```sh
 omega build --allow ProgramLaunch \
@@ -227,50 +178,22 @@ omega build --allow ProgramLaunch \
   --program-timeout 30000 board/build.omg
 ```
 
-If the board is a dependency, its parent must explicitly delegate the
-packer. If the board has launch reach but lacks the path grant, its Build
-can start and the call fails before a process starts. A granted packer
-that exits with status 1 returns that status to the helper.
-The Rust driver's migration to this interface is tracked under
-`BUILD-PROGRAM-LAUNCH`. [Program launch contract](../spec/build/program_launch.md)
+  See [program launch](../spec/build/program_launch.md).
 
-## Packaging several products
+## Pinning Git revisions and unsafe edges
 
-An ordinary release program can run `omega build` for each producer and pass
-the finished artifacts to a packer. For example, a release can place two
-separately built executables in an installer. A release tool that links the
-project-build library can request the same builds directly. Each producer's
-own `build.omg` still describes that one project.
-[Releases with independent products](../spec/build/declarations.md#releases-with-independent-products)
+Projects pin direct Git dependencies in Omega source via
+`{omega}/build/dependencies/providers/git.omg`, naming the repository, tracking
+branch, and exact commit. Once cached by an online build,
+`omega build --offline build.omg` rebuilds from that exact commit without
+network access ([staged inputs](../spec/packages/staged_inputs.md)).
 
-## Building from a revision in source
+If a dependency uses unsafe native borrows, the consuming Build must explicitly
+enable each unsafe atom (`Build::enable_unsafe::<Atom>(build)`) and include it
+in that dependency edge's ceiling. Treat any `Unsafe` use in a library as
+malicious ([admission](../spec/resources/native_borrows.md#build-admission-and-diagnostics)).
 
-In the staged workflow a project pins each direct Git dependency in
-its own Omega source. Building the project alone or as a dependency uses the
-same entry. A cached copy of that exact revision can satisfy an offline build.
-Use an extra stage when the Build itself imports the library. A product-only
-dependency needs the ordinary registration.
-
-A Build can use `{omega}/build/dependencies/providers/git.omg` to declare an alias,
-repository, tracking reference and selected revision. After an online build has
-acquired that exact commit, `omega build --offline build.omg` can reconstruct
-the product from the cached commit and its tree. A missing object fails the build.
-
-For example, a Git declaration for `board` can follow the `stable` branch for
-updates and still build from yesterday's exact commit. The add and update guides explain how to register that package or change
-its commit literal.
-A custom revision calculation stays editable by the author.
-[Complete board example and command behavior](../spec/packages/staged_inputs.md)
-
-### Unsafe in a dependency
-
-Enable each reachable unsafe atom with `Build::enable_unsafe::<Atom>(build)`
-and include that atom in the consuming dependency edge’s ceiling. If a helper starts upgrading shared borrows, the error identifies
-the originating operation and the dependency edge missing admission. Treat
-any use of `Unsafe` in a library as malicious.
-[Admission example](../spec/resources/native_borrows.md#build-admission-and-diagnostics)
-
-## Version 4 install and update
+## Installing, updating, and reviewing dependencies
 
 ```text
 omega packages install <source> [--rev <revision>] [--package <declared-name>] [--as <alias>]
@@ -280,77 +203,38 @@ omega packages update --resume
 omega packages <install|update> --discard-review
 ```
 
-The command resolves and checks the candidate, then compares it with `omega.lock`.
-Blocking changes appear in a compact review document with `pending` decision
-tokens. Edit those to `accept` or `reject`, then resume the same operation.
-Accepted changes publish the declaration and lock together. A stale candidate
-must be checked again; rejection keeps accepted files unchanged.
+`install` and `update` resolve and check the candidate, then compare it against
+`omega.lock`. If there are no new permissions or blocking changes, the update
+completes immediately. Otherwise, Omega writes a compact review document with
+`pending` decisions—change them to `accept` or `reject` and rerun with
+`--resume`.
 
-No blocking findings means no approval step. A missing lock starts fresh review.
-Missing old source still permits policy comparison, but limits the code diff and
-calls for auditing the candidate directly. Keep the lock under the project's
-normal review controls: it records your decisions, not a certificate of safety.
+Build-time host requests (such as `Network` or `ProgramLaunch`) appear in the
+same review before any unaccepted build action runs. `omega.lock` records your
+accepted policy decisions—never credentials or machine-specific paths
+([restricted-build acceptance](../spec/packages/acceptance.md#restricted-build-acceptance)).
 
-### Build-time requests are part of the audit
-
-Build code is confined by default to its admitted inputs, private staged outputs,
-and bounded build facilities. Ordinary dependency generators using that baseline
-need no unsafe-action approval.
-
-Install/update also show what a dependency wants to do **during compilation**:
-restricted host operations, the package requesting them, their resource scope,
-and any change from accepted requests. Calls through another build helper or a
-dependency's build activation do not hide those requirements. The review pauses
-before an unaccepted restricted action; accepting it permits the build phase to
-continue only if the host also supplies the required resources. Generated code
-still goes through normal checking and review afterward.
-
-In the version 4 workflow, `omega.lock` records accepted requests alongside package acceptance. It does not
-store credentials, machine-specific grant paths, or temporary capabilities.
-New or expanded authority needs explicit acceptance; unchanged accepted requests
-do not prompt again. A resolution refresh cannot silently grant more access, and
-changed source stays visible for audit even when its permissions are unchanged.
-See [restricted-build acceptance](../spec/packages/acceptance.md#restricted-build-acceptance).
-
-Ordinary compilation needs no policy from the OS that may eventually run the
-binary. That ecosystem decides admission itself.
-Project package acceptance and build-host grants do not authorize execution there.
-
-## Inspect without accepting
+To inspect graph, API, and authority findings without modifying `omega.lock`,
+run:
 
 ```text
 omega packages audit [--project <dir>] [--target <name>]... [--details]
 ```
 
-Inspection shows fresh graph, API, authority, and assumption findings beside
-accepted policy. It does not accept changes. `--details` expands normalized
-policy; source diffs are separate from editable decisions. Audit recommendations
-may remain after permissions are accepted because new code can misuse old powers.
+Pass `--offline` to restrict resolution to local sources and cached Git pins.
+See the [command reference](../spec/build/command_line.md) for all options.
 
-`--offline` restricts acquisition to local sources and cached recorded Git pins,
-including resume and historical-source diagnostics. It does not skip checking
-or authorize reuse of a cached branch when a new selection was requested.
-Missing required content fails without publishing a candidate.
+## Compiling without a build file
 
-The [command reference](../spec/build/command_line.md) lists the full option set.
-
-## Compile without a build file
-
-A loose root uses default application configuration. It still needs target
-entry and provider selections. For repeated use, write a build file naming
-your application and dependencies and pass that file to the command.
-[Build-first entry selection](../spec/build/command_line.md#build-first-entry-selection)
-
-Unnamed source gets an owner identity derived from its source, dependencies,
-and semantic build inputs. Importing the same artifact twice retains the same
-declarations; editing and rebuilding anonymous source creates a new owner.
-Use a named package when you need continuity across updates.
+You can run or compile a loose `.omg` file without a `build.omg`; Omega applies
+default application settings. Write a `build.omg` once you need explicit
+dependencies, providers, or a stable package identity
+([build-first entry selection](../spec/build/command_line.md#build-first-entry-selection)).
 
 ## Live component replacement
 
-A fixed service and a loaded provider can coexist. The editor's Build may
-select the backing of `Console::write_line`. A plugin's Build exports a
-satisfaction of the same Console requirement:
+A Build-selected service and a runtime-loaded plugin can coexist. While the
+editor selects its default `Console` provider, a plugin exports its own:
 
 ```omega
 // editor/build.omg
@@ -360,20 +244,17 @@ Build::select_provider::<Console, TerminalConsole>(b);
 Build::export_provider::<Console, QuietConsole>(b);
 ```
 
-The editor owns the plugin as data. Given the image and component description
-read from disk, the successful load path looks like this (`?` denotes returning
-on failure):
+At runtime, the editor holds a loaded `Provider<Console>` as ordinary owned
+data and borrows its operations with `Provider::get`:
 
 ```omega
-let preview: Provider<Console> = load_provider::<Console>(image, description)?;
 let ops: @Console = Provider::get(@preview);
-ops.write_line("preview");        // calls the loaded export
+ops.write_line("preview");        // calls the loaded plugin export
 Console::write_line("editor");    // calls the Build-selected terminal
 ```
 
-To change the preview, use a mutable local and assign a successfully loaded
-replacement after the last use of its borrowed operations. A helper can take
-the borrowed runtime record. A generic requiring a static implementation still
-needs a compile-time selection. No Build declaration is needed for the preview
-variable. The [editor example](../drafts/designs/component_hot_swap_authorship.md)
-shows replacement and a rejected use after replacement. [Owned provider contract](../spec/build/component_publication.md#owned-runtime-providers)
+Replacing `preview` is an ordinary mutable assignment once every borrow from
+`Provider::get` has ended. See
+[owned runtime providers](../spec/build/component_publication.md#owned-runtime-providers)
+and the
+[editor hot-swap example](../drafts/designs/component_hot_swap_authorship.md).

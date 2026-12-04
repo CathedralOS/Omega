@@ -1,0 +1,2 @@
+machine width(a:@[u16])->u8 {42}
+        machine main()->u8 {width("ab")}

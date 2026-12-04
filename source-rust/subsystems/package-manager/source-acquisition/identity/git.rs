@@ -20,7 +20,6 @@ use super::resolution::SourceLineageFamily;
 use super::{
     ExternalLocalLineage, IdentityError, WorkspaceMemberLineage, hash_field, hash_optional_field,
 };
-use sha2::Sha256;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SourceLineage {
@@ -71,7 +70,7 @@ impl SourceLineage {
     }
 
     #[doc(hidden)]
-    pub fn hash_canonical(&self, hasher: &mut Sha256) {
+    pub fn hash_canonical(&self, hasher: &mut blake3::Hasher) {
         match self {
             Self::GitHub(lineage) => {
                 hash_field(hasher, b"github");

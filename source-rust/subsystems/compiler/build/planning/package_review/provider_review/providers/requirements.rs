@@ -30,6 +30,7 @@ impl PolicySource<'_> {
         requirement_owner: PackageReviewNominalIdentity,
         expected_service: Option<&review_evidence::record::PackageReviewServiceIdentity>,
         declarations: &AcceptedDeclarations<'_>,
+        shared_by_instances: bool,
     ) -> Result<(PackagePolicyServiceMethod, PackagePolicyCallable), Vec<Diagnostic>> {
         let owner = boundary
             .owning_service
@@ -65,7 +66,18 @@ impl PolicySource<'_> {
             .map(|service| declarations.surface_service_name(*service))
             .collect::<Result<Vec<_>, _>>()?;
         surface_reach.sort_unstable();
-        let ceiling_matches = surface_reach == method.service_reach;
+        // A generic method's schema names its reach over the method's own
+        // parameters. The checked instance reaches that row at its arguments.
+        let ceiling_matches = match source_compiler::representations::source_state::service_declarations::projection::closed_requirement_service_reach_names(
+            self.typed(),
+            signature.symbol,
+        ) {
+            Some(names) => {
+                let (declared, applied) = names.map_err(unavailable)?;
+                declared == method.service_reach && applied == surface_reach
+            }
+            None => surface_reach == method.service_reach,
+        };
 
         let invocation_contract = declarations
             .accepted
@@ -97,7 +109,7 @@ impl PolicySource<'_> {
             || !method.termination_premises.is_empty()
         {
             return Err(unavailable(
-                "the selected requirement's complete published contract",
+                "the selected requirement's complete exported contract",
             ));
         }
         let declared_signature = if let Some(application) = self
@@ -166,11 +178,28 @@ impl PolicySource<'_> {
                 signature.return_type.is_valid().then_some(result.as_str()),
                 private_owner,
             )?;
+            // Several checked instances of one generic method publish one
+            // method. Each instance is checked above on its own closed types;
+            // the method they share is the declared signature in the same
+            // applied trait scope, with the method's own parameters left open.
+            let (published, types, result) = if shared_by_instances {
+                let (types, result, _) = self
+                    .typed()
+                    .exact_requirement_definition_types(
+                        &scope,
+                        declared_signature,
+                        self.sources().exact_toolchain_sources(),
+                    )
+                    .ok_or_else(|| unavailable("the selected requirement's exact signature"))?;
+                (declared_signature, types, result)
+            } else {
+                (signature, types, result)
+            };
             let parameters = self.scoped_requirement_parameters(
-                signature, &types,
+                published, &types,
                 review_evidence::record::PackageReviewSemanticDependencyExposure::PrivateImplementation,
             )?;
-            let result = signature.return_type.is_valid().then_some(
+            let result = published.return_type.is_valid().then_some(
                 review_evidence::record::PackageReviewTypeIdentity { canonical: result },
             );
             (parameters, result, count)
@@ -184,7 +213,7 @@ impl PolicySource<'_> {
         let invocation_authority = callable
             .declared_synchronous_invocations
             .clone()
-            .ok_or_else(|| unavailable("the selected requirement's synchronous entry ceiling"))?;
+            .ok_or_else(|| unavailable("the selected requirement's synchronous entry limit"))?;
         let arguments = |receiver: Option<&service_surface::ServiceReceiverApplication>| {
             receiver
                 .into_iter()
@@ -576,7 +605,7 @@ impl PolicySource<'_> {
         };
         if !declarations.has_authored_reach(signature.symbol) {
             return Err(unavailable(
-                "the boundary requirement's authored service ceiling",
+                "the boundary requirement's declared service limit",
             ));
         }
         let declared_reach =

@@ -157,20 +157,26 @@ machine OmegaSourceSet::valid(@mutable self, source: @[u8]) -> i32 {
     }
 }
 
-// Source ranges, rather than parser visitation order, retain the owner of every
-// type, call, field and import. A byte at a unit's end belongs to no token.
+// Validation orders the disjoint, half-open source intervals by their start.
+// Empty units and gaps carry no source identity.
 machine OmegaSourceSet::unit_at(@mutable self, offset: i32) -> i32 {
-    transition true { true -> unit(0) }
-    machine unit(index: i32) {
-        transition index < self.unit_count {
-            true -> contains(index, self.units[index])
+    transition true { true -> locate(0, self.unit_count) }
+    machine locate(low: i32, high: i32) {
+        transition low < high {
+            true -> inspect(low, high, (low + high) / 2)
             _ -> return -1
         }
     }
-    machine contains(index: i32, row: OmegaSourceUnit) {
-        transition (offset >= row.start) && (offset < row.end) {
-            true -> return index
-            _ -> unit(index + 1)
+    machine inspect(low: i32, high: i32, middle: i32) {
+        transition offset < self.units[middle].start {
+            true -> locate(low, middle)
+            _ -> check_end(high, middle)
+        }
+    }
+    machine check_end(high: i32, middle: i32) {
+        transition offset < self.units[middle].end {
+            true -> return middle
+            _ -> locate(middle + 1, high)
         }
     }
 }

@@ -2,6 +2,7 @@
 use super::TerminalInstance;
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::structural_inputs::byte_arrays::byte_array_length;
+use crate::boundary::values::aggregates::result_cases;
 use crate::boundary::values::{
     StructuralByteSequenceRuntimeField, StructuralFieldNamespace, StructuralRuntimePlace,
     TerminalStructuralValue,
@@ -437,9 +438,7 @@ fn observe_case(
     let scalar = scalar.clone();
     let actual_stored = *actual_stored;
     let declaration = execution.structural_declaration(value.structural_type)?;
-    let StructuralTypeShape::Sum { cases } = &declaration.shape else {
-        return Err(malformed().into());
-    };
+    let cases = result_cases(&declaration.shape).ok_or(malformed())?;
     let declaration = terminal_psi::find_structural_case(cases, selected)
         .and_then(|case| case.fields.iter().find(|candidate| candidate.id == *field))
         .ok_or(malformed())?;

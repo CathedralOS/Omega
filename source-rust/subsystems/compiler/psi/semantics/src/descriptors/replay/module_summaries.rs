@@ -14,7 +14,7 @@
 //! takes another reference rather than copying the summary.
 
 use super::engine::Summary;
-use crate::descriptors::descriptor_results::DescriptorSlotKind;
+use crate::descriptors::descriptor_results::{DescriptorPosition, DescriptorSlotKind};
 use crate::module_analyses::{DescriptorRowView, RowFamilyIdentity};
 use semantic_vocabulary::MachineId;
 use std::sync::{Arc, OnceLock};
@@ -38,6 +38,7 @@ pub(crate) struct ReusableSummaries {
     machines: Vec<MachineId>,
     dynamic: Vec<MachineId>,
     published: Vec<OnceLock<PublishedSummary>>,
+    validated_graphs: Vec<OnceLock<Option<Arc<[DescriptorPosition]>>>>,
 }
 
 pub struct ModuleSummaries<'m> {
@@ -51,6 +52,7 @@ pub struct ModuleSummaries<'m> {
     /// Sorted: machines whose bodies make a dynamic call.
     dynamic: Vec<MachineId>,
     published: Vec<OnceLock<PublishedSummary>>,
+    validated_graphs: Vec<OnceLock<Option<Arc<[DescriptorPosition]>>>>,
 }
 
 pub(crate) struct PublishedSummary {
@@ -88,6 +90,7 @@ impl<'m> ModuleSummaries<'m> {
         machines.sort_unstable();
         machines.dedup();
         let published = machines.iter().map(|_| OnceLock::new()).collect();
+        let validated_graphs = machines.iter().map(|_| OnceLock::new()).collect();
         Self {
             types,
             nominal_calls,
@@ -95,6 +98,7 @@ impl<'m> ModuleSummaries<'m> {
             machines,
             dynamic,
             published,
+            validated_graphs,
         }
     }
 
@@ -114,6 +118,7 @@ impl<'m> ModuleSummaries<'m> {
             machines: self.machines,
             dynamic: self.dynamic,
             published: self.published,
+            validated_graphs: self.validated_graphs,
         }
     }
 
@@ -165,6 +170,7 @@ impl<'m> ModuleSummaries<'m> {
                 for (rank, slot) in carried.published.iter_mut().enumerate() {
                     if invalidated[rank] {
                         *slot = OnceLock::new();
+                        carried.validated_graphs[rank] = OnceLock::new();
                     }
                 }
             }
@@ -176,6 +182,7 @@ impl<'m> ModuleSummaries<'m> {
             machines: carried.machines,
             dynamic: carried.dynamic,
             published: carried.published,
+            validated_graphs: carried.validated_graphs,
         }
     }
 
@@ -234,6 +241,20 @@ impl<'m> ModuleSummaries<'m> {
     pub(crate) fn publish(&self, machine: MachineId, entry: PublishedSummary) {
         if let Some(slot) = self.rank(machine).and_then(|rank| self.published.get(rank)) {
             let _ = slot.set(entry);
+        }
+    }
+
+    pub(crate) fn validated_graph_or_init(
+        &self,
+        machine: MachineId,
+        compute: impl FnOnce() -> Option<Vec<DescriptorPosition>>,
+    ) -> Option<Arc<[DescriptorPosition]>> {
+        let slot = self
+            .rank(machine)
+            .and_then(|rank| self.validated_graphs.get(rank));
+        match slot {
+            Some(cell) => cell.get_or_init(|| compute().map(Arc::from)).clone(),
+            None => compute().map(Arc::from),
         }
     }
 }

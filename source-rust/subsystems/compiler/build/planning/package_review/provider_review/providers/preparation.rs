@@ -1,5 +1,5 @@
-//! Gather authored provider declarations and validate each provider row against
-//! its target boundary requirement and checked realization.
+//! Collect authored provider declarations and validate each method row against
+//! its boundary requirement and checked implementation.
 
 use super::crash_and_callables::crash_routes_within;
 use super::projection::{PreparedProvider, PreparedRow};
@@ -111,8 +111,7 @@ impl PolicySource<'_> {
         }
         let mut authored = Vec::new();
         for supply in supplies {
-            // Individual source requirements and numeric operators have different
-            // settlement paths; only a schema supply can match this plan key.
+            // Skip non-boundary traits; only boundary schemas match provider plans.
             if source
                 .trait_definition_by_symbol(supply.slot)
                 .is_none_or(|d| !d.is_boundary)
@@ -288,12 +287,10 @@ impl PolicySource<'_> {
             {
                 Ok(index) => index,
                 Err(_) => {
-                    // Unreached generic boundary requirements (such as an uncalled
-                    // generic method on a selected provider) have no monomorphized
-                    // realization in Terminal Psi and are omitted from closed
-                    // provider plans by `logical_providers`. Verify the omitted
-                    // entry is genuinely an uninstantiated generic template with no
-                    // required instances or checked candidates for this provider.
+                    // Uncalled generic boundary methods have no monomorphized
+                    // implementation in Terminal Psi and are omitted by
+                    // `logical_providers`. Confirm the missing row is an unused
+                    // generic template with no required instances or candidates.
                     if !canonical.contains("$T") {
                         return Err(unavailable("one selected row for the exact service method"));
                     }
@@ -308,10 +305,10 @@ impl PolicySource<'_> {
                                     == method.requirement_owner_package_identity)
                                 .then_some(symbol)
                         })
-                        .ok_or_else(|| unavailable("one exact authored service requirement"))?;
+                        .ok_or_else(|| unavailable("a single declared service requirement"))?;
                     let (_, signature) = signatures
                         .remove(&omitted_symbol)
-                        .ok_or_else(|| unavailable("one exact authored service requirement"))?;
+                        .ok_or_else(|| unavailable("a single declared service requirement"))?;
                     let has_required_instance = module
                         .interfaces
                         .provider_instance_requirements
@@ -338,90 +335,123 @@ impl PolicySource<'_> {
                 }
             };
             let selected = &provider_rows[index];
-            let &[(boundary_id, candidate)] = selected.candidates.as_slice() else {
+            let mut selected_method = None;
+            let mut retired = None;
+            for &(boundary_id, candidate) in &selected.candidates {
+                let index = declarations
+                    .boundaries
+                    .binary_search_by_key(&boundary_id, |boundary| boundary.id)
+                    .map_err(|_| unavailable("the accepted service requirement contract"))?;
+                let boundary = declarations.boundaries[index];
+                let service_id = boundary
+                    .owning_service
+                    .ok_or_else(|| unavailable("the accepted requirement's service"))?;
+                let original = declaration_symbols
+                    .get(boundary.id)
+                    .ok_or_else(|| unavailable("the accepted requirement's source declaration"))?;
+                let application = source.closed_requirement_application(*original);
+                let template = application.map_or(*original, |closed| closed.template);
+                let (declaring, signature) = signatures
+                    .get(&template)
+                    .copied()
+                    .ok_or_else(|| unavailable("a single declared service requirement"))?;
+                if retired.is_some_and(|known| known != template) {
+                    return Err(unavailable("a single declared service requirement"));
+                }
+                retired = Some(template);
+                let owner = declaring.declaration;
+                let expected_service = if owner.is_boundary {
+                    self.effect_identity(declaring)?
+                } else {
+                    receiver_identity.clone()
+                };
+                if source.trait_requirement_callable_identity_text(owner, signature) != canonical
+                    || source.trait_declaration_path(owner) != method.requirement_owner
+                    || source.symbols.symbol_package_identity(owner.symbol)
+                        != method.requirement_owner_package_identity
+                    || declarations.service(service_id)?.identity != expected_service
+                {
+                    return Err(unavailable(
+                        "the selected method's exact declaring receiver",
+                    ));
+                }
+                let checked_signature = if let Some(closed) = application {
+                    let local_parameters = source.state_signature_type_parameters(signature);
+                    let retained_local_arguments = all_local_arguments_retained(
+                        closed.local_arguments.len(),
+                        local_parameters.iter(),
+                    );
+                    if closed.declaring_trait != owner.symbol
+                        || !source
+                            .requirement_application_matches_contract_scope(*original, declaring)
+                        || (!closed.local_arguments.is_empty() && !retained_local_arguments)
+                    {
+                        return Err(unavailable("the selected provider's exact applied method"));
+                    }
+                    // When multiple instantiations share a plan row, record the
+                    // generic method's declared signature instead of one instance.
+                    if selected.candidates.len() > 1
+                        && !closed.local_arguments.is_empty()
+                        && declaring.keeps_declared_signatures(source)
+                    {
+                        signature
+                    } else {
+                        closed.signature
+                    }
+                } else if declaring.keeps_declared_signatures(source) {
+                    signature
+                } else {
+                    return Err(unavailable(
+                        "the selected provider's applied requirement signature",
+                    ));
+                };
+                let requirement = self.nominal(signature.symbol)?;
+                let row = self.prepare_row(
+                    declarations,
+                    canonical,
+                    signature.service_reach_is_installation_bound,
+                    candidate,
+                    boundary,
+                    requirement.clone(),
+                )?;
+                let (projected, _) = self.checked_method(
+                    checked_signature,
+                    boundary,
+                    method,
+                    &plan.schema,
+                    requirement,
+                    self.nominal(owner.symbol)?,
+                    Some(&expected_service),
+                    declarations,
+                    selected.candidates.len() > 1
+                        && application.is_some_and(|closed| !closed.local_arguments.is_empty()),
+                )?;
+                // Multiple generic instantiations map to one schema method;
+                // ensure they match and record the row once.
+                match &selected_method {
+                    None => selected_method = Some((projected, row)),
+                    Some((first, first_row)) if *first == projected && *first_row == row => {}
+                    Some(_) => {
+                        return Err(unavailable(
+                            "one complete checked installation for the selected provider",
+                        ));
+                    }
+                }
+                review.boundaries.push(boundary.id);
+                review.services.push(service_id);
+                review.services.extend(&boundary.published_service_ceiling);
+                review
+                    .services
+                    .extend(&boundary.published_synchronous_entries);
+            }
+            let (Some((projected, row)), Some(template)) = (selected_method, retired) else {
                 return Err(unavailable(
                     "one complete checked installation for the selected provider",
                 ));
             };
-            let index = declarations
-                .boundaries
-                .binary_search_by_key(&boundary_id, |boundary| boundary.id)
-                .map_err(|_| unavailable("the accepted service requirement contract"))?;
-            let boundary = declarations.boundaries[index];
-            let service_id = boundary
-                .owning_service
-                .ok_or_else(|| unavailable("the accepted requirement's service"))?;
-            let original = declaration_symbols
-                .get(boundary.id)
-                .ok_or_else(|| unavailable("the accepted requirement's source declaration"))?;
-            let application = source.closed_requirement_application(*original);
-            let template = application.map_or(*original, |closed| closed.template);
-            let (declaring, signature) = signatures
-                .remove(&template)
-                .ok_or_else(|| unavailable("one exact authored service requirement"))?;
-            let owner = declaring.declaration;
-            let expected_service = if owner.is_boundary {
-                self.effect_identity(declaring)?
-            } else {
-                receiver_identity.clone()
-            };
-            if source.trait_requirement_callable_identity_text(owner, signature) != canonical
-                || source.trait_declaration_path(owner) != method.requirement_owner
-                || source.symbols.symbol_package_identity(owner.symbol)
-                    != method.requirement_owner_package_identity
-                || declarations.service(service_id)?.identity != expected_service
-            {
-                return Err(unavailable(
-                    "the selected method's exact declaring receiver",
-                ));
-            }
-            let checked_signature = if let Some(closed) = application {
-                let local_parameters = source.state_signature_type_parameters(signature);
-                let retained_local_arguments = all_local_arguments_retained(
-                    closed.local_arguments.len(),
-                    local_parameters.iter(),
-                );
-                if closed.declaring_trait != owner.symbol
-                    || !source.requirement_application_matches_contract_scope(*original, declaring)
-                    || (!closed.local_arguments.is_empty() && !retained_local_arguments)
-                {
-                    return Err(unavailable("the selected provider's exact applied method"));
-                }
-                closed.signature
-            } else if declaring.keeps_declared_signatures(source) {
-                signature
-            } else {
-                return Err(unavailable(
-                    "the selected provider's applied requirement signature",
-                ));
-            };
-            let requirement = self.nominal(signature.symbol)?;
-            let row = self.prepare_row(
-                declarations,
-                canonical,
-                signature.service_reach_is_installation_bound,
-                candidate,
-                boundary,
-                requirement.clone(),
-            )?;
-            let (projected, _) = self.checked_method(
-                checked_signature,
-                boundary,
-                method,
-                &plan.schema,
-                requirement,
-                self.nominal(owner.symbol)?,
-                Some(&expected_service),
-                declarations,
-            )?;
+            signatures.remove(&template);
             projected_methods.push(projected);
             rows.push(row);
-            review.boundaries.push(boundary.id);
-            review.services.push(service_id);
-            review.services.extend(&boundary.published_service_ceiling);
-            review
-                .services
-                .extend(&boundary.published_synchronous_entries);
         }
         if !signatures.is_empty() || projected_methods.len() != provider_rows.len() {
             return Err(unavailable("one selected row for the exact service method"));
@@ -475,17 +505,16 @@ impl PolicySource<'_> {
         while let Some(receipt) = self
             .typed()
             .machine_instantiation(realization)
-            .map_err(|_| unavailable("the selected provider's authored declaration"))?
+            .map_err(|_| unavailable("the selected provider's declaration"))?
         {
             if seen.contains(&realization) {
-                return Err(unavailable("a non-cyclic authored provider realization"));
+                return Err(unavailable("a non-cyclic provider realization"));
             }
             seen.push(realization);
             realization = receipt.template();
         }
-        // The selected method publishes both ceilings. The exact checked
-        // realization may use a subset of each, regardless of whether the
-        // reach ceiling is fixed or settled at installation.
+        // Allow the implementation to use any subset of the boundary's
+        // declared service reach and synchronous-entry ceilings.
         let outside_reach = reach
             .iter()
             .chain(&body.contract.published_service_ceiling)
@@ -509,9 +538,8 @@ impl PolicySource<'_> {
             .as_ref()
             .ok_or_else(|| unavailable("the selected provider's checked boundary declaration"))?
             .source;
-        // An unconditional route covers its whole cause, including narrower body
-        // guards. A guarded route covers a body guard only when it states the
-        // same predicate over the same formal positions.
+        // An unconditional crash route covers any narrower body guard for that
+        // cause; a guarded route covers only a matching predicate on the same params.
         let outside_crash = !crash_routes_within(body, boundary);
         if outside_reach
             || outside_invocations
@@ -521,7 +549,7 @@ impl PolicySource<'_> {
             || ((may_block || body.contract.published_may_block) && !ceiling.published_may_block)
         {
             return Err(unavailable(
-                "provider effects within the selected requirement's checked ceiling",
+                "provider effects within the selected requirement's checked limit",
             ));
         }
         Ok(PreparedRow {

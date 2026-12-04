@@ -23,10 +23,14 @@ pub(crate) fn emit(
     if scalar.as_checking() != ScalarType::Integer(guard.count_type) {
         return Err(SelectedInstructionError::custody());
     }
-    let provenance = || SelectedInstructionProvenance {
-        operations: vec![operation],
-        values: vec![count],
-        ..Default::default()
+    let provenance = || {
+        SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                operations: vec![operation],
+                values: vec![count],
+                ..Default::default()
+            },
+        )
     };
     let bound = instruction_scratch(builder, 0, IntegerSign::Unsigned)?;
     builder.registers[bound.0 as usize].scalar_type = scalar.as_checking();

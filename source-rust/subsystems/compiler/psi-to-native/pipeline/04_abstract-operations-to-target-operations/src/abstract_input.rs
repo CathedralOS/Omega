@@ -32,19 +32,17 @@ mod error {
         PropositionCodec(CodecError),
         FactIndex(optimization_unit::AcceptedObligationFactIndexError),
         MissingStructuralCatalogMachine(MachineId),
-        /// The input came from Psi the host admitted only for contained
-        /// interpretation. Optimization and target lowering need producer trust.
+        /// Input came from Psi accepted only for sandboxed interpretation;
+        /// optimization and native lowering require producer trust.
         ProducerTrustRequired,
-        /// An evidence seal does not match the obligation it names at this
-        /// site: its parts changed after sealing, the operation or terminator
-        /// is not in the module, or the module's own goal there differs from
-        /// the sealed goal.
+        /// An evidence seal disagrees with the check at this site: its fields
+        /// changed, the site is missing, or the module's goal differs.
         EvidenceSealMismatch {
             machine: MachineId,
             site: terminal_psi::ExecutionSite,
             obligation: ObligationId,
         },
-        /// An evidence seal names no accepted operation obligation of the unit.
+        /// An evidence seal names no accepted check in the unit.
         UnattachedEvidenceSeal {
             machine: MachineId,
             obligation: ObligationId,
@@ -88,8 +86,8 @@ use optimization_unit::{AcceptedObligationFact, PsiOptimizationUnit};
 use std::collections::BTreeSet;
 use verified_optimization_input::VerifiedPsiOptimizationInput;
 
-/// Build the unit target lowering reads and pair the unchanged plan with the
-/// facts that admitted it.
+/// Builds the optimization unit for target lowering and returns the unchanged
+/// plan paired with its lowering facts.
 pub(crate) fn admit_abstract_body(
     input: VerifiedPsiOptimizationInput,
     selections: &optimization_core::OptimizationSelections,
@@ -139,15 +137,10 @@ fn build_unit(
     )?)
 }
 
-/// The census that `wiki/drafts/designs/check_on_lowered_form.md` asks for
-/// before route one: how many obligations the product accepts, and how many of
-/// those carry evidence. It prints one line per kind of owning Terminal
-/// operation and reads only what this stage already built, so verdicts and
-/// artifacts are unchanged. "Evidence" means a nonzero proof-bundle
-/// fingerprint on the accepted fact; a reconstructed goal is counted apart
-/// because it states the obligation without proving it. A call's `requires`
-/// obligations travel on the call and never become accepted facts here, so
-/// they are counted as carried, with the callee's source-checked `requires`.
+/// Prints a per-operation census of accepted checks and how many carry proof
+/// evidence (a nonzero fingerprint), for `check_on_lowered_form.md`. Reads
+/// only already-built data without changing verdicts or outputs. Call
+/// `requires` stay on calls and are tallied separately as `carried`.
 fn product_obligation_census(
     module: &terminal_psi::TerminalModule,
     facts: &[AcceptedObligationFact],
@@ -178,7 +171,7 @@ fn product_obligation_census(
         }
     }
     owners.sort_unstable();
-    // ponytail: string-keyed tally, measurement output only; never feeds a decision.
+    // Measurement output only; never feeds a compiler decision.
     let mut kinds: BTreeMap<&'static str, [usize; 3]> = BTreeMap::new();
     for fact in facts {
         let kind = match fact.owner {
@@ -204,9 +197,8 @@ fn product_obligation_census(
         "product_obligation_census kind=CallRequires carried={carried_requires} \
          accepted=0 with_evidence=0 callee_source_checked_requires={source_checked_requires}\n"
     ));
-    // The whole-module count: accepted facts that carry a checked evidence
-    // seal, with their denominator. Only a module from the lowered-form route
-    // arrives with seals; every other module reports zero.
+    // Whole-module summary of accepted checks with evidence seals (only
+    // lowered-form modules carry seals; others report zero).
     let sealed = facts
         .iter()
         .filter(|fact| fact.proof_bundle_fingerprint != [0; 32])
@@ -229,9 +221,8 @@ fn source_checked_obligation_facts(
     let attached: Vec<AtomicBool> = (0..seals.len()).map(|_| AtomicBool::new(false)).collect();
 
     let process_function = |function: &optimization_unit::PsiOptimizationFunction| -> Result<Vec<AcceptedObligationFact>, AbstractInputError> {
-        // Pre-index the two kinds of nodes that operation-level facts inspect
-        // once per function so fact construction is O(F log N) instead of
-        // scanning all block nodes and structural types for every fact.
+        // Index the two operation kinds inspected per fact once per function
+        // so fact building runs in O(F log N) instead of rescanning blocks.
         let mut whole_reps: Vec<(
             (
                 semantic_vocabulary::OperationId,
@@ -436,12 +427,10 @@ fn source_checked_obligation_facts(
                 });
             }
         }
-        // A terminator proves its storage uses at the block, before an edge
-        // is chosen, and its seals name the block. The discriminator a
-        // dispatch reads is shared by every case, so the block owns its
-        // fact. A successor's own structural argument is read only on that
-        // edge: the edge owns the fact and carries the block's seal. Cleanup
-        // rosters are not terminator storage uses and carry no seal.
+        // Terminators prove storage bounds at the block before choosing an
+        // edge, so seals name the block. Discriminator reads belong to the
+        // block; edge arguments belong to each edge (sharing the block's seal).
+        // Cleanup lists are not terminator storage uses and carry no seal.
         for block in &function.blocks {
             for node in &block.nodes {
                 let checked_block = match &node.operation {
@@ -544,16 +533,12 @@ fn source_checked_obligation_facts(
     Ok(facts)
 }
 
-/// The proof-bundle fingerprint of one accepted obligation at its site: zero
-/// when no seal names it, as for every module the current pipeline produces.
+/// Returns the proof-bundle fingerprint for one accepted check at its site, or
+/// zeros if no seal names it.
 ///
-/// A seal is used only after three checks. Its fingerprint must be the
-/// fingerprint of its own parts (goal, hypotheses, certificate). The
-/// operation must be in this module and own this obligation. The goal Terminal
-/// semantics states for that operation must equal the sealed goal. What is
-/// still taken on faith: that the proof kernel accepted the certificate under
-/// those hypotheses, and that the hypotheses held where the obligation sits.
-/// This stage does not re-run the kernel.
+/// Validates three things before accepting a seal: the digest matches its
+/// parts, the site exists and owns the check, and the reconstructed goal
+/// matches the sealed goal. This stage does not re-run the proof kernel.
 fn sealed_fingerprint(
     validator: &terminal_codec::EvidenceSealValidator<'_, '_>,
     attached: &[std::sync::atomic::AtomicBool],

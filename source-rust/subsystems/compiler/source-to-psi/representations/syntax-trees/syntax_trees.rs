@@ -181,6 +181,14 @@ impl SyntaxTrees {
         self.roots.items.len()
     }
 
+    /// Total allocated syntax nodes across the existing arenas without walking the tree.
+    pub fn syntax_node_count(&self) -> usize {
+        self.tables.items.item_count()
+            + self.tables.expressions.expression_count()
+            + self.tables.statements.statement_count()
+            + self.tables.type_references.type_reference_count()
+    }
+
     pub fn extend_from(&mut self, other: &SyntaxTrees) {
         let frontier = self.type_references.supplied_operand_owner_frontier();
         let mut declarations = Vec::with_capacity(other.root_item_count());

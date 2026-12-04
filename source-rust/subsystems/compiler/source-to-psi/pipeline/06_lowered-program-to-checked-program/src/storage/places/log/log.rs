@@ -55,15 +55,19 @@ use super::{Backing, Lineage, Shape, Storage, StorageAddresses, index};
 use crate::refusal;
 use terminal_check_tables::RefusalReason;
 
+/// A possible mutation preserves the requirement that its storage was already initialized.
+pub(super) enum MutationSource {
+    NativeAddress(terminal_semantics::descriptor_lifetimes::DescriptorPosition),
+    BorrowUpgrade,
+    SharedAtomic,
+}
+
 /// What one store put into its place.
 pub(super) enum Stored {
     /// The exact region transferred its value to another owner.
     Vacated,
-    /// An unsafe call may have mutated an existing value. Its previous
-    /// initialization is required independently of the call.
-    MayChange {
-        exposed_at: Option<terminal_semantics::descriptor_lifetimes::DescriptorPosition>,
-    },
+    /// The call may change an existing value without initializing it.
+    MayChange(MutationSource),
     /// Exactly this scalar value.
     Value(ValueId),
     /// An erased scalar field term recorded in `MachineTables::erased_field_terms`.
@@ -79,6 +83,12 @@ pub(super) enum Stored {
     /// exclusively. Only this call may supply the returned leaf identities;
     /// an earlier snapshot never names the contents after it.
     Established,
+    /// A projected call result whose checked `ensures` proves typed value
+    /// identity with an owned or shared invocation argument's pre-call value.
+    /// Pure value projections (fields, sum cases, fixed-array elements, and
+    /// embedded descriptor extents) transfer to the pre-call source;
+    /// referenced storage behind borrows or views never transfers.
+    IdentityTransfer(Lineage),
     /// Elements behind an incoming view may have changed. The descriptor
     /// itself, including its stored length, keeps its reaching value.
     ViewPayload,
@@ -250,6 +260,58 @@ impl<'a> Storage<'a> {
         Ok(log)
     }
 
+    fn check_overlay_constructor(
+        &self,
+        operation: &Operation,
+        fields: &[terminal_psi::RecordFieldInitializer],
+        tables: &MachineTables,
+        concerns: Construct,
+    ) -> Checked<()> {
+        let result = operation
+            .result
+            .structural()
+            .ok_or_else(|| self.foreign(concerns, "record constructor has no result"))?;
+        let Some(application) = self
+            .module
+            .layouts
+            .target_layout_applications
+            .iter()
+            .find(|application| application.record == result.structural_type)
+        else {
+            return Ok(());
+        };
+        let record = self.declaration(application.record, concerns)?;
+        for realization in &application.realizations {
+            let mut groups = terminal_psi::layouts::overlay::OverlayFields::default();
+            groups
+                .add(record, realization)
+                .map_err(|reason| self.unsupported(concerns, reason))?;
+            groups
+                .check_values(|field| {
+                    let RecordFieldValue::Scalar { value, .. } =
+                        &fields.iter().find(|entry| entry.field == field)?.value
+                    else {
+                        return None;
+                    };
+                    let terminal_check_tables::values::ValueOrigin::Operation(producer) =
+                        tables.values.get(*value)?.origin
+                    else {
+                        return None;
+                    };
+                    let (_, bits) = terminal_semantics::scalar_operation_literal(
+                        self.lowered.operation(producer)?,
+                        *value,
+                    )?;
+                    Some(match bits {
+                        semantic_vocabulary::IntegerValue::Signed(value) => value as u128,
+                        semantic_vocabulary::IntegerValue::Unsigned(value) => value,
+                    })
+                })
+                .map_err(|reason| self.unsupported(concerns, reason))?;
+        }
+        Ok(())
+    }
+
     /// The stores an operation makes, with each whole store before its fields.
     fn stored_by(
         &self,
@@ -326,7 +388,7 @@ impl<'a> Storage<'a> {
                 {
                     return Err(self.unsupported(
                         concerns,
-                        "atomic resident requires its checked establishment obligation",
+                        "internal compiler error: atomic variable is missing its initialization proof check",
                     ));
                 }
                 if !event.ordering_is_legal() {
@@ -444,6 +506,9 @@ impl<'a> Storage<'a> {
                 }
             }
             OperationKind::EstablishRecord { fields } => {
+                if !self.field_overlaps.is_empty() {
+                    self.check_overlay_constructor(operation, fields, tables, concerns)?;
+                }
                 let root = fresh()?;
                 for field in fields {
                     rows.push((
@@ -652,7 +717,7 @@ impl<'a> Storage<'a> {
                 rows.push((fresh()?, Stored::Value(*value)));
             }
             OperationKind::ByteSequenceWrite { destination, .. } => {
-                self.writable_byte_view(operation, *destination)?;
+                self.writable_byte_view(operation, destination)?;
                 // Payload writes are tracked by descriptor backing analysis.
                 // The descriptor itself retains its extent and initialization.
             }
@@ -710,13 +775,20 @@ impl<'a> Storage<'a> {
                 }
                 rows.push((fresh()?, Stored::Established));
             }
-            OperationKind::PackedFloatBinary { left, right, .. } => {
+            OperationKind::PackedFloatBinary {
+                operation: primitive,
+                left,
+                right,
+            } => {
+                use terminal_semantics::PackedFloatRole;
                 let result = produced.ok_or_else(|| {
                     self.foreign(concerns, "packed float operation has no owned array result")
                 })?;
-                if terminal_semantics::packed_float_array_type(
+                if terminal_semantics::packed_float_binary_operand_type(
                     self.types.iter(),
                     result.structural_type,
+                    *primitive,
+                    PackedFloatRole::Result,
                 )
                 .is_none()
                     || !result.is_unrestricted_plain()
@@ -725,32 +797,48 @@ impl<'a> Storage<'a> {
                 {
                     return Err(self.foreign(
                         concerns,
-                        "packed float operation requires a plain [f32; 4] result",
+                        "packed float operation requires a plain result array",
                     ));
                 }
-                for argument in [left, right] {
+                for (argument, role) in [
+                    (left, PackedFloatRole::FirstInput),
+                    (right, PackedFloatRole::SecondInput),
+                ] {
                     let place = self.argument(argument, concerns)?;
                     if argument.access != StructuralAccess::SharedBorrow
                         || self.projection_type(&place, concerns).is_none_or(|ty| {
-                            terminal_semantics::packed_float_array_type(self.types.iter(), ty)
-                                .is_none()
+                            terminal_semantics::packed_float_binary_operand_type(
+                                self.types.iter(),
+                                ty,
+                                *primitive,
+                                role,
+                            )
+                            .is_none()
                         })
                     {
                         return Err(self.foreign(
                             concerns,
-                            "packed float operation requires shared [f32; 4] arrays",
+                            "packed float operation requires shared arrays of the expected shape",
                         ));
                     }
                 }
                 rows.push((fresh()?, Stored::Established));
             }
-            OperationKind::PackedFloatTernary { a, b, c, .. } => {
+            OperationKind::PackedFloatTernary {
+                operation: primitive,
+                a,
+                b,
+                c,
+            } => {
+                use terminal_semantics::PackedFloatRole;
                 let result = produced.ok_or_else(|| {
                     self.foreign(concerns, "packed float operation has no owned array result")
                 })?;
-                if terminal_semantics::packed_float_array_type(
+                if terminal_semantics::packed_float_ternary_operand_type(
                     self.types.iter(),
                     result.structural_type,
+                    *primitive,
+                    PackedFloatRole::Result,
                 )
                 .is_none()
                     || !result.is_unrestricted_plain()
@@ -759,20 +847,29 @@ impl<'a> Storage<'a> {
                 {
                     return Err(self.foreign(
                         concerns,
-                        "packed float operation requires a plain [f32; 4] result",
+                        "packed float operation requires a plain result array",
                     ));
                 }
-                for argument in [a, b, c] {
+                for (argument, role) in [
+                    (a, PackedFloatRole::FirstInput),
+                    (b, PackedFloatRole::SecondInput),
+                    (c, PackedFloatRole::ThirdInput),
+                ] {
                     let place = self.argument(argument, concerns)?;
                     if argument.access != StructuralAccess::SharedBorrow
                         || self.projection_type(&place, concerns).is_none_or(|ty| {
-                            terminal_semantics::packed_float_array_type(self.types.iter(), ty)
-                                .is_none()
+                            terminal_semantics::packed_float_ternary_operand_type(
+                                self.types.iter(),
+                                ty,
+                                *primitive,
+                                role,
+                            )
+                            .is_none()
                         })
                     {
                         return Err(self.foreign(
                             concerns,
-                            "packed float operation requires shared [f32; 4] arrays",
+                            "packed float operation requires shared arrays of the expected shape",
                         ));
                     }
                 }
@@ -943,29 +1040,35 @@ impl<'a> Storage<'a> {
                 || kind.callable_invocation().is_some()
                 || matches!(kind, OperationKind::BoundaryCall { .. }) =>
             {
-                if produced.is_some() {
+                if let Some(produced) = produced {
                     rows.push((fresh()?, Stored::Established));
+                    rows.extend(
+                        self.call_identity_transfers(tables, operation, produced, concerns)?,
+                    );
                 }
-                // An exclusive loan lets the callee store anything beneath
-                // the lent place; a shared one lets it store nothing.
-                // loans.md: "Borrowed arguments continue to denote the
-                // original storage".
-                if let Some(regions) = terminal_semantics::borrowed_storage::call_write_regions(
-                    self.module,
-                    self.lowered,
-                    operation,
-                )
-                .map_err(|detail| self.foreign(concerns, &detail))?
+                // Preserve how the callee can change each input. An atomic event
+                // through a shared input remains compatible with other shared loans.
+                if let Some(regions) =
+                    terminal_semantics::borrowed_storage::precise_call_write_regions(
+                        self.module,
+                        self.lowered,
+                        operation,
+                        references,
+                    )
+                    .map_err(|detail| self.foreign(concerns, &detail))?
                 {
-                    for region in regions {
+                    let (upgrade, raw_write) = self.native_write_ceiling(operation, concerns)?;
+                    for write in regions {
+                        let region = write.region;
                         let root = region.root.ok_or_else(|| {
                             self.foreign(concerns, "a known call write region has no root")
                         })?;
                         let path = region.written_storage_path();
                         let stored = match region.projection.captured_at {
-                            Some(at) => Stored::MayChange {
-                                exposed_at: Some(at),
-                            },
+                            Some(at) => Stored::MayChange(MutationSource::NativeAddress(at)),
+                            None if write.shared_atomic && !upgrade && !raw_write => {
+                                Stored::MayChange(MutationSource::SharedAtomic)
+                            }
                             None => Stored::Established,
                         };
                         rows.push((self.stored_at(root, &path, concerns)?, stored));
@@ -993,9 +1096,7 @@ impl<'a> Storage<'a> {
                         for (at, source) in origin.observed_sources() {
                             rows.push((
                                 self.argument(source, concerns)?,
-                                Stored::MayChange {
-                                    exposed_at: Some(at),
-                                },
+                                Stored::MayChange(MutationSource::NativeAddress(at)),
                             ));
                         }
                     }
@@ -1034,7 +1135,7 @@ impl<'a> Storage<'a> {
                         StructuralAccess::SharedBorrow if upgrade => {
                             rows.push((
                                 self.argument(argument, concerns)?,
-                                Stored::MayChange { exposed_at: None },
+                                Stored::MayChange(MutationSource::BorrowUpgrade),
                             ));
                         }
                         StructuralAccess::Owned | StructuralAccess::SharedBorrow => {}
@@ -1177,5 +1278,241 @@ impl<'a> Storage<'a> {
             .copied()
             .chain(all.rev())
             .map(|log_index| (log_index, &self.log[log_index]))
+    }
+
+    /// Checked call `ensures` clauses stating `|proof|::Identity::<T>(result[.rpath], formal[.fpath])`
+    /// where `formal` is an owned or shared structural input establish typed value identity between
+    /// the projected result and the argument's pre-call value.
+    fn call_identity_transfers(
+        &self,
+        tables: &MachineTables,
+        operation: &Operation,
+        produced: &terminal_psi::StructuralOperationResult,
+        concerns: Construct,
+    ) -> Checked<Vec<(Lineage, Stored)>> {
+        use semantic_vocabulary::{
+            CanonicalStructuralPathSegment, ClauseOperand, Proposition, TargetMachineCallable,
+        };
+        use terminal_check_tables::edges::Callee;
+
+        let Some(inputs) = crate::calls::call_contracts::operation_inputs(operation) else {
+            return Ok(Vec::new());
+        };
+        let (clauses, formals, result_formal): (
+            Vec<&Proposition>,
+            &[terminal_psi::StructuralParameterDeclaration],
+            Option<(
+                semantic_vocabulary::PlaceId,
+                semantic_vocabulary::StructuralTypeId,
+            )>,
+        ) = match inputs.callee {
+            Callee::Declared(TargetMachineCallable::Machine(callee)) => {
+                let Some(contract) = self
+                    .module
+                    .invocation_machine_contract(callee, inputs.required_contract)
+                else {
+                    return Ok(Vec::new());
+                };
+                (
+                    contract.ensures.iter().map(|c| &c.proposition).collect(),
+                    &contract.structural_parameters,
+                    contract
+                        .result
+                        .structural()
+                        .map(|r| (r.place, r.structural_type)),
+                )
+            }
+            Callee::Selected { callable } => {
+                let Ok(contract) = inputs.selected_contract(self.module, tables, callable) else {
+                    return Ok(Vec::new());
+                };
+                (
+                    contract
+                        .proof
+                        .ensures
+                        .iter()
+                        .map(|c| &c.proposition)
+                        .collect(),
+                    &contract.structural_parameters,
+                    contract
+                        .proof_result
+                        .structural()
+                        .map(|r| (r.place, r.structural_type)),
+                )
+            }
+            Callee::Declared(TargetMachineCallable::Boundary(boundary)) => {
+                let Some(boundary) = self.module.boundary_machine(boundary) else {
+                    return Ok(Vec::new());
+                };
+                (
+                    boundary.scalar_ensures.iter().collect(),
+                    &boundary.structural_parameters,
+                    boundary.structural_contract_result(),
+                )
+            }
+        };
+        let Some((result_formal_place, result_formal_type)) = result_formal else {
+            return Ok(Vec::new());
+        };
+        let mut flat = Vec::new();
+        let mut pending = clauses;
+        while let Some(clause) = pending.pop() {
+            if let Proposition::Conjunction(parts) = clause {
+                pending.extend(parts.iter().rev());
+            } else {
+                flat.push(clause);
+            }
+        }
+        let to_segments = |path: &[CanonicalStructuralPathSegment]| -> Option<Vec<Segment>> {
+            path.iter()
+                .map(|step| match step {
+                    CanonicalStructuralPathSegment::Field(field) => Some(Segment::Field(*field)),
+                    CanonicalStructuralPathSegment::Case(case) => Some(Segment::Case(*case)),
+                    CanonicalStructuralPathSegment::FixedIndex(index) => {
+                        Some(Segment::FixedIndex(*index))
+                    }
+                    CanonicalStructuralPathSegment::Referent => None,
+                })
+                .collect()
+        };
+        let mut transfers = Vec::new();
+        let produced_root = Lineage {
+            root: produced.place,
+            segments: Vec::new(),
+        };
+        for clause in flat {
+            let Proposition::DeclarationIdentity(identity) = clause else {
+                continue;
+            };
+            if identity.is_float_meaning() || identity.validate().is_err() {
+                continue;
+            }
+            let left = &identity.values[identity.left as usize];
+            let right = &identity.values[identity.right as usize];
+            let (ClauseOperand::Input(l), ClauseOperand::Input(r)) =
+                (&left.operand, &right.operand)
+            else {
+                continue;
+            };
+            let (res_subj, arg_subj) =
+                if l.root() == result_formal_place && r.root() != result_formal_place {
+                    (l, r)
+                } else if r.root() == result_formal_place && l.root() != result_formal_place {
+                    (r, l)
+                } else {
+                    continue;
+                };
+            let Some((position, formal)) = formals
+                .iter()
+                .enumerate()
+                .find(|(_, formal)| formal.place == arg_subj.root())
+            else {
+                continue;
+            };
+            if !matches!(
+                formal.access,
+                StructuralAccess::Owned | StructuralAccess::SharedBorrow
+            ) {
+                continue;
+            }
+            let Some(actual_arg) = inputs.structural_arguments.get(position) else {
+                continue;
+            };
+            let res_path =
+                if res_subj.path().is_empty() || result_formal_type == produced.structural_type {
+                    res_subj.path().to_vec()
+                } else {
+                    let Some(translated) = terminal_semantics::call_projection::translate(
+                        self.types,
+                        result_formal_type,
+                        produced.structural_type,
+                        res_subj.path(),
+                    ) else {
+                        continue;
+                    };
+                    translated
+                };
+            let Some(dest_segments) = to_segments(&res_path) else {
+                continue;
+            };
+            let dest = produced_root.beneath(&dest_segments);
+            let actual = self.argument(actual_arg, concerns)?;
+            let arg_path = if arg_subj.path().is_empty() {
+                Vec::new()
+            } else {
+                let Some(actual_type) = self.projection_type(&actual, concerns) else {
+                    continue;
+                };
+                if formal.structural_type == actual_type {
+                    arg_subj.path().to_vec()
+                } else {
+                    let Some(translated) = terminal_semantics::call_projection::translate(
+                        self.types,
+                        formal.structural_type,
+                        actual_type,
+                        arg_subj.path(),
+                    ) else {
+                        continue;
+                    };
+                    translated
+                }
+            };
+            let Some(src_segments) = to_segments(&arg_path) else {
+                continue;
+            };
+            let source = actual.beneath(&src_segments);
+            if self.shape(&dest, concerns).is_err()
+                || self.shape(&source, concerns).is_err()
+                || !self.is_pure_value_projection(&produced_root, &dest_segments, concerns)?
+                || !self.is_pure_value_projection(&actual, &src_segments, concerns)?
+            {
+                continue;
+            }
+            transfers.push((dest, Stored::IdentityTransfer(source)));
+        }
+        Ok(transfers)
+    }
+
+    /// Whether projecting `suffix` beneath `base` observes only components of
+    /// the value itself (fields, sum cases, fixed-array elements, and embedded
+    /// descriptor extents), never dereferencing a borrow (`Referent`) or
+    /// reading referenced storage behind a view (`contracts.md`: descriptor
+    /// identity proves nothing about referenced storage contents).
+    pub(in crate::storage::places) fn is_pure_value_projection(
+        &self,
+        base: &Lineage,
+        suffix: &[Segment],
+        concerns: Construct,
+    ) -> Checked<bool> {
+        let mut current = base.clone();
+        for (pos, &step) in suffix.iter().enumerate() {
+            match step {
+                Segment::Field(_) | Segment::Case(_) => {
+                    current.segments.push(step);
+                }
+                Segment::Extent => {
+                    return Ok(pos + 1 == suffix.len());
+                }
+                Segment::FixedIndex(_) | Segment::RuntimeIndex { .. } => {
+                    let Shape::Typed(ty) = self.shape(&current, concerns)? else {
+                        return Ok(false);
+                    };
+                    if !matches!(
+                        self.declaration(ty, concerns)?.shape,
+                        StructuralTypeShape::FixedArray { .. }
+                    ) {
+                        return Ok(false);
+                    }
+                    current.segments.push(step);
+                }
+                Segment::Referent
+                | Segment::RepresentationView { .. }
+                | Segment::AnyElement
+                | Segment::UnknownContents => {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
     }
 }

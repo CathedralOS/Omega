@@ -1,0 +1,1071 @@
+use super::{
+    ArchitecturalUnitAction, ArchitecturalUnitActionKind, ArchitecturalUnitLiveRange,
+    BlockPointDomain, DistinctUseDefTie, EarlyClobberConstraint, EarlyClobberUse,
+    FunctionLiveRanges, LiveRangeEdgeConnector, LiveRangeError, LiveRangeFragment, LiveRangePoint,
+    LivenessPosition, RegisterOperandAccess, RegisterUnitId, VirtualFixedConstraint,
+    VirtualFixedConstraintSite, VirtualLiveRange, VirtualOccurrence, after_point, before_point,
+    operand_point,
+};
+use crate::liveness::compute::FunctionFlow;
+use selected_instructions::{
+    EdgeRegisterTransfer, SelectedBlock, SelectedFunction, SelectedInstruction, VirtualRegisterId,
+    terminator_instruction, terminator_successors,
+};
+
+pub(crate) fn compute_function_from_flow(
+    function_index: usize,
+    selected: &SelectedFunction,
+    flow: &FunctionFlow,
+    abi: Option<&target_vocabulary::LegalizedFunctionAbi>,
+) -> Result<FunctionLiveRanges, LiveRangeError> {
+    if selected.blocks.len() != flow.blocks.len() {
+        return Err(LiveRangeError::FunctionMismatch {
+            function: function_index,
+        });
+    }
+    let mut block_first_pos = Vec::with_capacity(selected.blocks.len());
+    let mut block_domains = Vec::with_capacity(selected.blocks.len());
+    let mut next_position = 0_u32;
+    for block in &selected.blocks {
+        let first_pos = next_position;
+        block_first_pos.push(first_pos);
+        let count = u32::try_from(block.instructions.len() + 1).map_err(|_| {
+            LiveRangeError::PointOverflow {
+                function: function_index,
+            }
+        })?;
+        let last_pos = first_pos + count - 1;
+        next_position = first_pos
+            .checked_add(count)
+            .ok_or(LiveRangeError::PointOverflow {
+                function: function_index,
+            })?;
+        block_domains.push(BlockPointDomain {
+            block: block.id,
+            source_block: block.source_block(),
+            start: before_point(function_index, LivenessPosition(first_pos))?,
+            end: after_point(function_index, LivenessPosition(last_pos))?
+                .0
+                .checked_add(1)
+                .map(LiveRangePoint)
+                .ok_or(LiveRangeError::PointOverflow {
+                    function: function_index,
+                })?,
+        });
+    }
+
+    let (tied_pairs, early_clobbers) =
+        derive_constraints_from_selected(function_index, selected, &block_first_pos)?;
+    let edge_transfers = derive_edge_transfers_from_flow(function_index, selected, flow)?;
+    let copy_affinities = super::copy_affinities::derive(function_index, selected)?;
+
+    let mut observed_values = Vec::new();
+    let assembly_view = if let Some(abi) = abi.filter(|abi| abi.assembly_return.is_some()) {
+        observed_values.extend(abi.assembly_register_versions.iter().map(|row| row.value));
+        observed_values.sort_unstable();
+        observed_values.dedup();
+        let view = selected
+            .blocks
+            .iter()
+            .find_map(|block| {
+                let selected_instructions::SelectedTerminator::Return { instruction, .. } =
+                    &block.terminator
+                else {
+                    return None;
+                };
+                let [result] = instruction.operands.as_slice() else {
+                    return None;
+                };
+                result.fixed_view
+            })
+            .ok_or(LiveRangeError::FunctionMismatch {
+                function: function_index,
+            })?;
+        Some(view)
+    } else {
+        None
+    };
+
+    let register_count = selected.virtual_registers.len();
+    let mut regs_identity = true;
+    let mut max_reg_id = 0usize;
+    for (idx, register) in selected.virtual_registers.iter().enumerate() {
+        let id = register.id.0 as usize;
+        if id != idx {
+            regs_identity = false;
+        }
+        if id > max_reg_id {
+            max_reg_id = id;
+        }
+    }
+    let mut register_index = if regs_identity {
+        Vec::new()
+    } else {
+        vec![u32::MAX; max_reg_id + 1]
+    };
+    let mut has_duplicate_register_ids = false;
+    if !regs_identity {
+        for (idx, register) in selected.virtual_registers.iter().enumerate() {
+            let slot = &mut register_index[register.id.0 as usize];
+            if *slot == u32::MAX {
+                *slot = idx as u32;
+            } else {
+                has_duplicate_register_ids = true;
+            }
+        }
+    }
+    let lookup_reg = |reg: VirtualRegisterId| -> Option<usize> {
+        let id = reg.0 as usize;
+        if regs_identity {
+            (id < register_count).then_some(id)
+        } else {
+            register_index
+                .get(id)
+                .copied()
+                .filter(|&idx| idx != u32::MAX)
+                .map(|idx| idx as usize)
+        }
+    };
+
+    let has_edges = selected
+        .blocks
+        .iter()
+        .any(|block| !terminator_successors(&block.terminator).is_empty());
+
+    let mut operand_counts = vec![0u32; register_count];
+    let mut frag_counts = vec![0u32; register_count];
+    for block in &selected.blocks {
+        for instruction in block_instructions(block) {
+            for operand in &instruction.operands {
+                if let Some(idx) = lookup_reg(operand.virtual_register) {
+                    operand_counts[idx] += 1;
+                    if matches!(
+                        operand.access,
+                        RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                    ) {
+                        frag_counts[idx] += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    let mut edge_counts = if has_edges {
+        vec![0u32; register_count]
+    } else {
+        Vec::new()
+    };
+    if has_edges {
+        let mut plain_in_degree = vec![0u32; selected.blocks.len()];
+        for (block_index, block) in selected.blocks.iter().enumerate() {
+            let succ_count = terminator_successors(&block.terminator).len();
+            for ordinal in 0..succ_count {
+                let (target, substitutions) = flow.edge_target_and_subs(block_index, ordinal);
+                if substitutions.is_empty() {
+                    plain_in_degree[target] += 1;
+                }
+            }
+        }
+        for (block_index, &deg) in plain_in_degree.iter().enumerate() {
+            flow.for_each_virtual_entry(block_index, |register| {
+                if let Some(idx) = lookup_reg(register) {
+                    frag_counts[idx] += 1;
+                    edge_counts[idx] += deg;
+                }
+            });
+        }
+    } else {
+        for block_index in 0..selected.blocks.len() {
+            flow.for_each_virtual_entry(block_index, |register| {
+                if let Some(idx) = lookup_reg(register) {
+                    frag_counts[idx] += 1;
+                }
+            });
+        }
+    }
+
+    let mut fragment_rows = register_fragments_from_flow(
+        function_index,
+        selected,
+        flow,
+        &block_first_pos,
+        &block_domains,
+        register_count,
+        regs_identity,
+        &register_index,
+        &frag_counts,
+    )?;
+
+    let entry_block_idx = selected
+        .blocks
+        .iter()
+        .position(|block| block.id == selected.entry_block)
+        .ok_or(LiveRangeError::FunctionMismatch {
+            function: function_index,
+        })?;
+
+    let mut observed_definitions: Vec<Option<selected_instructions::SelectedInstructionId>> =
+        if assembly_view.is_some() {
+            selected
+                .virtual_registers
+                .iter()
+                .map(|register| match register.origin {
+                    selected_instructions::VirtualRegisterOrigin::InstructionResult {
+                        instruction,
+                        source_value,
+                    } if observed_values.binary_search(&source_value).is_ok() => Some(instruction),
+                    _ => None,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+    let mut occurrence_rows: Vec<Vec<VirtualOccurrence>> = operand_counts
+        .iter()
+        .map(|&count| Vec::with_capacity(count as usize))
+        .collect();
+    let mut fixed_rows: Vec<Vec<VirtualFixedConstraint>> =
+        (0..register_count).map(|_| Vec::new()).collect();
+
+    for (pos, register) in selected.virtual_registers.iter().enumerate() {
+        let canonical_idx = if regs_identity {
+            pos
+        } else {
+            register_index[register.id.0 as usize] as usize
+        };
+        if pos == canonical_idx
+            && let Some(view) = register.entry_fixed_view
+            && flow.virtual_entry_contains(entry_block_idx, register.id)
+        {
+            fixed_rows[canonical_idx].push(VirtualFixedConstraint {
+                site: VirtualFixedConstraintSite::Entry,
+                view,
+            });
+        }
+    }
+
+    for (block_index, block) in selected.blocks.iter().enumerate() {
+        let first_pos = block_first_pos[block_index];
+        for (inst_idx, instruction) in block_instructions(block).enumerate() {
+            let position = LivenessPosition(first_pos + inst_idx as u32);
+            for operand in &instruction.operands {
+                let Some(idx) = lookup_reg(operand.virtual_register) else {
+                    continue;
+                };
+                let point = operand_point(function_index, position, operand.access)?;
+                occurrence_rows[idx].push(VirtualOccurrence {
+                    position,
+                    point,
+                    instruction: instruction.id,
+                    operand: operand.operand,
+                    access: operand.access,
+                });
+                let authored = if assembly_view.is_some()
+                    && operand.access == RegisterOperandAccess::Def
+                    && observed_definitions[idx] == Some(instruction.id)
+                {
+                    assembly_view
+                } else {
+                    None
+                };
+                if operand
+                    .fixed_view
+                    .zip(authored)
+                    .is_some_and(|(catalog, authored)| catalog != authored)
+                {
+                    return Err(LiveRangeError::VirtualRegisterMismatch {
+                        function: function_index,
+                        register: operand.virtual_register.0,
+                    });
+                }
+                if let Some(view) = authored.or(operand.fixed_view) {
+                    fixed_rows[idx].push(VirtualFixedConstraint {
+                        site: VirtualFixedConstraintSite::Operand {
+                            position,
+                            point,
+                            instruction: instruction.id,
+                            operand: operand.operand,
+                            access: operand.access,
+                        },
+                        view,
+                    });
+                }
+            }
+        }
+    }
+    observed_definitions.clear();
+
+    let mut edge_rows = if has_edges {
+        edge_counts
+            .iter()
+            .map(|&count| Vec::with_capacity(count as usize))
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
+    if has_edges {
+        let mut scratch_live = Vec::<VirtualRegisterId>::new();
+        for (block_index, block) in selected.blocks.iter().enumerate() {
+            let term = terminator_instruction(&block.terminator);
+            for (ordinal, successor) in terminator_successors(&block.terminator).iter().enumerate()
+            {
+                let (target, substitutions) = flow.edge_target_and_subs(block_index, ordinal);
+                let conn = LiveRangeEdgeConnector {
+                    source: block.id,
+                    terminator: term.id,
+                    polarity_ordinal: ordinal as u8,
+                    psi_edge: successor.psi_edge,
+                    target: successor.block,
+                };
+                if substitutions.is_empty() {
+                    if regs_identity {
+                        flow.for_each_virtual_entry(target, |register| {
+                            let idx = register.0 as usize;
+                            if idx < register_count {
+                                edge_rows[idx].push(conn);
+                            }
+                        });
+                    } else {
+                        flow.for_each_virtual_entry(target, |register| {
+                            if let Some(&idx) = register_index.get(register.0 as usize)
+                                && idx != u32::MAX
+                            {
+                                edge_rows[idx as usize].push(conn);
+                            }
+                        });
+                    }
+                } else {
+                    scratch_live.clear();
+                    let mut sub_err = None;
+                    flow.for_each_virtual_entry(target, |register| {
+                        if sub_err.is_some() {
+                            return;
+                        }
+                        match flow.incoming_argument(function_index, substitutions, register) {
+                            Ok(arg) => scratch_live.push(arg),
+                            Err(err) => sub_err = Some(err),
+                        }
+                    });
+                    if let Some(err) = sub_err {
+                        return Err(LiveRangeError::LivenessRevalidation(err));
+                    }
+                    scratch_live.sort_unstable();
+                    scratch_live.dedup();
+                    for &register in &scratch_live {
+                        if let Some(idx) = lookup_reg(register) {
+                            edge_rows[idx].push(conn);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut virtual_rows = Vec::with_capacity(register_count);
+    for (pos, register) in selected.virtual_registers.iter().enumerate() {
+        let canonical_idx = if regs_identity {
+            pos
+        } else {
+            register_index[register.id.0 as usize] as usize
+        };
+        let (occurrences, fixed_constraints, fragments, edge_connectors) = if pos == canonical_idx {
+            let occ = if !has_duplicate_register_ids {
+                std::mem::take(&mut occurrence_rows[canonical_idx])
+            } else {
+                occurrence_rows[canonical_idx].clone()
+            };
+            let fix = if !has_duplicate_register_ids {
+                std::mem::take(&mut fixed_rows[canonical_idx])
+            } else {
+                fixed_rows[canonical_idx].clone()
+            };
+            let frags = std::mem::take(&mut fragment_rows[canonical_idx]);
+            let edges = if has_edges {
+                if !has_duplicate_register_ids {
+                    std::mem::take(&mut edge_rows[canonical_idx])
+                } else {
+                    edge_rows[canonical_idx].clone()
+                }
+            } else {
+                Vec::new()
+            };
+            (occ, fix, frags, edges)
+        } else {
+            let occ = occurrence_rows[canonical_idx].clone();
+            let mut fix = Vec::new();
+            if let Some(view) = register.entry_fixed_view
+                && flow.virtual_entry_contains(entry_block_idx, register.id)
+            {
+                fix.push(VirtualFixedConstraint {
+                    site: VirtualFixedConstraintSite::Entry,
+                    view,
+                });
+            }
+            for item in &fixed_rows[canonical_idx] {
+                if !matches!(item.site, VirtualFixedConstraintSite::Entry) {
+                    fix.push(*item);
+                }
+            }
+            let edges = if has_edges {
+                edge_rows[canonical_idx].clone()
+            } else {
+                Vec::new()
+            };
+            (occ, fix, Vec::new(), edges)
+        };
+        virtual_rows.push(VirtualLiveRange {
+            virtual_register: register.id,
+            class: register.class,
+            occurrences,
+            fixed_constraints,
+            fragments,
+            edge_connectors,
+        });
+    }
+
+    let architectural_units = architectural_units_from_flow(
+        function_index,
+        selected,
+        flow,
+        &block_first_pos,
+        &block_domains,
+    )?;
+
+    let interference = super::interference_with_domains(&virtual_rows, &block_domains);
+    Ok(FunctionLiveRanges {
+        machine: selected.machine,
+        block_domains,
+        virtual_registers: virtual_rows,
+        tied_pairs,
+        edge_transfers,
+        copy_affinities,
+        early_clobbers,
+        architectural_units,
+        interference,
+    })
+}
+
+fn block_instructions(
+    block: &SelectedBlock,
+) -> impl DoubleEndedIterator<Item = &SelectedInstruction> {
+    block
+        .instructions
+        .iter()
+        .chain(std::iter::once(terminator_instruction(&block.terminator)))
+}
+
+fn derive_constraints_from_selected(
+    function: usize,
+    selected: &SelectedFunction,
+    block_first_pos: &[u32],
+) -> Result<(Vec<DistinctUseDefTie>, Vec<EarlyClobberConstraint>), LiveRangeError> {
+    let mut any_constrained = false;
+    for block_index in 0..selected.blocks.len() {
+        if selected.blocks.block_has_constraint_operands(block_index) {
+            any_constrained = true;
+            break;
+        }
+    }
+    if !any_constrained {
+        return Ok((Vec::new(), Vec::new()));
+    }
+
+    let mut tied_pairs = Vec::new();
+    let mut early_definitions = Vec::new();
+    let mut tied_edges = Vec::new();
+
+    for (block_index, block) in selected.blocks.iter().enumerate() {
+        if !selected.blocks.block_has_constraint_operands(block_index) {
+            continue;
+        }
+        let first_pos = block_first_pos[block_index];
+        for (inst_idx, instruction) in block_instructions(block).enumerate() {
+            let position = LivenessPosition(first_pos + inst_idx as u32);
+            let operands = instruction.operands.as_slice();
+            for operand in operands {
+                if operand.access == RegisterOperandAccess::UseDef {
+                    return Err(LiveRangeError::UnsupportedUseDef {
+                        function,
+                        instruction: instruction.id.0,
+                        operand: operand.operand,
+                    });
+                }
+                if operand.early_clobber {
+                    early_definitions.push((block.id, position, instruction, operand));
+                }
+                if let Some(tied_to) = operand.tied_to {
+                    let Some(use_operand) = operands
+                        .iter()
+                        .find(|candidate| candidate.operand == tied_to)
+                    else {
+                        return Err(LiveRangeError::UnsupportedTiedOperand {
+                            function,
+                            instruction: instruction.id.0,
+                            operand: operand.operand,
+                        });
+                    };
+                    if operand.access != RegisterOperandAccess::Def
+                        || use_operand.access != RegisterOperandAccess::Use
+                        || operand.operand <= use_operand.operand
+                        || operand.virtual_register == use_operand.virtual_register
+                        || operand.class != use_operand.class
+                        || use_operand.tied_to.is_some()
+                    {
+                        return Err(LiveRangeError::UnsupportedTiedOperand {
+                            function,
+                            instruction: instruction.id.0,
+                            operand: operand.operand,
+                        });
+                    }
+                    tied_edges.push((use_operand.virtual_register, operand.virtual_register));
+                    tied_pairs.push(DistinctUseDefTie {
+                        block: block.id,
+                        position,
+                        instruction: instruction.id,
+                        use_operand: use_operand.operand,
+                        use_virtual_register: use_operand.virtual_register,
+                        use_point: before_point(function, position)?,
+                        def_operand: operand.operand,
+                        def_virtual_register: operand.virtual_register,
+                        def_point: after_point(function, position)?,
+                        class: operand.class,
+                    });
+                }
+            }
+        }
+    }
+    tied_pairs.sort_unstable();
+
+    if early_definitions.is_empty() {
+        return Ok((tied_pairs, Vec::new()));
+    }
+
+    let ties = crate::tied_registers::TiedRegisters::new(
+        tied_edges,
+        early_definitions
+            .iter()
+            .filter_map(|(_, _, _, definition)| {
+                definition.tied_to.map(|_| definition.virtual_register)
+            }),
+    );
+    let mut early_clobbers = Vec::with_capacity(early_definitions.len());
+    for (block_id, position, instruction, definition) in &early_definitions {
+        let operands = instruction.operands.as_slice();
+        let tied_source = match definition.tied_to {
+            None => None,
+            Some(source_operand) => Some(
+                operands
+                    .iter()
+                    .find(|operand| operand.operand == source_operand)
+                    .ok_or(LiveRangeError::UnsupportedEarlyClobber {
+                        function,
+                        instruction: instruction.id.0,
+                        operand: definition.operand,
+                    })?,
+            ),
+        };
+        let multiple_definitions = operands
+            .iter()
+            .filter(|operand| operand.access == RegisterOperandAccess::Def)
+            .count()
+            > 1;
+        let source_is_valid = tied_source.is_none_or(|source| {
+            source.access == RegisterOperandAccess::Use
+                && source.operand < definition.operand
+                && source.virtual_register != definition.virtual_register
+                && source.class == definition.class
+                && source.tied_to.is_none()
+        });
+        let is_unrelated = |operand: &selected_instructions::SelectedOperand| {
+            operand.operand != definition.operand
+                && tied_source.is_none_or(|source| source.operand != operand.operand)
+        };
+        let valid_definition = match tied_source {
+            Some(source) => {
+                ties.is_only_early_definition(source.virtual_register, definition.virtual_register)
+            }
+            None => !ties.contains(definition.virtual_register),
+        };
+        if definition.access != RegisterOperandAccess::Def
+            || !multiple_definitions
+                && operands
+                    .iter()
+                    .filter(|operand| operand.early_clobber)
+                    .count()
+                    != 1
+            || operands.len() < 2
+            || !operands
+                .iter()
+                .any(|operand| operand.access == RegisterOperandAccess::Use)
+            || multiple_definitions && operands.iter().any(|operand| operand.tied_to.is_some())
+            || !source_is_valid
+            || tied_source.is_some() && !operands.iter().any(&is_unrelated)
+            || !crate::dataflow::early_clobber_operands_compatible(
+                operands,
+                definition.tied_to,
+                |operand| {
+                    (
+                        operand.operand,
+                        operand.virtual_register,
+                        operand.access,
+                        operand.class,
+                    )
+                },
+            )
+            || operands.iter().any(|operand| {
+                operand.operand != definition.operand
+                    && ((operand.access != RegisterOperandAccess::Use
+                        && !(multiple_definitions
+                            && operand.access == RegisterOperandAccess::Def
+                            && operand.early_clobber))
+                        || operand.tied_to.is_some())
+            })
+            || !valid_definition
+            || operands
+                .iter()
+                .filter(|operand| is_unrelated(operand))
+                .any(|operand| ties.contains(operand.virtual_register))
+        {
+            return Err(LiveRangeError::UnsupportedEarlyClobber {
+                function,
+                instruction: instruction.id.0,
+                operand: definition.operand,
+            });
+        }
+        let uses = operands
+            .iter()
+            .filter(|operand| is_unrelated(operand) && operand.access == RegisterOperandAccess::Use)
+            .map(|operand| EarlyClobberUse {
+                operand: operand.operand,
+                virtual_register: operand.virtual_register,
+                class: operand.class,
+            })
+            .collect();
+        early_clobbers.push(EarlyClobberConstraint {
+            block: *block_id,
+            position: *position,
+            instruction: instruction.id,
+            early_point: before_point(function, *position)?,
+            def_operand: definition.operand,
+            def_virtual_register: definition.virtual_register,
+            def_class: definition.class,
+            def_point: after_point(function, *position)?,
+            uses,
+        });
+    }
+    Ok((tied_pairs, early_clobbers))
+}
+
+fn derive_edge_transfers_from_flow(
+    function_index: usize,
+    selected: &SelectedFunction,
+    flow: &FunctionFlow,
+) -> Result<Vec<EdgeRegisterTransfer>, LiveRangeError> {
+    if !selected
+        .blocks
+        .iter()
+        .any(|block| !terminator_successors(&block.terminator).is_empty())
+    {
+        return Ok(Vec::new());
+    }
+    let mut rows = Vec::new();
+    let index = crate::liveness::edge_values::FunctionIndex::new(selected);
+    for block in &selected.blocks {
+        for edge in terminator_successors(&block.terminator) {
+            let target_idx =
+                index
+                    .block_index(edge.block)
+                    .ok_or(LiveRangeError::FunctionMismatch {
+                        function: function_index,
+                    })?;
+            for parameter in index
+                .parameters_of(edge.block)
+                .filter(|register| flow.virtual_entry_contains(target_idx, register.id))
+            {
+                let argument = crate::liveness::edge_values::incoming_argument(
+                    function_index,
+                    &index,
+                    edge,
+                    parameter.id,
+                )
+                .map_err(LiveRangeError::LivenessRevalidation)?;
+                rows.push(EdgeRegisterTransfer {
+                    source: block.id,
+                    target: edge.block,
+                    psi_edge: edge.psi_edge.ok_or(LiveRangeError::FunctionMismatch {
+                        function: function_index,
+                    })?,
+                    argument,
+                    parameter: parameter.id,
+                    class: parameter.class,
+                });
+            }
+        }
+    }
+    rows.sort();
+    Ok(rows)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn register_fragments_from_flow(
+    function: usize,
+    selected: &SelectedFunction,
+    flow: &FunctionFlow,
+    block_first_pos: &[u32],
+    block_domains: &[BlockPointDomain],
+    register_count: usize,
+    regs_identity: bool,
+    register_index: &[u32],
+    frag_counts: &[u32],
+) -> Result<Vec<Vec<LiveRangeFragment>>, LiveRangeError> {
+    let lookup_reg = |reg: VirtualRegisterId| -> Option<usize> {
+        let id = reg.0 as usize;
+        if regs_identity {
+            (id < register_count).then_some(id)
+        } else {
+            register_index
+                .get(id)
+                .copied()
+                .filter(|&idx| idx != u32::MAX)
+                .map(|idx| idx as usize)
+        }
+    };
+    let mut fragments: Vec<Vec<LiveRangeFragment>> = frag_counts
+        .iter()
+        .map(|&count| Vec::with_capacity(count as usize))
+        .collect();
+    let mut open_end = vec![u32::MAX; register_count];
+    let mut touched_in_block = Vec::<(u32, u32)>::new();
+    let word_count = flow.word_count();
+    let mut scratch_exit = vec![0u64; word_count];
+    let mut scratch_param = vec![0u64; word_count];
+    for (block_index, block) in selected.blocks.iter().enumerate() {
+        let block_start = block_domains[block_index].start.0;
+        let block_end = block_domains[block_index].end.0;
+        let first_pos = block_first_pos[block_index];
+        flow.for_each_virtual_exit(
+            block_index,
+            &mut scratch_exit,
+            &mut scratch_param,
+            |register| {
+                if let Some(idx) = lookup_reg(register) {
+                    open_end[idx] = block_end;
+                }
+            },
+        );
+        let term = terminator_instruction(&block.terminator);
+        let term_idx = block.instructions.len();
+        let mut visit_inst =
+            |inst_idx: usize, instruction: &SelectedInstruction| -> Result<(), LiveRangeError> {
+                let pos = LivenessPosition(first_pos + inst_idx as u32);
+                let after = after_point(function, pos)?.0;
+                let after_end = after
+                    .checked_add(1)
+                    .ok_or(LiveRangeError::PointOverflow { function })?;
+                let ops = instruction.operands.as_slice();
+                for (op_idx, op) in ops.iter().enumerate() {
+                    if !matches!(
+                        op.access,
+                        RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                    ) {
+                        continue;
+                    }
+                    let register = op.virtual_register;
+                    if ops[..op_idx].iter().any(|prev| {
+                        prev.virtual_register == register
+                            && matches!(
+                                prev.access,
+                                RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                            )
+                    }) {
+                        continue;
+                    }
+                    if let Some(idx) = lookup_reg(register) {
+                        if open_end[idx] == u32::MAX {
+                            open_end[idx] = after_end;
+                        }
+                        let also_used = op.access == RegisterOperandAccess::UseDef
+                            || ops.iter().any(|other| {
+                                other.virtual_register == register
+                                    && matches!(
+                                        other.access,
+                                        RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
+                                    )
+                            });
+                        if !also_used {
+                            let slot = &mut fragments[idx];
+                            if slot.last().map(|f| f.block) != Some(block.id) {
+                                touched_in_block.push((idx as u32, slot.len() as u32));
+                            }
+                            slot.push(LiveRangeFragment {
+                                block: block.id,
+                                start: LiveRangePoint(after),
+                                end: LiveRangePoint(open_end[idx]),
+                            });
+                            open_end[idx] = u32::MAX;
+                        }
+                    }
+                }
+                for op in ops {
+                    if matches!(
+                        op.access,
+                        RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
+                    ) && let Some(idx) = lookup_reg(op.virtual_register)
+                        && open_end[idx] == u32::MAX
+                    {
+                        open_end[idx] = after;
+                    }
+                }
+                Ok(())
+            };
+        visit_inst(term_idx, term)?;
+        for (inst_idx, instruction) in block.instructions.iter().enumerate().rev() {
+            visit_inst(inst_idx, instruction)?;
+        }
+        flow.for_each_virtual_entry(block_index, |register| {
+            if let Some(idx) = lookup_reg(register)
+                && open_end[idx] != u32::MAX
+            {
+                let slot = &mut fragments[idx];
+                if slot.last().map(|f| f.block) != Some(block.id) {
+                    touched_in_block.push((idx as u32, slot.len() as u32));
+                }
+                slot.push(LiveRangeFragment {
+                    block: block.id,
+                    start: LiveRangePoint(block_start),
+                    end: LiveRangePoint(open_end[idx]),
+                });
+                open_end[idx] = u32::MAX;
+            }
+        });
+        for (idx, first_frag) in touched_in_block.drain(..) {
+            fragments[idx as usize][first_frag as usize..].reverse();
+        }
+    }
+    Ok(fragments)
+}
+
+fn architectural_units_from_flow(
+    _function_index: usize,
+    selected: &SelectedFunction,
+    flow: &FunctionFlow,
+    block_first_pos: &[u32],
+    block_domains: &[BlockPointDomain],
+) -> Result<Vec<ArchitecturalUnitLiveRange>, LiveRangeError> {
+    let mut fast_unit_indices = [u32::MAX; 128];
+    let mut high_unit_indices = Vec::<u32>::new();
+    let mut rows = Vec::<ArchitecturalUnitLiveRange>::new();
+    let mut open_unit_end = Vec::<u32>::new();
+    let mut touched_units = Vec::<(usize, usize)>::new();
+    let mut unit_effect_indices = Vec::<usize>::new();
+
+    #[inline]
+    fn ensure_unit(
+        unit: RegisterUnitId,
+        fast_unit_indices: &mut [u32; 128],
+        high_unit_indices: &mut Vec<u32>,
+        rows: &mut Vec<ArchitecturalUnitLiveRange>,
+        open_unit_end: &mut Vec<u32>,
+    ) -> usize {
+        let idx = usize::from(unit.0);
+        let slot = if idx < 128 {
+            &mut fast_unit_indices[idx]
+        } else {
+            let high_idx = idx - 128;
+            if high_idx >= high_unit_indices.len() {
+                high_unit_indices.resize(high_idx + 1, u32::MAX);
+            }
+            &mut high_unit_indices[high_idx]
+        };
+        if *slot == u32::MAX {
+            let new_slot = rows.len();
+            *slot = new_slot as u32;
+            rows.push(ArchitecturalUnitLiveRange {
+                unit,
+                actions: Vec::new(),
+                fragments: Vec::new(),
+                edge_connectors: Vec::new(),
+            });
+            open_unit_end.push(u32::MAX);
+            new_slot
+        } else {
+            *slot as usize
+        }
+    }
+
+    for (block_index, block) in selected.blocks.iter().enumerate() {
+        let state = &flow.blocks[block_index];
+        for &unit in state.unit_entry.iter().chain(&state.unit_exit) {
+            ensure_unit(
+                unit,
+                &mut fast_unit_indices,
+                &mut high_unit_indices,
+                &mut rows,
+                &mut open_unit_end,
+            );
+        }
+        let block_start = block_domains[block_index].start.0;
+        let block_end = block_domains[block_index].end.0;
+        let first_pos = block_first_pos[block_index];
+        for &unit in &state.unit_exit {
+            let slot = ensure_unit(
+                unit,
+                &mut fast_unit_indices,
+                &mut high_unit_indices,
+                &mut rows,
+                &mut open_unit_end,
+            );
+            open_unit_end[slot] = block_end;
+        }
+        unit_effect_indices.clear();
+        let term = terminator_instruction(&block.terminator);
+        let term_idx = block.instructions.len();
+        let mut visit_rev = |inst_idx: usize, sel_inst: &SelectedInstruction| {
+            let unit_uses = sel_inst.implicit_uses.as_slice();
+            let unit_defs = sel_inst.implicit_defs.as_slice();
+            let unit_clobbers = sel_inst.clobbers.as_slice();
+            if unit_defs.is_empty() && unit_clobbers.is_empty() && unit_uses.is_empty() {
+                return;
+            }
+            unit_effect_indices.push(inst_idx);
+            let after = (first_pos + inst_idx as u32) * 2 + 1;
+            for &killed in unit_defs.iter().chain(unit_clobbers) {
+                if unit_uses.is_empty() || !unit_uses.contains(&killed) {
+                    let slot = ensure_unit(
+                        killed,
+                        &mut fast_unit_indices,
+                        &mut high_unit_indices,
+                        &mut rows,
+                        &mut open_unit_end,
+                    );
+                    if open_unit_end[slot] != u32::MAX {
+                        let frags = &mut rows[slot].fragments;
+                        if frags.last().map(|f| f.block) != Some(block.id) {
+                            touched_units.push((slot, frags.len()));
+                        }
+                        frags.push(LiveRangeFragment {
+                            block: block.id,
+                            start: LiveRangePoint(after),
+                            end: LiveRangePoint(open_unit_end[slot]),
+                        });
+                        open_unit_end[slot] = u32::MAX;
+                    }
+                }
+            }
+            for &used in unit_uses {
+                let slot = ensure_unit(
+                    used,
+                    &mut fast_unit_indices,
+                    &mut high_unit_indices,
+                    &mut rows,
+                    &mut open_unit_end,
+                );
+                if open_unit_end[slot] == u32::MAX {
+                    open_unit_end[slot] = after;
+                }
+            }
+        };
+        visit_rev(term_idx, term);
+        for (inst_idx, sel_inst) in block.instructions.iter().enumerate().rev() {
+            visit_rev(inst_idx, sel_inst);
+        }
+        for &unit in &state.unit_entry {
+            let slot = ensure_unit(
+                unit,
+                &mut fast_unit_indices,
+                &mut high_unit_indices,
+                &mut rows,
+                &mut open_unit_end,
+            );
+            if open_unit_end[slot] != u32::MAX {
+                let frags = &mut rows[slot].fragments;
+                if frags.last().map(|f| f.block) != Some(block.id) {
+                    touched_units.push((slot, frags.len()));
+                }
+                frags.push(LiveRangeFragment {
+                    block: block.id,
+                    start: LiveRangePoint(block_start),
+                    end: LiveRangePoint(open_unit_end[slot]),
+                });
+                open_unit_end[slot] = u32::MAX;
+            }
+        }
+        for (slot, first_frag) in touched_units.drain(..) {
+            rows[slot].fragments[first_frag..].reverse();
+        }
+        for &inst_idx in unit_effect_indices.iter().rev() {
+            let sel_inst = if inst_idx < term_idx {
+                &block.instructions[inst_idx]
+            } else {
+                term
+            };
+            let pos = LivenessPosition(first_pos + inst_idx as u32);
+            let before = LiveRangePoint(pos.0 * 2);
+            let after = LiveRangePoint(pos.0 * 2 + 1);
+            for (kind, values, point) in [
+                (
+                    ArchitecturalUnitActionKind::Use,
+                    sel_inst.implicit_uses.as_slice(),
+                    before,
+                ),
+                (
+                    ArchitecturalUnitActionKind::Def,
+                    sel_inst.implicit_defs.as_slice(),
+                    after,
+                ),
+                (
+                    ArchitecturalUnitActionKind::Clobber,
+                    sel_inst.clobbers.as_slice(),
+                    after,
+                ),
+            ] {
+                for (idx, &unit) in values.iter().enumerate() {
+                    if values[..idx].contains(&unit) {
+                        continue;
+                    }
+                    let slot = ensure_unit(
+                        unit,
+                        &mut fast_unit_indices,
+                        &mut high_unit_indices,
+                        &mut rows,
+                        &mut open_unit_end,
+                    );
+                    rows[slot].actions.push(ArchitecturalUnitAction {
+                        block: block.id,
+                        position: pos,
+                        point,
+                        instruction: sel_inst.id,
+                        kind,
+                    });
+                }
+            }
+        }
+        for (ordinal, successor) in terminator_successors(&block.terminator).iter().enumerate() {
+            let (target, _) = flow.edge_target_and_subs(block_index, ordinal);
+            let unit_live = &flow.blocks[target].unit_entry;
+            if unit_live.is_empty() {
+                continue;
+            }
+            let conn = LiveRangeEdgeConnector {
+                source: block.id,
+                terminator: term.id,
+                polarity_ordinal: ordinal as u8,
+                psi_edge: successor.psi_edge,
+                target: successor.block,
+            };
+            for &unit in unit_live {
+                let slot = ensure_unit(
+                    unit,
+                    &mut fast_unit_indices,
+                    &mut high_unit_indices,
+                    &mut rows,
+                    &mut open_unit_end,
+                );
+                rows[slot].edge_connectors.push(conn);
+            }
+        }
+    }
+    rows.sort_by_key(|row| row.unit);
+    Ok(rows)
+}

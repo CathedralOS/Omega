@@ -2,24 +2,25 @@
 //! coefficients. Keep the carrier with the value for certificate replay.
 use super::{IntegerMathTerm as Term, Proposition};
 use bignum::BigInt;
-use semantic_vocabulary::{IntegerMathLiteral, IntegerType, IntegerValue, ScalarTerm, ValueId};
+use semantic_vocabulary::{IntegerType, ScalarTerm, ValueId};
 
-#[derive(Clone)]
-pub(super) struct Subject {
-    pub id: ValueId,
-    ty: IntegerType,
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Subject {
+    Value(ValueId, IntegerType),
+    /// All literal endpoints are offsets from the same mathematical zero.
+    Zero,
 }
 
 impl Subject {
     fn new(id: ValueId, ty: IntegerType) -> Option<Self> {
-        ty.is_computational().then_some(Self { id, ty })
+        ty.is_computational().then_some(Self::Value(id, ty))
     }
 
     pub fn shifted(&self, offset: &BigInt) -> Term {
-        let base = Term::MathValue {
-            value: self.id,
-            source_type: self.ty,
+        let Self::Value(value, source_type) = *self else {
+            return constant(offset);
         };
+        let base = Term::MathValue { value, source_type };
         if offset.is_zero() {
             base
         } else {
@@ -29,24 +30,7 @@ impl Subject {
 }
 
 pub(super) fn constant(offset: &BigInt) -> Term {
-    if let Some(magnitude) = offset.abs().to_u128() {
-        return Term::IntegerLiteral(
-            IntegerMathLiteral::new(offset.is_negative(), magnitude).expect("canonical integer"),
-        );
-    }
-    // A path sum may exceed the largest individual literal.
-    let unsigned = |magnitude| Term::literal(IntegerValue::Unsigned(magnitude));
-    let mut words = offset.magnitude_words().iter().rev().copied();
-    let first = unsigned(u128::from(words.next().expect("nonzero integer")));
-    let magnitude = words.fold(first, |higher, word| {
-        let higher = Term::Multiply(Box::new(higher), Box::new(unsigned(1 << 64)));
-        Term::Add(Box::new(higher), Box::new(unsigned(u128::from(word))))
-    });
-    if offset.is_negative() {
-        Term::Subtract(Box::new(unsigned(0)), Box::new(magnitude))
-    } else {
-        magnitude
-    }
+    Term::big_literal(offset)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -63,10 +47,17 @@ pub(super) struct Endpoint {
 
 impl Endpoint {
     fn math(term: &Term) -> Option<Self> {
-        let (id, ty, offset) = proof_admission::integer_subject_offset(term)?;
+        if let Some((id, ty, offset)) = proof_admission::integer_subject_offset(term) {
+            return Some(Self {
+                subject: Subject::new(id, ty)?,
+                offset,
+            });
+        }
         Some(Self {
-            subject: Subject::new(id, ty)?,
-            offset,
+            subject: Subject::Zero,
+            offset: proof_admission::ClosedIntegerEvaluator::default()
+                .evaluate_closed(term)
+                .ok()??,
         })
     }
 
@@ -76,7 +67,13 @@ impl Endpoint {
                 subject: Subject::new(*id, scalar_type.as_integer()?)?,
                 offset: BigInt::zero(),
             }),
-            ScalarTerm::Integer { .. } => None,
+            semantic_vocabulary::scalar_integer_literal!() => {
+                let (ty, offset) = term.integer_big()?;
+                ty.is_computational().then_some(Self {
+                    subject: Subject::Zero,
+                    offset,
+                })
+            }
             term => Self::math(&Term::embed(term.clone())?),
         }
     }
@@ -122,22 +119,14 @@ impl Edge {
         }
     }
 
-    pub fn positive_start(&self) -> Option<ValueId> {
+    pub fn positive_start(&self) -> Option<Subject> {
         match self.required().cmp(&BigInt::zero()) {
-            std::cmp::Ordering::Greater => Some(self.left.subject.id),
+            std::cmp::Ordering::Greater => Some(self.left.subject),
             std::cmp::Ordering::Less if self.relation == Relation::Equal => {
-                Some(self.right.subject.id)
+                Some(self.right.subject)
             }
             _ => None,
         }
-    }
-
-    pub fn outgoing(&self, at: ValueId) -> impl Iterator<Item = (ValueId, BigInt, bool)> {
-        let forward =
-            (self.left.subject.id == at).then(|| (self.right.subject.id, self.required(), false));
-        let backward = (self.relation == Relation::Equal && self.right.subject.id == at)
-            .then(|| (self.left.subject.id, self.required().negate(), true));
-        forward.into_iter().chain(backward)
     }
 
     pub fn ordinary(&self) -> bool {

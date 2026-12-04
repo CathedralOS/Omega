@@ -1,0 +1,44 @@
+machine is_ws(c: u8) -> bool terminates? {
+    c == 32 || c == 9 || c == 10 || c == 13
+}
+
+machine is_ident_start(c: u8) -> bool terminates? {
+    (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95
+}
+
+machine is_ident_cont(c: u8) -> bool terminates? {
+    is_ident_start(c) || (c >= 48 && c <= 57)
+}
+
+machine u32_inc(x: u32, d: u32) -> u32 terminates? {
+    let lim: u32 = 4294967295 - d;
+    match x <= lim {
+        true -> x + d,
+        _ -> 4294967295
+    }
+}
+
+machine skip_ws(src: @[u8], pos: u32, end: u32) -> u32 terminates? {
+    let pu: u64 = pos as u64;
+    let eu: u64 = end as u64;
+    transition pu < eu && pu < src.length && is_ws(src[pu]) {
+        true -> skip_ws(src, u32_inc(pos, 1), end),
+        _ -> pos
+    }
+}
+
+machine scan_ident_end(src: @[u8], pos: u32, end: u32) -> u32 terminates? {
+    let pu: u64 = pos as u64;
+    let eu: u64 = end as u64;
+    transition pu < eu && pu < src.length && is_ident_cont(src[pu]) {
+        true -> scan_ident_end(src, u32_inc(pos, 1), end),
+        _ -> pos
+    }
+}
+
+machine main() -> u8 terminates? {
+    match skip_ws("  abc!", 0, 6) == 2 && scan_ident_end("  abc!", 2, 6) == 5 &&
+        skip_ws("", 0, 0) == 0 && scan_ident_end("abc!", 0, 2) == 2 {
+        true -> 42, _ -> 7
+    }
+}

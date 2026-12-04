@@ -11,8 +11,8 @@ requires observed == current && observed == 7
 machine probe(select: bool, marker: @mutable u64) -> u64 {
     let mutable items: [u64; 2] = [7, 1];
     let saved: u64 = match select {
-        true -> capture::<@u64>(@items[0], marker, 11),
-        false -> capture::<@u64>(@items[0], marker, 13)
+        true -> $capture::<@u64>(@items[0], marker, 11),
+        false -> $capture::<@u64>(@items[0], marker, 13)
     };
     items[0] = 4;
     let result: u64 = agree(saved, items[0]);

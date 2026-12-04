@@ -108,7 +108,7 @@ pub(super) fn construct(
         })?;
         if program.package_witness_is_unsized(actual) {
             return Err(Diagnostic::error(format!(
-                "package witness for hidden type `{}` must be sized",
+                "hidden type `{}` in package must be sized",
                 binder.name
             ))
             .with_source_span(program.expression_table.source_span(expression))

@@ -7,7 +7,8 @@ use numerics::float_semantics::FloatSemanticContractIdentity;
 use semantic_vocabulary::{
     ClauseCarrier, ClauseDeclaration, ClauseIdentity, ClauseOperand, ClauseValue,
     FloatMeaningClauseOperand, FloatMeaningClauseValue, FloatMeaningSlot, IeeeFloatFormat,
-    IntegerMathLiteral, IntegerMathTerm, IntegerType, MachineId, StructuralCaseSubject, ValueId,
+    IntegerMathLiteral, IntegerMathTerm, IntegerType, MachineId, ProjectedClauseInput,
+    StructuralCaseSubject, ValueId,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -111,6 +112,7 @@ enum MeaningOperand {
 enum Operand {
     Scalar(TermId),
     Input(u32),
+    ProjectedInput(u32),
     Formal(u32),
     Application(ClauseDeclaration, Span),
     MathematicalApplication(MachineId, Span),
@@ -128,6 +130,7 @@ pub(super) struct Identity {
 #[derive(Debug, Clone, Default)]
 pub(super) struct Identities {
     inputs: Rows<StructuralCaseSubject>,
+    projected_inputs: Rows<ProjectedClauseInput>,
     arguments: Slices<u32>,
     operands: Slices<MeaningOperand>,
     values: Slices<(ClauseCarrier, Operand)>,
@@ -136,6 +139,7 @@ pub(super) struct Identities {
 impl Identities {
     pub fn share_body(&mut self) {
         self.inputs.share_body();
+        self.projected_inputs.share_body();
         self.arguments.share_body();
         self.operands.share_body();
         self.values.share_body();
@@ -148,6 +152,9 @@ impl Identities {
             .map(|value| {
                 let operand = match &value.operand {
                     ClauseOperand::Scalar(term) => Operand::Scalar(terms.intern(term)),
+                    ClauseOperand::ProjectedInput(input) => {
+                        Operand::ProjectedInput(self.projected_inputs.intern(input.clone()))
+                    }
                     ClauseOperand::Input(input) => {
                         Operand::Input(self.inputs.intern(input.clone()))
                     }
@@ -203,6 +210,9 @@ impl Identities {
             .map(|&(carrier, operand)| {
                 let operand = match operand {
                     Operand::Scalar(id) => ClauseOperand::Scalar(terms.term(id)),
+                    Operand::ProjectedInput(id) => {
+                        ClauseOperand::ProjectedInput(self.projected_inputs.get(id).clone())
+                    }
                     Operand::Input(id) => ClauseOperand::Input(self.inputs.get(id).clone()),
                     Operand::Formal(id) => ClauseOperand::Formal(id),
                     Operand::Application(declaration, span) => ClauseOperand::Application {

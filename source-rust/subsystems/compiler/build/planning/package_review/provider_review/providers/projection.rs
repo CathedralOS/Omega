@@ -34,6 +34,7 @@ pub(super) struct PreparedProvider {
     pub(super) rows: Vec<PreparedRow>,
 }
 
+#[derive(PartialEq)]
 pub(super) struct PreparedRow {
     pub(super) canonical: String,
     pub(super) requirement: PackageReviewNominalIdentity,
@@ -195,7 +196,7 @@ impl PreparedRow {
         };
         let upper_bound = project(&reach.upper_bound)?;
         if upper_bound != reviewed_services(services, &self.upper_bound)? {
-            return Err(unavailable("the selected reach's published upper bound"));
+            return Err(unavailable("the selected reach's exported upper bound"));
         }
         Ok(Some(PackageReviewSelectedInstallationReach {
             upper_bound,
@@ -256,7 +257,7 @@ impl PolicySource<'_> {
             let last = authored.partition_point(|choice| choice.key() <= key);
             let [choice] = &authored[first..last] else {
                 return Err(unavailable(
-                    "the plan's exact authored provider and service selection",
+                    "the plan's exact provider and service selection",
                 ));
             };
             provider_bodies.extend(
@@ -519,7 +520,7 @@ impl PolicySource<'_> {
             .any(|(_, requirement)| review.boundaries.binary_search(requirement).is_err())
         {
             return Err(unavailable(
-                "the public requirement realized by a checked hosted primitive",
+                "the public requirement implemented by a checked hosted primitive",
             ));
         }
         review
@@ -574,11 +575,11 @@ impl PolicySource<'_> {
         let reach = requirement
             .service_reach
             .clone()
-            .ok_or_else(|| unavailable("a boundary requirement's explicit service ceiling"))?;
+            .ok_or_else(|| unavailable("a boundary requirement's explicit service limit"))?;
         let crashes = requirement
             .published_crash
             .clone()
-            .ok_or_else(|| unavailable("a boundary requirement's explicit crash ceiling"))?;
+            .ok_or_else(|| unavailable("a boundary requirement's explicit crash limit"))?;
         let installation = requirement.service_reach_is_installation_bound;
         // The callable is also published outside its trait. Its contract keeps
         // the same binder ordinals it had inside the trait and method scopes.

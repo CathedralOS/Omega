@@ -1,80 +1,78 @@
-// WIRE CODEC REQUIREMENTS (language guide chapter 21).
+// Wire codec traits and data types (language guide chapter 21).
 //
-// Schemas, codec policies, and codec realizations are separate. A codec
-// realization satisfies one of the decode requirements below, making its
-// treatment of unknown fields and cases part of the selected requirement
-// identity rather than an undocumented implementation choice.
+// Schemas, codec policies, and codec implementations are kept separate. Each
+// codec implements one of the decode traits below so its handling of unknown
+// fields and sum cases is part of the type contract rather than an undocumented
+// implementation detail.
 
-// The behavior a codec publishes for members outside the consumer's known
-// schema. This is descriptive metadata for packages and artifacts; the three
-// traits below are the callable requirements.
+// How a codec handles fields or sum cases outside the caller's known schema.
+// This enum records metadata for packages and tools; the three decode traits
+// below define the callable interfaces.
 public data UnknownMemberBehavior {
     case Strict;
     case Projecting;
     case Preserving;
 }
 
-// Decode failure never yields a partially established semantic value.
-// `Invalid` is the zero case so zero-initialized verdict/result storage remains
-// fail-closed.
+// A failed decode never returns a half-validated value. `Invalid` is the first
+// (zero) case so zero-initialized storage fails closed.
 public data DecodeResult<T> {
     case Invalid;
     case Sound(value: T);
 }
 
-// A preserving codec retains exact unknown-member bytes plus the private
-// ordering sidecar its own encoder needs to splice them back into a frame.
-// Both live in one policy-defined envelope so the zero-copy view has one
-// unambiguous input-buffer provenance.
-// `codec_identity` prevents a relay operation from accidentally consuming a
-// remainder produced by another codec realization.
+// Unknown-member bytes saved by a preserving decoder, along with the private
+// ordering data its matching encoder needs to splice them back into a message.
+// Keeping both in one slice ties the zero-copy view to a single input buffer.
+// `codec_identity` keeps a relay from feeding a remainder produced by one codec
+// into a different codec.
 //
-// "Opaque" here means semantically uninterpreted: no facts proved about the
-// decoded `T` extend to this byte view. It does not mean confidential or
-// unforgeable; public structural data has the visibility semantics described
-// in guide chapter 15. A zero-copy preserving decoder ties the view's loan to
-// its input, while an owned-copy package may use an owned remainder carrier.
+// "Opaque" here means uninterpreted: nothing proved about the decoded `T`
+// applies to these bytes. It does not mean secret or unforgeable; public data
+// follows the visibility rules in language guide chapter 15. Zero-copy
+// preserving decoders borrow from the input slice, while copying packages can
+// store owned remainder bytes separately.
 public data OpaqueWireRemainder<'bytes> {
     codec_identity: u64;
     bytes_and_ordering: @'bytes [u8];
 }
 
-// The ordinary preserving package carrier. Code may inspect or update the
-// validated known value without assigning semantic meaning to the remainder.
+// Decoded value paired with untouched unknown bytes for preserving relays.
+// Callers can inspect or update `value` without interpreting `remainder`.
 public data Relayed<'bytes, T> {
     value: T;
     remainder: OpaqueWireRemainder<'bytes>;
 }
 
-// Encode through a validated policy plan. Dynamic carriers retain their
-// runtime length, work, and remaining-output-capacity obligations in that
-// plan. In particular, a borrowed scalar slice requires two allocation-free
-// passes per live element (exact packed-size measurement, then emission) and
-// enough output for the canonical length prefix plus exact packed body.
+// Encode a value according to a validated codec policy. Variable-length types
+// enforce their runtime length, step budget, and output-capacity checks through
+// that policy. For example, a borrowed scalar slice takes two allocation-free
+// passes (measure packed size, then write) and requires output space for the
+// length prefix plus the packed bytes.
 public trait Encode<Policy, Value> {
     machine encode(value: @Value, out: @mutable [u8], written: @mutable u64);
 }
 
-// Reject every unknown field or case and establish `Value` only after
-// validating the complete input.
+// Reject any unknown field or sum case, returning `Value` only after validating
+// the entire input.
 public trait StrictDecode<Policy, Value> {
     machine decode_strict(bytes: @[u8]) -> DecodeResult<Value>;
 }
 
-// Validate all known members, discard unknown members, and establish `Value`.
+// Validate all known members, drop unknown members, and return `Value`.
 public trait ProjectingDecode<Policy, Value> {
     machine decode_projecting(bytes: @[u8]) -> DecodeResult<Value>;
 }
 
-// Validate all known members and retain unknown bytes/order information for a
-// later faithful relay through the same codec realization.
+// Validate all known members and keep unknown bytes and ordering metadata so
+// the same codec can re-encode them faithfully.
 public trait PreservingDecode<Policy, Value> {
     machine decode_preserving<'bytes>(bytes: @'bytes [u8]) -> DecodeResult<Relayed<'bytes, Value>>;
 }
 
-// Source-owned adapters may report a verdict alongside their output slots.
-// The adapter establishes every destination domain before reporting Sound;
-// this carrier grants no compiler-owned codec or construction authority.
+// Result flag for source-written adapters that write decoded values into output
+// slots. The adapter must validate every output value before returning `Sound`;
+// this type grants no special compiler codec privileges.
 public data WireVerdict {
     case Invalid;
     case Sound;
@@ -90,8 +88,8 @@ public data UnsignedRead {
     case Read(value: u64, next: u64);
 }
 
-// Caller-sponsored work storage keeps ordering independent of declaration and
-// physical placement order. A frame describes one complete encoded field.
+// Caller-provided scratch buffers let encoding sort fields independently of
+// declaration or memory order. Each `EncodedField` describes one encoded field.
 public data EncodedField [copy] {
     number: u64;
     start: u64;
@@ -107,9 +105,9 @@ public data EncodeContext<'storage, 'fields> {
     remaining_steps: u64;
 }
 
-// Zigzag uses the signed carrier's two's-complement bits, including MIN.
-// Named numeric conversions own representation changes; integer `as` remains
-// exact. The surrounding word framing is the same canonical unsigned codec.
+// Zigzag encoding uses the two's-complement bit pattern of `i64`, including
+// `MIN`. Named numeric conversions handle representation changes while integer
+// `as` stays exact; outer framing uses the same unsigned varint encoding.
 public data SignedRead {
     case Invalid;
     case Read(value: i64, next: u64);
@@ -120,8 +118,8 @@ public data BlobRead<'input> {
     case Read(value: @'input [u8], next: u64);
 }
 
-// A staged scalar document contains descriptive plans and validated carrier
-// words. It never claims that a word is an established semantic Value.
+// A staged scalar document holds field plans and validated raw integers; those
+// raw words are not yet validated domain values.
 public data ScalarSlot [copy] {
     number: u64;
     is_signed: bool;
@@ -144,8 +142,8 @@ public data FrameRead {
     case Read(next: u64);
 }
 
-// Owned, target-independent capacity evidence. Invalid is explicit: an
-// overflow or excluded member cannot become a smaller successful bound.
+// Target-independent encoded size bound. `valid` is explicit so overflow or an
+// unsupported field cannot silently turn into a smaller valid bound.
 public data ScalarBound [copy] { bytes: u64; valid: bool; }
 
 public data PackedRead { case Invalid; case Read(count: u64); }

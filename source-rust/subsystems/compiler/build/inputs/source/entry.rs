@@ -125,7 +125,7 @@ impl<'a> CapturedBuildEntry<'a> {
         }) {
             return Err(vec![
                 Diagnostic::error(format!(
-                    "successor Build entry {} must name a canonical .omg file in its frozen source",
+                    "successor Build entry {} must name a normalized `.omg` file in its source",
                     path.display()
                 ))
                 .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
@@ -263,7 +263,7 @@ impl StageRoots {
                     .ok_or_else(|| {
                         vec![
                             Diagnostic::error(format!(
-                                "selected build source {} was not admitted",
+                                "selected build source {} is not allowed",
                                 path.display()
                             ))
                             .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),

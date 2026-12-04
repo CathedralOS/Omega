@@ -178,12 +178,14 @@ pub(crate) fn emit_invocation(
             kind,
             transfer_key,
             &[input, output],
-            SelectedInstructionProvenance {
-                operations: invocation_site.operation().into_iter().collect(),
-                edges: completion_edges(invocation_site),
-                values: vec![value],
-                ..Default::default()
-            },
+            SelectedInstructionProvenance::from_data(
+                selected_instructions::SelectedInstructionProvenanceData {
+                    operations: invocation_site.operation().into_iter().collect(),
+                    edges: completion_edges(invocation_site),
+                    values: vec![value],
+                    ..Default::default()
+                },
+            ),
         )?;
         operands.push((argument.parameter_index, output));
     }
@@ -260,10 +262,12 @@ pub(crate) fn emit_invocation(
                 .save_floating_control
                 .ok_or_else(|| SelectedInstructionError::custody())?,
             &[],
-            SelectedInstructionProvenance {
-                operations: invocation_site.operation().into_iter().collect(),
-                ..Default::default()
-            },
+            SelectedInstructionProvenance::from_data(
+                selected_instructions::SelectedInstructionProvenanceData {
+                    operations: invocation_site.operation().into_iter().collect(),
+                    ..Default::default()
+                },
+            ),
         )?;
     }
     let mut result_registers = Vec::new();
@@ -335,18 +339,20 @@ pub(crate) fn emit_invocation(
         },
         key,
         &operands,
-        SelectedInstructionProvenance {
-            operations: invocation_site.operation().into_iter().collect(),
-            edges: completion_edges(invocation_site),
-            values: call
-                .scalar_arguments
-                .iter()
-                .map(|argument| argument.source.source_value())
-                .chain(result.map(|result| result.value))
-                .collect(),
-            work: work.to_vec(),
-            ..Default::default()
-        },
+        SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                operations: invocation_site.operation().into_iter().collect(),
+                edges: completion_edges(invocation_site),
+                values: call
+                    .scalar_arguments
+                    .iter()
+                    .map(|argument| argument.source.source_value())
+                    .chain(result.map(|result| result.value))
+                    .collect(),
+                work: work.to_vec(),
+                ..Default::default()
+            },
+        ),
     )?;
     if let Some(saved_controls) = saved_controls {
         builder.emit(
@@ -359,10 +365,12 @@ pub(crate) fn emit_invocation(
                 .restore_floating_control
                 .ok_or_else(|| SelectedInstructionError::custody())?,
             &[],
-            SelectedInstructionProvenance {
-                operations: invocation_site.operation().into_iter().collect(),
-                ..Default::default()
-            },
+            SelectedInstructionProvenance::from_data(
+                selected_instructions::SelectedInstructionProvenanceData {
+                    operations: invocation_site.operation().into_iter().collect(),
+                    ..Default::default()
+                },
+            ),
         )?;
     }
     if let Some(operation) = operation {
@@ -398,11 +406,13 @@ pub(crate) fn emit_invocation(
             kind,
             transfer_key,
             &[short_result, output],
-            SelectedInstructionProvenance {
-                operations: invocation_site.operation().into_iter().collect(),
-                values: vec![result.value],
-                ..Default::default()
-            },
+            SelectedInstructionProvenance::from_data(
+                selected_instructions::SelectedInstructionProvenanceData {
+                    operations: invocation_site.operation().into_iter().collect(),
+                    values: vec![result.value],
+                    ..Default::default()
+                },
+            ),
         )?;
         builder.definitions.push((
             result.value,

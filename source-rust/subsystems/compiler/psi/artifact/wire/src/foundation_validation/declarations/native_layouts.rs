@@ -226,11 +226,6 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
                             )
                             .map_err(|error| fail(&error.to_string()))?;
                         }
-                        layout_plans::LayoutPlacementReport::IntegerAt { .. } => {
-                            return Err(fail(
-                                "private callback narrowed storage has no retained address-fit contract",
-                            ));
-                        }
                     }
                 }
             }

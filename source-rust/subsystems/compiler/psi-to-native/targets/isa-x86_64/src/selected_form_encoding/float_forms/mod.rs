@@ -19,3 +19,5 @@ pub(crate) mod floating_control;
 pub(crate) mod float_result_policy;
 
 pub(crate) mod ieee_float_arithmetic;
+
+pub(super) mod scalar_float_reg;

@@ -52,7 +52,7 @@ ArmReadAsm satisfies SelectedReadAsm {
 }
 
 
-machine forward() -> u64 {
+machine forward() -> u64 crashes? Trap {
     let val: u64 = SelectedReadAsm::read_asm();
     96u64 - val
 }

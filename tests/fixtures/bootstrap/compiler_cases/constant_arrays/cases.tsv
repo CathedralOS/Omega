@@ -1,0 +1,9 @@
+forward-extent-and-alias	exit	42
+packed-and-word-storage	exit	42
+wrong-element	refuse	1
+wrong-count	refuse	1
+wrong-alias	refuse	1
+cyclic-alias	refuse	1
+wrong-destination	refuse	1
+exported-array	exit	42
+private-array	refuse	1

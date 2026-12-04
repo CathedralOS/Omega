@@ -3374,3 +3374,147 @@ fn copyable_home_retires_only_on_the_branch_that_establishes_it() {
     skipped_cleanup.clear();
     verify(&machine, &types).unwrap();
 }
+
+#[test]
+fn qualified_root_allows_whole_nominal_cleanup_but_refuses_component_cleanup() {
+    let mut types = reconvergence_types();
+    types[0].nominal_cleanup = Some(terminal_psi::NominalCleanupSelection {
+        declaration: terminal_psi::NominalDeclarationIdentity::new(types[0].identity),
+        cleanup_machine: id(9),
+    });
+    types[0].no_code_affine_cleanup = false;
+    types[0].descriptor_cleanup = false;
+
+    let mut module = terminal_psi::TerminalModule::for_entry(id(1));
+    module.types.structural_types = types.to_vec();
+    let mut cleanup = transferring(&[id(1)], &[], vec![]);
+    cleanup.id = id(9);
+    module.machines.push(cleanup);
+
+    let mut analysis = owned_analysis(&types);
+    analysis.module = Some(&module);
+    analysis.roots[0].as_mut().unwrap().decomposition = Decomposition::QualifiedRoot;
+
+    // Positive: whole-value nominal cleanup invokes the declared cleanup machine.
+    let actions = analysis.dispose(id(1), &Region::new(true), 2).unwrap();
+    assert!(
+        matches!(
+            actions.as_slice(),
+            [TerminalAffineCleanupAction::InvokeOwned(inv)]
+                if inv.cleanup_machine == id(9) && inv.subject.path.is_empty()
+        ),
+        "expected whole-value InvokeOwned cleanup, got {actions:?}"
+    );
+
+    // Negative: partial/component cleanup on a QualifiedRoot is still refused.
+    let mut partial = Region::new(true);
+    partial.set(&[Segment::Field(id(1))], false);
+    let err = analysis.dispose(id(1), &partial, 2).unwrap_err();
+    assert!(
+        format!("{err:?}").contains("component cleanup cannot settle qualifications"),
+        "expected qualified-root component cleanup refusal, got {err:?}"
+    );
+}
+
+#[test]
+fn affine_type_parameter_allows_template_discard_while_linear_type_parameter_refuses() {
+    let mut types = reconvergence_types();
+    types[0].shape = StructuralTypeShape::TypeParameter;
+    types[0].multiplicity = terminal_psi::StructuralMultiplicity::Affine;
+    types[0].no_code_affine_cleanup = false;
+    types[0].descriptor_cleanup = false;
+
+    let mut analysis = owned_analysis(&types);
+    analysis.dispositions = vec![Some(
+        prepare_disposition(
+            &types,
+            None,
+            id(1),
+            &mut vec![None; types.len()],
+            &mut vec![false; types.len()],
+        )
+        .unwrap(),
+    )];
+    assert_eq!(
+        analysis.dispose(id(1), &Region::new(true), 2).unwrap(),
+        vec![TerminalAffineCleanupAction::DiscardRoot(id(1))]
+    );
+
+    types[0].multiplicity = terminal_psi::StructuralMultiplicity::Linear;
+    let mut linear = owned_analysis(&types);
+    linear.roots[0].as_mut().unwrap().multiplicity = terminal_psi::StructuralMultiplicity::Linear;
+    linear.dispositions = vec![Some(
+        prepare_disposition(
+            &types,
+            None,
+            id(1),
+            &mut vec![None; types.len()],
+            &mut vec![false; types.len()],
+        )
+        .unwrap(),
+    )];
+    assert!(matches!(
+        linear.dispose(id(1), &Region::new(true), 2),
+        Err(Error::Unconsumed { .. })
+    ));
+}
+
+#[test]
+fn affine_type_parameter_component_allows_residual_discard_while_linear_component_refuses() {
+    let mut types = reconvergence_types();
+    types[0].no_code_affine_cleanup = false;
+    types[0].descriptor_cleanup = false;
+    types[1].shape = StructuralTypeShape::TypeParameter;
+    types[1].multiplicity = terminal_psi::StructuralMultiplicity::Affine;
+    types[1].no_code_affine_cleanup = false;
+    types[1].descriptor_cleanup = false;
+
+    let mut analysis = owned_analysis(&types);
+    analysis.dispositions = vec![Some(
+        prepare_disposition(
+            &types,
+            None,
+            id(1),
+            &mut vec![None; types.len()],
+            &mut vec![false; types.len()],
+        )
+        .unwrap(),
+    )];
+    assert_eq!(
+        analysis.dispose(id(1), &Region::new(true), 4).unwrap(),
+        vec![
+            TerminalAffineCleanupAction::DiscardResidual(terminal_psi::StructuralAffineDiscard {
+                place: id(1),
+                path: vec![StructuralPathSegment::Field(
+                    terminal_psi::TerminalIdentityIndex(2),
+                )],
+                structural_type: StructuralTypeId::new(2).unwrap(),
+            }),
+            TerminalAffineCleanupAction::DiscardResidual(terminal_psi::StructuralAffineDiscard {
+                place: id(1),
+                path: vec![StructuralPathSegment::Field(
+                    terminal_psi::TerminalIdentityIndex(1),
+                )],
+                structural_type: StructuralTypeId::new(2).unwrap(),
+            }),
+            TerminalAffineCleanupAction::RetireHome(id(1)),
+        ]
+    );
+
+    types[1].multiplicity = terminal_psi::StructuralMultiplicity::Linear;
+    let mut linear = owned_analysis(&types);
+    linear.dispositions = vec![Some(
+        prepare_disposition(
+            &types,
+            None,
+            id(1),
+            &mut vec![None; types.len()],
+            &mut vec![false; types.len()],
+        )
+        .unwrap(),
+    )];
+    assert!(matches!(
+        linear.dispose(id(1), &Region::new(true), 4),
+        Err(Error::Unconsumed { .. })
+    ));
+}

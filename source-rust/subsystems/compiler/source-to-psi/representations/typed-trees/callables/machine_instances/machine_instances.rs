@@ -21,6 +21,8 @@ pub enum MachineInstantiation<'program> {
 }
 
 pub struct EnclosingInvocationFrame<'program> {
+    pub instance: SymbolHandle,
+    pub application: crate::source_state::static_applications::StaticMachineApplicationHandle,
     pub declaration: SymbolHandle,
     pub argument_owner: SymbolHandle,
     pub bindings: &'program [StaticMachineBinding],
@@ -558,6 +560,8 @@ impl TypedTrees {
                 return Err("enclosing invocation changed its declaration or supplier");
             }
             frames.push(EnclosingInvocationFrame {
+                instance: owner,
+                application,
                 declaration,
                 argument_owner,
                 bindings: self.static_machine_application_bindings(application),

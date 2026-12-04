@@ -479,7 +479,10 @@ fn field_geometry<'types>(
     let Some(fields) = declaration.shape.direct_fields() else {
         return Err(LoweringError::UnknownStructuralType(structural_type));
     };
-    let common_layout = if matches!(declaration.shape, StructuralTypeShape::Mixed { .. }) {
+    let common_layout = if matches!(
+        declaration.shape,
+        StructuralTypeShape::Mixed { .. } | StructuralTypeShape::TargetSum { .. }
+    ) {
         Some(structural_sum_layout(structural_type, declarations)?)
     } else {
         None
@@ -700,9 +703,7 @@ pub(crate) fn runtime_storage_projection<'types>(
             StructuralPathSegment::Case(case) => {
                 let invalid = || LoweringError::UnsupportedStructuralSum(structural_type);
                 let declaration = declarations.get(structural_type).ok_or_else(invalid)?;
-                let (StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. }) =
-                    &declaration.shape
-                else {
+                let Some(cases) = declaration.shape.sum_cases() else {
                     return Err(invalid());
                 };
                 let case_position = cases

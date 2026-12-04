@@ -1,0 +1,6 @@
+data Cell { value:u8; }
+    machine replace(cell:@mutable Cell)->u8 {cell.value=1; 2}
+    machine main()->u8 {
+        let mutable cell:Cell; cell.value=40;
+        cell.value +% replace(@mutable cell)
+    }

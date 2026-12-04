@@ -98,7 +98,7 @@ fn view_access_with_budget(
                     !same_descriptor_presentation(function, parameter.structural_type, identity)
                 })
                 || (!parameter.qualifications.is_empty()
-                    && !(access == A::SharedBorrow
+                    && !(matches!(access, A::SharedBorrow | A::MutableBorrow)
                         && signature.structural_types.iter().any(|row| {
                             row.id == parameter.structural_type
                                 && (row.shape.is_borrowed_byte_carrier()
@@ -179,7 +179,7 @@ fn view_access_with_budget(
                 indices,
                 ..
             } => {
-                if access != A::SharedBorrow {
+                if !matches!(access, A::SharedBorrow | A::MutableBorrow) {
                     return None;
                 }
                 if matches!(path, operation_operands::structural_stores::StructuralCopyPath::Ordinary(path) if path.is_empty())
@@ -193,11 +193,11 @@ fn view_access_with_budget(
                     {
                         return None;
                     }
-                    required = A::SharedBorrow;
+                    required = access;
                     expected_type = Some(structural_type);
                     place = *source;
                 } else {
-                    copied::shared_projection(function, row)?;
+                    copied::projected_view(function, row, access)?;
                     return initial;
                 }
             }

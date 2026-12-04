@@ -1,5 +1,5 @@
-//! The lowered program the checker accepted, with the evidence it issued.
-//! Stage 06 produces these records and stage 07 publishes Psi from them.
+//! Checker-accepted lowered programs and proof seals.
+//! Stage 06 creates these records and Stage 07 publishes Psi from them.
 #![forbid(unsafe_code)]
 
 use checked_program_issuer::CheckerIssuer;
@@ -9,11 +9,10 @@ use terminal_check_tables::compilation::CompilationForPublication;
 use terminal_check_tables::program::Elaboration;
 use terminal_codec::ObligationEvidenceSeal;
 
-/// The root closure the lowered-form checker accepted: the exact lowered
-/// program it judged, one evidence seal per discharged operation obligation,
-/// and the record of any optimization it executed and rechecked.
+/// Root lowered program accepted by Stage 06, paired with one proof seal per
+/// checked operation and any rechecked optimization record.
 ///
-/// Only stage 06 can issue one. A consumer reads it and cannot change it.
+/// Only Stage 06 can construct one; downstream stages have read-only access.
 #[derive(Debug)]
 pub struct CheckedProgram {
     elaboration: Elaboration,
@@ -22,9 +21,8 @@ pub struct CheckedProgram {
 }
 
 impl CheckedProgram {
-    /// Keep the program the checker accepted. The issuer argument is the reason
-    /// no other crate can call this: only stage 06 links the crate that supplies
-    /// one, and `mbx xtask check-boundary` refuses any other link.
+    /// Wraps a checker-accepted program. Only Stage 06 can supply `CheckerIssuer`,
+    /// enforced by `mbx xtask check-boundary`.
     pub fn from_judgment(
         _issuer: CheckerIssuer,
         elaboration: Elaboration,
@@ -42,6 +40,10 @@ impl CheckedProgram {
         &self.elaboration
     }
 
+    pub fn seal_count(&self) -> usize {
+        self.seals.len()
+    }
+
     pub fn optimization(&self) -> Option<&terminal_codec::PsiOptimizationExecutionRecord> {
         self.optimization.as_ref()
     }
@@ -55,9 +57,8 @@ impl CheckedProgram {
     }
 }
 
-/// Prepare the publication module of a closure the checker still holds with
-/// its discharge. The checker's own tests publish closures this way; every
-/// other consumer starts from a `CheckedProgram`.
+/// Builds a publication module directly from Stage 06's checked closure and
+/// seals. Used by checker tests; other callers use `CheckedProgram`.
 pub fn prepare_accepted_publication(
     _issuer: CheckerIssuer,
     elaboration: &Elaboration,
@@ -67,21 +68,18 @@ pub fn prepare_accepted_publication(
     prepare(elaboration, seals, optimization)
 }
 
-/// The checker's judgment of one lowered compilation. The input type names the
-/// lowering that supplied both the terminal compilation and the source kept
-/// beside the checked program, so a judgment of a different input is a
-/// different type.
+/// Stage 06's verdict for one lowered compilation, typed by `Input` so results
+/// from different lowering pipelines cannot be mixed.
 pub struct CheckedPublication<Input: CompilationForPublication> {
     source: Input::Source,
     program: Arc<CheckedProgram>,
-    // These checked generic and witness forms have no executable publication authority.
+    // Checked generic templates and conformance proofs; not directly executable.
     further_forms: Vec<Arc<Elaboration>>,
 }
 
 impl<Input: CompilationForPublication> CheckedPublication<Input> {
-    /// Return the source of `Input` with the program the checker accepted for
-    /// it. `further_forms` holds the generic forms and conformance witnesses
-    /// accepted beside the root closure. Only stage 06 holds the issuer.
+    /// Pairs `Input::Source` with its accepted `CheckedProgram` and checked
+    /// generic/conformance forms (`further_forms`). Restricted to Stage 06.
     pub fn from_judgment(
         _issuer: CheckerIssuer,
         source: Input::Source,
@@ -95,18 +93,32 @@ impl<Input: CompilationForPublication> CheckedPublication<Input> {
         }
     }
 
-    /// The retained source, the accepted root closure, and the further
-    /// forms the checker accepted beside it.
+    /// Unpacks the source, accepted root program, and auxiliary checked forms.
     pub fn into_source_and_program(
         self,
     ) -> (Input::Source, Arc<CheckedProgram>, Vec<Arc<Elaboration>>) {
         (self.source, self.program, self.further_forms)
     }
+
+    pub fn checked_instruction_count(&self) -> u64 {
+        let mut total = self.program.elaboration.lowered_instruction_count();
+        for form in &self.further_forms {
+            total = total.saturating_add(form.lowered_instruction_count());
+        }
+        total
+    }
+
+    pub fn obligation_count(&self) -> u64 {
+        let mut total = self.program.elaboration.obligation_count();
+        for form in &self.further_forms {
+            total = total.saturating_add(form.obligation_count());
+        }
+        total
+    }
 }
 
-/// An accepted closure published as Terminal Psi: the canonical artifact of
-/// the module the route checked, and the evidence seals bound to that
-/// module's identity, which travel beside it in memory to Omega 00.
+/// Published Terminal Psi artifact paired with its in-memory proof seals for
+/// downstream checking.
 #[derive(Debug)]
 pub struct RoutePublication<Artifact = terminal_codec::CanonicalTerminalArtifact> {
     pub artifact: Artifact,
@@ -116,28 +128,27 @@ pub struct RoutePublication<Artifact = terminal_codec::CanonicalTerminalArtifact
 /// Why an accepted closure could not be published.
 #[derive(Debug)]
 pub enum PublicationError {
-    /// A conditional installation refinement is a proof problem, not a program.
+    /// Conditional installation refinement is a proof check, not runnable code.
     InstallationReachRefinement,
-    /// The closure retains abstract requirements, logical-frame envelopes,
-    /// open source binders, static-value formals or opaque rigid values.
-    /// These generic check forms are never executable source programs.
+    /// Closure still contains unspecialized generic or abstract items and cannot
+    /// be published as an executable program.
     GenericCheckForm(String),
-    /// A machine of the module has no declaration identity, for the reason
-    /// given (`Elaboration::undeclared`). product.md: "Source-produced
-    /// machine bodies retain a portable checked declaration identity".
+    /// Machine lacks a declaration identity (`Elaboration::undeclared`).
+    /// product.md: "Source-produced machine bodies retain a portable checked declaration identity".
     Undeclared(MachineId, &'static str),
-    /// The module fails a structural check of Terminal semantics.
+    /// Module fails a Terminal Psi semantic validation check.
     Semantic(String),
     Artifact(terminal_codec::CanonicalTerminalArtifactError),
     Seals(terminal_codec::CodecError),
 }
 
-/// The exact module and evidence the lowered-form checker approved for publication.
-/// This value owns no typed tree, source correspondence or checker work tables.
+/// Closed Terminal Psi module and proof seals ready for publication, with no
+/// retained typed trees or checker tables.
 pub struct CheckedPublicationModule {
     module: terminal_codec::ClosedTerminalModule,
     optimization: Option<terminal_codec::PsiOptimizationExecutionRecord>,
     seals: terminal_codec::EvidenceSeals,
+    lowered_instructions: u64,
 }
 
 impl CheckedPublicationModule {
@@ -145,11 +156,16 @@ impl CheckedPublicationModule {
         self.module.module()
     }
 
+    pub fn lowered_instruction_count(&self) -> u64 {
+        self.lowered_instructions
+    }
+
     pub fn publish(self) -> Result<RoutePublication, PublicationError> {
         let Self {
             module,
             seals,
             optimization,
+            ..
         } = self;
         let identity = module.identity();
         let record = match optimization {
@@ -174,6 +190,7 @@ impl CheckedPublicationModule {
             module,
             seals,
             optimization,
+            ..
         } = self;
         if optimization.is_some() {
             return Err(PublicationError::Semantic(
@@ -192,6 +209,7 @@ fn prepare(
     optimization: Option<&terminal_codec::PsiOptimizationExecutionRecord>,
 ) -> Result<CheckedPublicationModule, PublicationError> {
     validate(elaboration)?;
+    let lowered_instructions = elaboration.lowered_instruction_count();
     let module = terminal_codec::ClosedTerminalModule::new(elaboration.module.clone())
         .map_err(PublicationError::Seals)?;
     let seals = terminal_codec::EvidenceSeals {
@@ -202,6 +220,7 @@ fn prepare(
         module,
         seals,
         optimization: optimization.cloned(),
+        lowered_instructions,
     })
 }
 
@@ -236,8 +255,7 @@ fn validate(elaboration: &Elaboration) -> Result<(), PublicationError> {
                 .any(|(_, value)| value.rigid.is_some())
         })
     {
-        // Report each guarded roster together so a refused publication can
-        // be traced without dumping its module or changing its admission.
+        // Summarize every non-empty generic table so refusals are easy to trace.
         let mut static_values = elaboration
             .value_parameters
             .iter()

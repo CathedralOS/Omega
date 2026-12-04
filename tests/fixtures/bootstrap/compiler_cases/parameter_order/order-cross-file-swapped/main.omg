@@ -1,0 +1,1 @@
+use limits.omg;machine pass(x:u64,y:u64)->u8 requires x<=y {|limits|::take(x,y)}machine main()->u8{pass(0,1)}

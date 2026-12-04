@@ -73,7 +73,7 @@ pub(crate) fn extract_build_settings(
                     ),
                     other => {
                         return Err(format!(
-                            "Unspecified subsystem carries no integer value: {other:?}"
+                            "Unspecified subsystem must not carry an integer value, got {other:?}"
                         ));
                     }
                 },
@@ -82,7 +82,7 @@ pub(crate) fn extract_build_settings(
         }
         other => {
             return Err(format!(
-                "Build.subsystem is not a Subsystem case: {other:?}"
+                "Build.subsystem must be a Subsystem variant, got {other:?}"
             ));
         }
     };
@@ -97,7 +97,7 @@ pub(crate) fn extract_build_settings(
                 })?)
             }
         }
-        Ok(other) => return Err(format!("Build.identifier is not bytes: {other:?}")),
+        Ok(other) => return Err(format!("Build.identifier must be bytes, got {other:?}")),
         Err(_) => None,
     };
 
@@ -105,7 +105,7 @@ pub(crate) fn extract_build_settings(
         Ok(BuildTimeValue::Struct { fields, .. }) => elf_interpreter_selections(fields)?,
         Ok(other) => {
             return Err(format!(
-                "Build.elf_interpreter is not an ElfInterpreterSelection struct: {other:?}"
+                "Build.elf_interpreter must be an ElfInterpreterSelection struct, got {other:?}"
             ));
         }
         Err(_) => ElfInterpreterSelections::default(),
@@ -120,10 +120,18 @@ pub(crate) fn extract_build_settings(
             .map(|(_, value)| value)
         {
             Some(BuildTimeValue::Bool(value)) => *value,
-            Some(other) => return Err(format!("Build.tests.disabled is not a bool: {other:?}")),
+            Some(other) => {
+                return Err(format!(
+                    "Build.tests.disabled must be a bool, got {other:?}"
+                ));
+            }
             None => false,
         },
-        Ok(other) => return Err(format!("Build.tests is not a BuildTests struct: {other:?}")),
+        Ok(other) => {
+            return Err(format!(
+                "Build.tests must be a BuildTests struct, got {other:?}"
+            ));
+        }
         Err(_) => false,
     };
 
@@ -143,14 +151,14 @@ pub(crate) fn extract_build_settings(
             }
             Some(other) => {
                 return Err(format!(
-                    "Build.proof.index_expansion_terms is not an integer: {other:?}"
+                    "Build.proof.index_expansion_terms must be an integer, got {other:?}"
                 ));
             }
             None => normalized_build_settings::DEFAULT_PROOF_INDEX_EXPANSION_TERMS,
         },
         Ok(other) => {
             return Err(format!(
-                "Build.proof is not a ProofWorkPolicy struct: {other:?}"
+                "Build.proof must be a ProofWorkPolicy struct, got {other:?}"
             ));
         }
         Err(_) => normalized_build_settings::DEFAULT_PROOF_INDEX_EXPANSION_TERMS,
@@ -184,7 +192,7 @@ fn elf_interpreter_selections(
         };
         let BuildTimeValue::Text(bytes) = value else {
             return Err(format!(
-                "Build.elf_interpreter.{name} is not bytes: {value:?}"
+                "Build.elf_interpreter.{name} must be bytes, got {value:?}"
             ));
         };
         if bytes.is_empty() {

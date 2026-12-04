@@ -1,0 +1,4 @@
+machine main()->u8 {
+        consume(1); 42
+        machine consume(index:u64) requires index<2 { }
+    }

@@ -1,7 +1,7 @@
 use super::*;
 
 impl Program<'_> {
-    /// A structural type and its source share the identity used for field and case lookups.
+    /// Inserts a structural type and its source metadata under the same ID.
     pub(in crate::read) fn push_record_row(
         &mut self,
         record: RecordType,
@@ -78,7 +78,7 @@ impl Program<'_> {
         id
     }
 
-    /// The storage row at `record`, with `machine` anchoring a missing-row refusal.
+    /// Returns the storage row for `record`, reporting missing rows under `machine`.
     pub(in crate::read) fn record_type(
         &self,
         machine: MachineId,
@@ -89,7 +89,7 @@ impl Program<'_> {
             .ok_or_else(|| missing_record(machine))
     }
 
-    /// The source declaration and application pushed beside `record`.
+    /// Returns the source declaration and application stored alongside `record`.
     pub(in crate::read) fn record_source(
         &self,
         machine: MachineId,
@@ -100,10 +100,7 @@ impl Program<'_> {
             .ok_or_else(|| missing_record(machine))
     }
 
-    /// The data declaration a `Named` type's symbol resolves to, when it is
-    /// one. A symbol of kind `Data` with no declaration in the typed trees is
-    /// not a record this route can read and stays with the scalar route's
-    /// refusal.
+    /// Resolves a `Named` symbol to its `DataDefinition`, if one exists in the typed trees.
     pub(in crate::read) fn data_declaration(
         &self,
         symbol: SymbolHandle,
@@ -119,8 +116,7 @@ impl Program<'_> {
         self.typed.data_definition_by_symbol(symbol)
     }
 
-    /// A declaration root with no explicit application. Generic declarations
-    /// need their actual retained application, never a guessed empty tuple.
+    /// Reads a bare declaration without explicit type args (generics use their saved application).
     pub(in crate::read) fn record(
         &mut self,
         id: MachineId,
@@ -138,9 +134,7 @@ impl Program<'_> {
         if let Some(reference) = data.generic_instance {
             return self.record_at(id, reference);
         }
-        // Named with no application, the declaration is at its own regions:
-        // a value of it holds views of whatever regions its declaration's
-        // parameters stand for (`regions`).
+        // Bare declarations use their own lifetime parameters as elided regions.
         let elided = self.elided_regions(id, data.symbol)?;
         let regions = self.intern_regions(elided);
         self.record_definition(id, data, None)
@@ -154,8 +148,7 @@ impl Program<'_> {
     ) -> Checked<ValueType> {
         let typed = self.typed;
         let semantic = self.semantic_reference(reference, id)?;
-        // The canonical layout links to a natural semantic schema. Discover
-        // that same record first, with its own identity and field namespace.
+        // Read the underlying semantic record first so its identity and fields exist.
         if semantic != reference {
             self.record_at(id, semantic)?;
         }
@@ -168,8 +161,7 @@ impl Program<'_> {
                     Unserved::Type("record without its exact retained application"),
                 )
             })?;
-        // A quotient application is a declaration of its own, its carrier,
-        // relation and conformance closed at its arguments (`quotients`).
+        // A generic quotient instance is already a closed declaration (`quotients`).
         if data.quotient.is_some() && data.generic_instance.is_some() {
             return self.record_definition(id, data, None);
         }
@@ -196,8 +188,7 @@ impl Program<'_> {
             return self.occurrence_regions(id, data, semantic);
         }
         let declared = self.occurrence_regions(id, data, semantic)?;
-        // The stored application may have been shared by occurrences at
-        // different lifetimes. Read this occurrence's actual arguments.
+        // Shared applications may come from sites with different lifetimes; read this site's args.
         let TypeReferenceNode::Generic {
             base_symbol,
             arguments,
@@ -285,12 +276,8 @@ impl Program<'_> {
         Ok(self.intern_regions(tuple))
     }
 
-    /// The regions a type occurrence applies `data` at. `Message<'a>` names
-    /// `'a`: the parameter the typed trees resolved that argument to, else
-    /// the one its tag names in the occurrence's lifetime owner
-    /// (lifetimes.md: a named data application must "use binders declared in
-    /// the lexical owner"). `Message` with its lifetimes elided is at the
-    /// declaration's own regions.
+    /// Resolves the regions applied to `data` at `reference` (`lifetimes.md`: arguments must
+    /// use binders declared in the lexical owner). Elided lifetimes use `data`'s own regions.
     pub(super) fn occurrence_regions(
         &mut self,
         id: MachineId,
@@ -336,8 +323,7 @@ impl Program<'_> {
                 Some(region) if region.declaration.is_valid() => Some(*region),
                 _ if owner.is_valid() => {
                     let parameter = lifetime_parameter_identity(typed, owner, argument.as_str());
-                    // An authored tag its owner has no binder for is the
-                    // program's error, as for a reference
+                    // Reject an explicit lifetime tag that the owner does not declare
                     // (`reference_lifetime_declared`).
                     if parameter.is_none() && !argument.as_str().is_empty() {
                         return Err(crate::reject(
@@ -361,8 +347,7 @@ impl Program<'_> {
         Ok(self.intern_regions(tuple))
     }
 
-    /// The declaration a record row was read from; invalid for a row with
-    /// none of its own (a view, an array, a literal).
+    /// Returns the source declaration for `record`, or an invalid handle for synthetic rows.
     pub(crate) fn source_declaration(
         &self,
         id: MachineId,
@@ -371,9 +356,7 @@ impl Program<'_> {
         Ok(self.source(id, record)?.declaration)
     }
 
-    /// Retain the input context with the shape that uses it. A child was formed
-    /// before its parent, so its saved owner avoids walking the whole graph
-    /// each time a nominal type is read. This metadata grants no access.
+    /// Computes the owning checking machine for constant inputs in `shape` from read children.
     pub(in crate::read) fn storage_constant_input_owner(
         &self,
         machine: MachineId,
@@ -422,7 +405,7 @@ impl Program<'_> {
             | StorageShape::BorrowingOpaque { .. }
             | StorageShape::TypeParameter(_)
             | StorageShape::ByteSequence(_)
-            | StorageShape::AtomicCell(_)
+            | StorageShape::AtomicCell(..)
             | StorageShape::PrimitiveScalar { .. } => {}
         }
         Ok(owner)
@@ -453,8 +436,7 @@ impl Program<'_> {
                 "package field scope contains a foreign or non-type parameter",
             ));
         }
-        // The declaration binds S for both its field types and the custody
-        // predicates emitted for those fields, including a nested Owner<S>.
+        // Bind hidden package type parameters S for both field types and ownership predicates.
         let scope = std::sync::Arc::new(crate::source_state::SourceTypeScope {
             parent: Some(self.source_scope.clone()),
             substitutions: Vec::new(),
@@ -491,22 +473,18 @@ impl Program<'_> {
                             data.generic_instance.is_none()
                             && data.type_parameters.is_empty()
                             && application.substitutions.is_empty()
-                            // An argument-free declaration is its natural
-                            // occurrence, never another selected storage form.
+                            // Match a parameterless declaration against its bare type identity.
                             && typed.normalized_nominal_type_identity(symbol).is_some_and(|identity| {
                                 identity == typed.normalized_type_identity(application.reference)
                             })
                         }
                     }
             };
-        // A quotient of mathematical data is a type of the mathematical
-        // signature, with no members to read (`quotients`).
+        // Mathematical quotients belong to the signature and have no members (`quotients`).
         if self.mathematical && data.quotient.is_some() && self.is_mathematical_data(data) {
             return self.quotient_record(id, symbol, data);
         }
-        // Finite-layout executable storage cannot bind a static machine
-        // parameter; only proof-only mathematical data and opaque provider
-        // owners may (generics.md, "Nested contracts and proof families").
+        // Only mathematical data and opaque provider types take static machine binders.
         if !self.mathematical
             && data.supply_mode != language_core::DataSupplyMode::BoundaryOpaque
             && self.has_machine_binder(data)
@@ -526,18 +504,15 @@ impl Program<'_> {
         if data.quotient.is_some() {
             return self.executable_quotient_record(id, symbol, data);
         }
-        // Data indexed by values is one type of the signature at every
-        // application (`families`).
+        // Value-indexed data forms one signature type across applications (`families`).
         if self.mathematical && self.is_family(data) {
             return self.family_record(id, data);
         }
         let members = typed.data_members(data);
-        // Admission precedes entry reuse: descriptor-only records cannot
-        // become executable body types through a shared storage row.
+        // Check shape rules before reusing cached rows so descriptor-only types stay non-values.
         record_shape_for(id, data, application.as_ref(), self.type_purpose, members).map_err(
             |mut refusal| {
-                // The caller may not yet have a machine body to locate this
-                // refusal. Keep the declaration whose shape was actually read.
+                // Attach the declaration's span when the caller lacks a body span.
                 if refusal.source_span.is_none() {
                     refusal.source_span = typed
                         .symbols
@@ -552,8 +527,7 @@ impl Program<'_> {
                 && same(source.declaration, &source.application)
         };
         let known = if let Some(applied) = application.as_ref().filter(|_| symbol.is_valid()) {
-            // A natural declaration can acquire an application after insertion.
-            // Both buckets retain declaration order and the same binder checks.
+            // Check both bare and applied buckets since bare rows can gain an application later.
             [None, Some(applied.storage_type_identity(typed))]
                 .into_iter()
                 .filter_map(|identity| {
@@ -579,13 +553,11 @@ impl Program<'_> {
                 .find_map(|(record, source)| matches(source).then_some(record))
         };
         if let Some(record) = known {
-            // A field of data that contains itself names the same
-            // mathematical type; there is no storage to admit again.
+            // Self-containing mathematical records reuse their reserved ID without re-checking.
             if self.self_containing.binary_search(&record).is_ok() {
                 return Ok(ValueType::record(record));
             }
-            // A description cannot authorize a later value use, including
-            // use of a plain outer record containing an address or linear child.
+            // Re-check cached descriptor-only records when first used as executable values.
             if self.type_purpose == crate::read::storage_metadata::TypePurpose::Value
                 && self.value_records.binary_search(&record).is_err()
             {
@@ -640,8 +612,7 @@ impl Program<'_> {
             }
             if let Some(application) = application {
                 if std::sync::Arc::ptr_eq(&application.scope, &self.source_scope) {
-                    // The lookup matched this complete application. Retain it
-                    // on a previously bare nominal row without forming it again.
+                    // Attach this complete application to an earlier bare row to avoid copies.
                     let source = self.record_sources.get_mut(record).expect("matched record");
                     if source.application.is_none() {
                         source.application = Some(application);
@@ -661,8 +632,7 @@ impl Program<'_> {
             return Err(unserved("data application that contains itself"));
         }
         lifetime_binders(id, &data.lifetime_parameters, self.declared_at(data.symbol))?;
-        // Terminal Psi's declaration needs a text identity; the typed trees
-        // render it. Without one the declaration cannot be emitted.
+        // Terminal Psi requires a rendered type identity from the typed trees.
         let identity = match &application {
             Some(application) => Some(application.storage_type_identity(typed)),
             None => typed.normalized_nominal_type_identity(symbol),
@@ -670,14 +640,9 @@ impl Program<'_> {
         .and_then(|identity| typed.type_identity_text(identity))
         .filter(|identity| !identity.is_empty())
         .ok_or_else(|| unserved("data without a complete application identity"))?;
-        // Data that contains itself is a mathematical type. Its record is
-        // reserved before the members are read, so the field that names the
-        // declaration resolves to it.
+        // Reserve the record ID first for self-containing data so recursive fields resolve.
         let reserved = if self.mathematical && self.contains_itself(data) {
-            // An application of generic data (`Seq<u64>`) is the generic
-            // declaration at its type arguments: the signature declares the
-            // template once and this application in terms of it
-            // (`signature::generic_data`). Only type arguments are read so.
+            // Generic self-containing data (`Seq<u64>`) lowers via `signature::generic_data`.
             if application.as_ref().is_some_and(|application| {
                 !application.substitutions.is_empty() && !self.type_arguments_only(data)
             }) || !data.type_parameters.is_empty()
@@ -695,7 +660,7 @@ impl Program<'_> {
                 identity: identity.clone(),
                 shape: crate::StorageShape::Sum(Vec::new()),
                 requires: Vec::new(),
-                authored_layout: false,
+                authored_layout: None,
                 has_erased_lifetimes: false,
                 erased: Vec::new(),
             };
@@ -718,11 +683,8 @@ impl Program<'_> {
             None
         };
         self.resolving.push((symbol, application.clone()));
-        // Field types are read with this declaration as the owner of the
-        // lifetimes they name: lifetimes.md, a named data application must
-        // "use binders declared in the lexical owner". A nested declaration
-        // is read under its own, so the enclosing owner is put back whether
-        // or not the members were served.
+        // Read field types with this declaration as the lifetime owner (`lifetimes.md`),
+        // then restore the enclosing owner.
         let enclosing = std::mem::replace(&mut self.lifetime_owner, symbol);
         let elision = std::mem::replace(
             &mut self.elision,
@@ -738,15 +700,12 @@ impl Program<'_> {
         });
         let prev_elided = std::mem::replace(&mut self.elided_member_regions, elided_bindings);
         let read = (|| {
-            // A closed metadata row is not argument admission. Each supplied
-            // type must itself be a type this same checked route can serve.
+            // Validate every type argument on this route rather than trusting cached metadata.
             if let Some(application) = &application {
                 let template = typed
                     .unique_data_definition_by_symbol(symbol)
                     .ok_or_else(|| unserved("applied data lost its template"))?;
-                // An open descriptor may be forwarded under its original
-                // binders. Read the actual placement when the data application
-                // has been formed at its closed arguments.
+                // Check `Run` placement and schema once the application's arguments are closed.
                 if typed.core_vocabulary(template.symbol)
                     == Some(language_core::core_vocabulary::CoreVocabulary::Run)
                 {
@@ -764,8 +723,7 @@ impl Program<'_> {
                 }
                 self.admit_record_argument_types(id, symbol, application)?;
             }
-            // The supplied types are admitted above; the members are read as
-            // fields of this declaration, which state their lifetimes.
+            // Arguments are checked above; read fields using member lifetime elision.
             self.elision = crate::read::regions::Elision::Members;
             self.declared_members(id, members)
         })();
@@ -780,10 +738,7 @@ impl Program<'_> {
             refusal
         })?;
         let (fields, field_symbols, cases, case_symbols, erased) = members;
-        // Field identities are minted in authored order, erased fields
-        // among the rest, since Terminal Psi orders a declaration's field
-        // rows by them. `erased` is in that order already: the record's
-        // fields, then each case's payload.
+        // Assign field IDs in source order (including erased fields) to match Terminal Psi.
         let mut erased = erased.into_iter().peekable();
         let mut erased_fields = Vec::new();
         let mut erased_symbols = Vec::new();
@@ -925,13 +880,8 @@ impl Program<'_> {
         } else {
             crate::StorageShape::Sum(case_types)
         };
-        // An argument that is this reading's own `const` or value input
-        // (`Index<Limit>` while `Limit` is rigid) makes the requires name that
-        // input, so the record belongs to this checking machine like an array
-        // sized by one.
-        // The application already retains and checks every static operand.
-        // Only a declaration predicate needs those operands as proof terms;
-        // a record indexed by an enum need not reinterpret it as an integer.
+        // Rigid `const`/value arguments bind the record to this checking machine (like
+        // parameterized arrays). Only convert static operands to proof terms for `requires_facts`.
         let (bound, bound_owner) = if data.requires_facts.is_empty() {
             (Vec::new(), None)
         } else {
@@ -986,10 +936,23 @@ impl Program<'_> {
             identity,
             shape,
             requires: Vec::new(),
-            authored_layout: application.as_ref().is_some_and(|application| {
-                typed
-                    .layout_storage_arguments(application.reference)
-                    .is_some()
+            authored_layout: application.as_ref().and_then(|application| {
+                let storage = typed.layout_storage_arguments(application.reference)?;
+                let overlay = self
+                    .layout_plan(storage.application)
+                    .is_some_and(|(_, plan)| {
+                        plan.geometries(typed).any(|geometry| {
+                            matches!(
+                                geometry.validated_layout,
+                                crate::source_state::FixedStoragePlan::Overlay { .. }
+                            )
+                        })
+                    });
+                Some(if overlay {
+                    crate::body::AuthoredLayout::Overlay
+                } else {
+                    crate::body::AuthoredLayout::SeparateFields
+                })
             }),
             has_erased_lifetimes,
             erased: erased_fields,
@@ -1009,9 +972,7 @@ impl Program<'_> {
         if application.is_none() && data.predicate_subject_type.is_valid() {
             self.record_application(id, record, data.predicate_subject_type)?;
         }
-        // The declaration's `requires`, read once the fields and cases it
-        // names have their identities, by the clause reader the machine
-        // contracts use.
+        // Read declaration `requires` clauses once fields and cases have IDs.
         let root = crate::body::self_place().ok_or_else(|| unserved("self place identity"))?;
         let scope = ClauseScope {
             slots: &[],
@@ -1035,10 +996,7 @@ impl Program<'_> {
             id,
             "data requires span",
         )?;
-        // The `requires` name the template's binders. Under an application
-        // each stands for its argument, so `T == i32` in `Value<T>` read as
-        // `Value<i32>` compares `i32` with `i32`. The arguments are written
-        // in the application's own source frame.
+        // Substitute application arguments into `requires` using the application's source scope.
         let clause_frame = application.as_ref().map(|application| {
             std::sync::Arc::new(crate::source_state::SourceTypeScope {
                 parent: Some(application.scope.clone()),
@@ -1061,10 +1019,7 @@ impl Program<'_> {
             self.source_scope = outer;
         }
         let mut requires = read?;
-        // dependent_values.md: "A data declaration's field qualifications
-        // and `requires` clauses define its default domain". A field in a
-        // domain with predicates owes them as clauses of this type, over
-        // the field (`predicates`).
+        // Add each field's domain predicates as clauses of this record (`dependent_values.md`).
         let declared = self
             .records
             .get(record)
@@ -1129,13 +1084,8 @@ impl Program<'_> {
                 )?);
             }
         }
-        // A payload's domain holds only of a value in its case
-        // (data_and_literals.md: "case-dependent projections require
-        // established case knowledge"). It is owed as the clause an author
-        // would write in the declaration's `requires`: the value is in that
-        // case and its payload meets the predicates, or it is in another
-        // case. Construction proves it and a case test assumes it, like any
-        // other data clause.
+        // Case payload predicates hold only in that case (`data_and_literals.md`),
+        // emitted as `(in_case && payload_predicates) || other_cases` for construction and tests.
         self.with_subject_clause_calls(id, vec![ValueType::record(record)], |program| {
             let in_case = |case| semantic_vocabulary::Proposition::StructuralCaseMembership {
                 subject: semantic_vocabulary::StructuralCaseSubject::new(root, Vec::new()),

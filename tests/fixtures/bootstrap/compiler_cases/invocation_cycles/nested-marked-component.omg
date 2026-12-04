@@ -1,0 +1,3 @@
+machine outer()->u8 {work(false)
+        machine work(done:bool)->u8 terminates? {match done {true->42,_->work(true)}}}
+        machine main()->u8 {outer()}

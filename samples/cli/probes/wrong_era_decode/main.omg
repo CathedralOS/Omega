@@ -1,35 +1,50 @@
-// Decode only accepts the schema's CURRENT era: a hand-built buffer with era
-// byte 5 where the schema's era is 0 must produce the sticky `Invalid`
-// verdict — the decoder keeps scanning bounds-checked but nothing re-sets it.
+// Decode accepts only the schema's CURRENT era: the core compact-binary
+// library reads an era word before any field, and a hand-built buffer whose
+// era byte is 5 against era zero yields `Invalid` before construction.
+//
+// Codecs are ordinary library machines (codecs.md); data does not own a
+// compiler-synthesized `CounterMessage::decode`.
+use {omega}/language/core/CompactBinary/compact_binary.omg;
+use {omega}/language/core/reflect/reflect.omg;
+use {omega}/language/core/wire.omg;
+
 data CounterMessage {
     #0 counter: u32;
     #1 delta: i32;
     #2 flag: bool;
 }
-data CounterSample {
-    counter: u32;
-    delta: i32;
-    flag: bool;
+data Main { read: u64; sound: bool; }
+
+machine counter_plan(context: @mutable |wire|::ScalarPlanContext) {
+    |reflect|::inspect_record_fields::<CounterMessage, |compact_binary|::plan_scalar>(context);
 }
-data WireVerdict {
-    case Invalid;
-    case Sound;
+machine counter_construct(bytes: @[u8], fields: @[|wire|::ScalarSlot]) -> |wire|::DecodeResult<CounterMessage> {
+    transition fields.length == 3u64 {
+        true -> establish(fields),
+        false -> |wire|::DecodeResult::Invalid
+    }
+    machine establish(fields: @[|wire|::ScalarSlot]) -> |wire|::DecodeResult<CounterMessage>
+    requires fields.length == 3u64
+    {
+        let counter: u64 = fields[0u64].unsigned;
+        let delta: i64 = fields[1u64].signed;
+        let flag: u64 = fields[2u64].unsigned;
+        transition counter <= 4294967295u64 && delta >= -2147483648i64 && delta <= 2147483647i64 && flag <= 1u64 {
+            true -> |wire|::DecodeResult::Sound { value: CounterMessage { counter: counter as u32, delta: delta as i32, flag: flag == 1u64 } },
+            false -> |wire|::DecodeResult::Invalid
+        }
+    }
 }
-data Main { read: u64; verdict: WireVerdict; }
+
 machine exercise(main: @mutable Main) {
     let buffer: [u8; 8] = [5, 0, 0, 0, 0, 0, 0, 0];
-    let mutable decoded: CounterSample = CounterSample {
-        counter: 0,
-        delta: 0,
-        flag: false
-    };
-    CounterMessage::decode(@mutable decoded, @buffer, @mutable main.read, @mutable main.verdict);
-    transition main.verdict {
-        WireVerdict::Sound -> bad(main),
-        WireVerdict::Invalid -> good(main)
+    let mutable slots: [|wire|::ScalarSlot; 3];
+    transition |compact_binary|::decode_record::<CounterMessage, counter_plan, counter_construct>(@buffer[..], @mutable slots[..], @mutable main.read, 10000u64) {
+        |wire|::DecodeResult::Sound { value } -> bad(main),
+        _ -> good(main)
     }
-    machine good(main: @mutable Main) { }
-    machine bad(main: @mutable Main) { }
+    machine good(main: @mutable Main) { main.sound = false; }
+    machine bad(main: @mutable Main) { main.sound = true; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

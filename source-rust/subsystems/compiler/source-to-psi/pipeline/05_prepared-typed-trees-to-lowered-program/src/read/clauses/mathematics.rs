@@ -19,7 +19,7 @@ use crate::read::clause_terms::ClauseUse;
 use crate::read::{
     Program,
     contracts::{ClauseScope, ResultTerm},
-    logical::{MathematicalAddressContext, MathematicalInputs},
+    logical::{MathematicalAddressContext, MathematicalCarrier, MathematicalInputs},
 };
 
 /// The place the outermost binder of a for-every definition is named by in
@@ -345,24 +345,135 @@ impl<'t> Program<'t> {
                         }
                     }
                     DefinitionBinder::Value(symbol, scalar) => {
-                        bound.push((
-                            *symbol,
-                            self.bound_scalar_value(id, *scalar, argument, true)?,
-                        ));
+                        let resolved = if argument.const_literal.is_none()
+                            && argument.application.is_none()
+                            && argument.evidence_projection.is_none()
+                        {
+                            let arg_symbol = if argument.symbol.is_valid() {
+                                argument.symbol
+                            } else if argument.type_reference.is_valid()
+                                && self
+                                    .typed
+                                    .type_reference_table
+                                    .contains_type_reference(argument.type_reference)
+                            {
+                                match self
+                                    .typed
+                                    .type_reference_table
+                                    .type_reference(argument.type_reference)
+                                {
+                                    TypeReferenceNode::Named { symbol, .. } => *symbol,
+                                    _ => SymbolHandle::invalid(),
+                                }
+                            } else {
+                                SymbolHandle::invalid()
+                            };
+                            if arg_symbol.is_valid() {
+                                if let Some((_, term)) = scope
+                                    .bound
+                                    .iter()
+                                    .rev()
+                                    .find(|(bound, _)| *bound == arg_symbol)
+                                {
+                                    if term.scalar_type() != *scalar {
+                                        return Err(unserved(
+                                            "mathematical premise value binder carrier differs",
+                                        ));
+                                    }
+                                    Some(term.clone())
+                                } else if let Some(logical) = scope.logical
+                                    && let Some((value, leaf_scalar)) =
+                                        logical.symbol_input(arg_symbol)?
+                                {
+                                    if leaf_scalar != *scalar {
+                                        return Err(unserved(
+                                            "mathematical premise value binder carrier differs",
+                                        ));
+                                    }
+                                    Some(semantic_vocabulary::ScalarTerm::value(value, leaf_scalar))
+                                } else {
+                                    None
+                                }
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        };
+                        let term = match resolved {
+                            Some(term) => term,
+                            None => self.bound_scalar_value(id, *scalar, argument, true)?,
+                        };
+                        bound.push((*symbol, term));
                     }
                     DefinitionBinder::Type(symbol) => {
                         if argument.const_literal.is_some()
-                            || (!argument.symbol.is_valid() && argument.application.is_none())
+                            || (!argument.symbol.is_valid()
+                                && !argument.type_reference.is_valid()
+                                && argument.application.is_none())
                         {
                             return Err(unserved(
                                 "mathematical premise type binder without a type argument",
                             ));
                         }
-                        if argument.symbol.is_valid()
-                            && let Some(logical) = scope.logical
-                            && let Some(body) = logical.type_argument(argument.symbol)
+                        let arg_symbol = if argument.symbol.is_valid() {
+                            argument.symbol
+                        } else if argument.type_reference.is_valid()
+                            && self
+                                .typed
+                                .type_reference_table
+                                .contains_type_reference(argument.type_reference)
                         {
-                            actual_inputs.bind_type(*symbol, body.clone());
+                            match self
+                                .typed
+                                .type_reference_table
+                                .type_reference(argument.type_reference)
+                            {
+                                TypeReferenceNode::Named { symbol, .. } => *symbol,
+                                _ => SymbolHandle::invalid(),
+                            }
+                        } else {
+                            SymbolHandle::invalid()
+                        };
+                        let mut bound_carrier = false;
+                        if arg_symbol.is_valid()
+                            && let Some(logical) = scope.logical
+                        {
+                            if let Some(body) = logical.type_argument(arg_symbol) {
+                                actual_inputs.bind_type(*symbol, body.clone());
+                            }
+                            if let Some(carrier) = logical.carrier_argument(arg_symbol) {
+                                actual_inputs.bind_carrier(*symbol, carrier);
+                                bound_carrier = true;
+                            }
+                        }
+                        if !bound_carrier {
+                            if argument.type_reference.is_valid()
+                                && let Ok(scalar) = crate::read::logical::scalar_type(
+                                    self.typed,
+                                    id,
+                                    argument.type_reference,
+                                    MathematicalAddressContext::of(scope),
+                                )
+                            {
+                                actual_inputs
+                                    .bind_carrier(*symbol, MathematicalCarrier::Scalar(scalar));
+                            } else if arg_symbol.is_valid()
+                                && self.typed.symbols.symbols().nodes().is_valid(arg_symbol)
+                                && let Some(atom) = self.typed.symbols.builtin_type_atom(arg_symbol)
+                            {
+                                let scalar = if atom == symbols::BuiltinTypeAtom::Address {
+                                    semantic_vocabulary::ScalarType::Integer(
+                                        MathematicalAddressContext::of(scope)
+                                            .carrier(id)?
+                                            .as_checking(),
+                                    )
+                                } else {
+                                    crate::read::types::atom_type(atom, id)?
+                                };
+                                actual_inputs
+                                    .bind_carrier(*symbol, MathematicalCarrier::Scalar(scalar));
+                            }
                         }
                     }
                 }
@@ -446,19 +557,60 @@ impl<'t> Program<'t> {
                 actual_inputs.bind_type(parameter.symbol, actual);
                 continue;
             }
-            let scalar = crate::read::logical::scalar_type(
-                self.typed,
-                id,
-                *reference,
-                MathematicalAddressContext::of(scope),
-            )?;
-            let (term, actual) = self
-                .clause_term(id, scope, *argument, ClauseUse::Scalar(Some(scalar)))?
-                .scalar(id)?;
-            if actual != crate::body::ValueType::Scalar(scalar, crate::body::Qualification::NONE) {
-                return Err(unserved("mathematical premise input carrier differs"));
+            let carrier = if self
+                .typed
+                .type_reference_table
+                .contains_type_reference(*reference)
+                && let TypeReferenceNode::Named { symbol, .. } =
+                    self.typed.type_reference_table.type_reference(*reference)
+                && let Some(bound_carrier) = actual_inputs.carrier_argument(*symbol)
+            {
+                bound_carrier
+            } else {
+                MathematicalCarrier::Scalar(crate::read::logical::scalar_type(
+                    self.typed,
+                    id,
+                    *reference,
+                    MathematicalAddressContext::of(scope),
+                )?)
+            };
+            match carrier {
+                MathematicalCarrier::Scalar(scalar) => {
+                    let (term, actual) = self
+                        .clause_term(id, scope, *argument, ClauseUse::Scalar(Some(scalar)))?
+                        .scalar(id)?;
+                    if actual
+                        != crate::body::ValueType::Scalar(scalar, crate::body::Qualification::NONE)
+                    {
+                        return Err(unserved("mathematical premise input carrier differs"));
+                    }
+                    bound.push((parameter.symbol, term));
+                }
+                MathematicalCarrier::Abstract(expected_type) => {
+                    let actual_type = match self.typed.expression_table.expression(*argument) {
+                        ExpressionNode::Name(path)
+                            if path.symbol.is_valid()
+                                && !path.reserved_result_of.is_valid()
+                                && !path.static_application.is_valid()
+                                && self
+                                    .typed
+                                    .expression_table
+                                    .name_path_members(path.members)
+                                    .len()
+                                    == 1 =>
+                        {
+                            scope
+                                .logical
+                                .and_then(|logical| logical.abstract_value(path.symbol))
+                        }
+                        _ => None,
+                    };
+                    if actual_type != Some(expected_type) {
+                        return Err(unserved("mathematical premise abstract input differs"));
+                    }
+                    actual_inputs.bind_abstract_value(parameter.symbol, expected_type);
+                }
             }
-            bound.push((parameter.symbol, term));
         }
         let address = MathematicalAddressContext::of(scope);
         let expanding = scope.logical.map_or(&[][..], |logical| logical.expanding);

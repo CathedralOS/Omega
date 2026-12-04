@@ -3,29 +3,60 @@
 machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], state: i32,
     row: OmegaBinaryExpressionSyntax) -> i32 {
     transition row.operator {
-        OmegaBinaryOperatorKind::LessEqual -> subject(0)
-        OmegaBinaryOperatorKind::Less -> subject(1)
+        OmegaBinaryOperatorKind::LessEqual -> order(row.left, row.right, 0, 0)
+        OmegaBinaryOperatorKind::Less -> order(row.left, row.right, 1, 0)
+        OmegaBinaryOperatorKind::GreaterEqual -> order(row.right, row.left, 0, 0)
+        OmegaBinaryOperatorKind::Greater -> order(row.right, row.left, 1, 0)
+        OmegaBinaryOperatorKind::Equal -> order(row.left, row.right, 2, 1)
         _ -> unsupported()
     }
-    machine subject(strict: i32) {
-        transition self.parser.expressions[row.left].kind {
-            OmegaExpressionKind::Binary -> sum(strict, self.parser.binary_expressions[self.parser.expressions[row.left].payload0])
-            _ -> difference(strict, self.parser.binary_expressions[self.parser.expressions[row.right].payload0])
+    // Normalize a + b <= limit and a <= limit - b to the same natural bound.
+    machine order(low: i32, high: i32, strict: i32, reversible: i32) {
+        transition self.parser.expressions[low].kind {
+            OmegaExpressionKind::Binary -> sum(low, high, strict, reversible, self.parser.binary_expressions[self.parser.expressions[low].payload0])
+            _ -> upper(low, high, strict, reversible)
         }
     }
-    machine sum(strict: i32, operation: OmegaBinaryExpressionSyntax) {
+    machine sum(low: i32, high: i32, strict: i32, reversible: i32, operation: OmegaBinaryExpressionSyntax) {
         transition operation.operator {
-            OmegaBinaryOperatorKind::Add -> formals(strict, operation.left, operation.right, row.right)
+            OmegaBinaryOperatorKind::Add -> add(low, high, strict, operation)
+            OmegaBinaryOperatorKind::Multiply -> tree(low, high, strict)
+            _ -> upper(low, high, strict, reversible)
+        }
+    }
+    // Keep the two-parameter form for its unsigned-width and residual-capacity rules.
+    machine add(low: i32, high: i32, strict: i32, operation: OmegaBinaryExpressionSyntax) {
+        transition self.parser.expressions[operation.left].kind {
+            OmegaExpressionKind::Path -> add_right(low, high, strict, operation)
+            _ -> tree(low, high, strict)
+        }
+    }
+    machine add_right(low: i32, high: i32, strict: i32, operation: OmegaBinaryExpressionSyntax) {
+        transition self.parser.expressions[operation.right].kind {
+            OmegaExpressionKind::Path -> formals(strict, operation.left, operation.right, high)
+            _ -> tree(low, high, strict)
+        }
+    }
+    machine tree(low: i32, high: i32, strict: i32) {
+        transition self.parser.expressions[high].kind {
+            OmegaExpressionKind::Integer -> return self.decode_term_ceiling(source, state, low, self.parser.expressions[high], strict, row.operator_start)
             _ -> unsupported()
         }
     }
-    // For unsigned Exact operands, a <= limit - b means a+b <= limit.
-    // Proving the normalized bound at an arrival also proves b <= limit.
-    machine difference(strict: i32, operation: OmegaBinaryExpressionSyntax) {
-        transition operation.operator {
-            OmegaBinaryOperatorKind::Subtract -> formals(strict, row.left, operation.right, operation.left)
-            _ -> unsupported()
+    machine upper(low: i32, high: i32, strict: i32, reversible: i32) {
+        transition self.parser.expressions[high].kind {
+            OmegaExpressionKind::Binary -> difference(low, high, strict, reversible, self.parser.binary_expressions[self.parser.expressions[high].payload0])
+            _ -> alternate(low, high, strict, reversible)
         }
+    }
+    machine difference(low: i32, high: i32, strict: i32, reversible: i32, operation: OmegaBinaryExpressionSyntax) {
+        transition operation.operator {
+            OmegaBinaryOperatorKind::Subtract -> formals(strict, low, operation.right, operation.left)
+            _ -> alternate(low, high, strict, reversible)
+        }
+    }
+    machine alternate(low: i32, high: i32, strict: i32, reversible: i32) {
+        transition reversible { 1 -> order(high, low, strict, 0) _ -> unsupported() }
     }
     machine formals(strict: i32, left: i32, right: i32, limit: i32) {
         transition self.parser.expressions[left].kind {
@@ -44,15 +75,56 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
         transition (left >= 0) && (right >= 0) && (self.parameter_types[left] == self.parameter_types[right]) &&
             ((self.parameter_types[left] == 32) || (self.parameter_types[left] == 64)) &&
             (self.bound_total < 16384) {
-            true -> literal(strict, left, right, self.parser.expressions[limit])
+            true -> limit_kind(strict, left, right, limit, self.parser.expressions[limit])
             _ -> unsupported()
         }
     }
-    machine literal(strict: i32, left: i32, right: i32, value: OmegaExpressionSyntax) {
+    machine limit_kind(strict: i32, left: i32, right: i32, limit: i32, value: OmegaExpressionSyntax) {
         transition value.kind {
-            OmegaExpressionKind::Integer -> scan(strict, left, right, value)
+            OmegaExpressionKind::Integer -> constant(strict, left, right, value)
+            OmegaExpressionKind::Path -> named_limit(strict, left, right, limit)
             _ -> unsupported()
         }
+    }
+    machine constant(strict: i32, left: i32, right: i32, value: OmegaExpressionSyntax) {
+        transition strict < 2 { true -> scan(strict, left, right, value) _ -> unsupported() }
+    }
+    machine variable(strict: i32, left: i32, right: i32, limit: i32) {
+        transition (limit >= 0) && (self.parameter_types[limit] == self.parameter_types[left]) {
+            true -> save_variable(strict, left, right, limit)
+            _ -> unsupported()
+        }
+    }
+    machine named_limit(strict: i32, left: i32, right: i32, limit: i32) {
+        let slot: i32 = self.slice_length_cell(source, state, 0, limit);
+        transition (slot >= 0) && (self.parameter_types[left] == 64) && (strict < 2) {
+            true -> save_slice(strict, left, right, slot, self.equation_term_count)
+            _ -> variable(strict, left, right, self.unsigned_formal(source, state, 0, limit, 1))
+        }
+    }
+    machine save_slice(strict: i32, left: i32, right: i32, slot: i32, first: i32) {
+        transition (first <= 16381) && (slot >= self.state_first_parameter(state)) &&
+            (slot < self.state_first_parameter(state) + self.state_parameter_count(state)) {
+            true -> retain_slice(strict, left, right, slot, first)
+            _ -> unsupported()
+        }
+    }
+    machine retain_slice(strict: i32, left: i32, right: i32, slot: i32, first: i32) {
+        self.equation_terms[first] = OmegaEquationTerm::Parameter(left);
+        self.equation_terms[first + 1] = OmegaEquationTerm::Parameter(right);
+        self.equation_terms[first + 2] = OmegaEquationTerm::Addition(first, first + 1);
+        self.equation_term_count = first + 3;
+        self.entry_bounds[self.bound_total].root = slot;
+        self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::SliceExtent(first + 2, omega_sum_relation(strict), 64);
+        self.bound_total = self.bound_total + 1;
+        return 1;
+    }
+    machine save_variable(strict: i32, left: i32, right: i32, limit: i32) {
+        self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::VariableSum(limit, omega_sum_relation(strict));
+        self.entry_bounds[self.bound_total].root = left;
+        self.entry_bounds[self.bound_total].right = right;
+        self.bound_total = self.bound_total + 1;
+        return 1;
     }
     machine scan(strict: i32, left: i32, right: i32, value: OmegaExpressionSyntax) {
         self.scan_integer(source, value, self.parameter_types[left]);
@@ -75,7 +147,7 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
 // Both operands must denote their checked values from the comparison. A
 // residual capacity is usable only after its subtraction passed the Exact check.
 machine OmegaScalarCompiler::guard_sum_ceiling(@mutable self, left: i32, right: i32,
-    maximum: i32, subject: i32, other: i32, strict: i32) -> i32 {
+    low: i32, high: i32, subject: i32, other: i32, strict: i32) -> i32 {
     transition self.value_kinds[subject] {
         OmegaCheckedValueKind::ExactAddition -> operator()
         OmegaCheckedValueKind::ExactWordArithmetic -> operator()
@@ -89,7 +161,7 @@ machine OmegaScalarCompiler::guard_sum_ceiling(@mutable self, left: i32, right: 
         }
     }
     machine difference(row: OmegaBinaryExpressionSyntax) {
-        return (self.literal_below_ceiling(row.left, maximum, 0, strict) == 1) &&
+        return (self.literal_below_ceiling(row.left, low, high, strict) == 1) &&
             (self.same_sum_places(left, right, subject, row.right) == 1);
     }
     machine operator() {
@@ -100,7 +172,7 @@ machine OmegaScalarCompiler::guard_sum_ceiling(@mutable self, left: i32, right: 
         }
     }
     machine operands(sum: OmegaBinaryExpressionSyntax) {
-        return (self.literal_below_ceiling(other, maximum, 0, strict) == 1) &&
+        return (self.literal_below_ceiling(other, low, high, strict) == 1) &&
             (self.same_sum_places(left, right, sum.left, sum.right) == 1);
     }
 }
@@ -161,7 +233,7 @@ machine OmegaScalarCompiler::sum_operands_fit(@mutable self, source: @[u8], stat
 
 machine OmegaScalarCompiler::prove_sum_ceiling(@mutable self, source: @[u8], state: i32, before: i32,
     left: i32, right: i32, maximum: i32, guard: i32, truth: i32) -> i32 {
-    transition (self.guard_implies(OmegaGuardGoal::SumCeiling(left, right, maximum), guard, truth) == 1) ||
+    transition (self.guard_implies(OmegaGuardGoal::SumCeiling(left, right, maximum, 0), guard, truth) == 1) ||
         (self.preserved_sum_ceiling(source, state, before, left, right, maximum, guard, truth) == 1) {
         true -> return 1
         _ -> amount(left, right, 1)

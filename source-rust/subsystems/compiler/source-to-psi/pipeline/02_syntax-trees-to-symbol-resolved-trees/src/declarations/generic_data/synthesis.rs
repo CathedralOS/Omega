@@ -386,7 +386,7 @@ fn synthesize_instance(
             let Some(landed_type) = const_parameter_types.get(name).copied() else {
                 return Err(vec![
                     Diagnostic::error(format!(
-                        "const parameter `{name}` has no supported integer carrier for substitution"
+                        "const parameter `{name}` must have a supported integer type"
                     ))
                     .with_refusal_kind(
                         diagnostics::ResolutionRefusalKind::InvalidConstGenericArgument,

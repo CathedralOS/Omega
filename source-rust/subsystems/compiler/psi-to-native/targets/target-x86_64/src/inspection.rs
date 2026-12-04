@@ -134,7 +134,7 @@ pub fn selected_table_call_effects(
         return None;
     }
     let declaration = crate::x86_64_normalized_foreign_call_declaration(record, &row)?;
-    let [form] = declaration.alternatives.as_slice() else {
+    let [form] = &*declaration.alternatives else {
         return None;
     };
     if form.key != alternative {

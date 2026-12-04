@@ -139,13 +139,13 @@ impl<'artifact> TerminalExecution<'artifact> {
                 BoundaryMachineResult::Unit,
                 BoundaryMachineResult::Unit,
                 TerminalExecutionResult::Unit,
-            ) => TerminalEffectResult::Unit,
+            ) => Some(TerminalEffectResult::Unit),
             (
                 BoundaryMachineResult::Scalar(left),
                 BoundaryMachineResult::Scalar(right),
                 TerminalExecutionResult::Scalar(value),
             ) if left == right && value.scalar_type() == left.scalar_type => {
-                TerminalEffectResult::Scalar(value.clone())
+                Some(TerminalEffectResult::Scalar(value.clone()))
             }
             (
                 BoundaryMachineResult::Structural(left),
@@ -161,11 +161,9 @@ impl<'artifact> TerminalExecution<'artifact> {
                 && matches!(&operation.result, OperationResult::Structural(result) if result.claims.is_empty())
                 && completed.returned_claims().is_some_and(<[_]>::is_empty) =>
             {
-                TerminalEffectResult::Aggregate(self.receive_component_case(
-                    provider,
-                    case.value(),
-                    left.structural_type,
-                )?)
+                Some(TerminalEffectResult::Aggregate(
+                    self.receive_component_case(provider, case.value(), left.structural_type)?,
+                ))
             }
             (
                 BoundaryMachineResult::Structural(left),
@@ -247,53 +245,74 @@ impl<'artifact> TerminalExecution<'artifact> {
                 let claims = completed.returned_claims().ok_or_else(|| {
                     reject("component return lost its owned claim bindings".to_owned())
                 })?;
-                if let OperationResult::Structural(result) = &operation.result {
-                    if self.structural_values.contains_key(&result.place)
-                        || crate::engine::custody::place_is_claimed(&self.live_claims, result.place)
-                        || self
-                            .live_affine_frontier
-                            .iter()
-                            .any(|value| value.place == result.place)
-                    {
-                        return Err(reject(
-                            "component receiving result place still owns custody".to_owned(),
-                        ));
-                    }
-                    if receiver_type.owns_linear_claim {
-                        if claims.len() != 1
-                            || !claims[0].path.is_empty()
-                            || returned.claims != [claims[0].claim]
-                            || result.claims.len() != 1
-                            || !result.claims[0].path.is_empty()
-                        {
-                            return Err(reject(
-                                "linear component result lacks exactly one whole returned claim"
-                                    .to_owned(),
-                            ));
-                        }
-                    } else if !claims.is_empty()
-                        || !returned.claims.is_empty()
-                        || !result.claims.is_empty()
-                    {
-                        return Err(reject(
-                            "nonlinear component result carries unexpected claims".to_owned(),
-                        ));
-                    }
-                    for claim in &result.claims {
-                        crate::engine::custody::bind_result_claim(
-                            &mut result_claims,
-                            claim,
-                            result,
-                        )?;
-                    }
-                } else {
+                let OperationResult::Structural(result) = &operation.result else {
                     return Err(reject(
                         "component structural result has no receiving home".to_owned(),
                     ));
+                };
+                if self.structural_values.contains_key(&result.place)
+                    || crate::engine::custody::place_is_claimed(&self.live_claims, result.place)
+                    || self
+                        .live_affine_frontier
+                        .iter()
+                        .any(|value| value.place == result.place)
+                {
+                    return Err(reject(
+                        "component receiving result place still owns custody".to_owned(),
+                    ));
                 }
-                self.local_structural_identities
-                    .reserve_host_at_cursor(&value, self.local_structural_identities.cursor())?;
-                TerminalEffectResult::Structural(value)
+                if receiver_type.owns_linear_claim {
+                    if claims.len() != 1
+                        || !claims[0].path.is_empty()
+                        || returned.claims != [claims[0].claim]
+                        || result.claims.len() != 1
+                        || !result.claims[0].path.is_empty()
+                    {
+                        return Err(reject(
+                            "linear component result lacks exactly one whole returned claim"
+                                .to_owned(),
+                        ));
+                    }
+                } else if !claims.is_empty()
+                    || !returned.claims.is_empty()
+                    || !result.claims.is_empty()
+                {
+                    return Err(reject(
+                        "nonlinear component result carries unexpected claims".to_owned(),
+                    ));
+                }
+                for claim in &result.claims {
+                    crate::engine::custody::bind_result_claim(&mut result_claims, claim, result)?;
+                }
+                if result.structural_type != left.structural_type
+                    || result.multiplicity != left.multiplicity
+                    || result.qualifications != left.qualifications
+                    || !result.projected_qualifications.is_empty()
+                {
+                    return Err(reject(
+                        "component result differs from the receiving declaration".to_owned(),
+                    ));
+                }
+                if let Some(references) = self.receive_component_references(
+                    completed.execution(),
+                    completed.candidate(),
+                    &returned.value,
+                    result,
+                    &self
+                        .program
+                        .verified_boundary_machine(boundary)?
+                        .structural_parameters,
+                    structural_arguments,
+                )? {
+                    self.commit_component_references(result, references)?;
+                    None
+                } else {
+                    self.local_structural_identities.reserve_host_at_cursor(
+                        &value,
+                        self.local_structural_identities.cursor(),
+                    )?;
+                    Some(TerminalEffectResult::Structural(value))
+                }
             }
             _ => {
                 return Err(reject(
@@ -304,7 +323,9 @@ impl<'artifact> TerminalExecution<'artifact> {
         let provider = completed.provider();
         let candidate = completed.candidate();
         let instance_namespace = completed.instance_namespace();
-        self.commit_boundary_result(&operation.result, &receiver, returned)?;
+        if let Some(returned) = returned {
+            self.commit_boundary_result(&operation.result, &receiver, returned)?;
+        }
         self.live_claims = result_claims;
         self.effects.push(TerminalEffect::ComponentCall {
             site: crate::TerminalEffectWait {

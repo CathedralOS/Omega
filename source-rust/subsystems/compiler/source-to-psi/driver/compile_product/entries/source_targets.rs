@@ -14,15 +14,57 @@ pub struct FixedLayoutTargetScope {
     pub provider_declarations: Vec<provider_choice_inputs::ProviderSelection>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SourceEntrySlot {
+    pub entry: semantic_vocabulary::ProgramEntrySourceContract,
+    pub boundary_schema: Option<&'static str>,
+}
+
 #[derive(Debug, Clone)]
 pub struct SourceTarget {
     pub name: &'static str,
     pub entry: semantic_vocabulary::ProgramEntrySourceContract,
     pub boundary_schema: Option<&'static str>,
+    pub alternate_entries: Vec<SourceEntrySlot>,
     pub entry_contract: Option<SourceEntryContract>,
     pub layout: Option<layout_plans::LayoutTargetFacts>,
     pub address_model: Option<semantic_vocabulary::ScalarAddressModel>,
     pub numeric_support: language_core::float_operations::NumericTargetCapabilities,
+}
+
+impl SourceTarget {
+    pub fn primary_entry_slot(&self) -> SourceEntrySlot {
+        SourceEntrySlot {
+            entry: self.entry,
+            boundary_schema: self.boundary_schema,
+        }
+    }
+
+    pub fn entry_slot_named(&self, slot_name: &str) -> Option<SourceEntrySlot> {
+        if self.entry.slot_name == slot_name {
+            return Some(self.primary_entry_slot());
+        }
+        self.alternate_entries
+            .iter()
+            .copied()
+            .find(|slot| slot.entry.slot_name == slot_name)
+    }
+
+    pub fn entry_slot_for_binding(&self, binding_slot: &str) -> Option<SourceEntrySlot> {
+        let (owner, name) = binding_slot.rsplit_once("::")?;
+        if owner != self.entry.owner {
+            return None;
+        }
+        self.entry_slot_named(name)
+    }
+
+    pub fn owns_boundary_schema(&self, path: &str) -> bool {
+        self.boundary_schema == Some(path)
+            || self
+                .alternate_entries
+                .iter()
+                .any(|slot| slot.boundary_schema == Some(path))
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -63,7 +105,7 @@ pub(crate) fn target_named<'a>(
         .iter()
         .find(|target| target.name == name)
         .ok_or_else(|| {
-            Diagnostic::error(format!("unknown canonical target profile `{name}`"))
+            Diagnostic::error(format!("unknown target profile `{name}`"))
                 .with_refusal_kind(DriverRefusalKind::UnknownTargetProfile)
         })
 }

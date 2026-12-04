@@ -7,7 +7,7 @@ machine main(main: @mutable Main)
 reaches |assertions|::Assert
 crashes? Trap
 {
-    |assertions|::Assert::check(1 == 1);
+    |assertions|::Assert::check(true);
 }
 
 // The entry owns ordinary local state; selection supplies no context.

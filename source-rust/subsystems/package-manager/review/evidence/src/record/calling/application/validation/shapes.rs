@@ -137,7 +137,7 @@ pub(super) fn validate_opaque(policy: &PackagePolicyCallingPlan) -> Result<(), &
                     .iter()
                     .any(|prior| prior.role == occurrence.role && prior.path == occurrence.path)
             }) {
-                return Err("calling opaque occurrence has more than one nominal owner");
+                return Err("opaque value in call has more than one named owner");
             }
             let (mut root, placement) = match occurrence.role {
                 Role::Parameter {
@@ -193,7 +193,9 @@ pub(super) fn validate_opaque(policy: &PackagePolicyCallingPlan) -> Result<(), &
                 };
             }
             if root != occurrence.carrier_shape_root {
-                return Err("calling opaque occurrence changed its carrier root");
+                return Err(
+                    "internal compiler error: opaque call occurrence changed its base type",
+                );
             }
         }
     }

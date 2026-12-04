@@ -1,3 +1,30 @@
+use super::TraitDefinition;
+use crate::source_state::{TypedTrees, signature::StateSignature};
+
+impl TypedTrees {
+    pub fn boundary_token_requirements(
+        &self,
+    ) -> impl Iterator<Item = (&TraitDefinition, &StateSignature)> {
+        self.traits()
+            .iter()
+            .filter(|owner| owner.is_boundary)
+            .flat_map(move |owner| {
+                self.trait_machine_signatures(owner)
+                    .iter()
+                    .filter(|member| member.spelling.is_some())
+                    .map(move |member| (owner, member))
+            })
+    }
+
+    pub fn boundary_token_requirement(
+        &self,
+        symbol: symbols::SymbolHandle,
+    ) -> Option<(&TraitDefinition, &StateSignature)> {
+        self.trait_machine_signature(symbol)
+            .filter(|(owner, member)| owner.is_boundary && member.spelling.is_some())
+    }
+}
+
 /// An exact source requirement binding. Nomination supplies no proof or
 /// execution authority; the compilation must judge the realization against
 /// the original requirement before using it.
@@ -31,10 +58,12 @@ impl Supply {
     ) -> Result<&'a crate::source_state::machine::Machine, &'static str> {
         const NO_UNIQUE_REALIZATION: &str =
             "provider does not give the supplied requirement exactly one machine";
-        // A referenced operation in a named record can explicitly satisfy
-        // a standalone requirement, including one overload of an operator.
-        if typed.trait_machine_signature(requirement).is_none()
-            && let Some(record) = typed.conformance_by_symbol(self.provider)
+        // A record may name the requirement itself, or select an operation
+        // that explicitly satisfies this member of a boundary token family.
+        if let Some(record) = typed.conformance_by_symbol(self.provider)
+            && (typed.trait_machine_signature(requirement).is_none()
+                || (typed.boundary_token_requirement(requirement).is_some()
+                    && !record.rows.iter().any(|row| row.requirement == requirement)))
         {
             let mut selected = None;
             for row in &record.rows {

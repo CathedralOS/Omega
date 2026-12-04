@@ -1,0 +1,1 @@
+data Cell{value:u8;}machine dirty(c:@mutable Cell)->bool{c.value=2;true}machine drive(c:@mutable Cell)->u8{transition c.value<2{true->choose(c),_ ->7}machine choose(c:@mutable Cell)->u8 {transition c.value<2 && dirty(c){true->use(c),_ ->7}}machine use(c:@mutable Cell)->u8 requires c.value<2 {42}}machine main()->u8{let mutable cell:Cell;drive(@mutable cell)}

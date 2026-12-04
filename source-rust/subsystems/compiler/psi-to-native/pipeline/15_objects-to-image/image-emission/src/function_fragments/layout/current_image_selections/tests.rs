@@ -73,10 +73,12 @@ fn fixture() -> (PhysicalFunction, PlacedImageAddress, ScalarType) {
                 implicit_uses: Vec::new(),
                 implicit_defs: Vec::new(),
                 clobbers: Vec::new(),
-                provenance: SelectedInstructionProvenance {
-                    operations: vec![operation],
-                    ..Default::default()
-                },
+                provenance: SelectedInstructionProvenance::from_data(
+                    selected_instructions::SelectedInstructionProvenanceData {
+                        operations: vec![operation],
+                        ..Default::default()
+                    },
+                ),
             }],
             terminator: SelectedTerminator::Return {
                 instruction: SelectedInstruction {
@@ -87,10 +89,12 @@ fn fixture() -> (PhysicalFunction, PlacedImageAddress, ScalarType) {
                     implicit_uses: Vec::new(),
                     implicit_defs: Vec::new(),
                     clobbers: Vec::new(),
-                    provenance: SelectedInstructionProvenance {
-                        edges: vec![EdgeId::new(1).unwrap()],
-                        ..Default::default()
-                    },
+                    provenance: SelectedInstructionProvenance::from_data(
+                        selected_instructions::SelectedInstructionProvenanceData {
+                            edges: vec![EdgeId::new(1).unwrap()],
+                            ..Default::default()
+                        },
+                    ),
                 },
                 psi_return_edge: EdgeId::new(1).unwrap(),
             },

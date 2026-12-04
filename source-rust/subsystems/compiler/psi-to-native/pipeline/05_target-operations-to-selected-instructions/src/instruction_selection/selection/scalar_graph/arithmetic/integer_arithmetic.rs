@@ -502,16 +502,18 @@ pub(crate) fn emit(
                 kind,
                 key,
                 &[value_register, count_register, raw],
-                SelectedInstructionProvenance {
-                    operations: vec![operation.operation],
-                    values: vec![*value, *count, result.value],
-                    obligations: proof
-                        .map(|(obligation, _)| obligation)
-                        .into_iter()
-                        .collect(),
-                    work: operation.work.clone(),
-                    ..Default::default()
-                },
+                SelectedInstructionProvenance::from_data(
+                    selected_instructions::SelectedInstructionProvenanceData {
+                        operations: vec![operation.operation],
+                        values: vec![*value, *count, result.value],
+                        obligations: proof
+                            .map(|(obligation, _)| obligation)
+                            .into_iter()
+                            .collect(),
+                        work: operation.work.clone(),
+                        ..Default::default()
+                    },
+                ),
             )?;
             let normalization = if proof.is_some() {
                 SelectedInstructionKind::CopyI64
@@ -747,13 +749,15 @@ fn obligated_binary_provenance(
     result: semantic_vocabulary::ValueId,
     obligation: semantic_vocabulary::ObligationId,
 ) -> SelectedInstructionProvenance {
-    SelectedInstructionProvenance {
-        operations: vec![operation.operation],
-        values: vec![left, right, result],
-        obligations: vec![obligation],
-        work: operation.work.clone(),
-        ..Default::default()
-    }
+    SelectedInstructionProvenance::from_data(
+        selected_instructions::SelectedInstructionProvenanceData {
+            operations: vec![operation.operation],
+            values: vec![left, right, result],
+            obligations: vec![obligation],
+            work: operation.work.clone(),
+            ..Default::default()
+        },
+    )
 }
 
 fn carries_trapping(

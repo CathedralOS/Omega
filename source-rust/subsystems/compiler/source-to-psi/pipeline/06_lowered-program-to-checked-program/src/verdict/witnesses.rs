@@ -1,4 +1,4 @@
-//! Generic form examination, concrete witness scheduling, and carried discharge reuse.
+//! Generic form checks, concrete proof scheduling, and proof reuse.
 
 use semantic_vocabulary::MachineId;
 use terminal_check_tables::program::Elaboration;
@@ -11,42 +11,50 @@ use crate::refusal;
 
 pub(super) type WitnessExamination = Result<Examined, Checked<RouteVerdict>>;
 
-/// One examined witness, with the refusals its examination put beside its verdict.
+/// One checked proof and any extra refusals found alongside its verdict.
 pub(super) type ExaminedWitness = (WitnessExamination, Vec<Refusal>);
 
-/// Examines `witnesses` on workers when there are several. The result is in
-/// the order given.
+/// Checks `witnesses` in parallel across workers and returns results in input order.
 pub(super) fn examine_witnesses(
     witnesses: Vec<Checked<Elaboration>>,
     forms: &[GenericForm],
     laws: &[crate::laws::LawJudgment],
     activity: &mut crate::ProofSearchActivity,
 ) -> Vec<ExaminedWitness> {
+    schedule_witnesses(witnesses, activity, |witness, local| {
+        let mut further = Vec::new();
+        let witness_carried = witness
+            .as_ref()
+            .map(|elaboration| carried_for_witness(elaboration, forms))
+            .unwrap_or_default();
+        let examined = examine(witness, &witness_carried, laws, None, local, &mut further);
+        (examined, further)
+    })
+}
+
+fn schedule_witnesses<T: Send>(
+    witnesses: Vec<Checked<Elaboration>>,
+    activity: &mut crate::ProofSearchActivity,
+    examine: impl Fn(Checked<Elaboration>, &mut crate::ProofSearchActivity) -> T + Sync,
+) -> Vec<T> {
+    let examine_one = |witness, parent: &crate::ProofSearchActivity| {
+        let mut local = parent.independent_scope();
+        let result = examine(witness, &mut local);
+        (result, local)
+    };
     if worker_budget::current_workers() == 1 || witnesses.len() < 2 {
         return witnesses
             .into_iter()
             .map(|witness| {
-                let mut further = Vec::new();
-                let witness_carried = witness
-                    .as_ref()
-                    .map(|elaboration| carried_for_witness(elaboration, forms))
-                    .unwrap_or_default();
-                let examined = examine(
-                    witness,
-                    &witness_carried,
-                    laws,
-                    None,
-                    activity,
-                    &mut further,
-                );
-                (examined, further)
+                let (result, local) = examine_one(witness, activity);
+                activity.merge(local);
+                result
             })
             .collect();
     }
     use rayon::prelude::*;
-    // Independently lowered witnesses range from a two-block adapter to a
-    // whole filesystem traversal. Start the largest closures first, then
-    // restore their source order for diagnostics and proof accounting.
+    // Proof inputs range from two-block adapters to whole traversals. Start the
+    // largest ones first, then restore input order for diagnostics and proof counts.
     let mut scheduled: Vec<_> = witnesses.into_iter().enumerate().collect();
     scheduled.sort_by_cached_key(|(_, witness)| {
         std::cmp::Reverse(witness.as_ref().map_or(0, |e| {
@@ -57,29 +65,10 @@ pub(super) fn examine_witnesses(
                 .sum::<usize>()
         }))
     });
-    let mode = activity.mode();
-    let expansion_terms = activity.index_expansion_terms();
     let mut results: Vec<_> = scheduled
         .into_par_iter()
         .with_max_len(1)
-        .map(|(index, witness)| {
-            let mut local_activity = crate::ProofSearchActivity::with_mode(mode);
-            local_activity.set_index_expansion_terms(expansion_terms);
-            let mut further = Vec::new();
-            let witness_carried = witness
-                .as_ref()
-                .map(|elaboration| carried_for_witness(elaboration, forms))
-                .unwrap_or_default();
-            let examined = examine(
-                witness,
-                &witness_carried,
-                laws,
-                None,
-                &mut local_activity,
-                &mut further,
-            );
-            (index, ((examined, further), local_activity))
-        })
+        .map(|(index, witness)| (index, examine_one(witness, activity)))
         .collect();
     results.sort_unstable_by_key(|(index, _)| *index);
     results
@@ -91,10 +80,9 @@ pub(super) fn examine_witnesses(
         .collect()
 }
 
-/// Each specialized machine inside a modular witness matched to the checked
-/// generic forms of its template declaration identity. `Carry::new` still
-/// checks exact body correspondence and parameter instantiation before any
-/// certificate or identity proof is reused.
+/// Matches each specialized machine in a proof module to checked generic forms
+/// with the same template identity. `Carry::new` verifies exact body layout and
+/// parameter instantiation before reusing any certificate or identity proof.
 fn carried_for_witness<'a>(
     witness: &Elaboration,
     forms: &'a [GenericForm],
@@ -154,9 +142,8 @@ fn carried_for_witness<'a>(
     carried
 }
 
-/// The machines one judgment refuses as not supported yet, one refusal for
-/// each: the first that machine meets, in machine order. The first becomes
-/// the verdict and the rest are reported beside it.
+/// Unsupported machines collected during one check, keeping only the first
+/// refusal per machine in order. The first becomes the verdict; the rest are extra.
 #[derive(Default)]
 pub(super) struct Unsupported(Vec<(MachineId, Refusal)>);
 
@@ -167,8 +154,7 @@ impl Unsupported {
         }
     }
 
-    /// The first refusal, with the rest put in `further`, each named and
-    /// placed by `roster`.
+    /// Returns the first refusal and appends the rest to `further`, located via `roster`.
     pub(super) fn verdict(self, roster: Roster<'_>, further: &mut Vec<Refusal>) -> Option<Refusal> {
         let mut refused = self.0.into_iter().map(|(machine, mut refused)| {
             if matches!(refused.site, terminal_check_tables::RefusalSite::Program) {
@@ -183,31 +169,28 @@ impl Unsupported {
     }
 }
 
-/// One check form of a generic machine, in the order its verdict is listed.
+/// One checked form of a generic machine, in verdict order.
 pub(super) enum GenericForm {
-    /// Discharged, its verdict not yet drawn. `template` is the generic
-    /// machine it is the form of.
+    /// Proved, awaiting its final verdict. `template` names the generic machine.
     Examined {
         template: symbols::SymbolHandle,
         examined: Examined,
     },
-    /// Its verdict, reached before a discharge: preparation or checking refused.
+    /// Decided early because preparation or checking refused it.
     Decided(Checked<RouteVerdict>),
 }
 
-/// The selection of the closure at `selection`, with its conformance
-/// witness and the witness's discharge: the proof that the selected
-/// implementation refines the requirement (`crate::lowering::
-/// elaborate_witness`).
+/// A closure selection at `selection` paired with its checked conformance
+/// proof showing the implementation refines the requirement
+/// (`crate::lowering::elaborate_witness`).
 pub(super) struct Witnessed<'a> {
     selection: usize,
     examined: &'a Examined,
 }
 
-/// The conformance witness of each selection a machine of `closure` makes
-/// when that machine was generated from a generic machine with a discharged
-/// form. A selection whose witness the route does not lower has none, and
-/// the obligations that would cite it are decided as in any closed machine.
+/// Collects checked conformance proofs for selections made by specializations
+/// of proved generic machines. Selections without a lowered proof are skipped
+/// and checked normally as in any closed machine.
 pub(super) fn witnesses<'a>(
     closure: &Elaboration,
     forms: &[GenericForm],
@@ -245,18 +228,16 @@ fn has_form(forms: &[GenericForm], template: symbols::SymbolHandle) -> bool {
     })
 }
 
-/// Each machine of `closure` stage 04 generated from a generic machine with
-/// a discharged form, with the forms it may take its certificates from and,
-/// for each form, the selection made for each machine parameter that form
-/// names.
+/// Maps each specialized machine in `closure` to the proved generic forms it
+/// can reuse certificates from, along with the selected implementation for each
+/// machine parameter.
 pub(super) fn carried<'a>(
     closure: &Elaboration,
     forms: &'a [GenericForm],
     witnesses: &'a [Witnessed<'a>],
     specializations: &arena::IdTable<MachineId, Option<symbols::SymbolHandle>>,
 ) -> Vec<crate::Carried<'a>> {
-    // Prepare the actual record-binding family once for each immutable check form.
-    // Borrow profiles; only the instance membership roster owns copied IDs.
+    // Build the record-binding lookup once per check form; only instance IDs are copied.
     let forms: Vec<_> = forms
         .iter()
         .filter_map(|form| {
@@ -376,15 +357,13 @@ pub(super) fn carried<'a>(
     carried
 }
 
-/// The check forms of `templates`, the subject's generic machines, and of
-/// every generic machine those forms apply, in the order they are met, each
-/// discharged and awaiting its verdict.
+/// Checks the generic forms of `templates` and every generic machine they apply,
+/// in discovery order.
 ///
-/// Applied generic helpers retain their actual bodies in the same form.
-/// Ordinary component lowering checks every call, tail transfer and ranking
-/// edge, and the ordinary verdict checks those bodies. Independent forms still
-/// check each declaration universally. Only actual abstract requirements leave
-/// their body obligations to exact implementation witnesses.
+/// Applied generic helpers keep their real bodies in the same form so ordinary
+/// lowering and verdicts check every call, tail transfer, and ranking edge.
+/// Independent forms still check each declaration universally; only abstract
+/// requirements defer body proof checks to implementation conformance proofs.
 pub(super) fn examine_generic_forms(
     forms: Vec<terminal_check_tables::compilation::GenericForms>,
     laws: &[crate::laws::LawJudgment],
@@ -445,8 +424,8 @@ pub(super) fn examine_generic_forms(
             .flat_map(|(declaration, form)| examine_one(declaration, form, activity, further))
             .collect();
     }
-    // Keep the original inputs for later declarations until earlier searches
-    // have charged their allowance. Only a stale speculative verdict is rerun.
+    // Clone later inputs until earlier searches charge the shared budget; rerun
+    // only speculative results invalidated by a budget change.
     use rayon::prelude::*;
     let mut examined = Vec::new();
     let mut forms = forms.into_iter().enumerate();
@@ -487,6 +466,47 @@ pub(super) fn examine_generic_forms(
 }
 
 #[cfg(test)]
+mod scheduling_tests {
+    use super::*;
+
+    #[test]
+    fn independent_witnesses_keep_the_product_policy_and_report_all_work() {
+        let context = semantic_vocabulary::PropositionContext::default();
+        let tables = terminal_check_tables::MachineTables::default();
+        for workers in [1, 3] {
+            worker_budget::ExecutionBudget::with_workers(workers)
+                .unwrap()
+                .run(|| {
+                    let mut activity = crate::ProofSearchActivity::default();
+                    activity.set_index_expansion_terms(7);
+                    let start_search = |activity: &mut crate::ProofSearchActivity| {
+                        let _ =
+                            crate::prove::Prover::new(&context, &[], &[], &tables.values, activity);
+                    };
+                    start_search(&mut activity);
+                    let witness = Err(refusal(
+                        RefusalReason::Unsupported,
+                        MachineId::new(1).unwrap(),
+                        Construct::Machine,
+                        "test witness",
+                    ));
+                    let results = schedule_witnesses(
+                        vec![witness.clone(), witness],
+                        &mut activity,
+                        |_, local| {
+                            let start = (local.started(), local.index_expansion_terms());
+                            start_search(local);
+                            start
+                        },
+                    );
+                    assert_eq!(results, [(0, 7); 2]);
+                    assert_eq!(activity.started(), 3);
+                });
+        }
+    }
+}
+
+#[cfg(test)]
 mod unsupported_tests {
     use super::super::diagnostics::Roster;
     use super::*;
@@ -500,8 +520,8 @@ mod unsupported_tests {
         )
     }
 
-    /// One refusal per machine, the first that machine meets, in the order
-    /// the machines were judged; the first is the verdict, the rest go on.
+    /// Keeps the first refusal per machine in check order; the first becomes the
+    /// verdict and the rest are appended to `further`.
     #[test]
     fn each_machine_is_refused_once_and_the_first_is_the_verdict() {
         let mut unsupported = Unsupported::default();

@@ -3,8 +3,9 @@ use crate::{
     MachineMemoryEffect, MachineTrapBehavior, SelectedBlockId, SelectedInstructionId,
     SelectedInstructionKind, SelectedInstructionProvenance,
 };
-use register_model::{RegisterConstraintKey, RegisterUnitId};
+use register_model::{RegisterConstraintKey, RegisterUnitList};
 use semantic_vocabulary::MachineId;
+use std::sync::Arc;
 impl FunctionMachineEffects {
     pub fn instructions(&self) -> impl Iterator<Item = &InstructionMachineEffects> + '_ {
         self.blocks.iter().flat_map(|block| &block.instructions)
@@ -28,14 +29,14 @@ pub struct InstructionMachineEffects {
     pub instruction: SelectedInstructionId,
     pub kind: SelectedInstructionKind,
     pub constraint: RegisterConstraintKey,
-    pub unit_uses: Vec<RegisterUnitId>,
-    pub unit_defs: Vec<RegisterUnitId>,
-    pub unit_clobbers: Vec<RegisterUnitId>,
+    pub unit_uses: RegisterUnitList,
+    pub unit_defs: RegisterUnitList,
+    pub unit_clobbers: RegisterUnitList,
     pub memory: MachineMemoryEffect,
     pub trap: MachineTrapBehavior,
     pub barrier: MachineBarrier,
     pub call: MachineCallEffect,
     pub cleanup: MachineCleanupEffect,
     pub provenance: SelectedInstructionProvenance,
-    pub alternatives: Vec<MachineAlternative>,
+    pub alternatives: Arc<[Arc<MachineAlternative>]>,
 }

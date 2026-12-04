@@ -7,7 +7,7 @@ fn retained_direct_byte_access_projects_and_audits_exact_operands() {
     use crate::preparation::legalization::source::scalar_graph::instruction::storage_instructions::project_byte_access;
     use legalized_operations::LegalizedScalarInstructionKind as Kind;
     use semantic_vocabulary::ObligationId;
-    use target_operations::{TargetByteView, TargetIntegerExpression as Expression};
+    use target_operations::TargetIntegerExpression as Expression;
     use target_operations::{TargetScalarExpression, TargetUnitScalarHomeRequirement};
 
     let mut names = TerminalIdentityTableBuilder::default();
@@ -25,17 +25,27 @@ fn retained_direct_byte_access_projects_and_audits_exact_operands() {
         value: val(3),
         scalar_type: ScalarType::Integer(byte),
     };
+    let read_source = terminal_psi::StructuralArgument {
+        place,
+        path: Vec::new(),
+        access: StructuralAccess::SharedBorrow,
+    };
+    let write_destination = terminal_psi::StructuralArgument {
+        place,
+        path: Vec::new(),
+        access: StructuralAccess::MutableBorrow,
+    };
     let read = AbstractOperation::ByteSequenceRead {
         psi_operation: op(3),
         result,
-        source: place,
+        source: read_source.clone(),
         index: val(1),
         length: val(2),
         obligation: bound,
     };
     let write = AbstractOperation::ByteSequenceWrite {
         psi_operation: op(4),
-        destination: place,
+        destination: write_destination.clone(),
         index: val(1),
         value: result.value,
         length: val(2),
@@ -59,11 +69,7 @@ fn retained_direct_byte_access_projects_and_audits_exact_operands() {
                         value: val(2),
                         scalar_type: ScalarType::Integer(u64_type()),
                     },
-                    source: terminal_psi::StructuralArgument {
-                        place,
-                        path: Vec::new(),
-                        access: StructuralAccess::MutableBorrow,
-                    },
+                    source: write_destination.clone(),
                 },
                 read.clone(),
                 write.clone(),
@@ -75,12 +81,7 @@ fn retained_direct_byte_access_projects_and_audits_exact_operands() {
         )],
     );
     let plan = plan(names, vec![bytes], function);
-    let target = target_plan(&plan, vec![block(1, Vec::new(), return_unit(1))]);
-    let parameter = &target.functions[0].graph.parameters[0];
-    let view = TargetByteView::Parameter {
-        place,
-        placement: parameter.placement.clone(),
-    };
+    let _target = target_plan(&plan, vec![block(1, Vec::new(), return_unit(1))]);
     let home = TargetUnitScalarHomeRequirement {
         defining_operation: op(3),
         source_value: result.value,
@@ -94,8 +95,8 @@ fn retained_direct_byte_access_projects_and_audits_exact_operands() {
             expression: Expression::ByteSequenceRead {
                 psi_operation: op(3),
                 source_value: result.value,
-                source: place,
-                view: Box::new(view.clone()),
+                source: read_source.clone(),
+                indices: Vec::new(),
                 index: Box::new(index),
                 length,
                 obligation: bound,
@@ -108,10 +109,10 @@ fn retained_direct_byte_access_projects_and_audits_exact_operands() {
         scalar_type: u64_type(),
         value: IntegerValue::Unsigned(1),
     };
-    let write_row = |view, value| TargetUnitOperation::ByteSequenceWrite {
+    let write_row = |value| TargetUnitOperation::ByteSequenceWrite {
         psi_operation: op(4),
-        destination: place,
-        view,
+        destination: write_destination.clone(),
+        indices: Vec::new(),
         index: store_index,
         value,
         length: val(2),
@@ -122,7 +123,7 @@ fn retained_direct_byte_access_projects_and_audits_exact_operands() {
         value: IntegerValue::Unsigned(1),
     };
     let retained_read = read_row(read_index.clone(), val(2));
-    let retained_write = write_row(view.clone(), TargetUnitScalarArgumentSource::Home(home));
+    let retained_write = write_row(TargetUnitScalarArgumentSource::Home(home));
 
     let facts = [op(3), op(4)].map(|operation| {
         optimization_unit::AcceptedObligationFact::new(
@@ -137,7 +138,8 @@ fn retained_direct_byte_access_projects_and_audits_exact_operands() {
     assert_eq!(
         project_byte_access(machine(), &facts, op(3), &retained_read).unwrap(),
         Kind::ByteSequenceRead {
-            source: place,
+            source: read_source,
+            indices: Vec::new(),
             index: val(1),
             length: val(2),
             obligation: bound,
@@ -147,7 +149,8 @@ fn retained_direct_byte_access_projects_and_audits_exact_operands() {
     assert_eq!(
         project_byte_access(machine(), &facts, op(4), &retained_write).unwrap(),
         Kind::ByteSequenceWrite {
-            destination: place,
+            destination: write_destination,
+            indices: Vec::new(),
             index: val(1),
             value: result.value,
             length: val(2),

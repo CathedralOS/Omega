@@ -28,7 +28,7 @@ impl std::error::Error for ResolvedFragmentEmissionError {}
 pub struct FragmentOrigins {
     pub psi: terminal_psi::TerminalPsiIdentity,
     pub work_schedule: WorkScheduleIdentity,
-    pub selected: std::sync::Arc<selected_instructions::SelectedInstructionPlan>,
+    pub selected: selected_instructions::SelectedInstructionPlanHandle,
     pub target: target::NativeTarget,
     pub entry: MachineId,
     pub functions: Vec<FragmentFunctionOrigin>,
@@ -52,12 +52,93 @@ pub struct FragmentBlockOrigin {
     pub instructions: Vec<FragmentInstructionOrigin>,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FragmentInstructionOrigin {
-    pub id: SelectedInstructionId,
-    pub provenance: SelectedInstructionProvenance,
+pub struct FragmentInstructionMetadata {
     pub control: Result<FunctionFragmentControlProvenance, ResolvedFragmentEmissionError>,
     pub callee: Option<MachineId>,
     pub foreign: Option<(BoundaryMachineId, u32)>,
     pub image_reference: Option<SelectedImageAddressReference>,
     pub import_free: Result<bool, ResolvedFragmentEmissionError>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FragmentInstructionOrigin {
+    pub id: SelectedInstructionId,
+    pub provenance: Option<Box<SelectedInstructionProvenance>>,
+    pub metadata: Option<Box<FragmentInstructionMetadata>>,
+}
+
+const DEFAULT_CONTROL: FunctionFragmentControlProvenance = FunctionFragmentControlProvenance::None;
+
+impl FragmentInstructionOrigin {
+    pub fn from_parts(
+        id: SelectedInstructionId,
+        provenance: SelectedInstructionProvenance,
+        control: Result<FunctionFragmentControlProvenance, ResolvedFragmentEmissionError>,
+        callee: Option<MachineId>,
+        foreign: Option<(BoundaryMachineId, u32)>,
+        image_reference: Option<SelectedImageAddressReference>,
+        import_free: Result<bool, ResolvedFragmentEmissionError>,
+    ) -> Self {
+        let provenance = (!provenance.is_empty()).then(|| Box::new(provenance));
+        let metadata = (control != Ok(FunctionFragmentControlProvenance::None)
+            || callee.is_some()
+            || foreign.is_some()
+            || image_reference.is_some()
+            || import_free != Ok(false))
+        .then(|| {
+            Box::new(FragmentInstructionMetadata {
+                control,
+                callee,
+                foreign,
+                image_reference,
+                import_free,
+            })
+        });
+        Self {
+            id,
+            provenance,
+            metadata,
+        }
+    }
+
+    pub fn control(
+        &self,
+    ) -> Result<&FunctionFragmentControlProvenance, ResolvedFragmentEmissionError> {
+        match self.metadata.as_deref() {
+            Some(meta) => meta.control.as_ref().map_err(Clone::clone),
+            None => Ok(&DEFAULT_CONTROL),
+        }
+    }
+
+    pub fn callee(&self) -> Option<MachineId> {
+        self.metadata.as_deref().and_then(|meta| meta.callee)
+    }
+
+    pub fn foreign(&self) -> Option<(BoundaryMachineId, u32)> {
+        self.metadata.as_deref().and_then(|meta| meta.foreign)
+    }
+
+    pub fn image_reference(&self) -> Option<SelectedImageAddressReference> {
+        self.metadata
+            .as_deref()
+            .and_then(|meta| meta.image_reference)
+    }
+
+    pub fn import_free(&self) -> Result<bool, ResolvedFragmentEmissionError> {
+        match self.metadata.as_deref() {
+            Some(meta) => meta.import_free.clone(),
+            None => Ok(false),
+        }
+    }
+
+    pub fn provenance_clone(&self) -> SelectedInstructionProvenance {
+        self.provenance.as_deref().cloned().unwrap_or_default()
+    }
+
+    pub fn provenance_matches(&self, other: &SelectedInstructionProvenance) -> bool {
+        match self.provenance.as_deref() {
+            Some(provenance) => provenance == other,
+            None => other.is_empty(),
+        }
+    }
 }

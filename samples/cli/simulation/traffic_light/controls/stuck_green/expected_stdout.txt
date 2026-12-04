@@ -1,0 +1,3 @@
+traffic_light: cycles Red -> Green -> Yellow through 4 advances
+FAIL: the third advance did not return to Red (exit 73)
+[press Enter to close]

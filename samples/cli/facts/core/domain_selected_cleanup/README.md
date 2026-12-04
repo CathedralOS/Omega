@@ -32,6 +32,16 @@ Run the original family from the checkout root on a Linux x86-64 host.
 mbx xtask sample-gate --filter samples/cli/facts/core/domain_selected_cleanup --target linux_x86_64 --out build/domain-selected-cleanup.json < /dev/null
 ```
 
+## macOS ARM64 qualification
+
+On `macos_arm64` (`Darwin arm64`, based on `6422f866eee`),
+`mbx xtask sample-gate --filter samples/cli/facts/core/domain_selected_cleanup`
+completed 18/18 (full gate). All nine positive places (`local`, `field`,
+`parameter`, `call_result`, `match_join`, `const_name`, `other_state`,
+`other_machine`, and `target_body`) passed with native wait status 0 and Psi
+unit return (native/Psi agreement), and all nine `invalid_*` twins rejected
+with their pinned diagnostic fragments.
+
 ## Historical results
 
 Candidate 33, built from `f2fcf548c9e66e4499ecd5621ede1ad010624262` with
@@ -186,3 +196,12 @@ unexecuted here.
 [Computed static applications](local/computed_application/README.md) continue the
 same cleanup fact through an open `Code + 0` recipe in all nine places, with
 caller-visible invocation counts, neighboring canaries and code-6 twins.
+
+## macOS x86_64 qualification
+
+Measured on `macos_x86_64` with the current-source release producer built from
+`d9dc29006c78`:
+`mbx xtask sample-gate --filter samples/cli/facts/core/domain_selected_cleanup`
+passed all 18 samples (9/9 positives passed with native wait status 0 and Psi
+returned unit, giving native/Psi agreement; 9/9 `invalid_*` twins rejected at
+their pinned obligation).

@@ -3,7 +3,7 @@
 // Expected exit: 0
 
 machine main() crashes? Trap {
-    transition 400 >= 400 && 400 <= 400 && 2 >= 2 && 2 <= 2 {
+    transition 400u64 >= 400u64 && 400u64 <= 400u64 && 2u64 >= 2u64 && 2u64 <= 2u64 {
         true -> compute(400, 2),
         _ -> bad()
     }

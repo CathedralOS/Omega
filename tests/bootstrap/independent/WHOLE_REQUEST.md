@@ -74,7 +74,137 @@ bytes for the evaluator in `entry-unit.eereq`. Both construction
 requests select Delta profile 2, which admits the combined source and product
 input and can publish a generated module larger than 4 MiB.
 
-## Observed on the current application sources
+## Run the source fixture suites
+
+Each [constructor fixture suite](../../fixtures/bootstrap/compiler_cases/) checks a
+language feature against the independent constructor. Each row of
+`cases.tsv` names an Omega file by its stem, then gives either `exit` and the
+expected program status on Alpha, or `refuse` and the expected compiler status.
+A refusal can also name its diagnostic location with two more tab-separated
+fields. The first gives the zero-based unit index. The second gives the literal
+text at the error. The runner checks that the constructor reports the first byte
+of that text in the selected unit. The [static machine parameter cases](../../fixtures/bootstrap/compiler_cases/static_machine_parameters/)
+check diagnostics in both the entry and an imported file.
+For a single file the runner uses its exact bytes as `main.omg`. A case spanning
+several files uses a directory with the case name. The runner packages its
+`main.omg` first, then its sibling Omega files in filename order.
+
+For cases that exercise package boundaries, `packages.json` records the ordered
+packages, their source files, dependencies (`uses`), and optional numeric package
+roles. A string in `uses` imports a package under its own name. An entry such
+as `{"package": "provider_free_library", "as": "dep"}` lets the source import
+that package with `use {dep}/read.omg;`, as in the [service identity cases](../../fixtures/bootstrap/compiler_cases/service_identity/).
+The first file in the first package supplies the entry. Each package reads
+files from its own directory under the case, or from an explicit repository
+`root` when the test compiles maintained source. A local driver can join a
+maintained package to exercise its package-private machines. Each listed file
+must exist in exactly one of those directories. A suite can share its package
+list across cases. For example, the [math-kernel tests](../../fixtures/bootstrap/compiler_cases/math_kernel/)
+read the current kernel modules on every run. Pass `--case kernel-typing` to run
+just the typechecker test.
+
+Some suites also test declarations taken from the current compiler or system library. For example, the [typed slice runner](typed_slices.py) runs the [authored slice cases](../../fixtures/bootstrap/compiler_cases/typed_slices/) and checks that changing the index in the kernel’s own lookup produces a refusal. Run the suite-specific command to exercise both.
+
+For example, run the floating-literal controls with the native constructor
+built above and a new output directory:
+
+```sh
+python3 tests/bootstrap/independent/compiler_cases.py \
+  tests/fixtures/bootstrap/compiler_cases/floating_literals "$work/omega" "$work/floating"
+```
+
+## Construction progress
+
+The seed-built Epsilon constructor has replayed this same 256-file v1
+construction application at successive revisions. The 2,106,243-byte request
+has SHA-256 `66964065c58c771db3046c807f4fe509ccb796ba30b223ecae84536fdd5f2f06`.
+Each row gives the first source refusal on the complete request.
+
+| Constructor revision | Packed source byte | Source location |
+| --- | ---: | --- |
+| `789a7dab71c` | 1,387,704 | `core/CompactBinary/compact_binary.omg:666`, the length separator in a fixed-array type operand |
+| `2c6ea4bf4bd` | 1,395,607 | `core/CompactBinary/compact_binary.omg:813`, an applied static operand |
+| `e4cee53018c` | 1,403,044 | `core/CompactBinary/compact_binary.omg:963`, a type equality |
+| `b03651b9e14` | 1,411,421 | `core/access/access.omg:201`, the binder list on `view` |
+| `b59a9441fde` | 1,411,861 | `core/access/access.omg:209`, the intersection in `Granted & Resident<P, Source>` |
+| Epsilon source closure `a8e289da6ebe` | 1,412,570 | `core/access/access.omg:222`, the member selection after `ResourceProfileSupply::<Role>` |
+| `2339828e952` | 1,417,459 | `core/activation.omg:18`, the `suspends?` clause on the bodyless boundary machine |
+| Epsilon source closure `f425e307f7f1` | 1,432,796 | `core/allocator.omg:48`, the linear structural property on a record |
+| `ab4ba62f41b` | 1,434,144 | `core/allocator.omg:81`, the opening brace of an irrefutable record binding (reported Invalid) |
+| `3dfbf8a6332` | 1,436,381 | `core/allocator.omg:127`, the generic parameters of the Allocator boundary trait |
+| Epsilon source closure `e0f056d1efc8` | 1,438,424 | `core/array.omg:27`, the semicolon after a bodyless requirement ending in a projected field |
+| Epsilon source closure `74cdcef99c11` | 1,439,755 | `core/assembly_model.omg:5`, the opaque instruction-event declaration |
+
+The bundled assembly model declares an opaque event with the legacy
+`public proposition` spelling. The language owners have an open decision about
+how checked instruction events should be declared. The bootstrap parser reports
+the declaration at its source location.
+[Owner question](../../../OWNER_QUESTIONS.md#4-do-formula-less-and-evidence-carrying-proposition-declarations-stay-in-the-language)
+
+These runs produced zero tape bytes. A self-rebuild requires the successive
+compiler executions described below.
+
+The same bootstrap chain already builds the production kernel typechecker,
+normalizer, substitution, term and universe-level modules together. Their
+test entry exits 42 on the Linux seed and independent Alpha.
+[Kernel replay](../../fixtures/bootstrap/compiler_cases/math_kernel/kernel-typing) · [Typechecker build](https://github.com/CathedralOS/Omega/pull/8298)
+
+The seven-file [inductive checker replay](../../fixtures/bootstrap/compiler_cases/math_kernel/kernel-inductive) adds the production
+inductive checker to those five modules. Its 471,222-byte construction request
+produced 1,315,059 bytes of Alpha tape with SHA-256
+`ea00736748a8091d65cb352fc34f62e78932dc024dc80f08cac6f63e54bbb93c`.
+The entry checks a two-constructor Nat family and requires an empty inductive
+block to fail. That tape exited 42 on both Linux and the independent Alpha
+interpreter. The preceding constructor exhausted its allocation budget on the
+identical request before producing a tape.
+
+The eight-file [signature checker replay](../../fixtures/bootstrap/compiler_cases/math_kernel/kernel-signature) adds the production
+signature module. It checks two declarations, verifies the second depends on both
+assumptions, then checks the second declaration in isolation and requires the
+unknown-declaration error. The 489,027-byte request (SHA-256
+`d8ec0cdff39bf9cd0e1aaa75bc699246f7b87f2bccdef9aae934cb81dbf4c09f`) produced
+1,359,187 tape bytes (SHA-256
+`b76c203e8de452bd48fa9e043534c41a6e1e069650d720962859468e3fa49dcf`) in
+844 CPU seconds. Linux and the independent Alpha interpreter both exited 42
+with empty output.
+
+The nine-file [quotient signature replay](../../fixtures/bootstrap/compiler_cases/math_kernel/kernel-quotient-signature) uses the
+production quotient declarations and signature checker in the same program.
+It checks all twenty declarations, verifies that transitivity has no assumptions,
+checks the lift computation law's assumption mask, and rejects an ill-typed
+extension. Its 557,748-byte request (SHA-256
+`07c7de99e144ea9b541a7137ee4f7cb501998adf878d6141b7cfcf7fbf3e1146`)
+produced a 1,638,004-byte Alpha tape (SHA-256
+`f30b1198fdf6153097e4a2c871ddfc43091a2df8dabf92bc5a18976bf92a5dce`).
+The Linux seed and independent Alpha interpreter both exited 42 with empty output.
+Under the same standard Gamma allocation limit, the earlier constructor exited
+252 before producing a tape.
+
+### Complete math kernel
+
+With the Epsilon constructor and production kernel from `eab706ce666`, each
+input includes one ordinary Omega entry. The first two entries check both
+acceptance and rejection. The last calls `math_kernel_test::run_all()`, which
+covers thirteen groups including inductives, quotients, declaration checking
+and proof verification. Every entry returns 42 only when its checks succeed.
+
+| Case | Input bytes | Alpha tape bytes | Tape SHA-256 | Compiler CPU seconds |
+| --- | ---: | ---: | --- | ---: |
+| `kernel-certificate` | 637,972 | 1,685,133 | `95a57a848f5ce31010b769dc76791b55e0aaf73ec5ec63432953735bf2b67d6e` | 1,092 |
+| `kernel-source-proof` | 637,653 | 1,685,488 | `bc2916e0458e5b3b306c87756900e1c10947b6b0e4b5f8275cbc42dcfba9c4f6` | 975 |
+| `kernel-self-test` | 678,258 | 1,804,411 | `4ae74af77b8fab6718984a3252efb1c52cc074b01bba5a5430c78037a74137db` | 1,030 |
+
+The Linux constructor used the bounded live-pair Gamma backend. Its peak RSS
+ranged from 1.12 to 1.28 GiB across the three builds. To replay one with that
+constructor and run the emitted tape on the Alpha seed, use this command.
+
+```sh
+python3 tests/bootstrap/independent/compiler_cases.py \
+  tests/fixtures/bootstrap/compiler_cases/math_kernel "$work/omega" "$work/kernel-self-test" \
+  --case kernel-self-test
+```
+
+## Earlier application runs
 
 On Linux x86-64 at `f1a146b07b5`, the seed-built Epsilon compiler produced
 Alpha tapes that exited 42 and 43 for two small programs. A wrong return type
@@ -133,7 +263,7 @@ Epsilon parser's representation at `7baa8d6a64c`.
 | Statements | 17,479 | 16,384 |
 | Expressions | 20,715 | 16,384 |
 
-The [counter](../../../_recycling/tests/bootstrap/independent/parser-capacity.rs)
+The [counter](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/bootstrap/independent/parser-capacity.rs)
 reads the exact unit bytes from `product.bin` and uses the lexer and parser of
 the archived V2 compiler, so it lives in the archive beside them. It counted 181
 whole-unit syntax trees. For the other 124 units it retried fragments ending
@@ -152,6 +282,7 @@ checkout with the same product sources, run these commands from its root.
 
 ```sh
 python3 source/application/construction/construct.py --input /tmp/omega-product.bin
+# In a worktree at 86090d7aadaf:
 cargo -Zscript _recycling/tests/bootstrap/independent/parser-capacity.rs /tmp/omega-product.bin
 ```
 

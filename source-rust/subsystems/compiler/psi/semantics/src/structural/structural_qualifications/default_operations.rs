@@ -305,7 +305,11 @@ impl<'a> DefaultRequirements<'a> {
                     selected.pop();
                 }
                 if replaces_whole {
-                    if !stripped_view || self.carrier(owner, &selected).is_ok() {
+                    // A plain byte of a byte view, stored through its captured
+                    // element, has no clause of its own; its owners keep theirs.
+                    if !self.plain_view_byte(owner, &selected)
+                        && (!stripped_view || self.carrier(owner, &selected).is_ok())
+                    {
                         visit(Changed::Replaced {
                             displayed_root: root,
                             displayed_path: &path,
@@ -351,7 +355,11 @@ impl<'a> DefaultRequirements<'a> {
                 ) {
                     path.pop();
                 }
-                if !stripped_view || self.carrier(root, &path).is_ok() {
+                // A plain byte of a byte view has no clause to lose while it
+                // is lent. Its view and that view's owners keep theirs below.
+                if !self.plain_view_byte(root, &path)
+                    && (!stripped_view || self.carrier(root, &path).is_ok())
+                {
                     // The callee maintains its displayed domains. Each possible
                     // lender still owes its own hidden and enclosing rules.
                     visit(Changed::Replaced {
@@ -657,7 +665,9 @@ impl<'a> DefaultRequirements<'a> {
                 }
             };
             selected.extend_from_slice(suffix);
-            self.carrier(root, &selected)?;
+            if !self.plain_view_byte(root, &selected) {
+                self.carrier(root, &selected)?;
+            }
             backings.push((root, selected));
         }
         Ok(backings)
@@ -937,20 +947,23 @@ impl<'a> DefaultRequirements<'a> {
     ) -> Judged<Vec<DefaultRequirement>> {
         let mut result = Vec::new();
         for length in (0..=path.len()).rev() {
-            let path = &path[..length];
-            if matches!(path.last(), Some(StructuralPathSegment::Case(_))) {
+            let prefix = &path[..length];
+            if matches!(prefix.last(), Some(StructuralPathSegment::Case(_))) {
                 continue;
             }
-            let carrier = self.carrier(root, path)?;
-            // Scalar leaves are not containing values. Existing store owners
-            // already exclude the replaced leaf itself.
+            let carrier = self.carrier(root, prefix)?;
+            // A record viewed over a scalar's bytes can have member stores.
+            // Restore obligations on both sides of that representation change.
             if matches!(
                 self.declaration(carrier)?.shape,
                 StructuralTypeShape::PrimitiveScalar(_) | StructuralTypeShape::AtomicCell(_)
+            ) && !matches!(
+                path.get(length),
+                Some(StructuralPathSegment::RepresentationView { .. })
             ) {
                 return Err(self.error("a default store owner crosses a scalar leaf"));
             }
-            result.extend(self.at(root, path, carrier, DefaultDemand::Restoration)?);
+            result.extend(self.at(root, prefix, carrier, DefaultDemand::Restoration)?);
         }
         Ok(result)
     }

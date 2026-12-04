@@ -387,16 +387,12 @@ impl TerminalExecution<'_> {
         if self.structural_values.contains_key(&result.place) {
             return Err(malformed());
         }
-        let (common, cases) = match self
+        let (common, cases) = self
             .program
             .structural_types()
             .get(&result.structural_type)
-            .map(|declaration| &declaration.shape)
-        {
-            Some(StructuralTypeShape::Sum { cases }) => (&[][..], cases),
-            Some(StructuralTypeShape::Mixed { fields, cases }) => (fields.as_slice(), cases),
-            _ => return Err(malformed()),
-        };
+            .and_then(|declaration| declaration.shape.sum_members())
+            .ok_or(malformed())?;
         let Some(selected) = find_structural_case(cases, result_case) else {
             return Err(malformed());
         };
@@ -761,11 +757,54 @@ impl TerminalExecution<'_> {
             .transpose()
     }
 
+    /// Zeroed array elements have no individual cells until their first write.
+    /// Materialize every view of the affected bits before that write occurs.
+    pub(crate) fn materialize_zeroed_overlay(
+        &mut self,
+        field: &StructuralScalarRuntimeField,
+    ) -> Result<(), TerminalInterpretError> {
+        if self.structural_scalar_fields.contains_key(field)
+            || field.namespace != StructuralFieldNamespace::Member
+        {
+            return Ok(());
+        }
+        let Some(layouts) = self
+            .program
+            .target_layouts
+            .as_ref()
+            .map(|layouts| &layouts.overlay_fields)
+            .filter(|layouts| !layouts.is_empty())
+        else {
+            return Ok(());
+        };
+        let Some(owner) = self
+            .array_initialization
+            .zero_element_type(&self.structural_types(), &field.parent)?
+        else {
+            return Ok(());
+        };
+        if let Some(group) = layouts.group(owner, field.field) {
+            for view in group {
+                let key = StructuralScalarRuntimeField::member(field.parent.clone(), view.field);
+                if !self.structural_scalar_fields.contains_key(&key) {
+                    self.structural_scalar_fields.insert(
+                        key,
+                        TerminalScalarValue::zero(view.scalar).ok_or(malformed())?,
+                    )?;
+                }
+            }
+            self.structural_scalar_fields
+                .bind_overlay_group(field, group)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn scalar_field_cell_mut(
         &mut self,
         field: &StructuralScalarRuntimeField,
     ) -> Result<Option<&mut crate::storage::scalar_storage::ScalarCell>, TerminalInterpretError>
     {
+        self.materialize_zeroed_overlay(field)?;
         if !self.structural_scalar_fields.contains_key(field) {
             let Some(cell) = self.scalar_field_cell(field)? else {
                 return Ok(None);
@@ -782,6 +821,7 @@ impl TerminalExecution<'_> {
         value: &TerminalStructuralValue,
         leaves: &[ZeroedStructuralLeaf],
     ) -> Result<(), TerminalInterpretError> {
+        let mut overlay_groups = Vec::new();
         for leaf in leaves {
             let storage_path = || {
                 let mut path = value.path.clone();
@@ -801,6 +841,24 @@ impl TerminalExecution<'_> {
                         path: storage_path(),
                     };
                     let cell = StructuralScalarRuntimeField::member(parent, *field);
+                    if let Some(layouts) = self
+                        .program
+                        .target_layouts
+                        .as_ref()
+                        .map(|layout| &layout.overlay_fields)
+                        .filter(|fields| !fields.is_empty())
+                    {
+                        let parent_type = crate::engine::custody::resolve_structural_path_type(
+                            &self.structural_types(),
+                            value.structural_type,
+                            leaf.path(),
+                        )?;
+                        if let Some(group) = layouts.group(parent_type, *field)
+                            && group.first().is_some_and(|first| first.field == *field)
+                        {
+                            overlay_groups.push((parent_type, cell.clone()));
+                        }
+                    }
                     self.structural_scalar_fields.insert(
                         cell,
                         TerminalScalarValue::zero(*scalar_type).ok_or(malformed())?,
@@ -933,6 +991,16 @@ impl TerminalExecution<'_> {
                     )?;
                 }
             }
+        }
+        for (parent_type, cell) in overlay_groups {
+            let group = self
+                .program
+                .target_layouts
+                .as_ref()
+                .and_then(|layout| layout.overlay_fields.group(parent_type, cell.field))
+                .ok_or(malformed())?;
+            self.structural_scalar_fields
+                .bind_overlay_group(&cell, group)?;
         }
         Ok(())
     }

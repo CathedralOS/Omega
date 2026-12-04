@@ -72,7 +72,7 @@ ArmTargetProbe satisfies SelectedTargetProbe {
     }
 }
 
-machine probe(packet: Packet) -> u64 {
+machine probe(packet: Packet) -> u64 crashes? Trap {
     SelectedTargetProbe::target_probe(packet)
 }
 

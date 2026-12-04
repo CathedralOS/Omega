@@ -1,2 +1,2 @@
-IntegerAt call in main
-requires every performed value to fit its physical storage
+cannot prove requires contract for call forward from main
+value >= -128 && value <= 127

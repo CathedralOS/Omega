@@ -4,7 +4,7 @@
 // Place: match_join.
 // Expected exit: 0
 trait Kept {
-    machine holds(value: bool) -> bool;
+    machine holds(value: bool) -> bool reaches none;
 }
 
 machine yes_holds(value: bool) -> bool { true }

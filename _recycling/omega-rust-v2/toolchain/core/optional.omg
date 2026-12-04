@@ -1,4 +1,0 @@
-public data Optional<T> {
-    #0 case None;
-    #1 case Some(value: T);
-}

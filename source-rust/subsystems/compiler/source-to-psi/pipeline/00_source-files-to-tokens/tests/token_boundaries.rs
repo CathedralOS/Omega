@@ -2,6 +2,23 @@ use crate::frontend_fixture::Lexer;
 use tokens::TokenKind;
 
 #[test]
+fn identifiers_stop_at_each_byte_in_a_block_and_at_eof() {
+    for len in 1..=49 {
+        let name: String = "aZ_09".chars().cycle().take(len).collect();
+        for tail in ["", ")", ")another_identifier_after_the_delimiter"] {
+            let source = format!("{name}{tail}");
+            let tokens = Lexer::new(&source).tokenize().unwrap();
+            assert_eq!(tokens[0].kind, TokenKind::Identifier);
+            assert_eq!(tokens.spelling(&tokens[0]), name);
+        }
+
+        let source = format!("{name}é_another_identifier");
+        let error = Lexer::new(&source).tokenize().unwrap_err();
+        assert_eq!(&source[error.span.start..error.span.end], "é");
+    }
+}
+
+#[test]
 fn punctuation_keeps_longest_matches_and_adjacent_tokens_separate() {
     let source = "+%+=+ <<!<<<= ..=.. >>=> ::->";
     let tokens = Lexer::new(source).tokenize().unwrap();

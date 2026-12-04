@@ -28,6 +28,10 @@ pub struct BuildProductQuery {
     pub path: Vec<u8>,
     pub slot: Option<Vec<u8>>,
     pub selecting_machine: Option<source_text::SourceSpan>,
+    pub static_environment: Option<Arc<source_compiler::representations::declaration_selection::product_operands::ProductStaticEnvironment>>,
+    pub selection: Option<
+        Arc<source_compiler::representations::declaration_selection::ProductDeclarationRequest>,
+    >,
 }
 
 #[derive(Debug, Clone)]
@@ -65,6 +69,8 @@ impl QueryArguments<'_> {
             && request.path == self.path
             && request.slot.as_deref() == self.slot
             && request.selecting_machine == call.selecting_machine
+            && request.selection == call.request
+            && request.static_environment == call.static_environment
     }
 }
 
@@ -231,6 +237,8 @@ impl TerminalBuildBindingHost {
                 path: copy(request.path)?,
                 slot: request.slot.map(copy).transpose()?,
                 selecting_machine: call.selecting_machine,
+                selection: call.request.clone(),
+                static_environment: call.static_environment.clone(),
             }),
             answer: None,
             _request_storage: storage,
@@ -271,9 +279,9 @@ impl TerminalBuildBindingHost {
                 "Product query completion belongs to another request",
             ));
         }
-        let description = pending
-            .answer
-            .ok_or_else(|| refuse("Product query has no admitted answer"))?;
+        let description = pending.answer.ok_or_else(|| {
+            refuse("internal compiler error: Product query has no recorded answer")
+        })?;
         if call.action.declaration_operation().is_some() {
             return description_contents(call, result.structural_type, description);
         }
