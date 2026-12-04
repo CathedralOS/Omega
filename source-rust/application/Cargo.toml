@@ -453,6 +453,10 @@ name = "uefi_returning_adapter"
 path = "tests/native/uefi_returning_adapter.rs"
 
 [[test]]
+name = "uefi_physical_entry"
+path = "tests/native/uefi_physical_entry.rs"
+
+[[test]]
 name = "components"
 path = "tests/runtime/components/main.rs"
 
