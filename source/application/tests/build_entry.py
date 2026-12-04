@@ -34,6 +34,8 @@ def main():
         for name, build, diagnostic in (
             ("valid", ENTRY + "machine helper() { machine build(x: u8) {} }\n", None),
             ("ambiguous", ENTRY + "machine build(other: @mutable BuildPlan) {}\n", "multiple free build machines"),
+            ("long_valid", ENTRY.replace("\n}\n", "\n" + " " * 9000 + "}\n"), None),
+            ("long_ambiguous", ENTRY + " " * 9000 + "machine build(other: @mutable BuildPlan) {}\n", "multiple free build machines"),
             ("extra_parameter", ENTRY.replace("plan: @mutable BuildPlan", "plan: @mutable BuildPlan, other: u8"), "one original BuildPlan parameter"),
             ("default", "machine main() {}\n", None),
         ):

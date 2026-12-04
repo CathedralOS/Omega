@@ -3342,12 +3342,25 @@ reaches |fsauth|::FilesystemContentRead
         let clen: u64 = pathbuf_append(@mutable bpath_copy, 0, @pool.buf[bp_s .. bp_s + bp_l]);
         let mutable bsrc_s: u64 = 0;
         let mutable bsrc_l: u64 = 0;
-        let ok_r: bool = clen > 0 && clen <= 512 && blocks? pool_read_build_scratch(pool, @bpath_copy[0..clen], 0, @mutable bsrc_s, @mutable bsrc_l);
+        // Keep the selected Build's spelling available while dependency discovery
+        // uses its eight 8 KiB slots. The Product starts its own source accounting.
+        let saved_len: u64 = pool.len;
+        let saved_total: u64 = pool.total_source_bytes;
+        let saved_streaming: bool = pool.streaming_mode;
+        pool.len = META_CAP + 8 * 8192;
+        pool.streaming_mode = false;
+        let mutable total: u64 = 0;
+        let ok_r: bool = clen > 0 && clen <= 512 && blocks? pool_read_file_streaming(pool, @bpath_copy[0..clen], @mutable bsrc_s, @mutable bsrc_l, @mutable total);
+        pool.len = saved_len;
+        pool.total_source_bytes = saved_total;
+        pool.streaming_mode = saved_streaming;
         let s0: u64 = bsrc_s;
         let l0: u64 = bsrc_l;
-        transition ok_r && s0 <= POOL_CAP && l0 <= POOL_CAP - s0 {
-            true -> blocks? parse_build(s0, l0, dir_s, dir_l, pool, ts, prog, sidx, chain_depth),
-            _ -> pool_fail(pool, LOAD_ERR_IO_READ)
+        transition {
+            !ok_r -> pool_fail(pool, LOAD_ERR_IO_READ),
+            l0 != total -> pool_fail(pool, LOAD_ERR_POOL_CAP),
+            s0 <= POOL_CAP && l0 <= POOL_CAP - s0 -> blocks? parse_build(s0, l0, dir_s, dir_l, pool, ts, prog, sidx, chain_depth),
+            _ -> pool_fail(pool, LOAD_ERR_POOL_CAP)
         }
     }
 
