@@ -12,6 +12,15 @@ data Main {
 
 machine Main::main(@mutable self) {
     self.check_unit_ownership();
+    self.check_schema_numbers("data Device { #0 retired: u8; #1 case: u8; #0xFFFF_FFFF_FFFF_FFFF case Offline; #1 case Online(#0b11 value: u8); }");
+    self.parser.parse_view("data Bad { #16 a:u8; #0x10 b:u8; }");
+    self.check_syntax_refused(21, 32);
+    self.parser.parse_view("data Bad { #18446744073709551616 case A; }");
+    self.check_syntax_refused(12, 32);
+    self.parser.parse_view("data Bad { case A(#2 first:u8, next:u8); }");
+    self.check_syntax_refused(31, 38);
+    self.parser.parse_view("data Bad { case #3 A; }");
+    self.check_syntax_refused(16, 17);
     self.check_designator_bodies("machine first(x:u8)->u8{ /* } */ transition x {0->7, _->42} } Local satisfies Service { machine provide()->u8 {42} }");
     self.check_callable_fields("machine sample(input:Samples, n:u8)->u8{(input.at)((input.pick)(), n)}");
     self.check_implementation_parameters("public BuildLayout<T,const Width:u64> satisfies |layout|::FixedLayout<T> { public machine plan(value:T)->T {value} } Private<'a> satisfies Device {} Plain satisfies Device {}");
@@ -3251,4 +3260,22 @@ machine Main::check_designator_bodies(@mutable self, source: @[u8]) {
     let full: OmegaMachineSyntax = self.parser.machine_items[0];
     assert full.deferred_body.end == 0;
     assert self.parser.machine_states[full.first_state].statement_count > 0;
+}
+
+machine Main::check_schema_numbers(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    let first: OmegaDataFieldSyntax = self.parser.data_fields[0];
+    assert first.identity.end > first.start;
+    assert first.identity.low == 0;
+    self.check_span(source, first.name, "retired");
+    let second: OmegaDataFieldSyntax = self.parser.data_fields[1];
+    assert second.identity.low == 1;
+    self.check_span(source, second.name, "case");
+    let offline: OmegaDataCaseSyntax = self.parser.data_cases[0];
+    assert offline.identity.low == -1;
+    assert offline.identity.high == -1;
+    let online: OmegaDataCaseSyntax = self.parser.data_cases[1];
+    assert online.identity.low == 1;
+    assert self.parser.data_payload_fields[online.first_payload_field].identity.low == 3;
 }

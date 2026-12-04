@@ -1182,86 +1182,34 @@ machine OmegaScalarCompiler::scan_integer(@mutable self, source: @[u8], row: Ome
 machine OmegaScalarCompiler::scan_scalar_literal(
     @mutable self, source: @[u8], start: i32, end: i32, expected: i32
 ) {
-    self.literal_status = 0;
     self.literal_high = 0;
-    transition (start + 1 < end) && (source[start] == '0') {
-        true -> prefix(source[start + 1])
-        _ -> digit(start, 10, 0, 0, 0, 0)
-    }
-    machine prefix(letter: i32) {
-        transition letter {
-            'x' -> digit(start + 2, 16, 0, 0, 0, 0)
-            'X' -> digit(start + 2, 16, 0, 0, 0, 0)
-            'o' -> digit(start + 2, 8, 0, 0, 0, 0)
-            'O' -> digit(start + 2, 8, 0, 0, 0, 0)
-            'b' -> digit(start + 2, 2, 0, 0, 0, 0)
-            'B' -> digit(start + 2, 2, 0, 0, 0, 0)
-            _ -> digit(start, 10, 0, 0, 0, 0)
-        }
-    }
-    machine digit(cursor: i32, radix: i32, high: i32, midhigh: i32, midlow: i32, low: i32) {
-        transition cursor < end {
-            true -> byte(cursor, radix, high, midhigh, midlow, low, source[cursor])
-            _ -> finish(high, midhigh, midlow, low)
-        }
-    }
-    machine byte(cursor: i32, radix: i32, high: i32, midhigh: i32, midlow: i32, low: i32, value: i32) {
-        transition value == '_' {
-            true -> digit(cursor + 1, radix, high, midhigh, midlow, low)
-            _ -> value_digit(cursor, radix, high, midhigh, midlow, low, omega_hex_value(value))
-        }
-    }
-    machine value_digit(cursor: i32, radix: i32, high: i32, midhigh: i32, midlow: i32, low: i32, value: i32) {
-        transition (value >= 0) && (value < radix) {
-            true -> accumulate(cursor, radix, high, midhigh, midlow, low * radix + value)
-            _ -> invalid_digit(cursor)
-        }
+    transition omega_natural_magnitude(source, start, end) {
+        OmegaNaturalMagnitude::Value{low, high} -> words(low, high)
+        OmegaNaturalMagnitude::Invalid{offset} -> invalid_digit(offset)
+        OmegaNaturalMagnitude::OutOfRange -> out_of_range()
     }
     machine invalid_digit(cursor: i32) { self.literal_offset = cursor; self.literal_status = 2; }
-    machine accumulate(cursor: i32, radix: i32, high: i32, midhigh: i32, midlow: i32, low: i32) {
-        let second: i32 = midlow * radix + low / 65536;
-        let third: i32 = midhigh * radix + second / 65536;
-        let fourth: i32 = high * radix + third / 65536;
-        transition fourth < 65536 {
-            true -> digit(cursor + 1, radix, fourth, third % 65536, second % 65536, low % 65536)
-            _ -> out_of_range()
-        }
+    machine words(low: i32, high: i32) {
+        self.literal_value = low;
+        transition high == 0 { true -> low_word(low) _ -> upper_word(high) }
     }
-    machine finish(high: i32, midhigh: i32, midlow: i32, low: i32) {
-        self.literal_value = omega_literal_word(midlow, low);
-        transition (high == 0) && (midhigh == 0) {
-            true -> low_word(midlow, low)
-            _ -> upper_word(high, midhigh)
-        }
-    }
-    machine low_word(midlow: i32, low: i32) {
+    machine low_word(low: i32) {
         transition (expected == 32) || (expected == 64) || (expected == 65) ||
-            ((expected == 33) && (midlow < 32768)) ||
-            ((self.literal_value >= 0) && (self.literal_value <= omega_subword_ceiling(omega_unsigned_width(expected)))) {
+            ((expected == 33) && (low >= 0)) ||
+            ((low >= 0) && (low <= omega_subword_ceiling(omega_unsigned_width(expected)))) {
             true -> narrow()
             _ -> out_of_range()
         }
     }
-    machine upper_word(high: i32, midhigh: i32) {
-        transition (expected == 64) || ((expected == 65) && (high < 32768)) {
-            true -> wide(high, midhigh)
+    machine upper_word(high: i32) {
+        transition (expected == 64) || ((expected == 65) && (high >= 0)) {
+            true -> wide(high)
             _ -> out_of_range()
         }
     }
-    machine wide(high: i32, midhigh: i32) {
-        self.literal_high = omega_literal_word(high, midhigh);
-        self.literal_status = 5;
-    }
+    machine wide(high: i32) { self.literal_high = high; self.literal_status = 5; }
     machine narrow() { self.literal_status = 1; }
     machine out_of_range() { self.literal_status = 3; }
-}
-
-// Keep the bit pattern of the entire word even when its i32 representation is negative.
-machine omega_literal_word(high: i32, low: i32) -> i32 {
-    transition high < 32768 {
-        true -> return high * 65536 + low
-        _ -> return (high - 65536) * 65536 + low
-    }
 }
 
 // Lookup sees this state's parameters and only already completed local

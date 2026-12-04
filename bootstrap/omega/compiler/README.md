@@ -211,10 +211,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,860,503 bytes with SHA-256
-`64a61129924e06665b96601e34fa06861d51133fe7e1f91da09794b7f1d113db`.
-The manifest itself is 12,130 bytes, SHA-256
-`43a283df56e4b77d25091fd6e8f78482b925a15392ce421ff8e24488d1f9f563`;
+The manifest materializes 1,868,782 bytes with SHA-256
+`f04e23c3a48f953aa9fe75b6457c8976125673b218d89d4a96ffd5f2bca2278c`.
+The manifest itself is 12,304 bytes, SHA-256
+`983fb7df8803024363e61b29695126ecda4809ad0769085262496f98c1921b5d`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -1390,6 +1390,13 @@ retains optional `const`, leading `mutable`, and shared/mutable/write-only
 binding-reference forms. Omega writes these as `@T`, `@mutable T` and
 `@write T`. Borrow expressions use the same `@` marker. Binary `&`
 computes bitwise AND.
+Record fields, sum cases and the fields of each case payload have independent
+schema-number scopes. The parser retains each authored u64 identity, including
+`#0`, and checks duplicates and mixed numbering within its scope. The first
+declared case remains the zero representation regardless of its schema number.
+Retirement declarations still report incomplete bootstrap coverage.
+[Case identity](../../../wiki/spec/language/data_and_literals.md#construction-and-case-identity)
+
 Machine parameters retain `name: Type`. The parser rejects the retired `self` receiver. Parameter types, data
 fields, case-payload fields, and immediate machine return types share one engine
 for bare named/Self/Unit, outer references, unqualified domains, inclusive

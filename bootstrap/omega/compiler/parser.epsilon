@@ -471,7 +471,8 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     self.type_required_nodes = 0;
     self.type_array_emit_index = 0;
     self.case_start = 0;
-    self.case_keyword_end = 0;
+    self.case_keyword.start = 0;
+    self.case_keyword.end = 0;
     self.case_name_start = 0;
     self.case_name_end = 0;
     self.case_body_end = 0;
@@ -12463,6 +12464,12 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine data_member_token() {
+        self.member_identity.end = 0;
+        self.member_start = self.scan.token_start;
+        transition true { true -> data_member_after_identity() }
+    }
+
+    machine data_member_after_identity() {
         transition self.scan.token_kind {
             OmegaTokenKind::Punctuation -> data_member_punctuation()
             OmegaTokenKind::Identifier -> data_member_identifier()
@@ -12475,6 +12482,70 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
 
+    machine schema_prefix(scope: OmegaSchemaScope) {
+        self.cursor = self.scan.next_cursor;
+        transition self.scan_significant_token(source) {
+            OmegaParserScanResult::Token -> schema_number(scope)
+            OmegaParserScanResult::End -> schema_eof()
+            _ -> internal_failure()
+        }
+    }
+    machine schema_number(scope: OmegaSchemaScope) {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Integer -> schema_digits(scope)
+            _ -> bad_schema()
+        }
+    }
+    machine schema_digits(scope: OmegaSchemaScope) {
+        transition (self.scan.numeric_empty_digits == 0) && ((self.scan.numeric_has_suffix == 0) ||
+            omega_integer_suffix(source[self.scan.numeric_suffix_start..self.scan.token_end], "18446744073709551615")) {
+            true -> schema_suffix(scope)
+            _ -> bad_schema()
+        }
+    }
+    machine schema_suffix(scope: OmegaSchemaScope) {
+        transition self.scan.numeric_has_suffix {
+            1 -> schema_magnitude(scope, self.scan.numeric_suffix_start)
+            _ -> schema_magnitude(scope, self.scan.token_end)
+        }
+    }
+    machine schema_magnitude(scope: OmegaSchemaScope, end: i32) {
+        transition omega_natural_magnitude(source, self.scan.token_start, end) {
+            OmegaNaturalMagnitude::Value{low, high} -> schema_value(scope, low, high)
+            _ -> bad_schema()
+        }
+    }
+    machine schema_value(scope: OmegaSchemaScope, low: i32, high: i32) {
+        self.member_identity.end = self.scan.token_end;
+        self.member_identity.low = low;
+        self.member_identity.high = high;
+        self.cursor = self.scan.next_cursor;
+        transition self.scan_significant_token(source) {
+            OmegaParserScanResult::Token -> schema_member(scope)
+            OmegaParserScanResult::End -> schema_eof()
+            _ -> internal_failure()
+        }
+    }
+    machine schema_member(scope: OmegaSchemaScope) {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Identifier -> schema_member_name(scope)
+            OmegaTokenKind::Keyword -> schema_member_name(scope)
+            _ -> bad_schema()
+        }
+    }
+    machine schema_member_name(scope: OmegaSchemaScope) {
+        transition scope {
+            OmegaSchemaScope::RecordFields -> data_member_after_identity()
+            _ -> case_payload_after_identity()
+        }
+    }
+    machine schema_eof() {
+        transition true { true -> syntax_failure(OmegaParseDiagnosticCode::InvalidSchemaIdentity, source.len, source.len) }
+    }
+    machine bad_schema() {
+        transition true { true -> syntax_failure(OmegaParseDiagnosticCode::InvalidSchemaIdentity, self.scan.token_start, self.scan.token_end) }
+    }
+
     machine data_member_identifier() {
         transition self.scan.span_equals(
             source,
@@ -12482,7 +12553,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             self.scan.token_end,
             "retired"
         ) {
-            1 -> incomplete_root()
+            1 -> contextual_retired_field(OmegaTypeConsumer::DirectDataField)
             _ -> begin_field(OmegaTypeConsumer::DirectDataField)
         }
     }
@@ -12490,7 +12561,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine data_member_punctuation() {
         transition self.scan.punctuation {
             OmegaPunctuationKind::RightBrace -> retain_data()
-            OmegaPunctuationKind::Hash -> incomplete_root()
+            OmegaPunctuationKind::Hash -> schema_prefix(OmegaSchemaScope::RecordFields)
             _ -> syntax_failure(
                 OmegaParseDiagnosticCode::ExpectedDataMemberOrEnd,
                 self.scan.token_start,
@@ -12517,8 +12588,10 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine begin_case_marker() {
-        self.case_start = self.scan.token_start;
-        self.case_keyword_end = self.scan.token_end;
+        self.case_start = self.member_start;
+        self.case_identity = self.member_identity;
+        self.case_keyword.start = self.scan.token_start;
+        self.case_keyword.end = self.scan.token_end;
         self.cursor = self.scan.next_cursor;
         transition true { true -> scan_semantic(10) }
     }
@@ -12539,7 +12612,6 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine case_marker_tail_punctuation() {
         transition self.scan.punctuation {
             OmegaPunctuationKind::Colon -> contextual_case_field()
-            OmegaPunctuationKind::Hash -> incomplete_root()
             OmegaPunctuationKind::LeftBracket -> incomplete_root()
             _ -> syntax_failure(
                 OmegaParseDiagnosticCode::ExpectedDataCaseName,
@@ -12631,6 +12703,12 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine case_payload_token() {
+        self.member_identity.end = 0;
+        self.member_start = self.scan.token_start;
+        transition true { true -> case_payload_after_identity() }
+    }
+
+    machine case_payload_after_identity() {
         transition self.scan.token_kind {
             OmegaTokenKind::Punctuation -> case_payload_punctuation()
             OmegaTokenKind::Identifier -> case_payload_identifier()
@@ -12650,7 +12728,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             self.scan.token_end,
             "retired"
         ) {
-            1 -> incomplete_root()
+            1 -> contextual_retired_field(OmegaTypeConsumer::CasePayloadField)
             _ -> begin_field(OmegaTypeConsumer::CasePayloadField)
         }
     }
@@ -12658,7 +12736,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine case_payload_punctuation() {
         transition self.scan.punctuation {
             OmegaPunctuationKind::RightParen -> finish_case_payload()
-            OmegaPunctuationKind::Hash -> incomplete_root()
+            OmegaPunctuationKind::Hash -> schema_prefix(OmegaSchemaScope::PayloadFields)
             OmegaPunctuationKind::LeftBracket -> incomplete_root()
             _ -> syntax_failure(
                 OmegaParseDiagnosticCode::ExpectedDataPayloadFieldOrEnd,
@@ -12702,6 +12780,14 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine retain_case_bounded(member_end: i32, next_cursor: i32) {
+        transition self.schema_identity_fits(OmegaSchemaScope::SumCases, self.data_first_case, self.data_case_count, self.case_identity) {
+            1 -> retain_case_bounded_row(member_end, next_cursor)
+            _ -> syntax_failure(OmegaParseDiagnosticCode::InvalidSchemaIdentity, self.case_start, member_end)
+        }
+    }
+
+    machine retain_case_bounded_row(member_end: i32, next_cursor: i32) {
+        self.data_cases[self.data_case_count].identity = self.case_identity;
         self.data_cases[self.data_case_count].name.start = self.case_name_start;
         self.data_cases[self.data_case_count].name.end = self.case_name_end;
         self.data_cases[self.data_case_count].first_payload_field =
@@ -12720,8 +12806,27 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition true { true -> scan_semantic(9) }
     }
 
+    // The name retired is a field before a colon. Only the two-token
+    // retirement form belongs to the separate tombstone grammar.
+    machine contextual_retired_field(consumer: OmegaTypeConsumer) {
+        let look: OmegaLexScan = self.scan;
+        transition look.scan_significant(source, self.scan.next_cursor) {
+            OmegaParserScanResult::Token -> retired_tail(consumer, look)
+            _ -> begin_field(consumer)
+        }
+    }
+    machine retired_tail(consumer: OmegaTypeConsumer, look: OmegaLexScan) {
+        transition look.token_kind {
+            OmegaTokenKind::Punctuation -> retired_punctuation(consumer, look.punctuation)
+            _ -> begin_field(consumer)
+        }
+    }
+    machine retired_punctuation(consumer: OmegaTypeConsumer, punctuation: OmegaPunctuationKind) {
+        transition punctuation { OmegaPunctuationKind::Hash -> incomplete_root() _ -> begin_field(consumer) }
+    }
+
     machine begin_field(consumer: OmegaTypeConsumer) {
-        self.type_subject_start = self.scan.token_start;
+        self.type_subject_start = self.member_start;
         self.type_subject_name_start = self.scan.token_start;
         self.type_subject_name_end = self.scan.token_end;
         self.type_consumer = consumer;
@@ -12731,8 +12836,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
 
     machine contextual_case_field() {
         self.type_subject_start = self.case_start;
-        self.type_subject_name_start = self.case_start;
-        self.type_subject_name_end = self.case_keyword_end;
+        self.type_subject_name_start = self.case_keyword.start;
+        self.type_subject_name_end = self.case_keyword.end;
         self.type_consumer = OmegaTypeConsumer::DirectDataField;
         transition true { true -> begin_type() }
     }
@@ -14663,6 +14768,14 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         member_end: i32,
         next_cursor: i32
     ) {
+        transition self.schema_identity_fits(OmegaSchemaScope::RecordFields, self.data_first_field, self.data_field_count, self.member_identity) {
+            1 -> retain_direct_data_field_bounded_row(member_end, next_cursor)
+            _ -> syntax_failure(OmegaParseDiagnosticCode::InvalidSchemaIdentity, self.type_subject_start, member_end)
+        }
+    }
+
+    machine retain_direct_data_field_bounded_row(member_end: i32, next_cursor: i32) {
+        self.data_fields[self.data_field_count].identity = self.member_identity;
         self.data_fields[self.data_field_count].name.start =
             self.type_subject_name_start;
         self.data_fields[self.data_field_count].name.end =
@@ -14685,6 +14798,14 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         member_end: i32,
         next_cursor: i32
     ) {
+        transition self.schema_identity_fits(OmegaSchemaScope::PayloadFields, self.case_first_payload_field, self.data_payload_field_count, self.member_identity) {
+            1 -> retain_case_payload_field_bounded_row(member_end, next_cursor)
+            _ -> syntax_failure(OmegaParseDiagnosticCode::InvalidSchemaIdentity, self.type_subject_start, member_end)
+        }
+    }
+
+    machine retain_case_payload_field_bounded_row(member_end: i32, next_cursor: i32) {
+        self.data_payload_fields[self.data_payload_field_count].identity = self.member_identity;
         self.data_payload_fields[self.data_payload_field_count].name.start =
             self.type_subject_name_start;
         self.data_payload_fields[self.data_payload_field_count].name.end =
@@ -15043,45 +15164,7 @@ machine OmegaLexScan::scan_significant(@mutable self, source: @[u8], first: i32)
     }
 }
 
-// A concrete carrier spells a sign letter followed by a canonical positive
-// decimal u64 width. The bare letters denote unbounded integer carriers.
-machine omega_integer_suffix(spelling: @[u8], maximum_width: @[u8]) -> i32 {
-    transition (spelling.len >= 1) && (spelling.len <= maximum_width.len + 1) {
-        true -> sign()
-        _ -> return 0
-    }
-    machine sign() {
-        transition (spelling[0] == 'u') || (spelling[0] == 'i') {
-            true -> width()
-            _ -> return 0
-        }
-    }
-    machine width() {
-        transition spelling.len == 1 {
-            true -> return 1
-            _ -> first_digit()
-        }
-    }
-    machine first_digit() {
-        transition spelling[1] != '0' {
-            true -> digit(1, spelling.len == maximum_width.len + 1)
-            _ -> return 0
-        }
-    }
-    machine digit(index: i32, at_limit: i32) {
-        transition index < spelling.len {
-            true -> check(index, at_limit, spelling[index])
-            _ -> return 1
-        }
-    }
-    machine check(index: i32, at_limit: i32, byte: i32) {
-        transition (byte >= '0') && (byte <= '9') &&
-            ((at_limit == 0) || (byte <= maximum_width[index - 1])) {
-            true -> digit(index + 1, at_limit && (byte == maximum_width[index - 1]))
-            _ -> return 0
-        }
-    }
-}
+
 
 
 machine OmegaParser::machine_predicate_keyword(@mutable self, source: @[u8]) -> i32 {
@@ -15167,4 +15250,31 @@ machine OmegaParser::clear_effect_detail(@mutable self, index: i32) {
     self.machine_clauses[index].binding_root.end = 0;
     self.machine_clauses[index].binding_case.start = 0;
     self.machine_clauses[index].binding_case.end = 0;
+}
+
+machine OmegaParser::schema_identity_fits(@mutable self, scope: OmegaSchemaScope,
+    first: i32, end: i32, candidate: OmegaSchemaIdentity) -> i32 {
+    transition true { true -> member(first) }
+    machine member(index: i32) {
+        transition index < end { true -> previous(index) _ -> return 1 }
+    }
+    machine previous(index: i32) {
+        transition scope {
+            OmegaSchemaScope::RecordFields -> compare(index, self.data_fields[index].identity)
+            OmegaSchemaScope::SumCases -> compare(index, self.data_cases[index].identity)
+            OmegaSchemaScope::PayloadFields -> compare(index, self.data_payload_fields[index].identity)
+        }
+    }
+    machine compare(index: i32, other: OmegaSchemaIdentity) {
+        transition candidate.end == 0 {
+            true -> return other.end == 0
+            _ -> numbered(index, other)
+        }
+    }
+    machine numbered(index: i32, other: OmegaSchemaIdentity) {
+        transition (other.end > 0) && ((candidate.low != other.low) || (candidate.high != other.high)) {
+            true -> member(index + 1)
+            _ -> return 0
+        }
+    }
 }
