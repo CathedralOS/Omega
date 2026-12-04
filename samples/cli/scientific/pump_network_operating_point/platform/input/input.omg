@@ -104,7 +104,7 @@ crashes? Trap
     }
     machine advance(input: @mutable Input, finished: bool) {
         input.index = input.index + 1;
-        input.magnitude = 0;
+        input.magnitude = 0i64 as + |numeric_policy|::Wrapping;
         input.digits = 0;
         input.negative = false;
         input.active = false;
