@@ -1,0 +1,13 @@
+machine at(src: @[u8], other: @[u8], base: u64, different: u64) -> u8
+requires base < 100, different < 100, base + 2 <= src.length
+{
+    src[base + 1]
+}
+machine route(src: @[u8], other: @[u8], base: u64) -> u8 {
+    transition {
+        base >= 100 -> 7,
+        base + 2 <= src.length -> at(src,other,base,0),
+        _ -> 7
+    }
+}
+machine main() -> u8 { route("ab*", "", 1) }

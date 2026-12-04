@@ -204,10 +204,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,834,144 bytes with SHA-256
-`f1fdaae9571d3a36886ef764e277d09bdce1df19e7a0fca043f38a50d55057de`.
+The manifest materializes 1,838,535 bytes with SHA-256
+`3a2060d55281f01e0b1131c5373e62579cfb72c97f1b15bb62d4c5020510145b`.
 The manifest itself is 12,129 bytes, SHA-256
-`05faefb662bf51a5683a5c41451cd6332b738324bf2a8037273057b547f49343`;
+`14807e83089758075f10467aaabdb0cbe2b2e9d0fe4cf0314314a2f7ba7e50f6`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -687,6 +687,11 @@ For `u64` slice offsets, `count <= bytes.length - start` and
 establish the bound for the slice it actually passes. Within that range,
 `index < count` proves both that `start + index` fits and that it selects
 an element. See the [remaining slice capacity cases](../../../tests/fixtures/bootstrap/compiler_cases/residual_slice_extent).
+A fixed window such as `start + 3 <= bytes.length` also covers `bytes[start + 2]`.
+An earlier failed transition guard can bound `start` for the next guard when
+its value is immutable. The lexer uses both facts to classify integer suffixes.
+[Production lexer check](../../../tests/bootstrap/independent/lexer_suffixes.py)
+
 A `u64` count can also equal the length of a specific slice. A call checks
 that equality in both directions. Inside the callee, `index < count` then
 suffices to read the slice. See the [slice length equality cases](../../../tests/fixtures/bootstrap/compiler_cases/slice_length_equality).
