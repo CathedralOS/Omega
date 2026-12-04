@@ -1147,6 +1147,10 @@ impl<'a> Lowering<'a> {
                 &self.signature.membership_ensures,
                 &mut contract.membership_ensures,
             ),
+            (
+                &self.signature.termination_premises,
+                &mut contract.termination_premises,
+            ),
         ] {
             *target = source
                 .iter()

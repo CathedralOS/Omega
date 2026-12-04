@@ -27,9 +27,9 @@ pub(crate) use state::{MembershipError, MembershipFailure};
 #[cfg(test)]
 use analysis::{analyze_observations, capture_return};
 use contracts::{
-    Event, NormalSubjects, SubjectBinding, bind_result, call_contract, is_result_subject,
-    operation_event, parameter_declarations, result_binding, scalar_declarations,
-    structural_declaration,
+    Event, NormalSubjects, SubjectBinding, bind_result, call_contract, call_premises,
+    is_result_subject, operation_event, parameter_declarations, result_binding,
+    scalar_declarations, structural_declaration,
 };
 use domains::{
     Domain, declared_scalar_domains, domain_supplies, introduce, observe, required_domains,

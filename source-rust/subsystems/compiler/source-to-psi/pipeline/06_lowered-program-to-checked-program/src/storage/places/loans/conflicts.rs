@@ -231,6 +231,36 @@ impl<'a> super::super::Storage<'a> {
         at: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
         prove_distinct: &mut IndexProof<'_>,
     ) -> Checked<Option<LoanConflict>> {
+        // A provider view stored in local storage is reached by reading the
+        // reference slot that holds it. The provider permission has no
+        // address, so the slot read is the use the caller's own loans see:
+        // a retained exclusive loan of the holder still excludes it.
+        if matches!(touch, Touch::Read | Touch::Change)
+            && matches!(backing, LoanRegion::Provider(_))
+            && let Some(referent) = place
+                .segments
+                .iter()
+                .position(|segment| *segment == DescriptorPathSegment::Referent)
+        {
+            let carrier = super::super::Lineage {
+                root: place.root,
+                segments: place.segments[..referent].to_vec(),
+            };
+            let slot = LoanRegion::Storage(Backing::direct(carrier.clone()));
+            if let Some(conflict) = self.prepared_conflict(
+                references,
+                loan,
+                formed,
+                post_loans,
+                &carrier,
+                &slot,
+                Touch::Read,
+                at,
+                prove_distinct,
+            )? {
+                return Ok(Some(conflict));
+            }
+        }
         let access = match touch {
             Touch::Read | Touch::AtomicChange => ReferenceAccess::Shared,
             Touch::Change | Touch::Replace | Touch::CallUpgrade | Touch::NativeWrite => {

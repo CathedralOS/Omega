@@ -727,6 +727,94 @@ fn a_cast_cannot_mint_the_root_of_a_content_domain() {
     );
 }
 
+const INDEPENDENT_PARTITION: &str = r#"use {omega}/language/core/content.omg;
+use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/nat.omg;
+data Region [linear] dropped by drop_region { base: u64; length: u64; }
+domain Region::First;
+domain Region::Second;
+machine First::content(region: @Region) -> |content|::IntervalSet<|nat|::Nat>
+satisfies |content|::Content<Region, |content|::IntervalSet<|nat|::Nat>>::project {
+    |content|::IntervalSet { start: embed(region.base) as |nat|::Nat,
+        end: (embed(region.base) + embed(region.length)) as |nat|::Nat }
+}
+machine Second::content(region: @Region) -> |content|::IntervalSet<|nat|::Nat>
+satisfies |content|::Content<Region, |content|::IntervalSet<|nat|::Nat>>::project {
+    |content|::IntervalSet { start: embed(region.base) as |nat|::Nat,
+        end: (embed(region.base) + embed(region.length)) as |nat|::Nat }
+}
+machine drop_region(region: Region) { let { base as _, length as _ } = region; }
+data Parts { left: Region in First & Second; right: Region in First & Second; }
+machine partition(whole: Region in First & Second, requested: u64) -> Parts
+requires whole.base == 10 && whole.length == 48 && requested == 16
+ensures
+    |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
+        First::content(old(@whole)),
+        separate(First::content(@result.left), First::content(@result.right))
+    ),
+    |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
+        Second::content(old(@whole)),
+        separate(Second::content(@result.left), Second::content(@result.right))
+    )
+{
+    let { base, length } = whole;
+    Parts { left: Region { base: base, length: requested } as +First +Second,
+        right: Region { base: base + requested, length: length - requested } as +First +Second }
+}
+machine main() {}
+"#;
+
+/// Independent qualifications conserve separately: a split that states the
+/// law for `First` alone opens `Second` content no law accounts for.
+#[test]
+fn opening_an_input_needs_a_law_for_each_independent_qualification() {
+    let (output, report) = program::invoke(INDEPENDENT_PARTITION, &["--check"]);
+    assert!(output.status.success(), "{report}");
+
+    let second_law = "    ),\n    |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(\n        Second::content(old(@whole)),\n        separate(Second::content(@result.left), Second::content(@result.right))\n    )";
+    assert!(INDEPENDENT_PARTITION.contains(second_law));
+    let first_only = INDEPENDENT_PARTITION.replace(second_law, "    )");
+    let (output, report) = program::invoke(&first_only, &["--check"]);
+    assert!(
+        !output.status.success()
+            && report.contains("no conservation law of this machine accounts for")
+            && !report.contains("not supported yet"),
+        "{report}"
+    );
+}
+
+const GENERIC_TRANSFER: &str = r#"use {omega}/language/core/content.omg;
+use {omega}/language/core/foundation.omg as proof;
+data Units {}
+data Payload {}
+data Region [linear] dropped by cleanup_region { amount: u64; }
+machine cleanup_region(region: Region) { let Region { amount as _ } = move region; }
+domain Region::Owned;
+machine Owned::content(region: @Region) -> |content|::CountedQuantity<Units>
+satisfies |content|::Content<Region, |content|::CountedQuantity<Units>>::project {
+    |content|::CountedQuantity { magnitude: embed(region.amount) as Nat }
+}
+trait Transfer<T> {
+    machine transfer(region: Region in Owned) -> Region in Owned
+    ensures |proof|::Identity::<|content|::CountedQuantity<Units>>(
+        Owned::content(old(@region)),
+        Owned::content(@result)
+    );
+}
+ConservingTransfer satisfies Transfer<Payload> {
+    machine transfer(region: Region in Owned) -> Region in Owned
+    { region }
+}
+machine main() {}"#;
+
+/// A generic trait's content guarantee is read through each applied
+/// implementation, which must prove it even when it does not restate it.
+#[test]
+fn a_generic_trait_carries_its_content_guarantee_to_each_implementation() {
+    let (output, report) = program::invoke(GENERIC_TRANSFER, &["--check"]);
+    assert!(output.status.success(), "{report}");
+}
+
 fn with_transfer_contract() -> String {
     let transfer = r#"use {omega}/language/core/foundation.omg as proof;
 public boundary trait Transfer {

@@ -233,15 +233,29 @@ pub fn packed_float_binary_operand_type<'types>(
     operation: semantic_vocabulary::PackedFloatBinaryOperation,
     role: PackedFloatRole,
 ) -> Option<ScalarType> {
-    use semantic_vocabulary::PackedFloatBinaryOperation::*;
-    let expected_lanes = match (operation, role) {
-        (AddF32x4 | SubF32x4 | MulF32x4, PackedFloatRole::FirstInput | PackedFloatRole::SecondInput | PackedFloatRole::Result) => 4,
-        (AddF32x8 | SubF32x8 | MulF32x8, PackedFloatRole::FirstInput | PackedFloatRole::SecondInput | PackedFloatRole::Result) => 8,
-        (Dot1F32x8, PackedFloatRole::FirstInput | PackedFloatRole::SecondInput) => 8,
-        (Dot1F32x8, PackedFloatRole::Result) => 1,
-        (_, PackedFloatRole::ThirdInput) => return None,
-    };
-    plain_f32_array_type(types, root, expected_lanes).map(ScalarType::IeeeFloat)
+    use semantic_vocabulary::{IntegerSign, PackedFloatBinaryOperation::*};
+    match (operation, role) {
+        (AddF32x4 | SubF32x4 | MulF32x4, PackedFloatRole::FirstInput | PackedFloatRole::SecondInput | PackedFloatRole::Result) => {
+            plain_f32_array_type(types, root, 4).map(ScalarType::IeeeFloat)
+        }
+        (AddF32x8 | SubF32x8 | MulF32x8, PackedFloatRole::FirstInput | PackedFloatRole::SecondInput | PackedFloatRole::Result) => {
+            plain_f32_array_type(types, root, 8).map(ScalarType::IeeeFloat)
+        }
+        (Dot1F32x8, PackedFloatRole::FirstInput | PackedFloatRole::SecondInput) => {
+            plain_f32_array_type(types, root, 8).map(ScalarType::IeeeFloat)
+        }
+        (Dot1F32x8, PackedFloatRole::Result) => {
+            plain_f32_array_type(types, root, 1).map(ScalarType::IeeeFloat)
+        }
+        (StepUpF32x64, PackedFloatRole::FirstInput | PackedFloatRole::Result) => {
+            plain_f32_array_type(types, root, 65).map(ScalarType::IeeeFloat)
+        }
+        (StepUpF32x64, PackedFloatRole::SecondInput) => {
+            packed_array_lane_type(types, root, IntegerSign::Unsigned, 64, 1)
+                .map(ScalarType::Integer)
+        }
+        (_, PackedFloatRole::ThirdInput) => None,
+    }
 }
 
 pub fn packed_float_ternary_operand_type<'types>(

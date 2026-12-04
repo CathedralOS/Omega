@@ -54,6 +54,7 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedDot1F32x8
             | Kind::PackedDot1F32x64
             | Kind::PackedDot4F32x1024x2048
+            | Kind::PackedStepUpF32x64
             | Kind::PackedAbsDiffI16x8
             | Kind::PackedMulI16x8
             | Kind::PackedTblU8x16
@@ -546,6 +547,71 @@ fn encode(
                     c_pointer_operand: 2,
                     destination_pointer_operand: 3,
                 },
+                Trap::MayArchitecturalFaultV1,
+            ))
+        }
+        Kind::PackedStepUpF32x64 => {
+            check_alt(physical, alternative, Fam::PackedStepUpF32x64)?;
+            let [refl, order_ptr, dst, s0, s1, s2, s3]: [u8; 7] =
+                resolve_registers(physical, operands)?
+                    .try_into()
+                    .map_err(|_| Error::OperandCountMismatch)?;
+            let mut words = Vec::with_capacity(53);
+            // Zero dst[0..65] and set dst[0] = 1.0f32 (20 words).
+            words.push(0x4f00_0400); // movi v0.4s, #0
+            for k in 0..16u32 {
+                words.push(0x3d80_0000 | (k << 10) | (u32::from(dst) << 5)); // str q0, [dst, #(k*16)]
+            }
+            words.push(0xbd00_0000 | (64 << 10) | (u32::from(dst) << 5)); // str s0, [dst, #256]
+            words.push(0x1e2e_1001); // fmov s1, #1.0
+            words.push(0xbd00_0001 | (u32::from(dst) << 5)); // str s1, [dst, #0]
+            // s0 = min([order_ptr], 64) * 4; if s0 == 0 goto done (6 words, indices 20..25).
+            words.push(0xf940_0000 | (u32::from(order_ptr) << 5) | u32::from(s0)); // ldr s0, [order_ptr]
+            words.push(0xf101_001f | (u32::from(s0) << 5)); // cmp s0, #64
+            words.push(0x5400_0049); // b.ls +8
+            words.push(0xd280_0800 | u32::from(s0)); // mov s0, #64
+            words.push(0xd37e_f400 | (u32::from(s0) << 5) | u32::from(s0)); // lsl s0, s0, #2
+            words.push(0xb400_0380 | u32::from(s0)); // cbz s0, +28 words (done)
+            // Outer loop: s1 (m_b) = 4, 8, ..., s0 (index 26).
+            words.push(0xd280_0080 | u32::from(s1)); // mov s1, #4
+            // outer_loop (index 27):
+            words.push(0xbc60_6800 | (u32::from(s1) << 16) | (u32::from(refl) << 5)); // ldr s0, [refl, s1]
+            words.push(0xd280_0080 | u32::from(s2)); // mov s2, #4 (j_b)
+            words.push(0xd100_1000 | (u32::from(s1) << 5) | u32::from(s3)); // sub s3, s1, #4 (k_b)
+            words.push(0xeb00_001f | (u32::from(s3) << 16) | (u32::from(s2) << 5)); // cmp s2, s3
+            words.push(0x5400_01aa); // b.ge +13 words (scalar_done)
+            // scalar_body (index 32):
+            words.push(0xbc60_6801 | (u32::from(s2) << 16) | (u32::from(dst) << 5)); // ldr s1, [dst, s2]
+            words.push(0xbc60_6802 | (u32::from(s3) << 16) | (u32::from(dst) << 5)); // ldr s2, [dst, s3]
+            words.push(0x1e22_0803); // fmul s3, s0, s2
+            words.push(0x1e23_3823); // fsub s3, s1, s3
+            words.push(0x1e21_0804); // fmul s4, s0, s1
+            words.push(0x1e24_3844); // fsub s4, s2, s4
+            words.push(0xbc20_6803 | (u32::from(s2) << 16) | (u32::from(dst) << 5)); // str s3, [dst, s2]
+            words.push(0xbc20_6804 | (u32::from(s3) << 16) | (u32::from(dst) << 5)); // str s4, [dst, s3]
+            words.push(0x9100_1000 | (u32::from(s2) << 5) | u32::from(s2)); // add s2, s2, #4
+            words.push(0xd100_1000 | (u32::from(s3) << 5) | u32::from(s3)); // sub s3, s3, #4
+            words.push(0xeb00_001f | (u32::from(s3) << 16) | (u32::from(s2) << 5)); // cmp s2, s3
+            words.push(0x54ff_feab); // b.lt -11 words (scalar_body)
+            // scalar_done (index 44):
+            words.push(0x5400_00a1); // b.ne +5 words (skip_mid)
+            words.push(0xbc60_6801 | (u32::from(s2) << 16) | (u32::from(dst) << 5)); // ldr s1, [dst, s2]
+            words.push(0x1e21_0802); // fmul s2, s0, s1
+            words.push(0x1e22_3821); // fsub s1, s1, s2
+            words.push(0xbc20_6801 | (u32::from(s2) << 16) | (u32::from(dst) << 5)); // str s1, [dst, s2]
+            // skip_mid (index 49):
+            words.push(0xbc20_6800 | (u32::from(s1) << 16) | (u32::from(dst) << 5)); // str s0, [dst, s1]
+            words.push(0x9100_1000 | (u32::from(s1) << 5) | u32::from(s1)); // add s1, s1, #4
+            words.push(0xeb00_001f | (u32::from(s0) << 16) | (u32::from(s1) << 5)); // cmp s1, s0
+            words.push(0x54ff_fced); // b.le -25 words (outer_loop)
+            debug_assert_eq!(words.len(), 53);
+            Ok(make_encoded(
+                &words,
+                operands,
+                vec![0, 1, 2],
+                vec![3, 4, 5, 6],
+                &["q0", "q1", "q2", "q3", "q4", "nzcv"],
+                BINARY_MEM,
                 Trap::MayArchitecturalFaultV1,
             ))
         }

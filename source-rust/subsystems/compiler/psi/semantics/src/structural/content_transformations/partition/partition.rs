@@ -9,6 +9,9 @@ use semantic_vocabulary::{
 };
 use terminal_psi::{StructuralAccess, StructuralArgument, TerminalMachine, TerminalModule};
 
+/// Opening an owned input whose qualification no law of the machine conserves.
+pub(crate) static UNCONSERVED_OPENING: &str = "this destructuring opens an owned input whose content-bearing qualification no conservation law of this machine accounts for: independent qualifications conserve separately, so each needs its own law";
+
 /// Opening a content-bearing wrapper changes its storage disposition. Each
 /// exact qualification must still be accounted for by a normal-return law,
 /// which the checker proves independently against the actual returned pieces.
@@ -124,6 +127,12 @@ pub(crate) fn require_decomposition_laws(
                     .all(|output| output.root == result.place)
         });
         if !covered {
+            // With no law for this projection at all, opening the input lets
+            // its content leave custody unaccounted: independent
+            // qualifications conserve separately.
+            if laws(machine, owner).next().is_none() {
+                return Err(UNCONSERVED_OPENING);
+            }
             return Err(
                 "qualified decomposition requires a partition law for each independent input projection",
             );

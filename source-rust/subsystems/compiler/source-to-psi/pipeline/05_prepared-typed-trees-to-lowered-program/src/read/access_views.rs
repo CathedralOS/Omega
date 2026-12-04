@@ -968,6 +968,7 @@ impl Program<'_> {
             result,
             membership_requires: Vec::new(),
             membership_ensures: Vec::new(),
+            termination_premises: Vec::new(),
             content_ensures: Vec::new(),
             requires: Vec::new(),
             ensures: Vec::new(),

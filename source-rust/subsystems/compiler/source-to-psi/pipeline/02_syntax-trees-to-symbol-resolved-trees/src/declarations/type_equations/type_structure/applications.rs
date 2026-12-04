@@ -30,6 +30,7 @@ use bignum::BigInt;
 use diagnostics::Diagnostic;
 use source_text::SourceSpan;
 use symbols::BuiltinTypeAtom;
+use syntax_trees::expression::ExpressionNode;
 use syntax_trees::identifier::Identifier;
 use syntax_trees::item::{ItemHandle, TypeParameter, TypeParameterKind};
 use syntax_trees::types::{
@@ -477,6 +478,9 @@ impl Solver<'_, '_> {
         binders: bool,
         span: SourceSpan,
     ) -> Result<Option<BigInt>, Diagnostic> {
+        if let Some(value) = self.literal_integer_argument(reference) {
+            return Ok(Some(value));
+        }
         let Some(name) = self.type_reference_name(reference) else {
             return Err(self
                 .type_structure_error("requires a normalized integer constructor argument", span));
@@ -630,6 +634,24 @@ impl Solver<'_, '_> {
     }
 
     /* The identifier a reference names, absent a structural node. */
+    /*
+        An unsuffixed integer literal written as a const argument, such as the
+        `257` in `u64 in AtMost<257>`, is already a normalized integer.
+    */
+    fn literal_integer_argument(&self, reference: TypeReferenceHandle) -> Option<BigInt> {
+        let TypeReferenceNode::ConstExpression(expression) =
+            syntax_type_references(self.syntax).type_reference(reference)
+        else {
+            return None;
+        };
+        match self.syntax.expressions.expression(*expression) {
+            ExpressionNode::Integer(literal) if literal.landing().is_none() => {
+                literal.value_u64().map(BigInt::from)
+            }
+            _ => None,
+        }
+    }
+
     fn type_reference_name(&self, reference: TypeReferenceHandle) -> Option<&Identifier> {
         syntax_type_references(self.syntax)
             .type_reference(reference)

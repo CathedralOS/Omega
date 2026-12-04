@@ -997,6 +997,7 @@ mod tests {
             ensures: Vec::new(),
             membership_requires: Vec::new(),
             membership_ensures: Vec::new(),
+            termination_premises: Vec::new(),
             content_ensures: Vec::new(),
             reaches: crate::Ceiling::Inferred,
             invokes: crate::Ceiling::Inferred,

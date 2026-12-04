@@ -1815,3 +1815,38 @@ ensures result.length == 2
         "{verdict:?}"
     );
 }
+
+/// A provider that takes a holder of a stored view may replace that view
+/// (`wiki/spec/build/foreign_storage.md`, "Provider-owned views"). Its
+/// declared reference output names the slot it writes, so the caller keeps a
+/// usable view, and only the loans retained by its result stay live.
+const PROVIDER_STORED_VIEW: &str = r#"
+data Holder<'v> { marker: u64; view: @'v mutable [u64; 2]; }
+data Pending<'s> { slot: u64; }
+boundary trait Writer {
+    machine register<'v, 's>(holder: @'s mutable Holder<'v>) -> Pending<'s> reaches none;
+    machine complete<'s>(pending: Pending<'s>) reaches none;
+}
+machine entry() -> u64 reaches Writer invokes Writer {
+    let mutable cells: [u64; 2] = [1, 2];
+    let mutable holder: Holder = Holder { marker: 9, view: @mutable cells };
+    let pending: Pending = Writer::register(@mutable holder);
+    Writer::complete(pending);
+    let read: u64 = holder.view[1];
+    read
+}
+"#;
+
+#[test]
+fn a_provider_written_view_is_read_only_after_its_retaining_result_ends() {
+    assert_eq!(verdict(PROVIDER_STORED_VIEW), "accepted");
+    // Reading through the holder's view slot reads the holder itself, which
+    // `pending` still lends exclusively.
+    let early = PROVIDER_STORED_VIEW.replace(
+        "    Writer::complete(pending);\n    let read: u64 = holder.view[1];",
+        "    let read: u64 = holder.view[1];\n    Writer::complete(pending);",
+    );
+    assert_ne!(early, PROVIDER_STORED_VIEW);
+    let early = verdict(&early);
+    assert!(early.starts_with("rejected:"), "{early}");
+}

@@ -4,11 +4,25 @@
 use {omega}/language/core/content.omg;
 use {omega}/language/core/foundation.omg as proof;
 use {omega}/language/core/drop.omg;
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
 data Units {}
 data Payload {}
 data Region [linear] dropped by cleanup_region { amount: u64; }
 machine cleanup_region(region: Region) { let Region { amount as _ } = move region; }
-domain Region::Owned;
+domain Region::Owned access |layout|::IssuedBy<|reflect|::callable(RegionRoots::grant)>;
+// Fresh `Owned` content enters only through this admitted provider, which the Build selects.
+boundary trait RegionRoots {
+    machine grant(root: Region) -> Region
+    reaches none
+    ensures result in Owned, result.amount == root.amount;
+}
+TestRegionRoots satisfies RegionRoots {
+    machine grant(root: Region) -> Region
+    reaches none
+    ensures result.amount == root.amount
+    { root }
+}
 machine Owned::content(region: @Region) -> |content|::CountedQuantity<Units>
 satisfies |content|::Content<Region, |content|::CountedQuantity<Units>>::project {
     |content|::CountedQuantity { magnitude: embed(region.amount) as Nat }
@@ -34,7 +48,7 @@ machine observe(region: Region in Owned) -> u64 {
     observed
 }
 machine exercise(select: bool) -> u64 {
-    let original: Region in Owned = Region { amount: 29 } as +Owned;
+    let original: Region in Owned = RegionRoots::grant(Region { amount: 29 }) as +Owned;
     let returned: Region in Owned = ConservingTransfer::transfer(original);
     observe(returned)
 }

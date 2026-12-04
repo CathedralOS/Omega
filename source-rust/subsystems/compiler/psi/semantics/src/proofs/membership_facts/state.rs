@@ -53,9 +53,48 @@ impl Dependency {
                     .transported(source, destination)
                     .unwrap_or_else(|| location.clone()),
             ),
-            Self::Referent(location) => Self::Referent(location.clone()),
+            // Storage reached through the copied reference itself is the
+            // same storage behind the destination's copy of that reference.
+            Self::Referent(location) => Self::Referent(
+                location
+                    .transported(source, destination)
+                    .filter(|_| through_reference(location))
+                    .unwrap_or_else(|| location.clone()),
+            ),
         }
     }
+}
+
+/// A dependency that names storage only through a reference stored inside
+/// the fact's subject, because the reference's target is not otherwise known.
+fn through_reference(location: &DescriptorLocation) -> bool {
+    location
+        .path
+        .iter()
+        .any(|step| matches!(step, DescriptorPathSegment::Referent))
+}
+
+/// Installing the transferred value rewrites the carriers on the way to its
+/// own stored reference, not the storage that reference reaches. A write that
+/// continues through that reference still reaches the dependency.
+fn rewrites_only_own_carrier(
+    destination: &DescriptorLocation,
+    referent: &DescriptorLocation,
+    written: &DescriptorLocation,
+) -> bool {
+    let Some(crossing) = referent
+        .path
+        .iter()
+        .position(|step| matches!(step, DescriptorPathSegment::Referent))
+    else {
+        return false;
+    };
+    referent.root == destination.root
+        && destination.path.len() <= crossing
+        && referent.path.starts_with(&destination.path)
+        && written.root == referent.root
+        && written.path.len() <= crossing
+        && referent.path.starts_with(&written.path)
 }
 
 pub(super) type Dependencies = Option<BTreeSet<Dependency>>;
@@ -159,12 +198,21 @@ impl Facts {
         writes: Option<&[DescriptorLocation]>,
     ) {
         for (fact, dependencies) in transfers {
+            let destination = match &fact.subject {
+                Subject::Storage { location, .. } => Some(location),
+                Subject::Value(_) => None,
+            };
             let survives = writes.is_some_and(<[DescriptorLocation]>::is_empty)
                 || dependencies.as_ref().is_some_and(|dependencies| {
                     dependencies.iter().all(|dependency| match dependency {
                         Dependency::ValueImage(_) => true,
                         Dependency::Referent(referent) => writes.is_some_and(|writes| {
-                            writes.iter().all(|written| !referent.overlaps(written))
+                            writes.iter().all(|written| {
+                                !referent.overlaps(written)
+                                    || destination.is_some_and(|destination| {
+                                        rewrites_only_own_carrier(destination, referent, written)
+                                    })
+                            })
                         }),
                     })
                 });

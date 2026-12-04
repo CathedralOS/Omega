@@ -1917,3 +1917,135 @@ machine dual_fma_loop(
         "--every-validator build failed: {report}"
     );
 }
+
+#[test]
+fn vstepup_f32x64_matches_reference_bit_for_bit_across_orders_engines_and_targets() {
+    let refl: [f32; 65] = std::array::from_fn(|i| {
+        if i == 0 {
+            999.0_f32 // must be ignored
+        } else {
+            let sign = if i % 2 == 0 { -1.0_f32 } else { 1.0_f32 };
+            sign * ((i as f32) * 0.0137_f32 + 0.0713_f32) * 0.45_f32
+        }
+    });
+    let reference = |order_u64: u64| -> [f32; 65] {
+        let order = order_u64.min(64) as usize;
+        let mut out_a = [0.0_f32; 65];
+        out_a[0] = 1.0_f32;
+        for m in 1..=order {
+            let km = refl[m];
+            let pairs = (m - 1) / 2;
+            for j in 1..=pairs {
+                let aj = out_a[j];
+                let amj = out_a[m - j];
+                out_a[j] = aj - km * amj;
+                out_a[m - j] = amj - km * aj;
+            }
+            if m % 2 == 0 {
+                let half = m / 2;
+                out_a[half] = out_a[half] - km * out_a[half];
+            }
+            out_a[m] = km;
+        }
+        out_a
+    };
+
+    let fmt_f32_slice = |xs: &[f32]| -> String {
+        let body = xs
+            .iter()
+            .map(|v| format!("{v:?}f32"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("[{body}]")
+    };
+
+    let orders: [u64; 7] = [0, 1, 2, 16, 24, 64, 99];
+    let mut checks = String::new();
+    let mut conds = Vec::new();
+    for (idx, &ord) in orders.iter().enumerate() {
+        let exp = reference(ord);
+        checks.push_str(&format!(
+            "    let ord_{idx}: [u64; 1] = [{ord}u64];\n\
+             \x20   let mutable out_{idx}: [f32; 65];\n\
+             \x20   asm {{ vstepup_f32x64 out_{idx}, refl, ord_{idx} }}\n\
+             \x20   let exp_{idx}: [f32; 65] = {exp_lit};\n\
+             \x20   let ok_{idx}: bool = arrays_bit_equal(out_{idx}, exp_{idx});\n",
+            exp_lit = fmt_f32_slice(&exp),
+        ));
+        conds.push(format!("ok_{idx}"));
+    }
+
+    let source = format!(
+        r#"
+public machine arrays_bit_equal(a: [f32; 65], b: [f32; 65]) -> bool
+terminates?
+{{
+    transition {{ _ -> step(0u64, a, b) }}
+    machine step(i: u64, a: [f32; 65], b: [f32; 65]) -> bool
+    terminates?
+    {{
+        transition i < 65u64 {{
+            false -> yes(),
+            true -> check(i, a, b)
+        }}
+    }}
+    machine check(i: u64, a: [f32; 65], b: [f32; 65]) -> bool
+    requires i < 65u64
+    terminates?
+    {{
+        transition a[i] == b[i] {{
+            true -> step(i + 1u64, a, b),
+            false -> no()
+        }}
+    }}
+    machine yes() -> bool {{ true }}
+    machine no() -> bool {{ false }}
+}}
+
+public machine main() crashes? Trap
+terminates?
+{{
+    let refl: [f32; 65] = {refl_lit};
+{checks}
+    transition {all_ok} {{
+        true -> done(),
+        false -> wrong()
+    }}
+    machine done() {{}}
+    machine wrong() crashes Trap {{ crash Trap; }}
+}}
+"#,
+        refl_lit = fmt_f32_slice(&refl),
+        checks = checks,
+        all_ok = conds.join(" && "),
+    );
+
+    assert_silent_return_under_each_selection(&source);
+
+    let scratch = selected_project_source(&source, &[]);
+    let (output, report) = observations::run(&scratch, &["--every-validator"], &["build.omg"]);
+    assert!(
+        output.status.success(),
+        "--every-validator build failed: {report}"
+    );
+
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(&source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) =
+                observations::run(&scratch, &["--target", target], &["build.omg"]);
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}
