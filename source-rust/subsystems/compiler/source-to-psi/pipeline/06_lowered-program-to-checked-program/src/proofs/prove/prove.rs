@@ -462,7 +462,13 @@ impl BoundLiteral {
     fn compare(&self, integer: IntegerType, other: &Self) -> Option<Ordering> {
         match (self, other) {
             (Self::Compact(left), Self::Compact(right)) => integer.compare(*left, *right),
-            _ => integer.compare_big_with(&self.big(), integer, &other.big()),
+            (Self::Compact(left), Self::Wide(right)) => {
+                integer.compare_big_with(&IntegerType::big_from_compact(*left), integer, right)
+            }
+            (Self::Wide(left), Self::Compact(right)) => {
+                integer.compare_big_with(left, integer, &IntegerType::big_from_compact(*right))
+            }
+            (Self::Wide(left), Self::Wide(right)) => integer.compare_big_with(left, integer, right),
         }
     }
 
