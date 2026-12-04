@@ -2,22 +2,24 @@ use actors/state/state.omg as actor_state;
 use configuration/configuration.omg;
 use control/state/state.omg as state_state;
 
-public machine cooldowns<const Rooms: u64>(mutable actor: |actor_state|::Actor<Rooms>) -> |actor_state|::Actor<Rooms>
+public machine cooldowns<const Rooms: u64>(actor: |actor_state|::Actor<Rooms>) -> |actor_state|::Actor<Rooms>
 requires Rooms >= 1 {
-    actor.attack = |actor_state|::elapse::<|configuration|::ATTACK_FRAMES>(actor.attack);
-    actor.immunity = |actor_state|::elapse::<|configuration|::INVULNERABILITY_FRAMES>(actor.immunity);
-    actor
+    mutable updated_actor: |actor_state|::Actor<Rooms> = actor;
+    updated_actor.attack = |actor_state|::elapse::<|configuration|::ATTACK_FRAMES>(updated_actor.attack);
+    updated_actor.immunity = |actor_state|::elapse::<|configuration|::INVULNERABILITY_FRAMES>(updated_actor.immunity);
+    updated_actor
 }
 
-public machine attack_intent<const Rooms: u64>(mutable actor: |actor_state|::Actor<Rooms>, command: |state_state|::Command) -> |actor_state|::Actor<Rooms>
+public machine attack_intent<const Rooms: u64>(actor: |actor_state|::Actor<Rooms>, command: |state_state|::Command) -> |actor_state|::Actor<Rooms>
 requires Rooms >= 1 {
     transition command.attack && actor.attack.remaining == 0 && actor.active && actor.vitality.current > 0 {
         true -> swing(actor),
         _ -> (actor)
     }
-    machine swing(mutable actor: |actor_state|::Actor<Rooms>) -> |actor_state|::Actor<Rooms> {
-        actor.attack = |actor_state|::Countdown { remaining: |configuration|::ATTACK_FRAMES };
-        actor
+    machine swing(actor: |actor_state|::Actor<Rooms>) -> |actor_state|::Actor<Rooms> {
+        mutable updated_actor: |actor_state|::Actor<Rooms> = actor;
+        updated_actor.attack = |actor_state|::Countdown { remaining: |configuration|::ATTACK_FRAMES };
+        updated_actor
     }
 }
 
@@ -39,11 +41,12 @@ requires Rooms >= 1 {
             _ -> (victim)
         }
     }
-    machine hit(mutable victim: |actor_state|::Actor<Rooms>, direction: i32) -> |actor_state|::Actor<Rooms>
+    machine hit(victim: |actor_state|::Actor<Rooms>, direction: i32) -> |actor_state|::Actor<Rooms>
     requires direction >= 0 && direction < 4 {
-        victim.vitality = |actor_state|::damage(victim.vitality);
-        victim.position = knock_back(victim.position, direction);
-        victim
+        mutable updated_victim: |actor_state|::Actor<Rooms> = victim;
+        updated_victim.vitality = |actor_state|::damage(updated_victim.vitality);
+        updated_victim.position = knock_back(updated_victim.position, direction);
+        updated_victim
     }
 }
 
@@ -95,9 +98,10 @@ requires Rooms >= 1 {
         let dy: i32 = victim.position.y - attacker.position.y;
         transition dx > - |configuration|::CONTACT_DISTANCE && dx < |configuration|::CONTACT_DISTANCE && dy > - |configuration|::CONTACT_DISTANCE && dy < |configuration|::CONTACT_DISTANCE { true -> hit(victim), _ -> (victim) }
     }
-    machine hit(mutable victim: |actor_state|::Actor<Rooms>) -> |actor_state|::Actor<Rooms> {
-        victim.vitality = |actor_state|::damage(victim.vitality);
-        victim.immunity = |actor_state|::Countdown { remaining: |configuration|::INVULNERABILITY_FRAMES };
-        victim
+    machine hit(victim: |actor_state|::Actor<Rooms>) -> |actor_state|::Actor<Rooms> {
+        mutable updated_victim: |actor_state|::Actor<Rooms> = victim;
+        updated_victim.vitality = |actor_state|::damage(updated_victim.vitality);
+        updated_victim.immunity = |actor_state|::Countdown { remaining: |configuration|::INVULNERABILITY_FRAMES };
+        updated_victim
     }
 }

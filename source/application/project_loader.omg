@@ -840,7 +840,7 @@ requires raw_len <= raw.length terminates? {
 }
 
 machine join_paths(dir: @[u8], rel: @[u8], out: @mutable [u8; 512]) -> u64 terminates? {
-    let mutable tmp: [u8; 512];
+    mutable tmp: [u8; 512];
     let n1: u64 = pathbuf_append(@mutable tmp, 0, dir);
     transition n1 <= 512 {
         true -> add_sep(dir, rel, @mutable tmp, n1, out),
@@ -877,7 +877,7 @@ reaches |fsauth|::FilesystemContentRead
       + |fsauth|::FilesystemContentWrite
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation terminates? {
-    let mutable tiny: [u8; 64];
+    mutable tiny: [u8; 64];
     transition |bytes|::no_nul(path) && path.length > 0 {
         true -> blocks? do_probe(path, @mutable tiny),
         _ -> false
@@ -981,7 +981,7 @@ reaches |fsauth|::FilesystemContentRead
       + |fsauth|::FilesystemContentWrite
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation terminates? {
-    let mutable probe: [u8; 512];
+    mutable probe: [u8; 512];
     blocks? walk(pool, 0, @mutable probe);
 
     machine walk(pool: @mutable ProjectPool, depth: u64, probe: @mutable [u8; 512])
@@ -1597,7 +1597,7 @@ machine resolve_file_disk_path(
     }
     machine build_omega_path(pool: @ProjectPool, rel_s: u64, rel_l: u64, out: @mutable [u8; 512]) -> u64
     requires rel_s <= POOL_CAP, rel_l <= POOL_CAP - rel_s, pool.lib_prefix_start <= POOL_CAP, pool.lib_prefix_len <= POOL_CAP - pool.lib_prefix_start terminates? {
-        let mutable base: [u8; 512];
+        mutable base: [u8; 512];
         let p0: u64 = pathbuf_append(@mutable base, 0, @pool.buf[pool.lib_prefix_start .. pool.lib_prefix_start + pool.lib_prefix_len]);
         let is_core: bool = buf_starts_with(@pool.buf, rel_s, rel_l, "language/core/");
         let is_bld: bool = buf_starts_with(@pool.buf, rel_s, rel_l, "build/");
@@ -1770,11 +1770,11 @@ reaches |fsauth|::FilesystemContentRead
         let pkg_id: u16 = pool.file_pkg[cur];
         let rel_s: u64 = pool.file_path_start[cur];
         let rel_l: u64 = pool.file_path_len[cur];
-        let mutable dpath: [u8; 512];
+        mutable dpath: [u8; 512];
         let dlen: u64 = resolve_file_disk_path(pool, pkg_id, rel_s, rel_l, @mutable dpath);
-        let mutable src_s: u64 = 0;
-        let mutable avail_l: u64 = 0;
-        let mutable total_l: u64 = 0;
+        mutable src_s: u64 = 0;
+        mutable avail_l: u64 = 0;
+        mutable total_l: u64 = 0;
         let ok_r: bool = dlen > 0 && dlen <= 512 && blocks? pool_read_file_streaming(pool, @dpath[0..dlen], @mutable src_s, @mutable avail_l, @mutable total_l);
         transition {
             dlen == 0 || dlen > 512 -> { pool.err_file_idx = cur; pool_fail(pool, LOAD_ERR_INVALID_PATH) },
@@ -1862,7 +1862,7 @@ reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         pool.file_scanned[cur] = 3;
-        let mutable uses: ParsedUseList;
+        mutable uses: ParsedUseList;
         uses.count = 0;
         let lex_len: u64 = match avail_l <= 8192 { true -> avail_l, _ -> 8192 };
         match src_s <= POOL_CAP && lex_len <= POOL_CAP - src_s {
@@ -2071,7 +2071,7 @@ reaches |fsauth|::FilesystemContentRead
         let rel_l: u64 = pool.file_path_len[fidx];
         let fhash: u32 = |arena|::fnv1a_span32(@pool.buf[0..META_CAP], rel_s, rel_l);
         |arena|::stream_decl_begin_file(sidx, pkg_id, fhash);
-        let mutable dpath: [u8; 512];
+        mutable dpath: [u8; 512];
         let dlen: u64 = resolve_file_disk_path(pool, pkg_id, rel_s, rel_l, @mutable dpath);
         let ok: bool = match dlen > 0 && dlen <= 512 {
             true -> blocks? do_stream_scan(pool, fidx, @dpath[0..dlen], ts, prog, sidx),
@@ -2269,8 +2269,8 @@ reaches |fsauth|::FilesystemContentRead
     requires fidx < MAX_LOADED_FILES
     blocks?
     reaches |fsauth|::FilesystemContentRead terminates? {
-        let mutable win_len: u64 = 0;
-        let mutable eof: bool = false;
+        mutable win_len: u64 = 0;
+        mutable eof: bool = false;
         let rd_ok: bool = blocks? fill_win(pool, file, 0, @mutable win_len, @mutable eof);
         transition rd_ok && win_len <= 229376 {
             true -> blocks? start_batch(pool, fidx, file, win_len, eof, ts, prog, sidx),
@@ -2422,8 +2422,8 @@ reaches |fsauth|::FilesystemContentRead
     blocks?
     reaches |fsauth|::FilesystemContentRead terminates? {
         shift_win_down(pool, tail_s, rem, 0);
-        let mutable new_len: u64 = rem;
-        let mutable new_eof: bool = false;
+        mutable new_len: u64 = rem;
+        mutable new_eof: bool = false;
         let rd_ok: bool = blocks? fill_win(pool, file, rem, @mutable new_len, @mutable new_eof);
         transition rd_ok && new_len <= 229376 {
             true -> blocks? start_batch(pool, fidx, file, new_len, new_eof, ts, prog, sidx),
@@ -2646,7 +2646,7 @@ reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
-        let mutable dbuf: [u8; 512];
+        mutable dbuf: [u8; 512];
         let p0: u64 = pathbuf_append(@mutable dbuf, 0, @pool.buf[pool.lib_prefix_start .. pool.lib_prefix_start + pool.lib_prefix_len]);
         let p1: u64 = match p0 <= 512 { true -> pathbuf_append(@mutable dbuf, p0, "source/library/"), _ -> 513 };
         let p2: u64 = match p1 <= 512 { true -> pathbuf_append(@mutable dbuf, p1, @pool.buf[ns .. ns + nl]), _ -> 513 };
@@ -2707,7 +2707,7 @@ reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
-        let mutable dep_dir: [u8; 512];
+        mutable dep_dir: [u8; 512];
         let dlen: u64 = join_paths(@pool.buf[rds .. rds + rdl], @pool.buf[ls .. ls + ll], @mutable dep_dir);
         let ds: u64 = match dlen > 0 && dlen <= 512 { true -> pool_append(pool, @dep_dir[0..dlen]), _ -> POOL_CAP };
         transition dlen > 0 && dlen <= 512 && ds < POOL_CAP && dlen <= POOL_CAP - ds {
@@ -2797,14 +2797,14 @@ reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
-        let mutable bpath: [u8; 512];
+        mutable bpath: [u8; 512];
         let blen: u64 = join_paths(@pool.buf[ds .. ds + dl], "build.omg", @mutable bpath);
-        let mutable bsrc_s: u64 = 0;
-        let mutable bsrc_l: u64 = 0;
+        mutable bsrc_s: u64 = 0;
+        mutable bsrc_l: u64 = 0;
         let has_b: bool = blen > 0 && blen <= 512 && blocks? pool_read_build_scratch(pool, @bpath[0..blen], depth + 1, @mutable bsrc_s, @mutable bsrc_l);
-        let mutable pinfo: BuildParseInfo;
-        let mutable buses: BuildUseMap;
-        let mutable sub_deps: |cli|::BuildDepList;
+        mutable pinfo: BuildParseInfo;
+        mutable buses: BuildUseMap;
+        mutable sub_deps: |cli|::BuildDepList;
         pinfo.has_pkg_name = false;
         pinfo.pkg_name_s = 0;
         pinfo.pkg_name_l = 0;
@@ -2983,12 +2983,12 @@ reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
-        let mutable bpath: [u8; 512];
+        mutable bpath: [u8; 512];
         let blen: u64 = join_paths(@pool.buf[ds .. ds + dl], "build.omg", @mutable bpath);
-        let mutable bsrc_s: u64 = 0;
-        let mutable bsrc_l: u64 = 0;
+        mutable bsrc_s: u64 = 0;
+        mutable bsrc_l: u64 = 0;
         let has_b: bool = blen > 0 && blen <= 512 && blocks? pool_read_build_scratch(pool, @bpath[0..blen], 1, @mutable bsrc_s, @mutable bsrc_l);
-        let mutable sub_deps: |cli|::BuildDepList;
+        mutable sub_deps: |cli|::BuildDepList;
         sub_deps.count = 0;
         match has_b && bsrc_s <= POOL_CAP && bsrc_l <= POOL_CAP - bsrc_s {
             true -> {
@@ -3247,12 +3247,12 @@ reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
-        let mutable bpath: [u8; 512];
+        mutable bpath: [u8; 512];
         let blen: u64 = join_paths(@pool.buf[dir_s .. dir_s + dir_l], "build.omg", @mutable bpath);
-        let mutable bsrc_s: u64 = 0;
-        let mutable bsrc_l: u64 = 0;
+        mutable bsrc_s: u64 = 0;
+        mutable bsrc_l: u64 = 0;
         let has_b: bool = blen > 0 && blen <= 512 && blocks? pool_read_build_scratch(pool, @bpath[0..blen], 0, @mutable bsrc_s, @mutable bsrc_l);
-        let mutable deps: |cli|::BuildDepList;
+        mutable deps: |cli|::BuildDepList;
         deps.count = 0;
         match has_b && bsrc_s <= POOL_CAP && bsrc_l <= POOL_CAP - bsrc_s {
             true -> {
@@ -3277,7 +3277,7 @@ reaches |fsauth|::FilesystemContentRead
 
     machine prereg_system_standalone(pool: @mutable ProjectPool, prog: @mutable |arena|::ProgramArena)
     requires pool.lib_prefix_start <= POOL_CAP, pool.lib_prefix_len <= POOL_CAP - pool.lib_prefix_start terminates? {
-        let mutable dbuf: [u8; 512];
+        mutable dbuf: [u8; 512];
         let p0: u64 = pathbuf_append(@mutable dbuf, 0, @pool.buf[pool.lib_prefix_start .. pool.lib_prefix_start + pool.lib_prefix_len]);
         let p1: u64 = match p0 <= 512 { true -> pathbuf_append(@mutable dbuf, p0, "source/library/system"), _ -> 513 };
         let ns: u64 = pool_append(pool, "system");
@@ -3340,10 +3340,10 @@ reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
-        let mutable bpath_copy: [u8; 512];
+        mutable bpath_copy: [u8; 512];
         let clen: u64 = pathbuf_append(@mutable bpath_copy, 0, @pool.buf[bp_s .. bp_s + bp_l]);
-        let mutable bsrc_s: u64 = 0;
-        let mutable bsrc_l: u64 = 0;
+        mutable bsrc_s: u64 = 0;
+        mutable bsrc_l: u64 = 0;
         // Keep the selected Build's spelling available while dependency discovery
         // uses its eight 8 KiB slots. The Product starts its own source accounting.
         let saved_len: u64 = pool.len;
@@ -3351,7 +3351,7 @@ reaches |fsauth|::FilesystemContentRead
         let saved_streaming: bool = pool.streaming_mode;
         pool.len = META_CAP + 8 * 8192;
         pool.streaming_mode = false;
-        let mutable total: u64 = 0;
+        mutable total: u64 = 0;
         let ok_r: bool = clen > 0 && clen <= 512 && blocks? pool_read_file_streaming(pool, @bpath_copy[0..clen], @mutable bsrc_s, @mutable bsrc_l, @mutable total);
         pool.len = saved_len;
         pool.total_source_bytes = saved_total;
@@ -3417,9 +3417,9 @@ reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         shift_toks(ts, bsrc_s);
-        let mutable uses: BuildUseMap;
-        let mutable info: BuildParseInfo;
-        let mutable deps: |cli|::BuildDepList;
+        mutable uses: BuildUseMap;
+        mutable info: BuildParseInfo;
+        mutable deps: |cli|::BuildDepList;
         inspect_build_tokens(@pool.buf, ts, @mutable uses, @mutable info);
         let _dep_ok: bool = |cli|::parse_build_dependencies(@pool.buf[..], ts, @mutable deps);
         |lex|::reset_tokens(ts);
@@ -3506,7 +3506,7 @@ reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
-        let mutable next_path: [u8; 512];
+        mutable next_path: [u8; 512];
         let nlen: u64 = join_paths(@pool.buf[dir_s .. dir_s + dir_l], @pool.buf[is_s .. is_s + is_l], @mutable next_path);
         let ns: u64 = match nlen > 0 && nlen <= 512 { true -> pool_append(pool, @next_path[0..nlen]), _ -> POOL_CAP };
         transition nlen > 0 && nlen <= 512 && ns < POOL_CAP {
@@ -3927,7 +3927,7 @@ public machine materialize_stream_stubs_for_file(
         orig_decls: u64
     ) requires cur_fid > 0, cur_fid < 64 terminates? {
         let orig_members: u64 = prog.member_count;
-        let mutable bloom: DotBloom;
+        mutable bloom: DotBloom;
         scan_params(src, prog, sidx, cur_fid, cur_pkg, cur_fhash, 1);
         scan_decl_rets(src, prog, sidx, cur_fid, cur_pkg, cur_fhash, orig_decls, 1);
         scan_decl_bodies(src, prog, sidx, ts, cur_fid, cur_pkg, cur_fhash, orig_decls, 1, @mutable bloom);
@@ -5566,7 +5566,7 @@ reaches |fsauth|::FilesystemContentRead
       + |fsauth|::FilesystemNamespaceMutation terminates? {
     reset_stream_pass_stats(stats);
     |emit|::reset_output(out);
-    let mutable mt: |mono|::MonoTable;
+    mutable mt: |mono|::MonoTable;
     |mono|::reset_mono(@mutable mt);
     let init_done: DoneMask256 = compute_skip_mask_p2(pool, 0, done_mask_zero());
     blocks? file_topo_loop(pool, sidx, mode, target, disable_opt, 0, init_done, ts, prog, @mutable mt, ir, cs, out, stats, link, code_bytes, fix_kind, fix_pos, fix_target)
@@ -5713,7 +5713,7 @@ reaches |fsauth|::FilesystemContentRead
         let rel_l: u64 = pool.file_path_len[fidx];
         let fhash: u32 = |arena|::fnv1a_span32(@pool.buf[0..META_CAP], rel_s, rel_l);
         |arena|::stream_decl_begin_file(sidx, pkg_id, fhash);
-        let mutable dpath: [u8; 512];
+        mutable dpath: [u8; 512];
         let dlen: u64 = resolve_file_disk_path(pool, pkg_id, rel_s, rel_l, @mutable dpath);
         let ok: bool = match dlen > 0 && dlen <= 512 {
             true -> blocks? open_file_p2(pool, sidx, fidx, pkg_id, fhash, @dpath[0..dlen], mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, code_bytes, fix_kind, fix_pos, fix_target),
@@ -5981,8 +5981,8 @@ reaches |fsauth|::FilesystemContentRead
     requires fidx < MAX_LOADED_FILES
     blocks?
     reaches |fsauth|::FilesystemContentRead terminates? {
-        let mutable win_len: u64 = 0;
-        let mutable eof: bool = false;
+        mutable win_len: u64 = 0;
+        mutable eof: bool = false;
         let rd_ok: bool = blocks? fill_win_p2(pool, file, 0, @mutable win_len, @mutable eof);
         transition rd_ok && win_len <= 229376 {
             true -> blocks? start_batch_p2(pool, sidx, fidx, pkg_id, fhash, file, win_len, eof, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, code_bytes, fix_kind, fix_pos, fix_target),
@@ -6148,8 +6148,8 @@ reaches |fsauth|::FilesystemContentRead
         blocks?
         reaches |fsauth|::FilesystemContentRead terminates? {
             shift_win_p2(pool, tail_s, rem, 0);
-            let mutable new_len: u64 = rem;
-            let mutable new_eof: bool = false;
+            mutable new_len: u64 = rem;
+            mutable new_eof: bool = false;
             let rd_ok: bool = blocks? fill_win_p2(pool, file, rem, @mutable new_len, @mutable new_eof);
             transition rd_ok && new_len <= 229376 {
                 true -> blocks? start_batch_p2(pool, sidx, fidx, pkg_id, fhash, file, new_len, new_eof, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, code_bytes, fix_kind, fix_pos, fix_target),
@@ -6330,7 +6330,7 @@ reaches |fsauth|::FilesystemContentRead
         prog.err_kind = 0;
         prog.err_pos = 0;
         |mono|::reset_mono(mt);
-        let mutable retry: BatchRetryState;
+        mutable retry: BatchRetryState;
         clear_retry_state(@mutable retry, 0);
         let walked: bool = run_retry_rounds(pool, src, sidx, fidx, pkg_id, fhash, orig_decls, 0, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, @mutable retry, code_bytes, fix_kind, fix_pos, fix_target);
         publish_batch_ret_sums_to_sidx(src, prog, sidx, pkg_id, fhash, orig_decls, 1, cs);

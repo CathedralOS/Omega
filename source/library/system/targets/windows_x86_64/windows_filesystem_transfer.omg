@@ -38,8 +38,8 @@ ensures result != -1 blocks? {
     blocks?
     {
         let raw_handle: i64 = |numeric|::narrow_u64_to_i64_wrapping(duplicate);
-        let mutable status: |win_io|::WindowsFilesystemIoStatus;
-        let mutable mode: u32 = 0;
+        mutable status: |win_io|::WindowsFilesystemIoStatus;
+        mutable mode: u32 = 0;
         let result: i32 = blocks? |win_io|::WindowsFilesystemIo::c_file_mode(raw_handle, @mutable status, @mutable mode, 4, 16);
         transition result == 0 {
             true -> blocks? checked(duplicate, mode),
@@ -133,7 +133,7 @@ blocks? {
     }
     machine sized(handle: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent, bytes: @[u8]) -> i64
     requires (handle as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0 && bytes.length <= 4294967295 blocks? {
-        let mutable written: u32 = 0;
+        mutable written: u32 = 0;
         let ok: i32 = blocks? |transfer_io|::WindowsFilesystemTransfer::write_file(handle, bytes, @mutable written, 0);
         transition ok == 0 {
             true -> failed(),
@@ -164,7 +164,7 @@ reaches |authority|::FilesystemContentRead blocks? {
 machine windows_read_window(handle: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent, bytes: @mutable [u8]) -> i64
 requires (handle as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0 && bytes.length <= 4294967295
 reaches |authority|::FilesystemContentRead blocks? {
-        let mutable read_count: u32 = 0;
+        mutable read_count: u32 = 0;
         let succeeded: i32 = blocks? |transfer_io|::WindowsFilesystemTransfer::read_file(handle, bytes, @mutable read_count, 0);
         transition succeeded == 0 { true -> failed(), _ -> read(read_count) }
     machine read(count: u32) -> i64 { |numeric|::widen_u32_to_i64(count) }

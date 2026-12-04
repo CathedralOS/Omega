@@ -712,7 +712,7 @@ machine a64_store_fp_val(plan: @|ra|::RegAllocPlan, pc: u64, src_v: u32, vid: u6
 
 // Rideau-Serpette-Leroy O(K) parallel copy for AArch64 GPRs (cycle breaker: x16 = REG_X16).
 machine emit_parallel_copy_gpr_a64(pc: @mutable A64ParCopy, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
-    let mutable done: [u8; 8];
+    mutable done: [u8; 8];
     init_d(pc, 0, @mutable done);
     let ok1: bool = res_m(pc, @mutable done, 0, out);
     ok1 && nonreg_m(pc, @done, 0, out)
@@ -799,7 +799,7 @@ machine emit_parallel_copy_gpr_a64(pc: @mutable A64ParCopy, out: @mutable |emit|
 
 // Parallel copy for AArch64 FP regs (cycle breaker: v7 = REG_V7).
 machine emit_parallel_copy_fp_a64(pc: @mutable A64ParCopy, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
-    let mutable done: [u8; 8];
+    mutable done: [u8; 8];
     init_d(pc, 0, @mutable done);
     let ok1: bool = res_m(pc, @mutable done, 0, out);
     ok1 && nonreg_m(pc, @done, 0, out)
@@ -908,8 +908,8 @@ machine emit_callee_saved_a64(plan: @|ra|::RegAllocPlan, cs_base: u64, is_restor
 
 // Zero-overhead AArch64 self-tail-call loop lowering: RSL parallel copy + `b block_1`!
 machine emit_self_tail_loop_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc_n: u64, ins: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
-    let mutable gpc: A64ParCopy;
-    let mutable fpc: A64ParCopy;
+    mutable gpc: A64ParCopy;
+    mutable fpc: A64ParCopy;
     gpc.count = 0;
     fpc.count = 0;
     transition ins.arg1 <= 512 && ins.imm <= 8 && ins.arg1 + ins.imm <= 512 {
@@ -1610,7 +1610,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
         }
     }
     machine emit_call(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
-        let mutable apc: A64ParCopy;
+        mutable apc: A64ParCopy;
         apc.count = 0;
         let ok_c: bool = collect_ca(ir, plan, pc, inst.arg1, inst.imm, 0, @mutable apc);
         let ok_args: bool = ok_c && emit_parallel_copy_gpr_a64(@mutable apc, out);
@@ -2286,7 +2286,7 @@ public machine emit_arm64_append(
         let start_off: u64 = out.len;
         let did: u64 = ir.decl_id;
         let _rec: bool = record_decl(out, did, start_off);
-        let mutable plan: |ra|::RegAllocPlan;
+        mutable plan: |ra|::RegAllocPlan;
         |ra|::plan_regalloc(prog, ir, |ra|::ARCH_A64, false, @mutable plan);
         let cs_base: u64 = (ir.place_count + ir.val_count) * 8;
         let raw_frame: u64 = cs_base + (plan.callee_saved_count as u64) * 8 + 16;
@@ -2324,7 +2324,7 @@ public machine emit_arm64_append(
         }
     }
     machine setup_params(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
-        let mutable pc: A64ParCopy;
+        mutable pc: A64ParCopy;
         pc.count = 0;
         let ok_s: bool = spill_params(ir, plan, 1, 0, @mutable pc, out);
         ok_s && emit_parallel_copy_gpr_a64(@mutable pc, out)
@@ -2498,7 +2498,7 @@ public machine emit_arm64_append_debug(
         lm: @mutable |ud|::LineMapTable
     ) -> bool
     requires ir.place_count <= 128, ir.val_count <= 1024, start_off <= 65536, code_len <= 65536 terminates? {
-        let mutable plan: |ra|::RegAllocPlan;
+        mutable plan: |ra|::RegAllocPlan;
         |ra|::plan_regalloc(prog, ir, |ra|::ARCH_A64, false, @mutable plan);
         let cs_base: u64 = (ir.place_count + ir.val_count) * 8;
         let raw_frame: u64 = cs_base + (plan.callee_saved_count as u64) * 8 + 16;

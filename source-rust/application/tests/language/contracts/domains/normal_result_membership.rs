@@ -73,7 +73,7 @@ fn a_result_promise_cannot_hide_read_restrictions() {
     let selected = r"|access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(stamp)] })";
     assert_eq!(source.matches(selected).count(), 1);
     let restricted = format!(
-        "let mutable plan: |layout|::AccessPlan = {selected};\n\
+        "mutable plan: |layout|::AccessPlan = {selected};\n\
          |access|::allow_readers(@mutable plan, |layout|::AccessRegion::Subject {{ schema: schema }}, \
          [|reflect|::callable(stamp)]);\nplan"
     );

@@ -235,7 +235,7 @@ public domain Cell::Controlled
 
 CellAccess satisfies AccessPolicy {
     machine plan(subject: |reflect|::TypeSchema) -> AccessPlan {
-        let mutable plan: AccessPlan = |access|::new_plan(
+        mutable plan: AccessPlan = |access|::new_plan(
             @subject,
             Issuance::Only { routes: [|reflect|::callable(create_cell)] }
         );
@@ -767,7 +767,7 @@ the place then holds:
 machine reset(n: @mutable i32) ensures $n == 1 { $n = 1; }
 machine scribble(n: @mutable i32) { $n = 0; }
 
-let mutable trip: i32 in Km & Positive = 5 as +Km +Positive;
+mutable trip: i32 in Km & Positive = 5 as +Km +Positive;
 
 reset(@mutable trip as -Km -Positive);
 // `Km` returns with nothing to prove. `Positive` is proved by `$n == 1`.

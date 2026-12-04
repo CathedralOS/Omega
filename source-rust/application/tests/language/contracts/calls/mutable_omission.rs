@@ -20,8 +20,8 @@ fn repairing_an_omitted_reference_installs_the_actual_lender() {
 #[test]
 fn mutable_assignment_can_open_a_new_initialization_window() {
     let source = DOMAIN.replace(
-        "let mutable limits: Bounds = Bounds { lower: 5, .. };",
-        "let mutable limits: Bounds = Bounds { lower: 1, upper: 2 };\n    limits = Bounds { lower: 5, .. };",
+        "mutable limits: Bounds = Bounds { lower: 5, .. };",
+        "mutable limits: Bounds = Bounds { lower: 1, upper: 2 };\n    limits = Bounds { lower: 5, .. };",
     );
     program::assert_silent_return(&source);
 }
@@ -47,13 +47,13 @@ fn refused(source: &str, why: &str) {
 #[test]
 fn immutable_and_nested_literals_must_establish_their_domain_immediately() {
     let immutable = DOMAIN
-        .replace("let mutable limits", "let limits")
+        .replace("mutable limits", "let limits")
         .replace("limits.upper = 7u32;", "");
     refused(&immutable, "cannot prove requires clause 1 of a data type");
 
     let nested = "data Bounds requires self.upper > self.lower { lower: u32; upper: u32; }
 data Settings { limits: Bounds; other: u32; }
-machine main() { let mutable settings: Settings = Settings { limits: Bounds { lower: 5, .. }, .. }; }";
+machine main() { mutable settings: Settings = Settings { limits: Bounds { lower: 5, .. }, .. }; }";
     refused(nested, "cannot prove requires clause 1 of a data type");
 }
 
@@ -71,14 +71,14 @@ fn observing_borrowing_or_leaving_an_open_domain_fails_at_consumption() {
     }
 
     let scope_exit = "data Bounds requires self.upper > self.lower { lower: u32; upper: u32; }
-machine main() { let mutable limits: Bounds = Bounds { lower: 5, .. }; }";
+machine main() { mutable limits: Bounds = Bounds { lower: 5, .. }; }";
     refused(scope_exit, "open default-domain invariant window");
 }
 
 #[test]
 fn immutable_literals_cannot_supply_a_reference_from_zero() {
     let immutable = BORROW
-        .replace("let mutable reading", "let reading")
+        .replace("mutable reading", "let reading")
         .replace("reading.at = input;", "");
     refused(&immutable, "zeroed storage supplies no borrowed reference");
 }
@@ -107,7 +107,7 @@ fn a_later_write_restores_the_omitted_childs_own_requirement() {
     let source = r#"data Positive requires self.value > 0 { value: u32; }
 data Settings { code: u32; limit: Positive; }
 machine main() crashes? Trap {
-    let mutable settings: Settings = Settings { code: 3, .. };
+    mutable settings: Settings = Settings { code: 3, .. };
     settings.limit.value = 19u32;
     transition settings.code == 3u32 && settings.limit.value == 19u32 {
         true -> done(), false -> wrong()
@@ -124,7 +124,7 @@ fn the_installed_callable_runs_after_its_field_is_filled() {
 data Worker { action: Action; }
 machine pass(input: u8) -> u8 reaches none { input }
 machine main() crashes? Trap {
-    let mutable worker: Worker = Worker { .. };
+    mutable worker: Worker = Worker { .. };
     worker.action = pass;
     transition (worker.action)(17u8) == 17u8 { true -> done(), false -> wrong() }
     machine done() {}
@@ -138,7 +138,7 @@ fn replacing_a_field_can_leave_a_hole_for_a_new_lender() {
     let source = r#"data Reading<'r> { at: @'r u8; }
 data Meter<'r> { reading: Reading<'r>; }
 machine read<'r>(input: @'r u8, previous: @'r u8) -> u8 {
-    let mutable meter: Meter<'r> = Meter { reading: Reading { at: previous } };
+    mutable meter: Meter<'r> = Meter { reading: Reading { at: previous } };
     meter.reading = Reading { .. };
     meter.reading.at = input;
     let installed: @'r u8 = meter.reading.at;
@@ -157,7 +157,7 @@ machine main() crashes? Trap {
 const QUALIFIED: &str = r#"domain u8::Positive requires self > 0u8;
 data Counter { n: u8 in Positive; }
 machine main() crashes? Trap {
-    let mutable counter: Counter = Counter { .. };
+    mutable counter: Counter = Counter { .. };
     counter.n = 17u8 as +Positive;
     transition (counter.n as -Positive) == 17u8 { true -> done(), false -> wrong() }
     machine done() {}
@@ -183,7 +183,7 @@ fn a_qualified_scalar_cannot_be_read_before_its_predicate_holds() {
     refused(&premature, "open default-domain invariant window");
 
     let immutable = QUALIFIED
-        .replace("let mutable counter", "let counter")
+        .replace("mutable counter", "let counter")
         .replace("counter.n = 17u8 as +Positive;", "");
     refused(
         &immutable,
@@ -195,7 +195,7 @@ const QUALIFIED_STRUCTURAL: &str = r#"data Cell { n: u8; }
 domain Cell::Positive requires self.n > 0u8;
 data Owner { cell: Cell in Positive; }
 machine main() crashes? Trap {
-    let mutable owner: Owner = Owner { .. };
+    mutable owner: Owner = Owner { .. };
     owner.cell.n = 17u8;
     transition owner.cell.n == 17u8 { true -> pass(), false -> fail() }
     machine pass() {}
@@ -241,7 +241,7 @@ fn a_qualified_array_owes_each_omitted_element() {
     let source = r#"domain u8::Positive requires self > 0u8;
 data Owner { cells: [u8 in Positive; 2]; }
 machine main() crashes? Trap {
-    let mutable owner: Owner = Owner { .. };
+    mutable owner: Owner = Owner { .. };
     owner.cells[0] = 13u8 as +Positive;
     owner.cells[1] = 17u8 as +Positive;
     transition (owner.cells[0] as -Positive) == 13u8 && (owner.cells[1] as -Positive) == 17u8 {
@@ -263,7 +263,7 @@ domain u8::Stamped requires self > 0u8 access |layout|::IssuedBy<|reflect|::call
 data Packet { id: u8 in Stamped; }
 machine issue() -> u8 in Stamped { 3u8 as +Stamped }
 machine main() crashes? Trap {
-    let mutable packet: Packet = Packet { .. };
+    mutable packet: Packet = Packet { .. };
     packet.id = issue();
     transition (packet.id as -Stamped) == 3u8 { true -> done(), false -> wrong() }
     machine done() {}
@@ -408,7 +408,7 @@ fn saved_mutable_defaults_authenticate_zero_and_issuer_permission() {
 fn an_omitted_shared_byte_view_starts_empty() {
     let source = r#"data Settings<'storage> { identifier: @'storage [u8]; }
 machine main() crashes? Trap {
-    let mutable settings: Settings = Settings { .. };
+    mutable settings: Settings = Settings { .. };
     transition settings.identifier.length == 0 { true -> done(), false -> wrong() }
     machine done() {}
     machine wrong() crashes Trap { crash Trap; }

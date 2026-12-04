@@ -393,7 +393,7 @@ public machine delegate_subset(
         cslot: u64
     ) -> bool
     requires pidx < LAUNCH_MAX_GRANTS, cslot < LAUNCH_MAX_GRANTS terminates? {
-        let mutable remapped: GrantPath;
+        mutable remapped: GrantPath;
         let ok_map: bool = build_remapped_path(logical_path, remap_from, remap_to, @mutable remapped);
         transition ok_map && remapped.len <= LAUNCH_MAX_PATH && validate_logical_path(@remapped.bytes[0..remapped.len]) {
             true -> check_dup(parent, child, pidx, remapped, child_timeout_ms, cslot),

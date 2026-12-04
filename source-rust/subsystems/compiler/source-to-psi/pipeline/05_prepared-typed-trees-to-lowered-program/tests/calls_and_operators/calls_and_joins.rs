@@ -638,7 +638,7 @@ fn a_nested_call_may_borrow_shared_what_the_outer_call_lends_shared() {
                 "machine first(items: @{access}[u8; 2]) -> u8 {{ items[0] }} \
                  machine finish(value: u8, items: @[u8; 2]) -> u8 {{ items[1] }} \
                  machine caller() -> u8 {{ \
-                     let mutable items: [u8; 2] = [7u8, 11u8]; \
+                     mutable items: [u8; 2] = [7u8, 11u8]; \
                      finish(first(@{access}items), @items) }}"
             ),
         )])
@@ -691,7 +691,7 @@ fn mutually_recursive_states_with_region_free_records_share_one_loop() {
                  }} \
              }} \
              machine caller() -> StepOutcome terminates? {{ \
-                 let mutable counter: Counter = Counter {{ value: 3 }}; \
+                 mutable counter: Counter = Counter {{ value: 3 }}; \
                  walk(@mutable counter, StepMode::Continue) \
              }}"
         )
@@ -812,7 +812,7 @@ fn inner_sub_cycles_retain_only_their_sub_loop_instead_of_full_component() {
                  }} \
              }} \
              machine caller() -> Outcome terminates? {{ \
-                 let mutable counter: Counter = Counter {{ value: 4 }}; \
+                 mutable counter: Counter = Counter {{ value: 4 }}; \
                  walk(@mutable counter, Mode::Skip) \
              }}"
         )

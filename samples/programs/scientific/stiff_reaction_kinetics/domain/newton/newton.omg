@@ -31,7 +31,7 @@ machine linear(newton: @mutable Newton, step: f64) -> bool {
     machine failed() -> bool { false }
 }
 public machine implicit(problem: @|model|::Problem, initial: @|model|::Vector, step: f64) -> Newton terminates? {
-    let mutable newton: Newton;
+    mutable newton: Newton;
     newton.value = |model|::Vector { a: initial.a, b: initial.b, c: initial.c };
     transition { _ -> evaluate_guard(problem, initial, step, newton) }
     machine evaluate_guard(problem: @|model|::Problem, initial: @|model|::Vector, step: f64, newton: Newton) -> Newton terminates? {
@@ -41,7 +41,7 @@ public machine implicit(problem: @|model|::Problem, initial: @|model|::Vector, s
         }
     }
     machine residual(problem: @|model|::Problem, initial: @|model|::Vector, step: f64, newton: Newton) -> Newton terminates? {
-        let mutable next: Newton = newton;
+        mutable next: Newton = newton;
         next.field = |rates|::evaluate(problem, @next.value);
         next.residual = |model|::Vector { a: next.value.a - initial.a - step * next.field.a, b: next.value.b - initial.b - step * next.field.b, c: next.value.c - initial.c - step * next.field.c };
         transition |rates|::norm(@next.residual, @next.value, problem) <= 0.01 && |rates|::physical(@next.value) {
@@ -49,7 +49,7 @@ public machine implicit(problem: @|model|::Problem, initial: @|model|::Vector, s
             false -> correction_guard(problem, initial, step, next)
         }
     }
-    machine converged(newton: Newton) -> Newton { let mutable next: Newton = newton; next.success = true; next }
+    machine converged(newton: Newton) -> Newton { mutable next: Newton = newton; next.success = true; next }
     machine correction_guard(problem: @|model|::Problem, initial: @|model|::Vector, step: f64, newton: Newton) -> Newton terminates? {
         transition newton.iteration < problem.iterations && newton.iteration < 32 {
             true -> correction(problem, initial, step, newton),
@@ -57,14 +57,14 @@ public machine implicit(problem: @|model|::Problem, initial: @|model|::Vector, s
         }
     }
     machine correction(problem: @|model|::Problem, initial: @|model|::Vector, step: f64, newton: Newton) -> Newton terminates? {
-        let mutable next: Newton = newton;
+        mutable next: Newton = newton;
         let solved: bool = linear(@mutable next, step);
         next.damping = 1.0;
         next.backtracks = 0;
         transition solved { true -> damp(problem, initial, step, next), false -> (next) }
     }
     machine damp(problem: @|model|::Problem, initial: @|model|::Vector, step: f64, newton: Newton) -> Newton terminates? {
-        let mutable next: Newton = newton;
+        mutable next: Newton = newton;
         next.candidate = |model|::Vector { a: next.value.a + next.damping * next.delta.a, b: next.value.b + next.damping * next.delta.b, c: next.value.c + next.damping * next.delta.c };
         transition |rates|::physical(@next.candidate) { true -> update(problem, initial, step, next), false -> retry(problem, initial, step, next) }
     }
@@ -72,15 +72,15 @@ public machine implicit(problem: @|model|::Problem, initial: @|model|::Vector, s
         transition newton.backtracks < 12 { true -> shrink(problem, initial, step, newton), false -> (newton) }
     }
     machine shrink(problem: @|model|::Problem, initial: @|model|::Vector, step: f64, newton: Newton) -> Newton terminates? {
-        let mutable next: Newton = newton; next.damping = next.damping * 0.5; next.backtracks = next.backtracks + 1;
+        mutable next: Newton = newton; next.damping = next.damping * 0.5; next.backtracks = next.backtracks + 1;
         transition { _ -> damp(problem, initial, step, next) }
     }
     machine update(problem: @|model|::Problem, initial: @|model|::Vector, step: f64, newton: Newton) -> Newton terminates? {
-        let mutable next: Newton = newton; next.value = next.candidate;
+        mutable next: Newton = newton; next.value = next.candidate;
         transition next.iteration < 32 { true -> increment(problem, initial, step, next), false -> (next) }
     }
     machine increment(problem: @|model|::Problem, initial: @|model|::Vector, step: f64, newton: Newton) -> Newton terminates? {
-        let mutable next: Newton = newton; next.iteration = next.iteration + 1;
+        mutable next: Newton = newton; next.iteration = next.iteration + 1;
         transition { _ -> evaluate_guard(problem, initial, step, next) }
     }
 }

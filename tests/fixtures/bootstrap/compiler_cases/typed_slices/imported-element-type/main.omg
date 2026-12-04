@@ -1,1 +1,1 @@
-use part1.omg; machine main()->u8 {let mutable ids:[u16;2]; ids[1]=513; match |part1|::last(@ids[..])==513u16 {true->42,_->7}}
+use part1.omg; machine main()->u8 {mutable ids:[u16;2]; ids[1]=513; match |part1|::last(@ids[..])==513u16 {true->42,_->7}}

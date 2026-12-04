@@ -588,7 +588,7 @@ mod tests {
     fn a_field_borrow_used_after_suspension_excludes_conflicting_reads() {
         let source = r"
 machine entry() suspends? {
-    let mutable gauge: Gauge = Gauge { amount: 3, neighbor: 19 };
+    mutable gauge: Gauge = Gauge { amount: 3, neighbor: 19 };
     let held: @mutable i32 = @mutable gauge.amount;
     OBSERVE
     suspends? pause();

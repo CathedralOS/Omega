@@ -371,7 +371,7 @@ invokes BootConsoleProtocol
 invokes |boot|::UefiBootServices
 terminates?
 {
-    let mutable mock_table: |firmware|::EfiBootServicesTable;
+    mutable mock_table: |firmware|::EfiBootServicesTable;
     match |integrity|::validate_system_table(system_table as - |firmware|::FirmwareArrival, 0x00020000u32)
         && system_table.boot_services != 0u64 {
         true -> {
@@ -398,10 +398,10 @@ terminates?
         BootConsoleProtocol::write_marker(@session, 1u64);
         let bs: @|firmware|::EfiBootServicesTable =
             EfiSystemTableBootServices::boot_services(@session, system_table, backing);
-        let mutable map_size: u64 = 0u64;
-        let mutable key: u64 = 0u64;
-        let mutable desc_size: u64 = 0u64;
-        let mutable desc_ver: u32 = 0u32;
+        mutable map_size: u64 = 0u64;
+        mutable key: u64 = 0u64;
+        mutable desc_size: u64 = 0u64;
+        mutable desc_ver: u32 = 0u32;
         let _s1: u64 = |firmware|::get_memory_map(
             |firmware|::active_memory_allocation(@session),
             bs,
@@ -422,8 +422,8 @@ terminates?
             |firmware|::ExitBootServicesOutcome::Retry { session as retry_session, status } -> {
                 let _st: u64 = status;
                 // ExitRetry phase: all five Memory Allocation Services + retry_exit_boot_services permitted.
-                let mutable page_addr: u64 = 0u64;
-                let mutable pool_addr: u64 = 0u64;
+                mutable page_addr: u64 = 0u64;
+                mutable pool_addr: u64 = 0u64;
                 let _a: u64 = |firmware|::allocate_pages(
                     |firmware|::retry_memory_allocation(@retry_session),
                     bs,
@@ -599,7 +599,7 @@ invokes |boot|::UefiBootServices
 terminates?
 {
     let _bs: u64 = system_table.boot_services;
-    let mutable mock_table: |firmware|::EfiBootServicesTable;
+    mutable mock_table: |firmware|::EfiBootServicesTable;
     let outcome: |firmware|::ExitBootServicesOutcome =
         |firmware|::exit_boot_services(session, @mock_table, 1u64);
     transition outcome {
@@ -642,7 +642,7 @@ invokes |boot|::UefiBootServices
 terminates?
 {
     let _bs: u64 = system_table.boot_services;
-    let mutable mock_table: |firmware|::EfiBootServicesTable;
+    mutable mock_table: |firmware|::EfiBootServicesTable;
     let outcome: |firmware|::ExitBootServicesOutcome =
         |firmware|::exit_boot_services(session, @mock_table, 1u64);
     transition outcome {

@@ -32,7 +32,7 @@ requires slot < 2 && remaining.values[slot] >= 4 && remaining.values[slot] <= 7
 machine perform(counter: @mutable u64, active: bool, second: bool) crashes? Trap {
     let amount: u64 = match active { true -> 4, false -> 7 };
     let slot: u64 = match second { true -> 1, false -> 0 };
-    let mutable remaining: Remaining = Remaining { canary: 641, values: [amount, amount] };
+    mutable remaining: Remaining = Remaining { canary: 641, values: [amount, amount] };
     count(counter, @mutable remaining, slot);
     let preserved: bool = match second {
         true -> remaining.values[0] == amount && remaining.values[1] == 7,
@@ -56,11 +56,11 @@ machine main() crashes? Trap {
     check_rank(5, 0i64);
     check_rank(6, -1i64);
     check_rank(7, -2i64);
-    let mutable first_count: u64 = 3;
+    mutable first_count: u64 = 3;
     perform(@mutable first_count, true, false);
     let first: bool = first_count == 6;
     perform(@mutable first_count, false, false);
-    let mutable second_count: u64 = 3;
+    mutable second_count: u64 = 3;
     perform(@mutable second_count, true, true);
     let second: bool = second_count == 6;
     perform(@mutable second_count, false, true);

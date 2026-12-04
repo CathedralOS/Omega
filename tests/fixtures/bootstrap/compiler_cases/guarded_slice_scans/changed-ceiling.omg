@@ -1,5 +1,5 @@
 machine u32_inc(x: u32, d: u32) -> u32 terminates? {
-    let mutable lim: u32 = 4294967295 - d;
+    mutable lim: u32 = 4294967295 - d;
     lim = 4294967295;
     match x <= lim {
         true -> x + d,

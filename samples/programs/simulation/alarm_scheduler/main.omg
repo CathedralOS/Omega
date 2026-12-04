@@ -91,7 +91,7 @@ machine dispatch(alarm: @mutable Alarm, event: AlarmEvent) {
 
 machine main(main: @mutable Main) blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("alarm_scheduler: 5-arm case dispatch over a scripted alarm sequence (set/snooze/trigger/dismiss/cancel)");
-    let mutable alarm: Alarm;
+    mutable alarm: Alarm;
     dispatch(@mutable alarm, AlarmEvent::Set { hour: 6 as + |numeric_policy|::Saturating, minute: 30 as + |numeric_policy|::Saturating });
     dispatch(@mutable alarm, AlarmEvent::Snooze { minutes: 5 as + |numeric_policy|::Saturating });
     dispatch(@mutable alarm, AlarmEvent::Snooze { minutes: 5 as + |numeric_policy|::Saturating });
@@ -134,7 +134,7 @@ machine main(main: @mutable Main) blocks? terminates? reaches |process_exit|::Pr
     machine good(main: @mutable Main) blocks? terminates? {
         |console|::Console::write_line("PASS: fire_count 2, alarm 7:00 inactive after the full sequence (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
-        let mutable pause: [u8; 256];
+        mutable pause: [u8; 256];
         _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(70);
     }
@@ -142,7 +142,7 @@ machine main(main: @mutable Main) blocks? terminates? reaches |process_exit|::Pr
     machine bad_score(main: @mutable Main) blocks? terminates? {
         |console|::Console::write_line("FAIL: fire_count*35 != 70 -- wrong fire_count (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
-        let mutable pause: [u8; 256];
+        mutable pause: [u8; 256];
         _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(71);
     }
@@ -150,7 +150,7 @@ machine main(main: @mutable Main) blocks? terminates? reaches |process_exit|::Pr
     machine bad_active(main: @mutable Main) blocks? terminates? {
         |console|::Console::write_line("FAIL: alarm still active after Cancel (exit 72)");
         |console|::Console::write_line("[press Enter to close]");
-        let mutable pause: [u8; 256];
+        mutable pause: [u8; 256];
         _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(72);
     }
@@ -158,7 +158,7 @@ machine main(main: @mutable Main) blocks? terminates? reaches |process_exit|::Pr
     machine bad_hour(main: @mutable Main) blocks? terminates? {
         |console|::Console::write_line("FAIL: alarm hour != 7 after second Set (exit 73)");
         |console|::Console::write_line("[press Enter to close]");
-        let mutable pause: [u8; 256];
+        mutable pause: [u8; 256];
         _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(73);
     }
@@ -166,7 +166,7 @@ machine main(main: @mutable Main) blocks? terminates? reaches |process_exit|::Pr
     machine bad_minute(main: @mutable Main) blocks? terminates? {
         |console|::Console::write_line("FAIL: alarm minute != 0 after second Set (exit 74)");
         |console|::Console::write_line("[press Enter to close]");
-        let mutable pause: [u8; 256];
+        mutable pause: [u8; 256];
         _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(74);
     }
@@ -174,6 +174,6 @@ machine main(main: @mutable Main) blocks? terminates? reaches |process_exit|::Pr
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

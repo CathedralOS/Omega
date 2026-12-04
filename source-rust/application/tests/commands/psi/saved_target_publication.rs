@@ -315,7 +315,7 @@ machine main() reaches AffineTransforms + |process_authority|::StandardOutput cr
         false -> failed(),
     }
     machine emit() reaches |process_authority|::StandardOutput crashes? Trap {
-        let mutable message: [u8; 3];
+        mutable message: [u8; 3];
         message[0] = 79u8;
         message[1] = 75u8;
         message[2] = 10u8;

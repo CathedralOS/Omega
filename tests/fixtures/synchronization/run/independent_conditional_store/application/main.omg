@@ -7,8 +7,8 @@ machine wait(signal: @|signals|::Signal) terminates? {
 }
 
 public machine work(choose: u32) reaches |signals|::Clear terminates? {
-    let mutable left: |signals|::Signal;
-    let mutable right: |signals|::Signal;
+    mutable left: |signals|::Signal;
+    mutable right: |signals|::Signal;
     left.word.store(1, Publish);
     |signals|::Clear::selected(@left, @right, choose);
     wait(@left);

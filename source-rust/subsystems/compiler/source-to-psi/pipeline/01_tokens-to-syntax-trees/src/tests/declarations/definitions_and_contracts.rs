@@ -1438,9 +1438,9 @@ fn named_locals_require_a_type_with_or_without_an_initializer() {
         "let value = 1u32;",
         "mutable flag = 1u32;",
         "let value = produce();",
-        "let mutable flag = true;",
+        "mutable flag = true;",
         "let y = x;",
-        "let mutable y = x;",
+        "mutable y = x;",
     ] {
         let source = format!("machine main(x: u32) {{ {binding} }}");
         let refusal = crate::tests::parse_error(&source);
@@ -1455,6 +1455,23 @@ fn named_locals_require_a_type_with_or_without_an_initializer() {
                 .contains("a named local must declare its type"),
             "{binding}: {refusal:?}"
         );
+    }
+}
+
+#[test]
+fn writable_binding_syntax_is_local_and_contextual() {
+    crate::tests::parse_source(
+        "machine f(mutable: u8, out: @mutable u8) { mutable updated: u8 = mutable; $out = updated; }
+         machine g() { let mutable: u8 = 1; }
+         machine mutable() {}
+         machine call() { mutable(); }",
+    );
+    for source in [
+        "machine f() { let mutable count: u8 = 0; }",
+        "machine f(mutable count: u8) {}",
+        "data Callback = machine(mutable count: u8) reaches none;",
+    ] {
+        assert!(crate::tests::parse_error(source).message.contains("writable local"));
     }
 }
 

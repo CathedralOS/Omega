@@ -170,7 +170,7 @@ fn every_machine_lowering_cannot_plan_is_its_own_verdict() {
     let take = |name: &str| {
         format!(
             "machine {name}(value: Inner in Stamped, next: Inner in Stamped) -> Inner in Stamped {{\n\
-             let mutable owner: Inner in Stamped = value;\n\
+             mutable owner: Inner in Stamped = value;\n\
              let local: @mutable Inner in Stamped = @mutable owner;\n\
              let taken: Inner in Stamped = move local;\n\
              $local = next;\n\

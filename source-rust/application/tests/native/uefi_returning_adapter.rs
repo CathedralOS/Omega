@@ -132,7 +132,7 @@ public MockFirmwareBootstrap satisfies |firmware|::UefiFirmwareBootstrap {
       invokes body
       crashes? Trap crashes? Abort
     {
-        let mutable console: |firmware|::EfiTextOutputProtocol;
+        mutable console: |firmware|::EfiTextOutputProtocol;
         console.reset = 0x300000;
         console.output_string = 0x300008;
         console.test_string = 0x300010;
@@ -474,7 +474,7 @@ public MockFirmwareBootstrap satisfies |firmware|::UefiFirmwareBootstrap {
       invokes body
       crashes? Trap crashes? Abort
     {
-        let mutable console: |firmware|::EfiTextOutputProtocol;
+        mutable console: |firmware|::EfiTextOutputProtocol;
         console.reset = 0x300000;
         console.output_string = 0x300008;
         console.test_string = 0x300010;
@@ -611,7 +611,7 @@ machine system_table_crc(words: @[u64; 15]) -> u32 {
 }
 
 machine build_valid_system_table() -> [u64; 15] {
-    let mutable words: [u64; 15] = [
+    mutable words: [u64; 15] = [
         0x5453595320494249u64,
         0x00020064u64 | (120u64 << 32),
         0u64,
@@ -738,7 +738,7 @@ public machine main()
         valid_table
     );
     // Negative: corrupted CRC32 rejects before firmware calls.
-    let mutable bad_words: [u64; 15] = build_valid_system_table();
+    mutable bad_words: [u64; 15] = build_valid_system_table();
     bad_words[2] = bad_words[2] ^ 1u64;
     let bad_table: @|firmware|::EfiSystemTable = (@bad_words) as @|firmware|::EfiSystemTable;
     let bad_crc_status: |firmware|::EfiStatus = |firmware|::UefiPhysicalEntry::enter(
@@ -859,7 +859,7 @@ public BadAdapter satisfies |firmware|::UefiPhysicalEntry {
         invokes |firmware|::UefiApplicationEntry
         crashes? Trap crashes? Abort
     {
-        let mutable console: |firmware|::EfiTextOutputProtocol;
+        mutable console: |firmware|::EfiTextOutputProtocol;
         console.reset = 0x300000;
         console.output_string = 0x300008;
         console.test_string = 0x300010;
@@ -935,7 +935,7 @@ public BadAdapter satisfies |firmware|::UefiPhysicalEntry {
         invokes |storage|::ExtentRootProvider
         crashes? Trap crashes? Abort
     {
-        let mutable console: |firmware|::EfiTextOutputProtocol;
+        mutable console: |firmware|::EfiTextOutputProtocol;
         console.reset = 0x300000;
         console.output_string = 0x300008;
         console.test_string = 0x300010;
@@ -1050,7 +1050,7 @@ public MockFirmwareBootstrap satisfies |firmware|::UefiFirmwareBootstrap {
       invokes |firmware|::UefiApplicationEntry
       invokes body
       crashes? Trap crashes? Abort {
-        let mutable console: |firmware|::EfiTextOutputProtocol;
+        mutable console: |firmware|::EfiTextOutputProtocol;
         console.reset = 0x300000;
         console.output_string = 0x300008;
         console.test_string = 0x300010;

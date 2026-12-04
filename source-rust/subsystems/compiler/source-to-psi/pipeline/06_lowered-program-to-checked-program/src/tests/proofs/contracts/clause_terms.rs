@@ -183,7 +183,7 @@ fn a_required_case_holds_at_entry_until_the_value_is_replaced() {
     // case that was stored.
     let left = unproved(&relay(
         " requires outcome in Outcome::Good",
-        "let mutable held: Outcome = outcome; held = Outcome::Bad; take(held);",
+        "mutable held: Outcome = outcome; held = Outcome::Bad; take(held);",
     ));
     assert!(
         matches!(left.as_slice(), [(ObligationKind::CallRequirement { .. }, detail)]
@@ -251,7 +251,7 @@ fn a_case_test_beside_an_alternative_is_a_proposition_over_the_entry_case() {
 fn an_entry_case_name_is_not_the_case_of_later_storage() {
     let source = alternative(
         "{ take(outcome); }",
-        "{ let mutable held: Outcome = outcome; held = Outcome::Bad; take(held); }",
+        "{ mutable held: Outcome = outcome; held = Outcome::Bad; take(held); }",
     );
     assert_eq!(one_call_requirement(&source), "the goal is false");
 }

@@ -23,7 +23,7 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::FileCalls, |app|::LinuxX86FileCallsProvider>(builder, linux_x86_64, group);
     Build::select_provider::<|app|::FileCalls, |app|::LinuxArm64FileCallsProvider>(builder, linux_arm64, group);
     group.inputs.private_filesystem = true;
-    let mutable seed: [u8; 1] = [254u8];
+    mutable seed: [u8; 1] = [254u8];
     TestGroup::seed_file(group, "sub/seed", @seed[..]);
     seed[0] = 0u8;
     TestGroup::seed_file(group, "empty", "");

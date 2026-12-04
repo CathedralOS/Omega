@@ -162,7 +162,7 @@ fn structured_parse_refusal_kinds_distinguish_grammar_families() {
         "=",
     );
     assert_parse_refusal(
-        "machine f() { let mutable value = 1u32; }",
+        "machine f() { mutable value = 1u32; }",
         ParseRefusalKind::MissingLocalTypeAnnotation,
         "=",
     );

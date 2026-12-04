@@ -25,7 +25,7 @@ blocks? terminates?
     let result: i32 = population_count(3735928559);
     |console|::Console::write_line("result: the population count, 24 for 0xDEADBEEF (the exit code)");
     |console|::Console::write_line("[press Enter to close]");
-    let mutable pause: [u8; 256];
+    mutable pause: [u8; 256];
     _ = blocks? |console|::Console::read_line(@mutable pause[..]);
     |process|::ProcessExit::exit_process(result);
 }

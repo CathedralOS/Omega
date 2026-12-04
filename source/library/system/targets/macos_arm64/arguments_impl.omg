@@ -28,7 +28,7 @@ public MacosArm64CommandLine satisfies |arguments|::CommandLine {
     reaches |process|::ProcessArguments {
         let pid: i32 = MacosArm64CommandLineIo::getpid();
         let mib: [i32; 3] = [1, 49, pid];
-        let mutable size: u64 = 4096;
+        mutable size: u64 = 4096;
         let rc: i32 = MacosArm64CommandLineIo::sysctl(@mib, 3, out_line, @mutable size, 0, 0);
         transition rc == 0 && size >= 4 && size <= 4096 {
             true -> parse_procargs2(out_line, size),

@@ -46,15 +46,16 @@ machine append(log: @mutable Transcript, byte: i32) {
  log.length = log.length + 1;
 }
 data Room<'log> dropped by drop_room { count: u32 in |numeric_policy|::Wrapping; output: @'log mutable Transcript; }
-machine drop_room<'log>(mutable room: Room<'log>)
+machine drop_room<'log>(room: Room<'log>)
 requires room.count == 10
 {
- append(room.output, 68);
- room.count = 99u32 as + |numeric_policy|::Wrapping;
- let Room { count, output } = move room;
+ mutable updated_room: Room<'log> = room;
+ append(updated_room.output, 68);
+ updated_room.count = 99u32 as + |numeric_policy|::Wrapping;
+ let Room { count, output } = move updated_room;
 }
 machine scope<'log>(log: @'log mutable Transcript) reaches Console crashes? Trap {
- let mutable room: Room<'log> = Room { count: 11u32 as + |numeric_policy|::Wrapping, output: log };
+ mutable room: Room<'log> = Room { count: 11u32 as + |numeric_policy|::Wrapping, output: log };
  transition { _ -> observe(@mutable room) }
  machine observe(room: @mutable Room<'log>)
  ensures room.count == old(room.count) {
@@ -67,7 +68,7 @@ machine scope<'log>(log: @'log mutable Transcript) reaches Console crashes? Trap
 }
 data Main {}
 machine exercise(main: @mutable Main) reaches Console crashes? Trap {
- let mutable log: Transcript = Transcript { first: 0, second: 0, length: 0u32 as + |numeric_policy|::Saturating };
+ mutable log: Transcript = Transcript { first: 0, second: 0, length: 0u32 as + |numeric_policy|::Saturating };
  scope(@mutable log);
  transition log.length == 2 {
   true -> flush(@log), false -> bad()
@@ -81,7 +82,7 @@ PosixConsoleWrite satisfies Console {
 
 reaches Console
 {
-    let mutable cell: i32 = byte;
+    mutable cell: i32 = byte;
     let written: i64 = PosixConsoleIo::write(1, @mutable cell, 1);
 }
 }
@@ -91,7 +92,7 @@ LinuxX86ConsoleWrite satisfies Console {
 
 reaches Console
 {
-    let mutable cell: i32 = byte;
+    mutable cell: i32 = byte;
     let written: i64 = LinuxX86ConsoleIo::write(1, @mutable cell, 1);
 }
 }
@@ -101,7 +102,7 @@ LinuxArm64ConsoleWrite satisfies Console {
 
 reaches Console
 {
-    let mutable cell: i32 = byte;
+    mutable cell: i32 = byte;
     let written: i64 = LinuxArm64ConsoleIo::write(1, @mutable cell, 1);
 }
 }
@@ -111,13 +112,13 @@ WindowsConsoleWrite satisfies Console {
 
 reaches Console
 {
-    let mutable cell: i32 = byte;
+    mutable cell: i32 = byte;
     let written: i32 = WindowsConsoleIo::write(1, @mutable cell, 1);
 }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches Console crashes? Trap {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     exercise(@mutable entry_storage);
 }

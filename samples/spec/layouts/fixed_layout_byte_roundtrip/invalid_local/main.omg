@@ -10,7 +10,7 @@ data Payload [copy] requires self.second >= 42u64 {
 }
 Spread satisfies |layout|::FixedLayout<Payload> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
-        let mutable entries: [|layout|::FieldEntry; 64];
+        mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
         entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 16 } };
         entries[2] = |layout|::FieldEntry { key: schema.fields[2].key, representation: |layout|::FieldPlan::At { offset: 32 } };
@@ -47,8 +47,8 @@ machine consume(value: @|layout|::LayoutStorage<Payload, Spread>) -> u64 {
 machine main() crashes? Trap {
     // Every word, including both padding regions, is initialized. Only the
     // five interior words belong to the representation footprint.
-    let mutable source: [u64; 7] = [17u64, 0u64, 0u64, 0u64, 0u64, 0u64, 53u64];
-    let mutable destination: [u64; 7] = [29u64, 0u64, 0u64, 0u64, 0u64, 0u64, 71u64];
+    mutable source: [u64; 7] = [17u64, 0u64, 0u64, 0u64, 0u64, 0u64, 53u64];
+    mutable destination: [u64; 7] = [29u64, 0u64, 0u64, 0u64, 0u64, 0u64, 71u64];
     initialize(@mutable source);
     let bytes: @[u8; 40] = @source[1..6] as @[u8; 40];
     let output: @mutable [u8; 40] = @mutable destination[1..6] as @mutable [u8; 40];

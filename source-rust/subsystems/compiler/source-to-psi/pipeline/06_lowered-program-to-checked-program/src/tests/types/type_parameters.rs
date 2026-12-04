@@ -3335,7 +3335,7 @@ fn explicit_requirement_binding_accepts_bound_selections_and_rejects_unbound_or_
     let positive = format!(
         "{base}\n\
          machine main() -> u64 {{\n\
-             let mutable x: u64 = 7u64;\n\
+             mutable x: u64 = 7u64;\n\
              run::<clear_a>(@mutable x);\n\
              x = 9u64;\n\
              run::<(clear satisfies A::clear)>(@mutable x);\n\
@@ -3364,15 +3364,15 @@ fn explicit_requirement_binding_accepts_bound_selections_and_rejects_unbound_or_
     let negatives = [
         (
             "unbound static argument",
-            "machine main() { let mutable x: u64 = 1u64; run::<clear>(@mutable x); }",
+            "machine main() { mutable x: u64 = 1u64; run::<clear>(@mutable x); }",
         ),
         (
             "wrong const bound static argument",
-            "machine main() { let mutable x: u64 = 1u64; run::<clear_b>(@mutable x); }",
+            "machine main() { mutable x: u64 = 1u64; run::<clear_b>(@mutable x); }",
         ),
         (
             "wrong inline bound static argument",
-            "machine main() { let mutable x: u64 = 1u64; run::<(clear satisfies B::clear)>(@mutable x); }",
+            "machine main() { mutable x: u64 = 1u64; run::<(clear satisfies B::clear)>(@mutable x); }",
         ),
         (
             "unbound record field",
@@ -3406,7 +3406,7 @@ fn bound_selection_preserves_route_identity_through_structural_widening() {
         const clear_a = (clear satisfies A::clear);
         machine widen<const F: ClearFn>() -> ClearFn reaches none { F }
         machine main() -> u64 {
-            let mutable x: u64 = 4u64;
+            mutable x: u64 = 4u64;
             let f: ClearFn = widen::<clear_a>();
             let g: ClearFn = clear_a;
             f(@mutable x);
@@ -3467,7 +3467,7 @@ fn bound_selection_preserves_route_identity_through_structural_widening() {
         const clear_a = (clear satisfies A::clear);
         machine invoke(f: ClearFn, x: @mutable u64) reaches none { f(@mutable $x); }
         machine main() -> u64 {
-            let mutable x: u64 = 4u64;
+            mutable x: u64 = 4u64;
             let f: ClearFn = clear_a;
             let h: Holder = Holder { op: (clear satisfies A::clear) };
             invoke(f, @mutable x);
@@ -3765,7 +3765,7 @@ fn typed_static_parameters_behavior_changes_and_authority_boundaries() {
         machine clear(x: @mutable u64) reaches none { $x = 0u64; }
         machine main() -> u64 {
             let ops: Ops = Ops { op: (clear satisfies A::clear) };
-            let mutable v: u64 = 7u64;
+            mutable v: u64 = 7u64;
             let f: A::clear = (clear satisfies A::clear);
             f(@mutable v);
             (ops.op)(@mutable v);

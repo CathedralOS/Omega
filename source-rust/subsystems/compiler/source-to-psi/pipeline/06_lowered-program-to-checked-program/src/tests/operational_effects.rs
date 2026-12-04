@@ -283,7 +283,7 @@ machine later() -> u8 reaches Gate invokes Gate suspends? {
     7
 }
 machine main() -> bool reaches Gate invokes Gate suspends? {
-    let mutable cell: u8 = suspends? initial();
+    mutable cell: u8 = suspends? initial();
     let held: @mutable u8 = @mutable cell;
     let value: u8 = suspends? later();
     let initial_value: u8 = $held;
@@ -403,7 +403,7 @@ machine later() -> u8 reaches Gate invokes Gate suspends? {
     value
 }
 machine main() -> bool reaches Gate invokes Gate suspends? {
-    let mutable gauge: Gauge = initial();
+    mutable gauge: Gauge = initial();
     let held: @mutable u8 = @mutable gauge.amount;
     let value: u8 = suspends? later();
     let initial_amount: u8 = $held;
@@ -1370,7 +1370,7 @@ fn a_local_borrow_keeps_its_backing_storage_in_the_public_plan() {
 data Cell { mark: u32; }
 public machine may_wait() -> u32 suspends? { 7u32 }
 machine main() -> bool suspends? {
-    let mutable cell: Cell = Cell { mark: 3u32 };
+    mutable cell: Cell = Cell { mark: 3u32 };
     let held: @mutable Cell = @mutable cell;
     let seven: u32 = suspends? may_wait();
     held.mark = seven;
@@ -1387,7 +1387,7 @@ fn storing_a_scalar_through_a_loan_keeps_its_backing_in_the_public_plan() {
         r#"
 public machine may_wait() -> u32 suspends? { 7u32 }
 machine main() -> bool suspends? {
-    let mutable amount: u32 = 3u32;
+    mutable amount: u32 = 3u32;
     let held: @mutable u32 = @mutable amount;
     let seven: u32 = suspends? may_wait();
     $held = seven;
@@ -1404,7 +1404,7 @@ fn a_fixed_array_element_loan_retains_its_exact_index_in_the_public_plan() {
         r#"
 public machine may_wait() -> u32 suspends? { 7u32 }
 machine main() -> bool suspends? {
-    let mutable amounts: [u32; 2] = [3u32, 9u32];
+    mutable amounts: [u32; 2] = [3u32, 9u32];
     let held: @mutable u32 = @mutable amounts[0u64];
     let seven: u32 = suspends? may_wait();
     $held = seven;
@@ -1751,7 +1751,7 @@ fn borrowed_call_arguments_keep_their_owner_and_incoming_backing_alive_across_su
 public data Cell { mark: u32; }
 public machine wait_mut(cell: @mutable Cell) -> u32 suspends? { cell.mark }
 machine main() -> u32 suspends? {
-    let mutable cell: Cell = Cell { mark: 3u32 };
+    mutable cell: Cell = Cell { mark: 3u32 };
     let out: u32 = suspends? wait_mut(@mutable cell);
     out
 }

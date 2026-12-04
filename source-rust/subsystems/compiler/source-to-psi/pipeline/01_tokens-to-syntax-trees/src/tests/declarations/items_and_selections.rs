@@ -92,12 +92,12 @@ fn member_calls_preserve_their_written_initializer_and_binding_properties() {
         "compare_exchange(0, operand(), NoOrdering, NoOrdering)",
     ] {
         for (binding, mutable, relevance) in [
-            ("prior", false, BindingRelevance::Relevant),
+            ("let prior", false, BindingRelevance::Relevant),
             ("mutable prior", true, BindingRelevance::Relevant),
-            ("prior [erased]", false, BindingRelevance::Erased),
+            ("let prior [erased]", false, BindingRelevance::Erased),
         ] {
             let source =
-                format!("machine update(cell: u64) {{ let {binding}: u64 = cell.{operation}; }}");
+                format!("machine update(cell: u64) {{ {binding}: u64 = cell.{operation}; }}");
             let parsed = crate::tests::parse_source(&source);
             let statements = first_machine_statements(&parsed);
             let [local] = statements else {

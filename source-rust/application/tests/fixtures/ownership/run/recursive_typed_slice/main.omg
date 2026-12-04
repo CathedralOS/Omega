@@ -16,7 +16,7 @@ machine select(level: @mutable Level, needle: RoomId) -> @mutable Room terminate
     }
 }
 machine main() crashes? Trap terminates? {
-    let mutable level: Level;
+    mutable level: Level;
     level.rooms[1u64].cell = RoomId::Target;
     let selected: @mutable Room = select(@mutable level, RoomId::Target);
     selected.value = 42u32;

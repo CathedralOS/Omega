@@ -119,7 +119,7 @@ fn an_entry_fact_does_not_follow_a_scalar_formal_through_an_assignment() {
 
 #[test]
 fn an_assigned_local_fixed_by_a_closed_term_meets_a_callee_bound() {
-    // `main() { let mutable total = 20; total = total + 11;
+    // `main() { mutable total = 20; total = total + 11;
     //            let product = scaled(total); check(product) }`
     // with `scaled(value: u32) requires value <= 1000 { value * 3 }` and
     // `check(value: u32) requires value <= <limit>`. The caller knows the
@@ -408,13 +408,13 @@ machine build_entry(owner: @mutable Item, replacement: Item) {
 
 #[test]
 fn an_uninitialized_linear_local_is_filled_not_replaced() {
-    // `let mutable receipt: Item;` holds no linear value until the first
+    // `mutable receipt: Item;` holds no linear value until the first
     // assignment establishes one, so that assignment discards nothing and the
     // value it stores is passed on by the return.
     let source = r#"
 data Item [linear] { value: u32; }
 machine build_entry() -> Item {
-    let mutable receipt: Item;
+    mutable receipt: Item;
     receipt = Item { value: 7 };
     receipt
 }
@@ -480,10 +480,11 @@ fn a_whole_borrowed_record_replacement_conflicts_with_a_live_child_loan() {
 /// point it at another view of the same lifetime, and the binding still
 /// grants only shared access to whichever bytes it names.
 #[test]
-fn a_mutable_shared_view_parameter_rebinds_without_write_access() {
+fn a_writable_local_rebinds_its_shared_view_without_write_access() {
     let source = r#"
-machine build_entry<'storage>(mutable selected: @'storage [u8], replacement: @'storage [u8]) -> u8
-requires selected.length == 1 && replacement.length == 1 {
+machine build_entry<'storage>(original: @'storage [u8], replacement: @'storage [u8]) -> u8
+requires original.length == 1 && replacement.length == 1 {
+    mutable selected: @'storage [u8] = original;
     selected = replacement;
     selected[0]
 }
@@ -541,7 +542,7 @@ fn an_indexed_reborrow_through_a_held_reference_keeps_that_reference() {
 data Cell [copy] { padding: i64; value: i64; }
 machine replace(cell: @mutable Cell, value: i64) { cell.value = value; }
 machine build_entry(index: u64) -> i64 requires index < 2 {
-    let mutable cells: [Cell; 2] = [Cell { padding: 11, value: 85 }, Cell { padding: 23, value: 29 }];
+    mutable cells: [Cell; 2] = [Cell { padding: 11, value: 85 }, Cell { padding: 23, value: 29 }];
     let parent: @mutable [Cell; 2] = @mutable cells;
     replace(@mutable parent[index], 7);
     replace(@mutable parent[index], 8);
@@ -589,7 +590,7 @@ requires to < events.length && from < events.length
     events[to] = events[from];
 }
 machine build_entry() -> u32 {
-    let mutable events: [Event; 2] = [Event { identifier: 1, stamp: 2 }, Event { identifier: 3, stamp: 4 }];
+    mutable events: [Event; 2] = [Event { identifier: 1, stamp: 2 }, Event { identifier: 3, stamp: 4 }];
     shift(@mutable events[..], 0, 1);
     shift(@mutable events[..], 1, 1);
     events[0].identifier

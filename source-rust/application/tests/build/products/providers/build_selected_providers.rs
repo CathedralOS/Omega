@@ -411,7 +411,7 @@ public data CellStorage = |layout|::LayoutStorage<Cell, CellLayout>;
 public CellLayout satisfies |layout|::FixedLayout<Cell> {{
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
     reaches none {{
-        let mutable entries: [|layout|::FieldEntry; 64];
+        mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry {{ key: schema.fields[0].key, representation: |layout|::FieldPlan::At {{ offset: 0 }} }};
         |layout|::LayoutPlan {{ entries: entries, entry_count: 1, size_fixed: 8, size_is_dynamic: false, align: 8 }}
     }}
@@ -420,7 +420,7 @@ public CellLayout satisfies |layout|::FixedLayout<Cell> {{
 public CellAccess satisfies |layout|::AccessPolicy {{
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
     reaches none {{
-        let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         |access|::observe(@mutable plan, |reflect|::field(Cell::held),
             |layout|::FieldAccess::Stable {{ read: true, take: false, write: true, swap: false, exposure: |layout|::Exposure::Exported }});
         plan
@@ -438,7 +438,7 @@ Native satisfies Service {{
 }}
 
 machine entry() crashes? Trap {{
-    let mutable cell: Cell = Cell {{ held: 1 }};
+    mutable cell: Cell = Cell {{ held: 1 }};
     Service::put(@mutable cell);
     transition cell.held == 9 {{ true -> done(), _ -> bad() }}
     machine done() {{}}

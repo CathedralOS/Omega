@@ -72,7 +72,7 @@ public DarwinThreadHost satisfies |thread|::ThreadHost {
     machine spawn_worker(pool: @|pool_state|::WorkerPoolState) -> u64
     reaches |core_wait|::WaitWake
     crashes? Trap crashes? Abort {
-        let mutable handle: u64 = 0u64;
+        mutable handle: u64 = 0u64;
         let rc: i32 = DarwinThreadIo::pthread_create::<DarwinWorkerPoolEntry::run>(
             @mutable handle,
             0u64,
@@ -108,7 +108,7 @@ public DarwinTaskThreadHost satisfies |thread|::TaskThreadHost {
     machine spawn_task_worker(pool: @|pool_state|::WorkerPoolState) -> u64
     reaches |core_wait|::WaitWake
     crashes? Trap crashes? Abort {
-        let mutable handle: u64 = 0u64;
+        mutable handle: u64 = 0u64;
         let rc: i32 = DarwinThreadIo::pthread_create::<DarwinTaskWorkerEntry::run>(
             @mutable handle,
             0u64,

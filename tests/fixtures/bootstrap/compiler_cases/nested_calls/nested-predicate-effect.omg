@@ -1,6 +1,6 @@
 data Counter { changed: bool; }
         machine main() -> u8 {
-            let mutable counter: Counter;
+            mutable counter: Counter;
             run(@mutable counter)
         }
         machine run(counter: @mutable Counter) -> u8 {

@@ -42,13 +42,13 @@ machine observe(receipt: @Receipt) crashes? Trap {
 machine main() crashes? Trap {
     let seed: Seed = Seed { code: 7 };
     observe(@Pair { first: Receipt { code: 7 }, second: Receipt { code: seed.code } }.second);
-    let mutable direct_drops: [u64; 1] = [0];
+    mutable direct_drops: [u64; 1] = [0];
     let direct_code: u64 = capture(@CapturedReceipt { code: seed.code, counter: @mutable direct_drops }).receipt.code;
     verify_captured(direct_code, @direct_drops);
-    let mutable call_drops: [u64; 1] = [0];
+    mutable call_drops: [u64; 1] = [0];
     let call_code: u64 = read_captured([capture(@CapturedReceipt { code: seed.code, counter: @mutable call_drops }).receipt][0]) + 0;
     verify_captured(call_code, @call_drops);
-    let mutable pair_drops: [u64; 1] = [0];
+    mutable pair_drops: [u64; 1] = [0];
     let pair_code: u64 = capture_pair(@CapturedPair { first: CapturedToken { code: 7 }, second: CapturedToken { code: seed.code }, counter: @mutable pair_drops }).pair.second.code;
     verify_captured(pair_code, @pair_drops);
 }

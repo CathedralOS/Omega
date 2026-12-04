@@ -210,7 +210,7 @@ machine sha256_compress(st: @mutable Sha256State) terminates? {
 // Hash one 4096-byte page at `page_off` into 32 bytes at `dst_off`.
 machine sha256_page(img: @mutable MachO64Arm64Image, page_off: u64, dst_off: u64)
 requires page_off <= 61440, dst_off <= 81888 terminates? {
-    let mutable st: Sha256State;
+    mutable st: Sha256State;
     st.h[0] = 1779033703; st.h[1] = 3144134277; st.h[2] = 1013904242; st.h[3] = 2773480762;
     st.h[4] = 1359893119; st.h[5] = 2600822924; st.h[6] = 528734635;  st.h[7] = 1541459225;
     hash_blocks(img, @mutable st, page_off, 0);
@@ -349,11 +349,11 @@ machine sha256_init_k4_m(k4: @mutable Sha256K4) {
 }
 
 machine expand_16_4way_lo(wb: @mutable Sha256W4) {
-    let mutable t0: [u32; 4]; let mutable t1: [u32; 4];
-    let mutable t2: [u32; 4]; let mutable t3: [u32; 4];
-    let mutable t4: [u32; 4]; let mutable t5: [u32; 4];
-    let mutable nw0: [u32; 4]; let mutable nw1: [u32; 4];
-    let mutable nw2: [u32; 4]; let mutable nw3: [u32; 4];
+    mutable t0: [u32; 4]; mutable t1: [u32; 4];
+    mutable t2: [u32; 4]; mutable t3: [u32; 4];
+    mutable t4: [u32; 4]; mutable t5: [u32; 4];
+    mutable nw0: [u32; 4]; mutable nw1: [u32; 4];
+    mutable nw2: [u32; 4]; mutable nw3: [u32; 4];
 
     asm {
         vpsrld t0, wb.w1, 7;   vpslld t1, wb.w1, 25;  vpor_u32x4 t2, t0, t1;
@@ -433,11 +433,11 @@ machine expand_16_4way_lo(wb: @mutable Sha256W4) {
 }
 
 machine expand_16_4way_hi(wb: @mutable Sha256W4) {
-    let mutable t0: [u32; 4]; let mutable t1: [u32; 4];
-    let mutable t2: [u32; 4]; let mutable t3: [u32; 4];
-    let mutable t4: [u32; 4]; let mutable t5: [u32; 4];
-    let mutable nw0: [u32; 4]; let mutable nw1: [u32; 4];
-    let mutable nw2: [u32; 4]; let mutable nw3: [u32; 4];
+    mutable t0: [u32; 4]; mutable t1: [u32; 4];
+    mutable t2: [u32; 4]; mutable t3: [u32; 4];
+    mutable t4: [u32; 4]; mutable t5: [u32; 4];
+    mutable nw0: [u32; 4]; mutable nw1: [u32; 4];
+    mutable nw2: [u32; 4]; mutable nw3: [u32; 4];
 
     asm {
         vpsrld t0, wb.w9, 7;   vpslld t1, wb.w9, 25;  vpor_u32x4 t2, t0, t1;
@@ -522,13 +522,13 @@ machine expand_16_4way_m(wb: @mutable Sha256W4) {
 }
 
 machine rounds_16_4way_m(st: @mutable Sha256State4, wb: @Sha256W4, kc: @Sha256K16) {
-    let mutable va: [u32; 4]; let mutable vb: [u32; 4];
-    let mutable vc: [u32; 4]; let mutable vd: [u32; 4];
-    let mutable ve: [u32; 4]; let mutable vf: [u32; 4];
-    let mutable vg: [u32; 4]; let mutable vh: [u32; 4];
-    let mutable t0: [u32; 4]; let mutable t1: [u32; 4];
-    let mutable t2: [u32; 4]; let mutable t3: [u32; 4];
-    let mutable t4: [u32; 4];
+    mutable va: [u32; 4]; mutable vb: [u32; 4];
+    mutable vc: [u32; 4]; mutable vd: [u32; 4];
+    mutable ve: [u32; 4]; mutable vf: [u32; 4];
+    mutable vg: [u32; 4]; mutable vh: [u32; 4];
+    mutable t0: [u32; 4]; mutable t1: [u32; 4];
+    mutable t2: [u32; 4]; mutable t3: [u32; 4];
+    mutable t4: [u32; 4];
 
     asm {
         vpor_u32x4 va, st.sa, st.sa;
@@ -773,10 +773,10 @@ machine sha256_compress_4way_m(st: @mutable Sha256State4, wb: @mutable Sha256W4,
     expand_16_4way_m(wb);
     rounds_16_4way_m(st, wb, @k4.c3);
 
-    let mutable po0: [u32; 4]; let mutable po1: [u32; 4];
-    let mutable po2: [u32; 4]; let mutable po3: [u32; 4];
-    let mutable po4: [u32; 4]; let mutable po5: [u32; 4];
-    let mutable po6: [u32; 4]; let mutable po7: [u32; 4];
+    mutable po0: [u32; 4]; mutable po1: [u32; 4];
+    mutable po2: [u32; 4]; mutable po3: [u32; 4];
+    mutable po4: [u32; 4]; mutable po5: [u32; 4];
+    mutable po6: [u32; 4]; mutable po7: [u32; 4];
     asm {
         vpaddd po0, st.h0, st.sa;
         vpaddd po1, st.h1, st.sb;
@@ -802,8 +802,8 @@ requires off0 <= 1000000000, off1 <= 1000000000, off2 <= 1000000000, off3 <= 100
          off0 + 4096 <= src.length, off1 + 4096 <= src.length,
          off2 + 4096 <= src.length, off3 + 4096 <= src.length
 terminates? {
-    let mutable wb: Sha256W4;
-    let mutable bswap_mask: [u32; 4];
+    mutable wb: Sha256W4;
+    mutable bswap_mask: [u32; 4];
     splat4_m(@mutable bswap_mask, 16711935);
     splat4_m(@mutable st.h0, 1779033703); splat4_m(@mutable st.h1, 3144134277);
     splat4_m(@mutable st.h2, 1013904242); splat4_m(@mutable st.h3, 2773480762);
@@ -854,13 +854,13 @@ terminates? {
         w0: @mutable [u32; 4], w1: @mutable [u32; 4],
         w2: @mutable [u32; 4], w3: @mutable [u32; 4]
     ) {
-        let mutable r0: [u32; 4]; let mutable r1: [u32; 4];
-        let mutable r2: [u32; 4]; let mutable r3: [u32; 4];
-        let mutable t0: [u32; 4]; let mutable t1: [u32; 4];
-        let mutable t2: [u32; 4]; let mutable t3: [u32; 4];
-        let mutable t4: [u32; 4];
-        let mutable o0: [u32; 4]; let mutable o1: [u32; 4];
-        let mutable o2: [u32; 4]; let mutable o3: [u32; 4];
+        mutable r0: [u32; 4]; mutable r1: [u32; 4];
+        mutable r2: [u32; 4]; mutable r3: [u32; 4];
+        mutable t0: [u32; 4]; mutable t1: [u32; 4];
+        mutable t2: [u32; 4]; mutable t3: [u32; 4];
+        mutable t4: [u32; 4];
+        mutable o0: [u32; 4]; mutable o1: [u32; 4];
+        mutable o2: [u32; 4]; mutable o3: [u32; 4];
         asm {
             vload_le_u32x4 r0, a0;
             vload_le_u32x4 r1, a1;
@@ -917,7 +917,7 @@ machine sha256_4pages_img(
     p0: u64, p1: u64, p2: u64, p3: u64, k4: @Sha256K4
 )
 requires p0 < 16, p1 < 16, p2 < 16, p3 < 16 terminates? {
-    let mutable st: Sha256State4;
+    mutable st: Sha256State4;
     sha256_4pages_slice(@img.bytes[..], p0 * 4096, p1 * 4096, p2 * 4096, p3 * 4096, @mutable st, k4);
     write_lane(img, @st, 0, 65656 + p0 * 32);
     write_lane(img, @st, 1, 65656 + p1 * 32);
@@ -946,7 +946,7 @@ requires cnt <= 16 terminates? {
     }
     machine run_simd(img: @mutable MachO64Arm64Image, pages: @[u64; 16], cnt: u64)
     requires cnt >= 4, cnt <= 16 terminates? {
-        let mutable k4: Sha256K4;
+        mutable k4: Sha256K4;
         sha256_init_k4_m(@mutable k4);
         batch4(img, pages, cnt, 0, @k4);
     }
@@ -1106,7 +1106,7 @@ machine write_code_signature(img: @mutable MachO64Arm64Image, code_end: u64) ter
     copy_str(img, cd + 88, @ident[..]);
 
     // Hash all 16 4-KiB code pages: zero-page fast path + 4-way u32x4 SIMD batches + scalar tail:
-    let mutable active: [u64; 16];
+    mutable active: [u64; 16];
     let n_active: u64 = collect_pages(img, code_end, 0, @mutable active, 0);
     hash_active_pages_img(img, @active, n_active);
     machine collect_pages(img: @mutable MachO64Arm64Image, code_end: u64, p: u64, active: @mutable [u64; 16], cnt: u64) -> u64
@@ -1507,7 +1507,7 @@ public machine emit_macho64_arm64_debug(
         put_u64_be(img, cd + 80, 1);
         let ident: [u8; 11] = "omega-arm64";
         copy_str(img, cd + 88, @ident[..]);
-        let mutable active: [u64; 16];
+        mutable active: [u64; 16];
         let n_active: u64 = collect_dbg(img, code_end, eh_end, dl_end, 0, @mutable active, 0);
         hash_active_pages_img(img, @active, n_active);
     }
@@ -1551,7 +1551,7 @@ public machine verify_macho64_page_sig(img: @MachO64Arm64Image, page_idx: u64) -
     }
     machine check_p(img: @MachO64Arm64Image, p: u64) -> bool
     requires p < 16 terminates? {
-        let mutable st: Sha256State;
+        mutable st: Sha256State;
         st.h[0] = 1779033703; st.h[1] = 3144134277; st.h[2] = 1013904242; st.h[3] = 2773480762;
         st.h[4] = 1359893119; st.h[5] = 2600822924; st.h[6] = 528734635;  st.h[7] = 1541459225;
         hash_b(img, @mutable st, p * 4096, 0);
@@ -1943,7 +1943,7 @@ public machine lookup_macho_export_trie(buf: @[u8], trie_off: u64, trie_len: u64
     }
     machine read_node(buf: @[u8], base: u64, lim: u64, node_off: u64, name: @[u8], name_pos: u64, depth: u64) -> u64
     requires lim <= 65536, base <= 1000000000, node_off < lim, depth < 64 terminates? {
-        let mutable mc: MachOCursor;
+        mutable mc: MachOCursor;
         mc.pos = node_off;
         let term_sz: u64 = decode_uleb(buf, base, lim, node_off, @mutable mc);
         let cur: u64 = mc.pos;
@@ -1957,7 +1957,7 @@ public machine lookup_macho_export_trie(buf: @[u8], trie_off: u64, trie_len: u64
     }
     machine read_terminal(buf: @[u8], base: u64, lim: u64, pos: u64) -> u64
     requires lim <= 65536, base <= 1000000000 terminates? {
-        let mutable mc: MachOCursor;
+        mutable mc: MachOCursor;
         mc.pos = pos;
         let _flags: u64 = decode_uleb(buf, base, lim, pos, @mutable mc);
         transition mc.pos < lim {
@@ -1967,7 +1967,7 @@ public machine lookup_macho_export_trie(buf: @[u8], trie_off: u64, trie_len: u64
     }
     machine read_addr(buf: @[u8], base: u64, lim: u64, pos: u64) -> u64
     requires lim <= 65536, base <= 1000000000 terminates? {
-        let mutable mc: MachOCursor;
+        mutable mc: MachOCursor;
         mc.pos = pos;
         let addr: u64 = decode_uleb(buf, base, lim, pos, @mutable mc);
         match mc.pos <= lim && addr < 18446744073709551615 {
@@ -1989,7 +1989,7 @@ public machine lookup_macho_export_trie(buf: @[u8], trie_off: u64, trie_len: u64
     }
     machine match_edge(buf: @[u8], base: u64, lim: u64, pos: u64, n_edges: u64, ei: u64, name: @[u8], name_pos: u64, depth: u64) -> u64
     requires lim <= 65536, base <= 1000000000, pos < lim, ei < 64, depth < 64 terminates? {
-        let mutable mc: MachOCursor;
+        mutable mc: MachOCursor;
         mc.matched = true;
         mc.epos = pos;
         mc.npos = name_pos;
@@ -2026,7 +2026,7 @@ public machine lookup_macho_export_trie(buf: @[u8], trie_off: u64, trie_len: u64
     }
     machine finish_edge(buf: @[u8], base: u64, lim: u64, after_nul: u64, n_edges: u64, ei: u64, name: @[u8], orig_np: u64, new_np: u64, matched: bool, depth: u64) -> u64
     requires lim <= 65536, base <= 1000000000, ei < 64, depth < 64 terminates? {
-        let mutable mc: MachOCursor;
+        mutable mc: MachOCursor;
         mc.pos = after_nul;
         let child_off: u64 = decode_uleb(buf, base, lim, after_nul, @mutable mc);
         let next_e: u64 = mc.pos;
@@ -2135,7 +2135,7 @@ public machine verify_macho64_slice_page_sig(img: @[u8], img_len: u64, sig_off: 
     }
     machine chk_it(img: @[u8], p_off: u64, h_off: u64) -> bool
     requires h_off <= 67109500, h_off + 32 <= img.length terminates? {
-        let mutable st: Sha256State;
+        mutable st: Sha256State;
         transition sha256_slice_page(img, p_off, @mutable st) {
             true -> cmp_w(img, @st, h_off, 0),
             _ -> false
@@ -2206,7 +2206,7 @@ public machine emit_macho64_arm64_linked(
         let exp_sz: u64 = write_exports_trie(spec, uc_off, img, b, exp_off);
         let meta_ok: bool = z_ok && fix_sz > 0 && fix_sz <= 4096 && exp_sz > 0 && exp_sz <= 4096 && exp_off + exp_sz <= MACHO_DYN_SIG_OFF;
         // 2. Write headers & load commands at 0x0000:
-        let mutable hcur: MachOCursor;
+        mutable hcur: MachOCursor;
         let hdr_ok: bool = meta_ok && write_dyn_headers(spec, base_vm, code_len, fix_sz, exp_off, exp_sz, img, b, @mutable hcur);
         // 3. Write __TEXT (__text + __stubs) & __DATA_CONST (__got):
         let txt_ok: bool = hdr_ok && write_text_and_stubs(spec, code, code_len, main_off, uc_off, img, b);
@@ -2241,7 +2241,7 @@ public machine emit_macho64_arm64_linked(
         let dc_idx: u64 = match spec.is_dylib { true -> 1, _ -> 2 };
         let imp_rel: u64 = 80;
         let sym_rel: u64 = imp_rel + ic * 4;
-        let mutable mc: MachOCursor;
+        mutable mc: MachOCursor;
         mc.pos = 1; // leading '\0'
         let ok_hdr: bool = |slab|::img_view_put_u32_le(img, b, base, 0)
             && |slab|::img_view_put_u32_le(img, b, base + 4, 32)
@@ -2305,7 +2305,7 @@ public machine emit_macho64_arm64_linked(
         let ec_b: u64 = match ec <= MACHO_MAX_EXPORTS { true -> ec, _ -> 0 };
         let sum_raw: u64 = sum_exp_names(spec, ec_b, 0, 0);
         let sum_names: u64 = match sum_raw <= 4096 { true -> sum_raw, _ -> 4096 };
-        let mutable leaf_offs: [u64; 32];
+        mutable leaf_offs: [u64; 32];
         let root_est: u64 = 2 + sum_names + ec_b * 2;
         let _total_sz: u64 = compute_leaf_offs(spec, uc_off, ec_b, root_est, @mutable leaf_offs, 0);
         let uleb_raw: u64 = sum_uleb_offs(@leaf_offs, ec_b, 0, 0);
@@ -2315,7 +2315,7 @@ public machine emit_macho64_arm64_linked(
         let ok_r: bool = ec <= MACHO_MAX_EXPORTS && base <= 65536
             && |slab|::img_view_put_u8(img, b, base, 0)
             && |slab|::img_view_put_u8(img, b, base + 1, (ec_b & 255) as u8);
-        let mutable tc: MachOCursor;
+        mutable tc: MachOCursor;
         tc.pos = 2;
         let ok_e: bool = ok_r && emit_root_edges(spec, ec_b, @leaf_offs, img, b, base, @mutable tc, 0);
         let ok_l: bool = ok_e && tc.pos == exact_root && emit_leaves(spec, uc_off, ec_b, @leaf_offs, img, b, base, 0);
@@ -2649,7 +2649,7 @@ public machine emit_macho64_arm64_linked(
             && macho_put_u64_be_view(img, b, cd + 72, 32768)
             && macho_put_u64_be_view(img, b, cd + 80, exec_fl)
             && |slab|::img_view_copy_slice(img, b, cd + 88, @ident[..], 11);
-        let mutable active: [u64; 16];
+        mutable active: [u64; 16];
         let mut_ok_cnt: u64 = match ok_hdr {
             true -> collect_14_pages(spec, text_end, le_end, img, b, 0, @mutable active, 0),
             _ -> 17
@@ -2699,7 +2699,7 @@ public machine emit_macho64_arm64_linked(
     }
     machine run_simd_v(img: @mutable |slab|::ImageView, b: @mutable [u8], pages: @[u64; 16], cnt: u64) -> bool
     requires cnt >= 4, cnt <= 14 terminates? {
-        let mutable k4: Sha256K4;
+        mutable k4: Sha256K4;
         sha256_init_k4_m(@mutable k4);
         batch4_v(img, b, pages, cnt, 0, @k4)
     }
@@ -2727,7 +2727,7 @@ public machine emit_macho64_arm64_linked(
     }
     machine hash_four_view(img: @mutable |slab|::ImageView, b: @mutable [u8], p0: u64, p1: u64, p2: u64, p3: u64, k4: @Sha256K4) -> bool
     requires p0 < 14, p1 < 14, p2 < 14, p3 < 14, b.length >= 57344 terminates? {
-        let mutable st: Sha256State4;
+        mutable st: Sha256State4;
         sha256_4pages_slice(@b[..], p0 * 4096, p1 * 4096, p2 * 4096, p3 * 4096, @mutable st, k4);
         write_lane_v(img, b, @st, 0, MACHO_DYN_SIG_OFF + 120 + p0 * 32)
             && write_lane_v(img, b, @st, 1, MACHO_DYN_SIG_OFF + 120 + p1 * 32)
@@ -2766,7 +2766,7 @@ public machine emit_macho64_arm64_linked(
     }
     machine hash_one_view(img: @mutable |slab|::ImageView, b: @mutable [u8], p_off: u64, dst: u64) -> bool
     requires dst <= 1073741824 terminates? {
-        let mutable st: Sha256State;
+        mutable st: Sha256State;
         let ok: bool = sha256_slice_page(@b[..], p_off, @mutable st);
         ok && macho_put_u32_be_view(img, b, dst,      st.h[0])
            && macho_put_u32_be_view(img, b, dst + 4,  st.h[1])
@@ -3045,7 +3045,7 @@ public machine write_macho64_stream_codesig_header(
 }
 
 public machine sha256_4k_page_digest(page: @[u8], out_d: @mutable [u8; 32]) -> bool terminates? {
-    let mutable st: Sha256State;
+    mutable st: Sha256State;
     let ok: bool = page.length >= 4096 && sha256_slice_page(page, 0, @mutable st);
     transition ok {
         true -> {

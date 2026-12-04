@@ -310,17 +310,17 @@ machine drive<'back, 'slot>(
 }
 
 public machine main() reaches |process_exit|::ProcessExit blocks? crashes? Trap crashes? Abort terminates? {
-    let mutable box: Mailbox;
+    mutable box: Mailbox;
     box.full.store(0u32, Publish);
     box.item.store(0u32, Publish);
-    let mutable slot: |generator|::Slot<Mailbox> = |generator|::Slot {
+    mutable slot: |generator|::Slot<Mailbox> = |generator|::Slot {
         reply: |reply|::ReplySlot { anchor: 0u8 },
         endpoint: move box
     };
-    let mutable audit: Audit;
+    mutable audit: Audit;
     audit.cleanups.store(0u32, Publish);
-    let mutable data_buf: [u8; 2] = [19u8, 23u8];
-    let mutable stack: [u8; 65536];
+    mutable data_buf: [u8; 2] = [19u8, 23u8];
+    mutable stack: [u8; 65536];
     let total: u32 = blocks? drive(@data_buf, @mutable slot, @audit, @mutable stack[..]);
     expect(total == 42u32 && audit.cleanups.load(Receive) == 1u32);
     data_buf[0] = 99u8;
@@ -387,7 +387,7 @@ data LeaseWork<'slot> {
 
 machine lend_local<'slot>(work: LeaseWork<'slot>) -> u32
 reaches none suspends? {
-    let mutable local: Packet = Packet { a: 17u32, b: 25u32 };
+    mutable local: Packet = Packet { a: 17u32, b: 25u32 };
     let secret: u32 = 99u32;
     let first: |generator|::Decision =
         suspends? |activation|::park_shared::<Packet, |generator|::Decision>(move work.shared_req, @local);
@@ -532,7 +532,7 @@ machine drive<'back, 'slot>(
 
     // Mutable lease allows exclusive in-place mutation of the published local payload.
     let parked2: Parked<'back, 'slot> = blocks? until_park(move ready_mut);
-    let mutable mut_lease: MutLease<'back, 'slot> = open_mut(move parked2, move mut_pair.permit);
+    mutable mut_lease: MutLease<'back, 'slot> = open_mut(move parked2, move mut_pair.permit);
     let view_mut: @mutable Packet = |activation|::lease_get_mutable::<LeaseWork<'slot>, u32, Packet, |generator|::Decision, lend_local, |task|::ActivationStorage::Fixed>(@mutable mut_lease);
     view_mut.a = 30u32;
     view_mut.b = 43u32;
@@ -542,12 +542,12 @@ machine drive<'back, 'slot>(
 }
 
 public machine main() reaches |process_exit|::ProcessExit blocks? crashes? Trap crashes? Abort terminates? {
-    let mutable shared_slot: |reply|::ReplySlot = |reply|::ReplySlot { anchor: 0u8 };
-    let mutable second_slot: |reply|::ReplySlot = |reply|::ReplySlot { anchor: 0u8 };
-    let mutable mut_slot: |reply|::ReplySlot = |reply|::ReplySlot { anchor: 0u8 };
-    let mutable audit: Audit;
+    mutable shared_slot: |reply|::ReplySlot = |reply|::ReplySlot { anchor: 0u8 };
+    mutable second_slot: |reply|::ReplySlot = |reply|::ReplySlot { anchor: 0u8 };
+    mutable mut_slot: |reply|::ReplySlot = |reply|::ReplySlot { anchor: 0u8 };
+    mutable audit: Audit;
     audit.cleanups.store(0u32, Publish);
-    let mutable stack: [u8; 65536];
+    mutable stack: [u8; 65536];
     let total: u32 = blocks? drive(@mutable shared_slot, @mutable second_slot, @mutable mut_slot, @audit, @mutable stack[..]);
     expect(total == 73u32 && audit.cleanups.load(Receive) == 1u32);
     |process_exit|::ProcessExit::exit_process(73);
@@ -688,7 +688,7 @@ fn suspension_lease_reborrows_block_acknowledgment_and_conflicting_access() {
     // 4. Calling get_mutable on a SharedLease must be refused.
     let mutate_shared_lease = base.replace(
         "let shared_lease: SharedLease<'back, 'slot> = open_shared(move crossed.owner, move shared_pair.permit);\n    let view: @Packet = |activation|::lease_get::<LeaseWork<'slot>, u32, |reply|::SharedLease, Packet, |generator|::Decision, lend_local, |task|::ActivationStorage::Fixed>(@shared_lease);",
-        "let mutable shared_lease: SharedLease<'back, 'slot> = open_shared(move crossed.owner, move shared_pair.permit);\n    let view: @mutable Packet = |activation|::lease_get_mutable::<LeaseWork<'slot>, u32, Packet, |generator|::Decision, lend_local, |task|::ActivationStorage::Fixed>(@mutable shared_lease);",
+        "mutable shared_lease: SharedLease<'back, 'slot> = open_shared(move crossed.owner, move shared_pair.permit);\n    let view: @mutable Packet = |activation|::lease_get_mutable::<LeaseWork<'slot>, u32, Packet, |generator|::Decision, lend_local, |task|::ActivationStorage::Fixed>(@mutable shared_lease);",
     );
     let (accepted, report) = project::check(
         "mutate-shared-lease",
@@ -862,18 +862,18 @@ data TenSlots {
 }
 
 public machine main() reaches |process_exit|::ProcessExit blocks? crashes? Trap crashes? Abort {
-    let mutable slots: TenSlots = TenSlots {
+    mutable slots: TenSlots = TenSlots {
         s0: |reply|::ReplySlot { anchor: 0u8 }, s1: |reply|::ReplySlot { anchor: 0u8 },
         s2: |reply|::ReplySlot { anchor: 0u8 }, s3: |reply|::ReplySlot { anchor: 0u8 },
         s4: |reply|::ReplySlot { anchor: 0u8 }, s5: |reply|::ReplySlot { anchor: 0u8 },
         s6: |reply|::ReplySlot { anchor: 0u8 }, s7: |reply|::ReplySlot { anchor: 0u8 },
         s8: |reply|::ReplySlot { anchor: 0u8 }, s9: |reply|::ReplySlot { anchor: 0u8 }
     };
-    let mutable audit: Audit;
+    mutable audit: Audit;
     audit.emitted.store(0u32, Publish);
     audit.cleanups.store(0u32, Publish);
     audit.last_item.store(0u32, Publish);
-    let mutable stack: [u8; 65536];
+    mutable stack: [u8; 65536];
     let total: u32 = blocks? run_ten(@mutable slots, @audit, @mutable stack[..]);
     // Sum of 1..=10 is 55; cleanup ran once; backing was settled with mark 77.
     expect(total == 55u32);
@@ -1041,7 +1041,7 @@ machine run_spin<'back>(stack: @'back mutable [u8]) -> u32 blocks? crashes? Trap
 }
 
 public machine main() blocks? crashes? Trap crashes? Abort {
-    let mutable stack: [u8; 65536];
+    mutable stack: [u8; 65536];
     let _v: u32 = blocks? run_spin(@mutable stack[..]);
 }
 "#;
@@ -1110,8 +1110,8 @@ machine run_maybe<'back, 'slot>(
 }
 
 public machine main() blocks? crashes? Trap crashes? Abort {
-    let mutable slot: |reply|::ReplySlot = |reply|::ReplySlot { anchor: 0u8 };
-    let mutable stack: [u8; 65536];
+    mutable slot: |reply|::ReplySlot = |reply|::ReplySlot { anchor: 0u8 };
+    mutable stack: [u8; 65536];
     let _v: u32 = blocks? run_maybe(@mutable slot, @mutable stack[..]);
 }
 "#;
@@ -1258,7 +1258,7 @@ machine run_round_robin<'a_back, 'b_back, 'a_slot, 'b_slot>(
     let ch_b: |task_scheduler|::TaskChannel<'b_slot> = |task_scheduler|::open_channel(slot_b);
 
     // 1. Transactional start with undersized backing returns job + backing untouched.
-    let mutable tiny: [u8; 2] = [11u8, 22u8];
+    mutable tiny: [u8; 2] = [11u8, 22u8];
     let job_a: TaskJob<'a_slot> = recover_rejected(
         TaskJob { seed: 5u32, yield_point: move ch_a.yield_point, audit: audit_a },
         @mutable tiny[..]
@@ -1302,18 +1302,18 @@ machine run_round_robin<'a_back, 'b_back, 'a_slot, 'b_slot>(
 }
 
 public machine main() reaches |process_exit|::ProcessExit blocks? crashes? Trap crashes? Abort {
-    let mutable slot_a: |task_scheduler|::TaskSlot = |task_scheduler|::empty_slot();
-    let mutable slot_b: |task_scheduler|::TaskSlot = |task_scheduler|::empty_slot();
-    let mutable audit_a: Audit;
-    let mutable audit_b: Audit;
+    mutable slot_a: |task_scheduler|::TaskSlot = |task_scheduler|::empty_slot();
+    mutable slot_b: |task_scheduler|::TaskSlot = |task_scheduler|::empty_slot();
+    mutable audit_a: Audit;
+    mutable audit_b: Audit;
     audit_a.steps.store(0u32, Publish);
     audit_a.cleanups.store(0u32, Publish);
     audit_a.cancelled.store(0u32, Publish);
     audit_b.steps.store(0u32, Publish);
     audit_b.cleanups.store(0u32, Publish);
     audit_b.cancelled.store(0u32, Publish);
-    let mutable stack_a: [u8; 65536];
-    let mutable stack_b: [u8; 65536];
+    mutable stack_a: [u8; 65536];
+    mutable stack_b: [u8; 65536];
     blocks? run_round_robin(@mutable slot_a, @mutable slot_b, @audit_a, @audit_b, @mutable stack_a[..], @mutable stack_b[..]);
     expect(stack_a[0] == 44u8 && stack_b[0] == 55u8);
     |process_exit|::ProcessExit::exit_process(73);
@@ -1483,10 +1483,10 @@ machine accumulate_step<'slot>(
     emitter: |generator|::Emitter<'slot, Mailbox, u32, MailboxOps>,
     delta: u32
 ) -> |generator|::Decision reaches none suspends? {
-    let mutable outer: Outer = Outer { inner: Inner { mark: delta } };
+    mutable outer: Outer = Outer { inner: Inner { mark: delta } };
     let r1: @mutable Outer = @mutable outer;
     let r2: @mutable u32 = @mutable r1.inner.mark;
-    let mutable acc: u32 = counter.value;
+    mutable acc: u32 = counter.value;
     let holder: Holder = Holder { target: @mutable acc };
     counter.value = counter.value +% delta;
     let decision: |generator|::Decision =
@@ -1581,17 +1581,17 @@ machine drive_once<'back, 'slot>(
 }
 
 public machine main() reaches |process_exit|::ProcessExit blocks? crashes? Trap crashes? Abort terminates? {
-    let mutable box: Mailbox;
+    mutable box: Mailbox;
     box.full.store(0u32, Publish);
     box.item.store(0u32, Publish);
-    let mutable slot: |generator|::Slot<Mailbox> = |generator|::Slot {
+    mutable slot: |generator|::Slot<Mailbox> = |generator|::Slot {
         reply: |reply|::ReplySlot { anchor: 0u8 },
         endpoint: move box
     };
-    let mutable audit: Audit;
+    mutable audit: Audit;
     audit.cleanups.store(0u32, Publish);
-    let mutable counter: Counter = Counter { value: 1u32 };
-    let mutable stack: [u8; 65536];
+    mutable counter: Counter = Counter { value: 1u32 };
+    mutable stack: [u8; 65536];
 
     // Run 1 (Continue): init=1, emit=5, r2=7, holder=8, counter=13, return=23
     let first: u32 = blocks? drive_once(@mutable counter, @mutable slot, @audit, @mutable stack[..], |generator|::Decision::Continue, 5u32, 0u32);

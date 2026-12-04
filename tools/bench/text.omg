@@ -109,7 +109,7 @@ public machine buf_push_padded_right(buf: @mutable TextBuf, src: @[u8], width: u
 }
 
 public machine buf_push_u64(buf: @mutable TextBuf, value: u64) terminates? {
-    let mutable digits: [u8; 24];
+    mutable digits: [u8; 24];
     let count: u64 = format_u64_digits(value, @mutable digits);
     emit_rev(buf, @digits, count)
 
@@ -168,7 +168,7 @@ terminates? {
 public machine format_u64_into(value: u64, out: @mutable [u8; 24]) -> u64
 ensures result <= 24
 terminates? {
-    let mutable rev: [u8; 24];
+    mutable rev: [u8; 24];
     let count: u64 = format_u64_digits(value, @mutable rev);
     copy_rev(@rev, out, 0, count)
 
@@ -217,7 +217,7 @@ ensures result <= 26
 terminates? {
     let whole: u64 = scaled / 10;
     let frac: u64 = scaled % 10;
-    let mutable wbuf: [u8; 24];
+    mutable wbuf: [u8; 24];
     let wlen: u64 = format_u64_into(whole, @mutable wbuf);
     copy_whole(@wbuf, wlen, frac, out, 0)
 
@@ -252,7 +252,7 @@ public machine format_signed_pct_into(positive: bool, abs_tenths: u64, out: @mut
 ensures result <= 32
 terminates? {
     let sign: u8 = match positive { true -> 43, false -> 45 };
-    let mutable tbuf: [u8; 32];
+    mutable tbuf: [u8; 32];
     let tlen: u64 = format_tenths_into(abs_tenths, @mutable tbuf);
     out[0] = sign;
     copy_body(@tbuf, tlen, out, 0)

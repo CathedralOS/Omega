@@ -605,7 +605,7 @@ public machine compile_indexed_to_pe64_mono(
     out: @mutable |emit|::OutputBuffer,
     img: @mutable Pe64Image
 ) -> bool terminates? {
-    let mutable prov: |arena|::ProviderTable;
+    mutable prov: |arena|::ProviderTable;
     |arena|::reset_providers(@mutable prov, |emit|::ABI_WIN64);
     compile_indexed_to_pe64_prov(src, @prov, ts, prog, mono, ir, cs, out, img)
 }
@@ -619,7 +619,7 @@ public machine compile_indexed_to_pe64(
     out: @mutable |emit|::OutputBuffer,
     img: @mutable Pe64Image
 ) -> bool terminates? {
-    let mutable mono: |mono|::MonoTable;
+    mutable mono: |mono|::MonoTable;
     compile_indexed_to_pe64_mono(src, ts, prog, @mutable mono, ir, cs, out, img)
 }
 
@@ -654,17 +654,17 @@ public machine compile_program_to_pe64(
     out: @mutable |emit|::OutputBuffer,
     img: @mutable Pe64Image
 ) -> bool terminates? {
-    let mutable mono: |mono|::MonoTable;
+    mutable mono: |mono|::MonoTable;
     compile_program_to_pe64_mono(src, ts, prog, @mutable mono, ir, cs, out, img)
 }
 
 public machine lifecycle_example() -> bool terminates? {
-    let mutable ts: |lex|::TokenStream;
-    let mutable prog: |arena|::ProgramArena;
-    let mutable ir: |fir|::FlatIR;
-    let mutable cs: |chk|::CheckState;
-    let mutable out: |emit|::OutputBuffer;
-    let mutable img: Pe64Image;
+    mutable ts: |lex|::TokenStream;
+    mutable prog: |arena|::ProgramArena;
+    mutable ir: |fir|::FlatIR;
+    mutable cs: |chk|::CheckState;
+    mutable out: |emit|::OutputBuffer;
+    mutable img: Pe64Image;
     let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
     compile_program_to_pe64(@src[..], @mutable ts, @mutable prog, @mutable ir, @mutable cs, @mutable out, @mutable img)
         && img.ok && img.len == 66560 && img.bytes[0] == 77 && img.bytes[1] == 90
@@ -1486,8 +1486,8 @@ public machine compute_pe64_linked_layout(spec: @PeLinkSpec, code_len: u64) -> P
         let end_file: u64 = file_after_e + match has_reloc { true -> 512, _ -> 0 };
 
         // Compute thunk RVAs and IAT RVAs per import:
-        let mutable t_rvas: [u32; 32];
-        let mutable i_rvas: [u32; 32];
+        mutable t_rvas: [u32; 32];
+        mutable i_rvas: [u32; 32];
         fill_thunk_rvas(ic, t_rva + stub_sz, thunk_sz, @mutable t_rvas, 0);
         let dir_sz: u64 = (dc + 1) * 20;
         let ilt_off: u64 = ((dir_sz + 7) / 8) * 8;
@@ -1694,7 +1694,7 @@ public machine write_pe64_linked_headers(
         let s_idata: [u8; 6] = ".idata";
         let s_edata: [u8; 6] = ".edata";
         let s_reloc: [u8; 6] = ".reloc";
-        let mutable pc: PeCursor;
+        mutable pc: PeCursor;
         pc.pos = 392;
         let ok1: bool = put_shdr(img, b, @mutable pc, @s_text[..], lay.text_vsize, lay.text_rva, lay.text_raw, lay.text_file, 1610612768);
         let ok2: bool = ok1 && match lay.idata_raw > 0 {
@@ -1720,7 +1720,7 @@ machine write_multi_idata_at(spec: @PeLinkSpec, fbase: u64, rbase: u64, img: @mu
     let ilt_rel: u64 = ((dir_sz + 7) / 8) * 8;
     let slots: u64 = ic + dc;
     let iat_rel: u64 = ilt_rel + slots * 8;
-    let mutable pc: PeCursor;
+    mutable pc: PeCursor;
     pc.str_rel = iat_rel + slots * 8;
     pc.slot = 0;
     transition ilt_rel <= 4096 && iat_rel <= 4096 && fbase <= PE_MAX_LINKED_RVA && rbase <= PE_MAX_LINKED_RVA {
@@ -1927,7 +1927,7 @@ public machine write_pe64_linked_tables(
         let ec: u64 = spec.export_count as u64;
         let fbase: u64 = lay.edata_file as u64;
         let rbase: u64 = lay.edata_rva as u64;
-        let mutable order: [u64; 32];
+        mutable order: [u64; 32];
         init_order(ec, @mutable order, 0);
         sort_order(spec, ec, @mutable order, 1);
 
@@ -1935,7 +1935,7 @@ public machine write_pe64_linked_tables(
         let names_rel: u64 = funcs_rel + ec * 4;
         let ords_rel: u64  = names_rel + ec * 4;
         let dll_str_rel: u64 = ords_rel + ec * 2;
-        let mutable pc: PeCursor;
+        mutable pc: PeCursor;
         pc.str_rel = dll_str_rel + (spec.export_dll_len as u64) + 1;
 
         let ok_hdr: bool = fbase <= PE_MAX_LINKED_RVA && rbase <= PE_MAX_LINKED_RVA && dll_str_rel <= 3800
@@ -2522,9 +2522,9 @@ public machine emit_pe64_linked_from_view(
         img: @mutable |slab|::ImageView, b: @mutable [u8]
     ) -> Pe64LinkedLayout
     requires clen > 0, clen <= PE_MAX_LINKED_CODE, fcnt <= fk.length, fcnt <= fp.length, fcnt <= ft.length terminates? {
-        let mutable spec: PeLinkSpec;
+        mutable spec: PeLinkSpec;
         pe_link_spec_init(PE_SUBSYS_CONSOLE, false, false, @mutable spec);
-        let mutable imp_map: [u8; 32];
+        mutable imp_map: [u8; 32];
         let pop_ok: bool = pe_link_populate_runtime_imports(@mutable spec, dll_imp_mask, @mutable imp_map);
         let lay: Pe64LinkedLayout = match pop_ok {
             true -> emit_pe64_linked(@spec, code_bytes, clen, main_off, img, b),
@@ -2643,9 +2643,9 @@ public machine emit_pe64_from_output_linked(
     }
     machine build_spec_and_emit(out: @|emit|::OutputBuffer, main_off: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> Pe64LinkedLayout
     requires out.len > 0, out.len <= 65536, main_off < out.len terminates? {
-        let mutable spec: PeLinkSpec;
+        mutable spec: PeLinkSpec;
         pe_link_spec_init(PE_SUBSYS_CONSOLE, false, false, @mutable spec);
-        let mutable imp_map: [u8; 32];
+        mutable imp_map: [u8; 32];
         let pop_ok: bool = pe_link_populate_runtime_imports(@mutable spec, out.dll_imp_mask, @mutable imp_map);
         transition pop_ok {
             true -> run_emit_and_patch_all(out, @spec, @imp_map, main_off, img, b),

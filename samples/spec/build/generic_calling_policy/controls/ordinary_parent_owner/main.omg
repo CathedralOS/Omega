@@ -41,7 +41,7 @@ machine scalar_plan(signature: |calling|::BoundarySignature, allow_vectors: bool
         transition result < 256 { true -> accept(signature, result, allow_vectors, width, register, regime, shadow), _ -> reject() }
     }
     machine accept(signature: |calling|::BoundarySignature, result: u64, allow_vectors: bool, width: u64, register: |calling|::MachineRegister, regime: |calling|::MachineRegime, shadow: u64) -> |calling|::BoundaryPlanResult {
-        let mutable plan: |calling|::BoundaryEntryPlan;
+        mutable plan: |calling|::BoundaryEntryPlan;
         plan.call.has_result = true;
         plan.call.result.shape.class = |calling|::AbiValueClass::Integer;
         plan.call.result.shape.byte_size = signature.shapes[result].byte_size;

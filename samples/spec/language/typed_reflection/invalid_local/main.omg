@@ -110,7 +110,7 @@ machine main() crashes? Trap {
         field_38: 39u64,
         field_39: false,
     };
-    let mutable totals: Totals = Totals { calls: 0u64, sum: 0u64, order: 0u64, ok: true };
+    mutable totals: Totals = Totals { calls: 0u64, sum: 0u64, order: 0u64, ok: true };
     |reflect|::visit_runtime_fields::<FortyFields, observe>(@subject, @mutable totals);
     transition totals.ok && totals.calls == 40u64 && totals.sum == 645u64 && totals.order == 5743089196326724395u64 {
         true -> done(),

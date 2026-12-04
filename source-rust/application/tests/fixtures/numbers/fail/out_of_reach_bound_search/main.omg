@@ -35,6 +35,6 @@ machine renormalize(decoder: @mutable Decoder) requires true terminates? reaches
 }
 
 machine main() terminates? {
-    let mutable decoder: Decoder = Decoder { value: 100u32, range: 300u32, max_bits: 64i64 };
+    mutable decoder: Decoder = Decoder { value: 100u32, range: 300u32, max_bits: 64i64 };
     renormalize(@mutable decoder);
 }

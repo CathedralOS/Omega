@@ -33,8 +33,8 @@ reaches |process|::StandardInput + |process|::StandardOutput + |process|::Standa
         }
     }
     machine body(table: u64, table_size: u64, stream: u64, end: u64) requires table >= 62u64 blocks? terminates? {
-        let mutable entries: |table_storage|::Dictionary;
-        let mutable report: |stream|::Report;
+        mutable entries: |table_storage|::Dictionary;
+        mutable report: |stream|::Report;
         blocks? |input|::skip(table - 62u64);
         blocks? |table_storage|::read(@mutable entries, table_size);
         blocks? |stream|::expand(@entries, table_size / 16u64, end, stream, @mutable report);

@@ -13,14 +13,14 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Main { reader: |input|::InputReader; }
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     main.reader.remaining = 4096 as + |numeric_policy|::Wrapping; main.reader.exhausted = false;
-    let mutable observations: |model|::Observations;
+    mutable observations: |model|::Observations;
     let valid: bool = blocks? |input|::read_input(@mutable main.reader, @mutable observations);
     transition valid {
         true -> fit(main, @mutable observations),
         _ -> invalid(main)
     }
     machine fit(main: @mutable Main, observations: @mutable |model|::Observations) {
-        let mutable result: |model|::Fit;
+        mutable result: |model|::Fit;
         |fit|::fit_curve(observations, @mutable result);
         transition result.status {
             0 -> output(main, observations, @result),
@@ -62,6 +62,6 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

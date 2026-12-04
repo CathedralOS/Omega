@@ -6,7 +6,7 @@ fn enclosing_copies_preserve_only_the_same_still_related_members() {
         data Pair<some S> [copy] { left: Read<S>; right: Read<S>; }
         data Envelope [copy] { first: Pair; second: Pair; }
         machine repack(p: Envelope, q: Envelope, choose: bool) -> Pair {
-            let mutable copied: Envelope = p;
+            mutable copied: Envelope = p;
             copied.second = q.second;
             let nested: Pair = copied.first;
             Pair { left: p.first.left, right: nested.right }
@@ -61,7 +61,7 @@ fn aggregate_construction_copies_each_input_before_replacing_the_destination() {
         data Pair<some S> [copy] { left: Read<S>; right: Read<S>; }
         data Envelope [copy] { values: [Pair; 2]; }
         machine rebuild(p: Pair, q: Pair) -> Pair {
-            let mutable box_: Envelope = Envelope { values: [p, q] };
+            mutable box_: Envelope = Envelope { values: [p, q] };
             box_ = Envelope { values: [box_.values[1], box_.values[0]] };
             Pair { left: p.left, right: box_.values[1].right }
         }

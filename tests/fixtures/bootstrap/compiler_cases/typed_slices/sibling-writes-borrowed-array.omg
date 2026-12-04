@@ -1,7 +1,7 @@
 machine change(buf:@mutable [u16;4])->u16 {buf[0]=99;1}
         machine inspect(view:@[u16],value:u16)->u16 {value}
         machine choose(n:u64)->u16 requires n<=4 {
-            let mutable buf:[u16;4]; let mutable other:[u16;4];
+            mutable buf:[u16;4]; mutable other:[u16;4];
             inspect(@buf[..n],change(@mutable buf))
         }
         machine main()->u8 {match choose(2)==1 {true->42,_->7}}

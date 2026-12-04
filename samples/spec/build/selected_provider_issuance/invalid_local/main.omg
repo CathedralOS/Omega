@@ -99,6 +99,6 @@ machine main(context: @mutable Main) reaches InitialSupply + Writer + NativeByte
 
 // The hosted entry owns its ordinary application storage.
 machine entry_start() reaches InitialSupply + Writer + NativeBytes crashes? Trap {
-    let mutable application: Main = Main {};
+    mutable application: Main = Main {};
     main(@mutable application);
 }

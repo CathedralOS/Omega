@@ -138,7 +138,7 @@ machine init_pkg_key_ctx(ctx: @mutable Blake3Ctx, pkg_name: @[u8], family_str: @
 }
 
 machine hash_port_decimal(ctx: @mutable Blake3Ctx, port: u16) terminates? {
-    let mutable tmp: [u8; 5];
+    mutable tmp: [u8; 5];
     let len: u64 = format_u16(port, @mutable tmp);
     blake3_update_u64_be(ctx, len);
     emit_digits(ctx, @tmp, len, 0);
@@ -205,7 +205,7 @@ public machine compute_key_github(pkg_name: @[u8], owner: @[u8], repo: @[u8]) ->
     }
     machine ok_gh(pkg_name: @[u8], owner: @[u8], repo: @[u8]) -> PackageKeyIdentity terminates? {
         let fam: [u8; 6] = "github";
-        let mutable ctx: Blake3Ctx;
+        mutable ctx: Blake3Ctx;
         init_pkg_key_ctx(@mutable ctx, pkg_name, @fam[..]);
         blake3_update_field(@mutable ctx, owner);
         blake3_update_field(@mutable ctx, repo);
@@ -213,7 +213,7 @@ public machine compute_key_github(pkg_name: @[u8], owner: @[u8], repo: @[u8]) ->
         PackageKeyIdentity { digest: d, family: LIN_GITHUB, err_code: 0, ok: true }
     }
     machine fail_key() -> PackageKeyIdentity terminates? {
-        let mutable z: Digest32;
+        mutable z: Digest32;
         PackageKeyIdentity { digest: z, family: LIN_GITHUB, err_code: CHK_PKG_KEY_INVALID, ok: false }
     }
 }
@@ -225,14 +225,14 @@ public machine compute_key_gitlab(pkg_name: @[u8], repo_path: @[u8]) -> PackageK
     }
     machine ok_gl(pkg_name: @[u8], repo_path: @[u8]) -> PackageKeyIdentity terminates? {
         let fam: [u8; 6] = "gitlab";
-        let mutable ctx: Blake3Ctx;
+        mutable ctx: Blake3Ctx;
         init_pkg_key_ctx(@mutable ctx, pkg_name, @fam[..]);
         blake3_update_field(@mutable ctx, repo_path);
         let d: Digest32 = blake3_final(@mutable ctx);
         PackageKeyIdentity { digest: d, family: LIN_GITLAB, err_code: 0, ok: true }
     }
     machine fail_key() -> PackageKeyIdentity terminates? {
-        let mutable z: Digest32;
+        mutable z: Digest32;
         PackageKeyIdentity { digest: z, family: LIN_GITLAB, err_code: CHK_PKG_KEY_INVALID, ok: false }
     }
 }
@@ -257,7 +257,7 @@ public machine compute_key_git(
         let t_https: [u8; 5] = "https";
         let t_ssh: [u8; 7]   = "ssh-url";
         let t_scp: [u8; 8]   = "scp-like";
-        let mutable ctx: Blake3Ctx;
+        mutable ctx: Blake3Ctx;
         init_pkg_key_ctx(@mutable ctx, pkg_name, @fam[..]);
         match transport {
             0 -> blake3_update_field(@mutable ctx, @t_https[..]),
@@ -288,7 +288,7 @@ public machine compute_key_git(
         PackageKeyIdentity { digest: d, family: LIN_GIT, err_code: 0, ok: true }
     }
     machine fail_key() -> PackageKeyIdentity terminates? {
-        let mutable z: Digest32;
+        mutable z: Digest32;
         PackageKeyIdentity { digest: z, family: LIN_GIT, err_code: CHK_PKG_KEY_INVALID, ok: false }
     }
 }
@@ -303,7 +303,7 @@ public machine compute_key_digest_path(pkg_name: @[u8], family: u8, ctx_digest: 
         let f_ws: [u8; 9]  = "workspace";
         let f_ex: [u8; 14] = "external-local";
         let f_bu: [u8; 7]  = "bundled";
-        let mutable ctx: Blake3Ctx;
+        mutable ctx: Blake3Ctx;
         match family {
             3 -> init_pkg_key_ctx(@mutable ctx, pkg_name, @f_ws[..]),
             4 -> init_pkg_key_ctx(@mutable ctx, pkg_name, @f_ex[..]),
@@ -315,7 +315,7 @@ public machine compute_key_digest_path(pkg_name: @[u8], family: u8, ctx_digest: 
         PackageKeyIdentity { digest: d, family: family, err_code: 0, ok: true }
     }
     machine fail_key(family: u8) -> PackageKeyIdentity terminates? {
-        let mutable z: Digest32;
+        mutable z: Digest32;
         PackageKeyIdentity { digest: z, family: family, err_code: CHK_PKG_KEY_INVALID, ok: false }
     }
 }

@@ -44,7 +44,7 @@ machine entry() -> u32 { forward(stamp(Ticket { number: 7u32 }) as -Stamped) }
     );
     let changed_after_entry = source.replace(
         "{ read(ticket) }",
-        "{ let mutable copy: Ticket = ticket; copy.number = 9u32; read(copy) }",
+        "{ mutable copy: Ticket = ticket; copy.number = 9u32; read(copy) }",
     );
     for (name, source, call) in [
         ("unissued", unissued, "forward(Ticket { number: 7u32 })"),
@@ -114,7 +114,7 @@ machine establish(target: @mutable Ticket) ensures target in Stamped {
     $target = stamp(Ticket { number: 11u32 });
 }
 machine entry() -> u32 {
-    let mutable target: Ticket = Ticket { number: 11u32 };
+    mutable target: Ticket = Ticket { number: 11u32 };
     let peer: Ticket = Ticket { number: 11u32 };
     establish(@mutable target);
     let observed: Ticket in Stamped = target as +Stamped;
@@ -159,7 +159,7 @@ boundary trait Verifier {
     reaches none;
 }
 machine entry() -> u32 {
-    let mutable other: Ticket = Ticket { number: 7u32 };
+    mutable other: Ticket = Ticket { number: 7u32 };
     Verifier::read(@mutable other, 4u32, issue(Ticket { number: 7u32 }) as -Stamped)
 }
 "#;
@@ -432,7 +432,7 @@ machine inspect(room: Room) -> u64 {
     let window: @[Cell] = @room.cells[1u64..2u64];
     window.length
 }
-machine entry() -> u64 { let mutable room: Room; inspect(room) }
+machine entry() -> u64 { mutable room: Room; inspect(room) }
 "#;
     assert_unsigned_invocation(source, 1);
     let elaboration = invocation(source).unwrap();
@@ -495,7 +495,7 @@ fn zeroed_arrays_keep_unrestricted_record_element_domains() {
 data Ticket { number: u32; }
 domain Ticket::Stamped;
 machine entry() -> u32 {
-    let mutable tickets: [Ticket in Stamped; 2];
+    mutable tickets: [Ticket in Stamped; 2];
     tickets[1u64].number
 }
 "#;
@@ -545,7 +545,7 @@ requires ordinal < 2u64 {
     plan.cells[ordinal].location = reg(word, @plan.convention);
 }
 machine entry() -> u64 {
-    let mutable plan: Plan;
+    mutable plan: Plan;
     plan.convention = 9u64;
     single(@mutable plan, 1u64, 7u64);
     transition plan.cells[1u64].count == 1u64
@@ -1133,7 +1133,7 @@ machine boxed(number: u32) -> Ticket ensures result.number in WordStamped {
 }
 machine projected(number: u32) -> u32 {
     let original: Ticket = boxed(number);
-    let mutable copied: Ticket = original;
+    mutable copied: Ticket = original;
     copied.canary = 99u32;
     let tagged: u32 in WordStamped = copied.number as +WordStamped;
     tagged as -WordStamped
@@ -1151,7 +1151,7 @@ machine entry()"#,
 #[test]
 fn normal_result_membership_does_not_survive_alias_writes_or_value_changes() {
     let alias_write = NORMAL_MEMBERSHIP.replace("machine other(ticket: Ticket)", "machine change(ticket: @mutable Ticket) { ticket.number = 9u32; }\nmachine other(ticket: Ticket)")
-        .replace("let plain: Ticket = stamp", "let mutable plain: Ticket = stamp")
+        .replace("let plain: Ticket = stamp", "mutable plain: Ticket = stamp")
         .replace("let tagged: Ticket in Stamped = plain as +Stamped;", "change(@mutable plain);\n    let tagged: Ticket in Stamped = plain as +Stamped;");
     let changed_value = NORMAL_MEMBERSHIP.replace(
         "let tagged: u32 in WordStamped = plain as +WordStamped;",
@@ -1552,7 +1552,7 @@ ensures region in Reserved
 }
 
 machine entry() -> u32 {
-    let mutable holder: Holder = Holder { region: reserve(grant(42u32)) };
+    mutable holder: Holder = Holder { region: reserve(grant(42u32)) };
     probe((@mutable holder.region) as @mutable Region in Granted)
 }
 "#;
@@ -1586,7 +1586,7 @@ ensures region.value > 0u32
 }
 
 machine entry() -> u32 {
-    let mutable holder: Holder = Holder { region: Region { value: 41u32 } as +NonZero };
+    mutable holder: Holder = Holder { region: Region { value: 41u32 } as +NonZero };
     let next: u32 = bump((@mutable holder.region) as @mutable Region);
     next
 }
@@ -1635,7 +1635,7 @@ ensures result.inner.token.id == 0u32
     && result.inner.pair[1u64].id == 0u32
     && result.tag == 0u32
 {
-    let mutable outer: Outer;
+    mutable outer: Outer;
     outer
 }
 
@@ -1645,12 +1645,12 @@ machine make_choice() -> Choice {
 }
 
 machine make_scalar() -> u32 in ZeroStamped ensures (result as -ZeroStamped) == 0u32 {
-    let mutable scalar: u32 in ZeroStamped;
+    mutable scalar: u32 in ZeroStamped;
     scalar
 }
 
 machine make_direct() -> Token in Issued ensures result.id == 0u32 {
-    let mutable direct: Token in Issued;
+    mutable direct: Token in Issued;
     direct
 }
 
@@ -1832,7 +1832,7 @@ fn repairs_after_partial_writes_to_qualified_locals_and_formals() {
 data Pair { left: u32; right: u32; }
 domain Pair::Balanced requires embed(self.left) <= embed(self.right) + 1 && embed(self.right) <= embed(self.left) + 1;
 machine entry() -> u32 {
-    let mutable p: Pair in Balanced = Pair { left: 5u32, right: 5u32 } as +Balanced;
+    mutable p: Pair in Balanced = Pair { left: 5u32, right: 5u32 } as +Balanced;
     p.left = 10u32;
     p.right = p.left + 1u32;
     p.right
@@ -1861,7 +1861,7 @@ requires p.left <= 100u32 && p.right <= 100u32
     p.right = p.left + 1u32;
 }
 machine entry() -> u32 {
-    let mutable p: Pair in Balanced = Pair { left: 5u32, right: 5u32 } as +Balanced;
+    mutable p: Pair in Balanced = Pair { left: 5u32, right: 5u32 } as +Balanced;
     shift(@mutable p);
     p.right
 }
@@ -1890,7 +1890,7 @@ requires p.left <= 100u32 && p.right <= 100u32
     r.right = r.left + 1u32;
 }
 machine entry() -> u32 {
-    let mutable p: Pair in Balanced = Pair { left: 5u32, right: 5u32 } as +Balanced;
+    mutable p: Pair in Balanced = Pair { left: 5u32, right: 5u32 } as +Balanced;
     shift(@mutable p);
     p.right
 }
@@ -1925,8 +1925,8 @@ ensures embed(p.left) <= embed(p.right) + 1 && embed(p.right) <= embed(p.left) +
     p.right = p.left + 1u32;
 }
 machine entry() -> u32 {
-    let mutable a: Pair = Pair { left: 5u32, right: 5u32 };
-    let mutable b: Pair = Pair { left: 5u32, right: 5u32 };
+    mutable a: Pair = Pair { left: 5u32, right: 5u32 };
+    mutable b: Pair = Pair { left: 5u32, right: 5u32 };
     step_named(@mutable a);
     step_direct(@mutable b);
     a.right + b.right
@@ -1968,7 +1968,7 @@ ensures p.left <= 60u32 && p.right <= 61u32 && result == 42u32
     side
 }
 machine entry() -> u32 {
-    let mutable p: Pair in Balanced = Pair { left: 5u32, right: 5u32 } as +Balanced;
+    mutable p: Pair in Balanced = Pair { left: 5u32, right: 5u32 } as +Balanced;
     let s: u32 = compose_formal(@mutable p);
     break_step(@mutable p as -Balanced);
     repair_step(@mutable p as -Balanced);
@@ -2042,7 +2042,7 @@ ensures embed(s.left) <= embed(s.right)
     s.right = s.left;
 }
 machine entry() -> u32 {
-    let mutable s: Strict = Strict { left: 2u32, right: 5u32 };
+    mutable s: Strict = Strict { left: 2u32, right: 5u32 };
     s.left = 10u32;
     repair_strict(@mutable s);
     s.right

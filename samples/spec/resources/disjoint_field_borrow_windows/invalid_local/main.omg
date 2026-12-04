@@ -12,7 +12,7 @@ machine touch_left(left: @mutable u64) {
 
 machine exercise() -> u64
 {
-    let mutable pair: Pair = Pair { left: 10u64, right: 76u64 };
+    mutable pair: Pair = Pair { left: 10u64, right: 76u64 };
     touch_left(@mutable pair.left);
     let diff: u64 = 75u64 - pair.right;
     diff

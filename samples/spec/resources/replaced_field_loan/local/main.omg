@@ -12,10 +12,10 @@ machine store(target: @mutable Cell, value: i32) -> bool requires value == 41 {
     target.value == 41
 }
 machine exercise() -> bool {
-    let mutable original: Cell = Cell { value: 17 };
-    let mutable incoming: Cell = Cell { value: 19 };
+    mutable original: Cell = Cell { value: 17 };
+    mutable incoming: Cell = Cell { value: 19 };
     let sibling: Cell = Cell { value: 7 };
-    let mutable message: Message = Message { body: @mutable original };
+    mutable message: Message = Message { body: @mutable original };
     let replaced: bool = replace(@mutable message, @mutable incoming);
     let written: bool = store(message.body, 41);
     replaced && written && original.value == 17 && incoming.value == 41 && sibling.value == 7

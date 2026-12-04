@@ -21,7 +21,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         _ -> window_failed(main)
     }
     machine parse(main: @mutable Main) blocks? crashes? Trap terminates? {
-        let mutable chromatogram: |model|::Chromatogram;
+        mutable chromatogram: |model|::Chromatogram;
         let valid: bool = blocks? |input|::read_input(@mutable main.reader, @mutable chromatogram);
         transition valid {
             true -> fit(main, @chromatogram),
@@ -29,7 +29,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
     machine fit(main: @mutable Main, chromatogram: @|model|::Chromatogram) crashes? Trap terminates? {
-        let mutable result: |model|::Fit;
+        mutable result: |model|::Fit;
         let valid: bool = |fit|::fit_components(chromatogram, @mutable result);
         transition valid {
             true -> output(main, @result),
@@ -56,6 +56,6 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? crashes? Trap terminates? {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

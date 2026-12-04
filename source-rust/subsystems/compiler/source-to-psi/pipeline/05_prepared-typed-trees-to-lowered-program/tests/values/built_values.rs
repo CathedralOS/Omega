@@ -243,14 +243,14 @@ fn refused(source: &str) -> EarlierRefusal {
         .unwrap_or_else(|| panic!("the program is refused: {source}"))
 }
 
-/// A copyable record bound with `let mutable` may have a field stored into
+/// A copyable record bound with `mutable` may have a field stored into
 /// it, and needs no disposal; without `mutable` the store is refused at the
 /// field it writes.
 #[test]
 fn a_record_field_is_writable_only_through_a_mutable_binding() {
     let program = Program::of(
         "data Point [copy] { x: u8; } \
-         machine make() -> u8 { let mutable p: Point = (Point { x: 1 }); p.x = 2; p.x }",
+         machine make() -> u8 { mutable p: Point = (Point { x: 1 }); p.x = 2; p.x }",
     );
     let lowered = program.lower();
     let make = lowered.machine("make");
@@ -287,7 +287,7 @@ fn a_record_field_is_writable_only_through_a_mutable_binding() {
 #[test]
 fn a_linear_value_left_unconsumed_is_rejected() {
     Program::of(
-        "data Point { x: u8; } machine make() { let mutable p: Point = (Point { x: 1 }); p.x = 2; }",
+        "data Point { x: u8; } machine make() { mutable p: Point = (Point { x: 1 }); p.x = 2; }",
     )
     .judged(|_| {})
     .accepted();
@@ -300,7 +300,7 @@ fn a_linear_value_left_unconsumed_is_rejected() {
     // holds, or, for a formal, the machine as a whole.
     for (source, at) in [
         (
-            "data Point [linear] { x: u8; } machine make() { let mutable p: Point = (Point { x: 1 }); p.x = 2; }",
+            "data Point [linear] { x: u8; } machine make() { mutable p: Point = (Point { x: 1 }); p.x = 2; }",
             "Point { x: 1 }",
         ),
         (
@@ -524,7 +524,7 @@ fn a_record_literal_preserves_elided_region_parameters_for_cleanup() {
              machine observe(keeper: @Keeper) {{}} \
              machine check(output: @Counter) {{}} \
              machine main() {{ \
-                 let mutable output: Counter = Counter {{ value: 0 }}; \
+                 mutable output: Counter = Counter {{ value: 0 }}; \
                  observe(@Keeper {{ output: @mutable output, code: {code} }}); \
                  check(@output); \
              }}"

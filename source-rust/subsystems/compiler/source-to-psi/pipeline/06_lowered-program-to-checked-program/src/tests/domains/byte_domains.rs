@@ -614,7 +614,7 @@ data Rejection<'reason> { reason: @'reason [u8] in Text; }
     assert_eq!(verdict(&formal), "accepted");
     let copied = format!(
         "{declarations}machine copy(from: @Rejection, into: @mutable Rejection) {{ into.reason = from.reason; }}\n\
-         machine build_entry() {{ let a: Rejection = Rejection {{ reason: \"x\" as +Text }}; let mutable b: Rejection; copy(@a, @mutable b); }}"
+         machine build_entry() {{ let a: Rejection = Rejection {{ reason: \"x\" as +Text }}; mutable b: Rejection; copy(@a, @mutable b); }}"
     );
     // Independent input regions cannot promise the stored view survives in
     // the other record. State their common referent lifetime for the copy.
@@ -658,8 +658,8 @@ machine build_entry() { let n: Named = Named { name: "x" as +Filled }; }
     // The default owner must distinguish an empty descriptor from the one
     // zero octet in this actual parsed and lowered fixed-array field.
     let default_source = format!("data FixedDefault {{ bytes: [u8; 1]; }}\n{copied}").replacen(
-        "let mutable b: Rejection;",
-        "let mutable b: Rejection; let zeros: FixedDefault;",
+        "mutable b: Rejection;",
+        "mutable b: Rejection; let zeros: FixedDefault;",
         1,
     );
     let accepted = match judge_build(&default_source) {
@@ -744,7 +744,7 @@ fn zeroed_record_fields_must_satisfy_their_byte_domain_before_the_entry_call() {
 domain [u8; 3]::Text requires |byte_observation|::valid_utf8(@self[..]);
 data Buffer { bytes: [u8; 3] in Text; }
 machine inspect(buffer: @mutable Buffer) {}
-machine build_entry() { let mutable buffer: Buffer; inspect(@mutable buffer); }
+machine build_entry() { mutable buffer: Buffer; inspect(@mutable buffer); }
 "#;
     assert_eq!(verdict(source), "accepted");
     let refused = verdict(&source.replace("valid_utf8", "no_nul"));
@@ -1642,8 +1642,8 @@ machine inspect(bytes: @[u8]) -> u8
 requires |byte_observation|::ascii_only(bytes) && bytes.length >= 1
 {{ bytes[0] }}
 machine build_entry() -> u8 {{
-    let mutable bytes: [u8; 1] = [65u8];
-    let mutable other: [u8; 1] = [65u8];
+    mutable bytes: [u8; 1] = [65u8];
+    mutable other: [u8; 1] = [65u8];
     let view: @mutable [u8] = @mutable bytes[0..1];
     let saved: bool = |byte_observation|::ascii_only(view);
     {write}

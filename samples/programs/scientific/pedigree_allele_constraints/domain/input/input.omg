@@ -14,7 +14,7 @@ blocks?
 crashes? Trap
 terminates?
 {
-    let mutable tokens: Tokens;
+    mutable tokens: Tokens;
     tokens.separated = true;
     let accepted: bool = blocks? scan(@mutable tokens);
     transition accepted && tokens.count >= 1 {

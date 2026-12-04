@@ -19,7 +19,7 @@ requires index < 2 {
     inspect(selected)
 }
 machine main() crashes? Trap {
-    let mutable table: Table = Table { cells: [Cell { storage: [65u8, 0u8, 0u8, 0u8] as +Ascii }, Cell { storage: [66u8, 0u8, 0u8, 0u8] as +Ascii }] };
+    mutable table: Table = Table { cells: [Cell { storage: [65u8, 0u8, 0u8, 0u8] as +Ascii }, Cell { storage: [66u8, 0u8, 0u8, 0u8] as +Ascii }] };
     let first: u8 = observe(@mutable table, 0);
     let second: u8 = observe(@mutable table, 1);
     transition first == 65 && second == 66

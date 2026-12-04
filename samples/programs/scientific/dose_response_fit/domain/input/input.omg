@@ -162,7 +162,7 @@ crashes? Trap
         }
     }
     machine begin(reader: @mutable InputReader, observations: @mutable |model|::Observations) -> bool {
-        let mutable row: Row;
+        mutable row: Row;
         transition { _ -> rows(reader, observations, @mutable row, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping) }
     }
     machine rows(reader: @mutable InputReader, observations: @mutable |model|::Observations, row: @mutable Row,

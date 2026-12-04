@@ -187,7 +187,7 @@ fn a_build_calls_its_supplied_kit_and_queries_the_products_kit() {
 use {omega}/build/dependency.omg;
 machine build(builder: @mutable BuildPlan) suspends? {
     builder.product = BuildProduct::Application { name: "dual_alias" };
-    let mutable deployed: DependencyDescription = |dependency|::from_source(Source::Path { location: "runtime" });
+    mutable deployed: DependencyDescription = |dependency|::from_source(Source::Path { location: "runtime" });
     |dependency|::with_alias(@mutable deployed, "kit");
     let p: DependencyRegistration = Build::dependency(builder, deployed);
     suspends? Build::prepare_dependency(builder, p);
@@ -253,7 +253,7 @@ fn a_query_issued_by_a_generated_build_helper_keeps_its_source() {
 use {omega}/build/dependency.omg;
 machine build(builder: @mutable BuildPlan) suspends? {
     builder.product = BuildProduct::Application { name: "generated_query" };
-    let mutable product_request: DependencyDescription = |dependency|::from_source(Source::Path { location: "vendor" });
+    mutable product_request: DependencyDescription = |dependency|::from_source(Source::Path { location: "vendor" });
     |dependency|::with_alias(@mutable product_request, "kit");
     let for_product: DependencyRegistration = |dependency|::add(builder, product_request);
     suspends? Build::prepare_dependency(builder, for_product);
@@ -267,7 +267,7 @@ machine build(builder: @mutable BuildPlan) suspends? {
                 "build.omg",
                 r#"use {omega}/build/dependency.omg;
 machine build(plan: @mutable BuildPlan) {
-    let mutable kit: DependencyDescription = |dependency|::from_source(Source::Path { location: "vendor" });
+    mutable kit: DependencyDescription = |dependency|::from_source(Source::Path { location: "vendor" });
     |dependency|::with_alias(@mutable kit, "kit");
     _ = |dependency|::add(plan, kit);
     plan.product = BuildProduct::InterpretedBuild { entry: "configure.omg" };

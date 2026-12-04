@@ -47,7 +47,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         transition year < steps { true -> step(census, schedule, steps, year), false -> done() }
     }
     machine step(census: |model|::Census, schedule: |model|::Schedule, steps: i64 in |numeric_policy|::Wrapping, year: i64 in |numeric_policy|::Wrapping) terminates? {
-        let mutable next: |model|::Census = census;
+        mutable next: |model|::Census = census;
         let balance: |model|::Balance = |model|::advance(@mutable next, @schedule);
         transition |model|::valid_census(@next) && balance.after == balance.before + balance.births - balance.deaths + balance.migration {
             true -> publish(next, schedule, steps, year + 1, balance),
@@ -64,6 +64,6 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

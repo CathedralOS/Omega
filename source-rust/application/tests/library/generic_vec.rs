@@ -90,7 +90,7 @@ RwMemorySupply satisfies |layout|::ResourceProfileSupply<RwMemory> {
     reaches none
     {
         let services: [u64; 32];
-        let mutable regions: [|layout|::ResourceRegion; 32];
+        mutable regions: [|layout|::ResourceRegion; 32];
         match storage.length == 0 {
             true -> |layout|::ResourceProfile { regions: regions, region_count: 0 },
             false -> {
@@ -113,7 +113,7 @@ RoMemorySupply satisfies |layout|::ResourceProfileSupply<RoMemory> {
     reaches none
     {
         let services: [u64; 32];
-        let mutable regions: [|layout|::ResourceRegion; 32];
+        mutable regions: [|layout|::ResourceRegion; 32];
         match storage.length == 0 {
             true -> |layout|::ResourceProfile { regions: regions, region_count: 0 },
             false -> {
@@ -275,7 +275,7 @@ machine linear_fail_vec_extra_token(v: |vec|::Vec<Token>, e: |core_vec|::Vacant,
 
 machine main() crashes? Trap crashes? Abort {
     let arena_backing: |core_vec|::Vacant = acquire_vacant(96);
-    let mutable strategy: |bump|::Bump = |bump|::open(arena_backing);
+    mutable strategy: |bump|::Bump = |bump|::open(arena_backing);
     let initial: |core_vec|::Vacant = |bump|::allocate(@mutable strategy, 32, 96);
 
     // Open through core, inspect through system and allocation — one canonical Vec<T>.
@@ -349,7 +349,7 @@ machine main() crashes? Trap crashes? Abort {
         }
     }
 
-    machine step_grow(v2: |vec|::Vec<Token>, mutable strategy: |bump|::Bump)
+    machine step_grow(v2: |vec|::Vec<Token>, strategy: |bump|::Bump)
     requires v2.live.count == 2,
         v2.live.storage.length > 0,
         embed(v2.live.storage.length) + embed(v2.spare.length) == 32,
@@ -359,8 +359,9 @@ machine main() crashes? Trap crashes? Abort {
         v2.live.storage.base == strategy.base
     crashes? Trap
     {
-        let replacement: |core_vec|::Vacant = |bump|::allocate(@mutable strategy, 64, 64);
-        do_grow(v2, replacement, strategy)
+        mutable updated_strategy: |bump|::Bump = strategy;
+        let replacement: |core_vec|::Vacant = |bump|::allocate(@mutable updated_strategy, 64, 64);
+        do_grow(v2, replacement, updated_strategy)
     }
 
     machine do_grow(
@@ -746,7 +747,7 @@ public data LoanItem<'a> [linear] {
 machine bad_invalidate<'a>(backing: |core_vec|::Vacant) -> u64
 requires backing.length == 32
 {
-    let mutable target: LoanSource = LoanSource { amount: 10 };
+    mutable target: LoanSource = LoanSource { amount: 10 };
     let v0: |vec|::Vec<LoanItem<'a>> = |core_vec|::open::<LoanItem<'a>>(backing);
     let pushed: |vec|::PushOutcome<LoanItem<'a>> =
         |core_vec|::push::<LoanItem<'a>, RwMemory>(v0, LoanItem { borrowed: @target, weight: 1 });
@@ -802,7 +803,7 @@ machine main() crashes? Trap crashes? Abort {
     let tiny: |core_vec|::Vacant = acquire_vacant(8);
     let ro_dst: |core_vec|::Vacant = acquire_vacant(64);
     let small_arena: |core_vec|::Vacant = acquire_vacant(16);
-    let mutable exhausted_bump: |bump|::Bump = |bump|::open(small_arena);
+    mutable exhausted_bump: |bump|::Bump = |bump|::open(small_arena);
 
     let v0: |vec|::Vec<Token> = |vec|::open::<Token>(backing);
     transition |vec|::push::<Token, RwMemory>(v0, Token { id: 100, tag: 1 }) {
@@ -914,20 +915,21 @@ machine main() crashes? Trap crashes? Abort {
         kept2: |vec|::Vec<Token>,
         ret_tiny: |core_vec|::Vacant,
         ret_ro: |core_vec|::Vacant,
-        mutable exhausted_bump: |bump|::Bump
+        exhausted_bump: |bump|::Bump
     )
     requires kept2.live.count == 2,
         ret_tiny.length == 8, ret_ro.length == 64, exhausted_bump.remaining == 16
     crashes? Trap
     {
+        mutable updated_exhausted_bump: |bump|::Bump = exhausted_bump;
         // 3. Exhausted Bump -> BumpGrowOutcome::Exhausted
-        transition |vec|::try_grow_with_bump::<Token, RwMemory, RwMemory>(kept2, @mutable exhausted_bump, 64) {
+        transition |vec|::try_grow_with_bump::<Token, RwMemory, RwMemory>(kept2, @mutable updated_exhausted_bump, 64) {
             |vec|::BumpGrowOutcome::Exhausted { vec as kept3 } ->
-                drain_kept(kept3, ret_tiny, ret_ro, exhausted_bump),
+                drain_kept(kept3, ret_tiny, ret_ro, updated_exhausted_bump),
             |vec|::BumpGrowOutcome::Grown { vec as unexpected, retired_storage } ->
-                fail_all(unexpected, ret_tiny, retired_storage, exhausted_bump),
+                fail_all(unexpected, ret_tiny, retired_storage, updated_exhausted_bump),
             |vec|::BumpGrowOutcome::Rejected { vec as unexpected, rejected_storage, reason as _ } ->
-                fail_all(unexpected, ret_tiny, rejected_storage, exhausted_bump)
+                fail_all(unexpected, ret_tiny, rejected_storage, updated_exhausted_bump)
         }
     }
 

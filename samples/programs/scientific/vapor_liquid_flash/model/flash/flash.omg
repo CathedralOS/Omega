@@ -5,9 +5,10 @@ use io/input/input.omg;
 public data Solution { status: u32; beta: f64; liquid: [f64; 8]; vapor: [f64; 8]; closure: [f64; 8]; reconstructed: [f64; 8]; }
 // The trial is invocation-local mutable scalar storage. Updating it must not
 // change the caller's lower bracket; every subsequent read sees its new bits.
-machine midpoint(mutable lower: f64, upper: f64) -> f64 {
-    lower = (lower + upper) / 2.0;
-    lower
+machine midpoint(lower: f64, upper: f64) -> f64 {
+    mutable updated_lower: f64 = lower;
+    updated_lower = (updated_lower + upper) / 2.0;
+    updated_lower
 }
 public machine residual(feed: @|input|::Feed, beta: f64) -> f64 terminates? {
     transition { _ -> scan(feed, beta, 0, 0.0) }

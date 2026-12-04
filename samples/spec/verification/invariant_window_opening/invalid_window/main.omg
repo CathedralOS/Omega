@@ -7,7 +7,7 @@ machine break_order(pair: @mutable Ordered) requires pair.hi < 100 {
     pair.lo = pair.hi + 10;
 }
 machine main() crashes? Trap {
-    let mutable pair: Ordered = Ordered { lo: 5, hi: 10 };
+    mutable pair: Ordered = Ordered { lo: 5, hi: 10 };
     break_order(@mutable pair);
     transition pair.lo == 20 { true -> done(), false -> bad() }
     machine done() {}

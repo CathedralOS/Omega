@@ -35,7 +35,7 @@ constant length, or the wrong backing traps.
 | other machine | [main](other_machine/main.omg) | [invalid](invalid_other_machine/main.omg) | `forward` passes the arrays to the top-level `apply` |
 | target body | [main](target_body/main.omg) | [invalid](invalid_target_body/main.omg) | Build selects `X86Apply` or `ArmApply` for `SelectedApply::apply`; each checks its target tag (17 / 29) first |
 
-Each twin replaces the `true` arm's array with `let mutable empty: [i64; 0] = [];`
+Each twin replaces the `true` arm's array with `mutable empty: [i64; 0] = [];`
 and `@mutable empty[..]`, so one arm records extent 0. The consumer's `selected.length - 1`
 then has no proof and the twin rejects with ``local `last` may overflow `u64`:
 the operands are not provably in range``. The twin keeps both arms whole-array

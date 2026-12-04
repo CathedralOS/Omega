@@ -546,9 +546,17 @@ machine Main::main(@mutable self) {
 
     // These declarations and clear body are exact canonical source bytes;
     // the ordinary caller adds no parser-specific recognition or lowering.
-    self.parser.parse_view("public data SourceId [copy] {\n    value: u32 in Trapping;\n}\n\n\npublic data SourceUnit\nrequires\n    length <= 131072,\n{\n    id: SourceId;\n    bytes: [u8; 131072] in Trapping;\n    length: u64;\n    last_retained: bool;\n}\n\n\nmachine source_unit_clear(source_unit: @mutable SourceUnit, id: SourceId) {\n    source_unit.id = id;\n    source_unit.length = 0;\n    source_unit.last_retained = true;\n}\n\nmachine caller() { let mutable unit: SourceUnit; let id: SourceId = SourceId { value: 42 as +Trapping }; source_unit_clear(@mutable unit, id); }");
+    self.parser.parse_view("public data SourceId [copy] {\n    value: u32 in Trapping;\n}\n\n\npublic data SourceUnit\nrequires\n    length <= 131072,\n{\n    id: SourceId;\n    bytes: [u8; 131072] in Trapping;\n    length: u64;\n    last_retained: bool;\n}\n\n\nmachine source_unit_clear(source_unit: @mutable SourceUnit, id: SourceId) {\n    source_unit.id = id;\n    source_unit.length = 0;\n    source_unit.last_retained = true;\n}\n\nmachine caller() { mutable unit: SourceUnit; let id: SourceId = SourceId { value: 42 as +Trapping }; source_unit_clear(@mutable unit, id); }");
     self.check_source_unit_clear_rows();
 
+    self.parser.parse_view("machine p(mutable: u8) { mutable value: u8 = mutable; let mutable: u8 = value; }");
+    self.check_complete();
+    assert self.parser.local_data_statements[0].is_mutable == 1;
+    assert self.parser.local_data_statements[1].is_mutable == 0;
+    self.parser.parse_view("machine p() { let mutable x: u8; }");
+    self.check_refused();
+    self.parser.parse_view("machine p(mutable x: u8) {}");
+    self.check_refused();
     self.parser.parse_view("machine p() { let mut x: u8; }");
     self.check_refused();
     self.parser.parse_view("machine p(x: @mut P) {}");

@@ -27,7 +27,7 @@ fn check(name: &str, dependency_build: Option<&str>) -> (bool, String) {
             "use {omega}/build/dependency.omg;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: \"consumer\" };
-    let mutable description: DependencyDescription = |dependency|::from_source(Source::Path { location: \"dep\" });
+    mutable description: DependencyDescription = |dependency|::from_source(Source::Path { location: \"dep\" });
     |dependency|::with_alias(@mutable description, \"dep\");
     let registered: DependencyRegistration = Build::dependency(builder, description);
 }

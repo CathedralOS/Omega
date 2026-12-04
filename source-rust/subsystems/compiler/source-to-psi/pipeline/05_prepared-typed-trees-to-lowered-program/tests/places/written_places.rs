@@ -57,7 +57,7 @@ fn kinds(lowered: &program::Lowered<'_>, path: &str) -> Vec<(String, OperationKi
 fn a_reassigned_local_is_read_with_its_new_value_and_an_earlier_binding_keeps_the_old() {
     for (sum, expect_before_is_x) in [("before +% local", true), ("local +% before", false)] {
         let program = Program::of(&format!(
-            "machine run(x: u8) -> u8 {{ let mutable local: u8 = x; let before: u8 = local; local = 1u8; {sum} }}\n"
+            "machine run(x: u8) -> u8 {{ mutable local: u8 = x; let before: u8 = local; local = 1u8; {sum} }}\n"
         ));
         let lowered = program.lower();
         let machine = lowered.machine("run");
@@ -95,7 +95,7 @@ fn a_reassigned_local_is_read_with_its_new_value_and_an_earlier_binding_keeps_th
 #[test]
 fn an_earlier_copy_of_an_array_local_survives_its_reassignment() {
     let program = Program::of(
-        "machine run(left: [u8; 2], right: [u8; 2], i: u64) -> u8 requires i < 2 { let mutable row: [u8; 2] = left; let old: [u8; 2] = row; row = right; old[i] +% row[i] }\n",
+        "machine run(left: [u8; 2], right: [u8; 2], i: u64) -> u8 requires i < 2 { mutable row: [u8; 2] = left; let old: [u8; 2] = row; row = right; old[i] +% row[i] }\n",
     );
     let lowered = program.lower();
     let machine = lowered.machine("run");
@@ -506,14 +506,14 @@ requires view.length > 0 ensures result.length > 0 { view }
 machine inspect_ref(view: @@[u8]) {}
 machine rebind_elided<'a, 'b>(first: @'a [u8], second: @'b [u8]) -> u8
 requires first.length > 0 && second.length > 0 {
-    let mutable cursor: @[u8] = first;
+    mutable cursor: @[u8] = first;
     cursor = second;
     inspect_ref(@cursor);
     cursor = identity(first);
     read_first(cursor)
 }
 machine return_same_lifetime<'a>(first: @'a [u8], second: @'a [u8]) -> @'a [u8] {
-    let mutable cursor: @[u8] = first;
+    mutable cursor: @[u8] = first;
     cursor = second;
     cursor
 }";
@@ -522,7 +522,7 @@ machine return_same_lifetime<'a>(first: @'a [u8], second: @'a [u8]) -> @'a [u8] 
     // Negative 1: returning an elided mutable local under `'a` rejects when a
     // reaching assignment carries `'b`.
     let bad_return = "machine escape<'a, 'b>(first: @'a [u8], second: @'b [u8]) -> @'a [u8] {
-    let mutable cursor: @[u8] = first;
+    mutable cursor: @[u8] = first;
     cursor = second;
     cursor
 }";
@@ -535,7 +535,7 @@ machine return_same_lifetime<'a>(first: @'a [u8], second: @'a [u8]) -> @'a [u8] 
     // rejects when a reaching assignment carries `'b`.
     let bad_store =
         "machine store_escape<'a, 'b>(first: @'a [u8], second: @'b [u8], out: @mutable @'a [u8]) {
-    let mutable cursor: @[u8] = first;
+    mutable cursor: @[u8] = first;
     cursor = second;
     $out = cursor;
 }";
@@ -547,7 +547,7 @@ machine return_same_lifetime<'a>(first: @'a [u8], second: @'a [u8]) -> @'a [u8] 
     // Negative 3: an explicitly annotated mutable local stays pinned to `'a`.
     let bad_explicit = "machine pinned<'a, 'b>(first: @'a [u8], second: @'b [u8]) -> u8
 requires first.length > 0 && second.length > 0 {
-    let mutable cursor: @'a [u8] = first;
+    mutable cursor: @'a [u8] = first;
     cursor = second;
     cursor[0]
 }";

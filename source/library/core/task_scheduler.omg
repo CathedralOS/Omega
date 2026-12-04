@@ -22,7 +22,7 @@ public data TaskSlot {
 }
 
 public machine empty_slot() -> TaskSlot reaches none {
-    let mutable flag: CancelFlag;
+    mutable flag: CancelFlag;
     flag.requested.store(0u32, Publish);
     TaskSlot {
         reply: |reply|::ReplySlot { anchor: 0u8 },
@@ -181,7 +181,7 @@ public FixedTaskRuntime satisfies |task|::TaskRuntime {
         let activation_id: u64 = authority.context;
         let task: |task|::Task<T> = match Plan {
             |task|::ActivationStorage::Fixed -> {
-                let mutable stack: [u8; 65536];
+                mutable stack: [u8; 65536];
                 let result: T = blocks? run_fixed_worker::<T, Arguments, Target>(
                     move job,
                     @mutable stack[..]
@@ -214,7 +214,7 @@ public FixedTaskRuntime satisfies |task|::TaskRuntime {
         let activation_id: u64 = authority.context;
         match Plan {
             |task|::ActivationStorage::Fixed -> {
-                let mutable stack: [u8; 65536];
+                mutable stack: [u8; 65536];
                 let attempt: FixedRunAttempt<T, Arguments> =
                     blocks? try_run_fixed_worker::<T, Arguments, Target>(
                         move job,

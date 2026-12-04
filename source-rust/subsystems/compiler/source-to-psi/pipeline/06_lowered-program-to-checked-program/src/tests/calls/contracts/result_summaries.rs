@@ -364,12 +364,12 @@ data Counter { value: u32; }
 data Wrapper { inner: Counter; }
 
 machine entry(next: u32) -> u32 {
-    let mutable counter: Counter = Counter { value: 9 };
+    mutable counter: Counter = Counter { value: 9 };
     clear(@mutable counter);
     let a: u32 = require_zero(counter.value);
     assign(@mutable counter, next);
     let _b: u32 = require_equal(counter.value, next);
-    let mutable wrapped: Wrapper = Wrapper { inner: Counter { value: 5 } };
+    mutable wrapped: Wrapper = Wrapper { inner: Counter { value: 5 } };
     clear_nested(@mutable wrapped);
     let _c: u32 = require_zero(wrapped.inner.value);
     a
@@ -408,7 +408,7 @@ machine entry(next: u32) -> u32 {
 data Counter { value: u32; }
 
 machine entry(flag: bool) -> u32 {
-    let mutable counter: Counter = Counter { value: 9 };
+    mutable counter: Counter = Counter { value: 9 };
     maybe_clear(@mutable counter, flag);
     require_zero(counter.value)
 
@@ -432,7 +432,7 @@ public machine clear(target: @mutable Counter) {
 machine require_zero(v: u32) -> u32 requires v == 0 { v }
 
 machine entry() -> u32 {
-    let mutable counter: Counter = Counter { value: 9 };
+    mutable counter: Counter = Counter { value: 9 };
     clear(@mutable counter);
     require_zero(counter.value)
 }
@@ -456,7 +456,7 @@ machine entry() -> u32 {
 fn private_helper_summarizes_mutable_scalar_write_alongside_scalar_return() {
     let positive = r#"
 machine entry() -> u32 {
-    let mutable value: u32 = 9;
+    mutable value: u32 = 9;
     let ok: bool = reset_and_ok(@mutable value);
     require_both(ok, value)
 
@@ -544,7 +544,7 @@ requires all_pair(items)
 {}
 
 machine entry() {
-    let mutable data: [u32; 2] = [1u32, 2u32];
+    mutable data: [u32; 2] = [1u32, 2u32];
     for_each_pair::<clear_slot>(@mutable data);
     require_all_zero(@data);
 }

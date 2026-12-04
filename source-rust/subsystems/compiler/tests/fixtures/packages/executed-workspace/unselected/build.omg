@@ -3,7 +3,7 @@ use {omega}/language/core/program_image.omg as image;
 use {naming}/main.omg as backing;
 
 machine build(builder: @mutable BuildPlan) {
-    let mutable naming_dependency: DependencyDescription = |dependency|::from_source(Source::Git {
+    mutable naming_dependency: DependencyDescription = |dependency|::from_source(Source::Git {
         repository: "https://omega-source.invalid/catalog-helper.git",
         revision: "executed-build-fixture-v1",
         selection: PackageSelection::Root

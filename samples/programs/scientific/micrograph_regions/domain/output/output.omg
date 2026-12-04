@@ -79,7 +79,7 @@ reaches |process_authority|::StandardOutput terminates? {
         }
     }
     machine report(image: @|input|::Image, label: i32 in |numeric_policy|::Wrapping) terminates? {
-        let mutable measured: |regions|::Region;
+        mutable measured: |regions|::Region;
         |regions|::measure(image, label, @mutable measured);
         number(label); |console|::Console::write(" "); number(measured.area);
         |console|::Console::write(" "); number(measured.sum_x); |console|::Console::write("/"); number(measured.area);

@@ -5,6 +5,6 @@ machine first(part: @[u8]) -> u8 {
 }
 machine cut(source: @[u8], lo: u64, hi: u64) -> u8 requires hi <= source.length { first(@source[lo..hi]) }
 machine main() -> u8 {
-    let mutable buffer: Buffer; buffer.bytes[0] = 41; buffer.bytes[1] = 42; buffer.bytes[2] = 43;
+    mutable buffer: Buffer; buffer.bytes[0] = 41; buffer.bytes[1] = 42; buffer.bytes[2] = 43;
     cut(@buffer.bytes[..], 1, 2)
 }

@@ -80,7 +80,7 @@ public data MathematicalCertificate [copy] {
 }
 
 public machine cert_closed(term: u32, expected: u32) -> MathematicalCertificate terminates? {
-    let mutable c: MathematicalCertificate;
+    mutable c: MathematicalCertificate;
     c.term = term;
     c.expected = expected;
     c
@@ -92,8 +92,8 @@ machine dag_visit_root(
     root: u32,
     post_len: u32
 ) -> |sub|::TermRes terminates? {
-    let mutable st_h: [u32; 256];
-    let mutable st_l: [u8; 256]; // 0 = enter, 1 = leave
+    mutable st_h: [u32; 256];
+    mutable st_l: [u8; 256]; // 0 = enter, 1 = leave
     st_h[0] = root;
     st_l[0] = 0;
     walk(ks, @mutable st_h, @mutable st_l, 1, post_len)
@@ -505,7 +505,7 @@ public machine verify_mathematical_certificates(
     }
     machine step(ks: @mutable MathKernelState, certs: @mutable [MathematicalCertificate], i: u64, has_cached: bool, hits: u32, budget: @mutable |lvl|::Budget) -> BatchVerifyRes
     requires i < certs.length, i < 65535 terminates? {
-        let mutable cert: MathematicalCertificate = certs[i];
+        mutable cert: MathematicalCertificate = certs[i];
         let de: u8 = share_certificate_in_place(ks, @mutable cert);
         let slen: u32 = cert.sig_len;
         let clen: u32 = cert.ctx_len;
@@ -540,7 +540,7 @@ public machine verify_mathematical_certificates(
 
 // Compute the exact assumption closure bitmask of a MathematicalCertificate.
 public machine certificate_assumption_closure(ks: @MathKernelState, cert: @MathematicalCertificate) -> u64 terminates? {
-    let mutable roots: [u32; 18];
+    mutable roots: [u32; 18];
     let n: u32 = copy_roots(cert, @mutable roots);
     transition n <= 18 {
         true -> |sig|::judgment_assumption_closure(@ks.ta, @ks.sa, @roots[0..(n as u64)]),
@@ -578,7 +578,7 @@ public machine verify_quotient_scheme(
     ks: @mutable MathKernelState,
     budget: @mutable |lvl|::Budget
 ) -> u8 terminates? {
-    let mutable decls: [|tm|::Declaration; 64];
+    mutable decls: [|tm|::Declaration; 64];
     let n: u32 = |quot|::quotient_scheme(@mutable ks.la, @mutable ks.ta, @mutable decls);
     transition n == 20 {
         true -> run_q(ks, @decls, budget),
@@ -730,7 +730,7 @@ public machine math_decl_axiom(
     name_start: u32, name_len: u32,
     type_start: u32, type_len: u32
 ) -> MathDeclDesc terminates? {
-    let mutable d: MathDeclDesc = math_decl_empty();
+    mutable d: MathDeclDesc = math_decl_empty();
     d.kind = MATH_DECL_AXIOM;
     d.name_start = name_start;
     d.name_len = name_len;
@@ -744,7 +744,7 @@ public machine math_decl_theorem(
     type_start: u32, type_len: u32,
     body_start: u32, body_len: u32
 ) -> MathDeclDesc terminates? {
-    let mutable d: MathDeclDesc = math_decl_empty();
+    mutable d: MathDeclDesc = math_decl_empty();
     d.kind = MATH_DECL_THEOREM;
     d.name_start = name_start;
     d.name_len = name_len;
@@ -760,7 +760,7 @@ public machine math_decl_quotient(
     flags: u8,
     type_start: u32, type_len: u32
 ) -> MathDeclDesc terminates? {
-    let mutable d: MathDeclDesc = math_decl_empty();
+    mutable d: MathDeclDesc = math_decl_empty();
     d.kind = MATH_DECL_QUOTIENT;
     d.flags = flags;
     d.name_start = name_start;
@@ -774,7 +774,7 @@ public machine math_decl_proof_term(
     type_start: u32, type_len: u32,
     body_start: u32, body_len: u32
 ) -> MathDeclDesc terminates? {
-    let mutable d: MathDeclDesc = math_decl_empty();
+    mutable d: MathDeclDesc = math_decl_empty();
     d.kind = MATH_DECL_PROOF_TERM;
     d.type_start = type_start;
     d.type_len = type_len;
@@ -1042,7 +1042,7 @@ machine lower_expr_iter(
     pos0: u32,
     end: u32
 ) -> ExprRes terminates? {
-    let mutable st: ParseStack;
+    mutable st: ParseStack;
     st.sp = 0;
     parse_expr(ks, env, @mutable st, src, pos0, end)
 
@@ -1571,7 +1571,7 @@ public machine verify_math_decl_slice(
     machine start_walk(
         ks: @mutable MathKernelState, src: @[u8], decls: @[MathDeclDesc], budget: @mutable |lvl|::Budget
     ) -> MathVerifyResult terminates? {
-        let mutable env: MathNameEnv;
+        mutable env: MathNameEnv;
         walk(ks, @mutable env, src, decls, 0, budget)
     }
     machine walk(
@@ -1658,7 +1658,7 @@ public machine verify_math_decl_slice(
             ks: @mutable MathKernelState, env: @mutable MathNameEnv,
             d: MathDeclDesc, ty_h: u32, body_h: u32, budget: @mutable |lvl|::Budget
         ) -> u8 terminates? {
-            let mutable c: MathematicalCertificate = cert_closed(body_h, ty_h);
+            mutable c: MathematicalCertificate = cert_closed(body_h, ty_h);
             let de: u8 = share_certificate_in_place(ks, @mutable c);
             transition de == |lvl|::ERR_OK {
                 true -> {
@@ -1705,7 +1705,7 @@ public machine verify_math_decl_slice(
         requires nc <= 4 terminates? {
             let base: u32 = ks.sa.count;
             env_push_decl(env, d.name_start, d.name_len, base);
-            let mutable ctys: [u32; 4] = [0, 0, 0, 0];
+            mutable ctys: [u32; 4] = [0, 0, 0, 0];
             let ce: u8 = lower_ctor_loop(ks, env, src, d, 0, nc, @mutable ctys);
             transition ce == |lvl|::ERR_OK {
                 true -> ind_check(ks, d, base, nc, ind_ty, @ctys, budget),
@@ -1743,7 +1743,7 @@ public machine verify_math_decl_slice(
         requires nc <= 4 terminates? {
             let ind_tys: [u32; 1] = [ind_ty];
             let ctgts: [u32; 4] = [0, 0, 0, 0];
-            let mutable out_decls: [|tm|::Declaration; 64];
+            mutable out_decls: [|tm|::Declaration; 64];
             let n: u32 = |ind|::declare_mutual_inductive_family(
                 @mutable ks.la, @mutable ks.ta, @mutable ks.rs,
                 base, d.level_arity as u32, d.flags as u32,
@@ -1810,7 +1810,7 @@ public machine verify_math_decl_slice(
         machine pt_check(
             ks: @mutable MathKernelState, d: MathDeclDesc, ty_h: u32, body_h: u32, budget: @mutable |lvl|::Budget
         ) -> u8 terminates? {
-            let mutable c: MathematicalCertificate = cert_closed(body_h, ty_h);
+            mutable c: MathematicalCertificate = cert_closed(body_h, ty_h);
             let de: u8 = share_certificate_in_place(ks, @mutable c);
             transition de == |lvl|::ERR_OK {
                 true -> {
@@ -1834,8 +1834,8 @@ public machine verify_program_math_decls(
     src: @[u8],
     decls: @[MathDeclDesc]
 ) -> u8 terminates? {
-    let mutable ks: MathKernelState;
-    let mutable budget: |lvl|::Budget = |lvl|::budget_new(200000);
+    mutable ks: MathKernelState;
+    mutable budget: |lvl|::Budget = |lvl|::budget_new(200000);
     let r: MathVerifyResult = verify_math_decl_slice(@mutable ks, src, decls, @mutable budget);
     r.err
 }

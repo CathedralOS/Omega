@@ -5,7 +5,7 @@ machine copy_bytes(source: @[u8; 40], destination: @mutable [u8; 40]) {
 }
 machine main() crashes? Trap {
     let source: [u64; 7] = [17u64, 23u64, 42u64, 9u64, 50u64, 61u64, 53u64];
-    let mutable destination: [u64; 7] = [29u64, 0u64, 0u64, 0u64, 0u64, 0u64, 71u64];
+    mutable destination: [u64; 7] = [29u64, 0u64, 0u64, 0u64, 0u64, 0u64, 71u64];
     let bytes: @[u8; 40] = @source[1..5] as @[u8; 40];
     let output: @mutable [u8; 40] = @mutable destination[1..6] as @mutable [u8; 40];
     copy_bytes(bytes, output);

@@ -1514,9 +1514,9 @@ requires slot < 2 && remaining.values[slot] >= 4 && remaining.values[slot] <= 7
 machine entry(active: bool, second: bool) -> u64 {
     let amount: u64 = match active { true -> 4, false -> 7 };
     let slot: u64 = match second { true -> 1, false -> 0 };
-    let mutable direct: Remaining = Remaining { canary: 641, values: [amount, amount] };
+    mutable direct: Remaining = Remaining { canary: 641, values: [amount, amount] };
     let a: u64 = count(@mutable direct, slot);
-    let mutable returned: Remaining = input(amount);
+    mutable returned: Remaining = input(amount);
     let b: u64 = count(@mutable returned, slot);
     transition a == 641 && b == 641 { true -> 0, false -> 1 }
 }
@@ -1573,7 +1573,7 @@ HostedBody satisfies Hosted {
     machine perform(counter: @mutable u64, active: bool) crashes? Trap { let progress: Progress = match active { true -> Progress { outer: 1, inner: 2, canary: 641 }, false -> Progress { outer: 0, inner: 0, canary: 641 } }; count(counter, progress); }
 }
 machine entry() crashes? Trap {
-    let mutable counter: u64 = 3;
+    mutable counter: u64 = 3;
     Hosted::perform(@mutable counter, true);
     let traversed: bool = counter == 7;
     Hosted::perform(@mutable counter, false);

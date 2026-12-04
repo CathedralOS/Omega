@@ -83,7 +83,7 @@ terminates? {
         |text|::buf_push_bytes(buf, "use main.omg as app;\n\nmachine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Application { name: \"");
         |text|::buf_push_bytes(buf, pkg_name);
         |text|::buf_push_bytes(buf, "\" };\n    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);\n    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);\n    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);\n    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);\n    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);\n    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);\n}\n");
-        let mutable path_buf: |text|::TextBuf;
+        mutable path_buf: |text|::TextBuf;
         |text|::buf_clear(@mutable path_buf);
         |text|::buf_push_bytes(@mutable path_buf, dir_path);
         |text|::buf_push_bytes(@mutable path_buf, "/build.omg");
@@ -116,7 +116,7 @@ terminates? {
         |text|::buf_push_bytes(buf, "// Generated scale_files module.\n\n");
         append_machines(buf, base_fn, 0, per_file);
 
-        let mutable path_buf: |text|::TextBuf;
+        mutable path_buf: |text|::TextBuf;
         |text|::buf_clear(@mutable path_buf);
         |text|::buf_push_bytes(@mutable path_buf, dir_path);
         |text|::buf_push_bytes(@mutable path_buf, "/m");
@@ -165,11 +165,11 @@ terminates? {
     terminates? {
         |text|::buf_clear(buf);
         emit_uses(buf, 0, file_count);
-        |text|::buf_push_bytes(buf, "\nmachine main() terminates? {\n    let mutable acc: u64 = 0;\n");
+        |text|::buf_push_bytes(buf, "\nmachine main() terminates? {\n    mutable acc: u64 = 0;\n");
         emit_calls(buf, 0, file_count);
         |text|::buf_push_bytes(buf, "    let _done: bool = acc > 0;\n}\n");
 
-        let mutable path_buf: |text|::TextBuf;
+        mutable path_buf: |text|::TextBuf;
         |text|::buf_clear(@mutable path_buf);
         |text|::buf_push_bytes(@mutable path_buf, dir_path);
         |text|::buf_push_bytes(@mutable path_buf, "/main.omg");
@@ -243,7 +243,7 @@ terminates? {
         |text|::buf_push_bytes(buf, "use main.omg as app;\n\nmachine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Application { name: \"");
         |text|::buf_push_bytes(buf, pkg_name);
         |text|::buf_push_bytes(buf, "\" };\n    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);\n    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);\n    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);\n    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);\n    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);\n    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);\n}\n");
-        let mutable path_buf: |text|::TextBuf;
+        mutable path_buf: |text|::TextBuf;
         |text|::buf_clear(@mutable path_buf);
         |text|::buf_push_bytes(@mutable path_buf, dir_path);
         |text|::buf_push_bytes(@mutable path_buf, "/build.omg");
@@ -270,11 +270,11 @@ terminates? {
         emit_updates(buf, 0, live_count, 3);
         |text|::buf_push_bytes(buf, "        },\n        false -> {\n");
         emit_updates(buf, 0, live_count, 1);
-        |text|::buf_push_bytes(buf, "        }\n    };\n    let mutable acc: u64 = 0;\n");
+        |text|::buf_push_bytes(buf, "        }\n    };\n    mutable acc: u64 = 0;\n");
         emit_sums(buf, 0, live_count);
         |text|::buf_push_bytes(buf, "    acc\n}\n\nmachine main() terminates? {\n    let r1: u64 = join_kernel(true, false, 128);\n    let r2: u64 = join_kernel(false, true, 256);\n    let _ok: bool = r1 > 0 && r2 > 0;\n}\n");
 
-        let mutable path_buf: |text|::TextBuf;
+        mutable path_buf: |text|::TextBuf;
         |text|::buf_clear(@mutable path_buf);
         |text|::buf_push_bytes(@mutable path_buf, dir_path);
         |text|::buf_push_bytes(@mutable path_buf, "/main.omg");
@@ -290,7 +290,7 @@ terminates? {
     }
     machine step_decl(buf: @mutable |text|::TextBuf, i: u64, n: u64)
     requires n <= 64 && i < n terminates? {
-        |text|::buf_push_bytes(buf, "    let mutable v");
+        |text|::buf_push_bytes(buf, "    mutable v");
         |text|::buf_push_u64(buf, i);
         |text|::buf_push_bytes(buf, ": u64 = base + ");
         |text|::buf_push_u64(buf, i + 1);

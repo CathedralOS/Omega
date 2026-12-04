@@ -93,7 +93,7 @@ requires buffer.length == 38
 }
 
 public machine main() crashes? Trap {
-    let mutable bytes: [u8; 38];
+    mutable bytes: [u8; 38];
     bytes[0] = 3u8;
     bytes[1] = 4u8;
     bytes[2] = 5u8;
@@ -104,7 +104,7 @@ public machine main() crashes? Trap {
     let after_call: u64 = require_38(@bytes[..]);
 
     // Local initializer and assignment.
-    let mutable local_view: @[u8] = @bytes[..];
+    mutable local_view: @[u8] = @bytes[..];
     let from_local: u64 = require_38(local_view);
     local_view = @bytes[..];
     let from_assigned: u64 = require_38(local_view);
@@ -122,7 +122,7 @@ public machine main() crashes? Trap {
     let from_return: u64 = require_38(returned_shared);
 
     // Struct-field fixed array backing.
-    let mutable packet: Packet = Packet { .. };
+    mutable packet: Packet = Packet { .. };
     packet.bytes[0] = 1u8;
     packet.bytes[37] = 2u8;
     set_second(@mutable packet.bytes[..], 7u8);
@@ -138,7 +138,7 @@ public machine main() crashes? Trap {
     let from_ref: u64 = require_38(@shared_ref[..]);
 
     // Non-byte fixed arrays `[u32; 4]`.
-    let mutable words: [u32; 4] = [10u32, 20u32, 30u32, 40u32];
+    mutable words: [u32; 4] = [10u32, 20u32, 30u32, 40u32];
     set_word(@mutable words[..], 99u32);
     let word_sum: u64 = sum_words(@words[..]);
 
@@ -208,7 +208,7 @@ requires N > 0 && N < 1000
 }
 
 public machine main() crashes? Trap {
-    let mutable bytes: [u8; 5] = [1u8, 2u8, 3u8, 4u8, 5u8];
+    mutable bytes: [u8; 5] = [1u8, 2u8, 3u8, 4u8, 5u8];
     let b: u64 = check_bytes::<5>(@mutable bytes);
     let words: [u32; 3] = [7u32, 8u32, 9u32];
     let w: u64 = check_words::<3>(@words);
@@ -230,14 +230,14 @@ public machine main() crashes? Trap {
     for (name, main, expected_error) in [
         (
             "concrete-oob",
-            "public machine main() { let mutable bytes: [u8; 38]; let view: @[u8] = @bytes[..]; let _x: u8 = view[38]; }",
+            "public machine main() { mutable bytes: [u8; 38]; let view: @[u8] = @bytes[..]; let _x: u8 = view[38]; }",
             "cannot prove",
         ),
         (
             "short-subrange",
             "machine require_38(buffer: @[u8]) -> u64 requires buffer.length == 38 { buffer.length }
 public machine main() {
-    let mutable bytes: [u8; 38];
+    mutable bytes: [u8; 38];
     _ = require_38(@bytes[..37]);
 }",
             "cannot prove requires contract",
@@ -345,7 +345,7 @@ machine mut_length<T>(items: @mutable [T]) -> u64 {
     items.length
 }
 public machine main() crashes? Trap {
-    let mutable bytes: [u8; 6] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8];
+    mutable bytes: [u8; 6] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8];
     let words: [u32; 3] = [10u32, 20u32, 30u32];
     let a: u64 = length(@bytes[..]);
     let b: u64 = mut_length(@mutable bytes[..]);
@@ -388,7 +388,7 @@ public machine main() { let bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; _ = take(@byt
         (
             "call-mutable-bytes",
             "machine take(items: @mutable [u8]) -> u64 { items.length }
-public machine main() { let mutable bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; _ = take(@mutable bytes); }",
+public machine main() { mutable bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; _ = take(@mutable bytes); }",
             "@mutable array[..]",
         ),
         (
@@ -400,7 +400,7 @@ public machine main() { let words: [u32; 4] = [1u32, 2u32, 3u32, 4u32]; _ = take
         (
             "call-mutable-words",
             "machine take(items: @mutable [u32]) -> u64 { items.length }
-public machine main() { let mutable words: [u32; 4] = [1u32, 2u32, 3u32, 4u32]; _ = take(@mutable words); }",
+public machine main() { mutable words: [u32; 4] = [1u32, 2u32, 3u32, 4u32]; _ = take(@mutable words); }",
             "@mutable array[..]",
         ),
         (
@@ -423,7 +423,7 @@ public machine main() { let words: [u32; 4] = [1u32, 2u32, 3u32, 4u32]; _ = via(
         ),
         (
             "local-mutable-bytes",
-            "public machine main() { let mutable bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; let _view: @mutable [u8] = @mutable bytes; }",
+            "public machine main() { mutable bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; let _view: @mutable [u8] = @mutable bytes; }",
             "@mutable array[..]",
         ),
         (
@@ -438,7 +438,7 @@ public machine main() { let words: [u32; 4] = [1u32, 2u32, 3u32, 4u32]; _ = via(
         ),
         (
             "assign-shared-bytes",
-            "public machine main() { let bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; let mutable view: @[u8] = @bytes[..]; view = @bytes; }",
+            "public machine main() { let bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; mutable view: @[u8] = @bytes[..]; view = @bytes; }",
             "@array[..]",
         ),
         (
@@ -450,7 +450,7 @@ public machine main() { let bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; let _h: Holde
         (
             "field-mutable-bytes",
             "data Holder<'a> { view: @'a mutable [u8]; }
-public machine main() { let mutable bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; let _h: Holder = Holder { view: @mutable bytes }; }",
+public machine main() { mutable bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; let _h: Holder = Holder { view: @mutable bytes }; }",
             "@mutable array[..]",
         ),
         (
@@ -462,13 +462,13 @@ public machine main() { let bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; _ = bad(@byte
         (
             "return-mutable-bytes",
             "machine bad<'a>(bytes: @'a mutable [u8; 4]) -> @'a mutable [u8] { @mutable bytes }
-public machine main() { let mutable bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; _ = bad(@mutable bytes); }",
+public machine main() { mutable bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; _ = bad(@mutable bytes); }",
             "@mutable array[..]",
         ),
         (
             "state-transfer-mutable-bytes",
             "public machine main() {
-    let mutable bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    mutable bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
     transition { _ -> sink(@mutable bytes) }
     machine sink(items: @mutable [u8]) {}
 }",
@@ -495,12 +495,12 @@ fn fixed_array_view_access_discipline_rejects_mutable_upgrades() {
         (
             "bare-range-to-mut-param",
             "machine take(items: @mutable [u8]) {}
-public machine main() { let mutable bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; take(bytes[..]); }",
+public machine main() { mutable bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; take(bytes[..]); }",
             "lends only immutable access",
         ),
         (
             "bare-range-to-mut-local",
-            "public machine main() { let mutable bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; let _view: @mutable [u8] = bytes[..]; }",
+            "public machine main() { mutable bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; let _view: @mutable [u8] = bytes[..]; }",
             "lends only immutable access",
         ),
         (

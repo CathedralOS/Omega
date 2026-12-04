@@ -4,7 +4,7 @@ const WIDTH: u32 = 3u32;
 const FIRST: u8 = 40u8;
 
 machine main() -> u8 {
-    let mutable local: [u8; 3] = COPY;
+    mutable local: [u8; 3] = COPY;
     local[0] = 0u8;
     let original: [u8; 3] = TABLE;
     original[0] +% local[1]

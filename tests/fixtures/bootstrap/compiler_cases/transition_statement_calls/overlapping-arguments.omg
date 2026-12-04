@@ -1,6 +1,6 @@
 data Pair { value: u8; }
 machine touch(left: @mutable Pair, right: @Pair) { left.value = right.value; }
 machine main() -> u8 {
-    let mutable pair: Pair;
+    mutable pair: Pair;
     transition true { true -> { touch(@mutable pair, @pair); 42 }, _ -> 7 }
 }

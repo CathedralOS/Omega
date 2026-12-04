@@ -164,9 +164,9 @@ machine g1_direct_file_imports(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
 ) -> u8 terminates? {
-    let mutable pm: |psi|::PsiModule;
-    let mutable buf: |psi|::PsiBuffer;
-    let mutable st: |psi|::PsiExecState;
+    mutable pm: |psi|::PsiModule;
+    mutable buf: |psi|::PsiBuffer;
+    mutable st: |psi|::PsiExecState;
 
     // Positive 1: exact `samples/spec/packages/direct_file_imports` (`result()` -> 7, `main()` -> exit 0).
     let pos: [u8; 1217] = "language/core/numeric_conversion.omgm/value-cell.omgm/b.omgmain.omgpublic machine widen_u8_to_u32(value: u8) -> u32 { value as u32 }public data A [copy] { value: i32; } machine read(value: A) -> i32 { value.value }use m/value-cell.omg as cell; public data B { value: |cell|::A; }use m/value-cell.omg as cell; use m/b.omg; use {omega}/language/core/numeric_conversion.omg as numeric; data Read = machine(value: |cell|::A) -> i32 reaches none; data Reader [copy] { read: Read; } data cell { case Stored; case Supplied; } machine select_read(cell: Reader, kind: cell) -> Read { transition kind { cell::Stored -> |cell|::read, cell::Supplied -> cell.read } } machine supplied(value: |cell|::A) -> i32 { 9 } machine result() -> i32 { let item: |b|::B = |b|::B { value: |cell|::A { value: 7 } }; let cell: Reader = Reader { read: supplied }; let stored: Read = select_read(cell, cell::Stored); let alternate: Read = select_read(cell, cell::Supplied); transition alternate(item.value) == 9 && |numeric|::widen_u8_to_u32(7u8) == 7 { true -> stored(item.value), false -> 0 } } machine main() crashes? Trap { transition result() == 7 { true -> done(), _ -> bad() } machine done() {} machine bad() crashes Trap { crash Trap; } }";
@@ -264,9 +264,9 @@ machine g2_visibility_and_direct_deps(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
 ) -> bool terminates? {
-    let mutable pm: |psi|::PsiModule;
-    let mutable buf: |psi|::PsiBuffer;
-    let mutable st: |psi|::PsiExecState;
+    mutable pm: |psi|::PsiModule;
+    mutable buf: |psi|::PsiBuffer;
+    mutable st: |psi|::PsiExecState;
 
     let src: [u8; 562] = "midleafhelper.omgmid/api.omgapi.omgleaf.omgmain.omgmachine inner() -> u64 ensures result <= 100 { 5 }public machine val() -> u64 ensures result <= 100 { 10 }public machine val() -> u64 ensures result <= 100 { 20 } machine secret() -> u64 { 99 }public machine leaf_val() -> u64 { 7 }use helper.omg; use mid/api.omg; use {mid}/api.omg as dep_api; machine main() -> u64 { |helper|::inner() + |api|::val() + |dep_api|::val() }use {mid}/api.omg as dep_api; machine main() -> u64 { |dep_api|::secret() }use {leaf}/leaf.omg; machine main() -> u64 { |leaf|::leaf_val() }";
 
@@ -317,9 +317,9 @@ machine g3_public_addresses_across_moves(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
 ) -> bool terminates? {
-    let mutable pm: |psi|::PsiModule;
-    let mutable buf: |psi|::PsiBuffer;
-    let mutable st: |psi|::PsiExecState;
+    mutable pm: |psi|::PsiModule;
+    mutable buf: |psi|::PsiBuffer;
+    mutable st: |psi|::PsiExecState;
 
     let src: [u8; 266] = "impl/v1.omgimpl/v2.omga/api.omgb/api.omgmain.omgmachine helper() -> u64 { 42 }use impl/v1.omg; public machine answer() -> u64 { |v1|::helper() }use impl/v2.omg; public machine answer() -> u64 { |v2|::helper() }use a/api.omg; machine main() -> u64 { |api|::answer() }";
     let n_help: [u8; 6] = "helper";
@@ -384,9 +384,9 @@ machine g4_generated_file_imports(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
 ) -> bool terminates? {
-    let mutable pm: |psi|::PsiModule;
-    let mutable buf: |psi|::PsiBuffer;
-    let mutable st: |psi|::PsiExecState;
+    mutable pm: |psi|::PsiModule;
+    mutable buf: |psi|::PsiBuffer;
+    mutable st: |psi|::PsiExecState;
 
     let src: [u8; 437] = "base.omggen/val-calc.omgparser.omgmain.omg../escape.omggen\\bad.omggen/noextpublic machine base_val() -> u64 ensures result <= 100 { 10 }use base.omg; public machine step() -> u64 ensures result <= 200 { |base|::base_val() + 5 }use gen/val-calc.omg as calc; public machine parse() -> u64 ensures result <= 300 { |calc|::step() + 2 }use parser.omg; use gen/val-calc.omg as calc; machine main() -> u64 { |parser|::parse() + |calc|::step() }";
 

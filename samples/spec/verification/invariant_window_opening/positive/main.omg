@@ -9,7 +9,7 @@ machine shift(pair: @mutable Ordered) requires pair.hi < 100 {
     pair.lo = pair.lo + 10;
 }
 machine main() crashes? Trap {
-    let mutable pair: Ordered = Ordered { lo: 5, hi: 10 };
+    mutable pair: Ordered = Ordered { lo: 5, hi: 10 };
     shift(@mutable pair);
     transition pair.lo == 15 && pair.hi == 20 { true -> done(), false -> bad() }
     machine done() {}

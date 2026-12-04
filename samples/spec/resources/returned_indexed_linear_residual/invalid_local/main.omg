@@ -3,11 +3,12 @@
 const SEED_CODE: u64 = 8;
 data Seed [copy] { code: u64; }
 data Receipt [linear] dropped by drop_receipt { code: u64; }
-machine drop_receipt(mutable receipt: Receipt)
+machine drop_receipt(receipt: Receipt)
 requires receipt.code == 7
 {
-    receipt.code = 0;
-    let Receipt { code as _ } = move receipt;
+    mutable updated_receipt: Receipt = receipt;
+    updated_receipt.code = 0;
+    let Receipt { code as _ } = move updated_receipt;
 }
 data Pair { items: [Receipt; 2]; }
 machine issue(code: u64) -> Pair

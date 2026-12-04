@@ -19,13 +19,13 @@ machine select_dependency(builder: @mutable BuildPlan) {
 }
 
 machine selected_dependency(builder: @mutable BuildPlan) {
-    let mutable selected_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../executed_dependency_source_library" });
+    mutable selected_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../executed_dependency_source_library" });
     |dependency|::with_alias(@mutable selected_dependency, "selected");
     let selected_registration: DependencyRegistration = Build::dependency(builder, selected_dependency);
 }
 
 machine unselected_dependency(builder: @mutable BuildPlan) {
-    let mutable absent_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../must_not_be_acquired" });
+    mutable absent_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../must_not_be_acquired" });
     |dependency|::with_alias(@mutable absent_dependency, "absent");
     let absent_registration: DependencyRegistration = Build::dependency(builder, absent_dependency);
 }

@@ -3,4 +3,4 @@ data Other { value: u32; }
 data Holder { item: Cell; }
 domain Cell::Before requires self.value == 0;
 machine overwrite(item: @write Cell) requires item in Before { item.value = 1; }
-machine main() { let mutable h: Holder = Holder { item: Cell { value: 0 } }; overwrite(@write h.item); }
+machine main() { mutable h: Holder = Holder { item: Cell { value: 0 } }; overwrite(@write h.item); }

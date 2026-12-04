@@ -108,7 +108,7 @@ public machine construct(partition: @mutable |model|::Partition) terminates? {
         let b: f64 = 2.0 * (partition.site_y[other] - partition.site_y[index]);
         let c: f64 = partition.site_x[other] * partition.site_x[other] + partition.site_y[other] * partition.site_y[other]
             - partition.site_x[index] * partition.site_x[index] - partition.site_y[index] * partition.site_y[index];
-        let mutable output: |model|::Polygon;
+        mutable output: |model|::Polygon;
         let success: bool = clip(@partition.cells[index], @mutable output, a, b, c);
         partition.cells[index] = output;
         transition success {

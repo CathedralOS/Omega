@@ -365,7 +365,7 @@ public machine level_param_arity(la: @LevelArena, root: u16) -> u32 terminates? 
         }
     }
     machine run_walk(la: @LevelArena, root: u16) -> u32 terminates? {
-        let mutable stack: [u16; 64];
+        mutable stack: [u16; 64];
         stack[0] = root;
         walk(la, @mutable stack, 1, 0)
     }
@@ -477,7 +477,7 @@ machine norm_upsert(nl: @mutable NormalLevel, pid: u32, off: u64) terminates? {
 
 // Canonicalize a level into `NormalLevel` (exact port of Rust `normal_form`).
 public machine level_normalize(la: @LevelArena, root: u16) -> NormalLevel terminates? {
-    let mutable nl: NormalLevel;
+    mutable nl: NormalLevel;
     let r: u32 = root as u32;
     fill(la, @mutable nl, root, r);
     nl
@@ -512,8 +512,8 @@ public machine level_normalize(la: @LevelArena, root: u16) -> NormalLevel termin
         nl.param_len = 1;
     }
     machine run_norm(la: @LevelArena, nl: @mutable NormalLevel, root: u16) terminates? {
-        let mutable s_lvl: [u16; 64];
-        let mutable s_off: [u64; 64];
+        mutable s_lvl: [u16; 64];
+        mutable s_off: [u64; 64];
         s_lvl[0] = root;
         s_off[0] = 0;
         walk(la, nl, @mutable s_lvl, @mutable s_off, 1);
@@ -747,9 +747,9 @@ public machine level_instantiate(la: @mutable LevelArena, root: u16, args: @[u16
     }
     machine run_worklist(la: @mutable LevelArena, root: u16, args: @[u16]) -> LevelRes terminates? {
         // Work kind: 0 = Visit(handle), 1 = BuildSucc, 2 = BuildMax
-        let mutable w_kind: [u8; 64];
-        let mutable w_arg: [u16; 64];
-        let mutable vals: [u16; 64];
+        mutable w_kind: [u8; 64];
+        mutable w_arg: [u16; 64];
+        mutable vals: [u16; 64];
         w_kind[0] = 0;
         w_arg[0] = root;
         loop_w(la, @mutable w_kind, @mutable w_arg, @mutable vals, 1, 0, args)

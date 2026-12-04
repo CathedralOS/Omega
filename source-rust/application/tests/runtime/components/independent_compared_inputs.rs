@@ -86,8 +86,8 @@ fn a_wait_uses_the_order_of_its_own_resident_and_pivot() {
             .replace("sampled < pivot", wait_predicate)
             .replace("wait(@signal, pivot)", &format!("wait(@signal, {actual})"))
             .replace(
-                "{\n    let mutable",
-                &format!("{requirement} {{\n    let mutable"),
+                "{\n    mutable",
+                &format!("{requirement} {{\n    mutable"),
             )
             .replace("work(1, 4, 9);", &format!("work({example});"));
         project::write(&application, &[("main.omg", &source)]);

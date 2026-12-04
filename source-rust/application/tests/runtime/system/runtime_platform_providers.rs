@@ -186,12 +186,12 @@ machine semantic_entry(
     storage: |memory|::Extent in |memory|::Extent::Granted
 ) reaches |assembly|::MachineControl + |assembly|::InterruptControl + |assembly|::PortIo
 crashes? Abort {
-    let mutable masked_flags: u64 = 0u64;
+    mutable masked_flags: u64 = 0u64;
     asm clobbers r10, r15 {
         cli;
         pushfq masked_flags;
     }
-    let mutable unmasked_flags: u64 = 0u64;
+    mutable unmasked_flags: u64 = 0u64;
     asm clobbers r10, r15 {
         sti;
         pushfq unmasked_flags;
@@ -334,7 +334,7 @@ machine build(builder: @mutable BuildPlan) {{
         builder,
         |dependency|::from_source(Source::Path {{ location: "{system}" }}),
     );
-    let mutable dep: DependencyDescription = |dependency|::from_source(Source::Path {{ location: "dep" }});
+    mutable dep: DependencyDescription = |dependency|::from_source(Source::Path {{ location: "dep" }});
     |dependency|::with_alias(@mutable dep, "asm_dep");
     {reach_lines}
     Build::select_provider::<|firmware|::UefiPhysicalEntry, |app|::FirmwareBoot>(builder, uefi_x86_64);
