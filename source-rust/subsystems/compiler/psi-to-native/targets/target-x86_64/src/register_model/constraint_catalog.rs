@@ -1861,17 +1861,10 @@ pub fn x86_64_register_constraint_catalog(
         (
             X86_64_PACKED_FMA_F32X8_REG,
             vec![
-                allocatable(0, Access::UseDef, VECTOR256),
+                allocatable(0, Access::Use, VECTOR256),
                 allocatable(1, Access::Use, VECTOR256),
                 allocatable(2, Access::Use, VECTOR256),
-            ],
-        ),
-        (
-            X86_64_PACKED_HSUM_F32X8_TO_F32_REG,
-            vec![
-                allocatable(0, Access::Use, VECTOR256),
-                allocatable(1, Access::Def, VECTOR128),
-                super::early_clobber(allocatable(2, Access::Def, VECTOR128)),
+                allocatable(3, Access::Def, VECTOR256),
             ],
         ),
     ] {
@@ -1884,6 +1877,17 @@ pub fn x86_64_register_constraint_catalog(
             clobbers: Vec::new(),
         });
     }
+    constraints.push(RegisterInstructionConstraint {
+        id: RegisterConstraintId(0),
+        key: X86_64_PACKED_HSUM_F32X8_TO_F32_REG,
+        operands: vec![
+            allocatable(0, Access::Use, VECTOR256),
+            allocatable(1, Access::Def, VECTOR128),
+        ],
+        implicit_uses: Vec::new(),
+        implicit_defs: Vec::new(),
+        clobbers: xmm0_xmm1.clone(),
+    });
     constraints.push(RegisterInstructionConstraint {
         id: RegisterConstraintId(0),
         key: X86_64_VZEROUPPER,
