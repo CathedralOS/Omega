@@ -859,6 +859,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             214 -> applied_member_name()
             215 -> applied_member_tail()
             216 -> applied_member_operands()
+            217 -> suspension_suffix()
+            218 -> opaque_after_parameters()
             193 -> assembly_operand_tail()
             207 -> next_type_argument()
             208 -> value_argument_end()
@@ -894,6 +896,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             214 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedExpressionPathMember, source.len, source.len)
             215 -> incomplete_at_end()
             216 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedStaticArgument, source.len, source.len)
+            217 -> incomplete_at_end()
+            218 -> incomplete_at_end()
             208 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedStaticArgumentEnd, source.len, source.len)
             207 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedStaticArgument, source.len, source.len)
             206 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedPathMember, source.len, source.len)
@@ -2725,8 +2729,42 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine machine_header_blocks_identifier() {
         transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "blocks") {
             1 -> begin_block_clause()
+            _ -> header_suspends(0)
+        }
+    }
+    machine header_suspends(nested: i32) {
+        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "suspends") {
+            1 -> begin_suspend_clause()
+            _ -> other_header_effect(nested)
+        }
+    }
+    machine other_header_effect(nested: i32) {
+        transition nested {
+            1 -> explicit_state_crash_identifier()
             _ -> machine_header_terminates_identifier()
         }
+    }
+    machine begin_suspend_clause() {
+        self.machine_clause_start = self.scan.token_start;
+        self.machine_clause_first_member = self.member_count;
+        transition true { true -> admit_effect_member(217) }
+    }
+    machine suspension_suffix() {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Punctuation -> suspension_mark()
+            _ -> retain_effect_clause(OmegaMachineClauseKind::MustSuspend)
+        }
+    }
+    machine suspension_mark() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::Question -> possible_suspension()
+            _ -> retain_effect_clause(OmegaMachineClauseKind::MustSuspend)
+        }
+    }
+    machine possible_suspension() {
+        self.members[self.member_count - 1].end = self.scan.token_end;
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> retain_effect_clause(OmegaMachineClauseKind::MaySuspend) }
     }
     machine begin_block_clause() {
         self.machine_clause_start = self.scan.token_start;
@@ -3496,6 +3534,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition kind {
             OmegaMachineClauseKind::MayCrash -> current_machine_header_token()
             OmegaMachineClauseKind::MustCrash -> current_machine_header_token()
+            OmegaMachineClauseKind::MaySuspend -> resume_machine_header()
+            OmegaMachineClauseKind::MustSuspend -> current_machine_header_token()
             OmegaMachineClauseKind::Reaches -> current_machine_header_token()
             OmegaMachineClauseKind::EventualTermination -> resume_machine_header()
             OmegaMachineClauseKind::Blocks -> scan_semantic(113)
@@ -4139,7 +4179,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine explicit_state_block_identifier() {
         transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "blocks") {
             1 -> nested_block_clause()
-            _ -> explicit_state_crash_identifier()
+            _ -> header_suspends(1)
         }
     }
     machine explicit_state_crash_identifier() {
@@ -4649,6 +4689,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             self.scan.token_end, "reaches") == 1) ||
             (self.scan.span_equals(source, self.scan.token_start,
             self.scan.token_end, "blocks") == 1) ||
+            (self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "suspends") == 1) ||
             (self.scan.span_equals(source, self.scan.token_start,
             self.scan.token_end, "invokes") == 1) ||
             (self.scan.span_equals(source, self.scan.token_start,
@@ -11070,7 +11111,10 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
     machine finish_data_parameters() {
         self.mark_data_scope(self.static_parameters[self.data_first_parameter].name.start);
-        transition true { true -> scan_semantic(5) }
+        transition self.data_is_opaque {
+            1 -> scan_semantic(218)
+            _ -> scan_semantic(5)
+        }
     }
     machine finish_trait_static_parameters() {
         self.pending_trait.static_parameter_count = self.static_parameter_count - self.active_static_first;
@@ -11406,9 +11450,23 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
     machine opaque_punctuation() {
         transition self.scan.punctuation {
+            OmegaPunctuationKind::Less -> start_static_list(OmegaStaticParameterOwner::Data)
             OmegaPunctuationKind::Semicolon -> retain_data()
             OmegaPunctuationKind::LeftBracket -> begin_data_property()
             _ -> incomplete_root()
+        }
+    }
+    machine opaque_after_parameters() {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Punctuation -> opaque_after_parameters_punctuation()
+            _ -> incomplete_root()
+        }
+    }
+    machine opaque_after_parameters_punctuation() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::Less -> syntax_failure(OmegaParseDiagnosticCode::ExpectedStaticParameterEnd,
+                self.scan.token_start, self.scan.token_end)
+            _ -> opaque_punctuation()
         }
     }
     machine ordinary_data_header() {

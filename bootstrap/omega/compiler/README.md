@@ -135,10 +135,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,728,219 bytes with SHA-256
-`e6ced563e1cd8b37c0f210faa61aadcb17acd51c43c1db5627ca9e41d07e03e5`.
+The manifest materializes 1,730,735 bytes with SHA-256
+`f425e307f7f1e459a97cc47d5e0f910ade3ef5b620b92d8894390275333f4096`.
 The manifest itself is 10,563 bytes, SHA-256
-`13955df3a868943e9bf9d35892506d1f08ecbbba10a15003d35fc441af546e67`;
+`498cf476835dd23a601c155c881f3f5b5484024a5a4d4a9aef3e60ee2ec60c18`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -1004,6 +1004,11 @@ separate the cast from the comparison. A leading lifetime list
 belongs to its named constructor. Both closers in `>>` keep their own positions
 in type syntax. Generic layout and substitution still require resolution.
 [Type syntax tests](../../../tests/bootstrap/interpreted/omega-parser/main.epsilon)
+
+Machine, state and trait signatures retain `suspends` and `suspends?` as
+distinct clauses. Scalar construction reports incomplete at an unsupported
+suspension clause. Opaque data such as `ReadyActivation` uses the ordinary
+ordered lifetime, type and const parameter list before its multiplicity.
 
 In `Supply::<Role>::profile::<Handler>(storage)`, the receiver is the
 applied type `Supply<Role>`. The call selects `profile` and owns the single

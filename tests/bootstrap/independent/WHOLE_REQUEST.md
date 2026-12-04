@@ -89,6 +89,7 @@ Each row is the first Incomplete result on the complete request.
 | `b03651b9e14` | 1,411,421 | `core/access/access.omg:201`, the binder list on `view` |
 | `b59a9441fde` | 1,411,861 | `core/access/access.omg:209`, the intersection in `Granted & Resident<P, Source>` |
 | Epsilon source closure `a8e289da6ebe` | 1,412,570 | `core/access/access.omg:222`, the member selection after `ResourceProfileSupply::<Role>` |
+| `2339828e952` | 1,417,459 | `core/activation.omg:18`, the `suspends?` clause on the bodyless boundary machine |
 
 These runs produced zero tape bytes. A self-rebuild requires the successive
 compiler executions described below.
