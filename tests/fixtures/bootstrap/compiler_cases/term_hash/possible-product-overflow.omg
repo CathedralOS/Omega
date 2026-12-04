@@ -1,0 +1,1 @@
+machine f(a:u32,b:u32)->u32 {(a & 131071) * (b & 65535)} machine main()->u8 {42}

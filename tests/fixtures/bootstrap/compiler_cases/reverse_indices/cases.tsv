@@ -1,0 +1,12 @@
+strict-extent	exit	42
+inclusive-extent	exit	42
+ceiling-listed-first	exit	42
+kernel-unwind	exit	42
+reverse-index	exit	42
+inclusive-at-capacity	refuse	2
+different-upper-value	refuse	2
+stale-lower-value	refuse	2
+zero-length	refuse	2
+off-by-two	refuse	2
+stale-length	refuse	2
+wrong-length	refuse	2

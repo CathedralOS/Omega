@@ -1,0 +1,14 @@
+use {kernel}/term.omg;
+
+machine main() -> u8 terminates? {
+    let mutable arena: |term|::TermArena;
+    let zero: u32 = |term|::term_insert_node(@mutable arena, 0, 0, 0, 0, 0, 0, 0);
+    let tag_only: u32 = |term|::term_insert_node(@mutable arena, 1, 0, 0, 0, 0, 0, 0);
+    let all_low_bits: u32 = |term|::term_insert_node(@mutable arena, 255, 16383, 16383, 16383, 16383, 0, 0);
+    let mixed: u32 = |term|::term_insert_node(@mutable arena, 253, 4294967295, 1234567890, 32768, 1073741823, 0, 0);
+    // Each insertion must occupy the slot predicted for its five input words.
+    match (zero != 0 && (arena.hc_slots[0] as u32) == zero)
+        && (tag_only != 0 && (arena.hc_slots[37] as u32) == tag_only)
+        && (all_low_bits != 0 && (arena.hc_slots[9439] as u32) == all_low_bits)
+        && (mixed != 0 && (arena.hc_slots[13289] as u32) == mixed) { true -> 42, _ -> 7 }
+}
