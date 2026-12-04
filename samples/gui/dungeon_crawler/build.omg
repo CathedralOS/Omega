@@ -54,22 +54,24 @@ machine build(builder: @mutable BuildPlan) {
         import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "QueryPerformanceFrequency" }
     });
     // Linux x86-64 direct syscalls for X11 Unix socket + monotonic clock.
-    Build::bind_native::<|linux|::LinuxX11Syscall::socket>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 41 });
-    Build::bind_native::<|linux|::LinuxX11Syscall::connect>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 42 });
-    Build::bind_native::<|linux|::LinuxX11Syscall::read>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 0 });
-    Build::bind_native::<|linux|::LinuxX11Syscall::write_small>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 1 });
-    Build::bind_native::<|linux|::LinuxX11Syscall::write_strip>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 1 });
-    Build::bind_native::<|linux|::LinuxX11Syscall::ppoll>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 271 });
-    Build::bind_native::<|linux|::LinuxX11Syscall::close>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 3 });
-    Build::bind_native::<|linux|::LinuxX11Syscall::clock_gettime>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 228 });
+    Build::select_provider::<|linux|::LinuxX11Syscall, |linux|::LinuxX86X11>(builder, linux_x86_64);
+    Build::bind_native::<|linux|::LinuxX86X11Syscall::socket>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 41 });
+    Build::bind_native::<|linux|::LinuxX86X11Syscall::connect>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 42 });
+    Build::bind_native::<|linux|::LinuxX86X11Syscall::read>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 0 });
+    Build::bind_native::<|linux|::LinuxX86X11Syscall::write_small>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 1 });
+    Build::bind_native::<|linux|::LinuxX86X11Syscall::write_strip>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 1 });
+    Build::bind_native::<|linux|::LinuxX86X11Syscall::ppoll>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 271 });
+    Build::bind_native::<|linux|::LinuxX86X11Syscall::close>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 3 });
+    Build::bind_native::<|linux|::LinuxX86X11Syscall::clock_gettime>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 228 });
     // Linux arm64 direct syscalls (asm-generic table).
-    Build::bind_native::<|linux|::LinuxX11Syscall::socket>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 198 });
-    Build::bind_native::<|linux|::LinuxX11Syscall::connect>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 203 });
-    Build::bind_native::<|linux|::LinuxX11Syscall::read>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 63 });
-    Build::bind_native::<|linux|::LinuxX11Syscall::write_small>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 64 });
-    Build::bind_native::<|linux|::LinuxX11Syscall::write_strip>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 64 });
-    Build::bind_native::<|linux|::LinuxX11Syscall::ppoll>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 73 });
-    Build::bind_native::<|linux|::LinuxX11Syscall::close>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 57 });
-    Build::bind_native::<|linux|::LinuxX11Syscall::clock_gettime>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 113 });
+    Build::select_provider::<|linux|::LinuxX11Syscall, |linux|::LinuxArm64X11>(builder, linux_arm64);
+    Build::bind_native::<|linux|::LinuxArm64X11Syscall::socket>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 198 });
+    Build::bind_native::<|linux|::LinuxArm64X11Syscall::connect>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 203 });
+    Build::bind_native::<|linux|::LinuxArm64X11Syscall::read>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 63 });
+    Build::bind_native::<|linux|::LinuxArm64X11Syscall::write_small>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 64 });
+    Build::bind_native::<|linux|::LinuxArm64X11Syscall::write_strip>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 64 });
+    Build::bind_native::<|linux|::LinuxArm64X11Syscall::ppoll>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 73 });
+    Build::bind_native::<|linux|::LinuxArm64X11Syscall::close>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 57 });
+    Build::bind_native::<|linux|::LinuxArm64X11Syscall::clock_gettime>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 113 });
     builder.subsystem = Subsystem::Gui;
 }

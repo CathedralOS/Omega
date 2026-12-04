@@ -194,7 +194,40 @@ pub(super) fn validate_change(
             }
         }
         let establishment = change.establishments.iter().find(|row| row.domain == id);
+        // A cast never mints content (authority.md, "External roots and
+        // issuance"). When no conservation law of this machine names the
+        // projection, the cast can only be an attempt to introduce it: a
+        // verdict, not a gap in the checker.
+        let fresh = || -> Judged<()> {
+            Err(StructuralQualificationError {
+                machine,
+                detail: "fresh content needs an authorized introduction",
+                violation: Some(QualificationViolation::FreshContent(DeniedEstablishment {
+                    machine: places.machine.id,
+                    edge: change.edge,
+                    domain: declared.semantic_domain,
+                })),
+            })
+        };
+        let names_projection = || {
+            declared.content_projection.as_ref().is_some_and(|owner| {
+                places.machine.ensures.iter().any(|clause| {
+                    let Proposition::ContentConservation(law) = &clause.proposition else {
+                        return false;
+                    };
+                    let mut named = false;
+                    let _ = law.try_for_each_projection(|projection, _| {
+                        named |= projection == owner.identity;
+                        Ok::<(), ()>(())
+                    });
+                    named
+                })
+            })
+        };
         if conserved && establishment.is_some() {
+            if !names_projection() {
+                return fresh();
+            }
             return malformed(
                 machine,
                 "transferring conserved content cannot also introduce it",
@@ -249,6 +282,9 @@ pub(super) fn validate_change(
             }
         }
         if conserved && (subject != DisplayedSubject::Whole || !forwarded) {
+            if membership != Some(true) && !names_projection() {
+                return fresh();
+            }
             return malformed(
                 machine,
                 "a structural cast needs a proved transfer of this exact content projection",

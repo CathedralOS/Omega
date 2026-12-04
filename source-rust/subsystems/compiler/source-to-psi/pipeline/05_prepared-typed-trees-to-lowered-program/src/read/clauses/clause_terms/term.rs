@@ -1435,6 +1435,36 @@ impl Program<'_> {
                 .unfold_synthesized_comparison(id, scope, call, realization)
                 .map(ClauseTerm::Proposition);
         }
+        // A closed implementation's member, selected for a requirement that
+        // vouches for it, is the computation its body performs.
+        if matches!(usage, ClauseUse::Proposition)
+            && !self.mathematical
+            && let ExpressionNode::Call(call) = table.expression(expression)
+            && let Some(member) = self.realized_requirement_member(id, call)?
+        {
+            let source = table.source_span(expression);
+            let unfolded = self.unfold_machine(
+                id,
+                scope,
+                source,
+                table.expression_handles(call.arguments),
+                call,
+                member,
+            )?;
+            let term = self.within_clause_call(
+                id,
+                source,
+                unfolded,
+                true,
+                |program, callee, body, expected, actual_places| {
+                    let proposition = program.predicate_body(id, callee, body, expected)?;
+                    Self::rebind_clause_proposition(id, &proposition, actual_places)
+                        .map(ClauseTerm::Proposition)
+                },
+            )?;
+            self.record_realized_definition(id, member)?;
+            return Ok(term);
+        }
         let bodyless = match table.expression(expression) {
             ExpressionNode::Call(call) if !call.receiver.is_valid() => typed
                 .bodyless_machine_signature(call.target_symbol)

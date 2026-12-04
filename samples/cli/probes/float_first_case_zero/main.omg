@@ -9,8 +9,10 @@ data Holder [copy] { sample: Sample; ready: bool; }
 data Main { holder: Holder; hits: i32 in |numeric_policy|::Wrapping; }
 machine exercise(main: @mutable Main) {
     main.holder = Holder { ready: true, .. };
+    // Copy the flag before `main` is lent to `ready`.
+    let was_ready: bool = main.holder.ready;
     transition main.holder.sample {
-        Sample::Reading { value } -> ready(main, main.holder.ready),
+        Sample::Reading { value } -> ready(main, was_ready),
         _ -> bad(main)
     }
     machine ready(main: @mutable Main, was_ready: bool) {

@@ -507,6 +507,7 @@ pub(super) fn bind<'host>(
             emulates_allocation |= allocation::emulates_allocation(binding)?;
         }
     }
+    let linux_cmdline_cursor = std::sync::Arc::new(std::sync::Mutex::new(None));
     for slot in imports {
         if let Some(declaration) = instance.import(*slot)
             && let Some(adapter) = program_launch::ProgramLauncherImport::admit(
@@ -585,6 +586,21 @@ pub(super) fn bind<'host>(
                     &[][..],
                     TerminalRuntimeHostProvisions::borrowed_storage_layouts,
                 );
+                bind_admitted!(process::LinuxCommandLineImport::admit(
+                    program,
+                    declaration,
+                    binding,
+                    layouts,
+                    &context.guest_arguments,
+                    std::sync::Arc::clone(&linux_cmdline_cursor),
+                ));
+                bind_admitted!(process::MacosCommandLineImport::admit(
+                    program,
+                    declaration,
+                    binding,
+                    layouts,
+                    &context.guest_arguments,
+                ));
                 bind_admitted!(filesystem::linux::LinuxFilesystemImport::admit(
                     &context.filesystem,
                     program,

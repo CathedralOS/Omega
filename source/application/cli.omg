@@ -175,7 +175,8 @@ public machine validate_build_target(cfg: @BuildConfig, target: u8) -> u8 termin
 // --- `build.omg` Parser (`parse_build_file`) ---
 
 // Process one Build::* call at token `idx` (`Build` `::` `method`). Returns next token index or 0 on error.
-machine parse_build_call(src: @[u8], ts: @|lex|::TokenStream, idx: u64, cfg: @mutable BuildConfig, prov: @mutable |arena|::ProviderTable) -> u64 terminates? {
+machine parse_build_call(src: @[u8], ts: @|lex|::TokenStream, idx: u64, cfg: @mutable BuildConfig, prov: @mutable |arena|::ProviderTable) -> u64
+requires idx < 4096 terminates? {
     let s_bind: [u8; 4] = "bind";
     let s_sel: [u8; 15] = "select_provider";
     let s_nat: [u8; 11] = "bind_native";

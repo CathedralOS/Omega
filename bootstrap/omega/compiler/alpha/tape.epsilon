@@ -1057,3 +1057,25 @@ machine AlphaTapeBuffer::finalize(@mutable self) -> i32 {
         return self.fail_internal(self.length);
     }
 }
+
+// Place checked literal bytes behind a direct jump. Finalization uses these
+// bounds to distinguish instruction starts from embedded data.
+machine AlphaTapeBuffer::begin_literal_span(@mutable self, size: i32) -> i32 {
+    transition self.literal_span_count < 512 {
+        true -> reserve_span()
+        _ -> return self.fail_internal(self.literal_span_count)
+    }
+    machine reserve_span() {
+        let end: i32 = self.length + 9 + size;
+        transition (self.reserve(9 + size) == 1) && (self.emit_jump(12, end) == 1) {
+            true -> record(end)
+            _ -> return 0
+        }
+    }
+    machine record(end: i32) {
+        self.literal_starts[self.literal_span_count] = self.length;
+        self.literal_ends[self.literal_span_count] = end;
+        self.literal_span_count = self.literal_span_count + 1;
+        return 1;
+    }
+}

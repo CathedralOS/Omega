@@ -16,7 +16,8 @@ machine Main::main(@mutable self) {
         6 -> named(2)
         7 -> comparisons()
         8 -> compare_left_failure()
-        _ -> compare_right_failure()
+        9 -> compare_right_failure()
+        _ -> captured_locals()
     }
     machine normal() {
         let value: i32 = 0;
@@ -29,6 +30,18 @@ machine Main::main(@mutable self) {
         self.console.write_byte(no + yes);
         self.console.write_byte(self.count);
         self.console.exit_process(42);
+    }
+    machine captured_locals() {
+        let original: i32 = self.mark();
+        let copy: i32 = original;
+        let assigned: i32 = copy;
+        assigned = assigned + 6;
+        let snapshot: i32 = assigned;
+        assigned = 9;
+        self.console.write_byte(snapshot);
+        self.console.write_byte(copy);
+        self.console.write_byte(assigned);
+        self.console.exit_process(self.count);
     }
     machine fail_left() {
         self.console.write_byte(84);

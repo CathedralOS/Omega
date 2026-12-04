@@ -146,20 +146,19 @@ are not recurring loop invariants.
 
 ## Contract inputs and working values
 
-Contract parameter names refer to immutable logical inputs, while executable
-parameter bindings hold local working values initialized from those inputs. In
-`requires`, `ensures`, and declared crash-route guards, a by-value parameter
-name always means the supplied input, never the value later stored in its
-working binding. Marking a parameter `mutable`, reassigning it, or lending its
-storage to a mutating helper never rebinds the contract input, while executable
-code and guards inside the body observe the current working value.
+Machine parameters are always immutable logical inputs and never carry a
+`mutable` binding modifier in the signature (`mutable` in a signature appears
+only as exclusive borrow access `@mutable T`). In `requires`, `ensures`,
+declared crash-route guards, and executable body expressions alike, a by-value
+parameter name always denotes the exact supplied input. A body that wants a
+writable local copy of an owned by-value parameter declares a `mutable` local
+with a distinct name (`mutable current: u64 = position;`).
 
-For example, `result == position + step` relates the result to the supplied
-`position` and `step` even if the body increments a mutable `position`
-parameter: inputs 3 and 2 returning 5 satisfy it, just as if the body used a
-separate mutable local. Writing `old(position)` in that postcondition is also
-allowed for the by-value scalar and names the same input with no extra
-snapshot.
+For example, `result == position + step` relates the result directly to the
+immutable `position` and `step` inputs, while the body may copy `position` into
+a `mutable` local and increment that local. Writing `old(position)` in a
+postcondition is also allowed for a by-value scalar and names the same input
+with no extra snapshot.
 
 A reference input captures the supplied referent's identity, not a deep
 snapshot of reachable storage. In a postcondition, reading through that

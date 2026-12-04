@@ -1,7 +1,9 @@
-// Complete recursive Unit closure reproduction; no provider or entry acceptance.
-machine countdown(value: u64) {
+// Recursive Unit closure: `step` ends with a Unit call to `countdown`, which is a tail call.
+use {omega}/language/core/nat.omg;
+
+machine countdown(value: u64) terminates by value -> |nat|::Nat::Descending {
     transition value > 0 { true -> step(value), false -> done() }
-    machine step(value: u64) requires value > 0 { countdown(value - 1); }
+    machine step(value: u64) requires value > 0 terminates by value -> |nat|::Nat::Descending { countdown(value - 1); }
     machine done() {}
 }
 machine main() { countdown(3); }

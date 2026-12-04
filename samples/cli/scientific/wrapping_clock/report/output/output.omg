@@ -10,17 +10,18 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // avoids inventing a Utf8 proof for a mutable text carrier.
 public machine number(value: i64 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput
 crashes? Trap
+terminates?
 {
     let mutable digits: [i32 in |numeric_policy|::Wrapping; 19];
     transition value < 0 {
         true -> negative(@mutable digits, value),
         false -> fill(@mutable digits, 0 as i64 + |numeric_policy|::Wrapping, value)
     }
-    machine negative(digits: @mutable [i32 in |numeric_policy|::Wrapping; 19], value: i64 in |numeric_policy|::Wrapping) {
+    machine negative(digits: @mutable [i32 in |numeric_policy|::Wrapping; 19], value: i64 in |numeric_policy|::Wrapping) terminates? crashes? Trap {
         |console|::Console::write_byte(45);
         transition { _ -> fill(digits, 0 as i64 + |numeric_policy|::Wrapping, 0 - value) }
     }
-    machine fill(digits: @mutable [i32 in |numeric_policy|::Wrapping; 19], count: i64 in |numeric_policy|::Wrapping, value: i64 in |numeric_policy|::Wrapping) {
+    machine fill(digits: @mutable [i32 in |numeric_policy|::Wrapping; 19], count: i64 in |numeric_policy|::Wrapping, value: i64 in |numeric_policy|::Wrapping) terminates? crashes? Trap {
         transition count >= 0 && count < 19 {
             true -> append(digits, count, value),
             false -> invalid()
@@ -28,6 +29,8 @@ crashes? Trap
     }
     machine append(digits: @mutable [i32 in |numeric_policy|::Wrapping; 19], count: i64 in |numeric_policy|::Wrapping, value: i64 in |numeric_policy|::Wrapping)
     requires count >= 0 && count < 19
+    terminates?
+    crashes? Trap
     {
         let digit: i64 in |numeric_policy|::Wrapping = value % 10 + 48;
         digits[count as - |numeric_policy|::Wrapping] = |numeric_conversion|::narrow_i64_to_i32_trapping(digit as - |numeric_policy|::Wrapping) as i32 + |numeric_policy|::Wrapping;
@@ -36,7 +39,7 @@ crashes? Trap
             false -> drain(digits, count + 1)
         }
     }
-    machine drain(digits: @[i32 in |numeric_policy|::Wrapping; 19], count: i64 in |numeric_policy|::Wrapping) {
+    machine drain(digits: @[i32 in |numeric_policy|::Wrapping; 19], count: i64 in |numeric_policy|::Wrapping) terminates? {
         transition count > 0 && count <= 19 {
             true -> emit(digits, count - 1),
             false -> done()
@@ -44,19 +47,22 @@ crashes? Trap
     }
     machine emit(digits: @[i32 in |numeric_policy|::Wrapping; 19], index: i64 in |numeric_policy|::Wrapping)
     requires index >= 0 && index < 19
+    terminates?
+    crashes? Trap
     {
         |console|::Console::write_byte(digits[index as - |numeric_policy|::Wrapping] as - |numeric_policy|::Wrapping);
         transition { _ -> drain(digits, index) }
     }
     machine done() { }
-    machine invalid() { crash Trap; }
+    machine invalid() crashes Trap { crash Trap; }
 }
 
 public machine report(acquisition: @|model|::Acquisition) reaches |process_authority|::StandardOutput
 crashes? Trap
+terminates?
 {
     transition { _ -> row(acquisition, 0 as i64 + |numeric_policy|::Wrapping) }
-    machine row(acquisition: @|model|::Acquisition, index: i64 in |numeric_policy|::Wrapping) {
+    machine row(acquisition: @|model|::Acquisition, index: i64 in |numeric_policy|::Wrapping) terminates? crashes? Trap {
         transition index >= 0 && index < 16 && index < acquisition.count {
             true -> emit(acquisition, index),
             false -> summary(acquisition)
@@ -64,6 +70,8 @@ crashes? Trap
     }
     machine emit(acquisition: @|model|::Acquisition, index: i64 in |numeric_policy|::Wrapping)
     requires index >= 0 && index < 16
+    terminates?
+    crashes? Trap
     {
         |console|::Console::write("row "); number(acquisition.sequence[index as - |numeric_policy|::Wrapping]);
         |console|::Console::write(" raw "); number(acquisition.raw[index as - |numeric_policy|::Wrapping]);
@@ -73,7 +81,7 @@ crashes? Trap
         |console|::Console::write_line("");
         transition { _ -> row(acquisition, index + 1) }
     }
-    machine summary(acquisition: @|model|::Acquisition) {
+    machine summary(acquisition: @|model|::Acquisition) terminates? crashes? Trap {
         |console|::Console::write("wraps "); number(acquisition.wraps);
         |console|::Console::write(" dropped "); number(acquisition.dropped);
         |console|::Console::write_line("");

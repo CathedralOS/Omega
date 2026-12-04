@@ -499,7 +499,6 @@ blocks? {
     );
 }
 
-#[cfg(windows)]
 #[test]
 fn omega_run_passes_guest_arguments_after_double_dash() {
     let dir = TemporaryDirectory::create("run-guest-args", false).unwrap();
@@ -535,20 +534,58 @@ machine build(builder: @mutable BuildPlan) {
     _ = |dependency|::add(builder, system, @allowed[..]);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
 }
 "#,
     )
     .unwrap();
 
-    let output = run_omega(
+    // Windows target quotes arguments containing spaces.
+    let win = run_omega(
         root,
-        &["run", "build.omg", "--", "run", "--only", "two words"],
+        &[
+            "run",
+            "--target",
+            "windows_x86_64",
+            "build.omg",
+            "--",
+            "run",
+            "--only",
+            "two words",
+        ],
     );
-    assert!(output.status.success(), "{}", show(&output));
+    assert!(win.status.success(), "{}", show(&win));
     assert_eq!(
-        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&win.stdout),
         r#"omega-program.exe run --only "two words""#,
         "{}",
-        show(&output)
+        show(&win)
     );
+
+    // Linux and macOS targets join argv tokens via `/proc/self/cmdline` and `KERN_PROCARGS2`.
+    for target in ["linux_x86_64", "macos_arm64"] {
+        let out = run_omega(
+            root,
+            &[
+                "run",
+                "--target",
+                target,
+                "build.omg",
+                "--",
+                "run",
+                "--only",
+                "floor",
+            ],
+        );
+        assert!(out.status.success(), "target={target}: {}", show(&out));
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "omega-program run --only floor",
+            "target={target}: {}",
+            show(&out)
+        );
+    }
 }

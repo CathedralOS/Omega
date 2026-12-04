@@ -514,7 +514,7 @@ public machine bind_default_trait_args(
         }
     }
     machine step(spec: TraitDefaultSpec, i: u64, ec: u64, pc: u64, ea: [u32; 8], out: @mutable TraitBoundArgs) -> bool
-    requires pc <= 8, i < pc terminates? {
+    requires pc <= 8, i < pc, i < 8 terminates? {
         transition i < ec {
             true -> {
                 out.args[i] = ea[i];
@@ -524,7 +524,7 @@ public machine bind_default_trait_args(
         }
     }
     machine resolve_default(spec: TraitDefaultSpec, i: u64, ec: u64, pc: u64, ea: [u32; 8], out: @mutable TraitBoundArgs) -> bool
-    requires pc <= 8, i < pc terminates? {
+    requires pc <= 8, i < pc, i < 8 terminates? {
         let dk: u8 = spec.def_kind[i];
         transition dk == DEF_KIND_CONST {
             true -> {
@@ -535,7 +535,7 @@ public machine bind_default_trait_args(
         }
     }
     machine resolve_param(spec: TraitDefaultSpec, i: u64, ec: u64, pc: u64, ea: [u32; 8], out: @mutable TraitBoundArgs, dk: u8) -> bool
-    requires pc <= 8, i < pc terminates? {
+    requires pc <= 8, i < pc, i < 8 terminates? {
         let ref_idx: u64 = spec.def_val[i] as u64;
         // Requiring ref_idx < i prevents cycles and ensures the target is bound.
         transition dk == DEF_KIND_PARAM && ref_idx < i && ref_idx < 8 {
@@ -544,7 +544,7 @@ public machine bind_default_trait_args(
         }
     }
     machine copy_ref(spec: TraitDefaultSpec, i: u64, ec: u64, pc: u64, ea: [u32; 8], out: @mutable TraitBoundArgs, ref_idx: u64) -> bool
-    requires pc <= 8, i < pc, ref_idx < 8 terminates? {
+    requires pc <= 8, i < pc, i < 8, ref_idx < 8 terminates? {
         out.args[i] = out.args[ref_idx];
         walk(spec, i + 1, ec, pc, ea, out)
     }

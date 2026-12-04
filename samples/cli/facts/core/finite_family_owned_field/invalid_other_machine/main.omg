@@ -2,12 +2,25 @@
 // Expected exit: 0
 use {omega}/language/core/content.omg;
 use {omega}/language/core/drop.omg;
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
 
 data Units {}
 domain u64::StoredValue requires self >= 0 && self <= 1000;
 data Token [linear] dropped by drop_token { value: u64 in StoredValue; }
 machine drop_token(token: Token) { let Token { value as _ } = move token; }
-domain Token::Owned;
+domain Token::Owned access |layout|::IssuedBy<|reflect|::callable(TokenRoots::grant)>;
+// Fresh `Owned` content enters only through this admitted provider, which the Build selects.
+boundary trait TokenRoots {
+    machine grant(root: Token) -> Token
+    reaches none
+    ensures result in Owned;
+}
+TestTokenRoots satisfies TokenRoots {
+    machine grant(root: Token) -> Token
+    reaches none
+    { root }
+}
 machine Owned::content(token: @Token) -> |content|::CountedQuantity<Units>
 satisfies |content|::Content<Token, |content|::CountedQuantity<Units>>::project {
     |content|::CountedQuantity { magnitude: Nat::Succ { prev: Nat::Zero } }
@@ -49,7 +62,7 @@ requires width == 16 || width == 32
 {
     let packet: Packet = Packet {
         before: 17,
-        owned: Token { value: value } as +Owned,
+        owned: TokenRoots::grant(Token { value: value }) as +Owned,
         after: 23,
     };
     let result: u64 = read_packet(packet, width);

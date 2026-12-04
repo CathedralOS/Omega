@@ -166,6 +166,33 @@ impl<'a> Storage<'a> {
                 let Some(cell) =
                     self.captured_access_cell(references, tables, &access, (block, before))?
                 else {
+                    // A runtime selector names no fixed cell, but the walk
+                    // over reaching writes still finds what the selected
+                    // cell holds: a value written or read earlier in this
+                    // body, or the name a state's entry gives it. In a
+                    // looping machine, `boxes[s].count` read in a state
+                    // whose `requires` bounds it is that state's entry name.
+                    if self.interned(tables, &access.selected, concerns)?.is_some() {
+                        let mut budget = self.snapshot_budget();
+                        let reached = self.reaching(
+                            references,
+                            tables,
+                            Asked::Contents(&access.selected),
+                            (block, before),
+                            &mut budget,
+                            concerns,
+                        )?;
+                        if let Some((held, held_type)) =
+                            self.reached_scalar_term(tables, reached, concerns)?
+                            && held_type == result.scalar_type
+                            && !matches!(held_type, ScalarType::Callable(_))
+                        {
+                            return Ok(Some(Proposition::Equal(
+                                ScalarTerm::value(result.id, result.scalar_type),
+                                held,
+                            )));
+                        }
+                    }
                     return self.entry_input_read_equation(
                         references,
                         tables,
@@ -258,6 +285,34 @@ impl<'a> Storage<'a> {
         )))
     }
 
+    /// The storage a view established over a whole collection, such as
+    /// `@mutable partitions[..]`, selects with the same indices, followed
+    /// through each such view to the place it was formed from.
+    fn whole_view_source(&self, mut root: PlaceId, concerns: Construct) -> Checked<PlaceId> {
+        for _ in 0..8 {
+            let StructuralPlaceKind::OperationResult { producer, .. } =
+                self.root_kind(root, concerns)?
+            else {
+                break;
+            };
+            let next = match &self.operation(producer, concerns)?.kind {
+                OperationKind::EstablishElementView {
+                    source,
+                    region: terminal_psi::ElementViewRegion::WholeCollection,
+                    ..
+                }
+                | OperationKind::EstablishMutableElementView {
+                    source,
+                    region: terminal_psi::ElementViewRegion::WholeCollection,
+                    ..
+                } if source.path.is_empty() => source.place,
+                _ => break,
+            };
+            root = next;
+        }
+        Ok(root)
+    }
+
     /// Relate an executed runtime-indexed read of an unchanged input to the
     /// logical `StructuralRead` observation over that input. This runs after
     /// the read's own bounds and readable-access obligations, and yields
@@ -336,12 +391,23 @@ impl<'a> Storage<'a> {
         } else {
             EntryContents::MaybeWritten
         };
-        let rebased = Lineage {
+        let mut rebased = Lineage {
             root: source,
             segments: leaf.segments.clone(),
         };
+        if let Some(term) = self.entry_read(tables, &rebased, &[], result_type, source_contents) {
+            return Ok(Some(Proposition::Equal(
+                ScalarTerm::value(result_id, result_type),
+                term,
+            )));
+        }
+        // A local reborrow, as `output = @mutable partitions[..]`, reads the
+        // input's own cells: `output[selected].count` is
+        // `partitions[selected].count` while no write can reach that cell.
+        // Only a view of the whole collection keeps each element's index.
+        rebased.root = self.whole_view_source(rebased.root, concerns)?;
         Ok(self
-            .entry_read(tables, &rebased, &[], result_type, source_contents)
+            .unwritten_entry_observation(tables, &rebased, result_type, point, concerns)?
             .map(|term| Proposition::Equal(ScalarTerm::value(result_id, result_type), term)))
     }
 
@@ -689,6 +755,7 @@ impl<'a> Storage<'a> {
                 | OperationKind::ElementViewRead { .. }
                 | OperationKind::ScalarStructuralField { .. }
                 | OperationKind::BooleanStructuralField { .. }
+                | OperationKind::AtomicAccess { .. }
         ) {
             return Ok(Vec::new());
         }
@@ -1449,6 +1516,55 @@ impl<'a> Storage<'a> {
                 _ => Ok(None),
             };
         };
+        if let (ScalarType::Integer(from), ScalarType::Integer(to)) = (*stored_scalar, result_type)
+            && from != to
+            && !from.is_address()
+            && !to.is_address()
+            && from.bits().is_some()
+            && from.bits() == to.bits()
+        {
+            // An equal-width integer view reads the held value itself
+            // whenever that value fits the view's carrier.
+            let underlying = Lineage {
+                root: single.root,
+                segments: prefix.to_vec(),
+            };
+            let mut budget = self.snapshot_budget();
+            let reached = self.reaching(
+                references,
+                tables,
+                Asked::Contents(&underlying),
+                point,
+                &mut budget,
+                concerns,
+            )?;
+            let Some((held, held_type)) = self.reached_scalar_term(tables, reached, concerns)?
+            else {
+                return Ok(None);
+            };
+            if held_type != *stored_scalar {
+                return Ok(None);
+            }
+            let cast = ScalarTerm::IntegerExactCast {
+                source_type: from,
+                target_type: to,
+                operand: Box::new(held),
+            };
+            let Ok(Some(goal)) = terminal_semantics::CanonicalScalarGoal::for_term(&cast) else {
+                return Ok(None);
+            };
+            let Ok(fits) = goal.kernel_proposition() else {
+                return Ok(None);
+            };
+            let equal = Proposition::Equal(ScalarTerm::value(result_id, result_type), cast);
+            return Ok(Some(Proposition::Disjunction(vec![
+                Proposition::Conjunction(vec![fits.clone(), equal]),
+                Proposition::Implication {
+                    premise: Box::new(fits),
+                    conclusion: Box::new(Proposition::Falsehood),
+                },
+            ])));
+        }
         let Some(pair) =
             terminal_semantics::ScalarRepresentationViewPair::classify(*stored_scalar, result_type)
         else {

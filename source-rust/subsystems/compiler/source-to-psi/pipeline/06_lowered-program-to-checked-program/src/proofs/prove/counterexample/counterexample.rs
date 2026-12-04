@@ -1,11 +1,30 @@
 //! A concrete counterexample can stop an unsuccessful proof search. It
 //! supplies no evidence for a contract or for an unreachable-arm warning.
 
+mod known_bits;
 mod ranges;
 
 use super::*;
 use ranges::{Interval, Seed};
 use terminal_semantics::inhabitation::{known_predicate_with_literals, known_scalar_literal_with};
+
+/// One concrete scalar execution of a private helper machine: when every
+/// formal in `lowered.parameters` receives `arguments[i]`, the helper reaches
+/// a normal exit and returns `result`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ResultWitness {
+    pub(crate) arguments: Vec<ScalarTerm>,
+    pub(crate) result: ScalarTerm,
+}
+
+/// One direct call site inside a caller machine whose callee has proved
+/// concrete return witnesses.
+#[derive(Debug, Clone)]
+pub(crate) struct CallResultWitness {
+    pub(crate) result: ValueId,
+    pub(crate) actuals: Vec<ValueId>,
+    pub(crate) witnesses: Vec<ResultWitness>,
+}
 
 fn goal_violating_endpoint(goal: &Proposition) -> Option<(ValueId, ScalarTerm)> {
     let (subject, literal, direction) = match goal {
@@ -40,12 +59,25 @@ fn goal_violating_endpoint(goal: &Proposition) -> Option<(ValueId, ScalarTerm)> 
 }
 
 impl Prover<'_> {
+    /// A counterexample replays every checked equality a value has, including
+    /// the compound ones an arrival supplies (`arrival_equations`), so a
+    /// nested machine's guard over `b * 20 + a` computes the same index as
+    /// its caller. The search still validates each assignment against the
+    /// original premises before reporting it.
+    fn counterexample_equations(&self) -> &[usize] {
+        if self.arrival_equations.is_empty() {
+            &self.equations
+        } else {
+            &self.arrival_equations
+        }
+    }
+
     pub(super) fn has_scalar_counterexample(&self, goal: &Proposition) -> bool {
         let falsifies = |assigned: &dyn Fn(ValueId) -> Option<ScalarTerm>| {
             (known_predicate_with_literals(goal, assigned) == Some(false)).then_some(())
         };
         if [false, true].into_iter().any(|upper| {
-            self.observe_scalar_assignment(upper, &[], None, falsifies)
+            self.observe_scalar_assignment(upper, &[], &[], falsifies)
                 .is_some()
         }) {
             return true;
@@ -53,7 +85,7 @@ impl Prover<'_> {
         let seeds = self.integer_seeds();
         if !seeds.is_empty()
             && [false, true].into_iter().any(|upper| {
-                self.observe_scalar_assignment(upper, &seeds, None, falsifies)
+                self.observe_scalar_assignment(upper, &seeds, &[], falsifies)
                     .is_some()
             })
         {
@@ -61,8 +93,13 @@ impl Prover<'_> {
         }
         if let Some(endpoint) = goal_violating_endpoint(goal)
             && [false, true].into_iter().any(|upper| {
-                self.observe_scalar_assignment(upper, &seeds, Some(endpoint.clone()), falsifies)
-                    .is_some()
+                self.observe_scalar_assignment(
+                    upper,
+                    &seeds,
+                    std::slice::from_ref(&endpoint),
+                    falsifies,
+                )
+                .is_some()
             })
         {
             return true;
@@ -78,7 +115,7 @@ impl Prover<'_> {
                 .then_some(())
         };
         if [false, true].into_iter().any(|upper| {
-            self.observe_scalar_assignment(upper, &[], None, falsifies)
+            self.observe_scalar_assignment(upper, &[], &[], falsifies)
                 .is_some()
         }) {
             return true;
@@ -86,14 +123,18 @@ impl Prover<'_> {
         let seeds = self.integer_seeds();
         !seeds.is_empty()
             && [false, true].into_iter().any(|upper| {
-                self.observe_scalar_assignment(upper, &seeds, None, falsifies)
+                self.observe_scalar_assignment(upper, &seeds, &[], falsifies)
                     .is_some()
             })
     }
 
     /// An input assignment can refute an obligation when every value it observes
-    /// follows from machine parameters and exact operation equations. A missing
-    /// call result, storage read or arrival cannot be supplied by guessing it.
+    /// follows from machine parameters, the storage they lend at invocation
+    /// entry, and exact operation equations. A caller chooses what a borrowed
+    /// record holds on entry as freely as a scalar argument, so a guard over
+    /// `main.b * 20 + main.a` is refuted the same way as one over `b * 20 + a`.
+    /// A call result, a later storage read or an arrival counts only when a
+    /// checked equality fixes it from those inputs; none is guessed.
     pub(crate) fn has_input_counterexample(
         &self,
         goal: &Proposition,
@@ -102,7 +143,9 @@ impl Prover<'_> {
         let mut determined = self.definitions.like(false);
         let is_determined = |rows: &ValueRows<bool>, id| {
             !unreached.contains(&id)
-                && (rows.get(id) == Some(&true) || self.values.is_scalar_input(id))
+                && (rows.get(id) == Some(&true)
+                    || self.values.is_scalar_input(id)
+                    || self.values.is_entry_storage_content(id))
         };
         // Copies into local storage and predicate-free join/policy aliases can
         // occur on either side of the operation that uses them. Iterate to a
@@ -110,7 +153,7 @@ impl Prover<'_> {
         let mut changed = true;
         while changed {
             changed = false;
-            for &index in &self.equations {
+            for &index in self.counterexample_equations() {
                 let fact = &self.facts[index];
                 let Some((left, right)) = fact.proposition().as_equal() else {
                     continue;
@@ -122,11 +165,10 @@ impl Prover<'_> {
                     if unreached.contains(id) || determined.get(*id) == Some(&true) {
                         continue;
                     }
-                    let allowed = fact.axiom.is_some()
-                        || self.values.is_storage_content(*id)
-                        || self.values.is_block_parameter(*id);
-                    if allowed
-                        && term.visit_value_ids(|input| is_determined(&determined, input))
+                    // A checked equality fixes its subject whatever produced
+                    // it, including a call result its callee's guarantee pins
+                    // (`ensures result == a`).
+                    if term.visit_value_ids(|input| is_determined(&determined, input))
                         && let Some(slot) = determined.get_mut(*id)
                     {
                         *slot = true;
@@ -152,7 +194,7 @@ impl Prover<'_> {
             (known_predicate_with_literals(goal, assigned) == Some(false)).then_some(())
         };
         if [false, true].into_iter().any(|upper| {
-            self.observe_scalar_assignment(upper, &bounds, None, falsifies)
+            self.observe_scalar_assignment(upper, &bounds, &[], falsifies)
                 .is_some()
         }) {
             return true;
@@ -168,7 +210,7 @@ impl Prover<'_> {
                         false,
                         &bounds,
                         |index| mask & (1usize << index) != 0,
-                        None,
+                        &[],
                         falsifies,
                     )
                     .is_some()
@@ -184,13 +226,206 @@ impl Prover<'_> {
                             base_upper,
                             &bounds,
                             |index| base_upper ^ (index == flip),
-                            None,
+                            &[],
                             falsifies,
                         )
                         .is_some()
                     {
                         return true;
                     }
+                }
+            }
+        }
+        false
+    }
+
+    /// Collect concrete `(arguments -> result)` executions proved reachable at
+    /// one normal exit of a scalar-parameter helper machine. Every value the
+    /// exit's assumptions and axioms observe must follow from the helper's
+    /// scalar inputs so no internal call or storage read is guessed.
+    pub(crate) fn collect_exit_witnesses(
+        &self,
+        parameters: &[ValueId],
+        result: ValueId,
+        unreached: &[ValueId],
+    ) -> Vec<ResultWitness> {
+        let mut determined = self.definitions.like(false);
+        let is_determined = |rows: &ValueRows<bool>, id| {
+            !unreached.contains(&id)
+                && (rows.get(id) == Some(&true) || self.values.is_scalar_input(id))
+        };
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for &index in self.counterexample_equations() {
+                let fact = &self.facts[index];
+                let Some((left, right)) = fact.proposition().as_equal() else {
+                    continue;
+                };
+                for (subject, term) in [(left, right), (right, left)] {
+                    let ScalarTerm::Value { id, .. } = subject else {
+                        continue;
+                    };
+                    if unreached.contains(id) || determined.get(*id) == Some(&true) {
+                        continue;
+                    }
+                    if term.visit_value_ids(|input| is_determined(&determined, input))
+                        && let Some(slot) = determined.get_mut(*id)
+                    {
+                        *slot = true;
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if !is_determined(&determined, result)
+            || !parameters.iter().all(|&p| is_determined(&determined, p))
+            || !self.assumptions.iter().chain(self.axioms).all(|p| {
+                let mut grounded = true;
+                p.visit_value_ids(|id| grounded &= is_determined(&determined, id)) && grounded
+            })
+        {
+            return Vec::new();
+        }
+        let seeds = self.integer_seeds();
+        let mut witnesses = Vec::new();
+        let observe = |assigned: &dyn Fn(ValueId) -> Option<ScalarTerm>| {
+            let arguments = parameters
+                .iter()
+                .map(|&p| assigned(p))
+                .collect::<Option<Vec<_>>>()?;
+            let returned = assigned(result)?;
+            Some(ResultWitness {
+                arguments,
+                result: returned,
+            })
+        };
+        for upper in [false, true] {
+            if let Some(witness) = self.observe_scalar_assignment(upper, &seeds, &[], observe)
+                && !witnesses.contains(&witness)
+            {
+                witnesses.push(witness);
+            }
+        }
+        if witnesses.is_empty() {
+            for upper in [false, true] {
+                if let Some(witness) = self.observe_scalar_assignment(upper, &[], &[], observe)
+                    && !witnesses.contains(&witness)
+                {
+                    witnesses.push(witness);
+                }
+            }
+        }
+        witnesses
+    }
+
+    /// Extend `has_input_counterexample` to direct calls of scalar-parameter
+    /// private helpers whose concrete `(arguments -> result)` executions were
+    /// witnessed during local result summarization. Pinning a call's actuals
+    /// and return value to a witnessed execution and replaying every premise
+    /// and axiom of the caller is sound: any surviving assignment executes
+    /// the caller to this obligation and violates `goal`.
+    pub(crate) fn has_input_counterexample_with_calls(
+        &self,
+        goal: &Proposition,
+        unreached: &[ValueId],
+        call_witnesses: &[CallResultWitness],
+    ) -> bool {
+        if self.has_input_counterexample(goal, unreached) {
+            return true;
+        }
+        if call_witnesses.is_empty() {
+            return false;
+        }
+        let mut mentioned = Vec::new();
+        for p in self.assumptions.iter().chain(self.axioms).chain([goal]) {
+            p.visit_value_ids(|id| {
+                if !mentioned.contains(&id) {
+                    mentioned.push(id);
+                }
+            });
+        }
+        let bounds = self.integer_seeds();
+        let falsifies = |assigned: &dyn Fn(ValueId) -> Option<ScalarTerm>| {
+            (known_predicate_with_literals(goal, assigned) == Some(false)).then_some(())
+        };
+        for call in call_witnesses {
+            if !mentioned.contains(&call.result) {
+                continue;
+            }
+            let mut determined = self.definitions.like(false);
+            if let Some(slot) = determined.get_mut(call.result) {
+                *slot = true;
+            }
+            let is_determined = |rows: &ValueRows<bool>, id| {
+                (id == call.result || !unreached.contains(&id))
+                    && (rows.get(id) == Some(&true)
+                        || self.values.is_scalar_input(id)
+                        || self.values.is_entry_storage_content(id))
+            };
+            let mut changed = true;
+            while changed {
+                changed = false;
+                for &index in self.counterexample_equations() {
+                    let fact = &self.facts[index];
+                    let Some((left, right)) = fact.proposition().as_equal() else {
+                        continue;
+                    };
+                    for (subject, term) in [(left, right), (right, left)] {
+                        let ScalarTerm::Value { id, .. } = subject else {
+                            continue;
+                        };
+                        if (*id != call.result && unreached.contains(id))
+                            || determined.get(*id) == Some(&true)
+                        {
+                            continue;
+                        }
+                        if term.visit_value_ids(|input| is_determined(&determined, input))
+                            && let Some(slot) = determined.get_mut(*id)
+                        {
+                            *slot = true;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            if !self
+                .assumptions
+                .iter()
+                .chain(self.axioms)
+                .chain([goal])
+                .all(|p| {
+                    let mut grounded = true;
+                    p.visit_value_ids(|id| grounded &= is_determined(&determined, id)) && grounded
+                })
+            {
+                continue;
+            }
+            for witness in &call.witnesses {
+                if call.actuals.len() != witness.arguments.len() {
+                    continue;
+                }
+                let mut forced = Vec::with_capacity(call.actuals.len() + 1);
+                forced.push((call.result, witness.result.clone()));
+                let mut consistent = true;
+                for (&actual, value) in call.actuals.iter().zip(&witness.arguments) {
+                    if let Some((_, existing)) = forced.iter().find(|(id, _)| *id == actual) {
+                        if existing != value {
+                            consistent = false;
+                            break;
+                        }
+                    } else {
+                        forced.push((actual, value.clone()));
+                    }
+                }
+                if !consistent {
+                    continue;
+                }
+                if [false, true].into_iter().any(|upper| {
+                    self.observe_scalar_assignment(upper, &bounds, &forced, falsifies)
+                        .is_some()
+                }) {
+                    return true;
                 }
             }
         }
@@ -219,16 +454,12 @@ impl Prover<'_> {
         // A low value for the subject can require high values for its peers.
         let mut models = [false, true].map(|upper| {
             let endpoint = range.endpoint(upper).compact()?;
-            let ordinary = self.observe_scalar_assignment(upper, &seeds, None, observe);
+            let ordinary = self.observe_scalar_assignment(upper, &seeds, &[], observe);
             if ordinary == Some(endpoint) {
                 return ordinary;
             }
-            let crossed = self.observe_scalar_assignment(
-                !upper,
-                &seeds,
-                Some((id, ScalarTerm::integer(integer, endpoint).ok()?)),
-                observe,
-            );
+            let forced = [(id, ScalarTerm::integer(integer, endpoint).ok()?)];
+            let crossed = self.observe_scalar_assignment(!upper, &seeds, &forced, observe);
             let farther = if upper {
                 Ordering::Greater
             } else {
@@ -253,16 +484,10 @@ impl Prover<'_> {
                 let Ok(literal) = ScalarTerm::integer(integer, candidate) else {
                     continue;
                 };
+                let forced = [(id, literal)];
                 let hit = self
-                    .observe_scalar_assignment(false, &seeds, Some((id, literal.clone())), observe)
-                    .or_else(|| {
-                        self.observe_scalar_assignment(
-                            true,
-                            &seeds,
-                            Some((id, literal.clone())),
-                            observe,
-                        )
-                    });
+                    .observe_scalar_assignment(false, &seeds, &forced, observe)
+                    .or_else(|| self.observe_scalar_assignment(true, &seeds, &forced, observe));
                 if let Some(found) = hit {
                     if models[0].is_none_or(|v| integer.compare(found, v) == Some(Ordering::Less)) {
                         models[0] = Some(found);
@@ -288,16 +513,10 @@ impl Prover<'_> {
                 let Ok(literal) = ScalarTerm::integer(integer, candidate) else {
                     continue;
                 };
+                let forced = [(id, literal)];
                 let hit = self
-                    .observe_scalar_assignment(true, &seeds, Some((id, literal.clone())), observe)
-                    .or_else(|| {
-                        self.observe_scalar_assignment(
-                            false,
-                            &seeds,
-                            Some((id, literal.clone())),
-                            observe,
-                        )
-                    });
+                    .observe_scalar_assignment(true, &seeds, &forced, observe)
+                    .or_else(|| self.observe_scalar_assignment(false, &seeds, &forced, observe));
                 if let Some(found) = hit {
                     if models[1]
                         .is_none_or(|v| integer.compare(found, v) == Some(Ordering::Greater))
@@ -318,10 +537,10 @@ impl Prover<'_> {
         &self,
         upper: bool,
         seeds: &[Seed],
-        subject_endpoint: Option<(ValueId, ScalarTerm)>,
+        forced: &[(ValueId, ScalarTerm)],
         observe: impl FnOnce(&dyn Fn(ValueId) -> Option<ScalarTerm>) -> Option<T>,
     ) -> Option<T> {
-        self.observe_scalar_assignment_masked(upper, seeds, |_| upper, subject_endpoint, observe)
+        self.observe_scalar_assignment_masked(upper, seeds, |_| upper, forced, observe)
     }
 
     fn observe_scalar_assignment_masked<T>(
@@ -329,7 +548,7 @@ impl Prover<'_> {
         upper: bool,
         seeds: &[Seed],
         seed_upper: impl Fn(usize) -> bool,
-        subject_endpoint: Option<(ValueId, ScalarTerm)>,
+        forced: &[(ValueId, ScalarTerm)],
         observe: impl FnOnce(&dyn Fn(ValueId) -> Option<ScalarTerm>) -> Option<T>,
     ) -> Option<T> {
         // Extremal free scalars often survive a chain of exclusions. A
@@ -345,12 +564,16 @@ impl Prover<'_> {
                 *slot = true;
             }
         }
-        for &index in &self.equations {
+        for &index in self.counterexample_equations() {
             if let Some((left, right)) = self.facts[index].proposition().as_equal() {
                 for subject in [left, right] {
+                    // What a borrowed record holds at invocation entry is
+                    // an input: the load that reads it is defined from it,
+                    // not the other way round.
                     if let ScalarTerm::Value { id, .. } = subject
                         && (self.values.is_storage_content(*id)
                             || self.values.is_block_parameter(*id))
+                        && !self.values.is_entry_storage_content(*id)
                         && let Some(slot) = is_defined.get_mut(*id)
                     {
                         *slot = true;
@@ -417,10 +640,10 @@ impl Prover<'_> {
                 *slot = Some(endpoint.clone());
             }
         }
-        if let Some((subject, endpoint)) = subject_endpoint
-            && let Some(slot) = values.get_mut(subject)
-        {
-            *slot = Some(endpoint);
+        for (subject, endpoint) in forced {
+            if let Some(slot) = values.get_mut(*subject) {
+                *slot = Some(endpoint.clone());
+            }
         }
         // Exactly one of a sum's case names holds at each boundary
         // (`case_name_premises`). No extremal assignment satisfies that, so
@@ -468,7 +691,7 @@ impl Prover<'_> {
         let mut changed = true;
         while changed {
             changed = false;
-            for &index in &self.equations {
+            for &index in self.counterexample_equations() {
                 let Some((left, right)) = self.facts[index].proposition().as_equal() else {
                     continue;
                 };

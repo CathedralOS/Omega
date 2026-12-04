@@ -103,14 +103,16 @@ machine j_append_dec(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, val:
     emit_rev(dst, pos, lim, @tmp, cnt)
 
     machine fill_rev(tmp: @mutable [u8; 20], v: u64, k: u64) -> u64
-    requires k <= 20 terminates? {
+    requires k <= 20
+    ensures result <= 20 terminates? {
         transition k == 0 && v == 0 {
             true -> { tmp[0] = 48; 1 },
             _ -> loop_d(tmp, v, k)
         }
     }
     machine loop_d(tmp: @mutable [u8; 20], v: u64, k: u64) -> u64
-    requires k <= 20 terminates? {
+    requires k <= 20
+    ensures result <= 20 terminates? {
         transition v > 0 && k < 20 {
             true -> {
                 tmp[k] = (48 + (v % 10)) as u8;

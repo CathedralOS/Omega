@@ -653,6 +653,7 @@ impl<'a> Lowering<'a> {
             active_rank: None,
             member_rank_bounds: Vec::new(),
             successor_ranks: Vec::new(),
+            assembly_rank_transfers: Vec::new(),
             non_tail_component: Vec::new(),
         }
     }
@@ -1007,6 +1008,13 @@ struct Lowering<'a> {
     successor_ranks: Vec<(
         BlockId,
         MachineId,
+        Vec<terminal_psi::TerminalIntegerRankValue>,
+    )>,
+    /// Each edge into a ranked `asm machine` block, from its source block to
+    /// its target, with the register value it passes as the target's rank.
+    assembly_rank_transfers: Vec<(
+        BlockId,
+        BlockId,
         Vec<terminal_psi::TerminalIntegerRankValue>,
     )>,
     /// Non-tail ranked cycle members during compile-time evaluation (empty otherwise).

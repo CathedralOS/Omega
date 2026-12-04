@@ -142,6 +142,23 @@ impl Program<'_> {
                 ),
             );
         }
+        if let (Some((wanted, wanted_length)), Some((actual, actual_length))) = (
+            self.scalar_array_carrier(expected),
+            self.scalar_array_carrier(found),
+        ) && wanted != actual
+        {
+            return reject(
+                id,
+                at,
+                format!(
+                    "{} requires the array carrier `[{}; {wanted_length}]` but the supplied array has \
+                     carrier `[{}; {actual_length}]`: array elements do not undergo an implicit scalar conversion",
+                    destination.named(),
+                    scalar_named(wanted),
+                    scalar_named(actual),
+                ),
+            );
+        }
         if let (ValueType::Scalar(expected, _), ValueType::Scalar(found, _)) = (expected, found)
             && expected != found
         {
@@ -338,6 +355,34 @@ impl Program<'_> {
                 access,
             } => Some((false, Some((element, qualification)), access)),
             _ => None,
+        }
+    }
+
+    /// A fixed row of scalars whose element carrier and extent are closed.
+    /// Open widths may coincide after instantiation.
+    fn scalar_array_carrier(&self, value: ValueType) -> Option<(ScalarType, u64)> {
+        let ValueType::Record(row, _, _) = value else {
+            return None;
+        };
+        let crate::StorageShape::FixedArray {
+            element, length, ..
+        } = self.records.get(row)?.shape
+        else {
+            return None;
+        };
+        let crate::StorageShape::PrimitiveScalar { scalar_type, .. } =
+            self.records.get(element)?.shape
+        else {
+            return None;
+        };
+        match scalar_type {
+            ScalarType::Integer(integer)
+                if matches!(integer.width(), Some(IntegerWidth::Parameter(_))) =>
+            {
+                None
+            }
+            ScalarType::Callable(_) => None,
+            _ => Some((scalar_type, length.literal()?)),
         }
     }
 

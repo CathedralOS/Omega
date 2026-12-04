@@ -1063,14 +1063,11 @@ impl Lowering<'_> {
             && (arms
                 .iter()
                 .any(|(selector, _)| matches!(selector, Selector::Case(_)))
+                // A record match left with no arm still dispatches on its
+                // tag: each case it cannot exclude must be refused by name.
                 || (arms.is_empty()
                     && default.is_none()
-                    && matches!(
-                        subject.value.result,
-                        Some(ValueType::Record(record, _, _))
-                            if self.records.inhabitation.status(record)
-                                == terminal_semantics::inhabitation::Status::ProvedEmpty
-                    )))
+                    && matches!(subject.value.result, Some(ValueType::Record(..)))))
         {
             let cases = arms
                 .iter()
@@ -1717,7 +1714,10 @@ impl Lowering<'_> {
         Ok(result)
     }
 
-    fn declared_qualification(&self, value: ValueId) -> Checked<crate::body::Qualification> {
+    pub(in crate::lower) fn declared_qualification(
+        &self,
+        value: ValueId,
+    ) -> Checked<crate::body::Qualification> {
         self.value_qualifications
             .get((value.get() - 1) as usize)
             .copied()

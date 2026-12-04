@@ -11,14 +11,14 @@ machine main(main: @mutable Main) blocks? terminates? reaches |process_exit|::Pr
         |console|::LineReadResult::LineComplete { count } -> inspect(main, @input, count),
         _ -> bad(main)
     }
-    machine inspect(main: @mutable Main, input: @[u8; 8], count: u64) {
+    machine inspect(main: @mutable Main, input: @[u8; 8], count: u64) terminates? {
         transition count == 2 && input[0] == 48 && input[1] == 10 {
             true -> good(main),
             _ -> bad(main)
         }
     }
-    machine good(main: @mutable Main) { |process_exit|::ProcessExit::exit_process(70); }
-    machine bad(main: @mutable Main) { |process_exit|::ProcessExit::exit_process(2); }
+    machine good(main: @mutable Main) terminates? { |process_exit|::ProcessExit::exit_process(70); }
+    machine bad(main: @mutable Main) terminates? { |process_exit|::ProcessExit::exit_process(2); }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

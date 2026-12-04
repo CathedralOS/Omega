@@ -26,6 +26,14 @@ The stable artifact names and task IDs `D` and `C` in older records identify the
 bootstrap compiler and Omega compiler respectively. Implementation and remaining
 closure work are tracked in [`../../TASKS_BOOTSTRAP.md`](../../../TASKS_BOOTSTRAP.md).
 
+The [math-kernel fixture suite](../../../tests/fixtures/bootstrap/compiler_cases/math_kernel)
+builds the production modules directly. `kernel-certificate` checks a closed
+term of type Two and rejects an ill-typed term. `kernel-source-proof` checks
+the same distinction through the source-declaration verifier.
+`kernel-self-test` compiles and runs the kernel's own thirteen test groups.
+The [construction measurements and replay command](../../../tests/bootstrap/independent/WHOLE_REQUEST.md#complete-math-kernel)
+identify the inputs and emitted Alpha tapes.
+
 The [kernel regression](../../../tests/fixtures/bootstrap/compiler_cases/math_kernel/kernel-terms)
 compiles the full product term and universe-level modules. Its [Omega
 driver](../../../tests/fixtures/bootstrap/kernel_terms/pass/complete/main.omg) exercises sparse
@@ -84,6 +92,15 @@ scanner in both passes because it can introduce a raw string.
 The Rust compiler's front end also separates tokenization, parsing and name
 resolution. Its later stages produce Psi. The Epsilon compiler's executable
 product is an Alpha tape. [Rust pipeline](../../../source-rust/subsystems/compiler/source-to-psi/pipeline)
+
+A parameter can borrow a whole scalar binding. Passing `@mutable value`
+to a parameter of type `@mutable u32` lends its storage to the callee.
+Reading or assigning `$parameter` uses that storage. The caller can reuse
+the binding when the call returns. A shared reborrow grants read access.
+A write through an exclusive call invalidates earlier facts about the
+same location. Projected scalar fields and packed array elements require
+additional checks for the owner's invariants and storage width.
+[Scalar borrow cases](../../../tests/fixtures/bootstrap/compiler_cases/scalar_reference_parameters)
 
 A domain declaration retains its carrier type, its declared name and any family
 indices. For `domain<T> View<T>::Ready<T, 7>`, the parser records `View<T>`
@@ -187,10 +204,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,815,338 bytes with SHA-256
-`497061a8dba066f5079ab27f422ad6fd369a5d39621a521cf98bd6a07c821472`.
-The manifest itself is 11,445 bytes, SHA-256
-`79e910295a83e7289370877cfd95248dd5e4b7d090e3c475cab03a565b15ba8b`;
+The manifest materializes 1,834,144 bytes with SHA-256
+`f1fdaae9571d3a36886ef764e277d09bdce1df19e7a0fca043f38a50d55057de`.
+The manifest itself is 12,129 bytes, SHA-256
+`05faefb662bf51a5683a5c41451cd6332b738324bf2a8037273057b547f49343`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -220,13 +237,13 @@ Alpha emission. When that tree fills, it retries with file-local arenas and a
 shared declaration directory. For multi-file inputs of at least 256 KiB it can
 index each file first. It keeps that result when the counted expressions or
 path members exceed the pooled table's capacity. Otherwise it uses the ordinary
-pooled parse, including its usual diagnostic order. If all files fit the
-eight retained slots, the first load assigns program-wide declaration ordinals
-to their indexed syntax. Expressions, type references and statement handles
-stay file-local. Larger source sets populate the same cache on demand for the
-first eight files. Each load sees the latest program-wide declaration headers.
-Later files and files using compacted parameter slots are parsed on demand. The compiler releases retained syntax on success and refusal. A single
-file retains its original resource diagnostic. Free machines may take or return by-value scalars, records or sums,
+pooled parse, including its usual diagnostic order. In the file-local path
+each source unit owns its indexed syntax. Its first load assigns program-wide
+declaration ordinals. Expressions, type references and statement handles stay
+file-local. Each subsequent load restores the current declaration headers.
+Requests that compact parameter slots reparse files against the active slots.
+The compiler releases retained syntax on success and refusal. A single file
+keeps its original resource diagnostic. Free machines may take or return by-value scalars, records or sums,
 and may contain nested states. A [returned shared slice](../../../tests/bootstrap/independent/returned_views.py)
 can borrow quoted image bytes or the signature’s single shared reference input.
 The call keeps the actual input borrowed while its result is in use. Terminal
@@ -253,10 +270,6 @@ parsing after the last retained semicolon. The ordinary resolver checks the
 whole file, including aliases on either side of that point. The cache holds
 up to 8,192 imports and 32,768 member spans across the request. Once it fills,
 the parser reads the remaining source on each visit.
-When syntax exceeds the pooled arena, construction retains up to eight files
-with the largest source extents. Declarations keep their original ordinals
-whether a later pass reloads retained syntax or reparses a file. Releasing the
-syntax also releases the file-to-slot mapping.
 The parser admits at most 16,384 parameters in one file. A multi-file request
 can exceed that total. Machine roots keep permanent argument slots across
 files, and nested machines reuse the remaining slots while their file is
@@ -351,7 +364,7 @@ nonzero. The implementation remains under construction; Epsilon source
 acceptance alone does not establish compilation of the Omega compiler closure.
 
 The emitted subset retains a nullary `u8` program entry. Free and nested
-machines may use plain unsigned `u1` through `u32`, `i32`, `u64`, `bool`, `u32 in Trapping`,
+machines may use plain unsigned `u1` through `u32`, `i32`, `i64`, `u64`, `bool`, `u32 in Trapping`,
 `u64 in Trapping`, `u64 in Wrapping`, copy records, copy sums with supported payloads,
 and Unit results. Omitted results independently mean Unit; a nested declaration
 never inherits its enclosing machine's result. Initialized and zero-established
@@ -377,6 +390,13 @@ including `target`. The ordinary name resolver checks that binding.
 Boolean literals and `self` retain their expression roles. Match expressions
 and the type spelling `Self` remain outside this transition-subject slice.
 Constant transition subjects retain their specialized code path.
+
+When a checked Boolean controls a branch, [condition emission](alpha/conditions.epsilon)
+can jump directly on the comparison. A two-arm Boolean transition evaluates its
+subject once. Logical operands run in source order, and a skipped operand has
+no effects. Using the same expression as a value still yields a Boolean word.
+The [short-circuit regression](../../../tests/fixtures/bootstrap/compiler_cases/predicate_transition/boolean-subject-short-circuit.omg)
+checks the mutations observed after taking the false arm.
 
 The bootstrap compiler implements intrinsic equality and inequality for values
 of the same payload-free sum. It reads the left case before evaluating the
@@ -610,13 +630,23 @@ Unranked same-owner terminal cycles retain their previous treatment.
 [Ranked cycles](../../../tests/fixtures/bootstrap/compiler_cases/natural_rank_cycles) ·
 [Invocation tests](../../../tests/fixtures/bootstrap/compiler_cases/invocation_cycles)
 
+A fixed-array constant of plain scalar elements owns a checked, immutable
+Alpha image. Forward length and element constants use normal name resolution.
+Array aliases reuse their target's image after checking the element type and
+extent. Assigning the array to a mutable local copies its value. The lexer
+uses this form for its sixteen-byte scan tables.
+[Checking](checking/constant_arrays.epsilon) · [Array constant cases](../../../tests/fixtures/bootstrap/compiler_cases/constant_arrays)
+
 The acyclic emission profile uses fixed addresses. The
 [activation frame tests](../../../tests/fixtures/bootstrap/compiler_cases/activation_frames)
 execute recursive aggregate locals, overlapping evaluation of by-value arguments
 and loans through calls and transitions on Alpha.
 No admitted source operation converts these private addresses to numeric values.
-An `i32` value retains its sign through local storage, parameters, and returns.
-Comparisons between `i32` and `i32`, `u8`, or `u32` use signed Alpha word order.
+Signed `i32` and `i64` values retain their sign through storage, parameters and returns.
+They compare in signed Alpha word order with either signed carrier or an unsigned
+carrier through 32 bits. Widening `i32` or an unsigned carrier through 32 bits
+to `i64` preserves its mathematical value. Signed indices require both a
+nonnegative lower bound and an upper bound within the array. [Signed word cases](../../../tests/fixtures/bootstrap/compiler_cases/signed_words)
 Comparisons between unsigned words bias both operands by the high bit first.
 The construction writer can widen any output byte with `as i32`. A narrowing
 from an unrestricted `u32` has no such proof. The core output helper
@@ -629,8 +659,8 @@ explicit supported integer suffix
 retains that carrier through storage,
 calls, domain casts, and returns. A mismatched destination rejects at the
 literal. Other valid integer carriers retain their spelling in the parser and
-remain outside executable coverage. Signed literals cover
-`-2147483648..2147483647`. The compiler accepts unsigned literals through
+remain outside executable coverage. Signed literals cover the full ranges of `i32` and `i64`. Exact arithmetic
+on an unbounded `i64` input remains outside this construction profile. The compiler accepts unsigned literals through
 18446744073709551615 for `u64` and emits both words in one Alpha immediate.
 Narrow integer predicates and index bounds require the complete magnitude to
 fit their proof representation. For plain `u32` addition, the compiler tracks which bits may be set
@@ -947,6 +977,9 @@ the same expression; disjoint sibling ranges preserve their evidence. When a tra
 machine, its target may use independently established bounds that survived
 the call. The checker discards proof derived from the condition itself and
 checks retained writes before reusing an entry bound.
+The [call-effect history](checking/call_effects.epsilon) indexes these writes
+by caller state. A terminal match arm rewinds to its saved prefix before the
+checker visits its sibling.
 The collection is captured before
 the selector and the resulting destination before the RHS; selector mutation
 cannot redirect a pending store. A scoped collection loan remains live during

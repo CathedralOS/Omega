@@ -408,6 +408,10 @@ impl<'a> Lowering<'a> {
             let Value::Scalar(prior) = self.emit(operation, Some(scalar), kind)? else {
                 return Err(self.internal("a decisive exchange did not produce its observation"));
             };
+            // The observation is a resident: it has the compared word's
+            // complete type, domains included.
+            let resident = self.declared_qualification(expected)?;
+            self.qualify(prior, resident)?;
             self.write(
                 exact,
                 ProgramPoint::AfterOperation(operation),
@@ -464,7 +468,64 @@ impl<'a> Lowering<'a> {
                 Content::Overwritten,
             )?;
         }
+        if let (
+            terminal_psi::AtomicAccessEvent::ReadModifyWrite {
+                operation: update,
+                operand,
+                ..
+            },
+            Value::Scalar(prior),
+            Some(ValueType::Scalar(scalar, resident)),
+        ) = (event, &value, result)
+            && let Some(installs) = &access.installs
+        {
+            let prior = *prior;
+            self.atomic_resident_update(
+                update, prior, operand, scalar, resident, installs, source,
+            )?;
+        }
         Ok(Reached::Value(value))
+    }
+
+    /// A read-modify-write installs `prior op operand` without naming it.
+    /// The resident must stay in the cell's domains for every prior the
+    /// cell can hold (concurrency.md, "Atomic operations"), so the installed
+    /// value is computed from the observed prior, whose only facts are its
+    /// domains, and established into them as any qualified value is.
+    fn atomic_resident_update(
+        &mut self,
+        update: terminal_psi::AtomicReadModifyWrite,
+        prior: semantic_vocabulary::ValueId,
+        operand: semantic_vocabulary::ValueId,
+        scalar: ScalarType,
+        resident: crate::body::Qualification,
+        installs: &crate::body::ResidentEstablishment,
+        source: SourceOrigin,
+    ) -> Checked<()> {
+        use terminal_psi::AtomicReadModifyWrite as Update;
+        let (left, right) = (prior, operand);
+        let kind = match update {
+            Update::FetchAdd => OperationKind::WrappingIntegerAdd { left, right },
+            Update::FetchSub => OperationKind::WrappingIntegerSubtract { left, right },
+            Update::FetchAnd => OperationKind::IntegerBitwiseAnd { left, right },
+            Update::FetchOr => OperationKind::IntegerBitwiseOr { left, right },
+            Update::FetchXor => OperationKind::IntegerBitwiseXor { left, right },
+        };
+        let operation = self.operation_identity(source);
+        let Value::Scalar(installed) = self.emit(operation, Some(scalar), kind)? else {
+            return Err(self.internal("an atomic update did not compute its resident"));
+        };
+        self.qualify(installed, crate::body::Qualification::NONE)?;
+        let established = self.establish_predicates(
+            installed,
+            scalar,
+            resident,
+            &installs.clauses,
+            &installs.const_values,
+            installs.stated.as_ref(),
+            source,
+        )?;
+        self.qualify(established, resident)
     }
 
     /// A fresh shared descriptor consumed by another loan has not escaped or

@@ -7,12 +7,12 @@
 
 ; Keep source custody and resolved operations in named semantic records rather
 ; than another numeric opcode protocol. The checker remains their only owner.
-(data EpsilonDeltaWrittenParameters
+(data EpsilonDeltaBindingWrites
   (NoEpsilonDeltaWrites)
-  (MoreEpsilonDeltaWrites Int EpsilonDeltaWrittenParameters))
+  (MoreEpsilonDeltaWrites Int EpsilonDeltaBindingWrites))
 
 (data EpsilonDeltaContext
-  (EpsilonDeltaContextAt EpsilonSourceView EpsilonResolutionCatalog EpsilonRuntimeReferences EpsilonDeclaration EpsilonDeltaWrittenParameters))
+  (EpsilonDeltaContextAt EpsilonSourceView EpsilonResolutionCatalog EpsilonRuntimeReferences EpsilonDeclaration EpsilonDeltaBindingWrites))
 
 (data EpsilonDeltaCallTarget
   (EpsilonDeltaMachineTarget Bytes)
@@ -25,11 +25,11 @@
   (EpsilonDeltaShortOnTrue)
   (EpsilonDeltaShortOnFalse))
 
-; Literals and immutable formals have no store or output effects at a
+; Literals and immutable bindings have no store or output effects at a
 ; scalar use. Every remaining operand evaluates in the ordinary effect order.
 (data EpsilonDeltaScalarOperand
   (EpsilonDeltaScalarLiteral)
-  (EpsilonDeltaScalarParameter Bytes)
+  (EpsilonDeltaScalarBinding Bytes)
   (EpsilonDeltaScalarExpression))
 
 ; The module names its runtime requirement separately from expression fragments.
@@ -71,7 +71,7 @@
   (EpsilonDeltaBlockUnsupported Int)
   (EpsilonDeltaBlockInternal Int))
 
-; A lifted state or block captures a read-only parameter value directly.
+; A lifted state or block captures an immutable binding value directly.
 ; Other bindings carry the identifier of their assignable home.
 (data EpsilonDeltaCapture
   (EpsilonDeltaValueCapture EpsilonName)

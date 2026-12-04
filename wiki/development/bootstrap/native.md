@@ -8,12 +8,13 @@ runs inside them. The first target built this way is the
 a native executable that emits the standard Alpha compiler tape.
 
 `../../../bootstrap/gamma/compiler/linux_x86_64/native.gamma` supplies the native assembler for the shared Gamma lowering. The
-compiler source concatenates three files in order:
+compiler source concatenates these files in order:
 
 1. `../../../bootstrap/gamma/compiler/compiler.gamma` handles declaration validation, scoped expression
    lowering, tagged values, call frames, runtime checks, and label resolution.
 2. `../../../bootstrap/gamma/compiler/frontend.gamma` implements the Gamma grammar and parser.
 3. `../../../bootstrap/gamma/compiler/linux_x86_64/native.gamma` emits ELF64 headers, startup code, and x86-64 instructions.
+4. The selected [pair storage policy](../../../bootstrap/gamma/compiler/linux_x86_64/pairs/) controls collection and exhaustion. The default charges cumulative allocation. The live-storage profile bounds the pairs retained during evacuation. [Construct either profile](../../../tests/bootstrap/linux_x86_64/README.md#pair-storage)
 
 No source text is rewritten or special-cased. The same frontend and lowering
 drive both the Alpha and native backends. Each named operation appends its
@@ -124,7 +125,7 @@ sharing. Because older pairs are immutable, they never point into newer batches.
 When the promoted area grows by at least 64 MiB and doubles its live size since
 the last full collection, the runtime runs a full copying collection: it copies
 live pairs into the upper half of the arena and copies them back to the base.
-Once the promoted area passes the midpoint, the remaining space holds nursery
+In the default profile, once the promoted area passes the midpoint, the remaining space holds nursery
 survivors. The lifetime allocation limit counts each full nursery once. The
 seed-construction test keeps a shared tree live while discarding repeated
 290,000-pair lists and checks the last allowed allocation against the next

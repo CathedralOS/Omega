@@ -511,8 +511,9 @@ fn execute_targets(
     let check_only = matches!(request.mode, ProjectBuildMode::Check { .. });
     let emit_psi = matches!(request.mode, ProjectBuildMode::EmitPsi { .. });
 
-    // Isolate checks and Psi exports from the project's persistent build directory.
-    let scratch = if check_only || emit_psi {
+    // Isolate checks and Psi exports from the project's persistent build directory
+    // unless the caller explicitly pinned `--build-dir`.
+    let scratch = if (check_only || emit_psi) && request.build_dir.is_none() {
         Some(
             platform_custody::temporary_directory::TemporaryDirectory::create("check", false)
                 .map_err(|error| {

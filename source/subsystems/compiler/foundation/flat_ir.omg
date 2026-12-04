@@ -1451,6 +1451,11 @@ public machine domain_carrier_matches(prog: @|arena|::ProgramArena, dom_carrier:
 }
 
 public machine lookup_domain_bit(src: @[u8], prog: @|arena|::ProgramArena, carrier_ty: u16, ns: u64, nl: u64) -> u8 terminates? {
+    lookup_domain_bit_in_file(src, prog, carrier_ty, ns, nl, 0)
+}
+
+// A contract first resolves an attached domain in the file declaring that contract.
+public machine lookup_domain_bit_in_file(src: @[u8], prog: @|arena|::ProgramArena, carrier_ty: u16, ns: u64, nl: u64, file_id: u64) -> u8 terminates? {
     // Strip leading module qualifier `|alias|::` (e.g. `|numeric_policy|::Saturating`) before lookup.
     let q_end: u64 = strip_qual_prefix(src, ns, nl);
     let eff_s: u64 = match q_end > ns && ns <= src.length && nl <= src.length - ns && q_end < ns + nl { true -> q_end, _ -> ns };
@@ -1464,7 +1469,7 @@ public machine lookup_domain_bit(src: @[u8], prog: @|arena|::ProgramArena, carri
         span_eq_lit_ir(src, eff_s, eff_l, @k_sat[..])  -> |arena|::DOM_BIT_SATURATING,
         span_eq_lit_ir(src, eff_s, eff_l, @k_trap[..]) -> |arena|::DOM_BIT_TRAPPING,
         span_eq_lit_ir(src, eff_s, eff_l, @k_fin[..])  -> |arena|::DOM_BIT_FINITE,
-        prog.domain_count >= 4 -> walk(src, prog, carrier_ty, eff_s, eff_l, 4, 0),
+        prog.domain_count >= 4 -> walk(src, prog, carrier_ty, eff_s, eff_l, file_id, 4, 0, 0),
         _ -> 0
     }
     machine strip_qual_prefix(src: @[u8], s: u64, l: u64) -> u64 terminates? {
@@ -1487,22 +1492,24 @@ public machine lookup_domain_bit(src: @[u8], prog: @|arena|::ProgramArena, carri
             }
         }
     }
-    machine walk(src: @[u8], prog: @|arena|::ProgramArena, cty: u16, ns: u64, nl: u64, bit: u64, fallback: u8) -> u8 terminates? {
+    machine walk(src: @[u8], prog: @|arena|::ProgramArena, cty: u16, ns: u64, nl: u64, file_id: u64, bit: u64, other_file: u8, fallback: u8) -> u8 terminates? {
         transition bit >= 4 && bit <= prog.domain_count && bit < 64 {
-            true -> step(src, prog, cty, ns, nl, bit, fallback),
-            _ -> fallback
+            true -> step(src, prog, cty, ns, nl, file_id, bit, other_file, fallback),
+            _ -> match other_file != 0 { true -> other_file, _ -> fallback }
         }
     }
-    machine step(src: @[u8], prog: @|arena|::ProgramArena, cty: u16, ns: u64, nl: u64, bit: u64, fallback: u8) -> u8
+    machine step(src: @[u8], prog: @|arena|::ProgramArena, cty: u16, ns: u64, nl: u64, file_id: u64, bit: u64, other_file: u8, fallback: u8) -> u8
     requires bit >= 4, bit < 64 terminates? {
         let de: |arena|::DomainEntry = prog.domains[bit];
         let did: u64 = de.decl_id;
         let matched: bool = did > 0 && did < 512 && dom_entry_matches(src, prog, did, de, ns, nl);
         let exact: bool = matched && (cty == 0 || domain_carrier_matches(prog, de.carrier_ty, cty));
         let next_fb: u8 = match matched && fallback == 0 { true -> (bit as u8), _ -> fallback };
-        transition exact {
+        let local: bool = file_id == 0 || (did > 0 && did < 512 && prog.decls[did].file_id == file_id);
+        let next_other: u8 = match exact && other_file == 0 { true -> bit as u8, _ -> other_file };
+        transition exact && local {
             true -> (bit as u8),
-            _ -> walk(src, prog, cty, ns, nl, bit + 1, next_fb)
+            _ -> walk(src, prog, cty, ns, nl, file_id, bit + 1, next_other, next_fb)
         }
     }
     machine dom_entry_matches(src: @[u8], prog: @|arena|::ProgramArena, did: u64, de: |arena|::DomainEntry, ns: u64, nl: u64) -> bool
@@ -1683,22 +1690,24 @@ public machine fail_ir_kind(ir: @mutable FlatIR, kind: u8, pos: u64) -> bool ter
 public machine push_place_sized(ir: @mutable FlatIR, p: Place, byte_size: u64, align: u64, err_pos: u64) -> u64 terminates? {
     let fc: u64 = match p.field_count == 0 { true -> 1, _ -> p.field_count };
     let stored_fc: u64 = match p.type_id == TY_ARRAY { true -> p.field_count, _ -> fc };
-    let cslots: u64 = match p.type_id == TY_ARRAY || p.type_id == TY_SLICE || fc > 16 { true -> 1, _ -> fc };
+    let raw_cslots: u64 = match p.type_id == TY_ARRAY || p.type_id == TY_SLICE || fc > 16 { true -> 1, _ -> fc };
+    let collapse: bool = raw_cslots > 1 && (ir.check_slots > 64 || raw_cslots > 127 || ir.check_slots > 127 - raw_cslots);
+    let cslots: u64 = match collapse { true -> 1, _ -> raw_cslots };
     let eff_sz: u64 = match byte_size == 0 { true -> 1, _ -> byte_size };
     let eff_al: u64 = match align == 0 { true -> 1, _ -> align };
     let fb: u64 = ir.frame_bytes;
     transition ir.place_count < 127 && ir.check_slots < 127 && cslots <= 127 && ir.check_slots <= 127 - cslots && fb <= 16777216 && eff_sz <= 16777216 && eff_al <= 64 {
-        true -> check_frame(ir, p, stored_fc, cslots, align_up(fb + eff_sz, eff_al), err_pos),
+        true -> check_frame(ir, p, stored_fc, cslots, collapse, align_up(fb + eff_sz, eff_al), err_pos),
         _ -> fail_p(ir, err_pos)
     }
-    machine check_frame(ir: @mutable FlatIR, p: Place, fc: u64, cslots: u64, end_off: u64, err_pos: u64) -> u64
+    machine check_frame(ir: @mutable FlatIR, p: Place, fc: u64, cslots: u64, collapse: bool, end_off: u64, err_pos: u64) -> u64
     requires ir.place_count < 127, ir.check_slots < 127, cslots <= 127, ir.check_slots <= 127 - cslots terminates? {
         transition end_off > 0 && end_off <= 16777216 {
-            true -> write_p(ir, p, fc, cslots, end_off),
+            true -> write_p(ir, p, fc, cslots, collapse, end_off),
             _ -> fail_p(ir, err_pos)
         }
     }
-    machine write_p(ir: @mutable FlatIR, p: Place, fc: u64, cslots: u64, end_off: u64) -> u64
+    machine write_p(ir: @mutable FlatIR, p: Place, fc: u64, cslots: u64, collapse: bool, end_off: u64) -> u64
     requires ir.place_count < 127, ir.check_slots < 127, cslots <= 127, ir.check_slots <= 127 - cslots terminates? {
         let next: u64 = ir.place_count + 1;
         let cslot: u64 = ir.check_slots + 1;
@@ -1716,7 +1725,7 @@ public machine push_place_sized(ir: @mutable FlatIR, p: Place, byte_size: u64, a
             field_count: fc
         };
         ir.place_consumed[next] = 0;
-        ir.place_flags[next] = 0;
+        ir.place_flags[next] = match collapse { true -> PLACE_COLLAPSE_SLOTS, _ -> 0 };
         ir.borrowed_array_params[next] = false;
         ir.place_count = next;
         ir.frame_bytes = end_off;

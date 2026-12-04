@@ -56,6 +56,11 @@ public const LOAD_ERR_POOL_CAP: u8    = 4;
 public const LOAD_ERR_INDEX: u8       = 5;
 public const LOAD_ERR_INVALID_PATH: u8 = 6;
 
+public const LOAD_ERR_NO_BUILD_ENTRY: u8 = 7;
+public const LOAD_ERR_AMBIGUOUS_BUILD: u8 = 8;
+public const LOAD_ERR_BUILD_RECEIVER: u8 = 9;
+public const LOAD_ERR_MISSING_SUCCESSOR_ENTRY: u8 = 10;
+
 public data ProjectPool {
     // Partitioned 256 KiB arena:
     //   [0 .. META_CAP)        : persistent metadata (pkg names/dirs, file rel paths, entry name)
@@ -1557,6 +1562,7 @@ machine is_scannable_omega_rel(buf: @[u8; 262144], rel_s: u64, rel_l: u64) -> bo
         || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/process_exit.omg")
         || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/never.omg")
         || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/numeric_conversion.omg")
+        || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/blake3/blake3.omg")
 }
 
 // --- Build Disk Path for `(pkg_id, rel_path)` ---
@@ -3008,6 +3014,46 @@ reaches |fsauth|::FilesystemContentRead
     }
 }
 
+// The selected file's declaration scope decides which machine receives the
+// plan. A nested machine named build belongs to its parent and cannot receive it.
+machine build_entry_status(src: @[u8], ts: @|lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> u8 terminates? {
+    let parsed: bool = |index|::scan_declarations(src, ts, prog);
+    let status: u8 = match parsed {
+        true -> find_entry(src, prog, 1, 0),
+        _ -> LOAD_ERR_BUILD_PARSE
+    };
+    |arena|::reset_program_keep_deps(prog);
+    status
+
+    machine find_entry(src: @[u8], prog: @|arena|::ProgramArena, i: u64, found: u64) -> u8 terminates? {
+        transition {
+            i <= prog.decl_count && i < 512 -> inspect(src, prog, i, found),
+            found > 0 && found < 512 -> receiver(prog, found),
+            _ -> LOAD_ERR_NO_BUILD_ENTRY
+        }
+    }
+    machine inspect(src: @[u8], prog: @|arena|::ProgramArena, i: u64, found: u64) -> u8
+    requires i < 512 terminates? {
+        let d: |arena|::Decl = prog.decls[i];
+        let free_build: bool = d.kind == |arena|::DECL_MACHINE && d.parent_decl == 0
+            && d.name_start <= src.length && d.name_len <= src.length - d.name_start
+            && slice_eq_lit(@src[d.name_start..d.name_start + d.name_len], "build");
+        transition {
+            free_build && found != 0 -> LOAD_ERR_AMBIGUOUS_BUILD,
+            free_build -> find_entry(src, prog, i + 1, i),
+            _ -> find_entry(src, prog, i + 1, found)
+        }
+    }
+    machine receiver(prog: @|arena|::ProgramArena, id: u64) -> u8
+    requires id < 512 terminates? {
+        let d: |arena|::Decl = prog.decls[id];
+        transition d.body_len > 0 && d.param_count == 1 && d.first_param > 0 && d.first_param < 1024 {
+            true -> match (prog.param_flags[d.first_param] & |arena|::PARAM_ERASED) == 0 { true -> LOAD_ERR_NONE, _ -> LOAD_ERR_BUILD_RECEIVER },
+            _ -> LOAD_ERR_BUILD_RECEIVER
+        }
+    }
+}
+
 // --- Public Entry Point: Load `build.omg` or Standalone `.omg` Project off Disk ---
 
 public machine load_project_from_disk(
@@ -3092,9 +3138,15 @@ reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
-        transition path_is_build_omg(root_path) {
-            true -> blocks? start_build_chain(root_path, dir_s, dir_l, pool, ts, prog, sidx),
-            _ -> blocks? load_standalone(root_path, dlen, dir_s, dir_l, pool, ts, prog, sidx)
+        let is_build_path: bool = path_is_build_omg(root_path);
+        let planned: bool = is_build_path && blocks? start_build_chain(root_path, dir_s, dir_l, pool, ts, prog, sidx);
+        transition {
+            planned -> true,
+            !is_build_path || pool.err_stage == LOAD_ERR_NO_BUILD_ENTRY -> {
+                pool.err_stage = LOAD_ERR_NONE;
+                blocks? load_standalone(root_path, dlen, dir_s, dir_l, pool, ts, prog, sidx)
+            },
+            _ -> false
         }
     }
 
@@ -3291,12 +3343,25 @@ reaches |fsauth|::FilesystemContentRead
         let clen: u64 = pathbuf_append(@mutable bpath_copy, 0, @pool.buf[bp_s .. bp_s + bp_l]);
         let mutable bsrc_s: u64 = 0;
         let mutable bsrc_l: u64 = 0;
-        let ok_r: bool = clen > 0 && clen <= 512 && blocks? pool_read_build_scratch(pool, @bpath_copy[0..clen], 0, @mutable bsrc_s, @mutable bsrc_l);
+        // Keep the selected Build's spelling available while dependency discovery
+        // uses its eight 8 KiB slots. The Product starts its own source accounting.
+        let saved_len: u64 = pool.len;
+        let saved_total: u64 = pool.total_source_bytes;
+        let saved_streaming: bool = pool.streaming_mode;
+        pool.len = META_CAP + 8 * 8192;
+        pool.streaming_mode = false;
+        let mutable total: u64 = 0;
+        let ok_r: bool = clen > 0 && clen <= 512 && blocks? pool_read_file_streaming(pool, @bpath_copy[0..clen], @mutable bsrc_s, @mutable bsrc_l, @mutable total);
+        pool.len = saved_len;
+        pool.total_source_bytes = saved_total;
+        pool.streaming_mode = saved_streaming;
         let s0: u64 = bsrc_s;
         let l0: u64 = bsrc_l;
-        transition ok_r && s0 <= POOL_CAP && l0 <= POOL_CAP - s0 {
-            true -> blocks? parse_build(s0, l0, dir_s, dir_l, pool, ts, prog, sidx, chain_depth),
-            _ -> pool_fail(pool, LOAD_ERR_IO_READ)
+        transition {
+            !ok_r -> pool_fail(pool, LOAD_ERR_IO_READ),
+            l0 != total -> pool_fail(pool, LOAD_ERR_POOL_CAP),
+            s0 <= POOL_CAP && l0 <= POOL_CAP - s0 -> blocks? parse_build(s0, l0, dir_s, dir_l, pool, ts, prog, sidx, chain_depth),
+            _ -> pool_fail(pool, LOAD_ERR_POOL_CAP)
         }
     }
 
@@ -3318,11 +3383,18 @@ reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         let lex_ok: bool = |lex|::lex_slice(@pool.buf[bsrc_s .. bsrc_s + bsrc_l], ts);
-        transition lex_ok {
+        let status: u8 = match lex_ok {
+            true -> build_entry_status(@pool.buf[bsrc_s .. bsrc_s + bsrc_l], ts, prog),
+            _ -> LOAD_ERR_BUILD_PARSE
+        };
+        transition status == LOAD_ERR_NONE {
             true -> blocks? process_build(bsrc_s, dir_s, dir_l, pool, ts, prog, sidx, chain_depth),
             _ -> {
                 |lex|::reset_tokens(ts);
-                pool_fail(pool, LOAD_ERR_BUILD_PARSE)
+                pool_fail(pool, match status == LOAD_ERR_NO_BUILD_ENTRY && chain_depth > 0 {
+                    true -> LOAD_ERR_MISSING_SUCCESSOR_ENTRY,
+                    _ -> status
+                })
             }
         }
     }
@@ -3859,6 +3931,10 @@ public machine materialize_stream_stubs_for_file(
         scan_decl_rets(src, prog, sidx, cur_fid, cur_pkg, cur_fhash, orig_decls, 1);
         scan_decl_bodies(src, prog, sidx, ts, cur_fid, cur_pkg, cur_fhash, orig_decls, 1, @mutable bloom);
         scan_members(src, prog, sidx, cur_fid, cur_pkg, cur_fhash, orig_members, 1, @bloom);
+        match orig_decls < 512 {
+            true -> hydrate_bloom_fields(prog, sidx, orig_decls + 1, @bloom, true),
+            _ -> {}
+        };
         match prog.type_count < 31 {
             true -> |arena|::seed_builtin_types(prog),
             _ -> {}
@@ -3871,6 +3947,66 @@ public machine materialize_stream_stubs_for_file(
             true -> finalize_stub_fields(src, prog, sidx, cur_fid, orig_members + 1, @bloom),
             _ -> {}
         };
+        // Second hydration pass for nested stub structs discovered by `finalize_stub_fields`
+        // (e.g. `ProgramArena.callables: CallableTable`, `FlatIR.vals: [Val; 1024]`).
+        let pre_h2_m: u64 = prog.member_count;
+        match orig_decls < 512 {
+            true -> hydrate_bloom_fields(prog, sidx, orig_decls + 1, @bloom, true),
+            _ -> {}
+        };
+        match prog.member_count > pre_h2_m && pre_h2_m < 512 {
+            true -> finalize_stub_fields(src, prog, sidx, cur_fid, pre_h2_m + 1, @bloom),
+            _ -> {}
+        };
+        // Fallback pass for small (`<= 4` field) stub structs if member table still has headroom.
+        let pre_h3_m: u64 = prog.member_count;
+        match orig_decls < 512 && prog.member_count < 448 {
+            true -> hydrate_bloom_fields(prog, sidx, orig_decls + 1, @bloom, false),
+            _ -> {}
+        };
+        match prog.member_count > pre_h3_m && pre_h3_m < 512 {
+            true -> finalize_stub_fields(src, prog, sidx, cur_fid, pre_h3_m + 1, @bloom),
+            _ -> {}
+        };
+    }
+
+    machine hydrate_bloom_fields(prog: @mutable |arena|::ProgramArena, sidx: @|arena|::StreamDeclIndex, did: u64, bloom: @DotBloom, bloom_only: bool) terminates? {
+        transition did <= prog.decl_count && did < 512 {
+            true -> step_hbf(prog, sidx, did, bloom, bloom_only),
+            _ -> {}
+        }
+        machine step_hbf(prog: @mutable |arena|::ProgramArena, sidx: @|arena|::StreamDeclIndex, did: u64, bloom: @DotBloom, bloom_only: bool)
+        requires did < 512 terminates? {
+            let d: |arena|::Decl = prog.decls[did];
+            let need: bool = d.kind == |arena|::DECL_DATA && (d.flags & |arena|::FLAG_IS_SUM) == 0
+                && d.body_len == 0 && d.member_count == 0 && d.body_start > 0;
+            let fstart: u64 = match need { true -> (d.body_start >> 16), _ -> 0 };
+            let fcnt: u64 = match need { true -> (d.body_start & 65535), _ -> 0 };
+            let want: bool = need && fcnt > 0 && (any_field_in_bloom(sidx, fstart, fcnt, bloom, 0) || (!bloom_only && fcnt <= 4));
+            match want && prog.member_count < 511 {
+                true -> {
+                    let fm: u64 = prog.member_count + 1;
+                    let mc: u64 = match fcnt > 16 && prog.member_count + fcnt >= 240 {
+                        true -> push_stub_fields_bloom(prog, sidx, fstart, fcnt, 0, 0, bloom),
+                        _ -> push_stub_fields(prog, sidx, fstart, fcnt, 0, 0)
+                    };
+                    prog.decls[did].first_member = fm;
+                    prog.decls[did].member_count = mc;
+                    prog.decls[did].body_start = 0;
+                },
+                _ -> {}
+            };
+            transition { _ -> hydrate_bloom_fields(prog, sidx, did + 1, bloom, bloom_only) }
+        }
+        machine any_field_in_bloom(sidx: @|arena|::StreamDeclIndex, fstart: u64, fcnt: u64, bloom: @DotBloom, k: u64) -> bool terminates? {
+            transition k < fcnt && k < 256 && fstart < 16384 && fstart + k < 16384 {
+                true -> match dot_bloom_has(bloom, sidx.fields[fstart + k].name_hash) {
+                    true -> true,
+                    _ -> any_field_in_bloom(sidx, fstart, fcnt, bloom, k + 1)
+                },
+                _ -> false
+            }
+        }
     }
 
     machine finalize_stub_mach_rets(src: @[u8], prog: @mutable |arena|::ProgramArena, sidx: @|arena|::StreamDeclIndex, cur_fid: u64, did: u64) terminates? {
@@ -4156,6 +4292,50 @@ public machine materialize_stream_stubs_for_file(
         }
     }
 
+    machine push_stub_fields_bloom(
+        prog: @mutable |arena|::ProgramArena,
+        sidx: @|arena|::StreamDeclIndex,
+        fstart: u64,
+        fcnt: u64,
+        k: u64,
+        acc: u64,
+        bloom: @DotBloom
+    ) -> u64 terminates? {
+        transition k < fcnt && k < 256 && fstart < 16384 && fstart + k < 16384 && prog.member_count < 511 {
+            true -> step_sfb(prog, sidx, fstart, fcnt, k, fstart + k, acc, bloom),
+            _ -> acc
+        }
+        machine step_sfb(
+            prog: @mutable |arena|::ProgramArena,
+            sidx: @|arena|::StreamDeclIndex,
+            fstart: u64,
+            fcnt: u64,
+            k: u64,
+            fslot: u64,
+            acc: u64,
+            bloom: @DotBloom
+        ) -> u64
+        requires k < 256, fslot < 16384, prog.member_count < 511 terminates? {
+            let sf: |arena|::StreamFieldSummary = sidx.fields[fslot];
+            let keep: bool = dot_bloom_has(bloom, sf.name_hash);
+            let defer_te: bool = (sf.type_id == 6 && sf.array_len > 0) || (sf.type_id == 100 && sf.elem_name_hash != 0);
+            let pushed: bool = match keep {
+                true -> |arena|::push_member(prog, |arena|::Member {
+                    kind: |arena|::MEMBER_FIELD,
+                    type_id: match defer_te { true -> 0, _ -> sf.type_id },
+                    name_start: sf.name_hash,
+                    name_len: 0,
+                    type_start: match defer_te { true -> fslot + 1, _ -> 0 },
+                    type_len: 0,
+                    byte_offset: sf.byte_offset as u64
+                }, 0),
+                _ -> false
+            };
+            let nacc: u64 = match pushed && acc < 512 { true -> acc + 1, _ -> acc };
+            transition { _ -> push_stub_fields_bloom(prog, sidx, fstart, fcnt, k + 1, nacc, bloom) }
+        }
+    }
+
     machine push_stub_params(
         prog: @mutable |arena|::ProgramArena,
         sidx: @|arena|::StreamDeclIndex,
@@ -4251,6 +4431,10 @@ public machine materialize_stream_stubs_for_file(
                 true -> match pc_mat > 0 { true -> pc_mat, _ -> (e.param_count as u64) },
                 _ -> 0
             };
+            let deferred_sub: u64 = match !with_fields && e.kind == |arena|::DECL_DATA && (e.flags & |arena|::FLAG_IS_SUM) == 0 && e.sub_count > 0 {
+                true -> ((e.first_sub as u64) << 16) | (e.sub_count as u64),
+                _ -> 0
+            };
             let d: |arena|::Decl = |arena|::Decl {
                 kind: e.kind,
                 flags: clean_flags,
@@ -4260,7 +4444,7 @@ public machine materialize_stream_stubs_for_file(
                 parent_decl: 0,
                 name_start: ns,
                 name_len: nl,
-                body_start: 0,
+                body_start: deferred_sub,
                 body_len: 0,
                 first_param: fp,
                 param_count: pcnt,
@@ -4625,7 +4809,7 @@ public machine materialize_stream_stubs_for_file(
             cur_fid: u64, cur_pkg: u16, cur_fhash: u32, pid: u64
         ) requires pid < 1024 terminates? {
             let p: |arena|::Param = prog.params[pid];
-            scan_type_span(src, prog, sidx, cur_fid, cur_pkg, cur_fhash, p.type_start, p.type_len, true);
+            scan_type_span(src, prog, sidx, cur_fid, cur_pkg, cur_fhash, p.type_start, p.type_len, false);
             transition { _ -> scan_params(src, prog, sidx, cur_fid, cur_pkg, cur_fhash, pid + 1) }
         }
     }
@@ -4665,7 +4849,7 @@ public machine materialize_stream_stubs_for_file(
             cur_fid: u64, cur_pkg: u16, cur_fhash: u32, lim: u64, did: u64
         ) requires did < 512 terminates? {
             let d: |arena|::Decl = prog.decls[did];
-            scan_type_span(src, prog, sidx, cur_fid, cur_pkg, cur_fhash, d.ret_type_start, d.ret_type_len, true);
+            scan_type_span(src, prog, sidx, cur_fid, cur_pkg, cur_fhash, d.ret_type_start, d.ret_type_len, false);
             transition { _ -> scan_decl_rets(src, prog, sidx, cur_fid, cur_pkg, cur_fhash, lim, did + 1) }
         }
     }
@@ -4726,7 +4910,11 @@ public machine materialize_stream_stubs_for_file(
                 && ts.tokens[i + 2].kind == |lex|::TOK_PIPE
                 && ts.tokens[i + 3].kind == |lex|::TOK_COLON2
                 && ts.tokens[i + 4].kind == |lex|::TOK_IDENT;
-            let is_dot_id: bool = k0 == |lex|::TOK_IDENT && i > 0 && ts.tokens[i - 1].kind == |lex|::TOK_DOT;
+            let is_field_tok: bool = k0 == |lex|::TOK_IDENT || k0 == |lex|::TOK_BLOCKS || k0 == |lex|::TOK_BLOCK || k0 == |lex|::TOK_WRITE;
+            let is_dot_id: bool = is_field_tok && i > 0
+                && (ts.tokens[i - 1].kind == |lex|::TOK_DOT
+                    || (i < 4094 && ts.tokens[i + 1].kind == |lex|::TOK_COLON
+                        && (ts.tokens[i - 1].kind == |lex|::TOK_LBRACE || ts.tokens[i - 1].kind == |lex|::TOK_COMMA)));
             let prev_ok: bool = i == 0 || (ts.tokens[i - 1].kind != |lex|::TOK_DOT && ts.tokens[i - 1].kind != |lex|::TOK_COLON2);
             transition {
                 is_q -> do_q(src, prog, sidx, ts, cur_fid, cur_pkg, cur_fhash, base, i, bloom),
@@ -4753,7 +4941,7 @@ public machine materialize_stream_stubs_for_file(
             let at: |lex|::Token = ts.tokens[i + 1];
             let nt: |lex|::Token = ts.tokens[i + 4];
             match at.start < 1000000000 && nt.start < 1000000000 {
-                true -> ensure_qual_stub(src, prog, sidx, cur_fid, cur_pkg, base + at.start, at.len, base + nt.start, nt.len, true),
+                true -> ensure_qual_stub(src, prog, sidx, cur_fid, cur_pkg, base + at.start, at.len, base + nt.start, nt.len, false),
                 _ -> {}
             };
             transition { _ -> walk_toks(src, prog, sidx, ts, cur_fid, cur_pkg, cur_fhash, base, i + 5, bloom) }
@@ -4764,7 +4952,7 @@ public machine materialize_stream_stubs_for_file(
         ) requires base < 1000000000, i < 4095 terminates? {
             let nt: |lex|::Token = ts.tokens[i];
             match nt.start < 1000000000 {
-                true -> ensure_local_stub(src, prog, sidx, cur_fid, cur_pkg, cur_fhash, base + nt.start, nt.len, true),
+                true -> ensure_local_stub(src, prog, sidx, cur_fid, cur_pkg, cur_fhash, base + nt.start, nt.len, false),
                 _ -> {}
             };
             transition { _ -> walk_toks(src, prog, sidx, ts, cur_fid, cur_pkg, cur_fhash, base, i + 1, bloom) }

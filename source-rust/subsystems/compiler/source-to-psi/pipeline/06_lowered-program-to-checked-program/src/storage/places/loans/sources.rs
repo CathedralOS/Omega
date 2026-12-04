@@ -97,9 +97,16 @@ impl<'a> super::super::Storage<'a> {
     /// the two loans name different storage. This recognizes the payload
     /// loan by its formation: its descriptor is an inline field path
     /// beneath a root the carrier's loan authorizes where the payload loan
-    /// forms.
-    pub(super) fn borrows_stored_view_through(&self, payload: &Formed, carrier: &Formed) -> bool {
-        use terminal_semantics::descriptor_lifetimes::DescriptorContentsStep;
+    /// forms. A reborrow of the carrier, such as the local
+    /// `output = @mutable partitions[..]`, may hold that root instead: it
+    /// lends the carrier's own storage, so it authorizes for the carrier.
+    pub(super) fn borrows_stored_view_through(
+        &self,
+        payload: &Formed,
+        carrier: &Formed,
+        formed: &[Formed],
+        by_obligation: &[Option<usize>],
+    ) -> bool {
         if payload.invocation.is_some()
             || payload.returned_by.is_some()
             || payload.lender != Lender::Incoming
@@ -110,9 +117,42 @@ impl<'a> super::super::Storage<'a> {
         {
             return false;
         }
-        let (Some(descriptor), Some(live)) = (&payload.from, &carrier.lifetime) else {
+        let Some((root, _)) = self.stored_view_slot(payload) else {
             return false;
         };
+        let holder = DescriptorLocation::whole(root);
+        let holds = |loan: &Formed| {
+            loan.lifetime.as_ref().is_some_and(|live| {
+                live.authorized
+                    .get(&payload.at)
+                    .is_some_and(|names| names.contains(&holder))
+                    && live
+                        .surviving
+                        .get(&payload.at)
+                        .is_some_and(|names| names.contains(&holder))
+            })
+        };
+        holds(carrier)
+            || formed.iter().any(|reborrow| {
+                reborrow.invocation.is_none()
+                    && reborrow.access == ReferenceAccess::Mutable
+                    && reborrow.obligation != payload.obligation
+                    && holds(reborrow)
+                    && self
+                        .descends(reborrow, carrier, formed, by_obligation)
+                        .unwrap_or(false)
+            })
+    }
+
+    /// The inline slot holding the view whose payload a retained loan
+    /// lends: its descriptor is an inline field path beneath a root, followed
+    /// only by the selection of the view's element.
+    fn stored_view_slot(
+        &self,
+        payload: &Formed,
+    ) -> Option<(semantic_vocabulary::PlaceId, Vec<DescriptorPathSegment>)> {
+        use terminal_semantics::descriptor_lifetimes::DescriptorContentsStep;
+        let descriptor = payload.from.as_ref()?;
         let inline = descriptor
             .steps
             .iter()
@@ -127,18 +167,14 @@ impl<'a> super::super::Storage<'a> {
                 )
             })
             .count();
-        // The slot lies in the carrier's own storage, and nothing but the
-        // selection of the view's element follows it.
         if inline == 0
             || !descriptor.steps[inline..]
                 .iter()
                 .all(|step| matches!(step, DescriptorContentsStep::Element { .. }))
         {
-            return false;
+            return None;
         }
-        let Ok(structural_type) = self.root_type(descriptor.root, Construct::Machine) else {
-            return false;
-        };
+        let structural_type = self.root_type(descriptor.root, Construct::Machine).ok()?;
         let slot = descriptor.steps[..inline]
             .iter()
             .filter_map(|step| match step {
@@ -146,24 +182,68 @@ impl<'a> super::super::Storage<'a> {
                 DescriptorContentsStep::Element { .. } => None,
             })
             .collect::<Vec<_>>();
-        if !terminal_semantics::descriptor_lifetimes::descriptor_location_type(
+        terminal_semantics::descriptor_lifetimes::descriptor_location_type(
             self.types,
             structural_type,
             &slot,
         )
         .and_then(|slot| self.declaration(slot, Construct::Machine).ok())
         .is_some_and(|slot| slot.shape.is_view_descriptor())
-        {
-            return false;
-        }
-        let holder = DescriptorLocation::whole(descriptor.root);
-        live.authorized
-            .get(&payload.at)
-            .is_some_and(|names| names.contains(&holder))
-            && live
-                .surviving
-                .get(&payload.at)
-                .is_some_and(|names| names.contains(&holder))
+        .then_some((descriptor.root, slot))
+    }
+
+    /// A write-only argument of a call replaces its holder for the call
+    /// alone, so it leaves a payload already lent through that holder alone.
+    pub(super) fn write_only_call_spares(&self, call: &Formed, payload: &Formed) -> bool {
+        call.invocation.is_some()
+            && call.access == ReferenceAccess::WriteOnly
+            && call.lifetime.is_none()
+            && call.obligation != payload.obligation
+            && matches!(&call.lineage, LoanRegion::Storage(region)
+            if region.single_place().is_some_and(|holder| {
+                self.replacing_spares_stored_payload(payload, holder)
+            }))
+    }
+
+    /// Whether the operation at `at` releases the descriptor stored at `slot`.
+    pub(super) fn releases_view_slot(
+        &self,
+        at: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
+        slot: &super::super::Lineage,
+    ) -> bool {
+        self.lowered
+            .blocks
+            .iter()
+            .find(|block| block.id == at.0)
+            .and_then(|block| block.operations.get(at.1 as usize))
+            .is_some_and(|operation| {
+                matches!(
+                    &operation.kind,
+                    terminal_psi::OperationKind::ReleaseReference { source, path }
+                        if self
+                            .stored_at(*source, path, Construct::Operation(operation.id))
+                            .is_ok_and(|released| &released == slot)
+                )
+            })
+    }
+
+    /// Replacing a holder without reading it overwrites the view descriptors
+    /// stored in it, never the payload behind them. A write-only borrow
+    /// cannot recover the old descriptor, so the payload a retained loan
+    /// already took through that descriptor stays out of its reach
+    /// (expressions.md: "Mutating a selector or reference binding while
+    /// evaluating the right-hand side does not redirect the store").
+    pub(super) fn replacing_spares_stored_payload(
+        &self,
+        payload: &Formed,
+        replaced: &super::super::Lineage,
+    ) -> bool {
+        payload.invocation.is_none()
+            && payload.returned_by.is_none()
+            && payload.permitted
+            && self.stored_view_slot(payload).is_some_and(|(root, slot)| {
+                root == replaced.root && slot.starts_with(&replaced.segments)
+            })
     }
 
     pub(in crate::storage::places) fn borrowed_resource(

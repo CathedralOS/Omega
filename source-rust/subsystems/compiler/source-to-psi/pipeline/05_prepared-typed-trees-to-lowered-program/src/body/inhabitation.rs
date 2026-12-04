@@ -76,7 +76,7 @@ impl TypeContracts for SourceContracts<'_> {
             // A descriptor carries no owned referent value. In particular,
             // neither an empty referent nor an empty view proves that the
             // descriptor itself is uninhabited.
-            StorageShape::AtomicCell(_)
+            StorageShape::AtomicCell(..)
             | StorageShape::Opaque
             | StorageShape::BorrowingOpaque { .. }
             | StorageShape::TypeParameter(_)

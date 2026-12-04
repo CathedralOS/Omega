@@ -24,7 +24,7 @@
 
 ; The argument value is already the binding for a read-only view. Its backing
 ; stays in the caller's store. Assignable parameters get a fresh snapshot.
-(def epsilon_delta_stored_bind_parameters ((source EpsilonSourceView) (writes EpsilonDeltaWrittenParameters)
+(def epsilon_delta_stored_bind_parameters ((source EpsilonSourceView) (writes EpsilonDeltaBindingWrites)
   (parameters EpsilonParameterList) (store Bytes) (continuation Bytes)) Bytes
   (match parameters
     (NoEpsilonParameters (epsilon_emit_call "let"

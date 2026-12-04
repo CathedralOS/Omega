@@ -9170,6 +9170,13 @@ machine fail_lex_at(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::Pro
     |arena|::fail_program(prog, pos)
 }
 
+// Build entry selection reads the file's free declarations before the Build
+// prelude and dependency types are resolved. Product indexing uses the same grammar.
+public machine scan_declarations(src: @[u8], ts: @|lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
+    check_no_carry_tokens(src, ts, prog) && check_m18_retired_tokens(src, ts, prog)
+        && loop_items_stream(src, ts, 1, prog)
+}
+
 machine loop_items_stream(src: @[u8], ts: @|lex|::TokenStream, idx: u64, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
     transition idx <= ts.count && idx < 4093 {
         true -> dispatch(src, ts, idx, prog),
@@ -9649,7 +9656,7 @@ requires item_s < item_e, item_e <= src.length terminates? {
 
     machine finish_small(src: @[u8], item_s: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
         shift_tokens(ts, item_s);
-        let ok: bool = check_no_carry_tokens(src, ts, prog) && check_m18_retired_tokens(src, ts, prog) && loop_items_stream(src, ts, 1, prog);
+        let ok: bool = scan_declarations(src, ts, prog);
         |lex|::reset_tokens(ts);
         ok
     }
@@ -9815,7 +9822,7 @@ public machine scan_file_in_pkg(src: @[u8], pkg_id: u16, is_gen: u8, path_start:
             true -> shift_tokens(ts, start),
             _ -> {}
         };
-        let ok: bool = check_no_carry_tokens(src, ts, prog) && check_m18_retired_tokens(src, ts, prog) && loop_items_stream(src, ts, 1, prog);
+        let ok: bool = scan_declarations(src, ts, prog);
         let res: bool = match ok {
             true -> mark_ok_range(src, ts, prog, fid, old_imp, old_decl, old_decl == 0),
             _ -> false

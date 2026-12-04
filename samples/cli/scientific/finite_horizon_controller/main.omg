@@ -9,7 +9,7 @@ use {system}/console.omg;
 // No source outside this application supplies any controller algorithm.
 
 data Main { }
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
     |console|::Console::write_line("IND07 finite horizon controller: select 0..7");
     let mutable input: [u8; 8];
     let observed: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable input[..]);
@@ -17,13 +17,13 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |console|::LineReadResult::LineComplete { count } -> parse(main, @input, count),
         _ -> bad_input(main)
     }
-    machine parse(main: @mutable Main, input: @[u8; 8], count: u64) {
+    machine parse(main: @mutable Main, input: @[u8; 8], count: u64) terminates? {
         transition count == 2 && input[0] >= 48 && input[0] <= 55 && input[1] == 10 {
             true -> selected(main, (input[0] as i32) - 48),
             _ -> bad_input(main)
         }
     }
-    machine selected(main: @mutable Main, selector: i32) {
+    machine selected(main: @mutable Main, selector: i32) terminates? {
         let mutable problem: |model|::Problem;
         |fixtures|::load_case(@mutable problem, selector);
         let valid: bool = |model|::valid_problem(@problem);
@@ -32,23 +32,23 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             _ -> bad_problem(main)
         }
     }
-    machine solve(main: @mutable Main, problem: @|model|::Problem) {
+    machine solve(main: @mutable Main, problem: @|model|::Problem) terminates? {
         let mutable plan: |model|::Plan;
         |search|::optimize(problem, @mutable plan);
         |render|::report(problem, @plan);
     }
-    machine bad_input(main: @mutable Main) {
+    machine bad_input(main: @mutable Main) terminates? {
         |console|::Console::write_line("INVALID: expected one selector digit and LF");
         |process_exit|::ProcessExit::exit_process(2);
     }
-    machine bad_problem(main: @mutable Main) {
+    machine bad_problem(main: @mutable Main) terminates? {
         |console|::Console::write_line("INVALID: problem outside supported bounds");
         |process_exit|::ProcessExit::exit_process(2);
     }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }
