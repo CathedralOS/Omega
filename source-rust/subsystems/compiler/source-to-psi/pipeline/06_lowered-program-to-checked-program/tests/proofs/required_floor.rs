@@ -761,10 +761,7 @@ fn a_branch_bound_on_an_addend_limits_the_other_operand() {
     Program::of(positive).judged_floor_only().accepted();
     let rejection = Program::of(negative).judged_floor_only().rejected();
     assert!(
-        rejection
-            .unproved_details
-            .iter()
-            .any(|detail| detail.contains("st.index <= 6")),
+        rejection.unproved.len() == 1 && rejection.unproved[0].starts_with("CallRequirement"),
         "{rejection:?}"
     );
 }

@@ -34,13 +34,13 @@ fn offset_from(term: &IntegerMathTerm, subject: &IntegerMathTerm) -> Option<Inte
         {
             let reflexive =
                 Proposition::LessOrEqual(scalar.as_ref().clone(), scalar.as_ref().clone());
-            let Proposition::IntegerMathLessOrEqual(expanded, _) =
+            let Proposition::IntegerMathLessOrEqual(ref expanded, _) =
                 lift_exact_integer_order(&reflexive)?
             else {
                 return None;
             };
-            (&expanded != term)
-                .then(|| offset_from(&expanded, subject))
+            (expanded != term)
+                .then(|| offset_from(expanded, subject))
                 .flatten()
         }
         _ => None,
@@ -55,7 +55,7 @@ impl Prover<'_> {
         subject: &ScalarTerm,
         order: &Proposition,
         direction: Direction,
-        proof: impl FnOnce(&mut Self) -> Option<ProofNode>,
+        proof: impl FnOnce(&Self) -> ProofNode,
     ) -> Option<Bound> {
         let subject_math = IntegerMathTerm::embed(subject.clone())?;
         let (_, left, right) = ordering::premise_order::math_order(order)?;
@@ -67,7 +67,7 @@ impl Prover<'_> {
             return None;
         }
         let offset = offset_from(open, &subject_math)?;
-        let relation = self.mathematical_order_image(proof(self)?, open, direction)?;
+        let relation = self.mathematical_order_image(proof(self), open, direction)?;
         let (left, right) = ends(&relation)?;
         let limit = match direction {
             Direction::Upper => right,

@@ -866,7 +866,7 @@ impl<'a> Prover<'a> {
                             subject,
                             &proposition,
                             direction,
-                            |prover| Some(prover.facts[index].proof(&prover.facts)),
+                            |prover| prover.facts[index].proof(&prover.facts),
                         );
                     }
                 };
@@ -1231,21 +1231,31 @@ impl<'a> Prover<'a> {
                 } else {
                     le_proof
                 };
-                if offset.is_none()
-                    && let Some(order) =
-                        proof_admission::lift_fixed_integer_relation(&le_proof.conclusion)
-                    && let Some(bound) =
-                        self.project_arithmetic_bound(subject, &order, direction, |prover| {
-                            Some(proof_admission::restate_integer_relation(
-                                order.clone(),
-                                le_proof.clone(),
-                                prover.assumptions.len(),
-                            ))
-                        })
+                let projected = if offset.is_none() {
+                    proof_admission::lift_fixed_integer_relation(&le_proof.conclusion).and_then(
+                        |order| {
+                            self.project_arithmetic_bound(subject, &order, direction, |prover| {
+                                proof_admission::restate_integer_relation(
+                                    order.clone(),
+                                    le_proof.clone(),
+                                    prover.assumptions.len(),
+                                )
+                            })
+                        },
+                    )
+                } else {
+                    None
+                };
+                // A monotone step can tighten the original endpoint by one.
+                // Keep that proof available when projection gives no gain.
+                if projected
+                    .as_ref()
+                    .is_some_and(|bound| direction.prefers(bound.literal.compare(integer, &m_val)))
                 {
-                    return Some(bound);
+                    return projected;
                 }
                 self.monotone_open_bound(open_side, le_proof, subject, integer, m_val, direction)
+                    .or(projected)
             })
             .reduce(|best, next| direction.tighter(integer, best, next))
     }
