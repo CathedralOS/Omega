@@ -517,13 +517,24 @@ impl<'source> Program<'source> {
                     let required_scope = typed
                         .static_record_schema(type_reference, target)
                         .and_then(|scope| {
-                            if type_sources.is_empty() && const_sources.is_empty() {
+                            if type_sources.is_empty()
+                                && const_sources.is_empty()
+                                && records.is_empty()
+                            {
                                 Some(scope)
                             } else {
-                                let mut substitutions =
-                                    Vec::with_capacity(type_sources.len() + const_sources.len());
+                                // An earlier record actual stands for its
+                                // binder in this record's application too.
+                                let mut substitutions = Vec::with_capacity(
+                                    type_sources.len() + const_sources.len() + records.len(),
+                                );
                                 substitutions.extend_from_slice(&type_sources);
                                 substitutions.extend_from_slice(&const_sources);
+                                substitutions.extend(
+                                    records
+                                        .iter()
+                                        .map(|(parameter, _, actual)| (*parameter, *actual)),
+                                );
                                 scope.under_invocation(typed, target, caller, &substitutions, &[])
                             }
                         });

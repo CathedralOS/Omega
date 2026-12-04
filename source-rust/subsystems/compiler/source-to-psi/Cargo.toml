@@ -398,6 +398,11 @@ path = "pipeline/06_lowered-program-to-checked-program/tests/proofs/cited_binder
 required-features = ["test-support"]
 
 [[test]]
+name = "checking_forwarded_binder_calls"
+path = "pipeline/06_lowered-program-to-checked-program/tests/proofs/forwarded_binder_calls.rs"
+required-features = ["test-support"]
+
+[[test]]
 name = "checking_index_identity_compatibility"
 path = "pipeline/06_lowered-program-to-checked-program/tests/proofs/index_identity_compatibility.rs"
 required-features = ["test-support"]
