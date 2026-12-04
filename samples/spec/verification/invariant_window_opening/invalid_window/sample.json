@@ -1,1 +1,8 @@
-{"role":"intended-invalid","entry":"main.omg","rejection_contains":["invariant"]}
+{
+  "role": "intended-invalid",
+  "entry": "main.omg",
+  "rejection_contains": [
+    "inside an open default-domain invariant window",
+    "cannot prove that this write preserves invariant requires clause 1 of a data type"
+  ]
+}
