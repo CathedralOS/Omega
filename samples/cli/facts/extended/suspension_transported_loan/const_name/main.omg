@@ -9,7 +9,7 @@ machine read(message: Message) -> i32 {
     transition message.left == 5 && message.right == 9 { true -> message.body.value, _ -> 0 }
 }
 const SELECTED: u64 = 1u64;
-machine main() reaches Scheduler crashes? Trap {
+machine main() reaches Scheduler suspends? crashes? Trap {
     let cells: [Cell; 3] = [Cell { value: 5 }, Cell { value: 73 }, Cell { value: 9 }];
     let reference: @Cell = @cells[SELECTED];
     let message: Message = Message { left: 5, body: reference, right: 9 };

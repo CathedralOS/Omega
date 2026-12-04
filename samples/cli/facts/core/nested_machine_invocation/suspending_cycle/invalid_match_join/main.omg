@@ -35,7 +35,7 @@ machine choose(full: bool) -> u64 reaches Scheduler suspends? {
         suspends? sum(start, rounds)
     }
 }
-machine main() reaches Scheduler crashes? Trap {
+machine main() reaches Scheduler suspends? crashes? Trap {
     let full: u64 = suspends? choose(true);
     let empty: u64 = suspends? choose(false);
     transition full == 15000150000 && empty == 7 {
