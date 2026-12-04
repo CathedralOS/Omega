@@ -1,13 +1,14 @@
 // A boundary operator with an operand `requires` clause:
-// `boundary machine == Integer::equal(left, right)`
+// `boundary trait Integer { machine == equal(left, right) }`
 // declares `right >= 0`, and the caller's effect-bearing
 // operand discharges it — `prepare(@mutable value)` carries
-// `ensures value >= 0`, so `prepare(@mutable value) == value`
-// proves the right operand after the effect lands.
+// `ensures value >= 0`, so `prepared == value` after
+// `let prepared = prepare(@mutable value)` proves the right
+// operand after the effect lands.
 //
-//   * Boundary operator decl + `requires right >= 0`. The token
-//     resolves the public slot; `equal` is the
-//     selected checked satisfier, so `==` on these operands runs its
+//   * Boundary trait `Integer` declares `==` with `requires right >= 0`.
+//     The token resolves the trait's slot; `CheckedEquality` is the
+//     selected checked provider, so `==` on these operands runs its
 //     body rather than primitive equality.
 //   * The operands are `i32 in Counted`, the probe's own domain home:
 //     bare i32 operands would join the core's primitive `==` family.
@@ -22,42 +23,46 @@
 // Expected exit: 0.
 
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
-domain i32::Counted requires self >= -1000000; self <= 1000000;
+public domain i32::Counted requires self >= -1000000; self <= 1000000;
 
-boundary machine == Integer::equal(left: i32 in Counted, right: i32 in Counted) -> bool
-requires right >= 0;
+public boundary trait Integer {
+    machine == equal(left: i32 in Counted, right: i32 in Counted) -> bool
+    requires (right as -Counted) >= 0
+    reaches none;
+}
 
-data CheckedEquality {}
-
-machine equal(left: i32 in Counted, right: i32 in Counted) -> bool
-satisfies Integer::equal
-requires right >= 0
-{
-    left <= right && left >= right
+CheckedEquality satisfies Integer {
+    machine equal(left: i32 in Counted, right: i32 in Counted) -> bool
+    requires (right as -Counted) >= 0
+    reaches none
+    {
+        (left as -Counted) <= (right as -Counted) && (left as -Counted) >= (right as -Counted)
+    }
 }
 
 machine prepare(value: @mutable i32 in Counted) -> i32 in Counted
-ensures $value >= 0 {
-    $value = 1;
-    1
+ensures ($value as -Counted) >= 0 {
+    $value = 1 as +Counted;
+    1 as +Counted
 }
 
 machine compare(value: i32 in Counted) -> bool {
     let mutable held: i32 in Counted = value;
-    prepare(@mutable held) == held
+    let prepared: i32 in Counted = prepare(@mutable held);
+    prepared == held
 }
 
 data Main { hits: i32 in |numeric_policy|::Wrapping; }
 
 machine main(main: @mutable Main) crashes? Trap {
     main.hits = (0i32) as + |numeric_policy|::Wrapping;
-    let flag: bool = compare(5);
+    let flag: bool = compare(5 as +Counted);
     transition flag {
         true -> pass(main),
         _ -> fail(main)
     }
     machine pass(main: @mutable Main) { main.hits = (1i32) as + |numeric_policy|::Wrapping; }
-    machine fail(main: @mutable Main) {
+    machine fail(main: @mutable Main) crashes Trap {
         main.hits = (-1i32) as + |numeric_policy|::Wrapping;
         crash Trap;
     }
