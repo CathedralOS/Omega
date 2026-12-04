@@ -9,7 +9,9 @@ guard after transport can replace the carried fact.
 Each place has its own `build.omg`, binds all four hosted targets, and declares
 exit 0. Its `invalid/` twin removes only the `Terminated` qualification from
 the stored words reference. The same consumer must then reject its unproved
-zero requirement.
+zero requirement. The qualified programs cast the shared array view with
+`as -Terminated` before indexing. The cast reads the same backing, so the
+checked final-word fact still applies.
 
 The consumer, its parameter types and the stored domain are public. Its body
 therefore proves the consuming call from the field's declared qualification.
