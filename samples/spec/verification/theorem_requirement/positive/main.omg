@@ -1,19 +1,24 @@
 // Expected exit: 0
-// Fact: A proof lemma machine with satisfied requires establishes its ensures conclusion.
-machine sum_nonneg_lemma(x: i32)
-requires x >= 0, x <= 100
-ensures x + x >= 0
+data DoubleNonnegative = machine(value: i32)
+    requires value >= 0 && value <= 100
+    ensures value + value >= 0;
+
+machine sum_nonneg_lemma(value: i32)
+requires value >= 0 && value <= 100
+ensures value + value >= 0
 {}
-machine checked_double(x: i32) -> i32
-requires x >= 0, x <= 100
+
+machine checked_double<Lemma: DoubleNonnegative>(value: i32) -> i32
+requires value >= 0 && value <= 100
 ensures result >= 0
 {
-    sum_nonneg_lemma(x);
-    x + x
+    Lemma(value);
+    value + value
 }
+
 machine main() crashes? Trap {
-    let v: i32 = checked_double(21);
-    transition v == 42 { true -> done(), false -> bad() }
+    let doubled: i32 = checked_double::<sum_nonneg_lemma>(21);
+    transition doubled == 42 { true -> done(), false -> bad() }
     machine done() {}
     machine bad() crashes Trap { crash Trap; }
 }
