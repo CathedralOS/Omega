@@ -1,10 +1,10 @@
 # Chapter 13: Generics
 
-A generic declaration takes parameters in `<>`: types, values, or code. Types,
-`const` values and code are fixed at compile time, and each combination
-compiles to its own direct code.
+A generic declaration takes parameters in `<>`: types, values, or static code.
+Types, `const` values, and code are fixed at compile time, so each combination
+compiles to direct code.
 
-## Generic data
+## Generic data and aliases
 
 ```omega
 data Optional<T> {
@@ -12,20 +12,12 @@ data Optional<T> {
     #1 case Some(value: T);
 }
 
-data Pair<A, B> {
-    first: A;
-    second: B;
-}
-```
-
-`Optional` is an ordinary sum, not a built-in. Its zero value is `None`.
-
-An alias fixes some arguments of an existing type without creating a new one:
-
-```omega
 data ByteBuffer<const Capacity: u64> = Buffer<u8, Capacity>;
 data SmallBytes = ByteBuffer<64>;
 ```
+
+`Optional` is an ordinary sum, not a built-in; its zero value is `None`. An
+alias fixes arguments of an existing type without creating a new one.
 
 ## Generic machines
 
@@ -37,140 +29,70 @@ machine identity<T>(value: T) -> T {
 let number: u32 = identity::<u32>(42);
 ```
 
-The destination can also fix `T`. Suppose `encode(value)` has two overloads
-returning `u8` and `u8 in WireByte`. In
-`let byte: u8 in WireByte = identity(encode(value));`, the annotation fixes
-`T` to `u8 in WireByte`, so the inner call selects the second overload.
-Writing `identity::<u8 in WireByte>(encode(value))` makes that choice explicit.
-
-A body can only do with a `T` what its header says is possible. Copying
-needs `[copy]`:
+The compiler infers `T` when it can; `::<u32>` states it explicitly. A body can
+only do with `T` what its header permits—copying needs `[copy]`:
 
 ```omega
-machine Buffer::first<T [copy], const N: u64>(buffer: @FixedBuffer<T, N>) -> T
+machine first_item<T [copy], const N: u64>(buffer: @FixedBuffer<T, N>) -> T
 requires N > 0
 {
     buffer.items[0]
 }
 ```
 
-Anything else comes from a parameter that supplies the operation.
+Any other operation on `T` comes from a parameter.
 
-## Passing an implementation
+## Passing an implementation or machine
 
-To compare, order or otherwise operate on a `T`, take an implementation of a
-[trait](chapter_14_traits.md) as a parameter:
+Pass a [trait](chapter_14_traits.md) implementation or a single machine as a
+`const` parameter:
 
 ```omega
 machine sort<Element, const Order: Ranked<Element>>(values: @mutable [Element]) { ... }
-
 sort::<Card, PowerOrder>(@mutable cards);
-```
 
-Inside `sort`, `Order::before(a, b)` calls whatever implementation the caller
-named. The caller always names it. Omega never searches for "the"
-implementation of a trait for a type, so two orderings for `Card` can coexist
-and nothing changes meaning when a new one is imported.
-
-## Passing a machine
-
-A parameter can be a single machine. A transparent alias names the signature
-that each supplied machine must satisfy.
-
-```omega
 data CardKey = machine(card: @Card) -> u64;
 
 machine score_card<const Key: CardKey>(card: @Card) -> u64 {
     Key(card)
 }
-
 score_card::<power_key>(@card);
 ```
 
-The caller supplies a named machine, `power_key`, as a static argument.
-After specialization, `Key(card)` calls `power_key` directly.
+The caller always names the implementation or machine. Omega never searches for
+"the" implementation of a trait, so multiple orderings for `Card` coexist and
+every call specializes to a direct call.
 
-Every parameter that carries code has the same form, `const Name: Type`:
+Static code parameters all take the form `const Name: Type`:
 
-| Type | The argument is |
+| Type | Argument |
 | --- | --- |
-| `CardKey` | Any machine with the alias's signature and contract. |
+| `CardKey` | Any machine matching the alias's signature and contract. |
 | `HookProcedure::call` | A machine bound to that trait requirement ([Chapter 14](chapter_14_traits.md#binding-a-machine-to-a-requirement)). |
 | `Ranked<T>` | An implementation of the trait. |
-| `machine` | A machine whose type is taken from where it is passed on. |
+| `machine` | A forwarded callback whose contract is inferred from its callee. |
 
-### Forwarding a callback contract
+## Compile-time and runtime value parameters
 
-A wrapper that only passes its callback along can leave the type to be
-inferred:
-
-```omega
-public trait ElementStep<T> {
-    machine apply(item: @mutable T) terminates;
-}
-
-public machine apply_one<T, const F: ElementStep<T>::apply>(item: @mutable T)
-terminates
-{
-    F(item);
-}
-
-public machine visit_one<T, const F: machine>(item: @mutable T)
-terminates
-{
-    apply_one::<T, F>(item);
-}
-```
-
-`visit_one` gets `F: ElementStep<T>::apply` from its call to `apply_one`.
-
-## Compile-time values
+A `const` parameter is known at compile time and can size storage;
+`FixedBuffer<u8, 16>` and `FixedBuffer<u8, 32>` are distinct types. Without
+`const`, a value parameter may come from run time, tying types and contracts
+together without compiling one copy per value:
 
 ```omega
 data FixedBuffer<T, const N: u64> {
     items: [T; N];
 }
 
-data Matrix<const R: u64, const C: u64> {
-    cells: [f64; R * C];
-}
-```
-
-A `const` argument is known at compile time and can size an array.
-`FixedBuffer<u8, 16>` and `FixedBuffer<u8, 32>` are different types.
-
-## Runtime-capable value parameters
-
-Without `const`, a value parameter may be supplied at run time. It ties types
-together without making the compiler produce one copy per value:
-
-```omega
 data Index<Limit: u32>
 requires value < Limit
 {
     value: u32;
 }
-
-machine prefix_count<Count: u32>(items: @[u8]) -> u32
-requires embed(Count) <= embed(items.length)
-{
-    Count
-}
 ```
 
-`prefix_count::<16>(items)` and `prefix_count::<count>(items)` both work. Use
-`const` when the value must size storage, and a plain parameter when nothing
-else in the signature refers to it.
-
-A runtime value can pick between a few compile-time variants, such as SIMD
-widths:
-
-```omega
-trait ByteScanner<Scanner> {
-    machine scan<Width: u32>(scanner: @Scanner, bytes: @[u8]) -> u64
-    requires Width == 16 || Width == 32 || Width == 64;
-}
-```
+Use `const` when the value sizes storage, and a plain value parameter
+otherwise.
 
 ## Restricting a type parameter
 
@@ -178,25 +100,16 @@ trait ByteScanner<Scanner> {
 requires T == u16 || T == u32 || T == u64
 ```
 
-`T` must be exactly one of those. A branch that establishes `T == u32` may use
-`u32` operations on its `T` values. Outside such a branch an operation on `T`
-is allowed when every listed type supports it, and is checked for each.
+`T` must be one of those exact types. Operations common to all of them work
+directly; branching on `T == u32` unlocks `u32`-specific operations inside that
+branch.
 
 ## Static or runtime?
 
-Type, `const` and code parameters are static: the choice is made at compile
-time, calls are direct, and many combinations mean many copies of the code. When one copy
-should serve choices made at run time, store a machine in a field instead
-([Chapter 14](chapter_14_traits.md#dispatch)). The two mix freely.
+Type, `const`, and code parameters are resolved at compile time, giving direct
+calls at the cost of one copy per combination. To choose behavior at run time
+with one copy of the code, store machines in a record instead
+([Chapter 14](chapter_14_traits.md#dispatch)).
 
-## Further
-
-The spec covers parts of generics that most code never needs:
-
-- [Computed type indices](../spec/proofs/contracts.md#proved-index-compatibility),
-  where `Buffer<A * (B + C)>` and `Buffer<A * B + A * C>` are shown compatible
-  from algebra laws you supply.
-- [Recovering a parameter from a type's structure](../spec/language/generics.md#structural-type-equations-and-inference).
-- [Callable types that take their own parameters](../spec/language/generics.md#nested-contracts-and-proof-families).
-
-The complete rules are in [generics](../spec/language/generics.md).
+For proved index compatibility, structural type equations, and nested generic
+callables, see [generics](../spec/language/generics.md).

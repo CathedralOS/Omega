@@ -1,8 +1,7 @@
 # Chapter 10: Compile-time proofs
 
-A proof is an ordinary machine: `requires` supplies assumptions and `ensures`
-states what follows. Routine facts have a required automatic baseline; harder
-facts may need a helper or cited evidence.
+A proof in Omega is an ordinary machine: `requires` states the assumptions and
+`ensures` states the conclusion.
 
 ```omega
 machine distinct_indices(i: u64, j: u64)
@@ -12,35 +11,13 @@ ensures i != j
 }
 ```
 
-The conclusion follows directly. Changing it to `i == j` breaks the promise.
-
-## Required automatic reasoning
-
-The proof floor includes integer order reasoning, range propagation and bounded
-case splitting. For example:
-
-```omega
-machine get(items: @[u8], index: u64, limit: u64) -> u8
-requires index < limit
-requires limit <= items.length
-{
-    items[index]
-}
-```
-
-The requirements establish `index < items.length`. No lemma or extra search budget
-is needed for that implication. A conforming checker that fails this required
-reasoning needs repair; a source workaround is not a language requirement.
-
-The specified `--floor-only` mode identifies obligations relying on automation
-beyond the floor. [Required automatic discharge](../spec/proofs/contracts.md#required-automatic-discharge)
-defines the exact rules. `REQUIRED-AUTOMATIC-DISCHARGE` in
-[TASKS.md](../../TASKS.md) owns delivery; this chapter states the contract, not
-a claim that its implementation is complete.
+The conclusion follows directly from `i < j`; changing it to `i == j` fails at
+compile time.
 
 ## Using a proof
 
-Call it. The caller establishes the requirements and then may use the guarantees:
+Call a proof machine to bring its `ensures` into scope. A fact-only call emits
+no runtime code:
 
 ```omega
 machine successor_bound(index: u64, length: u64)
@@ -58,14 +35,13 @@ ensures result <= length
 }
 ```
 
-A fact-only invocation emits no runtime call. This helper states a fact already
-within the floor; harder proofs can be split into smaller helpers. A separately
-compiled consumer uses published guarantees, not private implementation facts.
+Break harder proofs into small helper machines like this and compose them step
+by step.
 
 ## Passing a proof to a theorem
 
-A theorem can ask its caller for a proof. Give the contract a name and declare
-the proof argument in the theorem header.
+A theorem can take another proof as a generic parameter. Name the contract with
+a `data` alias and declare the parameter in the header:
 
 ```omega
 data DistinctIfOrdered = machine(i: u64, j: u64)
@@ -81,17 +57,17 @@ ensures a != b
 
 machine example() {
     use_order::<distinct_indices>(2, 5);
+    // use_order(2, 5); // Rejected: missing proof argument.
 }
 ```
 
-`distinct_indices` from the start of this chapter proves the contract for
-every ordered pair. The citation supplies it as `Step` and supplies `2` and
-`5` as the values. Writing `use_order(2, 5)` leaves the proof argument missing.
-[Logical hypotheses](../spec/proofs/mathematical_bindings.md#logical-hypotheses-and-machine-use)
+`distinct_indices` proves the contract for all ordered pairs, and `Step(a, b)`
+applies it at `(a, b)`. See
+[logical hypotheses](../spec/proofs/mathematical_bindings.md#logical-hypotheses-and-machine-use).
 
 ## Proof by recursion
 
-A proof can call itself on something smaller, which is induction:
+Induction is a recursive machine with `terminates by`:
 
 ```omega
 machine countdown(n: u32) -> u32
@@ -105,22 +81,19 @@ ensures result == 0
 }
 ```
 
-`terminates by n` states what shrinks. Proof and compile-time use may admit ranked
-non-tail recursion, unlike runtime execution. Each recursive proof use still
-owes its progress and invocation requirements.
+Each recursive step must shrink the measure and satisfy its own requirements.
+Unlike runtime code, compile-time proofs may use ranked non-tail recursion.
 
 ## Mathematical numbers
 
-Contracts use the same arithmetic as code, including overflow rules. `embed`
-projects a machine integer to its mathematical value:
+Contracts follow the same overflow rules as code. Use `embed` to lift a machine
+integer into unbounded math, or use the mathematical types `Nat` and `Int`
+directly:
 
 ```omega
 requires
     embed(left) + embed(right) <= embed(|integer|::max::<i32>())
 ```
-
-`Nat` and `Int` are mathematical integers. Subtraction on `Nat` still has to stay
-nonnegative:
 
 ```omega
 machine remaining(total: Nat, used: Nat) -> Nat
@@ -130,9 +103,11 @@ requires used <= total
 }
 ```
 
+Subtraction on `Nat` still requires the result to stay nonnegative.
+
 ## Referring to the value on entry
 
-`old(place)` is the value a place held when the machine was entered:
+`old(place)` refers to the value a place held when the machine started:
 
 ```omega
 machine increment(value: @mutable u32)
@@ -143,11 +118,12 @@ ensures $value == old($value) + 1
 }
 ```
 
-It exists only in contracts and copies nothing at runtime.
+`old` exists only in contracts and copies nothing at run time.
 
 ## Keep evidence without runtime storage
 
-An `[erased]` field carries evidence without runtime storage:
+An `[erased]` field carries proof evidence at compile time and disappears from
+the compiled program:
 
 ```omega
 data Certified<T> {
@@ -156,83 +132,39 @@ data Certified<T> {
 }
 ```
 
-Constructing the value requires the evidence. Runtime code cannot branch on the
-erased field. `Valid<T>` here denotes the library's evidence type.
+Constructing `Certified<T>` requires the evidence, and runtime code cannot
+branch on `proof`.
 
 ## Equality and identity
 
-Import the core file that declares proof-relevant identity. The examples
-below use `proof` as its local name.
+`==` runs a type's equality comparison. For mathematical identity—two values
+being strictly the same, so one can substitute for the other—import
+`foundation.omg` and use `|proof|::Identity`:
 
 ```omega
 use {omega}/language/core/foundation.omg as proof;
-```
 
-`==` selects a comparison operation. `|proof|::Identity::<T>(a, b)` states that two
-subjects are the same value, permitting substitution. For an in-scope carrier
-`T` and operation `add`, a law can state:
-
-```omega
 machine add_comm(a: T, b: T)
 ensures |proof|::Identity::<T>(add(a, b), add(b, a));
 ```
 
-Equality and identity differ for floats: `0.0 == -0.0` is true although the
-values are not identical, and a NaN is identical to itself but not `==` to itself.
-
-For an ordinary record, a proof may finish as soon as its fields agree:
-
-```omega
-data Point { x: u32; y: u32; }
-
-machine same_point(a: Point, b: Point)
-requires
-    |proof|::Identity::<u32>(a.x, b.x),
-    |proof|::Identity::<u32>(a.y, b.y)
-ensures
-    |proof|::Identity::<Point>(a, b)
-{}
-```
-
-The empty body suffices because the caller has proved both field identities.
-Remove the second premise and the checker still needs proof about `y`.
-A theorem cited in the body can supply it. [Record identity from field identities](../spec/proofs/contracts.md#record-identity-from-field-identities)
+Equality and identity differ on floats: `0.0 == -0.0` is true even though the
+two values are not identical, and a `NaN` is identical to itself but not `==`
+to itself. See [data identity](../spec/proofs/contracts.md#data-identity-in-facts).
 
 ## When a proof fails
 
-First read the failure category. Unsupported source is an implementation gap,
-not a proof that the program is invalid. A missing required floor discharge is
-a checker defect. Beyond the floor, an unestablished goal may need a premise,
-a branch or a lemma. Exhausted optional search proves neither the goal nor its
-negation.
+Check the reported goal against what is actually in scope: a missing `requires`,
+a write that invalidated an earlier fact, or a step too big for one jump. Split
+hard proofs into smaller helper machines rather than reaching for an assumption;
+checked trust boundaries belong only at genuine external seams
+([proof admission](../spec/proofs/contracts.md#axioms-and-receiving-policy),
+[Chapter 19](chapter_19_capabilities_effects_boundaries.md)).
 
-For an unestablished goal, check the statement and available premises, including
-whether a write changed the storage the fact describes. Split out a smaller
-helper when useful. A counterexample to the available premises does not by
-itself establish a reachable execution of the whole program.
+## Where next
 
-These routes are distinct:
-
-| Route | Meaning |
-| --- | --- |
-| Checked proof | The statement follows from its exact premises. |
-| Admitted evaluation | A checked computation produces a value under its evaluation contract. |
-| Deferral | The proof contract describes a site-local development waiver, not a reusable fact or package-release acceptance. It is not an automatic response to failed search. |
-| Boundary admission | The consumer accepts a named external claim as an assumption; this does not prove the provider obeys it. |
-
-[Proof admission](../spec/proofs/contracts.md#axioms-and-receiving-policy)
-owns the deferral and trust rules. Do not use an assumption to bypass a failed
-proof or borrow check. Repair the program, contract, proof or checker.
-[Chapter 19](chapter_19_capabilities_effects_boundaries.md) explains legitimate
-trust boundaries.
-
-## Further
-
-Mathematical libraries include predicates without executable tests, existence
-claims and quotients. For example, the constant rational sequence at 3 uses
-3 as its state and a sampling machine that returns that state at every index.
-All its samples agree, which proves regularity and lets it represent the real
-number 3. See [Cauchy sequences and the Real quotient](../spec/proofs/quotients.md#cauchy-sequences-and-the-real-quotient),
-[mathematical bindings](../spec/proofs/mathematical_bindings.md),
-[quotients](../spec/proofs/quotients.md) and the complete
-[proof contracts](../spec/proofs/contracts.md).
+[Chapter 11](chapter_11_invariant_windows.md) covers updating invariants across
+multiple writes. Complete rules and mathematical foundations live in
+[proof contracts](../spec/proofs/contracts.md),
+[mathematical bindings](../spec/proofs/mathematical_bindings.md) and
+[quotients](../spec/proofs/quotients.md).

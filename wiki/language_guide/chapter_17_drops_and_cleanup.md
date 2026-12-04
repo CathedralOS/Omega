@@ -1,27 +1,9 @@
 # Chapter 17: Drops and cleanup
 
-When an owned value goes out of scope, Omega cleans it up. Plain data needs
-nothing. A resource names the machine that releases it.
+When an owned value leaves scope, Omega cleans it up. Plain data needs nothing;
+a resource names the machine that releases it.
 
 ## Select automatic cleanup
-
-```omega
-data MutexGuard<T> dropped by cleanup_mutex_guard<T> {
-    mutex: @Mutex<T>;
-}
-
-machine cleanup_mutex_guard<T>(guard: MutexGuard<T>) {
-    unlock_raw(guard.mutex);
-    let MutexGuard { mutex as _ } = move guard;
-}
-```
-
-`dropped by` picks the cleanup machine. It takes the value by value, because
-cleanup is the end of it. The `let` pattern on the last line is what ends the
-guard: it takes the wrapper apart into its fields, each of which is then an
-ordinary value.
-
-Owning the value lets cleanup hand a field to something that consumes it:
 
 ```omega
 data Lease [linear] dropped by end_lease {
@@ -35,29 +17,28 @@ machine end_lease(value: Lease) {
 }
 ```
 
-There is no `Drop` trait. A cleanup machine is an ordinary machine, and
-calling `end_lease(move lease)` yourself releases the lease early.
+`dropped by` names an ordinary machine that takes the value by value. The
+destructuring `let` takes the wrapper apart into its fields so cleanup can hand
+them to consuming operations.
 
-Automatic cleanup has to be something that cannot go wrong: it may not fail,
-wait or crash. Closing a file that can report an error is an explicit call.
+There is no `Drop` trait: calling `end_lease(move lease)` yourself releases the
+lease early. Automatic cleanup cannot fail, wait, or crash—closing a resource
+that can report an error (like a file) is an explicit call instead.
 
-## Dispose of a value early
+## Disposing early and taking values apart
 
 ```omega
 use {omega}/language/core/drop.omg;
 
-|drop|::drop(guard);                                  // run its cleanup now
-
-let closed: CloseResult = block File::close(move file);    // a consumer with a result
-let outcome: TaskOutcome<T> = suspend block Task::finish(move task);
+|drop|::drop(guard);                                         // run automatic cleanup now
+let closed: CloseResult = blocks? File::close(move file);    // explicit fallible consumer
+let outcome: TaskOutcome<T> = suspends? blocks? Task::finish(move task);
 ```
 
-After any of these the name can no longer be used.
+After any of these, the variable can no longer be used.
 
-## Take a value apart without cleaning it up
-
-The package that declares a type can offer other ways to end a value, such as
-returning its parts:
+The package that declares a `dropped by` type can also dismantle it without
+running cleanup, for example to hand back its parts:
 
 ```omega
 public machine into_parts(value: Lease) -> LeaseParts {
@@ -66,67 +47,29 @@ public machine into_parts(value: Lease) -> LeaseParts {
 }
 ```
 
-Only machines in the package that declares `Lease` may write that pattern.
-Everyone else calls what the package makes public. Inside the package too, a
-`Lease` that is moved, passed on or falls out of scope gets its normal cleanup;
-only the explicit pattern ends it another way.
+Only the declaring package (and the selected cleanup machine) may write that
+consuming pattern; outside callers use the package's public operations.
 
-The parts keep their own cleanup. If a step must never be skipped, make it a
-field, for example a `[linear]` registration that only `unregister` can
-consume, so that every machine that takes the value apart has to deal with it.
+## Linear values
 
-## Values that must be finished
+A `[linear]` type without `dropped by` cannot be silently dropped. Every path
+must hand it to an explicit consumer such as `commit`, `finish`, or `abandon`.
+Use `[linear]` when discarding a value would lose real work or leave a
+transaction, reservation, or task unfinished.
 
-A `[linear]` value has no automatic fallback unless its type gives it one. It
-must reach a consumer such as `commit`, `finish` or `abandon` on every path.
-Use it when silently dropping the value would lose something real: a
-transaction, a reservation, a running task.
+## Cleanup order, branches, and crashes
 
-## Cleanup order
-
-Cleanup runs in reverse declaration order:
-
-```text
-record fields: file, socket        array slots:   0, 1, 2, 3
-cleanup:       socket, file        cleanup:       3, 2, 1, 0
-```
-
-Locals are cleaned before the parameters declared before them. If a protocol
-needs another order, write a consumer that does it explicitly.
-
-## Branches
-
-Each branch cleans up what it does not pass on, so branches that own different
-things still arrive at the same state:
-
-```text
-branch A owns {file, scratch}     branch B owns {file}
-             |                               |
-        clean scratch                        |
-             +--------------+----------------+
-                            |
-                     successor owns {file}
-```
-
-## Moving one field out
-
-```text
-before moving resources.file:   file live,  socket live
-after moving resources.file:    file moved, socket live
-remaining cleanup:             socket
-```
-
-A record with no `dropped by` can have a field moved out, and the rest is
-cleaned up as usual. A type with `dropped by` cannot; its package provides
-something like `into_parts`.
-
-## Crashes skip cleanup
-
-A crash or a process exit abandons values without cleaning them up. For a
-graceful shutdown, finish tasks, release resources and return from the entry
-machine. See [Chapter 16](chapter_16_errors_traps_failure.md).
+- **Reverse declaration order:** record fields, array elements, and locals are
+  cleaned up in reverse order (last declared, first cleaned).
+- **Branches:** each branch cleans up whatever it owns that does not survive to
+  the join point.
+- **Partial moves:** you can move a single field out of a plain record and
+  still clean up the rest; types with `dropped by` forbid partial moves.
+- **Crashes skip cleanup:** crashes and process exits abandon live values
+  without running cleanup ([Chapter 16](chapter_16_errors_traps_failure.md)).
 
 ## Where next
 
-[Chapter 18](chapter_18_concurrency.md) covers tasks. The complete rules are
-in [consumers and cleanup](../spec/language/ownership.md#consumers-and-cleanup).
+[Chapter 18](chapter_18_concurrency.md) covers tasks and concurrency. Complete
+rules live in
+[consumers and cleanup](../spec/language/ownership.md#consumers-and-cleanup).

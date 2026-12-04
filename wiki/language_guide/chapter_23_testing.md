@@ -1,48 +1,36 @@
 # Chapter 23: Testing
 
-A test is an ordinary machine. You declare a group, write machines that
-belong to it, and register the group in `build.omg`.
+A test is an ordinary machine. Declare a requirement for a test group, write
+machines that satisfy it, and register the group in `build.omg`.
 
 ## A group and two tests
 
-In `arithmetic.omg`, declare the group and its two machines.
+In `arithmetic.omg`:
 
 ```omega
 trait Tests {
     machine arithmetic()
-        crashes Trap;
+        crashes? Trap;
 }
 
-machine addition_is_correct()
-satisfies Tests::arithmetic
-{
-    transition 2u32 + 3u32 != 5u32 {
-        true -> failed(),
-        _ -> passed()
+machine assert(condition: bool) crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> fail()
     }
-
-    machine failed() {
-        crash Trap;
-    }
-
-    machine passed() { }
+    machine fail() crashes Trap { crash Trap; }
 }
 
-machine subtraction_is_correct()
-satisfies Tests::arithmetic
-{
-    transition 5u32 - 3u32 != 2u32 {
-        true -> failed(),
-        _ -> passed()
-    }
+machine addition_is_correct() satisfies Tests::arithmetic {
+    assert(2u32 + 3u32 == 5u32);
+}
 
-    machine failed() {
-        crash Trap;
-    }
-
-    machine passed() { }
+machine subtraction_is_correct() satisfies Tests::arithmetic {
+    assert(5u32 - 3u32 == 2u32);
 }
 ```
+
+Register the group in `build.omg`:
 
 ```omega
 use arithmetic.omg as suite;
@@ -53,14 +41,13 @@ machine build(builder: @mutable BuildPlan) {
 }
 ```
 
-A group is a trait requirement. Every machine that `satisfies` it is a test in
-that group and is found automatically. A test passes by returning and fails by
-crashing.
+Every concrete machine that `satisfies` `Tests::arithmetic` is discovered
+automatically. A test passes by returning normally and fails by crashing.
 
 ## Services and fixtures
 
-A harness with a `PrivateFilesystem` provider can select it for a registered
-group that uses `Filesystem`.
+You can select providers and isolated inputs per test group without affecting
+the application or sibling groups:
 
 ```omega
 let memory: TestGroup = builder.tests.group::<Tests::memory>();
@@ -68,43 +55,27 @@ memory.inputs.private_filesystem = true;
 Build::select_provider::<Filesystem, PrivateFilesystem>(builder, linux_x86_64, memory);
 ```
 
-Setting `private_filesystem` gives each invocation in `Tests::memory` an empty
-private filesystem. Passing `memory` after the target selects `PrivateFilesystem`
-for that group. The application and sibling groups keep their own selections.
-
-Inside a test, an ordinary call such as
-`block Filesystem::create_new("note.txt")` creates the file in that
-test's filesystem. A helper can open it again. The next test can create
-`note.txt` anew, even when both tests run in parallel.
-
-A dependency given that view can pass it along or narrow it. Asking for a host
-filesystem cannot give it access to the developer's files. See
-[test configuration and authority](../spec/build/testing.md#test-runner-filesystem-slot).
+`private_filesystem = true` gives each test invocation its own empty filesystem,
+so parallel tests can each call `blocks? Filesystem::create_new("note.txt")`
+without colliding or touching developer files
+([test configuration](../spec/build/testing.md#test-runner-filesystem-slot)).
 
 ## What runs where
 
-Tests run during the build, on every engine the host supports:
+Tests run during the build on every engine the host supports:
 
-| Test uses | Interpreted | Native |
+| Test uses | Interpreted (Psi) | Native |
 | --- | --- | --- |
-| Pure computation | Runs | Runs |
-| A service both engines can provide | Runs | Runs |
-| A binding that exists only natively | Unavailable | Runs |
+| Pure computation or portable services | Runs | Runs |
+| A native-only binding | Unavailable | Runs |
 
-Results name the test, the target and the engine. A disabled or unavailable
-test is reported as such and never counted as a pass:
+Disabled (`memory.disabled = true;`) or unavailable tests are reported as such
+and never counted as passes.
 
-```omega
-memory.disabled = true;
-```
-
-## Tests stay out of the product
-
-Test code and mock providers are built separately from the application and are
-not shipped. A passing test shows that one execution behaved; it is not a
-proof, and a simulated device is not a test of real hardware.
+Test code and mock providers are built separately from the product and never
+shipped. A passing test checks one execution; it is not a proof.
 
 ## Where next
 
-[Chapter 24](chapter_24_embedding.md) covers embedding. The complete rules are
-in [testing](../spec/build/testing.md).
+[Chapter 24](chapter_24_embedding.md) covers embedding. Complete rules are in
+[testing](../spec/build/testing.md).

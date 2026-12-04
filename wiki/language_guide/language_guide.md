@@ -1,19 +1,13 @@
 # Omega language guide
 
-Omega is a systems language in which the compiler checks, before the program
-runs, that arithmetic does not overflow, indexes are in bounds, invariants
-hold and a program touches only what it declared. This guide shows how to
-write it. Each chapter is short and starts from code.
-
-The [specification](../README.md) has the complete rules; every chapter links
-to the part it summarizes. The guide describes the language as designed. What
-the compiler supports today is tracked in the
-[implementation notes](../../source-rust/README.md) and [TASKS.md](../../TASKS.md).
+Omega is a systems language where the compiler proves, before the program runs,
+that arithmetic fits, indexes stay in bounds, invariants hold, and code touches
+only what it declares. Each chapter starts from code and links to the
+[specification](../README.md) for the complete rules.
 
 ## Start here
 
-Read chapters 1 to 4 in order. They take about fifteen minutes and are enough
-to read most Omega code. Then read 5 to 7, and after that pick what you need.
+Read chapters 1 to 4 in order—they are enough to read most Omega code.
 
 ```omega
 data Counter
@@ -26,7 +20,7 @@ requires count <= limit
 machine bump(counter: @mutable Counter) -> bool {
     transition counter.count < counter.limit {
         true -> advance(counter),
-        false -> false
+        false -> false,
     }
 
     machine advance(counter: @mutable Counter) -> bool
@@ -38,25 +32,25 @@ machine bump(counter: @mutable Counter) -> bool {
 }
 ```
 
-That is a record with an invariant, a machine that takes it by mutable
-reference, a branch, and a nested machine whose `requires` is what makes the
-addition provably safe. Nothing here is checked at run time.
+`Counter` carries an invariant (`count <= limit`), `bump` borrows it mutably,
+and the `true` arm proves `advance`'s precondition so `count + 1` cannot
+overflow—all checked at compile time.
 
 ## If you know another language
 
 | You expect | In Omega |
 | --- | --- |
-| Functions and methods | `machine`. No methods; the value is an ordinary parameter. |
+| Functions and methods | `machine`; data is passed as a regular parameter. |
 | `struct` and `enum` | `data` with fields, or `data` with `case`s. |
-| `for` and `while` | A machine that calls itself as its last action. |
-| `if` and `match` | `transition` and `match`. |
+| `for` and `while` | A tail-recursive machine. |
+| `if` and `match` | `transition` (final branch) and `match` (value). |
 | Exceptions or `?` | Return a sum and match on it. |
-| `impl Trait for Type` | A named implementation, `Name satisfies Trait<Type>`, passed explicitly. |
+| `impl Trait for Type` | Named `Name satisfies Trait<Type>`, passed explicitly. |
 | Closures and trait objects | A record holding machines, with `some S` for hidden state. |
-| Runtime bounds and overflow checks | A compile-time proof, or an operator such as `+!` that says what to do. |
-| Private fields | Public fields, with a domain controlling who may create and change values. |
-| `async` and `await` | `suspends` on the machine and `suspend` at the call. |
-| Global state, ambient I/O | Boundary traits chosen by the build. |
+| Runtime bounds/overflow checks | Compile-time proof, or an explicit policy operator (`+!`, `+%`, `+\|`). |
+| Private fields | Public fields, with a domain controlling construction and mutation. |
+| `async` and `await` | `suspends?` on the machine and `suspends?` at the call. |
+| Global state, ambient I/O | Boundary traits wired by the build. |
 
 ## Chapters
 
