@@ -303,9 +303,13 @@ impl TypedTrees {
                             .service_reach_rows
                             .services(row)
                             .iter()
-                            .map(|service| crate::source_state::signature::AuthoredServiceReachTarget {
-                                service: crate::source_state::signature::ReachSubject::Service(*service),
-                                source_span: source_text::SourceSpan::default(),
+                            .map(|service| {
+                                crate::source_state::signature::AuthoredServiceReachTarget {
+                                    service: crate::source_state::signature::ReachSubject::Service(
+                                        *service,
+                                    ),
+                                    source_span: source_text::SourceSpan::default(),
+                                }
                             })
                             .collect(),
                         installation_bound: false,

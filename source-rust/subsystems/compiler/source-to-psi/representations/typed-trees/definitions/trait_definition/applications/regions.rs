@@ -43,9 +43,11 @@ impl TypedTrees {
                 {
                     return base_symbol.is_valid()
                         && arguments.is_empty()
-                        && self.conformance_by_symbol(*base_symbol).is_some_and(|record| {
-                            self.conformance_type_parameters(record).is_empty()
-                        });
+                        && self
+                            .conformance_by_symbol(*base_symbol)
+                            .is_some_and(|record| {
+                                self.conformance_type_parameters(record).is_empty()
+                            });
                 }
                 let crate::source_state::types::TypeReferenceNode::Named { symbol, .. } =
                     self.type_reference_node(reference)

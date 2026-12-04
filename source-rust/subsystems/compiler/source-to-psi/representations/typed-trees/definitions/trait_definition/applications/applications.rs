@@ -822,7 +822,9 @@ impl<'program> AppliedTraitScope<'program> {
                     return Err("generic implementation argument needs closed source preparation");
                 }
                 if !self.implementation_fits_bound(program, parameter, selected) {
-                    return Err("implementation argument supplies another application of its trait");
+                    return Err(
+                        "implementation argument supplies another application of its trait",
+                    );
                 }
                 Ok(NamedImplementationArgument {
                     conformance: selected,
