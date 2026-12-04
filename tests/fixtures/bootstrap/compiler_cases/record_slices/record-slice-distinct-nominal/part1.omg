@@ -1,0 +1,12 @@
+use part2.omg;
+public machine read(rows:@[|part2|::Other],index:u64)->|part2|::Other
+    requires index < rows.length {rows[index]}
+public machine middle(rows:@[|part2|::Other],low:u64,high:u64)->u8
+    requires low<=high,high<=rows.length {head(@rows[low..high])}
+machine head(rows:@[|part2|::Other])->u8 {
+    transition rows.length>0 {true->take(rows),_->7}
+    machine take(rows:@[|part2|::Other])->u8 requires rows.length>0 {
+        let row:|part2|::Other=read(rows,0);
+        match row.first==101 && row.second==202 {true->row.tag,_->8}
+    }
+}

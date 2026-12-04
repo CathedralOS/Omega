@@ -1,0 +1,1 @@
+public data Cell [copy] {value:u8;} public machine read(x:@Cell,scratch:u8)->u8 {x.value}

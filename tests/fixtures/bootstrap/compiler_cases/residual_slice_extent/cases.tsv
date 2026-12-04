@@ -1,0 +1,15 @@
+last-byte	exit	42
+other-addend-order	exit	42
+empty	exit	42
+past-guard	exit	7
+underflow-guard	exit	7
+cross-file	exit	42
+past-end	refuse	2
+wide-offset	refuse	2
+strict-at-end	refuse	2
+inclusive-index	refuse	2
+different-slice	refuse	2
+different-addends	refuse	2
+different-index	refuse	2
+conditional-guard	refuse	2
+wrapping-subtraction	refuse	2

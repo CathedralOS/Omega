@@ -1,0 +1,5 @@
+public
+machine read(bytes:@[u8],start:u64,count:u64,index:u64)->u8
+requires start<=bytes.length, count<=bytes.length-start, index<count {
+    bytes[start+index]
+}

@@ -1,0 +1,8 @@
+data Cell [copy] { value:u8; }
+    machine run(outer:bool)->u8 terminates? {
+        let mutable cell:Cell;
+        cell.value = match outer { true -> 42, _ -> 7 };
+        let child:u8 = match outer { true -> run(false), _ -> 0 };
+        cell.value
+    }
+    machine main()->u8 { run(true) }

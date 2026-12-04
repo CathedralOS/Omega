@@ -1,0 +1,2 @@
+machine pick(flag:bool)->u8 {transition flag {true->{let x:u8=42;x},_->x}}
+        machine main()->u8 {pick(true)}

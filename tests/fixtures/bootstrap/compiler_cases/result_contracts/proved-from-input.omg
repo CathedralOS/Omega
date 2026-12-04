@@ -1,0 +1,2 @@
+machine limit(n:u8)->u8 requires n <= 42 ensures result <= 42 {n}
+        machine main()->u8 {limit(37)}

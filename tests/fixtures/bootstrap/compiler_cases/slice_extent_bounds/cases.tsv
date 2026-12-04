@@ -1,0 +1,17 @@
+three-addends	exit	42
+four-addends	exit	42
+scaled-extent	exit	42
+short-descriptor	exit	7
+ground-index	exit	42
+commuted-leaves	exit	42
+cross-file-read	exit	42
+different-argument	refuse	2
+different-slice	refuse	2
+weaker-guard	refuse	2
+different-index	refuse	2
+inclusive-read	refuse	2
+unrelated-extent	refuse	2
+stale-index	refuse	2
+wrap-before-cast	refuse	2
+unproved-high-word	refuse	2
+cross-file-argument	refuse	2

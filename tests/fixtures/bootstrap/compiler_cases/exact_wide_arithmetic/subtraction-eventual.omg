@@ -1,0 +1,2 @@
+public machine calculate(x:u64)->u64 terminates? { x - 2 }
+    machine main()->u8 {match calculate(5) == 7 { true -> 42, _ -> 1 } }

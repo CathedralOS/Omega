@@ -1,0 +1,1 @@
+public data Choice [copy] {case Empty;case Item(code:u8,tag:u8);}

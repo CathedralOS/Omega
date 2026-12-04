@@ -80,7 +80,9 @@ Each [constructor fixture suite](../../fixtures/bootstrap/compiler_cases/) check
 language feature against the independent constructor. Each row of
 `cases.tsv` names an Omega file by its stem, then gives either `exit` and the
 expected program status on Alpha, or `refuse` and the expected compiler status.
-The runner packages the exact file bytes as `main.omg`.
+For a single file the runner uses its exact bytes as `main.omg`. A case spanning
+several files uses a directory with the case name. The runner packages its
+`main.omg` first, then its sibling Omega files in filename order.
 
 For example, run the floating-literal controls with the native constructor
 built above and a new output directory:
