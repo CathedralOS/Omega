@@ -8,7 +8,7 @@ data OmegaGuardGoal {
     case TermCeiling(state: i32, term: i32, bindings: OmegaEquationBindings, maximum: i32);
     case SliceTerm(state: i32, term: i32, slice: i32, bindings: OmegaEquationBindings, width: i32, strength: i32);
     case VariableSum(state: i32, a: i32, b: i32, limit: i32, reverse: i32, strength: i32);
-    case FieldOrder(left: i32, root: i32, offset: i32, field: i32, strictness: i32);
+    case PlaceOrder(left: i32, left_offset: i32, left_field: i32, right: i32, right_offset: i32, right_field: i32, strictness: i32);
     case SumWithinCarrier(left: i32, right: i32, width: i32);
 }
 
@@ -130,9 +130,9 @@ machine OmegaScalarCompiler::comparison_implies(@mutable self, goal: OmegaGuardG
             return (strict >= strength) && (self.guard_slice_term(state, term, slice, bindings, width, subject, other) == 1)
         OmegaGuardGoal::VariableSum{state, a, b, limit, reverse, strength} ->
             return (strict >= strength) && (self.guard_variable_sum(state, a, b, limit, reverse, subject, other) == 1)
-        OmegaGuardGoal::FieldOrder{left, root, offset, field, strictness} ->
-            return (strict >= strictness) && (self.guard_scalar_field(subject, left, 0, -1) == 1) &&
-                (self.guard_scalar_field(other, root, offset, field) == 1)
+        OmegaGuardGoal::PlaceOrder{left, left_offset, left_field, right, right_offset, right_field, strictness} ->
+            return (strict >= strictness) && (self.guard_scalar_field(subject, left, left_offset, left_field) == 1) &&
+                (self.guard_scalar_field(other, right, right_offset, right_field) == 1)
         OmegaGuardGoal::SumWithinCarrier{left, right, width} ->
             return self.prove_sum_from_difference(left, right, width, subject, other)
     }

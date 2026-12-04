@@ -537,6 +537,7 @@ machine OmegaScalarCompiler::parameter_order(
         transition row.kind {
             OmegaEntryBoundKind::StrictOrder -> identity(index, row, 1)
             OmegaEntryBoundKind::InclusiveOrder -> identity(index, row, 0)
+            OmegaEntryBoundKind::EqualOrder -> identity(index, row, 0)
             _ -> bound(index + 1)
         }
     }
@@ -976,4 +977,61 @@ machine OmegaScalarCompiler::check_slice_index_place(@mutable self, source: @[u8
     }
     machine reject() { self.record_reject(-1, 4, row.start); return 0; }
     machine incomplete() { self.record_incomplete(4, row.start); return 0; }
+}
+
+// A count equal to a descriptor length supplies an inclusive upper bound.
+// Establishing equality at a new call requires evidence in both directions.
+machine OmegaScalarCompiler::prove_slice_length_equality(@mutable self, source: @[u8], state: i32, before: i32,
+    value: i32, slice: i32, guard: i32, truth: i32) -> i32 {
+    transition self.value_kinds[slice] {
+        OmegaCheckedValueKind::ForwardedReference -> forwarded(self.value_payloads[slice])
+        _ -> known(self.known_slice_length(source, slice))
+    }
+    machine known(length: i32) {
+        return (length >= 0) && (self.prove_bound(source, state, before, value, length, length, guard, truth) == 1);
+    }
+    machine forwarded(descriptor: i32) {
+        transition self.slice_length_operand(value, descriptor) {
+            1 -> return 1
+            _ -> scalar(descriptor, self.sum_operand(state, value))
+        }
+    }
+    machine scalar(descriptor: i32, cell: i32) {
+        transition cell >= 0 {
+            true -> guarded(descriptor, cell)
+            _ -> return 0
+        }
+    }
+    machine guarded(descriptor: i32, cell: i32) {
+        transition (self.guard_implies(OmegaGuardGoal::PlaceOrder(cell, 0, -1, descriptor, 8, -1, 0), guard, truth) == 1) &&
+            (self.guard_implies(OmegaGuardGoal::PlaceOrder(descriptor, 8, -1, cell, 0, -1, 0), guard, truth) == 1) {
+            true -> return 1
+            _ -> preserved(descriptor, cell)
+        }
+    }
+    machine preserved(descriptor: i32, cell: i32) {
+        transition (self.preserve_entry_place(state, before, descriptor, 8) == 1) &&
+            (self.preserve_entry_place(state, before, cell, 0) == 1) {
+            true -> next(descriptor, cell, 0)
+            _ -> return 0
+        }
+    }
+    machine next(descriptor: i32, cell: i32, index: i32) {
+        transition index < self.bound_count[state] {
+            true -> fact(descriptor, cell, index, self.entry_bounds[self.bound_first[state] + index])
+            _ -> return 0
+        }
+    }
+    machine fact(descriptor: i32, cell: i32, index: i32, bound: OmegaEntryBound) {
+        transition bound.kind {
+            OmegaEntryBoundKind::EqualOrder -> match_pair(descriptor, cell, index, bound)
+            _ -> next(descriptor, cell, index + 1)
+        }
+    }
+    machine match_pair(descriptor: i32, cell: i32, index: i32, bound: OmegaEntryBound) {
+        transition (bound.root == cell) && (bound.right == descriptor) && (bound.right_offset == 8) && (bound.right_field < 0) {
+            true -> return 1
+            _ -> next(descriptor, cell, index + 1)
+        }
+    }
 }
