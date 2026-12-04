@@ -442,6 +442,22 @@ fn declared_index_lends_the_collection_and_returns_the_selected_value() {
 }
 
 #[test]
+fn a_generic_call_accepts_and_publishes_an_indexed_array_result() {
+    let source = r#"
+data Page<const N: u64> { items: [u16; N]; }
+machine [] words<const N: u64>(page: @Page<N>, index: u64) -> [u16; N] { page.items }
+machine take<T>(value: T) {}
+machine entry() -> bool {
+    let page: Page<2> = Page::<2> { items: [21u16, 34u16] };
+    take(page[0]);
+    let read: [u16; 2] = page[0];
+    read[0] == 21u16 && read[1] == 34u16
+}
+"#;
+    assert_operator_value(enum_operator(source), true);
+}
+
+#[test]
 fn a_borrowed_index_result_uses_the_collection_argument_lifetime() {
     let source = r#"
 data Buffer { value: u64; }
