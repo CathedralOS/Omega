@@ -220,7 +220,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 5 samples: "this value's type carries no domain and the local it initializes declares …: a type gains or loses a domain only through a cast that names the domain…". Families: `opaque_closed_carrier_exchange` 2, `probes/borrowed_ascii_array_param` 1, `probes/derived_content_partition` 1, `probes/derived_content_partition/repeated` 1.
   - 4 samples: "cannot prove requires clause N of a data type". Families: `data_where_standing` 3, `probes/field_order_cycle` 1.
   - 4 samples: "not supported yet: call reference descriptor has no complete original loan correspondence". Families: `reference_arrival_handoff` 4.
-  - 4 samples: "not supported yet: typing result without a lifetime of a signature with several input lifetimes". Families: `write_only_reference_store` 4.
   - 4 samples: "storage is changed while a conflicting reference remains live (conflicting loans)". Families: `reference_arrival_handoff` 2, `case_match_payload_loan` 1, `probes/stamped_message_dispatch` 1.
   - 3 samples: "not supported yet: a writable provider borrow needs its exact payload region". Families: `case_payload_stored_loan` 2, `foreign_reference_result` 1.
   - 3 samples: "not supported yet: call numeric primitive has no canonical result contract yet". Families: `scientific/bounded_state_estimation` 1, `scientific/w100/nf03_complex_carrier_ops/phasor_power` 1, `scientific/w100/nf03_complex_carrier_ops/quadrature_rotation` 1.
