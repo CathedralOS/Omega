@@ -126,6 +126,7 @@ pub(crate) fn caller_and_callee(
                     output: 1,
                 },
                 ownership: Vec::new(),
+                inlined_from_callee: false,
             }],
             normalized_foreign_calls: Vec::new(),
             memory_accesses: Vec::new(),
@@ -1993,4 +1994,104 @@ fn refuses_non_leaf_callee_with_two_distinct_outgoing_argument_sites() {
     let mut functions = vec![caller, wrapper, cold];
     inline_and_simplify(&mut functions, &environment, |_| false).unwrap();
     assert_eq!(functions[0].calls.as_slice(), expected_calls.as_slice());
+}
+
+#[test]
+fn inlines_non_leaf_callee_with_structural_argument_call_and_marks_cloned_contract() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::windows_x64())
+            .unwrap();
+    let CallerAndCallee {
+        mut caller,
+        caller_op,
+        ..
+    } = caller_and_callee(&environment);
+
+    let wrapper_machine = MachineId::new(2).unwrap();
+    let cold_machine = MachineId::new(3).unwrap();
+    let wrapper_op = OperationId::new(20).unwrap();
+    let cold_op = OperationId::new(30).unwrap();
+
+    let mut cold = caller.clone();
+    cold.machine = cold_machine;
+    {
+        let cold_c = Arc::make_mut(&mut cold.contracts);
+        cold_c.calls[0].owner = CallSiteOwner::Operation(cold_op);
+        cold_c.calls[0].call.target = NativeCallTarget::Machine(cold_machine);
+    }
+    cold.blocks[0].instructions[0].kind = SelectedInstructionKind::CallScalar {
+        target: SelectedCallTarget::Machine(cold_machine),
+    };
+
+    let shape = calling_conventions::ValueShape::borrowed_reference(16, 8);
+    let placement = evaluate_call_plan(
+        CallingPolicy::MicrosoftX64,
+        &CallSignature {
+            parameters: vec![shape],
+            result: None,
+        },
+    )
+    .unwrap()
+    .parameters[0]
+        .clone();
+    let place = semantic_vocabulary::PlaceId::new(1).unwrap();
+    let structural_arg = target_vocabulary::LegalizedScalarArgument::Structural {
+        semantic: terminal_psi::StructuralArgument {
+            place,
+            path: Vec::new(),
+            access: terminal_psi::StructuralAccess::MutableBorrow,
+        },
+        target: target_vocabulary::TargetStructuralArgument {
+            opened_referent: None,
+            place,
+            access: terminal_psi::StructuralAccess::MutableBorrow,
+            path: Vec::new(),
+            root_structural_type: semantic_vocabulary::StructuralTypeId::new(1).unwrap(),
+            structural_type: semantic_vocabulary::StructuralTypeId::new(1).unwrap(),
+            shape: placement.shape,
+            source_byte_offset: 0,
+            fixed_array_length: None,
+            element_stride: None,
+            indices: Vec::new(),
+            source: target_vocabulary::TargetStructuralArgumentSource::Placement(placement.clone()),
+            destination: placement,
+        },
+        indices: Vec::new(),
+    };
+
+    let mut wrapper = caller.clone();
+    wrapper.machine = wrapper_machine;
+    {
+        let wrapper_c = Arc::make_mut(&mut wrapper.contracts);
+        wrapper_c.calls[0].owner = CallSiteOwner::Operation(wrapper_op);
+        wrapper_c.calls[0].call.target = NativeCallTarget::Machine(cold_machine);
+        wrapper_c.calls[0].call.arguments.push(structural_arg);
+        assert!(wrapper_c.calls[0].call.structural_result.is_none());
+    }
+    wrapper.blocks[0].instructions[0].kind = SelectedInstructionKind::CallScalar {
+        target: SelectedCallTarget::Machine(cold_machine),
+    };
+
+    {
+        let caller_c = Arc::make_mut(&mut caller.contracts);
+        caller_c.calls[0].call.target = NativeCallTarget::Machine(wrapper_machine);
+    }
+    caller.blocks[0].instructions[0].kind = SelectedInstructionKind::CallScalar {
+        target: SelectedCallTarget::Machine(wrapper_machine),
+    };
+
+    let mut functions = vec![caller, wrapper, cold];
+    inline_and_simplify(&mut functions, &environment, |_| false).unwrap();
+
+    // `wrapper` was inlined into `caller`, and the cloned call to `cold` carries `inlined_from_callee`.
+    assert_eq!(functions[0].calls.len(), 1);
+    assert_eq!(
+        functions[0].calls[0].call.target,
+        NativeCallTarget::Machine(cold_machine)
+    );
+    assert_eq!(
+        functions[0].calls[0].owner,
+        CallSiteOwner::Operation(caller_op)
+    );
+    assert!(functions[0].calls[0].inlined_from_callee);
 }

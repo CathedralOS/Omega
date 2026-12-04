@@ -31,13 +31,13 @@ use semantic_vocabulary::{BlockId, IntegerSign, IntegerType, MachineId, Operatio
 use std::collections::{BTreeSet, HashMap};
 use target_vocabulary::{CallSiteOwner, NativeCallOrigin};
 
-const MAX_INLINED_CALLEE_INSTRUCTIONS: usize = 512;
-const MAX_INLINED_CALLEE_BLOCKS: usize = 32;
-const MAX_CALLER_INSTRUCTIONS_AFTER_INLINE: usize = 12288;
+const MAX_INLINED_CALLEE_INSTRUCTIONS: usize = 1024;
+const MAX_INLINED_CALLEE_BLOCKS: usize = 64;
+const MAX_CALLER_INSTRUCTIONS_AFTER_INLINE: usize = 16384;
 // Cap inlined frame size so large-frame callees (e.g. struct zero-initializers)
 // do not stack up non-overlapping `LocalStorageSlotId::Inlined` slots on 512 KiB stacks.
-const MAX_INLINED_CALLEE_LOCAL_BYTES: u64 = 4096;
-const MAX_CALLER_LOCAL_BYTES_AFTER_INLINE: u64 = 16384;
+const MAX_INLINED_CALLEE_LOCAL_BYTES: u64 = 8192;
+const MAX_CALLER_LOCAL_BYTES_AFTER_INLINE: u64 = 32768;
 
 struct InlineEnv<'a> {
     copy_row: &'a RegisterInstructionConstraint,
@@ -969,30 +969,6 @@ fn check_inline_eligibility(
                 target_vocabulary::NativeCallTarget::Machine(_)
             )
             || !matches!(callee_call.owner, CallSiteOwner::Operation(_))
-        {
-            return None;
-        }
-        // Stage 09 (`internal_call_plans::prepare`) resolves structural argument sources and
-        // `scalar_call_results` against the owning function when `published_call` is true.
-        // Calls with `BorrowedScalarReference` or `structural_result.is_some()` bypass
-        // `published_call`, and calls with no structural arguments resolve no callee places.
-        let has_structural_arg = callee_call.call.arguments.iter().any(|arg| {
-            matches!(
-                arg,
-                target_vocabulary::LegalizedScalarArgument::Structural { .. }
-            )
-        });
-        let has_borrowed_scalar_ref = callee_call.call.arguments.iter().any(|arg| {
-            matches!(
-                arg,
-                target_vocabulary::LegalizedScalarArgument::Structural { target, .. }
-                    if target.shape.class
-                        == calling_conventions::ValueClass::BorrowedScalarReference
-            )
-        });
-        if has_structural_arg
-            && !has_borrowed_scalar_ref
-            && callee_call.call.structural_result.is_none()
         {
             return None;
         }
@@ -1937,6 +1913,7 @@ fn apply_inline(
         let mut cloned = callee_call.clone();
         cloned.instruction = inst_map[&callee_call.instruction];
         cloned.owner = CallSiteOwner::Operation(call_op);
+        cloned.inlined_from_callee = true;
         caller.calls.push(cloned);
     }
     caller
