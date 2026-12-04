@@ -142,10 +142,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,746,485 bytes with SHA-256
-`842dbe89d41cebc82e76bd6fdb1824af0d46e953ea068184effd1f491da25135`.
+The manifest materializes 1,761,699 bytes with SHA-256
+`74fb1a31002c222054411d3ba6ea8acc7d2da9440f838ab195683064eae26265`.
 The manifest itself is 10,563 bytes, SHA-256
-`6a0514fcd188ea016526fe9dea14506264da42bcba4ef4ae68014a46aa7200d9`;
+`e46908db4931bb1c9d7fb551400f20c570abe52a7806ea9152fea147a2c9264f`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -307,6 +307,11 @@ machines may use plain unsigned `u1` through `u32`, `i32`, `u64`, `bool`, `u32 i
 and Unit results. Omitted results independently mean Unit; a nested declaration
 never inherits its enclosing machine's result. Initialized and zero-established
 locals retain their declared types, and mutable bindings permit checked stores.
+A named record binding on a copyable value evaluates its initializer into one
+local. Each bound field reads that snapshot at its checked layout offset.
+The checker requires full field coverage or an explicit rest. Linear moves still
+require ownership checking before the bootstrap compiler can emit them.
+[Record binding controls](../../../tests/bootstrap/independent/record_bindings.py)
 It supports
 resolved ordinary free calls, nested argument calls, scalar comparisons,
 short-circuit Boolean operations, and parameterized same-owner tail transfers.

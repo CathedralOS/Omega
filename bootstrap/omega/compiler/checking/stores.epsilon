@@ -46,7 +46,19 @@ machine OmegaScalarCompiler::check_store_operands(@mutable self, source: @[u8], 
 
 machine OmegaScalarCompiler::check_declared_local(
     @mutable self, source: @[u8], index: i32, state_index: i32, statement_offset: i32,
-    local: OmegaLocalDataStatementSyntax
+    slot: i32
+) -> i32 {
+    let local: OmegaLocalDataStatementSyntax = self.parser.local_data_statements[slot];
+    transition local.role {
+        OmegaLocalBindingRole::Declared -> return self.check_typed_local(source, index, state_index, statement_offset, slot, local)
+        OmegaLocalBindingRole::Subject{pattern} -> return self.check_pattern_subject(source, index, state_index, statement_offset, slot, pattern)
+        OmegaLocalBindingRole::Field{subject, pattern_field} -> return self.check_pattern_local(source, state_index, statement_offset, slot, pattern_field)
+    }
+}
+
+machine OmegaScalarCompiler::check_typed_local(
+    @mutable self, source: @[u8], index: i32, state_index: i32, statement_offset: i32,
+    local_index: i32, local: OmegaLocalDataStatementSyntax
 ) -> i32 {
     let kind: i32 = self.scalar_type(source, local.type_reference);
     let array_row: i32 = self.indexable_array_row(kind, 0);
@@ -74,16 +86,14 @@ machine OmegaScalarCompiler::check_declared_local(
     }
 
     machine local_value() {
-        let local_index: i32 = self.parser.statements[
-            self.parser.machine_states[self.local_state_row(state_index)].first_statement + statement_offset].item_index;
         self.local_befores[local_index] = statement_offset;
         let kind: i32 = self.scalar_type(source, local.type_reference);
         transition (local.has_initial_value == 0) && (self.uninhabited_type(kind) == 1) {
             true -> rejected(-1, local.start)
-            _ -> local_storage(local_index, kind)
+            _ -> local_storage(kind)
         }
     }
-    machine local_storage(local_index: i32, kind: i32) {
+    machine local_storage(kind: i32) {
         transition self.require_cell(source, state_index, 16384 + local_index, kind) {
             1 -> local_initial_value()
             _ -> return 0

@@ -500,6 +500,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     self.statement_first_path_member = 0;
     self.statement_path_member_count = 0;
     self.statement_name_member_count = 0;
+    self.local_pattern_phase = OmegaLocalPatternPhase::Outside;
     self.statement_starts_at_self = 0;
     self.call_owner_type = -1;
     self.call_first_machine_argument = 0;
@@ -862,6 +863,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             217 -> suspension_suffix()
             218 -> opaque_after_parameters()
             219 -> data_property_after_comma()
+            220 -> local_pattern_equal()
             193 -> assembly_operand_tail()
             207 -> next_type_argument()
             208 -> value_argument_end()
@@ -899,6 +901,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             216 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedStaticArgument, source.len, source.len)
             217 -> incomplete_at_end()
             218 -> incomplete_at_end()
+            220 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedLocalDataInitialValue, source.len, source.len)
             219 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedDataPropertyEnd, source.len, source.len)
             208 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedStaticArgumentEnd, source.len, source.len)
             207 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedStaticArgument, source.len, source.len)
@@ -3931,6 +3934,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine begin_local_data_statement() {
+        transition self.local_pattern_phase { OmegaLocalPatternPhase::Outside -> start_local_data_statement() _ -> incomplete_root() }
+    }
+    machine start_local_data_statement() {
         self.state_has_body_syntax = 1;
         self.local_data_start = self.scan.token_start;
         self.local_data_is_mutable = 0;
@@ -3942,6 +3948,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
 
     machine local_data_name_token() {
         transition self.scan.token_kind {
+            OmegaTokenKind::Punctuation -> local_pattern_open()
             OmegaTokenKind::Identifier -> local_data_name_identifier()
             OmegaTokenKind::Keyword -> local_data_name_keyword()
             _ -> syntax_failure(
@@ -3952,6 +3959,13 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
 
+    machine local_pattern_open() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::LeftBrace -> start_local_pattern(0)
+            OmegaPunctuationKind::LeftParen -> incomplete_root()
+            _ -> syntax_failure(OmegaParseDiagnosticCode::ExpectedLocalDataName, self.scan.token_start, self.scan.token_end)
+        }
+    }
     machine local_data_name_identifier() {
         self.local_data_name_start = self.scan.token_start;
         self.local_data_name_end = self.scan.token_end;
@@ -4028,6 +4042,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
 
     machine local_data_colon_punctuation() {
         transition self.scan.punctuation {
+            OmegaPunctuationKind::LeftBrace -> start_local_pattern(1)
             OmegaPunctuationKind::Colon -> begin_local_data_type()
             _ -> syntax_failure(
                 OmegaParseDiagnosticCode::ExpectedLocalDataColon,
@@ -5829,6 +5844,53 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
 
+    machine start_local_pattern(named: i32) {
+        self.enclosing_pattern = self.transition_guard;
+        self.transition_guard.start = self.scan.token_start;
+        self.transition_guard.first_path_member = self.member_count;
+        self.transition_guard.path_member_count = named;
+        transition named { 0 -> local_pattern_fields() _ -> local_pattern_head() }
+    }
+    machine local_pattern_head() {
+        transition (self.local_data_is_mutable == 0) && (self.member_count < 16384) {
+            true -> keep_local_head()
+            _ -> incomplete_root()
+        }
+    }
+    machine keep_local_head() {
+        self.members[self.member_count].start = self.local_data_name_start;
+        self.members[self.member_count].end = self.local_data_name_end;
+        self.member_count = self.member_count + 1;
+        transition true { true -> local_pattern_fields() }
+    }
+    machine local_pattern_fields() {
+        self.local_pattern_phase = OmegaLocalPatternPhase::Fields;
+        transition true { true -> begin_transition_destructure_bounded() }
+    }
+    machine local_pattern_equal() {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Punctuation -> local_pattern_equal_punctuation()
+            _ -> local_pattern_missing_value()
+        }
+    }
+    machine local_pattern_equal_punctuation() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::Equal -> local_pattern_initializer()
+            _ -> local_pattern_missing_value()
+        }
+    }
+    machine local_pattern_initializer() {
+        self.local_data_name_start = self.local_data_start;
+        self.local_data_name_end = self.local_data_start;
+        self.local_data_is_mutable = 0;
+        self.local_data_type_reference = -1;
+        self.local_data_has_initial_value = 1;
+        transition true { true -> begin_local_data_initial_value(self.scan.next_cursor) }
+    }
+    machine local_pattern_missing_value() {
+        transition true { true -> syntax_failure(OmegaParseDiagnosticCode::ExpectedLocalDataInitialValue,
+            self.scan.token_start, self.scan.token_end) }
+    }
     machine begin_transition_destructure_bounded() {
         self.transition_guard.kind = OmegaTransitionGuardKind::Destructure;
         self.transition_guard.boolean = 0;
@@ -5979,6 +6041,12 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine begin_transition_pattern_field_value() {
+        transition self.local_pattern_phase {
+            OmegaLocalPatternPhase::Fields -> syntax_failure(OmegaParseDiagnosticCode::ExpectedLocalDataEnd, self.scan.token_start, self.scan.token_end)
+            _ -> transition_pattern_field_value_start()
+        }
+    }
+    machine transition_pattern_field_value_start() {
         self.expression_consumer =
             OmegaExpressionConsumer::TransitionPatternFieldValue;
         self.cursor = self.scan.next_cursor;
@@ -6085,14 +6153,49 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine transition_destructure_rest_end_punctuation() {
         transition self.scan.punctuation {
             OmegaPunctuationKind::RightBrace -> finish_transition_destructure()
-            OmegaPunctuationKind::Comma -> next_transition_destructure_field()
+            OmegaPunctuationKind::Comma -> after_pattern_rest_comma()
             _ -> incomplete_root()
+        }
+    }
+    machine after_pattern_rest_comma() {
+        transition self.local_pattern_phase {
+            OmegaLocalPatternPhase::Fields -> local_rest_comma()
+            _ -> next_transition_destructure_field()
+        }
+    }
+    machine local_rest_comma() {
+        let look: OmegaLexScan = self.scan;
+        transition look.scan_significant(source, self.scan.next_cursor) {
+            OmegaParserScanResult::Token -> local_rest_end(look)
+            _ -> incomplete_root()
+        }
+    }
+    machine local_rest_end(look: OmegaLexScan) {
+        transition look.token_kind {
+            OmegaTokenKind::Punctuation -> local_rest_delimiter(look)
+            _ -> syntax_failure(OmegaParseDiagnosticCode::ExpectedLocalDataEnd, look.token_start, look.token_end)
+        }
+    }
+    machine local_rest_delimiter(look: OmegaLexScan) {
+        transition look.punctuation {
+            OmegaPunctuationKind::RightBrace -> next_transition_destructure_field()
+            _ -> syntax_failure(OmegaParseDiagnosticCode::ExpectedLocalDataEnd, look.token_start, look.token_end)
         }
     }
 
     machine finish_transition_destructure() {
         self.transition_guard.end = self.scan.token_end;
-        transition true { true -> after_transition_guard() }
+        transition self.local_pattern_phase {
+            OmegaLocalPatternPhase::Fields -> finish_local_pattern()
+            _ -> after_transition_guard()
+        }
+    }
+    machine finish_local_pattern() {
+        self.local_pattern = self.transition_guard;
+        self.transition_guard = self.enclosing_pattern;
+        self.local_pattern_phase = OmegaLocalPatternPhase::Initializer;
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> scan_semantic(220) }
     }
 
     machine retain_wildcard_transition_guard() {
@@ -9959,6 +10062,39 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine begin_named_assignment_value() {
+        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "move") {
+            1 -> contextual_move()
+            _ -> ordinary_named_value()
+        }
+    }
+    machine contextual_move() {
+        let look: OmegaLexScan = self.scan;
+        transition look.scan_significant(source, self.scan.next_cursor) {
+            OmegaParserScanResult::Token -> move_operand(look)
+            _ -> ordinary_named_value()
+        }
+    }
+    machine move_operand(look: OmegaLexScan) {
+        transition look.token_kind {
+            OmegaTokenKind::Keyword -> move_keyword(look)
+            OmegaTokenKind::Identifier -> begin_unary_expression(OmegaUnaryOperatorKind::Move)
+            OmegaTokenKind::Punctuation -> move_punctuation(look)
+            _ -> ordinary_named_value()
+        }
+    }
+    machine move_keyword(look: OmegaLexScan) {
+        transition look.keyword {
+            OmegaKeywordKind::SelfValue -> begin_unary_expression(OmegaUnaryOperatorKind::Move)
+            _ -> ordinary_named_value()
+        }
+    }
+    machine move_punctuation(look: OmegaLexScan) {
+        transition look.punctuation {
+            OmegaPunctuationKind::Dollar -> begin_unary_expression(OmegaUnaryOperatorKind::Move)
+            _ -> ordinary_named_value()
+        }
+    }
+    machine ordinary_named_value() {
         self.argument_starts_at_self = 0;
         self.argument_name_member_count = 1;
         self.argument_path_kind = OmegaPathExpressionKind::Name;
@@ -10297,6 +10433,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine retain_local_data_statement_bounded(next_cursor: i32) {
+        self.local_data_statements[self.local_data_statement_count].role = OmegaLocalBindingRole::Declared;
         self.local_data_statements[self.local_data_statement_count].arm_scope = self.active_arm_scope;
         self.local_data_statements[self.local_data_statement_count].name.start =
             self.local_data_name_start;
@@ -10325,7 +10462,45 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.local_data_statement_count = self.local_data_statement_count + 1;
         self.statement_count = self.statement_count + 1;
         self.cursor = next_cursor;
-        transition true { true -> resume_state_body() }
+        transition self.local_pattern_phase {
+            OmegaLocalPatternPhase::Initializer -> retain_binding_subject(self.local_data_statement_count - 1)
+            _ -> resume_state_body()
+        }
+    }
+    machine retain_binding_subject(subject: i32) {
+        self.local_data_statements[subject].role = OmegaLocalBindingRole::Subject(self.local_pattern);
+        self.local_pattern_phase = OmegaLocalPatternPhase::Outside;
+        transition true { true -> append_pattern_local(subject, 0) }
+    }
+    machine append_pattern_local(subject: i32, offset: i32) {
+        transition offset < self.local_pattern.pattern_field_count {
+            true -> pattern_field_action(subject, offset, self.local_pattern.first_pattern_field + offset)
+            _ -> resume_state_body()
+        }
+    }
+    machine pattern_field_action(subject: i32, offset: i32, field: i32) {
+        transition self.transition_pattern_fields[field].kind {
+            OmegaTransitionPatternFieldKind::Bind -> pattern_field_space(subject, offset, field)
+            _ -> append_pattern_local(subject, offset + 1)
+        }
+    }
+    machine pattern_field_space(subject: i32, offset: i32, field: i32) {
+        transition (self.statement_count < 16384) && (self.local_data_statement_count < 16384) {
+            true -> pattern_field_local(subject, offset, field, self.local_data_statement_count)
+            _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 1)
+        }
+    }
+    machine pattern_field_local(subject: i32, offset: i32, field: i32, slot: i32) {
+        self.local_data_statements[slot] = self.local_data_statements[subject];
+        self.local_data_statements[slot].role = OmegaLocalBindingRole::Field(subject, field);
+        self.local_data_statements[slot].name = self.transition_pattern_fields[field].binding;
+        self.local_data_statements[slot].has_initial_value = 0;
+        self.local_data_statements[slot].initial_value = 0;
+        self.statements[self.statement_count].kind = OmegaStatementKind::LocalData;
+        self.statements[self.statement_count].item_index = slot;
+        self.statement_count = self.statement_count + 1;
+        self.local_data_statement_count = slot + 1;
+        transition true { true -> append_pattern_local(subject, offset + 1) }
     }
 
     machine retain_implicit_state_for_machine() {
