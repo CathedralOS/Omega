@@ -551,18 +551,16 @@ fn settle_review(
             }
         } else if !out.status.success() {
             return Err(format!(
-                "update failed ({}): {}{}",
+                "update failed ({}): {}",
                 out.status,
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr)
+                captured_text(&out)
             ));
         }
     } else if !out.status.success() {
         return Err(format!(
-            "update failed ({}): {}{}",
+            "update failed ({}): {}",
             out.status,
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
+            captured_text(&out)
         ));
     }
     retain_accepted_inputs(sample_dir, evidence)
@@ -929,9 +927,8 @@ fn verify_sample_in_mode(
         )?;
         if !out.status.success() {
             return Err(format!(
-                "check-fail: {}{}",
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr)
+                "check-fail: {}",
+                captured_text(&out)
             ));
         }
         return Ok("checked".to_owned());
@@ -959,9 +956,8 @@ fn verify_sample_in_mode(
         )?;
         if !out.status.success() {
             return Err(format!(
-                "no-native-build: {}{}",
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr)
+                "no-native-build: {}",
+                captured_text(&out)
             ));
         }
         return Ok("no-oracle".to_owned());
@@ -1484,6 +1480,15 @@ impl<'a> NestedSchedule<'a> {
         drop(state);
         self.changed.notify_all();
     }
+}
+
+/// A failed command's stdout then stderr, trimmed. Compiler diagnostics start
+/// with a blank line, and a one-line report of a failure must show the
+/// diagnostic itself rather than an empty first line.
+fn captured_text(out: &std::process::Output) -> String {
+    let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&out.stderr));
+    text.trim().to_owned()
 }
 
 #[cfg(test)]
