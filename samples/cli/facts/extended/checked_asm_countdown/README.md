@@ -143,3 +143,7 @@ linear hardware-effect retirement, transitive catalog plans, privileged port
 settlement, supplied-environment interpretation and interrupt/processor canaries
 remain open. Fresh focused observations and required independent review are
 retained with the qualification rather than replacing the original failure.
+
+## Open owner question
+
+These programs wait on [OWNER_QUESTIONS.md question 3](../../../../../OWNER_QUESTIONS.md): how a machine ranks a loop inside its assembly block. Termination is the default, so the backward jump owes a ranked decrease, and no specification page says how a `terminates by` clause names a register.
