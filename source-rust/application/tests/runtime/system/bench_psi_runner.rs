@@ -202,7 +202,10 @@ fn tools_bench_psi_runner_lists_runs_floor_and_diffs() {
         ("both gains", "LESS INPUT + FASTER RATE"),
         ("changed unit", "faster"),
     ] {
-        let row = diff_stdout.lines().find(|line| line.contains(stage)).unwrap();
+        let row = diff_stdout
+            .lines()
+            .find(|line| line.contains(stage))
+            .unwrap();
         assert_eq!(row.split('|').next_back().unwrap().trim(), cause, "{row}");
         if stage == "changed unit" {
             let columns = row.split('|').map(str::trim).collect::<Vec<_>>();
