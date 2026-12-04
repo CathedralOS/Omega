@@ -44,6 +44,10 @@ when inferring a variable in an empty context.
 The [inductive regression](../../../tests/bootstrap/independent/kernel_inductive.py)
 adds the complete inductive checker. Its [driver](../../../tests/fixtures/bootstrap/kernel_terms/pass/inductive/main.omg)
 checks the two-constructor Nat family and requires the empty block to fail.
+The [signature regression](../../../tests/bootstrap/independent/kernel_signature.py)
+adds prefix signature checking. Its [driver](../../../tests/fixtures/bootstrap/kernel_terms/pass/signature/main.omg)
+checks the transitive assumption mask and rejects a declaration whose type
+refers to an unavailable declaration.
 The [quotient regression](../../../tests/bootstrap/independent/kernel_quotient.py)
 constructs all twenty quotient declarations. It checks that each has a type and
 that exactly the seven axiom declarations omit a body.

@@ -110,6 +110,16 @@ block to fail. That tape exited 42 on both Linux and the independent Alpha
 interpreter. The preceding constructor exhausted its allocation budget on the
 identical request before producing a tape.
 
+The eight-file [signature checker replay](kernel_signature.py) adds the production
+signature module. It checks two declarations, verifies the second depends on both
+assumptions, then checks the second declaration in isolation and requires the
+unknown-declaration error. The 489,027-byte request (SHA-256
+`d8ec0cdff39bf9cd0e1aaa75bc699246f7b87f2bccdef9aae934cb81dbf4c09f`) produced
+1,359,187 tape bytes (SHA-256
+`b76c203e8de452bd48fa9e043534c41a6e1e069650d720962859468e3fa49dcf`) in
+844 CPU seconds. Linux and the independent Alpha interpreter both exited 42
+with empty output.
+
 ## Earlier application runs
 
 On Linux x86-64 at `f1a146b07b5`, the seed-built Epsilon compiler produced
