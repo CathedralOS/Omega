@@ -106,7 +106,7 @@ it instantiates. A reviewer verifies those citations before the framing.
   1. **Add the clause (recommended):** add `crashes? Trap` to `joined`, `arrived`, the negative twin's `verify` and `exercise`, matching the sibling places. The positives then pass, and the negative twin reaches its pinned constant error. The fact each sample tests does not change.
   2. **Infer a ceiling for these machines:** change effects.md so that an omitted clause on a private machine or nested state publishes the crash routes its body reaches. That reverses "Omission always means … never crashes" for those machines.
   3. **Retire the four programs:** remove them from the gate as defective, and keep their siblings as the coverage.
-- **Status:** Raised from the row 40 sample failures after #8668 (2026-12-04); awaiting Zac + Jarod ruling.
+- **Status:** Raised from the row 40 sample failures after #8668 (2026-12-04); awaiting Zac + Jarod ruling. Evidence for option 1: with the clause added to `arrived`, `independent_copy/other_state` runs at native 0 and Psi unit on `linux_x86_64`, and its twin `invalid_other_state` still rejects with "consumed".
 
 <a id="float-results-decide-comparisons"></a>
 
