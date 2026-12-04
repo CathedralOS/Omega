@@ -10,7 +10,7 @@
 //!
 //! The spec rules: `wiki/spec/proofs/contracts.md` ("Citation and
 //! induction": exact substitution of a callee's contract at its call) and
-//! `wiki/spec/types/generics.md` (a generic body uses the abstract
+//! `wiki/spec/language/generics.md` (a generic body uses the abstract
 //! requirement envelope of each binder).
 
 #[path = "../support/source_handoff.rs"]
