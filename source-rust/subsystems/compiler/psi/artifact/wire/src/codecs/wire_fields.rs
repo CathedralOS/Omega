@@ -424,6 +424,7 @@ impl Field<semantic_vocabulary::PackedFloatBinaryOperation> for PackedFloatBinar
             AddF32x4 => writer.u8(0),
             SubF32x4 => writer.u8(1),
             MulF32x4 => writer.u8(2),
+            Dot1F32x8 => writer.u8(3),
         }
         Ok(())
     }
@@ -435,6 +436,7 @@ impl Field<semantic_vocabulary::PackedFloatBinaryOperation> for PackedFloatBinar
             0 => AddF32x4,
             1 => SubF32x4,
             2 => MulF32x4,
+            3 => Dot1F32x8,
             tag => return Err(CodecError::InvalidTag("PackedFloatBinaryOperation", tag)),
         })
     }
@@ -449,6 +451,8 @@ impl Field<semantic_vocabulary::PackedFloatTernaryOperation> for PackedFloatTern
         use semantic_vocabulary::PackedFloatTernaryOperation::*;
         match value {
             FmaF32x4 => writer.u8(0),
+            Dot1F32x64 => writer.u8(1),
+            Dot4F32x1024x2048 => writer.u8(2),
         }
         Ok(())
     }
@@ -458,6 +462,8 @@ impl Field<semantic_vocabulary::PackedFloatTernaryOperation> for PackedFloatTern
         use semantic_vocabulary::PackedFloatTernaryOperation::*;
         Ok(match reader.u8()? {
             0 => FmaF32x4,
+            1 => Dot1F32x64,
+            2 => Dot4F32x1024x2048,
             tag => return Err(CodecError::InvalidTag("PackedFloatTernaryOperation", tag)),
         })
     }
