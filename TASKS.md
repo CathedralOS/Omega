@@ -145,7 +145,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 38 samples: "not supported yet: contract termination promise over an unranked cycle". Families: `checked_asm_countdown` 19, `checked_asm_zero_branch` 19.
   - 34 samples: "recursive machine-call cycle has no ordinary termination proof: machine … guarantees termination and reaches the cycle through …; give each machine on". Families: `captured_storage_bounds` 18, `operating_envelope` 2, `descriptor_walk` 1, `framed_payload` 1, `fused_count_residual` 1, `generic_element_amplitude` 1, and 10 more.
 
-- **SAMPLE-SECTOR-NEGATIVE-DIAGNOSTICS.** Five retained programs have a diagnostic expectation but reach the wrong check or an unsupported construct.
+- **SAMPLE-SECTOR-NEGATIVE-DIAGNOSTICS.** Four retained programs have a diagnostic expectation but reach the wrong check or an unsupported construct.
   - [Indexed replacement](samples/cli/facts/core/indexed_recoverable_replacement_window/invalid_local) must report the unrestored element, and [the copied payload](samples/cli/facts/core/nested_machine_invocation/invalid_copied_payload) must reach its conflicting loans.
   - In [selected provider issuance](samples/cli/facts/extended/selected_provider_issuance), `invalid_local` and `invalid_target_body` name `InitialSupplyProvider::acquire` directly. Diagnose the forbidden named call as a language error under the [conformance rules](wiki/spec/language/conformances.md). The corresponding positives call through the provider slot and currently stop at the check for a partition law when decomposing the qualified value. Verify both routes.
 
