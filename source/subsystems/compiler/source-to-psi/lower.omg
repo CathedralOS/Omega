@@ -11,7 +11,7 @@ Given `(src, prog, decl_id, ts, ir)`:
   2. Lex ONLY `src[body_start .. body_start + body_len]` into the ephemeral
      `TokenStream` `ts`.
   3. Walk statements linearly inside `{ ... }`:
-       - `let [mutable] name: Type = expr;`  -> create `PLACE_LOCAL`, emit `OP_STORE`
+       - `let name: Type = expr;` / `mutable name: Type = expr;`  -> create `PLACE_LOCAL`, emit `OP_STORE`
        - `name = expr;`                      -> check mutability, emit `OP_STORE`
        - trailing `expr` before `}`          -> check against `ir.ret_type`, emit `OP_RETURN`
   4. Finalize `ir.blocks[1]` and reset `ts` via `reset_tokens`.
@@ -14958,7 +14958,7 @@ machine lower_record_init(src: @[u8], prog: @mutable |arena|::ProgramArena, mono
     }
 }
 
-// Lower `let [mutable] a: [T; N];` or `let a: [u8; N] = "ascii\n\x41";` -> next_tok (0 = fail).
+// Lower `mutable a: [T; N];` or `let a: [u8; N] = "ascii\n\x41";` -> next_tok (0 = fail).
 machine lower_let_array(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, lb_i: u64, n_pos: u64, n_len: u64, mut_flag: u8, base: u64, ir: @mutable |fir|::FlatIR) -> u64
 requires lb_i < 4087 terminates? {
     let semi_i: u64 = find_arr_semi(ts, lb_i + 1, 0);
@@ -15609,7 +15609,7 @@ requires let_idx < 4084 terminates? {
         }
     }
 
-    // Scan type tokens until `;` at angle/bracket depth 0 for ZII `let [mutable] x: T;`.
+    // Scan type tokens until `;` at angle/bracket depth 0 for uninitialized `let x: T;` or `mutable x: T;`.
     machine find_semi_tok(ts: @|lex|::TokenStream, cur: u64, depth: u64) -> u64 terminates? {
         let k: u16 = tok_kind(ts, cur);
         transition {
