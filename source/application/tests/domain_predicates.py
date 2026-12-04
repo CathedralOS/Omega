@@ -97,12 +97,15 @@ machine local(v: u16) -> bool { v in Small }
 machine arithmetic(v: u16) -> bool { v + 0u16 in u16::Small }
 machine imported(v: u16) -> bool { v in |limits|::u16::Small }
 machine on(v: Mode) -> bool { v in Mode::On }
+machine borrowed(v: @Mode) -> bool { v in Mode::On }
 
 machine main() crashes? Trap {
+    let a: Mode = Mode::On;
+    let b: Mode = Mode::Off;
     transition local(10u16) && !local(11u16)
         && arithmetic(10u16) && !arithmetic(11u16)
         && imported(20u16) && !imported(21u16)
-        && on(Mode::On) && !on(Mode::Off) {
+        && on(a) && !on(b) && borrowed(@a) && !borrowed(@b) {
         true -> ok(), _ -> bad()
     }
     machine ok() {}
@@ -123,6 +126,15 @@ machine main() crashes? Trap {
         SMALL + "machine fits(v: u8) -> bool { v in u16::Small } machine main() {}\n"
     )
     check(compilers, directory, "main.omg", "wrong carrier in executable expression", False, mismatch)
+
+    # An unrelated sum's tag can have the same ordinal. Only its own values have that tag.
+    for subject, diagnostic in (("u16", "value that is not a sum"), ("Left", "another type than its subject")):
+        (directory / "main.omg").write_text(
+            "data Left [copy] { case On; case Off; } data Right [copy] { case On; case Off; } "
+            f"machine on(v: {subject}) -> bool {{ v in Right::On }} machine main() {{}}\n"
+        )
+        check(compilers, directory, "main.omg", f"{subject} in an unrelated sum", False,
+              (diagnostic, "err=6, stage=lower"))
 
 
 def main():

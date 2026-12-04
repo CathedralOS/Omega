@@ -895,6 +895,19 @@ machine find_sum_variant(src: @[u8], prog: @|arena|::ProgramArena, did: u64, v_p
     }
 }
 
+// A named sum can expose its tag in place, including through a borrow.
+machine sum_place_decl(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, pid: u64) -> u64 terminates? {
+    transition pid > 0 && pid < 128 {
+        true -> {
+            let p: |fir|::Place = ir.places[pid];
+            let raw: u16 = match |fir|::is_borrow_type(p.type_id) { true -> p.elem_type, _ -> p.type_id };
+            let did: u64 = |fir|::data_decl_id(|fir|::strip_domains(prog, raw));
+            match is_sum_decl(prog, did) { true -> did, _ -> 0 }
+        },
+        _ -> 0
+    }
+}
+
 machine is_sum_decl(prog: @|arena|::ProgramArena, did: u64) -> bool terminates? {
     transition did > 0 && did <= prog.decl_count && did < 512 {
         true -> check_sum(prog, did),
@@ -10734,20 +10747,31 @@ machine lower_simple_atom(src: @[u8], prog: @mutable |arena|::ProgramArena, mono
             42 -> match i < 4094 { true -> lower_call_or_proj(src, prog, mono, prov, ts, i, base, expected_ty, ir), _ -> lower_leaf(src, ts, i, base, expected_ty, ir) },
             49 -> match i < 4093 && is_field_name_tok(tok_kind(ts, i + 2)) { true -> lower_field_read(src, prog, ts, i, base, |fir|::TY_NONE, ir), _ -> ident_leaf_or_const(src, prog, mono, ts, i, base, expected_ty, ir) },
             44 -> match i < 4093 { true -> lower_index_read(src, prog, ts, i, base, |fir|::TY_NONE, ir), _ -> ident_leaf_or_const(src, prog, mono, ts, i, base, expected_ty, ir) },
-            24 -> match (i < 4090 && tok_kind(ts, i + 2) == |lex|::TOK_IDENT && tok_kind(ts, i + 3) == |lex|::TOK_COLON2 && tok_kind(ts, i + 4) == |lex|::TOK_IDENT)
-                || (i < 4086 && tok_kind(ts, i + 2) == |lex|::TOK_PIPE && tok_kind(ts, i + 3) == |lex|::TOK_IDENT && tok_kind(ts, i + 4) == |lex|::TOK_PIPE && tok_kind(ts, i + 5) == |lex|::TOK_COLON2 && tok_kind(ts, i + 6) == |lex|::TOK_IDENT && tok_kind(ts, i + 7) == |lex|::TOK_COLON2 && tok_kind(ts, i + 8) == |lex|::TOK_IDENT)
-            {
-                true -> lower_in_variant_expr(src, prog, ts, i, base, expected_ty, ir),
+            24 -> match i < 4090 { // in
+                true -> named_membership_operand(src, prog, mono, ts, i, base, expected_ty, ir),
                 _ -> ident_leaf_or_const(src, prog, mono, ts, i, base, expected_ty, ir)
             },
             _  -> ident_leaf_or_const(src, prog, mono, ts, i, base, expected_ty, ir)
         }
     }
-    machine lower_in_variant_expr(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, i: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult
+    machine named_membership_operand(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ts: @|lex|::TokenStream, i: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult
     requires i < 4090 terminates? {
         let pos: u64 = tok_abs_start(ts, i, base);
         let pid: u64 = lookup_place(src, ir, pos, tok_len(ts, i));
-        let is_q: bool = i < 4086 && tok_kind(ts, i + 2) == |lex|::TOK_PIPE;
+        let sum_did: u64 = sum_place_decl(prog, ir, pid);
+        transition sum_did > 0 {
+            true -> lower_in_variant_expr(src, prog, ts, i, base, expected_ty, pos, pid, sum_did, ir),
+            _ -> ident_leaf_or_const(src, prog, mono, ts, i, base, expected_ty, ir)
+        }
+    }
+    machine lower_in_variant_expr(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, i: u64, base: u64, expected_ty: u16, pos: u64, pid: u64, sum_did: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
+    requires i < 4090 terminates? {
+        let is_q: bool = i < 4086 && tok_kind(ts, i + 2) == |lex|::TOK_PIPE
+            && tok_kind(ts, i + 3) == |lex|::TOK_IDENT && tok_kind(ts, i + 4) == |lex|::TOK_PIPE
+            && tok_kind(ts, i + 5) == |lex|::TOK_COLON2 && tok_kind(ts, i + 6) == |lex|::TOK_IDENT
+            && tok_kind(ts, i + 7) == |lex|::TOK_COLON2 && tok_kind(ts, i + 8) == |lex|::TOK_IDENT;
+        let is_plain: bool = tok_kind(ts, i + 2) == |lex|::TOK_IDENT && tok_kind(ts, i + 3) == |lex|::TOK_COLON2
+            && tok_kind(ts, i + 4) == |lex|::TOK_IDENT;
         let cur_did: u64 = ir.decl_id;
         let cur_fid: u64 = match cur_did > 0 && cur_did < 512 { true -> prog.decls[cur_did].file_id, _ -> prog.mods.active_fid };
         let did: u64 = match is_q {
@@ -10756,7 +10780,7 @@ machine lower_simple_atom(src: @[u8], prog: @mutable |arena|::ProgramArena, mono
         };
         let v_tok: u64 = match is_q { true -> i + 8, _ -> i + 4 };
         let next_t: u64 = match is_q { true -> i + 9, _ -> i + 5 };
-        let vi: VariantInfo = match did > 0 && did < 512 && is_sum_decl(prog, did) {
+        let vi: VariantInfo = match (is_plain || is_q) && did > 0 && did < 512 && did == sum_did {
             true -> find_sum_variant(src, prog, did, tok_abs_start(ts, v_tok, base), tok_len(ts, v_tok)),
             _ -> VariantInfo { found: false, slot: 0, tag: 0, first_field: 0, field_count: 0 }
         };
@@ -12093,25 +12117,11 @@ requires i < 4088 terminates? {
         let pos: u64 = tok_abs_start(ts, cur, base);
         let is_sum_place: bool = cur < 4088 && (tok_kind(ts, cur) == |lex|::TOK_MATCH || tok_kind(ts, cur) == |lex|::TOK_TRANSITION)
             && tok_kind(ts, cur + 1) == |lex|::TOK_IDENT && tok_kind(ts, cur + 2) == |lex|::TOK_LBRACE
-            && is_sum_place_tok(src, prog, ts, cur + 1, base, ir);
+            && sum_place_decl(prog, ir, lookup_place(src, ir, tok_abs_start(ts, cur + 1, base), tok_len(ts, cur + 1))) > 0;
         transition {
             is_sum_place && arm_cnt < 63 && depth < 14 -> do_sum_tag_arm(src, prog, mono, prov, ts, cur, res_p, res_ty, arm_jmps, arm_cnt, depth, pos, base, ir),
             arm_cnt < 63 && depth < 14 -> step_scalar_chain(src, prog, mono, prov, ts, cur, res_p, res_ty, arm_jmps, arm_cnt, depth, pos, base, ir),
             _ -> err_expr_d(ir, 176, pos)
-        }
-        machine is_sum_place_tok(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, id_i: u64, base: u64, ir: @|fir|::FlatIR) -> bool terminates? {
-            let pid: u64 = lookup_place(src, ir, tok_abs_start(ts, id_i, base), tok_len(ts, id_i));
-            transition pid > 0 && pid < 128 {
-                true -> chk_sp(prog, ir, pid),
-                _ -> false
-            }
-            machine chk_sp(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, pid: u64) -> bool
-            requires pid < 128 terminates? {
-                let p: |fir|::Place = ir.places[pid];
-                let raw: u16 = match |fir|::is_borrow_type(p.type_id) { true -> p.elem_type, _ -> p.type_id };
-                let bty: u16 = |fir|::strip_domains(prog, raw);
-                |fir|::is_data_type(bty) && is_sum_decl(prog, |fir|::data_decl_id(bty))
-            }
         }
         machine do_sum_tag_arm(
             src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream,
