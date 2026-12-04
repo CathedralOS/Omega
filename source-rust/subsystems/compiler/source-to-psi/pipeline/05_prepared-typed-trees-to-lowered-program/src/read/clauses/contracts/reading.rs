@@ -686,6 +686,25 @@ impl Program<'_> {
             BinaryOperator::CaseMembership | BinaryOperator::Equal
         ) && let Some(case) = self.named_case(binary.right)
         {
+            // `zero_value::<S>() in S::C` names no place: it asks what zero
+            // storage of `S` means. data_and_literals.md: "The ordinary
+            // zero representation of a sum selects the first declared
+            // case", whatever layout realizes it, so the declaration
+            // decides the clause.
+            if operator == BinaryOperator::CaseMembership
+                && let ExpressionNode::ZeroValue(zero_type) =
+                    self.typed.expression_table.expression(binary.left)
+            {
+                let zero_type = self.value_type(id, *zero_type)?;
+                let Some(sum) = self.opened(id, Some(zero_type), Access::Read)? else {
+                    return unserved("case test of something that is not a sum");
+                };
+                return Ok(if self.case_position(id, sum, case)? == 0 {
+                    Proposition::Truth
+                } else {
+                    Proposition::Falsehood
+                });
+            }
             let Some((root, path, tested)) = self.projected(id, scope, binary.left)? else {
                 return unserved("case test of something that is not a sum");
             };
