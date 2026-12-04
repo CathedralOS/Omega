@@ -278,6 +278,19 @@ machine OmegaParser::parse_set_streaming(@mutable self, source: @[u8]) {
 // preflight. All retained spans stay absolute; lookup recovers their exact
 // source owner from the admitted disjoint ranges.
 machine OmegaParser::parse_set(@mutable self, source: @[u8]) {
+    self.parse_unit_set(source, 0);
+}
+
+// A Build resolves Product designators against declarations. Inline provider
+// bodies still establish their forwarding contracts. Ordinary Product bodies
+// own no Build choices and are read in full when the compiler checks the Product.
+machine OmegaParser::parse_build_designators(@mutable self, source: @[u8]) {
+    self.parse_unit_set(source, 1);
+    self.defer_free_bodies = 0;
+}
+
+machine OmegaParser::parse_unit_set(@mutable self, source: @[u8], defer_free_bodies: i32) {
+    self.defer_free_bodies = defer_free_bodies;
     self.streaming = 0;
     self.reset_syntax();
     transition self.sources.valid(source) {
@@ -1951,6 +1964,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine begin_machine_bounded(is_public: i32) {
+        self.deferred_body.start = 0;
+        self.deferred_body.end = 0;
         self.first_member = self.member_count;
         self.machine_first_state = self.machine_state_count;
         self.machine_member_scope = -1;
@@ -3756,13 +3771,48 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
 
     machine enter_machine_body() {
         self.state_is_explicit = 0;
-        self.cursor = self.scan.next_cursor;
-        transition true { true -> resume_state_body() }
+        transition true { true -> enter_current_state_body() }
     }
 
     machine enter_current_state_body() {
         self.cursor = self.scan.next_cursor;
-        transition true { true -> resume_state_body() }
+        transition (self.defer_free_bodies == 1) && (self.in_implementation == 0) &&
+            (self.in_trait == 0) && (self.state_is_explicit == 0) && (self.machine_is_boundary == 0) {
+            true -> defer_body()
+            _ -> resume_state_body()
+        }
+    }
+    machine defer_body() {
+        self.deferred_body.start = self.scan.token_start;
+        transition true { true -> body_token(1) }
+    }
+    machine body_token(depth: i32) {
+        transition self.scan_significant_token(source) {
+            OmegaParserScanResult::Token -> body_delimiter(depth)
+            OmegaParserScanResult::End -> syntax_failure(OmegaParseDiagnosticCode::ExpectedMachineBodyEnd, source.len, source.len)
+            _ -> internal_failure()
+        }
+    }
+    machine body_delimiter(depth: i32) {
+        self.cursor = self.scan.next_cursor;
+        transition self.scan.token_kind {
+            OmegaTokenKind::Punctuation -> body_punctuation(depth)
+            _ -> body_token(depth)
+        }
+    }
+    machine body_punctuation(depth: i32) {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::LeftBrace -> body_token(depth + 1)
+            OmegaPunctuationKind::RightBrace -> body_close(depth - 1)
+            _ -> body_token(depth)
+        }
+    }
+    machine body_close(depth: i32) {
+        transition depth { 0 -> retain_body_span() _ -> body_token(depth) }
+    }
+    machine retain_body_span() {
+        self.deferred_body.end = self.scan.token_end;
+        transition true { true -> retain_implicit_state_for_machine() }
     }
 
     machine resume_state_body() {
@@ -10810,6 +10860,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.machine_items[self.machine_count].is_public = self.machine_is_public;
         self.machine_items[self.machine_count].bound_operator = self.machine_operator;
         self.machine_items[self.machine_count].file_qualifier = self.machine_file_qualifier;
+        self.machine_items[self.machine_count].deferred_body = self.deferred_body;
         self.machine_items[self.machine_count].is_bodyless =
             self.machine_is_bodyless;
         self.machine_items[self.machine_count].is_boundary = self.machine_is_boundary;
