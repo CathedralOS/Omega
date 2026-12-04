@@ -1279,17 +1279,23 @@ pub fn closed_requirement_service_reach_names(
             .trait_scope
             .scope(program)
             .ok_or("a requirement instance lost its declaring application")?;
+        // As an enclosing invocation frame does: logical evidence and
+        // runtime values supply no type a reach row can name.
         let arguments = program
             .static_machine_application_bindings(application.application)
             .iter()
-            .map(|binding| match &binding.value {
-                StaticMachineBindingValue::Type(reference)
-                | StaticMachineBindingValue::Const(reference) => {
-                    Ok((binding.parameter, *reference))
-                }
-                _ => Err("a requirement instance binds a non-type method argument"),
+            .filter_map(|binding| {
+                let reference = match &binding.value {
+                    StaticMachineBindingValue::Type(reference)
+                    | StaticMachineBindingValue::Const(reference) => *reference,
+                    StaticMachineBindingValue::Machine(argument)
+                    | StaticMachineBindingValue::Conformance(argument) => argument.type_reference,
+                    StaticMachineBindingValue::Proof(_)
+                    | StaticMachineBindingValue::RuntimeValue { .. } => return None,
+                };
+                reference.is_valid().then_some((binding.parameter, reference))
             })
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Vec<_>>();
         let lexical_owner = program
             .static_machine_application(application.application)
             .lexical_owner;
