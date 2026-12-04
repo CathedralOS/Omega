@@ -2508,6 +2508,49 @@ fn applied_provider_review_keeps_one_method_for_two_generic_instances() {
     );
 }
 
+/// `Forwarding::forward<Value, Alt>` declares `reaches Identity<Value>` over
+/// its own parameter. The selected provider is checked at
+/// `forward::<Word, Other>`, which reaches `Identity<Word>`; review compares
+/// that instance with the declared row at the instance's arguments.
+#[test]
+fn generic_provider_method_review_reads_its_reach_at_the_instance_arguments() {
+    let source = fixture_repository::root()
+        .join("samples/cli/facts/core/applied_requirement_indices/target_body");
+    let temporary = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "review-generic-method-reach",
+        false,
+    )
+    .unwrap();
+    std::fs::copy(source.join("main.omg"), temporary.path().join("main.omg")).unwrap();
+    // Grant only the provider this target selects.
+    let build = std::fs::read_to_string(source.join("build.omg"))
+        .unwrap()
+        .lines()
+        .filter(|line| {
+            !line.contains("accept_boundary::<|app|::") || !line.contains("Forwarding>")
+                || line.contains("LinuxX86Forwarding")
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    std::fs::write(temporary.path().join("build.omg"), build).unwrap();
+    let reviewed = reviewed_policy(&temporary.path().join("build.omg"), TargetProfile::LinuxX64);
+    let plan = reviewed
+        .policy
+        .selected_providers
+        .plans
+        .iter()
+        .find(|plan| plan.provider_type.ends_with("LinuxX86Forwarding"))
+        .unwrap();
+    let forward = plan
+        .methods
+        .iter()
+        .find(|method| method.name == "forward")
+        .unwrap();
+    let reach = format!("{:?}", forward.authority.service_reach);
+    assert!(reach.contains("main.omg::Word"), "{reach}");
+    assert!(!reach.contains("forward::Value"), "{reach}");
+}
+
 #[test]
 fn selected_applied_provider_review_preserves_provider_static_arguments() {
     use review_evidence::record::PackagePolicyBaseline;
