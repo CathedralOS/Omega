@@ -11366,7 +11366,7 @@ machine pratt_after_atom(
         let external: bool = qualified && file < 64 && scope < 64 && prog.mods.file_pkg_id[file] != prog.mods.file_pkg_id[scope];
         let carrier: u16 = |fir|::strip_domains(prog, subject.type_id);
         let bit: u8 = match next > first && start <= tail && tail <= src.length && len <= src.length - tail && (!qualified || scope > 0) {
-            true -> |fir|::lookup_domain_bit_in_file(src, prog, carrier, start, (tail - start) + len, scope),
+            true -> |fir|::lookup_domain_bit_in_file(src, prog, carrier, start, tail + len - start, scope),
             _ -> 0
         };
         transition bit >= |arena|::DOM_FIRST_USER_BIT && bit < 64 {
