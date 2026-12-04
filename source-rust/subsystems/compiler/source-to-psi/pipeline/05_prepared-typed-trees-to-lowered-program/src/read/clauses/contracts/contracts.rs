@@ -209,7 +209,7 @@ pub(in crate::read) enum ResultTerm {
 
 /// Integer order has an ordered complement. Other propositions can express
 /// negation by implication to false, including unordered IEEE comparisons.
-fn negated(mut clause: Proposition) -> Proposition {
+pub(in crate::read) fn negated(mut clause: Proposition) -> Proposition {
     match &mut clause {
         Proposition::Truth => Proposition::Falsehood,
         Proposition::Falsehood => Proposition::Truth,

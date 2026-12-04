@@ -34,4 +34,7 @@ pub struct ProviderSelectionInput {
 pub struct ProviderSelections<'source> {
     pub source: &'source TypedTrees,
     pub choices: &'source [ProviderSelectionInput],
+    /// Every deployment this source judgment covers. A clause may read a
+    /// selected realization only when each of these selects the same one.
+    pub targets: &'source [String],
 }

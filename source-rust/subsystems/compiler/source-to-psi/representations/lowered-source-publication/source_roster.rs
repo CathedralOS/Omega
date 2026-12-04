@@ -9,6 +9,8 @@ use std::sync::Arc;
 pub struct SourceNormalizationInputs {
     pub calling: SourceCallingInputs,
     pub providers: Vec<crate::provider_selections::ProviderSelectionInput>,
+    /// The deployments whose provider choices `providers` settles.
+    pub provider_targets: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -73,6 +75,7 @@ impl SourceNormalizationInputs {
         (!self.providers.is_empty()).then_some(crate::provider_selections::ProviderSelections {
             source,
             choices: &self.providers,
+            targets: &self.provider_targets,
         })
     }
     fn is_empty(&self) -> bool {

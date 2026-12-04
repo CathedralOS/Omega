@@ -79,6 +79,9 @@ pub(in crate::read) struct UnfoldedCall {
     pub(in crate::read) actual_places: Vec<(PlaceId, Vec<CanonicalStructuralPathSegment>)>,
     pub(in crate::read) formal_fields: bool,
     pub(in crate::read) requires: Vec<crate::source_state::expression::ExpressionHandle>,
+    /// Conditions under which the callee may crash; the caller must
+    /// disprove each at its actual arguments.
+    pub(in crate::read) crash_guards: Vec<crate::source_state::expression::ExpressionHandle>,
     pub(in crate::read) ensures: Vec<crate::source_state::expression::ExpressionHandle>,
     pub(in crate::read) body: Option<crate::source_state::expression::ExpressionHandle>,
     pub(in crate::read) result: ValueType,
@@ -222,7 +225,12 @@ impl Program<'_> {
         arguments: &[crate::source_state::expression::ExpressionHandle],
         call: &TableCallExpression,
     ) -> Checked<UnfoldedCall> {
-        let machine = self.selected_clause_machine(id, call)?;
+        // A boundary requirement every deployment selects the same closed
+        // realization for is that realization's computation.
+        let machine = match self.selected_clause_realization(id, call)? {
+            Some(realization) => realization,
+            None => self.selected_clause_machine(id, call)?,
+        };
         self.unfold_machine(id, scope, source, arguments, call, machine)
     }
 
@@ -254,6 +262,10 @@ impl Program<'_> {
         {
             return unserved("recursive call in a clause");
         }
+        // A crash route guarded by one written condition is admitted here:
+        // the call's question then asks the caller to disprove that guard at
+        // its actual arguments (evaluation.md, "Invocation admission"). Any
+        // other crash route has no value denotation.
         let has_crash_route = typed
             .machine_contracts(declaration)
             .iter()
@@ -262,7 +274,7 @@ impl Program<'_> {
                 matches!(
                     contract.kind,
                     crate::source_state::signature::SignatureContractKind::Crashes { .. }
-                )
+                ) && Self::crash_guard(typed, contract).is_none()
             });
         let has_service_reach = crate::publication::reach::authored_source_ceiling(
             typed,
@@ -438,11 +450,16 @@ impl Program<'_> {
         }
         let mut requires = Vec::new();
         let mut ensures = Vec::new();
+        let mut crash_guards = Vec::new();
         for contract in typed
             .machine_contracts(declaration)
             .iter()
             .chain(typed.state_contracts(state).iter())
         {
+            if let Some(guard) = Self::crash_guard(typed, contract) {
+                crash_guards.push(guard);
+                continue;
+            }
             if contract.kind == crate::source_state::signature::SignatureContractKind::Ensures
                 && contract.binding.is_none()
             {
@@ -501,10 +518,27 @@ impl Program<'_> {
             actual_places,
             formal_fields: has_place_param,
             requires,
+            crash_guards,
             ensures,
             body,
             result,
         })
+    }
+
+    /// The one condition a `crashes?` contract is guarded by, when it has
+    /// exactly one written condition and no binding.
+    fn crash_guard(
+        typed: &crate::source_state::TypedTrees,
+        contract: &crate::source_state::signature::SignatureContract,
+    ) -> Option<crate::source_state::expression::ExpressionHandle> {
+        if !contract.is_crashes() || contract.binding.is_some() {
+            return None;
+        }
+        let mut facts = typed.proof_facts.span_or_empty(contract.facts).into_iter();
+        let (Some(fact), None) = (facts.next(), facts.next()) else {
+            return None;
+        };
+        fact.as_expression().copied()
     }
 
     pub(in crate::read) fn bind_shared_borrowed_clause_argument(
@@ -1233,7 +1267,7 @@ pub(in crate::read) fn callee_scope<'b>(
     }
 }
 
-impl Program<'_> {
+impl<'t> Program<'t> {
     pub(in crate::read) fn closed_unfolding_arguments(
         bound: &[(SymbolHandle, ScalarTerm)],
     ) -> Vec<Option<u128>> {
@@ -1255,9 +1289,153 @@ impl Program<'_> {
         scope: &ClauseScope<'_>,
         machine: SymbolHandle,
     ) -> Checked<semantic_vocabulary::Proposition> {
-        use crate::source_state::expression::ExpressionNode;
-        use crate::source_state::statement::{StatementNode, TransitionExit, TransitionTargetNode};
+        use crate::source_state::statement::TransitionTargetNode;
         use semantic_vocabulary::Proposition;
+
+        let unsupported = |reason| refuse_at(id, Unserved::Contract(reason));
+        let typed = self.typed;
+        let BooleanDispatch {
+            arms,
+            bindings,
+            condition,
+            decided,
+        } = self.boolean_dispatch(id, scope, machine)?;
+        let local_scope = ClauseScope {
+            bound: &bindings,
+            ..*scope
+        };
+        let negation = |condition: Proposition| Proposition::Implication {
+            premise: Box::new(condition),
+            conclusion: Box::new(Proposition::Falsehood),
+        };
+        let mut alternatives = Vec::new();
+        for (arm, selected) in arms {
+            if decided.is_some_and(|value| value != selected) {
+                continue;
+            }
+            let premise = if selected {
+                condition.clone()
+            } else {
+                negation(condition.clone())
+            };
+            self.enclosing_requires.push(premise.clone());
+            self.unfolding_calls
+                .last_mut()
+                .expect("dispatch unfolds its owner")
+                .reading_dispatch = true;
+            let result = match typed.statement_table.transition_target(arm.target) {
+                TransitionTargetNode::Value(expr) => self.clause(id, &local_scope, *expr)?,
+                TransitionTargetNode::Named {
+                    path,
+                    arguments,
+                    static_machine_parameter,
+                    operational_acknowledgement,
+                    authored_call_selection,
+                    source_span,
+                    evidence_arguments,
+                } if !path.receiver_symbol.is_valid()
+                    && !static_machine_parameter.is_valid()
+                    && evidence_arguments.is_empty() =>
+                {
+                    let call = TableCallExpression {
+                        target_symbol: path.symbol,
+                        operational_acknowledgement: *operational_acknowledgement,
+                        authored_call_selection: *authored_call_selection,
+                        ..Default::default()
+                    };
+                    let args = typed.statement_table.expression_handles(*arguments);
+                    let unfolded = self.unfold(id, &local_scope, *source_span, args, &call)?;
+                    self.within_clause_call(
+                        id,
+                        *source_span,
+                        unfolded,
+                        true,
+                        |program, callee, body, result, places| {
+                            let value = program.predicate_body(id, callee, body, result)?;
+                            Self::rebind_clause_proposition(id, &value, places)
+                        },
+                    )?
+                }
+                _ => {
+                    return Err(unsupported(
+                        "predicate dispatch target has no value denotation",
+                    ));
+                }
+            };
+            self.unfolding_calls
+                .last_mut()
+                .expect("dispatch unfolds its owner")
+                .reading_dispatch = false;
+            self.enclosing_requires.pop();
+            if decided.is_some() {
+                return Ok(result);
+            }
+            match result {
+                Proposition::Truth => alternatives.push(premise),
+                Proposition::Falsehood => (),
+                _ => alternatives.push(crate::canonical::conjunction(vec![premise, result], id)?),
+            }
+        }
+        crate::canonical::disjunction(alternatives, id)
+    }
+
+    /// The value a Boolean dispatch returns when the actual arguments decide
+    /// its subject: the selected arm's returned value. A clause term has no
+    /// conditional, so a dispatch they leave open has no value here.
+    pub(in crate::read) fn dispatch_value(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        machine: SymbolHandle,
+        expected: ValueType,
+    ) -> Checked<crate::read::clause_terms::ClauseTerm> {
+        use crate::source_state::statement::TransitionTargetNode;
+
+        let unsupported = |reason| refuse_at(id, Unserved::Contract(reason));
+        let typed = self.typed;
+        let BooleanDispatch {
+            arms,
+            bindings,
+            decided,
+            ..
+        } = self.boolean_dispatch(id, scope, machine)?;
+        let decided = decided.ok_or_else(|| {
+            unsupported("value dispatch whose subject the actual arguments leave open")
+        })?;
+        let Some((arm, _)) = arms.into_iter().find(|&(_, selected)| selected == decided) else {
+            return Err(unsupported("value dispatch arms do not cover its subject"));
+        };
+        let TransitionTargetNode::Value(expr) = typed.statement_table.transition_target(arm.target)
+        else {
+            return Err(unsupported("value dispatch arm does not return a value"));
+        };
+        let local_scope = ClauseScope {
+            bound: &bindings,
+            ..*scope
+        };
+        self.unfolding_calls
+            .last_mut()
+            .expect("dispatch unfolds its owner")
+            .reading_dispatch = true;
+        let value = self.clause_term(id, &local_scope, *expr, ClauseUse::Value(Some(expected)));
+        self.unfolding_calls
+            .last_mut()
+            .expect("dispatch unfolds its owner")
+            .reading_dispatch = false;
+        value
+    }
+
+    /// Read a machine body that dispatches on one Boolean subject: its two
+    /// arms, the scalar locals bound before them, the subject as a
+    /// proposition, and its value when the actual arguments decide it.
+    fn boolean_dispatch(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        machine: SymbolHandle,
+    ) -> Checked<BooleanDispatch<'t>> {
+        use crate::source_state::expression::ExpressionNode;
+        use crate::source_state::statement::{StatementNode, TransitionExit};
 
         let unsupported = |reason| refuse_at(id, Unserved::Contract(reason));
         let typed = self.typed;
@@ -1401,78 +1579,22 @@ impl Program<'_> {
         let condition = self.clause(id, &local_scope, subject)?;
         let decided = proof_admission::closed_guard(&condition, &mut Default::default())
             .map_err(|_| unsupported("closed predicate guard exceeded the evaluation budget"))?;
-        let negation = |condition: Proposition| Proposition::Implication {
-            premise: Box::new(condition),
-            conclusion: Box::new(Proposition::Falsehood),
-        };
-        let mut alternatives = Vec::new();
-        for (arm, selected) in [(first, positive), (second, negative)] {
-            if decided.is_some_and(|value| value != selected) {
-                continue;
-            }
-            let premise = if selected {
-                condition.clone()
-            } else {
-                negation(condition.clone())
-            };
-            self.enclosing_requires.push(premise.clone());
-            self.unfolding_calls
-                .last_mut()
-                .expect("dispatch unfolds its owner")
-                .reading_dispatch = true;
-            let result = match typed.statement_table.transition_target(arm.target) {
-                TransitionTargetNode::Value(expr) => self.clause(id, &local_scope, *expr)?,
-                TransitionTargetNode::Named {
-                    path,
-                    arguments,
-                    static_machine_parameter,
-                    operational_acknowledgement,
-                    authored_call_selection,
-                    source_span,
-                    evidence_arguments,
-                } if !path.receiver_symbol.is_valid()
-                    && !static_machine_parameter.is_valid()
-                    && evidence_arguments.is_empty() =>
-                {
-                    let call = TableCallExpression {
-                        target_symbol: path.symbol,
-                        operational_acknowledgement: *operational_acknowledgement,
-                        authored_call_selection: *authored_call_selection,
-                        ..Default::default()
-                    };
-                    let args = typed.statement_table.expression_handles(*arguments);
-                    let unfolded = self.unfold(id, &local_scope, *source_span, args, &call)?;
-                    self.within_clause_call(
-                        id,
-                        *source_span,
-                        unfolded,
-                        true,
-                        |program, callee, body, result, places| {
-                            let value = program.predicate_body(id, callee, body, result)?;
-                            Self::rebind_clause_proposition(id, &value, places)
-                        },
-                    )?
-                }
-                _ => {
-                    return Err(unsupported(
-                        "predicate dispatch target has no value denotation",
-                    ));
-                }
-            };
-            self.unfolding_calls
-                .last_mut()
-                .expect("dispatch unfolds its owner")
-                .reading_dispatch = false;
-            self.enclosing_requires.pop();
-            if decided.is_some() {
-                return Ok(result);
-            }
-            match result {
-                Proposition::Truth => alternatives.push(premise),
-                Proposition::Falsehood => (),
-                _ => alternatives.push(crate::canonical::conjunction(vec![premise, result], id)?),
-            }
-        }
-        crate::canonical::disjunction(alternatives, id)
+        Ok(BooleanDispatch {
+            arms: [(first, positive), (second, negative)],
+            bindings,
+            condition,
+            decided,
+        })
     }
+}
+
+/// A body that dispatches on one Boolean subject (`boolean_dispatch`).
+struct BooleanDispatch<'t> {
+    /// Each arm with the subject value that selects it.
+    arms: [(&'t crate::source_state::statement::TableTransition, bool); 2],
+    /// The caller's arguments followed by the dispatch's scalar locals.
+    bindings: Vec<(SymbolHandle, ScalarTerm)>,
+    condition: semantic_vocabulary::Proposition,
+    /// The subject's value when the actual arguments decide it.
+    decided: Option<bool>,
 }

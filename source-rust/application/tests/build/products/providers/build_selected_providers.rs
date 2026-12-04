@@ -965,3 +965,95 @@ const Wrong: Other = Other {{ go: other_go }};
     );
     assert!(!status.success(), "{report}");
 }
+
+/*
+A clause that calls a boundary requirement reads the selected provider's body
+only when every deployment of the Product selects that same provider. The
+Endpoint program below needs `limit()` to equal 7 to admit `bounded(7)`.
+Selecting `Seven` everywhere proves it; letting one deployment select `Six`
+leaves only the interface contract, so the same call is refused. A guarded
+crash route in the helper is admitted when its closed guard is false and
+refused when the guard holds.
+*/
+
+const ENDPOINT: &str = "\
+public boundary trait Endpoint { machine upper() -> u64 reaches none; }
+public Seven satisfies Endpoint { machine upper() -> u64 { 7 } }
+public Six satisfies Endpoint { machine upper() -> u64 { 6 } }
+const DIVISOR: u64 = 1u64;
+const ZERO: u64 = 0u64;
+machine divide(numerator: u64, denominator: u64) -> u64
+crashes? Trap denominator == 0u64
+{
+    transition denominator == 0u64 { true -> bad(), false -> (numerator / denominator) }
+    machine bad() -> u64 crashes? Trap { crash Trap; }
+}
+LIMIT
+machine bounded(value: u64) -> u64 requires value <= limit() ensures result <= limit() { value }
+public machine entry() crashes? Trap {
+    let value: u64 = bounded(7);
+    let difference: u64 = 7u64 - value;
+    transition difference == 0 { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() crashes? Trap { crash Trap; }
+}
+";
+
+const PLAIN_LIMIT: &str = "machine limit() -> u64 { Endpoint::upper() }";
+
+const GUARDED_LIMIT: &str = "machine limit() -> u64 crashes? Trap DIVISOR_NAME == 0u64 {
+    divide(Endpoint::upper(), DIVISOR_NAME)
+}";
+
+fn endpoint_build(linux_arm64: &str) -> String {
+    format!(
+        "use main.omg as app;
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Application {{ name: \"provider_clause\" }};
+    Build::select_provider::<|app|::Endpoint, |app|::Seven>(builder, linux_x86_64);
+    Build::select_provider::<|app|::Endpoint, |app|::{linux_arm64}>(builder, linux_arm64);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::entry);
+}}
+"
+    )
+}
+
+fn check_endpoint(name: &str, limit: &str, linux_arm64: &str) -> (bool, String) {
+    let source = ENDPOINT.replace("LIMIT", limit);
+    let build = endpoint_build(linux_arm64);
+    project::check(
+        name,
+        &[("build.omg", &build), ("main.omg", &source)],
+        &["--check", "build.omg", "--target", "linux_x86_64"],
+    )
+}
+
+#[test]
+fn a_clause_reads_the_provider_every_deployment_selects() {
+    let (accepted, report) = check_endpoint("clause-provider", PLAIN_LIMIT, "Seven");
+    assert!(accepted, "{report}");
+
+    let (accepted, report) = check_endpoint("clause-provider-split", PLAIN_LIMIT, "Six");
+    assert!(!accepted, "{report}");
+}
+
+#[test]
+fn a_clause_admits_a_crash_route_its_closed_guard_rules_out() {
+    let (accepted, report) = check_endpoint(
+        "clause-guarded-crash",
+        &GUARDED_LIMIT.replace("DIVISOR_NAME", "DIVISOR"),
+        "Seven",
+    );
+    assert!(accepted, "{report}");
+
+    let (accepted, report) = check_endpoint(
+        "clause-taken-crash",
+        &GUARDED_LIMIT.replace("DIVISOR_NAME", "ZERO"),
+        "Seven",
+    );
+    assert!(
+        !accepted && report.contains("crash-free value denotation"),
+        "{report}"
+    );
+}

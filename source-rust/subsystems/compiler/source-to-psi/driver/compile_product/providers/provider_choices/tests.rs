@@ -130,6 +130,7 @@ fn judge(fixture: &Fixture, choices: &PreparedProviderChoices) -> AcceptedTermin
                 lowered_source_publication::provider_selections::ProviderSelections {
                     source: fixture.source.trees(),
                     choices: &choices.selections,
+                    targets: &[],
                 },
             ),
             bindings: &[],

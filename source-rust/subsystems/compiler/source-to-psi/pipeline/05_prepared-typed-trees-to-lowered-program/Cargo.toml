@@ -38,6 +38,7 @@ terminal-check-tables = { path = "../../representations/lowered-program" }
 mathematical-kernel = { path = "../../../psi/semantics/proofs/mathematical" }
 terminal-codec = { path = "../../../psi/artifact/codec" }
 terminal-psi = { path = "../../../psi" }
+closed-predicates = { path = "../../../psi/semantics/closed-predicates" }
 terminal-semantics = { path = "../../../psi/semantics" }
 access-admission = { path = "../../../psi/access/validated-placements" }
 access-vocabulary = { path = "../../../psi/access/policies" }

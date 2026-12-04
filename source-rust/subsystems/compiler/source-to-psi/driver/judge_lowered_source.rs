@@ -116,6 +116,11 @@ impl FrozenSource {
             program,
             accounting,
         } = self;
+        let provider_targets = providers
+            .targets
+            .iter()
+            .map(|&target| target.to_owned())
+            .collect::<Vec<_>>();
         let judgment = (|| {
             let frozen = std::sync::Arc::clone(program.trees());
             let choices = if providers.overrides.is_empty() && providers.defaults.is_empty() {
@@ -144,6 +149,7 @@ impl FrozenSource {
                             lowered_source_publication::provider_selections::ProviderSelections {
                                 source: &frozen,
                                 choices: &choices.selections,
+                                targets: &provider_targets,
                             },
                         ),
                         ..compilation

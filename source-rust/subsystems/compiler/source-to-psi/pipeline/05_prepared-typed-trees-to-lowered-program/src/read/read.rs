@@ -35,6 +35,7 @@ pub(crate) use clauses::logical;
 pub(crate) use invocations::{calling, calling_abis};
 pub(crate) use storage::{field_openings, storage_metadata};
 pub(crate) use supply::authority::has_predicates;
+pub(crate) use supply::clause_selections;
 pub(crate) use supply::services;
 pub(crate) use typing::{quotients, templates};
 
@@ -554,6 +555,10 @@ pub(crate) struct Program<'t> {
     /// The machine each chosen provider gives each requirement it supplies,
     /// recorded by `supplied_slots`.
     pub supplied: Vec<crate::SuppliedRequirement>,
+    /// The deployments this source judgment covers and the provider each
+    /// Build or default row selects, read by clauses that name a boundary
+    /// requirement (`clause_selections`).
+    pub(crate) clause_selections: crate::read::clause_selections::ClauseSelections,
     pub witness_boundary_requirement: Option<(MachineId, SymbolHandle)>,
     /// `Some` when collecting all read refusals across a compilation
     /// (`elaborate_source_for`); `None` stops at the first refusal.
@@ -793,6 +798,7 @@ impl<'t> Program<'t> {
             conformance_witnesses: Vec::new(),
             callback_witnesses: Vec::new(),
             supplied: Vec::new(),
+            clause_selections: Default::default(),
             witness_boundary_requirement: None,
             collected: None,
             refused_signatures: Vec::new(),

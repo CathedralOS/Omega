@@ -1564,7 +1564,14 @@ impl Program<'_> {
             self.record_realized_definition(id, member)?;
             return Ok(term);
         }
+        // A boundary requirement whose realization every deployment selects
+        // is read as an ordinary call of that realization (`unfold`).
+        let selected_realization = match table.expression(expression) {
+            ExpressionNode::Call(call) => self.selected_clause_realization(id, call)?.is_some(),
+            _ => false,
+        };
         let bodyless = match table.expression(expression) {
+            _ if selected_realization => None,
             ExpressionNode::Call(call) if !call.receiver.is_valid() => typed
                 .bodyless_machine_signature(call.target_symbol)
                 .map_err(unavailable)?,
@@ -1573,6 +1580,7 @@ impl Program<'_> {
         // A row of the implementation being read, named by its requirement,
         // is the same abstract operation as its trait's requirement.
         let sibling = match table.expression(expression) {
+            _ if selected_realization => false,
             ExpressionNode::Call(call) if call.static_requirement_dispatch.is_some() => true,
             ExpressionNode::Call(call) if !call.receiver.is_valid() && bodyless.is_none() => self
                 .contract_operator_owner(id, scope)
@@ -1594,6 +1602,7 @@ impl Program<'_> {
                         .any(|(req, _)| *req == call.target_symbol)
         );
         let abstract_application = !substituted_sibling
+            && !selected_realization
             && (bodyless.is_some()
                 || sibling
                 || matches!(table.expression(expression), ExpressionNode::Call(call)
@@ -2893,8 +2902,10 @@ impl Program<'_> {
             let value = match usage {
                 ClauseUse::Proposition => ClauseTerm::Proposition(program.predicate_body(id,callee,body,expected)?),
                 ClauseUse::Value(_) => {
-                    let value = program.clause_term(id, callee, body.ok_or_else(|| unavailable("called value machine in a clause is not one expression"))?,
-                        ClauseUse::Value(Some(expected)))?;
+                    let value = match body {
+                        Some(body) => program.clause_term(id, callee, body, ClauseUse::Value(Some(expected)))?,
+                        None => program.dispatch_value(id, callee, callee.owner, expected)?,
+                    };
                     if matches!(value, ClauseTerm::Constructed(..)) || expected.qualification() != Qualification::NONE {
                         program.machine(callee.owner)?;
                     }
@@ -3068,6 +3079,59 @@ impl Program<'_> {
                     // Following premises and the callee body may use this
                     // requirement only after its own question was emitted.
                     program.enclosing_requires.push(req_prop);
+                }
+                // A guarded crash route is not taken when the actual
+                // arguments disprove its guard; the caller proves that
+                // negation as it proves a precondition.
+                for &guard in &unfolded.crash_guards {
+                    let guard_calls_before =
+                        program.reading_clause_calls.as_ref().map_or(0, Vec::len);
+                    let guard_premises_before = program.enclosing_requires.len();
+                    let guard_prop = remap_prop(program.clause(id, &callee, guard)?)?;
+                    remap_calls(
+                        &mut program.reading_clause_calls,
+                        guard_calls_before,
+                        guard_premises_before,
+                    )?;
+                    // Closed actual arguments decide the guard here; a guard
+                    // that holds means this call takes its crash route.
+                    let decided = closed_predicates::closed_guard(
+                        &guard_prop,
+                        &mut closed_predicates::ClosedIntegerEvaluator::default(),
+                    )
+                    .ok()
+                    .flatten();
+                    if decided == Some(true) {
+                        return Err(crate::reject(
+                            id,
+                            crate::SourceOrigin::of(source),
+                            format!(
+                                "call `{}` has no observation-free, reach-free, crash-free value denotation",
+                                program.typed.symbols.display_path(unfolded_machine, "::")
+                            ),
+                        ));
+                    }
+                    let safe = crate::read::contracts::negated(guard_prop);
+                    if decided == Some(false) {
+                        program.enclosing_requires.push(safe);
+                        continue;
+                    }
+                    if let Some(calls) = &mut program.reading_clause_calls {
+                        calls.push(terminal_check_tables::program::ClauseCall {
+                            premises: program.enclosing_requires.clone(),
+                            requirement: safe.clone(),
+                            at_completion: program.clause_at_completion,
+                            source: Some(source),
+                        });
+                    } else if !program.enclosing_requires.contains(&safe) {
+                        return Err(refuse_at(
+                            id,
+                            Unserved::Contract(
+                                "called machine in a clause has an undisproved crash guard",
+                            ),
+                        ));
+                    }
+                    program.enclosing_requires.push(safe);
                 }
                 let body_calls_before = program.reading_clause_calls.as_ref().map_or(0, Vec::len);
                 let body_premises_before = program.enclosing_requires.len();

@@ -410,6 +410,11 @@ pub(super) fn prepare_roster(
     roster.normalization = Arc::new(source_roster::SourceNormalizationInputs {
         calling: calling_inputs,
         providers: provider_inputs,
+        provider_targets: build
+            .calling_targets
+            .iter()
+            .map(|&target| target.to_owned())
+            .collect(),
     });
     Ok(PreparedProduct {
         program: Arc::clone(program),
