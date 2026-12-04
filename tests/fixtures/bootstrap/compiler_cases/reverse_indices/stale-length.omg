@@ -1,0 +1,1 @@
+machine walk(i:u32,n:u32)->u32 requires i<n{let mutable m:u32=n;m=0;(m-1)-i}machine main()->u8{42}

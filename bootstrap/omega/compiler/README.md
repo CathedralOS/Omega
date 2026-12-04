@@ -430,7 +430,7 @@ expression. A signed pattern retains the minus and operand spans. The subject
 carrier determines whether the value fits. The POSIX network provider uses
 negative error codes in transition arms. The math kernel dispatches on term tags in
 `term_subterm_count` and `whnf_focus_slot`.
-[Integer match regressions](../../../tests/bootstrap/independent/integer_matches.py)
+[Integer match regressions](../../../tests/fixtures/bootstrap/compiler_cases/integer_matches)
 
 Named case patterns in a value match use the same syntax record as transition
 guards. Each arm owns its qualified case name, payload bindings, waivers and

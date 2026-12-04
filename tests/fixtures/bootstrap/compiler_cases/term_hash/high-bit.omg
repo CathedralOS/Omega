@@ -1,0 +1,1 @@
+machine intersect(a:u64,b:u64)->u64 {a & b} machine combine(a:u64,b:u64)->u64 {a | b} machine exclusive(a:u64,b:u64)->u64 {a ^ b} machine main()->u8 {match intersect(9223372036854775808,4294967296)==0u64 && combine(9223372036854775808,4294967296)==9223372041149743104u64 && exclusive(9223372036854775808,4294967296)==9223372041149743104u64 {true->42,_->7}}

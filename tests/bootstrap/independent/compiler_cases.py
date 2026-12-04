@@ -42,6 +42,11 @@ def package_sources(case_directory, manifest):
             path = base / name
             if Path(name).is_absolute() or ".." in Path(name).parts or path.suffix != ".omg":
                 raise ValueError(f"{manifest}: invalid Omega source {name}")
+            local = case_directory / record["name"] / name
+            if "root" in record and local in local_sources:
+                if path.exists():
+                    raise ValueError(f"{manifest}: both a fixture and maintained source for {name}")
+                path = local
             units.append((owner, path.read_bytes()))
             paths.append(name)
             local_sources.discard(path)
