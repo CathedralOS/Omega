@@ -1131,3 +1131,49 @@ machine build_entry() -> bool {{
         assert_operator_value(verdict, expected);
     }
 }
+
+#[test]
+fn policy_contract_diagnostics_keep_the_operator_and_substitute_the_actual() {
+    let source = r#"
+        use {omega}/language/core/numeric_policy/numeric_policy.omg;
+        data Room [copy] { count: u32 in |numeric_policy|::Wrapping; }
+        machine need(room: Room) -> bool requires room.count == 10u32 { true }
+        machine entry(actual: Room) -> bool { need(actual) }
+    "#;
+    for source in [
+        source.to_owned(),
+        source
+            .replace("machine need(", "machine need<Kind>(")
+            .replace("need(actual)", "need::<u32>(actual)"),
+    ] {
+        let verdict = enum_operator(&source).expect("the contract is well typed");
+        let RouteVerdict::Rejected { unproved, .. } = verdict else {
+            panic!("an unconstrained actual cannot satisfy the requirement: {verdict:?}");
+        };
+        let requirement = unproved
+            .iter()
+            .find(|row| matches!(row.kind, ObligationKind::CallRequirement { .. }))
+            .expect("the call has an unproved requirement");
+        assert!(
+            requirement.statement.contains("actual.count == 10"),
+            "{requirement:?}"
+        );
+        assert!(
+            !requirement.statement.contains("eq_plain_right"),
+            "{requirement:?}"
+        );
+        assert!(
+            !requirement.statement.contains("room.count"),
+            "{requirement:?}"
+        );
+        let accepted = enum_operator(&source.replace(
+            "machine entry(actual: Room) -> bool",
+            "machine entry(actual: Room) -> bool requires actual.count == 10u32",
+        ))
+        .expect("the caller can establish the same requirement");
+        assert!(
+            matches!(accepted, RouteVerdict::Accepted(_)),
+            "{accepted:?}"
+        );
+    }
+}

@@ -459,7 +459,14 @@ fn both_truth_values_of_an_integer_comparison_can_establish_an_equivalence() {
 
 #[test]
 fn closed_false_orders_are_distinguished_from_unknown_bounds() {
-    for condition in ["value >= 0", "value > -1", "value >= 0 && value <= 100"] {
+    for (condition, valid) in [
+        ("value >= 0", "1"),
+        ("value > -1", "1"),
+        ("value <= -2", "-3"),
+        ("value < -1", "-3"),
+        ("value >= 0 && value <= 100", "1"),
+        ("value >= -2 && value <= -2", "-2"),
+    ] {
         let program = format!(
             "machine need(value: i32) requires {condition} {{}}
              machine build_entry() {{ need(-1); }}"
@@ -469,7 +476,7 @@ fn closed_false_orders_are_distinguished_from_unknown_bounds() {
             "the instantiated fact is structurally false",
             "{condition}"
         );
-        accepted(&program.replace("need(-1)", "need(1)"));
+        accepted(&program.replace("need(-1)", &format!("need({valid})")));
     }
     assert_eq!(
         one_call_requirement(
@@ -479,4 +486,19 @@ fn closed_false_orders_are_distinguished_from_unknown_bounds() {
         ),
         "the bounds do not decide the comparison"
     );
+}
+
+#[test]
+fn a_closed_false_data_requirement_is_reported_as_false() {
+    let program = "data Quota requires count >= 0 { count: i32; }
+                   machine build_entry() { let quota: Quota = Quota { count: -1 }; }";
+    let failures = unproved(program);
+    assert!(!failures.is_empty());
+    assert!(
+        failures
+            .iter()
+            .all(|(_, detail)| detail == "the instantiated fact is structurally false"),
+        "{failures:?}"
+    );
+    accepted(&program.replace("count: -1", "count: 1"));
 }
