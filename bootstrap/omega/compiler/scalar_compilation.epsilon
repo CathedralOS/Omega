@@ -3193,7 +3193,7 @@ machine OmegaScalarCompiler::check_transition_target(
     let row: OmegaTransitionStatementSyntax = self.parser.transition_statements[row_index];
     self.transition_targets[row_index] = -1;
     transition row.target_kind {
-        OmegaTransitionTargetKind::Result -> return self.check_arm_result(source, owner, state_index, before, row.result_expression, row.target.start)
+        OmegaTransitionTargetKind::Result -> return self.check_arm_value(source, owner, state_index, before, row.result_expression, 1, row.target.start)
         OmegaTransitionTargetKind::Machine -> target(row)
         OmegaTransitionTargetKind::Block{first, end} -> return self.check_transition_body(source, owner, state_index, first, end)
         OmegaTransitionTargetKind::Terminal -> unit(row.target.start)
@@ -4803,6 +4803,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
                 check_match_test(index, state_index, statement_offset, self.parser.statements[statement].item_index)
             OmegaStatementKind::MatchOtherwise -> next_statement(index, state_index, statement_offset + 1)
             OmegaStatementKind::MatchEnd -> next_statement(index, state_index, statement_offset + 1)
+            OmegaStatementKind::ArmJoin -> next_statement(index, state_index, statement_offset + 1)
             OmegaStatementKind::Call -> check_call(index, state_index, statement)
             OmegaStatementKind::CrashTrap -> check_crash(index, state_index, statement_offset,
                 self.parser.statements[statement].item_index)
@@ -4841,41 +4842,9 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine arm_result(index: i32, state_index: i32, offset: i32, statement: i32) {
-        let edge: i32 = self.enclosing_match_edges[statement];
-        transition edge > 0 {
-            true -> result_context(index, state_index, offset, statement, edge - 1)
-            _ -> result_context(index, state_index, offset, statement, -1 - edge)
-        }
-    }
-    machine result_context(index: i32, state_index: i32, offset: i32, statement: i32, test: i32) {
-        let expression: i32 = self.parser.statements[statement].item_index;
-        transition self.parser.statements[self.parser.match_ends[test]].kind {
-            OmegaStatementKind::JoinedResult -> checked_arm(index, state_index, offset, expression, self.state_types[state_index], 1)
-            _ -> checked_arm(index, state_index, offset, expression, 2, 0)
-        }
-    }
-    machine checked_arm(index: i32, state_index: i32, offset: i32, expression: i32, expected: i32, terminal: i32) {
-        transition expression >= 0 {
-            true -> explicit_arm(index, state_index, offset, expression, expected, terminal)
-            _ -> unit_arm(index, state_index, offset, expected, terminal)
-        }
-    }
-    machine unit_arm(index: i32, state_index: i32, offset: i32, expected: i32, terminal: i32) {
-        transition expected == 2 {
-            true -> unit_arm_contract(index, state_index, offset, terminal)
-            _ -> reject(-1, 4, self.diagnostic_offset)
-        }
-    }
-    machine unit_arm_contract(index: i32, state_index: i32, offset: i32, terminal: i32) {
-        transition (terminal == 0) || (self.check_result_contract(source, state_index, -1, offset) == 1) {
-            true -> next_statement(index, state_index, offset + 1)
-            _ -> incomplete(4, self.diagnostic_offset)
-        }
-    }
-    machine explicit_arm(index: i32, state_index: i32, offset: i32, expression: i32, expected: i32, terminal: i32) {
-        transition (self.check_result_value(source, index, state_index, offset, expression, expected) == 1) &&
-            ((terminal == 0) || (self.check_result_contract(source, state_index, expression, offset) == 1)) {
-            true -> next_statement(index, state_index, offset + 1)
+        transition self.check_arm_value(source, index, state_index, offset, self.parser.statements[statement].item_index,
+            self.arm_returns_result(statement), self.diagnostic_offset) {
+            1 -> next_statement(index, state_index, offset + 1)
             _ -> return
         }
     }
@@ -5883,6 +5852,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
             OmegaStatementKind::MatchTest -> emit_match_test(index, state_index, statement_offset, statement, row.item_index)
             OmegaStatementKind::MatchOtherwise -> emit_match_otherwise(index, state_index, statement_offset, row.item_index)
             OmegaStatementKind::MatchEnd -> emit_match_end(index, state_index, statement_offset, row.item_index)
+            OmegaStatementKind::ArmJoin -> emit_match_end(index, state_index, statement_offset, row.item_index)
             OmegaStatementKind::Call ->
                 emit_call_statement(index, state_index, statement_offset)
             OmegaStatementKind::Transition -> emit_terminal(index, state_index)
@@ -5908,19 +5878,14 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine emit_match_test(index: i32, state_index: i32, offset: i32, test: i32, subject: i32) {
-        self.match_alternatives[test] = self.tape.new_label();
-        self.match_joins[test] = self.tape.new_label();
-        transition (self.match_alternatives[test] >= 0) && (self.match_joins[test] >= 0) &&
-            (self.emit_value(subject) == 1) &&
-            (self.tape.emit_rx_label(13, 0, self.match_alternatives[test]) == 1) {
-            true -> emit_statements(index, state_index, offset + 1)
+        transition self.emit_boolean_test(test, subject) {
+            1 -> emit_statements(index, state_index, offset + 1)
             _ -> emission_failure()
         }
     }
     machine emit_match_otherwise(index: i32, state_index: i32, offset: i32, test: i32) {
-        transition (self.tape.emit_jump_label(12, self.match_joins[test]) == 1) &&
-            (self.tape.define_label(self.match_alternatives[test]) == 1) {
-            true -> emit_statements(index, state_index, offset + 1)
+        transition self.emit_boolean_alternative(test) {
+            1 -> emit_statements(index, state_index, offset + 1)
             _ -> emission_failure()
         }
     }

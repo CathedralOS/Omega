@@ -146,10 +146,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,765,556 bytes with SHA-256
-`6e7ccf986ea5bdcc078505d6e989dab97f56675400008d8a8a6a03c47924ab9a`.
+The manifest materializes 1,769,337 bytes with SHA-256
+`ea3c038e99c7e7ef14a4c040f63a492588168e5b3e3984aed6edf6c34490d86e`.
 The manifest itself is 10,563 bytes, SHA-256
-`0da70ca1b63c1eef9cf325b072d909b8ceac44b5a33cad9a1cf123695665a34c`;
+`901be5352913d53b15be8dcefb35ab95873dfed2b547861a7a89e229db2ad07a`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -1182,6 +1182,11 @@ Like the product scalar lowerer, the isolated Alpha adapter accepts a
 parameterless entry returning either an ordinary byte or Unit. A normally
 returning Unit entry yields process status zero. An explicit `_ -> {}` (or
 a guarded `true -> {}`) completes a Unit state and returns to its caller.
+A tail `match` inside a Boolean arm can supply the enclosing result. The
+checker follows the join to the enclosing state and checks each leaf against
+its return type and postconditions. A semicolon ends a statement match and
+gives its arms a Unit result. [Nested result cases](../../../tests/bootstrap/independent/nested_block_results.py)
+
 A braced transition arm can initialize locals, assign to checked places and
 return a final expression. The arm owns its locals. Every arm must satisfy
 the declared result type and exit predicates, including arms skipped at
