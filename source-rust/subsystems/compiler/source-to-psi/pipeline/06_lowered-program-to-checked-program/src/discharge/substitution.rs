@@ -56,7 +56,8 @@ pub(crate) fn published(
                 | Discharged::Identities(_)
                 | Discharged::MixedConjunction { .. }
                 | Discharged::Law(_)
-                | Discharged::ConservedContent(_),
+                | Discharged::ConservedContent(_)
+                | Discharged::TargetCondition(_),
             ))) => exits.push(obligation),
             _ => return Err(unproved("a normal return does not establish this clause")),
         }

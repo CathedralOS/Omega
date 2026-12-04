@@ -154,11 +154,11 @@ terminates?
 reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     transition (value as - |numeric_policy|::Wrapping) < 0 {
         true -> negative(protocol, value),
-        false -> digits(protocol, value, 1000000000 as + |numeric_policy|::Wrapping, false)
+        false -> digits(protocol, value, 1000000000, false)
     }
     machine negative(protocol: @mutable Protocol, value: i32 in |numeric_policy|::Wrapping) terminates? {
         |console|::Console::write_byte(45);
-        transition { _ -> digits(protocol, 0 - value, 1000000000 as + |numeric_policy|::Wrapping, false) }
+        transition { _ -> digits(protocol, 0 - value, 1000000000, false) }
     }
     machine digits(protocol: @mutable Protocol, value: i32 in |numeric_policy|::Wrapping,
         divisor: i32, started: bool)

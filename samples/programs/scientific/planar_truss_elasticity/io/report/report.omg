@@ -21,7 +21,7 @@ public machine write_scaled(output: @mutable Output, value: f64) reaches |proces
         transition integral >= 0 && integral < 1000000000000 { true -> parts(output, value, integral), false -> overflow(output) }
     }
     machine parts(output: @mutable Output, value: f64, integral: i64) requires integral >= 0 requires integral < 1000000000000 terminates? {
-        let fraction: f64 = (value - (integral as f64)) * 1000000000000.0;
+        let fraction: f64 = (value - |float_operations|::F64::from_i64(integral)) * 1000000000000.0;
         let converted_fraction: i64 in |numeric_policy|::Saturating = |float_operations|::I64::from_f64(fraction);
         let fractional: i64 = converted_fraction as - |numeric_policy|::Saturating;
         transition integral >= 0 && integral < 1000000000000 && fractional >= 0 && fractional < 1000000000000 {
@@ -43,11 +43,11 @@ public machine write_scaled(output: @mutable Output, value: f64) reaches |proces
     requires integral >= 0 requires integral < 1000000000000 requires fractional >= 0 requires fractional < 1000000000000 requires divisor >= 1 requires divisor <= 100000000000 terminates? {
         transition divisor >= 10 { true -> digits(output, integral, fractional, divisor / 10, started), false -> point(output, fractional) }
     }
-    machine point(output: @mutable Output, fractional: i64) requires fractional >= 0 requires fractional < 1000000000000 {
+    machine point(output: @mutable Output, fractional: i64) requires fractional >= 0 requires fractional < 1000000000000 terminates? {
         |console|::Console::write("."); transition { _ -> fraction_digits(output, fractional, 100000000000) }
     }
     machine fraction_digits(output: @mutable Output, fractional: i64, divisor: i64)
-    requires fractional >= 0 requires fractional < 1000000000000 requires divisor >= 1 requires divisor <= 100000000000 {
+    requires fractional >= 0 requires fractional < 1000000000000 requires divisor >= 1 requires divisor <= 100000000000 terminates? {
         let digit: i64 = (fractional / divisor) % 10;
         |console|::Console::write_byte((digit as i32) + 48);
         transition divisor >= 10 { true -> fraction_digits(output, fractional, divisor / 10), false -> done() }
@@ -61,7 +61,7 @@ public machine report(output: @mutable Output, truss: @|model|::Truss, result: @
         transition index < truss.nodes && index < 8 { true -> node_row(output, truss, result, index), false -> bar(output, truss, result, 0) }
     }
     machine node_row(output: @mutable Output, truss: @|model|::Truss, result: @|model|::Solution, index: u64) requires index < 8 terminates? {
-        |console|::Console::write("N,"); write_scaled(output, index as f64); |console|::Console::write(",");
+        |console|::Console::write("N,"); write_scaled(output, |float_operations|::F64::from_u64(index)); |console|::Console::write(",");
         write_scaled(output, result.displacement[2 * index]); |console|::Console::write(",");
         write_scaled(output, result.displacement[2 * index + 1]); |console|::Console::write(",");
         write_scaled(output, result.reaction[2 * index]); |console|::Console::write(",");
@@ -72,7 +72,7 @@ public machine report(output: @mutable Output, truss: @|model|::Truss, result: @
         transition index < truss.bars && index < 16 { true -> bar_row(output, truss, result, index), false -> totals(output, result) }
     }
     machine bar_row(output: @mutable Output, truss: @|model|::Truss, result: @|model|::Solution, index: u64) requires index < 16 terminates? {
-        |console|::Console::write("B,"); write_scaled(output, index as f64); |console|::Console::write(",");
+        |console|::Console::write("B,"); write_scaled(output, |float_operations|::F64::from_u64(index)); |console|::Console::write(",");
         write_scaled(output, result.extension[index]); |console|::Console::write(","); write_scaled(output, result.force[index]); |console|::Console::write_line("");
         transition { _ -> bar(output, truss, result, index + 1) }
     }

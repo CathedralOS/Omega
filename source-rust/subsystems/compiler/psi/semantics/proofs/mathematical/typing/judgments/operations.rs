@@ -40,17 +40,16 @@ pub(super) fn step_operation<'a>(
             expected,
             sort,
         } => {
-            pending.push(Pending::CheckScope {
-                prefix: context.bindings.len(),
-            });
-            if let Term::Pair { first, second } = arena.get(term) {
+            if let Term::Pair { first, second } = *arena.node(term) {
                 let head = weak_head_normalize(arena, context.signature(), expected, budget)?;
-                if let Term::Sigma { domain, codomain } = arena.get(head) {
+                if let Term::Sigma { domain, codomain } = *arena.node(head) {
+                    let prefix = context.bindings.len();
+                    pending.push(Pending::CheckScope { prefix });
                     pending.push(Pending::CheckPairSecond {
                         first,
                         second,
                         codomain,
-                        prefix: context.bindings.len(),
+                        prefix,
                     });
                     return Ok(StepOutcome::Next(Operation::CheckFormed {
                         term: first,
@@ -59,13 +58,16 @@ pub(super) fn step_operation<'a>(
                     }));
                 }
             }
-            if let Term::Lambda { domain, body } = arena.get(term) {
+            if let Term::Lambda { domain, body } = *arena.node(term) {
                 let head = weak_head_normalize(arena, context.signature(), expected, budget)?;
                 if let Term::Pi {
                     domain: expected_domain,
                     codomain,
-                } = arena.get(head)
+                } = *arena.node(head)
                 {
+                    pending.push(Pending::CheckScope {
+                        prefix: context.bindings.len(),
+                    });
                     pending.push(Pending::CheckLambdaDomain {
                         domain,
                         body,
@@ -78,10 +80,9 @@ pub(super) fn step_operation<'a>(
             let Some(expected_sort) = sort else {
                 return Ok(StepOutcome::Next(Operation::Check { term, expected }));
             };
-            let shared_type = arena.insert(Term::Sort(expected_sort));
             pending.push(Pending::CheckActual {
                 expected,
-                shared_type,
+                expected_sort,
             });
             return Ok(StepOutcome::Next(Operation::Infer(term)));
         }

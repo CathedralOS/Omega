@@ -4,7 +4,7 @@ use super::*;
 // Vocabulary enums, table-driven CoreLaw specifications, and scalar helpers
 // ============================================================================
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum BinaryOp {
     Add,
     Sub,
@@ -31,7 +31,7 @@ impl BinaryOp {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum NumeralCtor {
     Double,
     Odd,
@@ -44,19 +44,19 @@ impl NumeralCtor {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum UnaryOp {
     BitwiseNot,
     Widen(IntegerType),
     ExactCast(IntegerType),
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum ArithPolicy {
     Exact,
     Wrapping,
     Saturating,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum ArithKind {
     Add,
     Sub,
@@ -64,27 +64,27 @@ pub(super) enum ArithKind {
     Div,
     Rem,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum BitwiseOp {
     And,
     Or,
     Xor,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum ShiftOp {
     WrapShl,
     WrapShr,
     ExactShl,
     ExactShr,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum RelOp {
     Eq,
     Lt,
     Le,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum IntegerOperation {
     TypedValue(IntegerType),
     TypedEqual(IntegerType),
@@ -239,7 +239,7 @@ impl IntegerOperation {
 
 /// Unified table of all bounded arithmetic, order, numeral, division, cast, and
 /// case-split laws elaborated into the mathematical core signature.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum CoreLaw {
     IntegerValueRoundTrip(IntegerType),
     IntegerComparison {
@@ -360,7 +360,7 @@ pub(super) const QUOT_BOUND_FORMULAS: [[&str; 2]; 2] = [
     ],
 ];
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum MathTermKey {
     Closed(BigInt),
     Open(IntegerMathTerm),
