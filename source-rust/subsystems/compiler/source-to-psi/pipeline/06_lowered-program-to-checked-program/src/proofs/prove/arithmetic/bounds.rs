@@ -1224,6 +1224,12 @@ impl<'a> Prover<'a> {
                 } else {
                     le_proof
                 };
+                if direction == Direction::Upper
+                    && let Some(bound) =
+                        self.sum_operand_upper_bound(open_side, &le_proof, subject, integer, &m_val)
+                {
+                    return Some(bound);
+                }
                 self.monotone_open_bound(open_side, le_proof, subject, integer, m_val, direction)
             })
             .reduce(|best, next| direction.tighter(integer, best, next))

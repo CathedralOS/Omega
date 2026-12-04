@@ -1,0 +1,18 @@
+// `index + count <= 8` and the guard `count == 2` leave `index <= 6`. The
+// checker reads the guard's lower bound on `count` rather than only
+// `count >= 1`, as the x86-64 float register pair placement needs.
+machine place(index: u64)
+requires index <= 6
+{}
+
+machine choose(index: u64, count: u64)
+requires count >= 1, count <= 2, index + count <= 8
+{
+    transition count == 2 {
+        true -> place(index),
+        _ -> single()
+    }
+    machine single() {}
+}
+
+machine main() { choose(6, 2); }

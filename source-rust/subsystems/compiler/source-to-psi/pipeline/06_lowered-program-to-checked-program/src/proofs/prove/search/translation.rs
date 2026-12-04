@@ -164,6 +164,101 @@ impl<'a> Prover<'a> {
         })
     }
 
+    /// Bounds `subject` above from `subject + other <= m` and a proved lower
+    /// bound `l <= other`, giving `subject <= m - l`. The plain monotone step
+    /// only reads `other >= 0` (or `> 0`), so a guard such as `other == 2`
+    /// would otherwise leave `subject <= m - 1` at best. The certificate
+    /// translates `l <= other` by `subject`, chains it into the sum's order
+    /// and translates the result by `-l`; the kernel checks every step.
+    pub(in crate::proofs::prove) fn sum_operand_upper_bound(
+        &mut self,
+        open_side: &ScalarTerm,
+        le_proof: &ProofNode,
+        subject: &ScalarTerm,
+        integer: IntegerType,
+        m_val: &BoundLiteral,
+    ) -> Option<Bound> {
+        let ScalarTerm::ExactIntegerAdd {
+            scalar_type,
+            left,
+            right,
+        } = open_side
+        else {
+            return None;
+        };
+        if !scalar_type.is_computational() || *scalar_type != integer {
+            return None;
+        }
+        let other = if left.as_ref() == subject {
+            right.as_ref()
+        } else if right.as_ref() == subject {
+            left.as_ref()
+        } else {
+            return None;
+        };
+        let ScalarTerm::Value { id: other_id, .. } = other else {
+            return None;
+        };
+        let lower = self.bound_endpoint(*other_id, Direction::Lower)?;
+        let delta = lower.big();
+        if delta.is_negative() || delta.is_zero() {
+            return None;
+        }
+        let shifted = BoundLiteral::from_big(integer, m_val.big().sub(&delta))?;
+        let target_term = shifted.scalar(integer)?;
+        let m_term = m_val.scalar(integer)?;
+        let lower_term = lower.scalar(integer)?;
+        let Proposition::LessOrEqual(le_left, le_right) = &le_proof.conclusion else {
+            return None;
+        };
+        if le_left != open_side || *le_right != m_term {
+            return None;
+        }
+        let lower_proof = self.bound(*other_id, Direction::Lower)?.proof;
+        if lower_proof.conclusion != Proposition::LessOrEqual(lower_term.clone(), other.clone()) {
+            return None;
+        }
+        let embed = |term: &ScalarTerm| IntegerMathTerm::embed(term.clone());
+        let (sum_math, m_math) = (embed(open_side)?, embed(&m_term)?);
+        let (subject_math, other_math, lower_math) =
+            (embed(subject)?, embed(other)?, embed(&lower_term)?);
+        let sum_le = node(
+            Proposition::IntegerMathLessOrEqual(sum_math.clone(), m_math),
+            ProofRule::IntegerOrderSubstitution {
+                relation: Box::new(le_proof.clone()),
+                equality: Box::new(self.reflexive(Proposition::Equal(m_term.clone(), m_term))?),
+                endpoint: 1,
+            },
+        );
+        let other_ge = node(
+            Proposition::IntegerMathLessOrEqual(lower_math, other_math.clone()),
+            ProofRule::IntegerOrderSubstitution {
+                relation: Box::new(lower_proof),
+                equality: Box::new(
+                    self.reflexive(Proposition::Equal(lower_term.clone(), lower_term))?,
+                ),
+                endpoint: 0,
+            },
+        );
+        // `l + subject <= other + subject`, and `other + subject` is the sum.
+        let moved = translate(other_ge, subject_math.clone())?;
+        let into_sum = self.closed(Proposition::IntegerMathLessOrEqual(
+            IntegerMathTerm::Add(Box::new(other_math), Box::new(subject_math)),
+            sum_math,
+        ))?;
+        let shifted_le = chain_math(chain_math(moved, into_sum)?, sum_le)?;
+        let goal = Self::oriented(subject, target_term, Direction::Upper);
+        let proof = self.translate_mathematical_order(
+            shifted_le,
+            IntegerMathTerm::big_literal(&delta.negate()),
+            &goal,
+        )?;
+        Some(Bound {
+            literal: shifted,
+            proof,
+        })
+    }
+
     /// A non-tightening relation leaves the earlier certificate selected.
     /// Settle its other endpoint in the original order, then avoid expanding
     /// the fact and copying that endpoint's proof when neither can be used.

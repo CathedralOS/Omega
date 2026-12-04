@@ -1,0 +1,17 @@
+// The same guard leaves `index` as large as 6, so a requirement of
+// `index <= 5` stays unproved.
+machine place(index: u64)
+requires index <= 5
+{}
+
+machine choose(index: u64, count: u64)
+requires count >= 1, count <= 2, index + count <= 8
+{
+    transition count == 2 {
+        true -> place(index),
+        _ -> single()
+    }
+    machine single() {}
+}
+
+machine main() { choose(6, 2); }

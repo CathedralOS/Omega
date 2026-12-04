@@ -22,6 +22,10 @@ const TRANSPORTED: &str =
     include_str!("../fixtures/equation_facts/pass/transported_equality/main.omg");
 const UNTRANSPORTED: &str =
     include_str!("../fixtures/equation_facts/fail/untransported_equality/main.omg");
+const GUARDED_SUM: &str =
+    include_str!("../fixtures/equation_facts/pass/guarded_sum_operand/main.omg");
+const OVERTIGHT_SUM: &str =
+    include_str!("../fixtures/equation_facts/fail/overtight_sum_operand/main.omg");
 
 /// The program text after its leading comment.
 fn body(source: &str) -> &str {
@@ -145,4 +149,10 @@ machine main() {}
 "#;
     Program::of(source).judged(|_| {}).accepted();
     refused_at_the_call(&source.replace("embed(b) + embed(c) ==", "embed(b) + embed(c) <="));
+}
+
+#[test]
+fn a_sum_bound_subtracts_the_other_operands_lower_bound() {
+    Program::of(GUARDED_SUM).judged(|_| {}).accepted();
+    refused_at_the_call(OVERTIGHT_SUM);
 }
