@@ -1466,6 +1466,11 @@ carried onto the result through its equation and the proved `divisor == 16`
 - *A relation through a multiply.* `value * value >= value` for
   `value >= 1`; beyond the floor, which propagates ranges only
   (`pass/arithmetic/nonlinear_square_positive_operand_exit`).
+An exact remainder by a divisor of known nonzero sign takes both operands'
+bounds. The kernel intersects the limits from the dividend's sign and
+magnitude with the greatest divisor magnitude minus one. It refuses intervals
+that include zero or allow the signed minimum with a divisor of `-1`.
+
 A shift by a runtime count takes its image from the value and count bounds.
 The kernel chooses the count that gives the weakest bound for the requested
 direction. The result equation carries the checked bound to the value it

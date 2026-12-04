@@ -12,8 +12,8 @@ interval that says what the operation computes:
   `value & 63` for `value` in `112..=127` lies in `48..=63`, and the rules
   say `0..=63`. It "needs the operation evaluated", and closed evaluation
   covers add, subtract, multiply and left shift only;
-- a quotient without a proved nonzero sign or fixed divisor, or a remainder
-  without a fixed divisor, can leave its result interval undecided.
+- a quotient or remainder without a proved nonzero sign or fixed divisor
+  can leave its result interval undecided.
 
 A goal that depends on such a value has no derivation in the rules whether
 or not the program is right, so failing to prove it says nothing about the
@@ -522,11 +522,13 @@ impl Prover<'_> {
         match definition {
             ScalarTerm::ExactIntegerDivide {
                 scalar_type, right, ..
+            }
+            | ScalarTerm::ExactIntegerRemainder {
+                scalar_type, right, ..
             } => {
                 self.is_fixed_operand(right, axiom)
                     || self.has_constant_nonzero_sign(right, *scalar_type)
             }
-            ScalarTerm::ExactIntegerRemainder { right, .. } => self.is_fixed_operand(right, axiom),
             // Add, subtract, multiply, saturating add/sub/mul, a cast and a
             // shifts map their operands' intervals; a copy, a read,
             // a literal or a Boolean is read through its own equation. A

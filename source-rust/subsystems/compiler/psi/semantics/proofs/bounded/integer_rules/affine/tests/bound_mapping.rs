@@ -1050,6 +1050,51 @@ fn unsigned_remainder_intersects_dividend_bounds_and_accepts_legacy_images() {
 }
 
 #[test]
+fn direct_remainder_requires_a_safe_divisor_interval() {
+    let ty = IntegerType::new(IntegerSign::Signed, 8).unwrap();
+    let dividend = value(1, ty);
+    let divisor = value(2, ty);
+    let target = ScalarTerm::ExactIntegerRemainder {
+        scalar_type: ty,
+        left: Box::new(dividend.clone()),
+        right: Box::new(divisor.clone()),
+    };
+    let context = PropositionContext::from_value_types([
+        (ValueId::new(1).unwrap(), ScalarType::Integer(ty)),
+        (ValueId::new(2).unwrap(), ScalarType::Integer(ty)),
+    ])
+    .unwrap();
+    let checked = check_integer_affine_witness(
+        &context,
+        &[],
+        &IntegerAffineWitness {
+            root: dividend.clone(),
+            target: target.clone(),
+            definition_axioms: Vec::new(),
+            literal_axioms: Vec::new(),
+        },
+    )
+    .unwrap();
+    let mapped = |dividend_min, divisor_min, divisor_max| {
+        map_integer_affine_bound(
+            &checked,
+            &Proposition::Conjunction(vec![
+                Proposition::LessOrEqual(literal(ty, dividend_min), dividend.clone()),
+                Proposition::LessOrEqual(dividend.clone(), literal(ty, 127)),
+                Proposition::LessOrEqual(literal(ty, divisor_min), divisor.clone()),
+                Proposition::LessOrEqual(divisor.clone(), literal(ty, divisor_max)),
+            ]),
+        )
+    };
+    let bound = Proposition::LessOrEqual(literal(ty, -4), target);
+    assert_eq!(mapped(-128, 2, 5), Ok(bound.clone()));
+    assert_eq!(mapped(-128, -5, -2), Ok(bound.clone()));
+    assert_eq!(mapped(-127, -5, -1), Ok(bound));
+    assert!(mapped(-128, -5, -1).is_err());
+    assert!(mapped(-128, -5, 2).is_err());
+}
+
+#[test]
 fn signed_remainder_keeps_truncation_bounds_for_both_divisor_signs() {
     let integer_type = IntegerType::new(IntegerSign::Signed, 16).unwrap();
     let root = value(1, integer_type);
