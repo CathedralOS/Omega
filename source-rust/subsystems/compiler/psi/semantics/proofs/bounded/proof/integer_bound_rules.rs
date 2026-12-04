@@ -422,9 +422,21 @@ pub(super) fn check_integer_correlated_forbidden_roots(
         machine_parameter_values,
         ..
     } = *scope;
+    let combined_assumptions: Vec<Proposition>;
+    let assumption_slice = if assumptions.local.is_empty() {
+        assumptions.ambient
+    } else {
+        combined_assumptions = assumptions
+            .ambient
+            .iter()
+            .chain(assumptions.local.iter().copied())
+            .cloned()
+            .collect();
+        &combined_assumptions
+    };
     let (citations, _) = correlated_forbidden_roots_relation(
         context,
-        assumptions,
+        assumption_slice,
         semantic_axioms,
         machine_parameter_values,
         witness,

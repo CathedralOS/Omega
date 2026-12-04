@@ -3,7 +3,7 @@ use crate::{
     CorrelatedAffineBranchWitness, CorrelatedAffineStepWitness, IntegerAffineWitness,
     IntegerCastChainWitness, IntegerCorrelatedForbiddenRootWitness, forge_term_and_assert_rejected,
 };
-use mathematical_kernel::Term;
+use mathematical_kernel::{Term, certificate_assumption_closure};
 use semantic_vocabulary::{
     ContentConservation, ContentDomainId, ContentPlaceSegment, ContentPlaceVersion,
     ContentProjectionIdentity, ContentStructuralPlace, PlaceId, StructuralPlaceKind,
@@ -1751,6 +1751,7 @@ fn correlated_forbidden_roots_positive_negative_out_of_interval_and_mutations() 
             &params,
             &proof,
             &mut budget(),
+            false,
         )
         .expect("correlated forbidden roots accepted");
         let _ = forge_term_and_assert_rejected(&mut d);
@@ -1774,7 +1775,8 @@ fn correlated_forbidden_roots_positive_negative_out_of_interval_and_mutations() 
                     bad_goal.clone(),
                     ProofRule::IntegerCorrelatedForbiddenRoots { witness }
                 ),
-                &mut budget()
+                &mut budget(),
+                false,
             )
             .is_err()
         );
@@ -2410,6 +2412,7 @@ fn default_stack_depth_width_scope_restoration_and_logical_table_invariants() {
         std::slice::from_ref(&p),
         &[],
         &mp,
+        false,
     )
     .unwrap();
     let bad_imp = node(
@@ -2420,8 +2423,12 @@ fn default_stack_depth_width_scope_restoration_and_logical_table_invariants() {
     );
     assert!(elab.node(&bad_imp).is_err());
     assert_eq!(
-        (elab.depth, elab.roster.len(), elab.positions.len()),
-        (1, 1, 1)
+        (
+            elab.depth,
+            elab.local_roster.len(),
+            elab.local_positions.len()
+        ),
+        (1, 0, 0)
     );
     assert!(elab.node(&assume(0, p.clone())).is_ok());
 

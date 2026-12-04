@@ -11,12 +11,13 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use arena::HandleKeyMap;
 use bignum::BigInt;
 use mathematical_kernel::{
     Budget, Context, CoreError, DEFAULT_CONVERSION_STEPS, Declaration, Level,
     MathematicalCertificate, Signature, Sort, Term, TermArena, TermHandle,
-    certificate_assumption_closure, infer_sort, shift, substitute, verify_mathematical_certificate,
-    weak_head_normalize_retaining,
+    certificate_assumption_closure_count, infer_sort, shift, substitute,
+    verify_mathematical_certificate, weak_head_normalize_retaining,
 };
 use semantic_vocabulary::{
     ContentAlgebra, ContentAlgebraKind, ContentTerm, IntegerCarrier, IntegerMathLiteral,
@@ -84,7 +85,7 @@ impl MathematicalJudgmentReceipt {
         let sat = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
         MathematicalJudgmentReceipt {
             declarations: sat(certificate.signature.len()),
-            assumption_closure: sat(certificate_assumption_closure(arena, certificate).len()),
+            assumption_closure: sat(certificate_assumption_closure_count(arena, certificate)),
             context_depth: sat(certificate.context.len()),
             arena_slots: sat(arena.len()),
         }
@@ -117,6 +118,7 @@ pub fn denote_bounded_certificate(
         semantic_axioms,
         &BTreeSet::new(),
         proof,
+        false,
     )
 }
 
@@ -142,12 +144,14 @@ pub(crate) fn verify_bounded_certificate_over_data(
         &[],
         &BTreeSet::new(),
         proof,
+        false,
     )?;
     verify_mathematical_certificate(&mut denoted.arena, &denoted.certificate, budget)
         .map_err(BoundedDenotationError::Kernel)?;
     Ok(denoted)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn denote_bounded_certificate_with_machine_parameters(
     denotation: Denotation,
     context: &PropositionContext,
@@ -156,6 +160,7 @@ fn denote_bounded_certificate_with_machine_parameters(
     semantic_axioms: &[Proposition],
     machine_parameter_values: &BTreeSet<ValueId>,
     proof: &ProofNode,
+    prevalidated: bool,
 ) -> Result<BoundedDenotation, BoundedDenotationError> {
     #[cfg(test)]
     crate::bounded_observations::record_denotation();
@@ -166,6 +171,7 @@ fn denote_bounded_certificate_with_machine_parameters(
         assumptions,
         semantic_axioms,
         machine_parameter_values,
+        prevalidated,
     )?;
     let term = elab.node(proof)?;
     if proof.conclusion != *goal {
@@ -195,9 +201,11 @@ pub fn verify_bounded_certificate(
         &BTreeSet::new(),
         proof,
         budget,
+        false,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn verify_bounded_certificate_with_machine_parameters(
     context: &PropositionContext,
     goal: &Proposition,
@@ -206,6 +214,7 @@ pub(crate) fn verify_bounded_certificate_with_machine_parameters(
     machine_parameter_values: &BTreeSet<ValueId>,
     proof: &ProofNode,
     budget: &mut Budget,
+    prevalidated: bool,
 ) -> Result<BoundedDenotation, BoundedDenotationError> {
     let mut denoted = denote_bounded_certificate_with_machine_parameters(
         Denotation::new(),
@@ -215,6 +224,7 @@ pub(crate) fn verify_bounded_certificate_with_machine_parameters(
         semantic_axioms,
         machine_parameter_values,
         proof,
+        prevalidated,
     )?;
     verify_mathematical_certificate(&mut denoted.arena, &denoted.certificate, budget)
         .map_err(BoundedDenotationError::Kernel)?;

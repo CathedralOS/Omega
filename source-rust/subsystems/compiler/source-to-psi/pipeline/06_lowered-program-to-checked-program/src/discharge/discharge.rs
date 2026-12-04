@@ -311,7 +311,24 @@ impl Discharge {
         &self,
         elaboration: &Elaboration,
     ) -> Checked<Vec<ObligationEvidenceSeal>> {
-        let mut seals = Vec::new();
+        enum SealWork<'a> {
+            OperationSafety {
+                machine: MachineId,
+                tables: &'a MachineTables,
+                obligation: ObligationId,
+                evidence: &'a Evidence,
+            },
+            CollectionRequirement {
+                machine: MachineId,
+                tables: &'a MachineTables,
+                lowered: &'a TerminalMachine,
+                obligation: ObligationId,
+                site: terminal_check_tables::obligations::ExecutionSite,
+                evidence: &'a Evidence,
+            },
+        }
+
+        let mut work = Vec::new();
         for (machine, result) in self.machines.iter() {
             let tables = terminal_check_tables::row(
                 &elaboration.tables.machines,
@@ -320,10 +337,6 @@ impl Discharge {
                 Construct::Machine,
             )?;
             let lowered = terminal_machine(&elaboration.module.machines, machine, machine)?;
-            let mut types = IdTable::default();
-            for (_, value_row) in tables.values.iter() {
-                types.push(value_row.scalar_type);
-            }
             for (obligation, verdict) in result.verdicts.iter() {
                 let Ok(Discharged::Certificate(evidence)) = verdict else {
                     continue;
@@ -334,9 +347,14 @@ impl Discharge {
                     machine,
                     Construct::Obligation(obligation),
                 )?;
-                let (sealed_goal, sealed_certificate) = match row.kind {
+                match row.kind {
                     ObligationKind::OperationSafety { .. } => {
-                        (evidence.goal.clone(), evidence.certificate.clone())
+                        work.push(SealWork::OperationSafety {
+                            machine,
+                            tables,
+                            obligation,
+                            evidence,
+                        });
                     }
                     ObligationKind::CollectionRequirement { contract, .. } => {
                         let contract_row = terminal_check_tables::row(
@@ -348,68 +366,119 @@ impl Discharge {
                         if contract_row.terminal_obligation != Some(obligation) {
                             continue;
                         }
+                        work.push(SealWork::CollectionRequirement {
+                            machine,
+                            tables,
+                            lowered,
+                            obligation,
+                            site: contract_row.site,
+                            evidence,
+                        });
+                    }
+                    _ => continue,
+                }
+            }
+        }
+
+        let build_seal = |item: SealWork<'_>| -> Checked<ObligationEvidenceSeal> {
+            let (machine, tables, obligation, evidence, sealed_goal, sealed_certificate) =
+                match item {
+                    SealWork::OperationSafety {
+                        machine,
+                        tables,
+                        obligation,
+                        evidence,
+                    } => (
+                        machine,
+                        tables,
+                        obligation,
+                        evidence,
+                        evidence.goal.clone(),
+                        evidence.certificate.clone(),
+                    ),
+                    SealWork::CollectionRequirement {
+                        machine,
+                        tables,
+                        lowered,
+                        obligation,
+                        site,
+                        evidence,
+                    } => {
+                        let mut types = IdTable::default();
+                        for (_, value_row) in tables.values.iter() {
+                            types.push(value_row.scalar_type);
+                        }
                         let canonical = canonical_collection_bound(
                             &elaboration.module,
                             lowered,
                             &types,
                             machine,
-                            contract_row.site,
+                            site,
                             obligation,
                         )?;
                         let proof =
-                            project_proof(&evidence.certificate.proof, &canonical).ok_or_else(
-                                || {
-                                    refusal(
-                                        RefusalReason::ForeignIdentity,
-                                        machine,
-                                        Construct::Obligation(obligation),
-                                        "collection requirement proof does not cover its terminal bound",
-                                    )
-                                },
-                            )?;
-                        let mut certificate = evidence.certificate.clone();
-                        certificate.proof = proof;
-                        (canonical, certificate)
-                    }
-                    _ => continue,
-                };
-                let resolve = |rows: &[KnowledgeId]| {
-                    rows.iter()
-                        .map(|row| {
-                            knowledge_proposition(tables, *row).ok_or_else(|| {
+                        project_proof(&evidence.certificate.proof, &canonical).ok_or_else(
+                            || {
                                 refusal(
                                     RefusalReason::ForeignIdentity,
                                     machine,
                                     Construct::Obligation(obligation),
-                                    "evidence cites a knowledge row with no proposition",
+                                    "collection requirement proof does not cover its terminal bound",
                                 )
-                            })
-                        })
-                        .collect::<Checked<Vec<_>>>()
+                            },
+                        )?;
+                        let mut certificate = evidence.certificate.clone();
+                        certificate.proof = proof;
+                        (
+                            machine,
+                            tables,
+                            obligation,
+                            evidence,
+                            canonical,
+                            certificate,
+                        )
+                    }
                 };
-                let seal = ObligationEvidenceSeal::seal(
+            let resolve = |rows: &[KnowledgeId]| {
+                rows.iter()
+                    .map(|row| {
+                        knowledge_proposition(tables, *row).ok_or_else(|| {
+                            refusal(
+                                RefusalReason::ForeignIdentity,
+                                machine,
+                                Construct::Obligation(obligation),
+                                "evidence cites a knowledge row with no proposition",
+                            )
+                        })
+                    })
+                    .collect::<Checked<Vec<_>>>()
+            };
+            ObligationEvidenceSeal::seal(
+                machine,
+                obligation,
+                sealed_goal.clone(),
+                resolve(&evidence.assumptions)?,
+                formed_observation_axioms(&sealed_goal, resolve(&evidence.axioms)?).into_owned(),
+                sealed_certificate,
+            )
+            .map_err(|error| Refusal {
+                reason: RefusalReason::Unsupported,
+                site: terminal_check_tables::RefusalSite::Machine(
                     machine,
-                    obligation,
-                    sealed_goal.clone(),
-                    resolve(&evidence.assumptions)?,
-                    formed_observation_axioms(&sealed_goal, resolve(&evidence.axioms)?)
-                        .into_owned(),
-                    sealed_certificate,
-                )
-                .map_err(|error| Refusal {
-                    reason: RefusalReason::Unsupported,
-                    site: terminal_check_tables::RefusalSite::Machine(
-                        machine,
-                        Construct::Obligation(obligation),
-                    ),
-                    source_span: None,
-                    detail: format!("evidence encoding {error:?}"),
-                    obligation: None,
-                })?;
-                seals.push(seal);
-            }
+                    Construct::Obligation(obligation),
+                ),
+                source_span: None,
+                detail: format!("evidence encoding {error:?}"),
+                obligation: None,
+            })
+        };
+
+        if worker_budget::current_workers() > 1 && work.len() >= 4 {
+            use rayon::prelude::*;
+            work.into_par_iter().map(build_seal).collect()
+        } else {
+            work.into_iter().map(build_seal).collect()
         }
-        Ok(seals)
     }
 }
 

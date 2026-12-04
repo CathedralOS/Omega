@@ -2,6 +2,8 @@ use std::collections::HashSet;
 
 use arena::Arena;
 
+use crate::substitution::FastHashMap;
+
 #[derive(record_storage::Record)]
 pub enum Level {
     Constant(u32),
@@ -282,6 +284,29 @@ pub struct TermArena {
     /// Missing summaries after decoding, or from unresolved children, retain ordinary remapping traversal.
     #[record(skip)]
     binding_requirements: Vec<Option<(u32, u32, bool)>>,
+    /// Hash-consing table for valid, non-dummy terms inserted into a fresh arena.
+    #[record(skip)]
+    intern: FastHashMap<Term, TermHandle>,
+    /// True while every slot in `terms` came from inserting a non-dummy term whose
+    /// children already resolved to valid earlier handles in this arena. When true,
+    /// the arena is acyclic, dummy-free, and canonically hash-consed.
+    #[record(skip)]
+    all_valid_and_interned: bool,
+    /// Direct caches for the most common leaves, avoiding hashing on lookup and insert.
+    #[record(skip)]
+    cached_two: Option<TermHandle>,
+    #[record(skip)]
+    cached_two_zero: Option<TermHandle>,
+    #[record(skip)]
+    cached_two_one: Option<TermHandle>,
+    #[record(skip)]
+    cached_empty: Option<TermHandle>,
+    #[record(skip)]
+    cached_type_zero: Option<TermHandle>,
+    #[record(skip)]
+    cached_strict_zero: Option<TermHandle>,
+    #[record(skip)]
+    cached_vars: [Option<TermHandle>; 8],
 }
 
 impl std::fmt::Debug for TermArena {
@@ -306,36 +331,173 @@ impl TermArena {
         Self {
             terms: Arena::new(),
             binding_requirements: Vec::new(),
+            intern: FastHashMap::default(),
+            all_valid_and_interned: true,
+            cached_two: None,
+            cached_two_zero: None,
+            cached_two_one: None,
+            cached_empty: None,
+            cached_type_zero: None,
+            cached_strict_zero: None,
+            cached_vars: [None; 8],
         }
     }
 
-    pub fn insert(&mut self, term: Term) -> TermHandle {
-        let summary = match &term {
-            Term::Variable(index) => index.checked_add(1).map(|required| (required, false)),
-            Term::Sort(Sort::Type(level) | Sort::Strict(level)) => {
-                Some((0, level.parameter_arity() > 0))
-            }
-            Term::Constant { levels, .. } => {
-                Some((0, levels.iter().any(|level| level.parameter_arity() > 0)))
-            }
-            _ => term.subterms().iter().try_fold(
-                (0u32, false),
-                |(required, has_params), (child, binders)| {
-                    let (child_required, child_has_params) = self.binding_summary(child)?;
-                    Some((
-                        required.max(child_required.saturating_sub(binders)),
-                        has_params || child_has_params,
-                    ))
-                },
-            ),
-        };
-        let handle = self.terms.insert(term);
+    pub(crate) fn is_all_valid_and_interned(&self) -> bool {
+        self.all_valid_and_interned
+    }
+
+    fn record_summary(&mut self, handle: TermHandle, summary: Option<(u32, u32, bool)>) {
         let slot = handle.arena_index() as usize;
         if slot >= self.binding_requirements.len() {
             self.binding_requirements.resize(slot + 1, None);
         }
-        self.binding_requirements[slot] =
-            summary.map(|(required, has_params)| (handle.generation(), required, has_params));
+        self.binding_requirements[slot] = summary;
+    }
+
+    pub fn insert(&mut self, term: Term) -> TermHandle {
+        if self.all_valid_and_interned {
+            match &term {
+                Term::Two => {
+                    if let Some(handle) = self.cached_two {
+                        return handle;
+                    }
+                    let handle = self.terms.insert(term);
+                    self.record_summary(handle, Some((handle.generation(), 0, false)));
+                    self.cached_two = Some(handle);
+                    return handle;
+                }
+                Term::TwoZero => {
+                    if let Some(handle) = self.cached_two_zero {
+                        return handle;
+                    }
+                    let handle = self.terms.insert(term);
+                    self.record_summary(handle, Some((handle.generation(), 0, false)));
+                    self.cached_two_zero = Some(handle);
+                    return handle;
+                }
+                Term::TwoOne => {
+                    if let Some(handle) = self.cached_two_one {
+                        return handle;
+                    }
+                    let handle = self.terms.insert(term);
+                    self.record_summary(handle, Some((handle.generation(), 0, false)));
+                    self.cached_two_one = Some(handle);
+                    return handle;
+                }
+                Term::Empty => {
+                    if let Some(handle) = self.cached_empty {
+                        return handle;
+                    }
+                    let handle = self.terms.insert(term);
+                    self.record_summary(handle, Some((handle.generation(), 0, false)));
+                    self.cached_empty = Some(handle);
+                    return handle;
+                }
+                Term::Sort(Sort::Type(Level::Constant(0))) => {
+                    if let Some(handle) = self.cached_type_zero {
+                        return handle;
+                    }
+                    let handle = self.terms.insert(term);
+                    self.record_summary(handle, Some((handle.generation(), 0, false)));
+                    self.cached_type_zero = Some(handle);
+                    return handle;
+                }
+                Term::Sort(Sort::Strict(Level::Constant(0))) => {
+                    if let Some(handle) = self.cached_strict_zero {
+                        return handle;
+                    }
+                    let handle = self.terms.insert(term);
+                    self.record_summary(handle, Some((handle.generation(), 0, false)));
+                    self.cached_strict_zero = Some(handle);
+                    return handle;
+                }
+                &Term::Variable(index) if (index as usize) < self.cached_vars.len() => {
+                    let slot = index as usize;
+                    if let Some(handle) = self.cached_vars[slot] {
+                        return handle;
+                    }
+                    let handle = self.terms.insert(term);
+                    self.record_summary(handle, Some((handle.generation(), index + 1, false)));
+                    self.cached_vars[slot] = Some(handle);
+                    return handle;
+                }
+                Term::Dummy => {
+                    self.all_valid_and_interned = false;
+                    let handle = self.terms.insert(term);
+                    self.record_summary(handle, Some((handle.generation(), 0, false)));
+                    return handle;
+                }
+                _ => {
+                    if let Some(&existing) = self.intern.get(&term) {
+                        return existing;
+                    }
+                }
+            }
+        } else if matches!(term, Term::Dummy) {
+            let handle = self.terms.insert(term);
+            self.record_summary(handle, Some((handle.generation(), 0, false)));
+            return handle;
+        }
+
+        let slots = term.subterms();
+        let mut all_children_valid = true;
+        let mut required = match &term {
+            Term::Variable(index) => index.checked_add(1),
+            _ => Some(0),
+        };
+        let mut has_level_params = match &term {
+            Term::Sort(Sort::Type(level) | Sort::Strict(level)) => {
+                Some(level.parameter_arity() > 0)
+            }
+            Term::Constant { levels, .. } => {
+                Some(levels.iter().any(|level| level.parameter_arity() > 0))
+            }
+            _ => Some(false),
+        };
+        for (child, binders) in slots.iter() {
+            if self.terms.try_get(child).is_none() {
+                all_children_valid = false;
+                required = None;
+                has_level_params = None;
+                break;
+            }
+            if let Some((generation, child_required, child_level_params)) = self
+                .binding_requirements
+                .get(child.arena_index() as usize)
+                .copied()
+                .flatten()
+                && generation == child.generation()
+            {
+                if let Some(acc) = required {
+                    required = Some(acc.max(child_required.saturating_sub(binders)));
+                }
+                if let Some(acc) = has_level_params {
+                    has_level_params = Some(acc || child_level_params);
+                }
+            } else {
+                required = None;
+                has_level_params = None;
+            }
+        }
+        if !all_children_valid {
+            self.all_valid_and_interned = false;
+        }
+        let handle = if self.all_valid_and_interned {
+            let key = term.clone();
+            let handle = self.terms.insert(term);
+            self.intern.insert(key, handle);
+            handle
+        } else {
+            self.terms.insert(term)
+        };
+        let summary = match (required, has_level_params) {
+            (Some(required), Some(has_level_params)) => {
+                Some((handle.generation(), required, has_level_params))
+            }
+            _ => None,
+        };
+        self.record_summary(handle, summary);
         handle
     }
 
@@ -477,6 +639,12 @@ impl TermArena {
     }
 
     pub fn structurally_equal(&self, left: TermHandle, right: TermHandle) -> bool {
+        if self.all_valid_and_interned
+            && self.terms.try_get(left).is_some()
+            && self.terms.try_get(right).is_some()
+        {
+            return left == right;
+        }
         self.structurally_equal_shifted(left, right, 0)
     }
 
@@ -485,6 +653,9 @@ impl TermArena {
     pub(crate) fn structurally_equal_dag(&self, left: TermHandle, right: TermHandle) -> bool {
         if left == right {
             return true;
+        }
+        if self.all_valid_and_interned {
+            return false;
         }
         let mut pending = vec![(left, right)];
         let mut complete = HashSet::new();
@@ -521,6 +692,13 @@ impl TermArena {
         shifted: TermHandle,
         inserted_binders: u32,
     ) -> bool {
+        if self.all_valid_and_interned
+            && (inserted_binders == 0 || self.required_bindings(source) == Some(0))
+            && self.terms.try_get(source).is_some()
+            && self.terms.try_get(shifted).is_some()
+        {
+            return source == shifted;
+        }
         let mut pending = vec![(false, (source, shifted, 0u32))];
         let mut active = HashSet::new();
         let mut complete = HashSet::new();
