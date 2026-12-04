@@ -1150,7 +1150,7 @@ fn a_sibling_requirement_can_compare_its_closed_qualified_results() {
         let entry = crate::tests::boundary_calls::entry(&typed);
         let subject = typed.symbols.symbol_package_identity(entry);
         let prepared = crate::prepare_fixture(typed);
-        crate::lowering::prepare_compilation(
+        let compilation = crate::lowering::prepare_compilation(
             &prepared,
             roster(
                 &[entry],
@@ -1159,21 +1159,19 @@ fn a_sibling_requirement_can_compare_its_closed_qualified_results() {
             ),
             terminal_codec::TerminalPublication::Invocation,
         )
-        .map(|_| ())
-        .map_err(|errors| {
-            errors
-                .into_iter()
-                .map(|error| error.message)
-                .collect::<Vec<_>>()
-        })
+        .map_err(|errors| format!("{errors:?}"))?;
+        match crate::tests::entryless::whole_subject_result(crate::judge_compilation(
+            compilation.program,
+        )) {
+            Ok(RouteVerdict::Accepted(_)) => Ok(()),
+            other => Err(format!("{other:?}")),
+        }
     };
     lower(source).expect("compare u8 in Saturating using its concrete domain application");
     let effectful = lower(&source.replace(" reaches none", ""))
         .expect_err("a sibling without a pure reach declaration has no unconditional denotation");
     assert!(
-        effectful
-            .iter()
-            .any(|error| error.contains("unconditional pure and total operation")),
+        effectful.contains("unconditional pure and total operation"),
         "{effectful:?}"
     );
 }
