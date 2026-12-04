@@ -17,4 +17,4 @@ three field values and the words on either side of both regions.
 Run all four projects with `mbx xtask sample-gate --target linux_x86_64 --filter samples/spec/layouts/fixed_layout_byte_roundtrip`.
 The two unchecked decoders must be refused when they return the unestablished view.
 
-[Historical host runs and the earlier sample set](https://github.com/CathedralOS/Omega/blob/f60bcf2ec1887f05f4639a92b4ad4b2233ccbb35/samples/spec/layouts/fixed_layout_byte_roundtrip/README.md)
+[Historical host runs and the earlier sample set](https://github.com/CathedralOS/Omega/blob/80e97c97d721a48a756fddef33b2a03c7308c3ff/samples/spec/layouts/fixed_layout_byte_roundtrip/README.md)

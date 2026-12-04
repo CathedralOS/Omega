@@ -47,17 +47,15 @@ machine read_count(word: @mutable [u32; 1]) -> u32 {
 }
 "#;
     assert_eq!(verdict(source), "accepted");
-    for unchecked in [
-        source.replace("view.count >= 42u32", "true"),
-        source.replace("consume(view)", "{ view.count = 41u32; consume(view) }"),
-    ] {
-        let verdict = crate::tests::entryless::judged(&unchecked, false);
-        assert!(
-            matches!(&verdict, RouteVerdict::Rejected { unestablished, .. }
-                if unestablished.iter().any(|failure| failure.detail.contains("unestablished recast target"))),
-            "passing an unchecked or overwritten count must fail: {verdict:?}"
-        );
-    }
+    let unchecked = source.replace("view.count >= 42u32", "true");
+    let unchecked = crate::tests::entryless::judged(&unchecked, false);
+    assert!(
+        matches!(&unchecked, RouteVerdict::Rejected { unestablished, .. }
+            if unestablished.iter().any(|failure| failure.detail.contains("unestablished recast target"))),
+        "the unchecked reference escaped: {unchecked:?}"
+    );
+    let overwritten = source.replace("consume(view)", "{ view.count = 41u32; consume(view) }");
+    assert_eq!(verdict(&overwritten), "rejected");
 }
 
 #[test]

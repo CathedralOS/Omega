@@ -889,11 +889,7 @@ impl<'a> Storage<'a> {
         if window.origin == WindowOrigin::DeferredRecast
             && matches!(touch.how, Touching::Leaf)
             && backings.relied.is_empty()
-            && !backings.used.is_empty()
-            && backings
-                .used
-                .iter()
-                .all(|used| watched.strictly_contains(used))
+            && matches!(backings.used.as_slice(), [used] if watched.strictly_contains(used))
         {
             return Ok(false);
         }
