@@ -1008,6 +1008,9 @@ fn compile_target(
                     )
                     .unwrap();
                 }
+                for address in artifact.image().linux_x64_process_exit_returns() {
+                    writeln!(process_evidence, "linux-x64-exit-return {address:#x}").unwrap();
+                }
             }
             let published = observer
                 .record_timeline("publish_native", || {

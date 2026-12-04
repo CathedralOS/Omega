@@ -655,6 +655,27 @@ impl ExecutableImage {
         })
     }
 
+    /// Return addresses of the foreign calls that end the program, such as a
+    /// bound libc `exit`. A dynamically linked program makes its exit system
+    /// call inside the library, so the host attributes that call to Omega by
+    /// finding one of these addresses as the first program frame of its stack.
+    pub fn linux_x64_process_exit_returns(&self) -> impl Iterator<Item = u64> + '_ {
+        self.foreign_calls.iter().filter_map(|call| {
+            if self.target != NativeTarget::linux_x64()
+                || !matches!(
+                    call.owner,
+                    target_vocabulary::CallSiteOwner::ExternalCompletion(_)
+                )
+            {
+                return None;
+            }
+            self.output
+                .final_image_layout
+                .text_address
+                .checked_add(u64::try_from(call.return_text_offset).ok()?)
+        })
+    }
+
     pub fn foreign_calls(&self) -> &[crate::ObjectForeignCall] {
         &self.foreign_calls
     }
