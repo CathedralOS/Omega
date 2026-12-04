@@ -4,17 +4,17 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // needs no numerical package or heuristic. Admission is exactly 2e+s <= 2.
 // Distance three makes an admitted candidate unique; count remains a tripwire.
 public data Recovery { matches: i32 in |numeric_policy|::Wrapping; intercept: i32 in |numeric_policy|::Wrapping; slope: i32 in |numeric_policy|::Wrapping; }
-public machine recover(frame: @|field|::Frame) -> Recovery {
-    transition { _ -> search(frame, 0, 0, 0, 0) }
+public machine recover(frame: @|field|::Frame) -> Recovery terminates? {
+    transition { _ -> search(frame, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping) }
     machine search(frame: @|field|::Frame, candidate: i32 in |numeric_policy|::Wrapping, matches: i32 in |numeric_policy|::Wrapping,
-        intercept: i32 in |numeric_policy|::Wrapping, slope: i32 in |numeric_policy|::Wrapping) -> Recovery {
+        intercept: i32 in |numeric_policy|::Wrapping, slope: i32 in |numeric_policy|::Wrapping) -> Recovery terminates? {
         transition candidate < 25 {
             true -> examine(frame, candidate, matches, intercept, slope),
             false -> (Recovery { matches: matches, intercept: intercept, slope: slope })
         }
     }
     machine examine(frame: @|field|::Frame, candidate: i32 in |numeric_policy|::Wrapping, matches: i32 in |numeric_policy|::Wrapping,
-        intercept: i32 in |numeric_policy|::Wrapping, slope: i32 in |numeric_policy|::Wrapping) -> Recovery {
+        intercept: i32 in |numeric_policy|::Wrapping, slope: i32 in |numeric_policy|::Wrapping) -> Recovery terminates? {
         let encoded: |field|::Frame = |field|::encode(candidate / 5, candidate % 5);
         let weight: i32 in |numeric_policy|::Wrapping = |field|::discrepancy(frame.first, encoded.first)
             + |field|::discrepancy(frame.second, encoded.second) + |field|::discrepancy(frame.third, encoded.third)

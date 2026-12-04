@@ -9,18 +9,18 @@ use {system}/console.omg;
 // Expected exit: 0
 // Expected output contains: planar_truss_elasticity
 data Main { input: |input|::Input; output: |report|::Output; truss: |model|::Truss; result: |model|::Solution; }
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
     blocks? |input|::read_input(@mutable main.input);
     transition main.input.valid { true -> decode_input(main), false -> invalid(main) }
-    machine decode_input(main: @mutable Main) {
+    machine decode_input(main: @mutable Main) terminates? {
         |decode|::decode(@main.input, @mutable main.truss);
         transition main.truss.valid && main.truss.nodes <= 8 && main.truss.bars <= 16 { true -> compute(main), false -> invalid(main) }
     }
-    machine compute(main: @mutable Main) requires main.truss.nodes <= 8 requires main.truss.bars <= 16 {
+    machine compute(main: @mutable Main) requires main.truss.nodes <= 8 requires main.truss.bars <= 16 terminates? {
         |solver|::solve(@main.truss, @mutable main.result);
         transition main.result.valid { true -> output(main), false -> failure(main) }
     }
-    machine output(main: @mutable Main) {
+    machine output(main: @mutable Main) terminates? {
         |report|::report(@mutable main.output, @main.truss, @main.result);
         |process_exit|::ProcessExit::exit_process(0);
     }
@@ -32,7 +32,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

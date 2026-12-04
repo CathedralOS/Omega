@@ -8,10 +8,10 @@ public machine encode(intercept: i32 in |numeric_policy|::Wrapping, slope: i32 i
         third: (intercept + 2 * slope) % 5, fourth: (intercept + 3 * slope) % 5 }
 }
 public machine discrepancy(received: i32 in |numeric_policy|::Wrapping, encoded: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
-    transition { received == 5 -> 1, received != encoded -> 2, _ -> 0 }
+    transition { received == 5 -> 1 as + |numeric_policy|::Wrapping, received != encoded -> 2 as + |numeric_policy|::Wrapping, _ -> 0 as + |numeric_policy|::Wrapping }
 }
 public machine location(received: i32 in |numeric_policy|::Wrapping, encoded: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
-    transition { received == 5 -> 1, received != encoded -> 1, _ -> 0 }
+    transition { received == 5 -> 1 as + |numeric_policy|::Wrapping, received != encoded -> 1 as + |numeric_policy|::Wrapping, _ -> 0 as + |numeric_policy|::Wrapping }
 }
 public machine syndrome_first(frame: @Frame) -> i32 in |numeric_policy|::Wrapping {
     (frame.first + 3 * frame.second + frame.third) % 5

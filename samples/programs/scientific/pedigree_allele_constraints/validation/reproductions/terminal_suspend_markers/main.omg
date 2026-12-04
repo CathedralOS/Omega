@@ -13,7 +13,7 @@ public machine relay_both() -> bool suspends? blocks? {
 }
 machine contextual() -> bool { transition { _ -> block() } }
 machine contextual_suspend() -> bool { transition { _ -> suspend() } }
-machine main() crashes? Trap {
+machine main() crashes? Trap suspends? blocks? {
     let waited: bool = blocks? relay_block();
     let parked: bool = suspends? blocks? relay_both();
     let named: bool = contextual();
@@ -23,5 +23,5 @@ machine main() crashes? Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

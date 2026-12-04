@@ -8,21 +8,21 @@ public data Pedigree {
     observed: [i32; 6];
 }
 
-public machine valid(pedigree: @Pedigree) -> bool {
+public machine valid(pedigree: @Pedigree) -> bool terminates? {
     transition pedigree.count >= 1 && pedigree.count <= 6 {
-        true -> person(pedigree, 0),
+        true -> person(pedigree, 0 as + |numeric_policy|::Wrapping),
         _ -> false
     }
-    machine person(pedigree: @Pedigree, index: i32 in |numeric_policy|::Wrapping) -> bool {
+    machine person(pedigree: @Pedigree, index: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
         transition index >= 0 && index < pedigree.count && index < 6 {
             true -> inspect(pedigree, index),
             _ -> true
         }
     }
-    machine inspect(pedigree: @Pedigree, index: i32 in |numeric_policy|::Wrapping) -> bool {
-        let father: i32 = pedigree.father[index];
-        let mother: i32 = pedigree.mother[index];
-        let observed: i32 = pedigree.observed[index];
+    machine inspect(pedigree: @Pedigree, index: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        let father: i32 = pedigree.father[index as - |numeric_policy|::Wrapping];
+        let mother: i32 = pedigree.mother[index as - |numeric_policy|::Wrapping];
+        let observed: i32 = pedigree.observed[index as - |numeric_policy|::Wrapping];
         transition observed >= 1 && observed <= 7 &&
             ((father == 0 && mother == 0) ||
              (father >= 1 && father <= index && mother >= 1 && mother <= index && father != mother)) {

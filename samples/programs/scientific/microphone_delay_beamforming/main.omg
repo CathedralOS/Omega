@@ -9,40 +9,40 @@ data Main { records: |records|::Beamforming; }
 
 // Runtime input is a bounded 36-digit stream with optional ASCII whitespace.
 // Reject truncation and trailing digits rather than silently selecting fixtures.
-machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    transition { _ -> read(context, 0) }
-    machine read(context: @mutable Main, position: u64) blocks? {
+machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
+    transition { _ -> blocks? read(context, 0) }
+    machine read(context: @mutable Main, position: u64) blocks? terminates? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Error -> invalid(context),
             |console|::ByteRead::Eof -> finish_input(context, position),
-            |console|::ByteRead::Byte { value } -> classify(context, position, value)
+            |console|::ByteRead::Byte { value } -> blocks? classify(context, position, value)
         }
     }
-    machine classify(context: @mutable Main, position: u64, value: i32) {
+    machine classify(context: @mutable Main, position: u64, value: i32) blocks? terminates? {
         transition value == 10 || value == 13 || value == 32 || value == 9 {
-            true -> read(context, position),
-            false -> digit(context, position, value)
+            true -> blocks? read(context, position),
+            false -> blocks? digit(context, position, value)
         }
     }
-    machine digit(context: @mutable Main, position: u64, value: i32) {
+    machine digit(context: @mutable Main, position: u64, value: i32) blocks? terminates? {
         transition position < 36 && value >= 48 && value <= 56 {
-            true -> save(context, position, value),
+            true -> blocks? save(context, position, value),
             false -> reject(context, 10)
         }
     }
     machine save(context: @mutable Main, position: u64, value: i32)
-    requires position < 36 requires value >= 48 requires value <= 56 {
+    requires position < 36 requires value >= 48 requires value <= 56 blocks? terminates? {
         context.records.raw[position] = (value - 48) as u64;
-        transition { _ -> read(context, position + 1) }
+        transition { _ -> blocks? read(context, position + 1) }
     }
-    machine finish_input(context: @mutable Main, position: u64) {
+    machine finish_input(context: @mutable Main, position: u64) terminates? {
         transition position == 36 {
             true -> analyze_input(context),
             false -> reject(context, 10)
         }
     }
-    machine analyze_input(context: @mutable Main) {
+    machine analyze_input(context: @mutable Main) terminates? {
         let status: u64 = |beamforming|::analyze(@mutable context.records);
         transition status == 0 {
             true -> report(context),
@@ -55,21 +55,21 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
         |console|::Console::write_line("");
         |process_exit|::ProcessExit::exit_process(64);
     }
-    machine report(context: @mutable Main) {
+    machine report(context: @mutable Main) terminates? {
         |console|::Console::write("ACTIVE ");
         let active: i64 in |numeric_policy|::Wrapping = context.records.active;
         print_integer(context, active);
         |console|::Console::write_line("");
-        transition { _ -> direction(context, 0) }
+        transition { _ -> scan_direction(context, 0) }
     }
-    machine direction(context: @mutable Main, direction: u64) requires direction < 4 {
+    machine scan_direction(context: @mutable Main, direction: u64) requires direction < 4 terminates? {
         |console|::Console::write("DIRECTION ");
         print_integer(context, direction as i64 + |numeric_policy|::Wrapping);
         |console|::Console::write(" WAVE");
         transition { _ -> wave(context, direction, 0) }
     }
     machine wave(context: @mutable Main, direction: u64, position: u64)
-    requires direction < 4 requires position < 4 {
+    requires direction < 4 requires position < 4 terminates? {
         |console|::Console::write(" ");
         let numerator: i64 in |numeric_policy|::Wrapping = context.records.waveform[direction][position];
         print_integer(context, numerator);
@@ -82,7 +82,7 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
             false -> energy(context, direction)
         }
     }
-    machine energy(context: @mutable Main, direction: u64) requires direction < 4 {
+    machine energy(context: @mutable Main, direction: u64) requires direction < 4 terminates? {
         |console|::Console::write(" ENERGY ");
         let score: i64 in |numeric_policy|::Wrapping = context.records.energy[direction];
         print_integer(context, score);
@@ -92,31 +92,32 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
         |console|::Console::write_line("");
         let next: u64 = direction + 1;
         transition next < 4 {
-            true -> direction(context, next),
+            true -> scan_direction(context, next),
             false -> ambiguities(context)
         }
     }
-    machine ambiguities(context: @mutable Main) {
+    machine ambiguities(context: @mutable Main) terminates? {
         |console|::Console::write("WINNERS");
         transition { _ -> winner(context, 0) }
     }
-    machine winner(context: @mutable Main, direction: u64) requires direction < 4 {
+    machine winner(context: @mutable Main, direction: u64) requires direction < 4 terminates? {
         transition context.records.energy[direction] == context.records.best {
             true -> emit_winner(context, direction),
             false -> next_winner(context, direction + 1)
         }
     }
-    machine emit_winner(context: @mutable Main, direction: u64) requires direction < 4 {
+    machine emit_winner(context: @mutable Main, direction: u64) requires direction < 4 terminates? {
         |console|::Console::write(" ");
         print_integer(context, direction as i64 + |numeric_policy|::Wrapping);
         transition { _ -> next_winner(context, direction + 1) }
     }
-    machine next_winner(context: @mutable Main, next: u64) {
+    machine next_winner(context: @mutable Main, next: u64) terminates? {
         transition next < 4 {
             true -> winner(context, next),
             false -> done(context)
         }
     }
+    machine invalid(context: @mutable Main) { |process_exit|::ProcessExit::exit_process(70); }
     machine done(context: @mutable Main) {
         |console|::Console::write_line("");
         |process_exit|::ProcessExit::exit_process(0);
@@ -156,9 +157,9 @@ reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     }
     machine hundreds(context: @mutable Main, value: i64 in |numeric_policy|::Wrapping)
     requires value >= 0 requires value <= 576 {
-        |console|::Console::write_byte((value / 100 + 48) as i32);
-        |console|::Console::write_byte((value / 10 % 10 + 48) as i32);
-        |console|::Console::write_byte((value % 10 + 48) as i32);
+        |console|::Console::write_byte((value / 100 + 48) as - |numeric_policy|::Wrapping as i32);
+        |console|::Console::write_byte((value / 10 % 10 + 48) as - |numeric_policy|::Wrapping as i32);
+        |console|::Console::write_byte((value % 10 + 48) as - |numeric_policy|::Wrapping as i32);
     }
     machine short(context: @mutable Main, value: i64 in |numeric_policy|::Wrapping)
     requires value >= 0 requires value <= 576 {
@@ -169,17 +170,17 @@ reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     }
     machine tens(context: @mutable Main, value: i64 in |numeric_policy|::Wrapping)
     requires value >= 0 requires value <= 576 {
-        |console|::Console::write_byte((value / 10 + 48) as i32);
-        |console|::Console::write_byte((value % 10 + 48) as i32);
+        |console|::Console::write_byte((value / 10 + 48) as - |numeric_policy|::Wrapping as i32);
+        |console|::Console::write_byte((value % 10 + 48) as - |numeric_policy|::Wrapping as i32);
     }
     machine digit(context: @mutable Main, value: i64 in |numeric_policy|::Wrapping)
     requires value >= 0 requires value <= 576 {
-        |console|::Console::write_byte((value + 48) as i32);
+        |console|::Console::write_byte((value + 48) as - |numeric_policy|::Wrapping as i32);
     }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

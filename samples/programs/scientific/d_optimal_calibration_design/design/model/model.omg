@@ -29,7 +29,7 @@ machine polynomial_determinant<const Count: u64>(degree: i64 in |numeric_policy|
     machine linear(moments: @[i64 in |numeric_policy|::Wrapping; Count]) -> i64 in |numeric_policy|::Wrapping {
         transition Count >= 3 {
             true -> (moments[0]*moments[2]-moments[1]*moments[1]),
-            _ -> (0)
+            _ -> (0 as + |numeric_policy|::Wrapping)
         }
     }
     machine quadratic(moments: @[i64 in |numeric_policy|::Wrapping; Count]) -> i64 in |numeric_policy|::Wrapping {
@@ -37,7 +37,7 @@ machine polynomial_determinant<const Count: u64>(degree: i64 in |numeric_policy|
             true -> (moments[0]*(moments[2]*moments[4]-moments[3]*moments[3])
                 -moments[1]*(moments[1]*moments[4]-moments[2]*moments[3])
                 +moments[2]*(moments[1]*moments[3]-moments[2]*moments[2])),
-            _ -> (0)
+            _ -> (0 as + |numeric_policy|::Wrapping)
         }
     }
 }
@@ -47,43 +47,43 @@ public machine determinant(design: @Design) -> i64 in |numeric_policy|::Wrapping
 // All masks are subsets without replacement. The reversed-bit key prefers
 // inclusion at the first differing input index, exactly lexicographic order
 // for fixed subset size. No floating comparison participates in selection.
-public machine solve(design: @mutable Design) {
-    design.determinant = -1;
-    design.key = -1;
-    transition { _ -> mask(design, 1) }
-    machine mask(design: @mutable Design, mask: i64 in |numeric_policy|::Wrapping) {
+public machine solve(design: @mutable Design) terminates? {
+    design.determinant = (-1) as + |numeric_policy|::Wrapping;
+    design.key = (-1) as + |numeric_policy|::Wrapping;
+    transition { _ -> visit_mask(design, 1 as + |numeric_policy|::Wrapping) }
+    machine visit_mask(design: @mutable Design, mask: i64 in |numeric_policy|::Wrapping) terminates? {
         transition mask < 4096 { true -> clear(design, mask), _ -> finish(design) }
     }
-    machine clear(design: @mutable Design, mask: i64 in |numeric_policy|::Wrapping) {
-        design.moments[0] = 0; design.moments[1] = 0;
-        design.moments[2] = 0; design.moments[3] = 0; design.moments[4] = 0;
-        transition { _ -> scan(design, mask, mask, 0, 0, 0) }
+    machine clear(design: @mutable Design, mask: i64 in |numeric_policy|::Wrapping) terminates? {
+        design.moments[0] = 0 as + |numeric_policy|::Wrapping; design.moments[1] = 0 as + |numeric_policy|::Wrapping;
+        design.moments[2] = 0 as + |numeric_policy|::Wrapping; design.moments[3] = 0; design.moments[4] = 0;
+        transition { _ -> scan(design, mask, mask, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping) }
     }
     machine scan(design: @mutable Design, mask: i64 in |numeric_policy|::Wrapping, remaining: i64 in |numeric_policy|::Wrapping,
-               index: i64 in |numeric_policy|::Wrapping, count: i64 in |numeric_policy|::Wrapping, key: i64 in |numeric_policy|::Wrapping) {
+               index: i64 in |numeric_policy|::Wrapping, count: i64 in |numeric_policy|::Wrapping, key: i64 in |numeric_policy|::Wrapping) terminates? {
         transition index < design.count {
             true -> candidate(design, mask, remaining, index, count, key),
             _ -> eligible(design, mask, remaining, count, key)
         }
     }
     machine candidate(design: @mutable Design, mask: i64 in |numeric_policy|::Wrapping, remaining: i64 in |numeric_policy|::Wrapping,
-                    index: i64 in |numeric_policy|::Wrapping, count: i64 in |numeric_policy|::Wrapping, key: i64 in |numeric_policy|::Wrapping) {
+                    index: i64 in |numeric_policy|::Wrapping, count: i64 in |numeric_policy|::Wrapping, key: i64 in |numeric_policy|::Wrapping) terminates? {
         transition index >= 0 && index < 12 {
             true -> include(design, mask, remaining, index, count, key),
             _ -> finish(design)
         }
     }
     machine include(design: @mutable Design, mask: i64 in |numeric_policy|::Wrapping, remaining: i64 in |numeric_policy|::Wrapping,
-                  index: i64 in |numeric_policy|::Wrapping, count: i64 in |numeric_policy|::Wrapping, key: i64 in |numeric_policy|::Wrapping) {
+                  index: i64 in |numeric_policy|::Wrapping, count: i64 in |numeric_policy|::Wrapping, key: i64 in |numeric_policy|::Wrapping) terminates? {
         transition remaining % 2 == 1 {
             true -> accumulate(design, mask, remaining, index, count, key),
             _ -> scan(design, mask, remaining/2, index+1, count, key*2)
         }
     }
     machine accumulate(design: @mutable Design, mask: i64 in |numeric_policy|::Wrapping, remaining: i64 in |numeric_policy|::Wrapping,
-                     index: i64 in |numeric_policy|::Wrapping, count: i64 in |numeric_policy|::Wrapping, key: i64 in |numeric_policy|::Wrapping) {
-        let x: i64 in |numeric_policy|::Wrapping = design.settings[index];
-        let w: i64 in |numeric_policy|::Wrapping = design.precisions[index];
+                     index: i64 in |numeric_policy|::Wrapping, count: i64 in |numeric_policy|::Wrapping, key: i64 in |numeric_policy|::Wrapping) terminates? {
+        let x: i64 in |numeric_policy|::Wrapping = design.settings[index as - |numeric_policy|::Wrapping];
+        let w: i64 in |numeric_policy|::Wrapping = design.precisions[index as - |numeric_policy|::Wrapping];
         design.moments[0] = design.moments[0]+w;
         design.moments[1] = design.moments[1]+w*x;
         design.moments[2] = design.moments[2]+w*x*x;
@@ -92,36 +92,36 @@ public machine solve(design: @mutable Design) {
         transition { _ -> scan(design, mask, remaining/2, index+1, count+1, key*2+1) }
     }
     machine eligible(design: @mutable Design, mask: i64 in |numeric_policy|::Wrapping, remaining: i64 in |numeric_policy|::Wrapping,
-                   count: i64 in |numeric_policy|::Wrapping, key: i64 in |numeric_policy|::Wrapping) {
+                   count: i64 in |numeric_policy|::Wrapping, key: i64 in |numeric_policy|::Wrapping) terminates? {
         transition remaining == 0 && count == design.size {
             true -> compare(design, mask, key),
-            _ -> mask(design, mask+1)
+            _ -> visit_mask(design, mask+1)
         }
     }
-    machine compare(design: @mutable Design, mask: i64 in |numeric_policy|::Wrapping, key: i64 in |numeric_policy|::Wrapping) {
+    machine compare(design: @mutable Design, mask: i64 in |numeric_policy|::Wrapping, key: i64 in |numeric_policy|::Wrapping) terminates? {
         let value: i64 in |numeric_policy|::Wrapping = determinant(design);
         transition value > design.determinant || (value == design.determinant && key > design.key) {
             true -> retain(design, mask, key, value),
-            _ -> mask(design, mask+1)
+            _ -> visit_mask(design, mask+1)
         }
     }
-    machine retain(design: @mutable Design, mask: i64 in |numeric_policy|::Wrapping, key: i64 in |numeric_policy|::Wrapping, value: i64 in |numeric_policy|::Wrapping) {
+    machine retain(design: @mutable Design, mask: i64 in |numeric_policy|::Wrapping, key: i64 in |numeric_policy|::Wrapping, value: i64 in |numeric_policy|::Wrapping) terminates? {
         design.determinant = value; design.key = key;
         design.best[0] = design.moments[0]; design.best[1] = design.moments[1];
         design.best[2] = design.moments[2]; design.best[3] = design.moments[3]; design.best[4] = design.moments[4];
-        transition { _ -> selection(design, mask, mask, 0) }
+        transition { _ -> selection(design, mask, mask, 0 as + |numeric_policy|::Wrapping) }
     }
-    machine selection(design: @mutable Design, mask: i64 in |numeric_policy|::Wrapping, remaining: i64 in |numeric_policy|::Wrapping, index: i64 in |numeric_policy|::Wrapping) {
+    machine selection(design: @mutable Design, mask: i64 in |numeric_policy|::Wrapping, remaining: i64 in |numeric_policy|::Wrapping, index: i64 in |numeric_policy|::Wrapping) terminates? {
         transition index >= 0 && index < 12 {
             true -> store(design, mask, remaining, index),
-            _ -> mask(design, mask+1)
+            _ -> visit_mask(design, mask+1)
         }
     }
-    machine store(design: @mutable Design, mask: i64 in |numeric_policy|::Wrapping, remaining: i64 in |numeric_policy|::Wrapping, index: i64 in |numeric_policy|::Wrapping) {
-        design.selected[index] = remaining % 2;
+    machine store(design: @mutable Design, mask: i64 in |numeric_policy|::Wrapping, remaining: i64 in |numeric_policy|::Wrapping, index: i64 in |numeric_policy|::Wrapping) terminates? {
+        design.selected[index as - |numeric_policy|::Wrapping] = remaining % 2;
         transition { _ -> selection(design, mask, remaining/2, index+1) }
     }
-    machine finish(design: @mutable Design) {
+    machine finish(design: @mutable Design) terminates? {
         let a: i64 in |numeric_policy|::Wrapping = design.best[0];
         let b: i64 in |numeric_policy|::Wrapping = design.best[1];
         let c: i64 in |numeric_policy|::Wrapping = design.best[2];
@@ -132,34 +132,34 @@ public machine solve(design: @mutable Design) {
         design.information[6] = c; design.information[7] = d; design.information[8] = e;
         transition design.degree == 1 { true -> linear(design, a, b, c), _ -> quadratic(design, a, b, c, d, e) }
     }
-    machine linear(design: @mutable Design, a: i64 in |numeric_policy|::Wrapping, b: i64 in |numeric_policy|::Wrapping, c: i64 in |numeric_policy|::Wrapping) {
+    machine linear(design: @mutable Design, a: i64 in |numeric_policy|::Wrapping, b: i64 in |numeric_policy|::Wrapping, c: i64 in |numeric_policy|::Wrapping) terminates? {
         design.covariance[0] = c; design.covariance[1] = 0-b;
         design.covariance[3] = 0-b; design.covariance[4] = a;
-        transition { _ -> prediction(design, 0) }
+        transition { _ -> prediction(design, 0 as + |numeric_policy|::Wrapping) }
     }
     machine quadratic(design: @mutable Design, a: i64 in |numeric_policy|::Wrapping, b: i64 in |numeric_policy|::Wrapping, c: i64 in |numeric_policy|::Wrapping,
-                    d: i64 in |numeric_policy|::Wrapping, e: i64 in |numeric_policy|::Wrapping) {
+                    d: i64 in |numeric_policy|::Wrapping, e: i64 in |numeric_policy|::Wrapping) terminates? {
         design.covariance[0] = c*e-d*d; design.covariance[1] = c*d-b*e;
         design.covariance[2] = b*d-c*c; design.covariance[3] = c*d-b*e;
         design.covariance[4] = a*e-c*c; design.covariance[5] = b*c-a*d;
         design.covariance[6] = b*d-c*c; design.covariance[7] = b*c-a*d;
         design.covariance[8] = a*c-b*b;
-        transition { _ -> prediction(design, 0) }
+        transition { _ -> prediction(design, 0 as + |numeric_policy|::Wrapping) }
     }
-    machine prediction(design: @mutable Design, index: i64 in |numeric_policy|::Wrapping) {
+    machine prediction(design: @mutable Design, index: i64 in |numeric_policy|::Wrapping) terminates? {
         transition index >= 0 && index < 3 { true -> variance(design, index), _ -> done() }
     }
-    machine variance(design: @mutable Design, index: i64 in |numeric_policy|::Wrapping) {
-        let x: i64 in |numeric_policy|::Wrapping = design.predictions[index];
+    machine variance(design: @mutable Design, index: i64 in |numeric_policy|::Wrapping) terminates? {
+        let x: i64 in |numeric_policy|::Wrapping = design.predictions[index as - |numeric_policy|::Wrapping];
         let base: i64 in |numeric_policy|::Wrapping = design.covariance[0]+2*x*design.covariance[1]+x*x*design.covariance[4];
         transition design.degree == 1 { true -> linear_variance(design, index, base), _ -> quadratic_variance(design, index, x, base) }
     }
-    machine linear_variance(design: @mutable Design, index: i64 in |numeric_policy|::Wrapping, value: i64 in |numeric_policy|::Wrapping) {
-        design.variances[index] = value;
+    machine linear_variance(design: @mutable Design, index: i64 in |numeric_policy|::Wrapping, value: i64 in |numeric_policy|::Wrapping) terminates? {
+        design.variances[index as - |numeric_policy|::Wrapping] = value;
         transition { _ -> prediction(design, index+1) }
     }
-    machine quadratic_variance(design: @mutable Design, index: i64 in |numeric_policy|::Wrapping, x: i64 in |numeric_policy|::Wrapping, value: i64 in |numeric_policy|::Wrapping) {
-        design.variances[index] = value+2*x*x*design.covariance[2]+2*x*x*x*design.covariance[5]+x*x*x*x*design.covariance[8];
+    machine quadratic_variance(design: @mutable Design, index: i64 in |numeric_policy|::Wrapping, x: i64 in |numeric_policy|::Wrapping, value: i64 in |numeric_policy|::Wrapping) terminates? {
+        design.variances[index as - |numeric_policy|::Wrapping] = value+2*x*x*design.covariance[2]+2*x*x*x*design.covariance[5]+x*x*x*x*design.covariance[8];
         transition { _ -> prediction(design, index+1) }
     }
     machine done() { }

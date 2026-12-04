@@ -231,7 +231,7 @@ crashes? Trap
     }
     machine store(reader: @mutable InputReader, observations: @mutable |model|::Observations, row: @mutable Row,
                 position: i32 in |numeric_policy|::Wrapping, value: i32) -> bool {
-        observations.dose[position] = row.dose;
+        observations.dose[position as - |numeric_policy|::Wrapping] = row.dose;
         observations.replicate[position] = row.replicate;
         observations.role[position] = row.role;
         observations.response[position] = |float_operations|::F64::from_i32(value) / 1000.0;
@@ -258,7 +258,7 @@ machine validate_design(observations: @|model|::Observations) -> bool {
     }
     machine pair(observations: @|model|::Observations, position: i32 in |numeric_policy|::Wrapping,
                prior: i32 in |numeric_policy|::Wrapping, distinct: i32 in |numeric_policy|::Wrapping, seen_dose: bool) -> bool {
-        let same: bool = observations.dose[position] == observations.dose[prior]
+        let same: bool = observations.dose[position as - |numeric_policy|::Wrapping] == observations.dose[prior]
             && observations.role[position] == observations.role[prior];
         transition same && observations.replicate[position] == observations.replicate[prior] {
             true -> false,
@@ -267,7 +267,7 @@ machine validate_design(observations: @|model|::Observations) -> bool {
     }
     machine unique(observations: @|model|::Observations, position: i32 in |numeric_policy|::Wrapping,
                  distinct: i32 in |numeric_policy|::Wrapping, seen_dose: bool) -> bool {
-        transition observations.role[position] == 0 && !seen_dose {
+        transition observations.role[position as - |numeric_policy|::Wrapping] == 0 && !seen_dose {
             true -> scan(observations, position + 1, distinct + 1),
             _ -> scan(observations, position + 1, distinct)
         }
