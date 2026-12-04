@@ -49,6 +49,14 @@ program of that form, and each rule here names its sentence:
   reference or shared view supplied where the destination declares mutable
   or write-only access to the same referent is always an error: no local,
   field, arm or result can hold more access than the value it receives.
+- `wiki/spec/language/generics.md`, "Static type equality": "Unspecialized
+  bodies check every admitted alternative; one caller never rescues an
+  invalid generic body", and "an open `T` has no such list and relies only
+  on its bounds". In a generic check form where no type equation or
+  alternative fixes the type parameter, a value of a concrete type (or a
+  reference to one) supplied where the destination requires the open
+  parameter (or the same reference to it), or the reverse, is always an
+  error: no bound makes `bool` equal every `T`.
 
 Every other rejection is made where its rule is checked (`casts`,
 `contracts`, a domain name nothing declares in `types`, an `invokes` row
@@ -157,6 +165,29 @@ impl Program<'_> {
                     scalar_named(wanted),
                     scalar_named(actual),
                 ),
+            );
+        }
+        if let Some((parameter, concrete, parameter_expected)) =
+            self.open_parameter_mismatch(expected, found)
+        {
+            return reject(
+                id,
+                at,
+                if parameter_expected {
+                    format!(
+                        "this value has type `{concrete}` but {} requires the type parameter \
+                         `{parameter}`: a generic body must be valid for every `{parameter}`, and \
+                         no type equation fixes `{parameter}` here",
+                        destination.named(),
+                    )
+                } else {
+                    format!(
+                        "this value has the type parameter `{parameter}` but {} requires \
+                         `{concrete}`: a generic body must be valid for every `{parameter}`, and \
+                         no type equation fixes `{parameter}` here",
+                        destination.named(),
+                    )
+                },
             );
         }
         if let (ValueType::Scalar(expected, _), ValueType::Scalar(found, _)) = (expected, found)
@@ -288,6 +319,111 @@ impl Program<'_> {
             );
         }
         refused
+    }
+
+    /// The open type parameter and the concrete type when one side of a
+    /// difference is a rigid type parameter and the other a concrete type,
+    /// directly or as the referent of references with the same access, and
+    /// nothing here can make them equal: a generic check form with no
+    /// finite alternative, no static type truth and no declared type
+    /// equation on the machine being read. The flag is true when `expected`
+    /// holds the parameter.
+    fn open_parameter_mismatch(
+        &self,
+        expected: ValueType,
+        found: ValueType,
+    ) -> Option<(String, String, bool)> {
+        if !self.rigid
+            || self.alternative.is_some()
+            || !self.static_truths.is_empty()
+            || self.open_equation_inputs.is_some()
+            || self.owner_declares_type_equations()
+        {
+            return None;
+        }
+        enum Leaf {
+            Parameter(terminal_check_tables::values::RigidType),
+            Concrete(ValueType),
+            Reference(
+                semantic_vocabulary::StructuralTypeId,
+                terminal_psi::StructuralAccess,
+            ),
+            Other,
+        }
+        let leaf = |value: ValueType| match value {
+            ValueType::Rigid(rigid) => Leaf::Parameter(rigid),
+            ValueType::Scalar(..) => Leaf::Concrete(value),
+            ValueType::Record(row, _, _) => match self.records.get(row).map(|record| &record.shape)
+            {
+                Some(crate::StorageShape::TypeParameter(rigid)) => Leaf::Parameter(*rigid),
+                Some(crate::StorageShape::Reference { referent, access }) => {
+                    Leaf::Reference(*referent, *access)
+                }
+                Some(crate::StorageShape::PrimitiveScalar {
+                    scalar_type,
+                    qualification,
+                }) => Leaf::Concrete(ValueType::Scalar(*scalar_type, *qualification)),
+                Some(crate::StorageShape::Record(_) | crate::StorageShape::Sum(_)) => {
+                    Leaf::Concrete(value)
+                }
+                _ => Leaf::Other,
+            },
+        };
+        let (mut expected, mut found) = (expected, found);
+        loop {
+            match (leaf(expected), leaf(found)) {
+                (Leaf::Reference(wanted, wanted_access), Leaf::Reference(supplied, access))
+                    if wanted_access == access =>
+                {
+                    expected = ValueType::Record(wanted, Qualification::NONE, Default::default());
+                    found = ValueType::Record(supplied, Qualification::NONE, Default::default());
+                }
+                (Leaf::Parameter(rigid), Leaf::Concrete(concrete)) => {
+                    return Some((
+                        self.rigid_named(rigid),
+                        self.value_type_named(concrete)?,
+                        true,
+                    ));
+                }
+                (Leaf::Concrete(concrete), Leaf::Parameter(rigid)) => {
+                    return Some((
+                        self.rigid_named(rigid),
+                        self.value_type_named(concrete)?,
+                        false,
+                    ));
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    /// Whether the machine being read declares a type equation (`where
+    /// T = ...`), which can identify its parameter with a concrete type.
+    fn owner_declares_type_equations(&self) -> bool {
+        self.typed
+            .machine_by_symbol(self.lifetime_owner)
+            .is_none_or(|machine| {
+                !self
+                    .typed
+                    .declared_type_equations
+                    .span_or_empty(machine.declared_type_equations)
+                    .is_empty()
+                    || machine.structural_type_equations_pending
+            })
+    }
+
+    /// The source name of a rigid type parameter in scope.
+    fn rigid_named(&self, rigid: terminal_check_tables::values::RigidType) -> String {
+        self.scope
+            .iter()
+            .find(|(_, value)| *value == ValueType::Rigid(rigid))
+            .map_or_else(
+                || String::from("T"),
+                |(symbol, _)| {
+                    let path = self.typed.symbols.display_path(*symbol, "::");
+                    path.rsplit("::").next().unwrap_or(&path).to_owned()
+                },
+            )
     }
 
     /// The access `expected` declares when it is a mutable or write-only
