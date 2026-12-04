@@ -112,6 +112,9 @@ ensures result in Owned,
     transition flag { true -> left_arm(whole, requested), _ -> right_arm(whole, requested) }
     machine left_arm(whole: Region in Owned, requested: u64) -> Region
     requires whole.base == 10 && whole.length == 48 && requested <= whole.length
+    ensures result in Owned,
+        result.base == whole.base, result.length == whole.length,
+        |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(Owned::content(old(@whole)), Owned::content(@result))
     {
         let parts: Parts = partition(issue(), requested);
         |drop|::drop(whole);
@@ -123,6 +126,9 @@ ensures result in Owned,
     }
     machine right_arm(whole: Region in Owned, requested: u64) -> Region
     requires whole.base == 10 && whole.length == 48 && requested <= whole.length
+    ensures result in Owned,
+        result.base == whole.base, result.length == whole.length,
+        |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(Owned::content(old(@whole)), Owned::content(@result))
     {
         let parts: Parts = partition(issue(), requested);
         |drop|::drop(whole);
