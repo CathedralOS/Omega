@@ -120,6 +120,14 @@ The checker also replays a same-carrier bitwise AND or OR step whose other opera
 
 Negative literal operands reject, and operands not fixed by a literal or cited landing reject even if an earlier axiom bounds them.
 
+A witness may also name the operation itself as its target, `x & m` or `x | c` with the literal embedded in the term and `x` the root, and cite no definition and no landing. It replays the same one step. A negative literal, a literal of another carrier, or a second operand that is not a literal rejects.
+
+A witness whose chain is exactly one such AND or OR step, cited or direct, may instead take a child that is the conjunction of two nonstrict literal bounds on the root, `L <= x` and `x <= U`, with `0 <= L <= U`. The first member selects the end the rule concludes and the second supplies the other end of the range. Let `k` be the bit length of `L xor U`, `low = 2^k - 1`, and `P` be `L` with its low `k` bits cleared. Every `x` in `L..=U` equals `P | (x & low)`, because `L` and `U` agree above bit `k`. So the rule concludes:
+- for `x & m`: `(P & m) <= x & m` or `x & m <= (P & m) | (m & low)`;
+- for `x | c`: `max(L, P | c) <= x | c` or `x | c <= P | c | low`.
+
+It works for signed and unsigned fixed carriers of any width, and every endpoint is nonnegative and no larger than the carrier holds, so nothing overflows. Reject a strict bound, a bound on another value, two bounds on the same side, a negative `L`, `U < L`, a third member, and a chain with any other step. Acceptance records this as `IntegerBitwiseLiteralWithinPrefix`, a provisional row of the [certificate rules](../proofs/classicality.md), rather than `IntegerAffineBound`.
+
 Unsigned wrapping remainder also admits the nonzero-divisor remainder step, intersecting the proved dividend upper bound with `divisor - 1`; the unconditional remainder image stays a valid conclusion. A direct exact remainder expression with a literal divisor uses the same endpoint rule without an invented definition. Zero divisors reject, and direct signed remainder also rejects `-1` because type validity alone does not exclude signed minimum.
 
 For a runtime unsigned fixed-carrier divisor, the witness may root at that divisor and cite either the remainder expression or one canonical `result = remainder(dividend, divisor)` definition. A checked `0 < divisor` or `1 <= divisor` child then proves `result < divisor` for Exact, Wrapping, and Saturating unsigned remainder. The dividend keeps its declared carrier and identity, and the definition stays in premise closure. A `Truth` child, an unrelated positive value, or a signed carrier rejects. Remainder formation and result availability remain separate verifier checks.

@@ -1415,6 +1415,12 @@ exact cast into a polynomial whose every coefficient is divisible by that
 divisor (`multiple_remainder_bound`), resting on the provisional kernel rule
 `IntegerMultipleRemainder`.
 
+A bitwise and or or with a nonnegative literal takes a bound from both bounds
+of its operand together (`bitwise_within_prefix`): values between two
+nonnegative literals share their high bits and the operation keeps them, so
+`112 <= raw <= 127` gives `48 <= raw & 63 <= 63`. This rests on the
+provisional kernel rule `IntegerBitwiseLiteralWithinPrefix`.
+
 `verify_obligation` then decides the whole certificate against the reconstructed
 goal, assumptions and axioms. Search alone supplies no acceptance: a certificate
 the kernel refuses remains an unproved obligation.
