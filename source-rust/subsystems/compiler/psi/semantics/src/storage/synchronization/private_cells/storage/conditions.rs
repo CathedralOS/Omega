@@ -74,6 +74,23 @@ impl<'a> BranchConditions<'a> {
         }
     }
 
+    pub(super) fn extend(
+        self,
+        prior: &[Assumption],
+        other: Self,
+        mut visit: impl FnMut(Vec<Assumption>),
+    ) {
+        self.visit(|edge| {
+            let mut when = prior.to_vec();
+            for guard in edge {
+                if !other.requires(guard) && !when.contains(guard) {
+                    when.push(*guard);
+                }
+            }
+            visit(when);
+        });
+    }
+
     pub(super) fn requires(self, guard: &Assumption) -> bool {
         match self {
             Self::Edge(path) => path.contains(guard),
