@@ -129,14 +129,6 @@ impl Edge {
         }
     }
 
-    pub fn outgoing(&self, at: Subject) -> impl Iterator<Item = (Subject, BigInt, bool)> {
-        let forward =
-            (self.left.subject == at).then(|| (self.right.subject, self.required(), false));
-        let backward = (self.relation == Relation::Equal && self.right.subject == at)
-            .then(|| (self.left.subject, self.required().negate(), true));
-        forward.into_iter().chain(backward)
-    }
-
     pub fn ordinary(&self) -> bool {
         self.left.offset.is_zero() && self.right.offset.is_zero()
     }
