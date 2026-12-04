@@ -5,6 +5,7 @@ use {omega}/language/core/process_exit.omg;
 
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Application { name: "deployment_source_rows" };
+    _ = Build::dependency(plan, |dependency|::from_source(Source::Path { location: "../../../../source/foundation/wire" }));
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     let streams: [BoundaryServiceReference; 4] = [
         Build::service::<|process|::StandardInput>(plan),

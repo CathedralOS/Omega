@@ -141,7 +141,14 @@ remaining package supplies the trusted core default. Build-only dependencies,
 additional graph edges and overlapping package selections require further
 coverage. To prepare this embedding, pass the snapshot, immutable commit,
 request, output path and package roots in ordinal order to the origin verifier
-with `--embedding FILE`. It checks every Product and Build file against Git.
+with `--embedding FILE`. The hosted command uses `omega` on `PATH` to build
+its version-two source-row reader. Use `--omega PATH` to choose the compiler
+or `--reader PATH` to reuse a trusted reader built from
+`tests/bootstrap/independent/deployment_source_rows/build.omg`. The reader
+checks that each source interval fits and consumes the complete declared
+arena before publishing any rows. The host compares each Product and Build
+path and its exact bytes against Git. A source present in only one inventory
+fails the check.
 [Origin verifier](../../../tests/bootstrap/independent/deployment_origins.py)
 
 The manifest, not directory enumeration or path order, selects and orders D's

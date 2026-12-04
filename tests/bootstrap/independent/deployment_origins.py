@@ -97,7 +97,10 @@ def main():
     tools.add_argument('--reader', type=Path, help='use an already-built source-row reader')
     args = parser.parse_args()
     wire = args.request.read_bytes()
-    roots = verify(args.snapshot, args.revision, args.roots, wire, reader=args.reader, omega=args.omega)
+    try:
+        roots = verify(args.snapshot, args.revision, args.roots, wire, reader=args.reader, omega=args.omega)
+    except (ValueError, OSError, subprocess.CalledProcessError) as error:
+        parser.exit(1, f"{parser.prog}: {error}\n")
     args.output.write_bytes(roots)
     if args.embedding:
         from process_domain import embedding, pack
