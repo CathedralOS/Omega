@@ -85,6 +85,12 @@ The Rust compiler's front end also separates tokenization, parsing and name
 resolution. Its later stages produce Psi. The Epsilon compiler's executable
 product is an Alpha tape. [Rust pipeline](../../../source-rust/subsystems/compiler/source-to-psi/pipeline)
 
+A domain declaration retains its carrier type, its declared name and any family
+indices. For `domain<T> View<T>::Ready<T, 7>`, the parser records `View<T>`
+as the carrier and the ordered arguments `T, 7` on `Ready`. File-qualified
+carriers use the same type grammar as unqualified carriers. Resolving a domain
+and checking its access policy are later compiler operations.
+
 ### Private helper arrivals
 
 A private nested helper with no authored `requires` can infer one unsigned
@@ -159,10 +165,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,805,332 bytes with SHA-256
-`dab9e2a6a9e85b4ae66be8f80762cd855998b29215e45b638a74bbeac0496da4`.
+The manifest materializes 1,806,047 bytes with SHA-256
+`36c58f3917ba68cb7d4eff57df751d5166c1b2b64a307631850c5ffce63679eb`.
 The manifest itself is 11,098 bytes, SHA-256
-`906d5884ca14ea141c111516dad5d997055887fda90624888a079fee2f7702fd`;
+`acf83c0836b3f2ad31681f8dcbaf7e8c02041250a24f3b67c44e532f5e7f8e87`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.

@@ -99,6 +99,17 @@ machine Main::main(@mutable self) {
     self.check_qualified_invokes("machine f() reaches |effects|::Clock invokes |firmware|::Entry invokes |next|::Entry {}");
     self.parser.parse_view("machine f() invokes |file|:: {}");
     self.check_syntax_refused(20, 21);
+    self.check_selected_carrier("use peers.omg; public domain<T> |peers|::View<T>::Ready<T, 7> access |peers|::Issuer; domain View<Layer<u32>>::Local;");
+    self.parser.parse_view("domain |types::Item::State;");
+    self.check_syntax_refused(7, 8);
+    self.parser.parse_view("domain Wrap<>::Good;");
+    self.check_syntax_refused(12, 13);
+    self.parser.parse_view("domain Wrap<T>::;");
+    self.check_syntax_refused(16, 17);
+    self.parser.parse_view("domain View::Ready<T><U>;");
+    self.check_syntax_refused(21, 22);
+    self.parser.parse_view("domain View::Ready<T>::Further;");
+    self.check_incomplete(21, 23);
     self.check_declared_domains("domain u8::Raw; public domain [u8]::Utf8 requires |byte_observation|::valid_utf8(@self[..]); domain u8::Checked requires true,;");
     self.check_policy_selections("domain i64::Handle requires self != -1 access HandleIssuance; domain u8::Other access |routes|::Policy<u32>; domain u8::Plain;");
     self.parser.parse_view("domain u8::D access ;");
@@ -3009,5 +3020,47 @@ machine Main::check_predicate_direction(@mutable self, direction: OmegaPredicate
     transition direction {
         OmegaPredicateDirection::Exit -> return
         _ -> self.console.exit_process(1)
+    }
+}
+
+machine Main::check_selected_carrier(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.domain_count == 2;
+    let first: OmegaDomainSyntax = self.parser.domains[0];
+    let applied: OmegaTypeReferenceSyntax = self.parser.type_references[first.carrier];
+    self.check_domain_indices(source, first.application);
+    self.check_span(source, first.name, "Ready");
+    assert first.static_parameter_count == 1;
+    self.check_type_name(source, first.access_policy, "|peers|::Issuer");
+    self.check_application_node(first.carrier, applied.payload0, applied.payload1);
+    self.check_type_name(source, applied.payload0, "|peers|::View");
+    self.check_type_name(source, applied.payload1, "T");
+    let second: OmegaDomainSyntax = self.parser.domains[1];
+    let outer: OmegaTypeReferenceSyntax = self.parser.type_references[second.carrier];
+    let inner: OmegaTypeReferenceSyntax = self.parser.type_references[outer.payload1];
+    assert second.application == -1;
+    self.check_span(source, second.name, "Local");
+    self.check_application_node(second.carrier, outer.payload0, outer.payload1);
+    self.check_type_name(source, outer.payload0, "View");
+    self.check_application_node(outer.payload1, inner.payload0, inner.payload1);
+    self.check_type_name(source, inner.payload0, "Layer");
+    self.check_type_name(source, inner.payload1, "u32");
+}
+
+machine Main::check_domain_indices(@mutable self, source: @[u8], index: i32) {
+    assert index >= 0;
+    let outer: OmegaTypeReferenceSyntax = self.parser.type_references[index];
+    transition outer.kind {
+        OmegaTypeReferenceKind::AppliedValue -> check(outer)
+        _ -> self.console.exit_process(1)
+    }
+    machine check(outer: OmegaTypeReferenceSyntax) {
+        let inner: OmegaTypeReferenceSyntax = self.parser.type_references[outer.payload0];
+        self.check_application_node(outer.payload0, inner.payload0, inner.payload1);
+        self.check_type_name(source, inner.payload0, "Ready");
+        self.check_type_name(source, inner.payload1, "T");
+        let value: OmegaExpressionSyntax = self.parser.expressions[outer.payload1];
+        assert source[value.payload0] == '7';
     }
 }
