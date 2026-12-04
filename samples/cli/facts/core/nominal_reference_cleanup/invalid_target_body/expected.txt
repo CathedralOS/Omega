@@ -1,2 +1,2 @@
-cannot prove automatic cleanup requires
-drop_keeper clause `keeper.code == 7`
+cannot prove requires contract for call drop_keeper
+keeper.code == 7

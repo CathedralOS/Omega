@@ -138,6 +138,8 @@ enum Origin {
         implication: usize,
         premise: usize,
     },
+    /// Equalities of a term with itself, which hold by reflexivity alone.
+    Reflexivity,
     Transport {
         premise: usize,
         equalities: Vec<usize>,
@@ -269,7 +271,9 @@ impl Fact<'_> {
                         parent.derives_from_assumption_at_or_after(facts, start)
                     });
                 }
-                Origin::SemanticAxiom(_) | Origin::PendingConjunct => return false,
+                Origin::SemanticAxiom(_) | Origin::PendingConjunct | Origin::Reflexivity => {
+                    return false;
+                }
             }
         }
         false
@@ -340,6 +344,24 @@ impl Fact<'_> {
             Origin::EqualitySymmetry { premise } => ProofRule::EqualitySymmetry {
                 equality: Box::new(facts[*premise].proof_with_work(facts, work)),
             },
+            Origin::Reflexivity => {
+                let reflexive = ProofRule::Primitive(PrimitiveJudgment::ReflexiveEquality);
+                match self.proposition() {
+                    Proposition::Conjunction(parts) => ProofRule::ConjunctionIntroduction(
+                        parts
+                            .iter()
+                            .map(|part| {
+                                work.record_node();
+                                ProofNode {
+                                    conclusion: part.clone(),
+                                    rule: reflexive.clone(),
+                                }
+                            })
+                            .collect(),
+                    ),
+                    _ => reflexive,
+                }
+            }
             Origin::ImplicationElimination {
                 implication,
                 premise,
@@ -472,6 +494,20 @@ fn needs_closed_normalization(proposition: &Proposition) -> bool {
                 || needs_closed_normalization(conclusion)
         }
         _ => false,
+    }
+}
+
+/// Whether `proposition` equates each term with itself and states nothing
+/// else, so the kernel's reflexivity judgment proves it with no premise.
+fn holds_by_reflexivity(proposition: &Proposition) -> bool {
+    let reflexive = |proposition: &Proposition| match proposition {
+        Proposition::Equal(left, right) => left == right,
+        Proposition::IntegerMathEqual(left, right) => left == right,
+        _ => false,
+    };
+    match proposition {
+        Proposition::Conjunction(parts) => !parts.is_empty() && parts.iter().all(reflexive),
+        proposition => reflexive(proposition),
     }
 }
 
@@ -675,11 +711,32 @@ impl<'source> Known<'source> {
                             .position(|candidate| candidate.proposition() == premise.as_ref()),
                         None => None,
                     };
-                    let Some(premise_index) = premise_index else {
-                        next_pending.push(implication);
-                        continue;
-                    };
                     let conclusion = conclusion.as_ref().clone();
+                    let premise_index = match premise_index {
+                        Some(index) => index,
+                        // A clause that calls a helper machine arrives as
+                        // `argument == argument => result`, so that formation
+                        // visits each argument. That premise holds by
+                        // reflexivity; without it the result never becomes an
+                        // equation, and a fact about a field is lost as soon
+                        // as a second such clause relates it to a new value.
+                        None if holds_by_reflexivity(premise) => {
+                            let index = facts.len();
+                            fact_hashes.entry(premise_hash).or_insert(index);
+                            let proposition = Cow::Owned(premise.as_ref().clone());
+                            facts.push(Fact {
+                                proposition,
+                                origin: Origin::Reflexivity,
+                                cached_proof: Arc::new(OnceLock::new()),
+                                axiom: None,
+                            });
+                            index
+                        }
+                        None => {
+                            next_pending.push(implication);
+                            continue;
+                        }
+                    };
                     let before = facts.len();
                     flatten(
                         &conclusion,

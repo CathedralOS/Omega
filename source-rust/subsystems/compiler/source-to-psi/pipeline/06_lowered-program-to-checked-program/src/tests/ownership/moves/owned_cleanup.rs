@@ -123,6 +123,46 @@ fn owned_cleanup_requires_are_proved_at_the_exact_action() {
     );
 }
 
+/// The compiler runs `drop_keeper` when the temporary `Keeper` dies, at the
+/// statement that also calls `observe`. The refusal must state the cleanup
+/// machine's clause over its own formal, not over `observe`'s argument.
+#[test]
+fn an_unproved_cleanup_requirement_names_the_cleanup_clause_not_a_neighbouring_call() {
+    let program = |code: u64| {
+        format!(
+            r#"
+data Counter {{ value: u64; }}
+data Keeper<'view> dropped by drop_keeper {{ output: @'view mutable Counter; code: u64; }}
+machine drop_keeper(keeper: Keeper) requires keeper.code == 7u64 {{
+    let Keeper {{ output, code }} = move keeper;
+    output.value = code;
+}}
+machine observe(keeper: @Keeper) {{}}
+machine caller(counter: @mutable Counter) {{
+    observe(@Keeper {{ output: counter, code: {code}u64 }});
+}}
+"#
+        )
+    };
+    let positive = judged(&program(7)).expect("the valid keeper must finish preparation");
+    assert!(
+        matches!(positive, RouteVerdict::Accepted(_)),
+        "{positive:?}"
+    );
+    let negative = judged(&program(6)).expect("the invalid keeper must reach cleanup");
+    let RouteVerdict::Rejected { unproved, .. } = &negative else {
+        panic!("code 6 must be refused: {negative:?}");
+    };
+    let statements: Vec<&str> = unproved.iter().map(|row| row.statement.as_str()).collect();
+    assert!(
+        statements.iter().any(|statement| statement.starts_with(
+            "cannot prove requires contract for call drop_keeper from caller: keeper.code == 7 \
+             (automatic cleanup calls drop_keeper where the value's lifetime ends;"
+        )),
+        "{statements:?}"
+    );
+}
+
 #[test]
 fn ordinary_inferred_bindings_keep_the_parent_values_reference_region() {
     let text = r#"
