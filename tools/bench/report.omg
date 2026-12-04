@@ -8,6 +8,7 @@ public const OUTCOME_EXITED: u64 = 0;
 public const OUTCOME_START_FAILED: u64 = 1;
 public const OUTCOME_ABNORMAL: u64 = 2;
 public const OUTCOME_TIMED_OUT: u64 = 3;
+public const OUTCOME_STAGE_WORK_CHANGED: u64 = 4;
 
 public data WorkloadMeasurement [copy] {
     ok: bool;
@@ -244,6 +245,7 @@ public machine render_workload_screen(
             },
             1 -> |text|::buf_push_bytes(buf, "FAIL (StartFailed)"),
             2 -> |text|::buf_push_bytes(buf, "FAIL (AbnormalExit)"),
+            4 -> |text|::buf_push_bytes(buf, "FAIL (stage order or work counts changed between instrumented runs)"),
             _ -> |text|::buf_push_bytes(buf, "FAIL (TimedOut)")
         }
     }

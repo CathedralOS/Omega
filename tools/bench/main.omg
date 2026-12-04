@@ -750,6 +750,10 @@ terminates? {
                 false -> false
             };
             meas.ok = stages_ok;
+            match stages_ok {
+                true -> {},
+                false -> |tsv|::profile_clear(@mutable st.profile)
+            };
         },
         false -> {
             meas.ok = false;
@@ -866,7 +870,7 @@ terminates? {
 
     machine collect_stages(cfg: @RunConfig, idx: u64, k: u64, n: u64, meas: @mutable |report|::WorkloadMeasurement, err_len: @mutable u64, st: @mutable RunnerState) -> bool
     requires idx < |wl|::WORKLOAD_COUNT && k < n && n <= MAX_RUNS
-    blocks? reaches |prog_auth|::ProgramLaunch + |proc_auth|::StandardOutput
+    blocks? reaches |prog_auth|::ProgramLaunch
     terminates? {
         let cap: |plaunch|::CapturedRunResult = blocks? invoke_omega(cfg, idx, true, st);
         $err_len = cap.stderr_len;
@@ -880,7 +884,7 @@ terminates? {
 
     machine parse_sample(cfg: @RunConfig, idx: u64, k: u64, n: u64, len: u64, meas: @mutable |report|::WorkloadMeasurement, err_len: @mutable u64, st: @mutable RunnerState) -> bool
     requires idx < |wl|::WORKLOAD_COUNT && k < n && n <= MAX_RUNS && len <= CAPTURE_STDERR_CAP
-    blocks? reaches |prog_auth|::ProgramLaunch + |proc_auth|::StandardOutput
+    blocks? reaches |prog_auth|::ProgramLaunch
     terminates? {
         let parsed: bool = match k == 0 {
             true -> |tsv|::parse_stderr(@st.stderr_buf[0..len], @mutable st.profile),
@@ -895,7 +899,7 @@ terminates? {
 
     machine keep_sample(cfg: @RunConfig, idx: u64, k: u64, n: u64, meas: @mutable |report|::WorkloadMeasurement, err_len: @mutable u64, st: @mutable RunnerState) -> bool
     requires idx < |wl|::WORKLOAD_COUNT && k < n && n <= MAX_RUNS
-    blocks? reaches |prog_auth|::ProgramLaunch + |proc_auth|::StandardOutput
+    blocks? reaches |prog_auth|::ProgramLaunch
     terminates? {
         let consistent: bool = match k == 0 {
             true -> |samples|::record(@st.profile, @st.profile, k, @mutable st.stage_times),
@@ -903,8 +907,7 @@ terminates? {
         };
         transition {
             !consistent -> {
-                |console|::Console::write_line("bench error: stage order or work counts changed between instrumented runs");
-                |tsv|::profile_clear(@mutable st.profile);
+                meas.outcome_kind = |report|::OUTCOME_STAGE_WORK_CHANGED;
                 false
             },
             k + 1 < n -> blocks? collect_stages(cfg, idx, k + 1, n, meas, err_len, st),
