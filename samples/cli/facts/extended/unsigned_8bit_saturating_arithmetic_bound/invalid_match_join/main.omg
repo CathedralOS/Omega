@@ -11,8 +11,8 @@ machine add_match_join(lhs: u8, rhs: u8, choose: bool) -> i32
     let a: u8 in |numeric_policy|::Saturating = lhs as + |numeric_policy|::Saturating;
     let b: u8 in |numeric_policy|::Saturating = rhs as + |numeric_policy|::Saturating;
     let sum: u8 = match choose {
-        true -> (a + b) as u8,
-        false -> (a + b) as u8
+        true -> (a + b) as - |numeric_policy|::Saturating,
+        false -> (a + b) as - |numeric_policy|::Saturating
     };
     let headroom: u8 = 100u8 - sum;
     let margin: u8 = sum - 50u8;
