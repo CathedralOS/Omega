@@ -1669,6 +1669,7 @@ impl Program<'_> {
 /// - unbounded type parameters (held rigid in generic check forms);
 /// - implementation parameters with one closed trait bound;
 /// - parent edges checked by `served_parent`.
+///
 /// Refuses boundary lifetimes, unsupported binder kinds, and parameterized
 /// refinements.
 pub(in crate::read) fn served_trait_header(
