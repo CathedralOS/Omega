@@ -35,7 +35,7 @@ use semantic_vocabulary::{
     ContentConservation, ContentPlaceVersion, ContentStructuralPlace, ContentTerm, EdgeId,
     ObligationId, PlaceId, Proposition,
 };
-use terminal_check_tables::Checked;
+use terminal_check_tables::{Checked, program::Elaboration};
 use terminal_psi::{
     ContractClause, InvocationReturnValue, StructuralAccess, StructuralDomainDeclaration,
     StructuralPathSegment, TerminalMachine, TerminalModule,
@@ -43,27 +43,32 @@ use terminal_psi::{
 
 /// Adds a proved conservation law to each private machine whose body conserves
 /// content from its owned inputs into its result and that states no law of its own.
-pub(crate) fn infer(scope: &mut crate::ReplayScope<'_>) -> Checked<()> {
-    if scope.source().local_results.is_empty() {
+///
+/// This runs before the structural qualifications are validated, because a
+/// summarized body that rebuilds its pieces casts them under the summary.
+pub(crate) fn infer(elaboration: &mut Elaboration) -> Checked<()> {
+    if elaboration.local_results.is_empty() {
         return Ok(());
     }
-    for id in crate::result_summaries::callees_first(scope.source())? {
-        let elaboration = scope.source();
-        let module = &elaboration.module;
-        let Some(machine) = module.machines.iter().find(|machine| machine.id == id) else {
+    for id in crate::result_summaries::callees_first(elaboration)? {
+        let Some(machine) = elaboration
+            .module
+            .machines
+            .iter()
+            .find(|machine| machine.id == id)
+        else {
             continue;
         };
-        let proposals = propose(module, machine)
-            .into_iter()
-            .map(|(law, exits)| {
+        for (law, exits) in propose(&elaboration.module, machine) {
+            crate::result_summaries::publish(
+                elaboration,
                 crate::result_summaries::ResultProposal::new(
                     id,
                     Proposition::ContentConservation(law),
                     exits,
-                )
-            })
-            .collect::<Vec<_>>();
-        scope.summarize_batch(proposals)?;
+                ),
+            )?;
+        }
     }
     Ok(())
 }
