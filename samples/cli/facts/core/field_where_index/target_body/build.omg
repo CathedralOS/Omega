@@ -13,7 +13,7 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::SelectedBodyCheck, |app|::ArmBodyCheck>(builder, linux_arm64);
     Build::select_provider::<|app|::SelectedReadTarget, |app|::ArmReadTarget>(builder, linux_arm64);
     Build::select_provider::<|app|::SelectedBodyCheck, |app|::ArmBodyCheck>(builder, macos_arm64);
-    Build::select_provider::<|app|::SelectedBodyCheck, |app|::ArmBodyCheck>(builder, macos_x86_64);
+    Build::select_provider::<|app|::SelectedBodyCheck, |app|::X86BodyCheck>(builder, macos_x86_64);
     Build::select_provider::<|app|::SelectedReadTarget, |app|::ArmReadTarget>(builder, macos_arm64);
-    Build::select_provider::<|app|::SelectedReadTarget, |app|::ArmReadTarget>(builder, macos_x86_64);
+    Build::select_provider::<|app|::SelectedReadTarget, |app|::X86ReadTarget>(builder, macos_x86_64);
 }

@@ -8,9 +8,9 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::x86_entry);
     Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);
     Build::select_provider::<|app|::SelectedBodyCheck, |app|::ArmBodyCheck>(builder, macos_arm64);
-    Build::select_provider::<|app|::SelectedBodyCheck, |app|::ArmBodyCheck>(builder, macos_x86_64);
+    Build::select_provider::<|app|::SelectedBodyCheck, |app|::X86BodyCheck>(builder, macos_x86_64);
     Build::select_provider::<|app|::SelectedRepair, |app|::ArmRepair>(builder, macos_arm64);
-    Build::select_provider::<|app|::SelectedRepair, |app|::ArmRepair>(builder, macos_x86_64);
+    Build::select_provider::<|app|::SelectedRepair, |app|::X86Repair>(builder, macos_x86_64);
     Build::select_provider::<|app|::SelectedBodyCheck, |app|::ArmBodyCheck>(builder, linux_arm64);
     Build::select_provider::<|app|::SelectedRepair, |app|::ArmRepair>(builder, linux_arm64);
     Build::select_provider::<|app|::SelectedBodyCheck, |app|::X86BodyCheck>(builder, linux_x86_64);
