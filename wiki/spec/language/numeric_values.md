@@ -1,74 +1,71 @@
 # Numeric values and bounds
 
-Numeric bounds are propositions established by data-level `requires`, callable
-contracts, intentionally named domains, and ordinary flow reasoning. A scalar
-carrier does not accept a separate bracketed range annotation. Fields and case
-payloads contribute their interval relationships through their owning `requires`;
-parameters use `requires`; results use `ensures`; locals use established flow
-facts. Explicit nominal qualification follows
-[domains](domains.md#declaration-and-membership); internal interval analysis
-does not introduce another authored type form.
+Numeric bounds are propositions proved from data-level `requires`, callable
+contracts, named domains, and ordinary control-flow facts. Scalar carriers do
+not take separate bracketed range annotations. Fields and case payloads get
+their interval bounds from their owning `requires`, parameters from `requires`,
+results from `ensures`, and locals from live flow facts. Explicit nominal
+qualification follows [domains](domains.md#declaration-and-membership);
+internal interval analysis adds no new source type form.
 
 ## Library numeric helpers
 
 [Fixed-width SIMD values](simd.md) apply integer operations independently to
-each lane of a fixed-size group.
+each lane of a fixed-size vector.
 
-`min`, `max`, `abs`, `clamp` and `sqrt` are ordinary bundled-library machines,
-not language functions or compiler-known source builtins. They belong in
-`core`'s math surface (`source/library/core/math.omg`), which holds
-foundational language-facing mechanisms; `system` holds only adapters to the
-execution environment. They resolve through ordinary imports and declaration identity,
-and publish their types, preconditions and guarantees as ordinary contracts.
-This settles `executable-numeric-builtins` against the builtin route. A missing
-library declaration is a name-resolution failure, not permission to recognize
-its spelling in the compiler.
+`min`, `max`, `abs`, `clamp`, and `sqrt` are ordinary bundled-library machines,
+not language keywords or compiler-known source builtins. They live in `core`'s
+math surface (`source/library/core/math.omg`), which holds foundational
+language-facing helpers; `system` holds only execution-environment adapters.
+They resolve through normal imports and declaration identity and publish their
+types, preconditions, and postconditions as ordinary contracts. A missing
+library declaration fails name resolution rather than falling back to compiler
+recognition.
 
-Checking learns result bounds and mathematical meaning from those contracts
-and checked bodies, not name-specific proof rules or source-call expansions.
-The `core` library must make signed-minimum `abs`, inverted clamp bounds,
-floating NaNs and signed zeros, and square-root domain and rounding behavior
-explicit in its contracts. Existing implementations are not definitions of
-unspecified behavior; in particular `abs(x)` is not universally `max(x, 0 - x)`.
+The checker derives result bounds and mathematical meaning from those contracts
+and checked bodies, never from name-specific proof rules or source-call
+expansions. `core` must spell out signed-minimum `abs`, inverted clamp bounds,
+floating NaNs and signed zeros, and square-root domain and rounding behavior in
+its contracts. Existing implementations never define unspecified behavior —
+`abs(x)` is not universally `max(x, 0 - x)`.
 
 Ordinary numeric operators and their admitted target realizations remain
-available to implement library code. An optional optimization may realize a
-checked operation with a suitable instruction, but does not make any of these
-five names intrinsic or replace the ordinary call path. No reserved-name,
-qualified-name or implicit-import compatibility route preserves the rejected
-builtins. Library placement does not authorize a dependency from `core` to `system`.
+available for library code. An optimization may lower a checked operation to a
+hardware instruction, but that never makes these five names intrinsic or
+bypasses the ordinary call path. There is no reserved-name, qualified-name, or
+implicit-import fallback for these helpers, and placing them in `core` never
+allows `core` to depend on `system`.
 
 ## Core integer and float APIs
 
-The owner-ratified `core-integer-float-apis` decision (2026-10-27) places carrier
-queries and floating representation utilities in the ordinary core modules
-`{omega}/language/core/integer/integer.omg` and `{omega}/language/core/float/float.omg`, not a
-catch-all limits module or an automatically imported primitive-type namespace.
-Importing both files with their default aliases gives the names `|integer|::max::<u32>()` and
-`|float|::max::<f32>()`. These zero-value-argument carrier queries are distinct from
-two-value comparison helpers such as `max(left, right)` above.
+Carrier queries and floating representation utilities live in the ordinary core
+modules `{omega}/language/core/integer/integer.omg` and
+`{omega}/language/core/float/float.omg`, not a catch-all limits module or an
+auto-imported primitive namespace. Importing both with their default aliases
+provides `|integer|::max::<u32>()` and `|float|::max::<f32>()`. These
+zero-argument carrier queries are separate from two-argument comparison helpers
+like `max(left, right)` above.
 
-The APIs are ordinary checked library machines. They may derive answers from
-authoritative semantic carrier/format metadata or use ordinary exact type-equality
-refinement to return carrier-specific values. The compiler supports the general
-type/refinement, evaluation, representation and contract machinery; it does not
-recognize API names, replace calls with unproved facts, or search for implicit
-providers. Physical layout size is not semantic integer width. `u32::MAX`,
-`i32::Maximum`, and similar spellings are not aliases, keywords, or a supported
-primitive-member lookup route.
+These APIs are ordinary checked library machines that compute answers from
+authoritative semantic carrier/format metadata or exact type-equality
+refinement. The compiler supplies general refinement, evaluation,
+representation, and contract checking — it never recognizes these API names,
+substitutes unproved facts, or searches for implicit providers. Physical layout
+size is not semantic integer width. Spellings like `u32::MAX` and
+`i32::Maximum` are not aliases, keywords, or a supported primitive-member
+lookup path.
 
-Extrema and width queries apply to admitted unqualified fixed integer carriers
-at every positive static width, and format queries to the permanent `f32`/`f64`
-formats. Unsupported types reject. They do not solve the
-maximum of an arbitrary domain, mint qualifications, or assign extrema to
-unbounded integers. Carrier-family classification below is a separate total
-query, not an extrema query or one compiler-recognized name per width.
+Extrema and width queries accept admitted unqualified fixed integer carriers of
+every positive static width, and format queries accept the permanent
+`f32`/`f64` formats; unsupported types reject. They neither compute the maximum
+of an arbitrary domain, mint qualifications, nor assign extrema to unbounded
+integers. Carrier-family classification below is a separate total query, not an
+extrema query or a compiler-recognized name per width.
 
-The integer query surface is supplied by ordinary checked declarations in
-`{omega}/language/core/integer/integer.omg`, including exact carrier refinement and static evaluation.
-[The endpoint fact](../../../samples/cli/facts/core/core_integer_endpoint/README.md)
-records its transport witnesses. The floating contracts below are ratified
-requirements.
+Ordinary checked declarations in `{omega}/language/core/integer/integer.omg`
+provide the integer query surface, including exact carrier refinement and
+static evaluation, and `{omega}/language/core/float/float.omg` provides the
+floating query and representation surface below.
 
 ### Integer carrier queries
 
@@ -79,16 +76,16 @@ requirements.
 | `\|integer\|::width_bits::<T>()` | `u64` | Semantic fixed integer width, not stored field width or an ABI register size. |
 | `\|integer\|::is_signed::<T>()` | `bool` | Whether the carrier has signed integer meaning. |
 
-For width `w`, unsigned bounds are `0` through `2^w - 1`; signed bounds are
-`-2^(w-1)` through `2^(w-1) - 1`. Arithmetic policy does not redefine these
-carrier bounds. A constrained or routed type does not inherit a constructor
-merely because its underlying carrier has those endpoints.
+For width `w`, unsigned bounds run from `0` through `2^w - 1`, and signed
+bounds run from `-2^(w-1)` through `2^(w-1) - 1`. Arithmetic policy never
+changes these carrier bounds, and a constrained or routed type does not inherit
+a constructor just because its carrier has those endpoints.
 
 ### Floating values and format queries
 
-`|float|::min::<T>()` and `|float|::max::<T>()` return the least and greatest finite
-values of `T`, not infinities. In particular, `min` is most-negative finite,
-never a smallest-positive value. The following value queries return `T`:
+`|float|::min::<T>()` and `|float|::max::<T>()` return the least and greatest
+finite values of `T`, never infinities (`min` is the most-negative finite
+value, not the smallest positive value). The value queries below return `T`:
 
 | Core call | `f32` value or exact representation |
 | --- | --- |
@@ -102,8 +99,8 @@ never a smallest-positive value. The following value queries return `T`:
 | `\|float\|::negative_infinity::<T>()` | Negative infinity, bits `0xFF80_0000`. |
 | `\|float\|::quiet_nan::<T>()` | One canonical positive quiet NaN: `f32` bits `0x7FC0_0000`, `f64` bits `0x7FF8_0000_0000_0000`. |
 
-Format properties are library queries with these exact values. Magnitudes and
-counts return `u64`; the three signed exponent queries return `i64`.
+Format properties are library queries with the exact values below. Counts and
+magnitudes return `u64`; the three signed exponent queries return `i64`.
 
 | Query in `float` | `f32` | `f64` |
 | --- | --- | --- |
@@ -117,141 +114,134 @@ counts return `u64`; the three signed exponent queries return `i64`.
 | `decimal_digits::<T>()` | 6 | 15 |
 | `roundtrip_decimal_digits::<T>()` | 9 | 17 |
 
-Precision includes the implicit leading bit. `decimal_digits` counts guaranteed
-significant decimal digits for decimal -> T -> decimal round trips in range;
-`roundtrip_decimal_digits` is sufficient for finite T -> decimal -> T round trips
-with correctly rounded conversion. These counts do not promise a
-particular formatting algorithm or NaN payload encoding.
+Precision includes the implicit leading bit. `decimal_digits` gives guaranteed
+significant decimal digits for in-range decimal -> T -> decimal round trips;
+`roundtrip_decimal_digits` suffices for finite T -> decimal -> T round trips
+under correctly rounded conversion. Neither promises a specific formatting
+algorithm or NaN payload encoding.
 
 ### Floating representation and classification
 
-The value-level convenience wrappers use ordinary typed overloads:
+Value-level bit wrappers use ordinary typed overloads:
 `|float|::to_bits(f32) -> u32`, `|float|::to_bits(f64) -> u64`,
-`|float|::from_bits(u32) -> f32`, and `|float|::from_bits(u64) -> f64`.
-They preserve exact presented representation bits, including signed zeros,
-NaN sign, payload, and quiet/signaling state. They perform no numeric conversion,
-quieting, canonicalization, or qualification establishment. They are checked
-wrappers around [representation views](../layouts/recasts.md) and scalar reads,
-not an unchecked transmute or a new general owned-aggregate cast primitive.
+`|float|::from_bits(u32) -> f32`, and `|float|::from_bits(u64) -> f64`. They
+preserve exact representation bits — including signed zeros, NaN sign, payload,
+and quiet/signaling state — without numeric conversion, quieting,
+canonicalization, or establishing qualifications. They wrap
+[representation views](../layouts/recasts.md) and scalar reads rather than
+acting as an unchecked transmute or a general owned-aggregate cast primitive.
 
-`|float|::classify::<T>(value)` returns ordinary case-bearing library data with
-`Zero`, `Subnormal`, `Normal`, `Infinity`, and `NaN` alternatives. Every case
-retains the sign; `NaN` additionally retains `Quiet` or `Signaling` kind and the
-unsigned payload excluding the quiet bit. `f32` uses a `u32` bit/payload carrier
-and `f64` a `u64` carrier. Classification and convenience queries
+`|float|::classify::<T>(value)` returns an ordinary library sum with `Zero`,
+`Subnormal`, `Normal`, `Infinity`, and `NaN` cases. Every case keeps the sign,
+and `NaN` also keeps its `Quiet` or `Signaling` kind and unsigned payload
+(excluding the quiet bit), using `u32` for `f32` and `u64` for `f64`.
 `|float|::is_nan::<T>(value)`, `|float|::is_signaling_nan::<T>(value)`,
-`|float|::is_finite::<T>(value)`, and `|float|::sign::<T>(value)` inspect representation
-without an arithmetic operation that could quiet a signaling NaN. Sign and kind
-are ordinary library cases, not keywords or new primitive species.
+`|float|::is_finite::<T>(value)`, and `|float|::sign::<T>(value)` inspect
+representation bits directly without arithmetic that could quiet a signaling
+NaN. Sign and kind are ordinary library cases, not keywords or primitive types.
 
-Parameterized convenience constructors
-`|float|::quiet_nan::<T>(sign, payload)` and
-`|float|::signaling_nan::<T>(sign, payload)` construct the requested exact bits.
-The payload carrier follows the format above. Only the low 22 bits for `f32`
-or 51 bits for `f64` may be present; signaling payloads must be nonzero so the
-result is not infinity. Calls prove those requirements or use an ordinary
-explicitly failure-returning adapter; constructors never silently truncate.
-These are library conveniences, not permanent compiler mechanisms or selectable
-policies. Width-indexed unsigned payload carriers may make them unnecessary;
-their admission does not automatically deprecate these APIs.
-Exact bit composition and its validity/access obligations remain the foundation.
+Parameterized constructors `|float|::quiet_nan::<T>(sign, payload)` and
+`|float|::signaling_nan::<T>(sign, payload)` assemble exact bits using the
+payload carriers above. Only the low 22 bits for `f32` or 51 bits for `f64` may
+be set, and signaling payloads must be nonzero so the result is not infinity.
+Callers prove those preconditions or use a failure-returning adapter;
+constructors never silently truncate. These are library conveniences rather
+than compiler mechanisms or selectable policies; exact bit composition and its
+validity and access obligations are foundational.
 
-`|float|::quiet::<T>(value)` sets a signaling NaN's quiet bit while preserving sign
-and payload, leaving every other representation unchanged.
-`|float|::canonicalize_nan::<T>(value)` replaces any NaN with the canonical encoding
-above and preserves all non-NaN bits. Both operations are explicit library code;
-ordinary transport and the bit wrappers do not insert them.
+`|float|::quiet::<T>(value)` sets a signaling NaN's quiet bit while preserving
+sign and payload, leaving all other values unchanged.
+`|float|::canonicalize_nan::<T>(value)` replaces any NaN with the canonical
+encoding above and preserves all non-NaN bits. Both are explicit library calls;
+ordinary transport and bit wrappers never insert them automatically.
 
-Exact construction, classification, and transport do not strengthen arithmetic
-NaN-result guarantees. Arithmetic may produce any representation allowed by its
-existing contract; proof-only `FloatMeaning` still erases NaN payload and sign.
-A compile-time observation of computed possibly-NaN bits still requires non-NaN
-proof, explicit canonicalization, or an exact-bit refinement. A wrapper cannot
-launder that dependency into cross-target reproducibility. Hardware exceptions
-remain masked; signaling-state APIs do not promise an ambient hardware trap or
+Exact bit construction, classification, and transport do not strengthen
+arithmetic NaN guarantees. Arithmetic may still return any representation its
+contract allows, and proof-only `FloatMeaning` still erases NaN payload and
+sign. Observing bits of a computed possibly-NaN value at compile time still
+requires non-NaN proof, explicit canonicalization, or exact-bit refinement — a
+wrapper cannot launder that into cross-target reproducibility. Hardware
+exceptions stay masked; signaling-state APIs neither promise hardware traps nor
 replace Omega's result-based `Trapping` policy.
 
 ## Width-indexed integers
 
-Named decision: `width-indexed-integers`, ratified 2026-11-13. `u<N>` and
-`i<N>` are unsigned and signed computational integer carriers whose width is
-a positive proof-static `u64`. The decimal spellings `u13`, `i257` and the
-existing fixed-width names abbreviate those applications: `u32` and `u<32>`
-are exactly the same type, not convertible wrappers. Bare `u` and `i` retain
-their separate unbounded meaning; omitting the width never requests inference.
-Zero widths and runtime width arguments reject. One-bit carriers are admitted:
-`u1` contains zero and one; `i1` contains minus one and zero. Neither is `bool`.
-These spellings name types only. A value binding such as a local `i1` may
-share one without changing it, under
+`u<N>` and `i<N>` are unsigned and signed computational integer carriers whose
+width is a positive proof-static `u64`. Decimal spellings such as `u13`, `i257`,
+and the standard fixed-width names are exact abbreviations — `u32` and `u<32>`
+are the exact same type, not convertible wrappers. Bare `u` and `i` keep their
+unbounded meaning; omitting the width never requests inference. Zero widths and
+runtime widths reject. One-bit carriers are valid: `u1` holds 0 and 1; `i1`
+holds -1 and 0; neither is `bool`. These spellings name types only, so a value
+binding such as a local `i1` may share the name under
 [builtin type names](modules.md#builtin-type-names).
 
-The unsigned range is `0 <= value < 2^N`; the signed range is
-`-2^(N-1) <= value < 2^(N-1)`, with N-bit two's-complement interpretation for
-word operations. Width is numerical meaning, independent of target registers
-or physical layout. Generic formation proves positivity under the declaration's
-static requirements. Signedness and normalized width form carrier identity
-under the ordinary [index rules](generics.md#applications-and-specialization);
-proved index compatibility does not merge unrelated nominal carriers.
+Unsigned values satisfy `0 <= value < 2^N` and signed values satisfy
+`-2^(N-1) <= value < 2^(N-1)`, with N-bit two's-complement semantics for word
+operations. Width defines numeric meaning independently of target registers or
+storage layout. Generic formation proves positivity from the declaration's
+static requirements. Signedness and normalized width determine carrier identity
+under ordinary [index rules](generics.md#applications-and-specialization),
+without merging unrelated nominal carriers.
 
-Literal suffixes admit the concrete width spellings, including `17u13`.
-A symbolic width uses an expected `u<N>`/`i<N>` type or an explicit exact
-conversion. Literal formation, anonymous arithmetic landing and qualification
-retain their existing rules. Small widths confer no exception: a generic body
-admitting `i1` cannot assume that positive one inhabits its carrier.
+Literal suffixes accept concrete widths including `17u13`. Symbolic widths use
+an expected `u<N>`/`i<N>` type or an explicit exact conversion. Literal
+formation, anonymous arithmetic landing, and qualification keep their normal
+rules. Narrow widths get no exceptions: generic code admitting `i1` cannot
+assume positive 1 fits in the carrier.
 
-All existing fixed-integer operations apply at N, not at a convenient machine
-register width. Exact is still the default, with the existing Wrapping,
-Saturating and Trapping policy operators. Intermediates must satisfy their own
-contracts; a wider result type does not widen operands retroactively. Wrapping
-arithmetic reduces modulo `2^N`. Wrapping shift counts reduce by Euclidean
-modulo N, including non-power-of-two widths; hardware register masking is not
-an equivalent rule. Unsigned right shifts zero-fill and signed right shifts
-sign-extend. Bitwise operations affect exactly N semantic bits, never padding.
-The existing zero-divisor, signed `MIN / -1`, remainder and shift-count rules
-apply unchanged, including at N = 1.
+All fixed-integer operations run at semantic width N rather than a convenient
+machine register width. Exact stays the default, alongside Wrapping,
+Saturating, and Trapping operators. Every intermediate checks its own contract;
+a wider result type never widens operands retroactively. Wrapping arithmetic
+reduces modulo `2^N`, and wrapping shift counts reduce by Euclidean modulo N
+even for non-power-of-two widths (hardware register masking is not equivalent).
+Unsigned right shifts zero-fill, signed right shifts sign-extend, and bitwise
+operations act on exactly N semantic bits, never padding. Zero-divisor, signed
+`MIN / -1`, remainder, and shift-count rules apply unchanged, including at
+N = 1.
 
-Comparisons retain exact mathematical-value meaning across integer carriers.
-Arithmetic still requires an explicit common typed carrier. Exact numerical
-conversion preserves value and proves destination fit, including changes of
-signedness; it is not bit reinterpretation. Existing explicitly selected
-wrapping, saturating and trapping conversion operations keep their contracts.
-Conversion and query libraries generalize over widths rather than requiring
-handwritten width-pair tables. `embed` retains the exact source value and range.
+Comparisons compare exact mathematical values across integer carriers, while
+arithmetic still demands one common typed carrier. Exact numeric conversion
+preserves value and proves destination fit (including signedness changes); it
+never reinterprets bits. Explicit wrapping, saturating, and trapping
+conversions keep their contracts. Conversion and query libraries generalize
+over widths instead of listing handwritten width-pair tables. `embed` preserves
+the exact source value and range.
 
 ### Storage and realization
 
-These are ordinary fixed-size values. Home storage has target/layout-selected
-size and alignment and may use several words; it is not implicitly heap-allocated
-when N exceeds a register. N does not promise tightly packed array elements or
-`size_of` equal to a rounded byte count. Extra physical bits are representation
-detail or padding, with no universal zero/sign-extension promise. They cannot
-affect numerical equality, arithmetic or value-based hashing. Byte observation
-and serialization require their actual layout/encoding contracts; equal storage
-sizes alone do not authorize a recast or a reference to a packed field.
+Width-indexed integers are ordinary fixed-size values. Home storage takes
+target-selected size and alignment and may span multiple words without implicit
+heap allocation when N exceeds a register. Width N never guarantees tightly
+packed array elements or `size_of` equal to a rounded byte count. Extra
+physical bits are padding with no guaranteed zero- or sign-extension, and they
+never affect numeric equality, arithmetic, or value-based hashing. Byte
+observation and serialization require their own layout/encoding contracts;
+matching storage sizes alone never permit a recast or a reference to a packed
+field.
 
-Complete integer support includes runtime parameters/results, locals, records,
-arrays, copies, comparisons, arithmetic, bit operations and numerical conversions
-for every width admitted by the implementation's resource limits. Missing a
-single hardware instruction is not a semantic restriction: use correct multiword
-lowering or software helpers. Result storage, scratch space and helper calls
-enter ordinary resource and stack accounting; helpers cannot introduce hidden
-heap allocation, undeclared failure paths or effects. Foreign ABI placement and
-atomic access separately require supported, validated realizations. Neither
-foreign compatibility nor lock-free access follows from integer formation.
+Full integer support covers runtime parameters, results, locals, records,
+arrays, copies, comparisons, arithmetic, bit operations, and numeric
+conversions for every width within implementation resource limits. Lacking a
+single hardware instruction is never a semantic limit: implementations use
+multiword lowering or software helpers. Result storage, scratch space, and
+helper calls count under normal resource and stack budgets; helpers cannot hide
+heap allocation, undeclared failures, or effects. Foreign ABI placement and
+atomic access separately require supported, validated realizations rather than
+following from integer formation.
 
-Bound evaluation and realization work before constructing enormous endpoints,
-masks, limb arrays or layout products. A width within `u64` does not promise
-unlimited compilation or storage resources. Diagnose resource refusal separately
-from an unfinished unsupported realization; neither truncates the width, changes
-the type's meaning, or counts as complete support. Checker, certificates, Psi
-execution and native lowering retain the same width and exact values, including
-beyond host scalar limits. Published encodings must preserve them losslessly.
+Check bounds and realization limits before allocating huge endpoints, masks,
+limb arrays, or layout products — fitting in `u64` does not promise unlimited
+compile or storage resources. Resource limits must be diagnosed explicitly and
+must never truncate the width or alter semantics. Checker, certificates, Psi
+execution, and native lowering must keep the exact width and values even beyond
+host scalar limits, and published encodings must preserve them losslessly.
 
 ### Integer carrier families
 
-Named decision: `integer-carrier-family-constraints`, ratified 2026-11-13.
-Ordinary checked machines in `{omega}/language/core/integer/integer.omg` expose these total type queries;
-each takes a type argument and returns `bool`:
+Ordinary checked machines in `{omega}/language/core/integer/integer.omg`
+provide these total type queries taking a type argument and returning `bool`:
 
 | Query | Accepted computational carriers |
 | --- | --- |
@@ -260,64 +250,35 @@ each takes a type argument and returns `bool`:
 | `is_unsigned_integer::<T>()` | Every `u<N>` and unbounded `u`. |
 | `is_fixed_width_integer::<T>()` | Every `i<N>` and `u<N>`, not unbounded `i`/`u`. |
 
-Other carriers return false, including `bool`, addresses, floats and proof-only
-`Int`/`Nat`. Ordinary alias resolution preserves the underlying carrier's
-classification; unrelated nominal data with an integer representation does not
-become an integer. Classification of a qualified carrier does not discard its
-domains, access, custody or operation-selection obligations.
+Every other carrier returns false, including `bool`, addresses, floats, and
+proof-only `Int`/`Nat`. Transparent aliases keep their underlying carrier's
+classification, while unrelated nominal types backed by an integer do not
+become integers. Classifying a qualified carrier never strips its domains,
+access, custody, or operation-selection obligations.
 
-These queries derive their guarantees from authoritative semantic type metadata.
-The compiler checks those guarantees through ordinary refinement machinery,
-not function-name recognition, implicit implementation search or one trait
-implementation per width. A function returning true supplies no carrier fact
-unless its checked contract establishes that fact. The existing `is_signed::<T>()`
-query remains the fixed-carrier property query; it is not a total type classifier.
+These queries read authoritative semantic type metadata and check through
+ordinary refinement machinery — never function-name recognition, implicit
+implementation search, or per-width trait implementations. A function returning
+true grants no carrier fact unless its checked contract proves it.
+`is_signed::<T>()` stays the fixed-carrier property query rather than becoming
+a total type classifier.
 
-Carrier-family facts can constrain ordinary generic machines and domains.
-They establish only the operations common to the admitted carriers, with their
-ordinary preconditions and explicit operation selections. A symbolic family is
-not checked by enumerating its widths. Fixed-width operations and width/extrema
-queries require a fixed-width premise; an integer-family premise alone neither
-extends unbounded word operations nor supplies a finite maximum. Domain
-application checks carrier eligibility before forming the value predicate, as
-specified by [generic carrier constraints](generics.md#integer-carrier-constraints).
-
-### Width-family implementation acceptance
-
-Both compiler implementations must preserve this contract through checked
-generic use, published/reloaded Psi and native execution on hosted targets:
-
-- One-bit signed and unsigned values exercise literal fit, extrema, overflow,
-  division/remainder and conversion boundaries, with rejecting controls.
-- A non-byte-width arithmetic customer uses `u13`/`i13` at runtime, including
-  sign-extending shifts and modulo-13 wrapping shift counts, not just packing.
-- A fixed multiword arithmetic customer uses `u65` and `u257`/`i257` for carries,
-  multiplication, division, parameters and results without hidden allocation.
-- One generic width body works at narrow and multiword widths without separate
-  handwritten source implementations. Concrete shorthand and indexed names have
-  identical identity; proved-compatible symbolic widths keep canonical keys.
-- Generic nonzero domains accept signed/unsigned carriers as declared, including
-  unbounded carriers; unsigned-only membership on a signed carrier rejects as
-  an invalid application, not an empty domain. Fake classifiers do not authorize
-  integer operations; value-predicate failures remain distinct.
-- Layout, padding, packed projection and mutable recast handback controls retain
-  value semantics; unsupported foreign ABI or atomic operations reject explicitly.
-- Zero/runtime widths, missing generic premises, out-of-range exact conversion,
-  malformed wide artifacts and oversized resource requests reject before unsafe
-  allocation or truncation. Compare native and Psi results for executable cases.
-
-Genuine unspecified semantic choices discovered during delivery belong in
-`OWNER_QUESTIONS.md` with a concrete example and alternatives. Unsupported
-implementation is work to complete, not permission to invent different rules.
+Carrier-family facts can constrain generic machines and domains, exposing only
+operations common to the admitted carriers with their normal preconditions and
+explicit operation selections. The checker verifies symbolic families directly
+without enumerating widths. Fixed-width operations and width/extrema queries
+require a fixed-width premise; an integer-family premise alone neither enables
+word operations on unbounded integers nor supplies a finite maximum. Domain
+application checks carrier eligibility before forming the value predicate,
+under [generic carrier constraints](generics.md#integer-carrier-constraints).
 
 ## Unbounded computational integers
 
-Named decision: `unbounded-computational-integers`, settled 2026-11-11.
-`i` admits every signed integer and `u` every nonnegative integer, with literals
-such as `7i` and `7u`. They are concrete types, not anonymous numbers, inferred
-finite widths, or placeholders for an unselected storage layout. Their value
-domains and operations do not change when a realization is chosen. An expected
-`i32` result cannot reinterpret `7i` as an `i32` literal.
+`i` holds any signed integer and `u` holds any nonnegative integer, with
+literals like `7i` and `7u`. They are concrete types — not anonymous numbers,
+inferred finite widths, or placeholders for an unchosen layout — and their
+domains and operations never change with realization. An expected `i32` cannot
+reinterpret `7i` as an `i32` literal.
 
 | Operation | `i` | `u` |
 | --- | --- | --- |
@@ -327,176 +288,165 @@ domains and operations do not change when a realization is chosen. An expected
 | `%` | Remainder corresponding to that quotient. | Corresponding nonnegative remainder. |
 | Division or remainder by zero | Must be excluded before formation. | Must be excluded before formation. |
 
-Unary negation on `i` gives the signed result. On `u` it must establish that
-the result remains nonnegative; convert to `i` before requesting a negative
-result. A cast after an invalid subtraction or negation cannot repair it.
+Unary negation on `i` yields the exact signed negation. On `u`, negation must
+prove the result stays nonnegative; convert to `i` first for a negative result.
+A cast after an invalid subtraction or negation cannot fix it.
 
-Core computational arithmetic requires the same typed carrier on both sides;
-an anonymous operand can land in that carrier. Thus `7i + 2` has type `i`,
-while `7i + 2u` and `7i32 + 2i` require an explicit carrier choice.
-Nonintegral anonymous operands cannot land in `i` or `u`. This introduces no
-automatic widening or signed/unsigned arithmetic promotion.
+Computational arithmetic requires matching typed carriers on both sides, while
+an anonymous operand can land in the other side's carrier: `7i + 2` has type
+`i`, whereas `7i + 2u` and `7i32 + 2i` require an explicit carrier choice.
+Non-integral anonymous operands cannot land in `i` or `u`. There is no
+automatic widening or signed/unsigned promotion.
 
 ### Computational conversions
 
-`as i` and `as u` are exact, value-preserving computational conversions.
-Every computational integer can convert to `i`; conversion to `u` requires
-nonnegativity. Conversion from `i` or `u` to a bounded carrier proves the
-destination's range and ordinary validity obligations. These conversions never
-round, truncate, wrap or saturate. Source qualifications and authority retain
-the ordinary [cast rules](domains.md#domain-casts).
+`as i` and `as u` are exact, value-preserving conversions. Any computational
+integer converts to `i`; converting to `u` requires proving nonnegativity.
+Converting from `i` or `u` to a bounded carrier proves destination range and
+ordinary validity. None of these conversions round, truncate, wrap, or
+saturate, and source qualifications and authority obey ordinary
+[cast rules](domains.md#domain-casts).
 
-Converting a bounded value to `i` or `u` removes its finite numerical bound
-without changing subsequent integer computation into rational arithmetic.
-`embed` instead projects a computational integer into mathematical `Int`,
-including unsigned inputs with their nonnegativity facts. It preserves the
-value already computed, not the meaning of operator tokens after projection.
-Direct embedding of bounded integers needs no intermediate `i` or `u`.
-This settlement does not add a general mathematical-to-computational conversion.
-In particular, a cast cannot manufacture an executable computation of an
-arbitrary mathematical value.
+Converting a bounded integer to `i` or `u` removes its finite bound without
+turning integer arithmetic into rational arithmetic. `embed` instead projects a
+computational integer into mathematical `Int` (carrying nonnegativity facts for
+unsigned inputs), preserving the already-computed value without altering later
+operator tokens. Bounded integers embed directly without going through `i` or
+`u`. There is no general mathematical-to-computational conversion: a cast cannot
+manufacture executable computation from an arbitrary mathematical value.
 
 ### Realization and word operations
 
-Admitted static evaluation and specifications use the same numerical meaning.
-Executable uses additionally need an admitted realization and its resource,
-effect, failure, custody and calling contracts. An implementation may use fixed
-storage for a computation only with checked correctness for its admitted inputs;
-it cannot silently narrow `i` or `u`, wrap a result, or approximate with floats.
-Resource exhaustion uses the applicable bounded-evaluation outcome, not a
-different numerical type or meaning.
+Static evaluation and specifications share the same exact numeric meaning.
+Executable uses additionally require an admitted realization with its resource,
+effect, failure, custody, and calling contracts. An implementation may back a
+computation with fixed storage only after proving correctness for all admitted
+inputs — never by silently narrowing `i` or `u`, wrapping, or approximating with
+floats. Resource exhaustion reports the applicable bounded-evaluation outcome
+rather than changing numeric type or meaning.
 
-There is no implicit wrap modulus, finite maximum, or backend-selected width
-for `i` or `u`. Fixed-width rotations, leading-zero counts, complement, shifts
-and policy operators do not automatically extend to them. Unbounded bitwise and
-shift operations need separately specified contracts. Runtime big-integer storage,
-allocation, copying, cleanup and ABI support remain separate delivery work.
-Arbitrary finite widths such as `i200` follow [width-indexed integers](#width-indexed-integers),
-not layouts that redefine the value domain of `i`.
+`i` and `u` have no wrap modulus, finite maximum, or backend-selected width.
+Fixed-width rotations, leading-zero counts, complement, shifts, and policy
+operators do not apply to them; unbounded bitwise and shift operations need
+separate contracts. Arbitrary finite widths like `i200` follow
+[width-indexed integers](#width-indexed-integers), never layouts that redefine
+`i`.
 
 ## Mathematical division
 
-Named decision: `mathematical-exact-division`, settled 2026-11-11.
-Core mathematical `/` on `Nat`, `Int` and `Rat` denotes exact rational division.
-Its result is always `Rat`, including when the particular quotient is integral.
-Each mathematical integer operand is admitted through its checked exact inclusion
-into rational arithmetic. An anonymous operand contributes its completed exact
-rational value directly; it is not first forced into `Int` or `Nat`.
-The divisor must be nonzero before formation, including for symbolic operands.
+Mathematical `/` on `Nat`, `Int`, and `Rat` performs exact rational division
+and always returns `Rat`, even when the quotient happens to be an integer.
+Mathematical integer operands enter through checked exact inclusion into
+rational arithmetic, and anonymous operands contribute their exact rational
+value directly instead of landing in `Int` or `Nat` first. The divisor must be
+proved nonzero before formation, even when symbolic.
 
-Consequently, `embed(7u32) / 2` denotes rational `7/2`, and
-`embed(6u32) / 2` denotes rational `3` with the same result type.
-`embed(7u32) / 0.5` denotes rational `14`. Neither an expected integer result
-nor a proof context selects truncating division. Computational-to-mathematical
-crossings remain explicit through `embed`.
+Thus `embed(7u32) / 2` equals rational `7/2`, `embed(6u32) / 2` equals rational
+`3` (still typed `Rat`), and `embed(7u32) / 0.5` equals rational `14`. Neither
+an expected integer type nor a proof context turns mathematical `/` into
+truncation, and computational-to-mathematical crossings stay explicit via
+`embed`.
 
-This specifies `/`'s operand combinations, not a universal promotion system.
-Other mathematical operators, parameters, fields, generic applications and
-branch joins follow their declared signatures. Unsupported combinations reject;
-checking must not invent an inclusion or retry a different arithmetic meaning.
-An already typed `Rat` retains its type through folding and needs explicit
-value-preserving narrowing before an integer-only use, even when known integral.
-Such narrowing proves integrality, and nonnegativity for `Nat`; its focused
-public API and broader mathematical conversions are separate from this decision.
+This rule governs `/` alone, not a general promotion system. Other mathematical
+operators, parameters, fields, generic arguments, and branch joins follow their
+declared signatures; unsupported combinations reject without inventing
+inclusions or retrying another arithmetic meaning. A typed `Rat` keeps its type
+through folding and requires explicit exact narrowing before any integer-only
+use, even when known integral (proving integrality, plus nonnegativity for
+`Nat`).
 
-The rational interface must have one source-visible `Rat` type, exact denotation,
-checked integer inclusions and stable result types. This does not select a
-primitive rational carrier, normalize a library representation by compiler fiat,
-or approve a full constructor/accessor API. Representation invariants, quotient
-versus canonical-record design and correspondence with the existing library
-`Rat` require their own checked account. There is no implicit runtime rational
-materialization or unchecked bridge to the library's `IntPair` representation.
+The rational interface provides one source-visible `Rat` type with exact
+semantics, checked integer inclusions, and stable result types. There is no
+compiler-fiat normalization of a library representation, no implicit runtime
+rational materialization, and no unchecked bridge to `IntPair`.
 
 ## Literal landing and destinations
 
-A suffixed integer or float literal retains its chosen carrier or format through
-storage, call arguments, terminal transfers, and returns. An incompatible
-destination rejects rather than erasing the suffix. Anonymous numeric arguments
-land at the selected explicit parameter; an implicit receiver does not shift that
-pairing. Anonymous calculations retain exact rational intermediates until their
-destination checks the completed value.
+A suffixed integer or float literal keeps its chosen carrier or format across
+storage, call arguments, terminal transfers, and returns; incompatible
+destinations reject instead of erasing the suffix. Anonymous numeric arguments
+land at the explicit parameter they fill, unaffected by any implicit receiver.
+Anonymous arithmetic keeps exact rational intermediates until a destination
+checks the completed value.
 
-A [local annotation](ownership.md#local-type-annotations) gives a numeric
-initializer its destination. Both `let count: u8 = 5;` and
-`let count: u8 = 5u8;` are valid. `let count = 5u8;` is missing its type.
-A named constant may take its carrier from a typed initializer such as
-`const limit = 5u8;`. A wholly anonymous constant initializer such as
-`const limit = 2 + 3;` requires an annotated destination. Later uses never
-choose the declaration's type.
+A [local annotation](ownership.md#local-type-annotations) supplies a numeric
+initializer's destination: both `let count: u8 = 5;` and
+`let count: u8 = 5u8;` are valid, while `let count = 5u8;` is missing its type.
+A named constant can take its carrier from a typed initializer like
+`const limit = 5u8;`, whereas an anonymous initializer like
+`const limit = 2 + 3;` requires an explicit type annotation. Later uses never
+choose a declaration's type.
 
-Landing selects a carrier and never a domain. A literal bound for a qualified
-destination is cast like any other value, as in `5 as +Km`, under
+Landing picks a carrier, never a domain. Cast literals for qualified
+destinations like any other value — such as `5 as +Km` — under
 [literals and expected types](domains.md#literals-and-expected-types).
 
-Decimal literals and wholly anonymous arithmetic denote exact rationals.
-Anonymous integer-literal division is rational division, not truncation:
-the destination checks or rounds the completed value, never selects its
-intermediate operations. Float landing rounds once to the selected format;
+Decimal literals and wholly anonymous arithmetic represent exact rationals, so
+anonymous integer-literal division is rational division rather than truncation:
+the destination checks or rounds the finished value without changing
+intermediate operations. Float landing rounds once to the chosen format;
 computational integer landing requires an integral result, destination range
-where bounded, and explicit `as` when acknowledging fractional intermediates.
-Mathematical integer landing requires final integrality and nonnegativity for
-`Nat`, without that acknowledgment. An already typed operand selects its
-operation's declared admission rules: computational arithmetic lands an anonymous
-peer in its carrier, while mathematical `/` admits its exact rational value.
-This introduces no runtime rational arithmetic.
+when bounded, and explicit `as` if any intermediate was fractional;
+mathematical integer landing requires final integrality (and nonnegativity for
+`Nat`) without that acknowledgment. An already-typed operand applies its
+operator's rules: computational arithmetic lands an anonymous peer in its
+carrier, whereas mathematical `/` takes its exact rational value. None of this
+introduces runtime rational arithmetic.
 
-Landed `f32` and `f64` values do not implicitly change format at scalar
-destinations. Named values, fields, indexes, call results, and cast outputs retain
-their types. A binary result uses the selected operator's result type, not a
-guess from operand formats. Explicit casts remain conversion boundaries.
+Landed `f32` and `f64` values never implicitly change format at scalar
+destinations. Named values, fields, indexes, call results, and cast outputs
+keep their types, and binary results take the selected operator's return type
+rather than guessing from operands. Explicit casts remain conversion
+boundaries.
 
-Builtin remainder requires integer operand meaning before folding or destination
-checking. A wholly anonymous numeric tree does not acquire that meaning from a
-destination, including when an intermediate division is fractional. Retained
-range bounds and contract expressions obey the same formation requirement.
-Declared operators and proof-level mathematical terms retain their own rules.
+Builtin remainder requires integer operand meaning before folding or
+destination checking. A wholly anonymous expression never gets that meaning
+from its destination, even when an intermediate division is fractional; range
+bounds and contract expressions follow the same rule. Declared operators and
+proof-level mathematical terms keep their own rules.
 
-Landing chooses a semantic type once, independently of storage realization.
-A suffix lands its literal at that
-occurrence; a contract comparison obtains its destination from a typed operand
-or the owning callable's declared result, not a verifier guess. Parentheses,
-constant folding, and evaluation during compilation do not move the landing
-boundary. Ordinary machine parameters remain landing boundaries even during
-semantic evaluation. No fold may make a landed value anonymous again.
+Landing picks a semantic type once, independently of layout. A suffix lands its
+literal immediately; a contract comparison gets its destination from a typed
+operand or the callable's declared result, never a verifier guess. Parentheses,
+constant folding, and compile-time evaluation never shift the landing boundary,
+ordinary machine parameters stay landing boundaries during semantic evaluation,
+and folding never turns a landed value anonymous again.
 
-An evaluator's internal exact rational can use an unbounded numerator and
-positive denominator, with common factors removed and zero represented by `0/1`.
-That does not specify the source-visible `Rat` representation. Nested arithmetic
-needs no nested rational carrier or runtime rational evaluator. Anonymous division
-by zero has no numeric value, including in proofs or comparisons. No destination
-policy supplies one. Nor can a Saturating, Wrapping, or Trapping destination
-truncate an anonymous fraction or repair an out-of-range initial value.
+An evaluator may represent internal exact rationals as reduced fractions with
+unbounded numerator, positive denominator, and zero as `0/1`, without fixing
+the source-visible `Rat` layout or needing nested/runtime rational carriers.
+Anonymous division by zero has no numeric value anywhere (including proofs and
+comparisons), and no destination policy — Saturating, Wrapping, or Trapping —
+can invent one, truncate an anonymous fraction, or rescue an out-of-range
+initial value.
 
 ### Fractional-intermediate diagnostics
 
-Integer landing of a fractional final value rejects with its exact value and
-destination type. The diagnostic explains that typing a computational integer
-operand requests integer quotient; typing only the destination does not.
+Landing a fractional final value into an integer rejects with the exact value
+and destination type, explaining that typing a computational integer operand
+requests integer division while typing only the destination does not.
 
-Named decision: `explicit-landing-proof-int-peer`, settled 2026-11-11.
-An authored anonymous calculation with a fractional intermediate rejects at an
-implicit computational integer landing, including `i` and `u`, even when its
-final value is integral and fits any bounded destination.
-The diagnostic identifies the fractional origin, exact final value and integer
-destination. Suggest `as` around the complete anonymous expression to request
-exact mathematical evaluation followed by integer landing, or typing an operand
-if integer arithmetic was intended. A destination annotation alone does not
-acknowledge the fractional intermediate.
+An anonymous calculation containing a fractional intermediate rejects at an
+implicit computational integer landing (including `i` and `u`) even when the
+final value is an in-range integer. The diagnostic names the fractional origin,
+exact final value, and integer destination, suggesting `as` around the full
+anonymous expression for exact math followed by integer landing, or typing an
+operand for integer arithmetic. A destination annotation alone never
+acknowledges the fractional intermediate.
 
-Mathematical `Int` and `Nat` destinations instead accept an anonymous expression
-whose final exact value is integral, with nonnegativity additionally required for
-`Nat`. Fractional history does not require acknowledgment there. This follows
-the destination type wherever mathematical terms are admitted, not the presence
-of `ensures`. Already typed rationals still require explicit exact narrowing.
+Mathematical `Int` and `Nat` destinations accept any anonymous expression whose
+final exact value is integral (and nonnegative for `Nat`), with no
+acknowledgment needed for fractional intermediates. This depends on the
+destination type wherever mathematical terms appear, not on `ensures`. Typed
+rationals still require explicit exact narrowing.
 
-`as T` applied to an anonymous expression, with a computational integer destination `T`,
-explicitly lands its complete operand. Evaluate that operand as exact anonymous
-arithmetic, then prove final integrality, representability and the target's
-ordinary predicate and authority obligations. Fractional intermediates inside
-that operand are acknowledged; the cast neither truncates nor retroactively
-types them. It cannot repair division by zero, a fractional final value or an
-out-of-range result. A carrier cast that also adds domains, such as
-`as u32 +Small`, obeys the same rule.
+Applying `as T` (for a computational integer `T`) to an anonymous expression
+explicitly lands its full operand: the compiler evaluates that operand with
+exact rational math, then checks final integrality, range, and target predicate
+and authority obligations. Fractional intermediates inside that operand are
+acknowledged without truncating or retroactively typing them, and the cast
+cannot repair division by zero, a fractional final value, or overflow. Carrier
+casts that also add domains, such as `as u32 +Small`, obey the same rule.
 
 ```omega
 let implicit: u32 = (5 / 2) * 2;          // Reject: explicit landing required.
@@ -506,79 +456,77 @@ let fractional: u32 = (5 / 2) as u32;    // Reject: 5/2 is not integral.
 let overflow: u8 = (256 / 2 * 2) as u8;  // Reject: 256 is out of range.
 ```
 
-An acknowledgement covers only the cast's operand. `as` binds more tightly
-than multiplication: `(5 / 2) * 2 as u32` casts only `2`, so multiplication
-requires `5/2` to land as `u32` and rejects. Parenthesize the entire anonymous
-calculation when that is what should land. A cast around an enclosing result
-does not bypass earlier landing boundaries at machine arguments or typed
-operations, nor make already-typed values anonymous again.
+Acknowledgment applies only to the cast's direct operand. Because `as` binds
+tighter than multiplication, `(5 / 2) * 2 as u32` casts only `2`, forcing
+`5/2` to land as `u32` and rejecting; parenthesize the whole anonymous
+expression instead. An outer cast neither bypasses earlier landing boundaries
+at machine arguments or typed operators nor turns typed values anonymous again.
 
-The trigger at a computational landing is an actual fractional intermediate, not comparison with a
-hypothetical truncating evaluation. Retain its source origin through
-simplification: cancellation cannot erase the acknowledgement requirement.
-Decimal spelling grants no exemption; `5` and `5.0` denote the same number.
-Already-typed integer division and floating landing do not trigger this rule.
-Existing exact carrier coercions retain their rules. This is an admission
-error, with no warning-suppression escape. Once admitted, the resulting value
-has ordinary typed identity: fractional source history is an admission obligation,
-not an extra component of integer identity or downstream arithmetic.
+What triggers the rule at computational landing is an actual fractional
+intermediate, not comparison with hypothetical truncating evaluation.
+Simplification keeps its source origin so algebraic cancellation never erases
+the requirement. Decimal spelling gives no exemption (`5` and `5.0` are the
+same number). Typed integer division and float landing do not trigger it, and
+exact carrier coercions keep their rules. This is a hard admission error with
+no warning-suppression escape. Once accepted, the result is an ordinary typed
+integer: fractional history never becomes part of integer identity or later
+arithmetic.
 
 ## Arithmetic and comparisons
 
-An operation's selected declaration, operand carriers, and arithmetic policy
-determine its meaning. Matching a token is insufficient to use builtin arithmetic
-or order laws. A negated guard retains the original operator selection before
-deriving a consequence; integer order complements are not IEEE float laws.
-An early const-argument normalizer retains an application whose operator
-selection is unresolved rather than folding it with the token's builtin meaning.
-Retention does not establish support for later const evaluation.
+An operation's meaning comes from its resolved declaration, operand carriers,
+and arithmetic policy — matching an operator token alone never licenses builtin
+arithmetic or order laws. A negated guard keeps the original operator selection
+before deriving consequences, since integer order complements do not hold for
+IEEE floats. Early const-argument normalization keeps unresolved operator
+applications intact instead of folding them as builtins, without promising
+later const evaluation.
 
-Every Exact operation owes its own representability proof in its actual carrier,
-including unsigned values beyond a signed analysis window. A safe final result,
-mathematical substitution, or unknown analysis endpoint cannot excuse an unsafe
-intermediate. Wrapping loop updates need an independent no-wrap proof before
-monotonicity can be inferred; the proposed descent cannot supply its own premise.
+Every Exact operation must prove its own representability in its carrier,
+including unsigned values outside a signed analysis range. Neither a safe final
+result, mathematical substitution, nor an unknown analysis bound excuses an
+unsafe intermediate. Wrapping loop updates need an independent no-wrap proof
+before inferring monotonicity; a proposed descent cannot prove its own premise.
 Runtime signed remainder is not mathematical Euclidean modulo.
 
-There is no implicit widening: arithmetic in `u8` must fit `u8` under Exact;
-use an explicit exact conversion to request a wider carrier. Each node produces
-its declared-width policy result before its parent consumes it. Wrapping reduces
-at that node, Saturating clamps there, and Trapping takes its executable failure
-route there. A proved overflow in an already-landed Trapping operation is still
-a runtime trap, not an Exact-style compile error; a demanded semantic-evaluation
-result separately requires [invocation admission](evaluation.md#invocation-admission).
+There is no implicit widening: Exact arithmetic in `u8` must fit `u8`, and
+widening requires an explicit exact conversion. Each node applies its own
+policy at its declared width before its parent sees the result — Wrapping
+reduces there, Saturating clamps there, and Trapping traps there. A proved
+overflow inside an already-landed Trapping operation remains a runtime trap,
+not an Exact compile error, while demanded compile-time evaluation separately
+checks [invocation admission](evaluation.md#invocation-admission).
 
-Adding and removing a policy domain are written [domain casts](domains.md#domain-casts)
-and change future operations, not existing payloads. A bare binding cannot
-receive a Wrapping value without `as -Wrapping`.
-After that removal, Exact operations act on the actual stored
-value, not a mathematical pre-wrap result. A machine naming no arithmetic policy
-publishes Exact; a caller-selectable policy must occur in its contract. The
-generic spelling for that choice remains unsettled. Omission does not choose a
-weaker policy, and incompatible policies do not mix implicitly. A
-[policy operator](#policy-operators) selects its policy for that one operation
-and leaves its operands and result unqualified.
-Exact as the plain-operation default does not restrict a plain value to Exact
-operations: a [declared mixed policy-domain overload](#policy-domains) may
-explicitly accept that plain type without converting or qualifying the input.
+Adding or removing a policy domain uses a
+[domain cast](domains.md#domain-casts) and affects future operations without
+changing existing payloads. A bare binding cannot accept a Wrapping value
+without `as -Wrapping`, after which Exact operations act on the actual stored
+value rather than a mathematical pre-wrap value. A machine naming no policy
+publishes Exact; caller-selectable policies must appear in the contract.
+Omitting a policy never picks a weaker
+one, and incompatible policies never mix implicitly. A
+[policy operator](#policy-operators) selects a policy for one operation and
+leaves operands and result unqualified. Having Exact as the default for plain
+operations does not confine plain values to Exact: a
+[declared mixed policy-domain overload](#policy-domains) can accept a plain
+operand without converting or qualifying it.
 
 ### Integer equality and order
 
-Builtin computational-integer comparisons, including `i` and `u`, use exact
-mathematical integer values (`mixed-integer-comparison`). The operands may differ in width, signedness, or
-both. `<`, `<=`, `>`, `>=`, `==`, and `!=` apply the corresponding integer
-relation to those values and return `bool`. They require no common operand
-carrier, implicit cast, or representability of either value in the other
-operand's carrier. Equality here is value equality, not type equality.
-For two operands of the same builtin integer type, proof
-of a true `==` and proof of their typed identity imply one another under the
+Builtin comparisons on computational integers — including `i` and `u` — compare
+exact mathematical integer values. Operands may
+differ in width, signedness, or both. `<`, `<=`, `>`, `>=`, `==`, and `!=` test
+that exact relation and return `bool` with no common carrier, implicit cast, or
+cross-carrier representability requirement. Equality here compares values, not
+types; for two operands of the same builtin integer type, proving `==` true and
+proving typed identity imply each other under the
 [equality bridge](../proofs/contracts.md#equality-bridges-and-comparison-facts).
 
-Each carrier's range is target-independent: `u32` denotes integers from zero
-through `2^32 - 1`, and `i32` from `-2^31` through `2^31 - 1`, on every target.
-Register width, bit patterns, padding, sign/zero extension, and host-language
-promotion rules do not define comparison meaning. In particular, a negative
-signed value remains negative when compared with an unsigned value.
+Carrier ranges are target-independent: `u32` spans `0` through `2^32 - 1` and
+`i32` spans `-2^31` through `2^31 - 1` on every target. Register width, bit
+patterns, padding, sign/zero extension, and C-style promotion never govern
+comparisons — a negative signed value stays negative when compared against an
+unsigned value.
 
 | Left operand | Right operand | `<` | `==` | `>` |
 | --- | --- | --- | --- | --- |
@@ -587,60 +535,56 @@ signed value remains negative when compared with an unsigned value.
 | `0` of type `i8` | `0` of type `u64` | false | true | false |
 | `9223372036854775807` of type `i64` | `18446744073709551615` of type `u64` | true | false | false |
 
-`<=`, `>=`, and `!=` follow the same total integer order and equality. The
-comparison itself is total for admitted integer operands; forming either operand
-still owes its own operation and validity obligations. Already-typed operands
-retain their types; anonymous operands keep the existing literal-landing rules.
-This adds neither implicit arithmetic widening nor conversion at assignments,
-arguments, or returns. It applies to unqualified operands under the
-[operand rule](domains.md#operands): a qualified operand uses a comparison
-declared for its exact type or is cast first. It does not override a selected
-domain/user operation or grant mixed float, address, or Boolean comparisons.
-Arithmetic policies govern computation of the operands, not a reinterpretation
-of their resulting values when builtin integer comparison is selected.
-This does not implicitly embed a computational operand for comparison with a
-mathematical operand; that crossing remains explicit.
+`<=`, `>=`, and `!=` obey the same exact integer order and equality. The
+comparison itself is total for admitted integer operands, while forming each
+operand still checks its own obligations. Typed operands keep their types and
+anonymous operands follow normal literal landing. This adds no implicit
+arithmetic widening or conversion at assignments, calls, or returns. Under the
+[operand rule](domains.md#operands), it applies only to unqualified operands:
+qualified operands resolve a declared comparison or cast first. It never
+overrides a user/domain operator or permits mixed float, address, or Boolean
+comparisons. Arithmetic policies govern how operands are computed, never
+reinterpreting their resulting values during comparison, and computational
+operands never implicitly embed for comparison with mathematical operands.
 
-Contracts, constant evaluation, checked and Terminal interpretation, optimization,
-and native execution must use this same relation. Terminal normalization and
-target realization implement it; neither may substitute an unsigned promotion
-or reject source operands merely because their integer carriers differ. Operand
-evaluation keeps the ordinary order and once-only behavior. Source-independent
-verification retains the exact operand subjects, carriers, relation and polarity.
+Contracts, constant evaluation, checked and Terminal interpretation,
+optimization, and native execution all share this exact relation. Terminal
+normalization and native lowering implement it directly without substituting
+unsigned promotion or rejecting mismatched integer carriers. Operands evaluate
+in ordinary order, once each, and source-independent verification keeps the
+exact operand subjects, carriers, relation, and polarity.
 
-For a signed index, `index < length` establishes only an upper bound: negative
-integers also satisfy it when `length` is nonnegative. Indexing separately needs
+For a signed index, `index < length` gives only an upper bound since negative
+values also satisfy it when `length` is nonnegative; indexing separately needs
 `0 <= index` under [collection bounds](#collection-bounds).
 
 ### Overflow policies
 
-Exact, Wrapping, Saturating, and Trapping are distinct operation policies.
-Wrapping reduces representable-range overflow modulo the selected carrier;
-Saturating clamps it to carrier bounds; Trapping uses the primitive's exact
-crash predicate. An overflow policy does not invent a result for undefined
-operands such as an integer zero divisor. A type may carry any number of value
-qualifications but at most one arithmetic policy. Which operator a qualified
-operand selects follows [exact operator matching](domains.md#semantic-roles-and-operators).
+Exact, Wrapping, Saturating, and Trapping are distinct policies. Wrapping
+reduces overflow modulo the carrier, Saturating clamps to carrier bounds, and
+Trapping triggers the primitive's exact crash predicate. No overflow policy
+invents a result for undefined inputs like division by zero. A type may carry
+any number of value qualifications but at most one arithmetic policy. Qualified
+operands resolve operators under
+[exact operator matching](domains.md#semantic-roles-and-operators).
 
-Trapping's language contract is settled — the executable operation owns its
-crash site under the primitive's exact predicate. Terminal carries it as one
+For Trapping, each executable operation owns its crash site
+under the primitive's exact predicate. Terminal Psi represents it as one
 `TrappingInteger` operation per primitive (add, subtract, multiply, divide,
-remainder, shift left, shift right, conversion) that is its own `Trap` site;
-the [observation profile](../terminal-psi/observations.md) records that site
-in its operation-crash group with the exact primitive denotation, never as a
-fabricated edge or boundary route. The trap predicates are the settled
-integer-policy catalog rows: result outside the carrier, a zero divisor or
-signed `MIN / -1` (including `MIN % -1`), and a shift count outside
-`0..width`; a conversion traps when the value is not representable.
-Checking, verification, interpretation, and realization preserve the
-operation's exact denotation, cause, and path-conditioned site.
+remainder, shift left, shift right, conversion) that is its own `Trap` site,
+recorded in the [observation profile](../terminal-psi/observations.md)'s
+operation-crash group with the exact primitive denotation rather than a
+fabricated edge. Trap predicates cover: result outside the
+carrier, zero divisor, signed `MIN / -1` (including `MIN % -1`), shift count
+outside `0..width`, or unrepresentable conversion. Checking, verification,
+interpretation, and lowering preserve exact denotation, cause, and
+path-conditioned site.
 
 ### Policy operators
 
-Named decision: `operation-arithmetic-policy`, settled 2026-11-09. A policy can
-be chosen at one operation instead of on a binding's type. Each integer
-arithmetic and shift operator has three suffixed forms, and the bare operator
-stays Exact:
+Code can choose a policy on one operation instead of on a binding's type. Each
+integer arithmetic and shift operator has three suffixed forms while the bare
+operator stays Exact:
 
 - Wrapping: `+%`, `-%`, `*%`, `/%`, `%%`, `<<%`, `>>%`
 - Saturating: `+|`, `-|`, `*|`, `/|`, `%|`, `<<|`, `>>|`
@@ -652,76 +596,66 @@ let mixed: u32 = hash *% 31;       // reduces modulo 2^32
 let raised: u8 = level +| step;    // clamps to 0..=255
 ```
 
-A suffixed operator applies its policy's rule for that primitive at that node:
-the overflow rule above, the [quotient and remainder](#integer-quotient-and-remainder)
-rule and the [shift-count](#shift-counts) rule. It has no other meaning, and no
-binding's qualification selects or changes it. `a +% b` on two `u32` values is
-exactly what `+` means for two `u32 in Wrapping` operands, and likewise for
-every form.
+Each suffixed operator applies its policy's overflow,
+[quotient/remainder](#integer-quotient-and-remainder), and
+[shift-count](#shift-counts) rules at that node alone, unaffected by binding
+qualifications: `a +% b` on two `u32` values means the same as `+` on two
+`u32 in Wrapping` operands.
 
-Both operands have the same fixed-integer carrier under the Exact operator's
-operand rules; a shift's count keeps its own. At least one operand must already
-be integer-typed and the other lands to that carrier. A wholly anonymous tree
-rejects, because it has no carrier to wrap, clamp or trap at. Both operands are
-unqualified, as for every builtin operator under the
-[operand rule](domains.md#operands). A suffixed operator neither consults nor
-strips a domain, so an operand carrying any domain is first cast, as in
-`(distance as -Km) +% step`. The
-result is the bare carrier with no policy qualification, so the next operation
-is Exact unless it names a policy itself.
+Both operands share the same fixed-integer carrier under Exact operand rules
+(shifts keep their own count rule). At least one operand must already be
+integer-typed so the other can land; wholly anonymous expressions reject
+because they have no carrier. Under the [operand rule](domains.md#operands),
+both operands must be unqualified — suffixed operators neither inspect nor
+strip domains, so cast qualified operands first, as in
+`(distance as -Km) +% step`. The result is the bare carrier with no policy
+domain, so the next bare operation is Exact.
 
-A `%` or `|` form is total over its overflow case and adds no crash site. Like
-its policy, it does not license a zero divisor, and a `|` shift still owes the
-Exact count proof.
+`%` and `|` forms handle overflow totally and add no crash site, but still
+require a nonzero divisor, and `|` shifts still require the Exact count proof.
 
-A `!` form is a Trapping operation. It is its own `Trap` site under the
-primitive's predicate above, including a zero divisor and an out-of-range shift
-count, and it contributes that route to its machine's
-[crash contract](effects.md#guarded-crashes) like any other Trapping operation.
-Path facts that disprove the predicate remove the route. On normal return the
-result equals the operation-specific mathematical denotation of the unsuffixed
-primitive, and that equality is an established fact about the result. Integer
-division uses truncating quotient, not mathematical rational `/`; see the
-[proof correspondence](../proofs/contracts.md#total-arithmetic).
+`!` forms are Trapping operations: each is its own `Trap` site under the
+primitive's predicate (including zero divisor and out-of-range shift count) and
+contributes that route to the machine's
+[crash contract](effects.md#guarded-crashes). Path facts disproving the trap
+predicate eliminate the route. On normal return, the result equals the exact
+mathematical result of the unsuffixed primitive (with truncating integer
+quotient rather than mathematical rational `/`; see
+[proof correspondence](../proofs/contracts.md#total-arithmetic)), and that
+equality becomes a live fact.
 
-The suffixed forms are compiler-owned integer primitives. A `machine`
-declaration cannot bind one, floats have no suffixed forms, and no
-compound-assignment spelling is introduced.
-[Operator declarations](expressions.md#operator-declarations) owns their lexical
-rules.
+Suffixed forms are compiler-owned integer primitives: `machine` declarations
+cannot bind them, floats have none, and there are no compound-assignment forms.
+[Operator declarations](expressions.md#operator-declarations) define their
+lexical rules.
 
 #### Policy domains
 
-Named decision: `policy-operator-plain-operand`, confirmed 2026-11-13.
-Named decision: `policy-bitwise-and-shift-counts`, ratified 2026-11-16.
+Core declares `Wrapping`, `Saturating`, and `Trapping` as ordinary domains. To
+use one from another file, import its module and qualify it through that alias
+under [ordinary import rules](modules.md#foreign-attached-declaration-paths).
+Bare domain names must resolve in scope; unresolved names reject even if they
+match a core policy's spelling. Short names below stand for the core
+declarations.
 
-Core declares `Wrapping`, `Saturating` and `Trapping` as ordinary domains.
-To name one from another file, import its declaring file and qualify the domain
-through that alias under the [ordinary import rules](modules.md#foreign-attached-declaration-paths).
-A bare domain name must resolve in its own scope. An unresolved name is an
-error, including when it has the same spelling as a core policy. The short
-policy names in the signatures below stand for the corresponding core declarations.
+For every fixed integer carrier, core declares unsuffixed arithmetic
+(`+`, `-`, `*`, `/`, `%`) for two qualified operands and for one qualified
+operand with one plain operand of the same carrier in either order, so
+`counter + 1` needs no cast. Each overload removes the domain, runs the
+matching suffixed primitive, and re-applies the domain to its result. Core
+declares comparisons for the same shapes, comparing stored values and returning
+`bool`. `Trapping` arithmetic and shift overloads publish `crashes? Trap`,
+whereas comparisons and bitwise operators have no crash routes.
 
-For each fixed integer carrier, core declares each unsuffixed
-arithmetic operator (`+`, `-`, `*`, `/`, `%`) for two operands carrying the
-domain and for one such operand with a plain operand of the same carrier in
-either order, so `counter + 1` needs no cast. The operator is the corresponding suffixed
-operation on the operands with the domain removed, and its result carries the
-same domain. Core declares the comparisons for the same operand shapes; they
-compare the stored values and return `bool`. Arithmetic and shift overloads
-whose selected policy is `Trapping` publish `crashes? Trap`; comparisons and
-bitwise operations have no crash routes. The float policy rows are unchanged.
+The plain operand can be any expression — literal, local, parameter, field, or
+call result. For addition on fixed carrier `T`, each policy domain `D` provides
+`(T in D, T in D)`, `(T in D, T)`, and `(T, T in D)`, all returning `T in D`,
+while plain-plus-plain stays Exact returning `T`. Mixed comparisons return
+`bool` over stored values.
 
-The plain operand may be a landed literal, local, parameter, field projection
-or call result. Its expression form does not change overload eligibility.
-For addition on a fixed carrier `T`, each policy domain `D` supplies signatures
-for `(T in D, T in D)`, `(T in D, T)` and `(T, T in D)`, returning `T in D`.
-Plain-plus-plain remains Exact and returns plain `T`. The mixed comparison
-signatures instead return `bool` and compare the stored values.
-
-Core also declares the fixed-width integer bitwise operators for these shapes.
-Here `D` stands for each of the three core policy domains; it introduces no
-generic-policy syntax.
+Core also declares fixed-width integer bitwise operators for these shapes (`D`
+stands for each of the three core policies without introducing generic-policy
+syntax):
 
 | Operators | Operand types | Result |
 | --- | --- | --- |
@@ -730,18 +664,16 @@ generic-policy syntax.
 | `&`, `\|`, `^` | `(T, T in D)` | `T in D` |
 | `~` | `(T in D)` | `T in D` |
 
-Each bitwise implementation explicitly removes any parameter policy
-qualification, applies the ordinary bitwise primitive and establishes the
-result's same policy. The bits follow the [fixed-width bitwise rules](#shift-counts).
-The operation itself adds no overflow obligation or crash condition, including
-on `Trapping` values. Computing an operand still owes that expression's own
+Each bitwise overload strips the parameter's policy, runs the ordinary bitwise
+primitive under the [fixed-width bitwise rules](#shift-counts), and re-applies
+the policy to the result. Bitwise operations never overflow or trap, even on
+`Trapping` values, though evaluating their operands still checks operand
 obligations and may trap.
 
 Unsuffixed `<<` and `>>` declarations are asymmetric. For every admitted
-integer count carrier `U`, each shifted-value row below has all four count
-signatures: `U`, `U in Wrapping`, `U in Saturating` and `U in Trapping`. The
-count need not match the value's width or signedness. These are all sixteen combinations,
-including differently qualified operands and a plain value with a qualified count.
+integer count carrier `U` (regardless of width or signedness), each shifted
+value below has all four count signatures — `U`, `U in Wrapping`,
+`U in Saturating`, and `U in Trapping` — giving all sixteen combinations:
 
 | Shifted value | Shift policy | Result |
 | --- | --- | --- |
@@ -750,59 +682,56 @@ including differently qualified operands and a plain value with a qualified coun
 | `T in Saturating` | Saturating | `T in Saturating` |
 | `T in Trapping` | Trapping | `T in Trapping` |
 
-The selected declaration explicitly removes each parameter's named policy,
-uses the shifted value's Exact or suffixed shift, and establishes the declared
-result qualification. The count supplies its stored integer value. Its policy
-neither selects shift behavior nor transfers to the result; it supplies no
-proof that the count is in range. The [count laws](#shift-counts) and left-shift
-result obligations remain unchanged. For example, with a `u64 in Wrapping`
-count storing `33`, `1u32 << count` fails the Exact count obligation, while
-`(1u32 as +Wrapping) << count` returns `2` with type `u32 in Wrapping`.
+Each overload strips both parameter policies, applies the shifted value's Exact
+or suffixed shift, and re-applies the result's policy. The count contributes
+only its stored integer value: its policy never selects shift behavior, never
+propagates to the result, and never proves the count is in range. The
+[count laws](#shift-counts) and left-shift representability obligations still
+apply. For example, with a `u64 in Wrapping` count holding `33`,
+`1u32 << count` fails the Exact count check, while
+`(1u32 as +Wrapping) << count` returns `2` of type `u32 in Wrapping`.
 
-This is exact matching of declared parameter types, not implicit conversion or
-a rule that one operand's policy wins. The selected implementation explicitly
-removes qualifications where needed, uses its chosen primitive operation and
-establishes the declared result qualifications. The caller's plain input stays
-plain. Core supplies no mixed-policy overload for arithmetic, comparisons or
-binary bitwise operations. Additional qualifications and carrier combinations
-outside the declared signatures require a fitting declaration or an explicit
-source conversion/cast, never an inferred one. In particular, a count carrying
-`Wrapping & SomeOtherDomain` matches none of the four count signatures.
+All of this is exact parameter matching, never implicit conversion or a
+"winning policy" rule: the caller's plain input stays plain, and core provides
+no mixed-policy overloads for arithmetic, comparisons, or binary bitwise
+operations. Extra domains or other carrier combinations require a matching
+declaration or an explicit cast/conversion — a count typed
+`Wrapping & SomeOtherDomain` matches none of the four count overloads.
 
-Selection is local to each operation. With `hash` of type `u32 in Wrapping`
-and `byte` of type `u32`, `hash + (byte + 1)` selects Exact for the inner
-addition and Wrapping for the outer addition. The inner result must fit;
-the outer policy cannot relax that obligation. Writing `byte +% 1` explicitly
-selects wrapping for the inner operation and still produces a plain `u32`.
+Selection is local to each operator. With `hash` of type `u32 in Wrapping` and
+`byte` of type `u32`, `hash + (byte + 1)` uses Exact for `byte + 1` and
+Wrapping for the outer addition; the inner sum must fit `u32`, and the outer
+policy cannot relax it. Writing `byte +% 1` wraps the inner sum and still
+returns plain `u32`.
 
-These are ordinary declarations under
-[exact operator matching](domains.md#semantic-roles-and-operators). An operand
-that also carries another domain, such as `u32 in Km & Wrapping`, matches none
-of them. A policy domain is added and removed only by a
-[domain cast](domains.md#domain-casts), like every other domain.
+These overloads obey
+[exact operator matching](domains.md#semantic-roles-and-operators), so an
+operand carrying an extra domain like `u32 in Km & Wrapping` matches none of
+them. Add or remove policy domains only through a
+[domain cast](domains.md#domain-casts).
 
-Use a suffixed operator when one operation needs a policy. A qualified binding
-selects its policy for arithmetic and when it is the shifted value; using it as
-a count changes no other value's policy. `as -Wrapping` explicitly removes that
-domain. A `Trapping` qualification in particular says nothing about the
-value it qualifies: a returned Trapping result is the exact value.
+Prefer a suffixed operator when only one operation needs a policy. A qualified
+binding drives arithmetic and shifts where it is the shifted value, whereas
+using it as a shift count changes no other value's policy. `as -Wrapping`
+removes the domain explicitly. A `Trapping` qualification says nothing about
+the stored value itself — a returned Trapping value is always the exact result.
 
 ### Integer quotient and remainder
 
-Builtin `%` needs at least one already-integer-typed operand. The other operand
-lands to the required integer type; a fractional operand rejects. A destination
-annotation, proof context, positive operands, or known zero remainder cannot
-type an anonymous `%`. Its diagnostic requests a typed operand using supported
-source spelling, not a destination annotation or hypothetical Euclidean helper.
-Already-typed incompatible operands retain ordinary resolution rules.
+Builtin `%` requires at least one integer-typed operand so the other lands to
+that integer type; fractional operands reject. Destination annotations, proof
+contexts, positive operands, or known zero remainders never type an anonymous
+`%`. Its diagnostic asks for a typed operand in valid source syntax, not a
+destination annotation or a nonexistent Euclidean helper. Already-typed
+incompatible operands follow normal resolution rules.
 
-Computational `/` on bounded integers and `i`/`u` denotes truncating quotient.
-Mathematical `/` instead follows [exact division](#mathematical-division).
-Integer quotient and remainder remain explicitly available on mathematical
-integers through `|integer|::quotient` and `|integer|::remainder`. Their contracts
-use integer operands, require a nonzero divisor, and preserve the rounding
-convention below; their checked mathematical API is distinct from runtime
-realization. For nonzero divisor `b`, quotient `q` and remainder `r` obey:
+Computational `/` on bounded integers and `i`/`u` computes truncating quotient,
+whereas mathematical `/` obeys [exact division](#mathematical-division).
+Mathematical integer quotient and remainder live at `|integer|::quotient` and
+`|integer|::remainder`, taking integer operands, requiring a nonzero divisor,
+and following the truncation rule below (as checked mathematical APIs separate
+from runtime realization). For nonzero divisor `b`, quotient `q` and remainder
+`r` satisfy:
 
 ```text
 a = q*b + r
@@ -810,59 +739,56 @@ a = q*b + r
 r = 0 or sign(r) = sign(a)
 ```
 
-Thus integer quotient of `-7` by `2` gives `-3` with remainder `-1`. A negative
-divisor changes the quotient sign, not the dividend-sign remainder convention.
-Both operations require a nonzero divisor. Exact rational division is not this
-`q`; proof algebra retains the selected operand kinds and operation identities.
-Mathematical `%` remains integer remainder with this convention: `Nat % Nat`
-produces `Nat`, and `Int % Int` produces `Int`. Other typed combinations need
-their declared signatures; this does not add general mathematical promotion. A rational
-operand is not implicitly narrowed, even if its value is integral. An anonymous
-operand with integral final value can land without fractional-history
-acknowledgment at a mathematical integer parameter or `%` operand. A wholly
-anonymous `%` still needs an integer anchor; an integer parameter of a named
-quotient/remainder call supplies its ordinary destination.
-The library's constructed `IntPair` is a distinct nominal type, not builtin
-`Int`, and these rules grant neither its operators nor a runtime representation
-to proof-only values.
+So `-7` divided by `2` gives quotient `-3` and remainder `-1`; negating the
+divisor flips the quotient's sign without changing the dividend-sign remainder
+rule. Both operations require a nonzero divisor. Exact rational division is not
+this `q`, and proof algebra preserves operand kinds and operation identities.
+Mathematical `%` uses this integer remainder rule: `Nat % Nat` yields `Nat` and
+`Int % Int` yields `Int`. Other typed combinations require declared signatures
+with no general mathematical promotion, and rationals never narrow implicitly
+even when integral. An anonymous operand with integral final value lands at a
+mathematical integer parameter or `%` operand without fractional-history
+acknowledgment; wholly anonymous `%` still needs an integer anchor, while a
+named quotient/remainder call's parameter supplies its own destination. The
+library's `IntPair` is a distinct nominal type rather than builtin `Int`, and
+these rules neither expose its operators nor give proof-only values a runtime
+representation.
 
-Fixed-width integer division has the same truncation convention. Under Exact,
-signed `MIN / -1` and `MIN % -1` both reject because the common quotient is
-unrepresentable. Wrapping returns quotient `MIN`, Saturating returns `MAX`, and
-both return remainder zero. Neither policy licenses a zero divisor. The
-mathematical equation does not itself prove the safety of its authored machine
-intermediates or replace overflow-policy behavior.
+Fixed-width integer division uses the same truncation rule. Under Exact, signed
+`MIN / -1` and `MIN % -1` both reject because the quotient overflows. Wrapping
+returns quotient `MIN`, Saturating returns `MAX`, and both return remainder
+zero; neither permits a zero divisor. The mathematical identity never proves
+safety of machine intermediates or overrides overflow policies.
 
-The [policy operators](#policy-operators) follow these rows. `/%` and `%%`
-return `MIN` and zero for signed `MIN` by `-1`, and `/|` and `%|` return `MAX`
-and zero; all four still owe a nonzero-divisor proof. On an unsigned carrier,
-where no quotient is unrepresentable, they therefore equal `/` and `%`. `/!`
-and `%!` trap on a zero divisor and on signed `MIN / -1` or `MIN % -1`.
+The [policy operators](#policy-operators) follow those exact rows: `/%` and
+`%%` return `MIN` and zero for signed `MIN` by `-1`, while `/|` and `%|` return
+`MAX` and zero, all still requiring a nonzero divisor. On unsigned carriers,
+where no quotient overflows, they equal `/` and `%`. `/!` and `%!` trap on a
+zero divisor and on signed `MIN / -1` or `MIN % -1`.
 
-A separately named Euclidean modulo operation remains deferred with no selected
-spelling. There is no context-selected second meaning of `%`, or anonymous
-Euclidean-remainder warning: the untyped operation rejects.
+Omega has no dedicated Euclidean modulo operator; `%` never switches meaning by
+context, and untyped `%` rejects.
 
 #### Core unary natural division
 
 Core implements `div(a, b)` and `mod(a, b)` for unary mathematical naturals
-using one structurally recursive division helper. Both require a positive
-divisor. For `b = Succ(k)`, start with quotient zero and countdown `k`.
-Each step consumes one successor of the dividend. If the countdown is zero,
-increment the quotient and reset the countdown to `k`. Otherwise take its
-predecessor. When the dividend is exhausted, the quotient is the one
-accumulated and the remainder is `k - countdown`.
+with one structurally recursive helper requiring a positive divisor. For
+`b = Succ(k)`, initialize quotient to zero and countdown to `k`. Each step
+consumes one successor of the dividend: if countdown is zero, increment the
+quotient and reset countdown to `k`; otherwise decrement countdown. When the
+dividend reaches zero, the quotient is accumulated directly and the remainder
+is `k - countdown`.
 
-After consuming `n` successors, the invariant is
-`countdown <= k` and `n = quotient * b + (k - countdown)`. The two library
-operations project the corresponding results. This gives `mod(a, b) < b`
-and `div(a, b) * b + mod(a, b) = a` under the existing premise.
-[Core arithmetic](../../../source/library/core/nat.omg) · [Rocq algorithm](https://github.com/rocq-prover/rocq/blob/master/theories/Corelib/Init/Nat.v#L268-L295)
+After `n` successors, the invariant `countdown <= k` and
+`n = quotient * b + (k - countdown)` holds, so projecting the two results gives
+`mod(a, b) < b` and `div(a, b) * b + mod(a, b) = a`.
+[Core arithmetic](../../../source/library/core/nat.omg) ·
+[Rocq algorithm](https://github.com/rocq-prover/rocq/blob/master/theories/Corelib/Init/Nat.v#L268-L295)
 
 ### Shift counts
 
-These word-operation rows apply to fixed-width carriers. They do not infer a
-width or extend shift/bitwise operations to `i` or `u`.
+These word-operation rules apply only to fixed-width carriers; they neither
+infer a width nor extend shift or bitwise operators to `i` or `u`.
 
 | Policy | Count law |
 | --- | --- |
@@ -871,114 +797,113 @@ width or extend shift/bitwise operations to `i` or `u`.
 | Saturating | Prove `0 <= count < value_width`; saturation defines value overflow, not invalid counts. |
 | Trapping | An out-of-range count is an executable trap condition. |
 
-Exact left-shift result representability is a separate obligation. Hardware
-masking cannot discharge the Exact count proof or silently change its meaning.
-Check or reduce the original count before any narrowing. Wrapping uses the
-value's semantic width, including non-power-of-two widths such as `u13`.
-The count's own computation retains its independently selected operators;
-the shift does not change their behavior retroactively. See the
-[declared count signatures](#policy-domains) for policy-qualified counts.
+Exact left-shift representability is checked separately. Hardware masking never
+discharges the Exact count proof or alters semantics; check or reduce the
+original count before any narrowing. Wrapping reduces modulo the value's
+semantic width, including non-power-of-two widths like `u13`. The count
+expression evaluates under its own operators unaffected by the enclosing shift
+(see [declared count signatures](#policy-domains) for policy-qualified counts).
 
-The suffixed shifts take the matching row: `<<%` and `>>%` reduce the count,
-`<<|` and `>>|` keep the Exact count proof, and `<<!` and `>>!` trap on an
-out-of-range count. A right shift cannot overflow its value, so `>>|` means the
-same as `>>`; it exists to keep the suffix set uniform.
+Suffixed shifts follow the matching row: `<<%` and `>>%` reduce the count,
+`<<|` and `>>|` keep the Exact count proof, and `<<!` and `>>!` trap on
+out-of-range counts. Because right shifts never overflow their value, `>>|`
+means the same as `>>` and exists for suffix uniformity.
 
-Fixed-width integer bitwise AND, OR, XOR, and complement preserve their signed/unsigned
-carrier and are total at its width; complement includes the full two's-complement
-width of a signed carrier. They do not acquire Boolean bounds. Bitwise operations
-themselves add no overflow-policy requirement; nested and surrounding arithmetic still owes
-its obligations. Boolean negation likewise does not skip validation of operands.
-Evaluating interval endpoints alone is not a sound bound for AND, OR, or XOR.
+Fixed-width bitwise AND, OR, XOR, and complement keep their signed or unsigned
+carrier and are total at its width (signed complement flips all two's-complement
+bits). They gain no Boolean bounds and add no overflow-policy requirement,
+though nested and surrounding arithmetic still checks its own obligations;
+Boolean negation likewise never skips operand validation. Interval endpoints
+alone are never a sound bound for AND, OR, or XOR.
 
-Total proof-term formation, `embed`, policy removal, and FloatMeaning are owned by
+Total proof-term formation, `embed`, policy removal, and FloatMeaning live in
 [mathematical proof contracts](../proofs/contracts.md#mathematical-values-and-quantification).
-Portable operation questions and checked certificate rules are owned by
+Portable operation rules and checked certificates live in
 [integer certificates](../terminal-psi/integer_certificates.md).
 
 ## Floating formats and operations
 
-`f32` permanently means IEEE binary32 and `f64` IEEE binary64 on every target
-providing them. A new format requires a distinct carrier identity, never a
-reinterpretation of an existing name. Formats are semantic data, independent
-of their hardware/software realization:
+`f32` always means IEEE binary32 and `f64` always means IEEE binary64 on every
+target providing them. Any new format needs its own carrier identity rather
+than reinterpreting an existing name. Formats are target-independent semantic
+data:
 
 | Core format | Radix | Precision | Normal exponent range | Minimum subnormal exponent |
 | --- | --- | --- | --- | --- |
 | `FloatFormat::BINARY32` | 2 | 24 | -126 through 127 | -149 |
 | `FloatFormat::BINARY64` | 2 | 53 | -1022 through 1023 | -1074 |
 
-Both records include signed zeros, subnormals, infinities, NaNs, and ordinary
-round-to-nearest-ties-to-even. Format records name the exponent of the leading
-radix digit for normal values and the least subnormal exponent.
+Both formats include signed zeros, subnormals, infinities, NaNs, and
+round-to-nearest-ties-to-even. Format records specify the leading-digit
+exponent range for normals and the minimum subnormal exponent.
 
-Finite nonzero values denote exact signed rationals; operations compute their
-exact meaning and round through the selected format, with defined special-value
-rules. Core `FloatSemantics` is the common executable definition for proof,
-semantic evaluation, folding, interpretation, software realization, and target
-validation. Host `f64` arithmetic is not an alternative definition for `f32`.
+Finite nonzero floats represent exact signed rationals; operations compute
+their exact mathematical value and round under the selected format with defined
+special-value rules. Core `FloatSemantics` is the single executable definition
+shared by proofs, static evaluation, folding, interpretation, software
+emulation, and target validation; host `f64` arithmetic never defines `f32`.
 
-Primitive spellings use ordinary operand-driven resolution over the complete
-static carrier/domain tuple, selecting the exact requirement and the selected
-target's declared realization. There is no float-only resolver, runtime operation tag,
-`FloatOperations<F>` bundle, dynamic dispatch table, or ambient mode. Arithmetic,
-comparison, classification, conversion, directed rounding, and fused/unfused
-operations have separate normalized requirement identities.
+Primitive spellings resolve through ordinary operand-driven lookup over the
+complete static carrier/domain tuple, picking the exact requirement and the
+target's declared realization. There is no float-only resolver, runtime
+operation tag, `FloatOperations<F>` bundle, dynamic dispatch table, or ambient
+mode. Arithmetic, comparison, classification, conversion, directed rounding,
+and fused/unfused operations each have distinct requirement identities.
 
 ```text
 multiply_then_add(a, b, c) = round(round(a * b) + c)
 fused_multiply_add(a, b, c) = round(a * b + c)
 ```
 
-The compiler never contracts the former into the latter. Ordinary operations
-round nearest-even; directed modes are separately named requirements. There is
-no ambient fast-math flag or build option. A future relaxed operation would
-need an explicit per-operation contract; an either-rounding `muladd` remains
-deferred without a customer.
+The compiler never contracts the first into the second. Ordinary operations
+round nearest-even, while directed rounding modes are separate named
+requirements. There is no ambient fast-math flag or build switch; any relaxed
+operation requires an explicit per-operation contract.
 
-These are result guarantees, not a requirement to execute operations through
-runtime `Rat` values. Hardware or checked software must implement the same
-selected contract. Selecting an optimization in `build.omg` cannot weaken the
-arithmetic facts used by checking; relaxed arithmetic would need a separately
-accepted contract visible to checking as well as realization.
+These contracts specify result values, not runtime execution via `Rat` —
+hardware or checked software must match the contract. Optimization settings in
+`build.omg` can never weaken arithmetic facts assumed by checking; relaxed
+arithmetic would need an explicit contract visible to both checking and
+lowering.
 
 ### Meaning, comparisons, and representation
 
-`Float::meaning32` and `Float::meaning64` project to proof-only `FloatMeaning`:
-finite nonzero `Rat::NonZero`, signed zero, signed infinity, or payloadless NaN.
-Subnormals are ordinary nonzero rationals. Rational zero is excluded from the
-finite case; infinities/NaNs have no rational embedding. The sum has no runtime
-ABI. [FloatMeaning identity and equality](../terminal-psi/mathematical_values.md#floatmeaning)
-are structural proof equality, distinct from IEEE runtime comparison.
+`Float::meaning32` and `Float::meaning64` project floats into proof-only
+`FloatMeaning`: finite nonzero `Rat::NonZero`, signed zero, signed infinity, or
+payloadless NaN. Subnormals are nonzero rationals, rational zero is excluded
+from the finite case, infinities and NaNs have no rational embedding, and the
+sum has no runtime ABI.
+[FloatMeaning identity and equality](../terminal-psi/mathematical_values.md#floatmeaning)
+define structural proof equality, distinct from IEEE runtime comparison.
 
-Under IEEE comparison, ordered relations are false on NaN, `==` is false,
-and `!=` is true. Signed zeros compare equal. Integer order complements and
-unconditional self-comparison folding therefore do not apply. `is_finite` is
-the portable wellness query; `x != x` is an IEEE-specific NaN test.
+Under IEEE comparison, ordered comparisons on NaN are false, `==` is false,
+`!=` is true, and `-0.0` equals `+0.0`, so integer order complements and
+unconditional self-comparison folding do not hold. Use `is_finite` as the
+portable wellness check; `x != x` is an IEEE-specific NaN test.
 
-`minimum(a, b)` returns `a` only when `a < b`; `maximum(a, b)` returns `a`
-only when `a > b`. Both return the second operand on unordered or equal inputs,
-including equal signed zeros. NaN behavior is operand-order-dependent, not
-the IEEE-2019 NaN-propagating `minimum` or a non-NaN-wins rule.
+`minimum(a, b)` returns `a` only when `a < b`, and `maximum(a, b)` returns `a`
+only when `a > b`; both return the second operand on unordered or equal inputs
+(including equal signed zeros). NaN results depend on operand order rather than
+using IEEE-2019 NaN-propagating `minimum` or non-NaN-wins rules.
 
-Sorting/keying selects the named `F32::TotalOrder` or `F64::TotalOrder` in
-`{omega}/language/core/float_order.omg`. These implement IEEE totalOrder over
-honest representation bits, including NaN signs/payload ordering and
-`-0.0 < +0.0`, without changing arithmetic comparison.
+Sorting and keying use `F32::TotalOrder` or `F64::TotalOrder` in
+`{omega}/language/core/float_order.omg`, implementing IEEE totalOrder over raw
+representation bits (including NaN sign/payload order and `-0.0 < +0.0`)
+without changing arithmetic comparison.
 
-NaN payloads are absent only from proof meaning, not from runtime storage.
-A runtime [recast](../layouts/recasts.md) reads actual bits but promises no
-cross-build/target identity. A compile-time raw-bit observation of a computed
-possibly-NaN value requires non-NaN proof, canonicalization, or a selected exact
-NaN-bit refinement. [Constant materialization](constants.md#materialization)
-enforces this separately from proof-only use.
+Proof meaning drops NaN payloads, but runtime storage keeps them. A runtime
+[recast](../layouts/recasts.md) reads actual bits without promising cross-build
+or cross-target identity. Observing raw bits of a computed possibly-NaN value
+at compile time requires non-NaN proof, canonicalization, or an exact NaN-bit
+refinement, enforced by [constant materialization](constants.md#materialization)
+separately from proof-only use.
 
 ### Value qualifications and policy adapters
 
-Value qualifications such as `Finite` and float ranges are invariant-window
-facts, not runtime metadata or arithmetic modes. `Finite` excludes NaN and both
-infinities; a finite float range implies it. Value facts may compose with one
-policy; range windows are not restricted to the quiet default.
+Value qualifications like `Finite` and float ranges are invariant-window facts,
+not runtime tags or arithmetic modes. `Finite` rules out NaN and both
+infinities (and any finite float range implies `Finite`). Value facts compose
+with up to one policy, and range windows are not limited to the quiet default.
 
 | Float policy | Meaning |
 | --- | --- |
@@ -987,134 +912,128 @@ policy; range windows are not restricted to the quiet default.
 | Saturating | Clamp finite-operand magnitude overflow to the signed largest finite value; do not repair invalid operations or division by signed zero. |
 | Wrapping | No candidate; floats have no modular overflow meaning. |
 
-Finite operands alone do not prove finite division: both signed zero divisors
-must be excluded and the rounded quotient must not overflow. Underflow to
-signed zero is finite. `Finite & Saturating` removes magnitude-overflow work,
-not the nonzero-divisor obligation. `0/0`, infinity subtraction, and negative
-square root retain their non-finite behavior under saturation. Trapping is a
-result adapter, not unmasked hardware floating exceptions; a fused adapter
-needs proof of the same contract.
+Finite operands alone do not make division finite: both signed zeros must be
+excluded from the divisor and the rounded quotient must not overflow (underflow
+to signed zero stays finite). `Finite & Saturating` removes magnitude-overflow
+obligations, not the nonzero-divisor check; `0/0`, infinity subtraction, and
+negative square roots stay non-finite under saturation. Trapping is a result
+adapter rather than unmasked hardware exceptions, and any fused adapter must
+prove the same contract.
 
 ### Destination-owned conversion
 
-Named requirements belong to the destination: for example `F32::from_f64`,
-`F32::from_i64`, and `I32::from_f64`. Generic clients name the exact machine
-requirement, not a universal `Convert<From, To>` bundle.
+Named conversion requirements belong to the destination type — such as
+`F32::from_f64`, `F32::from_i64`, and `I32::from_f64`. Generic code names the
+exact machine requirement rather than a universal `Convert<From, To>` bundle.
 
-Float-format and integer-to-float conversions normally round nearest-even.
-Float-to-integer conversion rounds toward zero; a fractional part is lossy,
-not itself failure. Its unqualified result requires finite input and a
-representable truncated value. `Trapping` traps on failed conversion;
-`Saturating` clamps to integer bounds and maps NaN to zero. `Wrapping` has no
-float-to-integer candidate. The returned value keeps its policy domain until
-a cast such as `as -Trapping` removes it; later arithmetic on the bare carrier
-is Exact.
+Float-to-float and integer-to-float conversions round nearest-even.
+Float-to-integer conversion rounds toward zero; dropping a fractional part is
+lossy, not an error. Unqualified float-to-integer conversion requires finite
+input and a representable truncated value; `Trapping` traps on failure,
+`Saturating` clamps to integer bounds and maps NaN to zero, and `Wrapping` has
+no float-to-integer candidate. The result keeps its policy domain until a cast
+like `as -Trapping` removes it, returning later arithmetic on the bare carrier
+to Exact.
 
-Selection follows the general [result-domain overload rule](domains.md#result-domain-overloads).
-Named predicate domains in the declared expected result participate in that
-exact domain-set key; proved membership and other flow facts do not. Selection
-does not establish a predicate. Operator syntax remains operand-directed.
-Without an expected result type, the unqualified overload is selected; a failed
-finite/range proof diagnostic lists the available qualified overloads.
+Overload selection follows the
+[result-domain overload rule](domains.md#result-domain-overloads): named
+predicate domains in the expected return type participate in the exact
+domain-set key, whereas proved membership and flow facts do not, and selection
+never establishes a predicate. Operator syntax stays operand-directed. Without
+an expected return type, selection picks the unqualified overload, and a failed
+finiteness or range proof lists the available qualified overloads.
 
-Directed one-step conversions are separately named and cannot consult an
-ambient rounding mode. A wrapper composing rounding and conversion must prove
-equivalent meaning; it cannot substitute two roundings for a required one-step
-conversion. Bare format conversion is total, including infinity. The standard
-conversion roster does not synthesize extra variants for refinements such as
-`Finite`; prove and explicitly add that qualification to the ordinary result.
-Same-format qualification belongs to `as`. Failure-returning conversions change
-result shape; their public name/carrier remain unsettled with checked-result
-arithmetic.
+Directed one-step conversions are separately named and ignore ambient rounding
+modes. A wrapper composing rounding with conversion must prove identical
+semantics rather than replacing one rounding with two. Bare format conversion
+is total, including infinity. Standard conversions do not generate extra
+variants for refinements like `Finite` — prove and attach the domain to the
+result explicitly. Same-format qualification belongs to `as`.
 
 ### Target realization and control state
 
-Every checked activation uses canonical floating controls: nearest-even,
-gradual underflow, and masked exceptions. On x86 this excludes FTZ/DAZ;
-AArch64 has corresponding FPCR requirements. Sticky status flags are not part
-of that semantic invariant. Directed operations may internally change controls
-only with restoration; they never introduce a source-visible ambient mode.
-Schedulers need not switch semantic modes between Omega activations.
+Every checked activation runs under canonical floating controls: nearest-even,
+gradual underflow, and masked exceptions — excluding FTZ/DAZ on x86 and
+enforcing the matching FPCR state on AArch64. Sticky status flags are not part
+of this invariant. Directed operations may temporarily change controls only if
+they restore them, never exposing a source-visible ambient mode, so schedulers
+never switch semantic float modes between Omega activations.
 
-Foreign bindings prove preservation or save/restore relevant controls. Callback
-entry establishes Omega controls and exit restores foreign controls. A stated
-calling-policy predicate alone does not establish execution of those steps.
+Foreign bindings must prove control preservation or save and restore controls;
+callback entry sets Omega controls and exit restores foreign controls. Stating
+a calling-policy predicate alone does not prove those steps execute.
 
-Decision `target-realized-float-arithmetic` (2026-11-09): canonical `f32` and
-`f64` operations keep their declaration identities and `FloatSemantics`
-contracts and are realized by the selected target's declared realization table,
-not by Build provider selection. For each canonical operation a target package
-declares one entry: a catalog intrinsic, a checked Omega machine satisfying the
-operation's contract, or unsupported. The realization plan retains the chosen
-entry with its ISA-feature admission and floating-control obligations. A program
-using an unsupported operation on its target rejects, naming the operation and
-the target constraint. Build programs neither select nor override canonical
-float realizations; a program needing a particular algorithm calls a named
-machine. Format records do not teach machine encodings; new instructions need
-the checked instruction catalog. Hardware meaning remains admitted vendor
-evidence, while checked software can be derived against the same executable
-contract. Differential evidence retains
-selected identities and covers normal/subnormal boundaries, ties,
-overflow/underflow, signed zeros, infinities, NaNs, and policy edges. Exact NaN
-bit comparisons are required only for claimed raw-bit refinements. Compilation
-or image reproducibility is not hardware execution evidence.
+Canonical `f32` and `f64` operations keep their declaration identities and
+`FloatSemantics` contracts, realized via the selected target's realization table
+instead of Build provider selection. For each canonical operation, a target
+package declares one entry: a catalog intrinsic, a checked Omega machine meeting
+the contract, or unsupported. The realization plan records that entry along with
+its ISA-feature and floating-control obligations. Using an unsupported
+operation on a target rejects with the operation and target constraint. Build
+programs neither choose nor override canonical float realizations; code needing
+a specific algorithm calls a named machine. Format records never teach machine
+encodings — new instructions belong in the checked instruction catalog.
+Hardware semantics rely on admitted vendor evidence, while checked software
+verifies against the same executable contract. Differential tests keep exact
+identities across normal/subnormal boundaries, ties, overflow/underflow, signed
+zeros, infinities, NaNs, and policy edges; exact NaN bit checks apply only to
+claimed raw-bit refinements, and image reproducibility never substitutes for
+hardware execution evidence.
 
-Optional ISA features, including x86 AVX+FMA3, are admitted by the target's
-realization table and retained in the realization plan. FMA uses the ordinary operation
-and instruction pipeline. Native images require no separate FMA fragment,
-occurrence, digest or provider-custody record, and emission does not decode or
-replay those records. The superseded constant-operand FMA custody route is not
-an alternative lowering path. Instruction encoding and execution tests still
-check the selected realization, including its feature admission and floating
-controls; this ruling removes no arithmetic guarantee. It does not introduce
-a loader-facing ISA-feature manifest.
+Optional ISA features such as x86 AVX+FMA3 enter through the target realization
+table and stay in the realization plan. FMA runs through the ordinary operation
+and instruction pipeline: native images need no separate FMA fragment,
+occurrence, digest, or provider-custody record, and emission neither decodes
+nor replays them. Encoding and execution tests still verify the chosen
+realization, feature admission, and floating controls without weakening any
+arithmetic guarantee or introducing a loader-facing ISA-feature manifest.
 
-A library can define an encoded float carrier and checked software operations
-without new primitives. First-class literal/evaluation integration requires an
-admitted format record; fixed-precision radix-2 records do not already describe
-tapered precision. Hardware integration additionally needs selected supported
-lowerings. Posit carriers and their extended format vocabulary remain future
-work, not permission to rebind `f32`.
+Libraries can define encoded float carriers and checked software operations
+without new primitives. First-class literal and evaluation support needs an
+admitted format record (fixed-precision radix-2 records do not describe tapered
+precision), and hardware integration needs supported lowerings. Additional
+floating formats require their own admitted format records and carrier
+identities, never rebinding `f32`.
 
 ## Collection bounds
 
-Scalar indexing and range windows have separate bounds obligations. Each nested
-array indexing occurrence uses the selected element type's own extent. An
-unsupported collection shape supplies no proof.
+Scalar indexing and range windows carry separate bounds obligations, and nested
+array indexing checks each level against its own element type's extent.
+Unsupported collection shapes supply no proof.
 
-Collection-relative upper bounds or endpoint ordering alone do not establish
-that signed operands are nonnegative. Unknown-length scalar accesses and all
-range windows also require lower-bound evidence from enforced types, constants,
-or live facts. A nonnegative start and endpoint order may establish a
-nonnegative end. Omitted endpoints retain zero/length defaults. All value-dependent
-bounds obey [live-fact invalidation](state_contracts.md#mutation-and-subject-identity).
+Upper bounds against collection length or endpoint ordering never prove that
+signed indices are nonnegative. Unknown-length scalar accesses and all range
+windows also need lower-bound evidence from enforced types, constants, or live
+facts (a nonnegative start plus endpoint ordering can prove a nonnegative end).
+Omitted endpoints default to zero and length, and all value-dependent bounds
+obey [live-fact invalidation](state_contracts.md#mutation-and-subject-identity).
 
-Indexed operator syntax may adapt a fixed-array or slice collection shell to a
-shared slice parameter. Element bindings, other operands, domains, ambiguity,
-and additional requirements remain exact; named calls do not gain this
-conversion. Bounds must follow that selected operator's actual contract, not
-another declaration sharing its token. Bounds evidence grants no element-domain,
-borrow, mutation, or transfer authority.
+Indexed operator syntax may adapt a fixed array or slice shell to a shared
+slice parameter, while element bindings, other operands, domains, ambiguity,
+and extra requirements stay exact; named calls get no such adaptation. Bounds
+follow the selected operator's contract rather than another declaration with
+the same token, and bounds evidence grants no element-domain, borrow, mutation,
+or transfer authority.
 
 The [core indexing contract](expressions.md#contract-gated-core-operations)
-requires ordinary call-contract discharge for every selected requirement.
-Bounds strategies establish reusable propositions over live operand identities;
-they do not admit indexing independently of its declaration. Fixed and generic
-extents, saved selectors, assignment-length facts and normalized range endpoints
-use this same proof interface. Successful discharge retains the evidence for
-each emitted access occurrence, separately from its loan and access authority.
+checks ordinary call contracts for every selected requirement. Bounds
+strategies establish reusable propositions over live operand identities without
+bypassing the declaration's contract. Fixed and generic extents, saved
+selectors, assignment-length facts, and normalized range endpoints all use this
+interface, storing proof evidence per emitted access separately from loan and
+access authority.
 
 ## Policy realization
 
-Integer `as` coercions preserve denotation under every target policy and require representability.
-The named machines of `core/numeric_conversion.omg` provide explicit wrapping,
-saturating, and trapping conversions across signed and unsigned fixed carriers.
-Boolean-to-integer conversion and Trapping arithmetic and shifts lower
-through Terminal Psi. Trapping integer operations retain their operation-level
-`Trap` sites; native realization checks each predicate in place and stops
-through the same architectural trap as a `Crash` terminator on x86-64 and
-AArch64 at every fixed 8/16/32/64-bit carrier.
+Integer `as` coercions preserve exact value under every target policy and
+require representability. Named machines in `core/numeric_conversion.omg`
+provide explicit wrapping, saturating, and trapping conversions across signed
+and unsigned fixed carriers. Boolean-to-integer conversion and Trapping
+arithmetic and shifts lower through Terminal Psi. Trapping integer operations
+keep their operation-level `Trap` sites, and native lowering checks each
+predicate in place and halts through the same architectural trap as a `Crash`
+terminator on x86-64 and AArch64 across all fixed-width integer carriers.
 
-Trapping float result adapters are checked against the published `Trap`
-ceiling at their exact operation site, including nonentry states. Raw-result
-finiteness proofs retain the selected operation and original operands.
+The checker validates Trapping float result adapters against the published
+`Trap` ceiling at their exact operation site, while raw-result finiteness proofs
+keep the selected operation and original operands.

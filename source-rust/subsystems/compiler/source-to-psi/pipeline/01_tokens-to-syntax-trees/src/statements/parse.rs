@@ -158,7 +158,7 @@ fn parse_statement_handle<'tokens, 'source>(
             )?;
             input.take_punctuation(PunctuationKind::Semicolon, ";")?;
         }
-        if let Some(uses) = input.file_qualifiers
+        if let Some(uses) = input.file_qualifiers()
             && let Ok(binding) =
                 syntax_trees::root_bindings::root_binding_declaration(syntax_trees, call)
         {

@@ -55,11 +55,11 @@ ensures result == 1
 machine counter_result() -> CounterResult in One {
     let mutable value: Counter = Counter { value: 0 };
     let changed: u64 = initialize_counter(@mutable value);
-    CounterResult { value: read_counter(@value) }
+    CounterResult { value: read_counter(@value) } as +One
 }
 machine make(value: u64) -> Bounded in Small & NamedSmall
 requires value <= 100
-{ Bounded { amount: value } }
+{ Bounded { amount: value } as +Small +NamedSmall }
 machine changed_bytes_are_ascii() -> bool {
     let mutable text: Text = Text { bytes: "go!", tag: 1 };
     transition { _ -> observe(@mutable text, 0) }
@@ -80,22 +80,23 @@ machine changed_bytes_are_ascii() -> bool {
 }
 machine main() crashes? Trap {
     let changed_ascii: bool = changed_bytes_are_ascii();
-    let bounded: Bounded in Small & NamedSmall = Bounded { amount: 73 };
-    let counter: CounterResult = counter_result();
+    let bounded: Bounded in Small & NamedSmall = Bounded { amount: 73 } as +Small +NamedSmall;
+    let counter: CounterResult in One = counter_result();
     let ordered: Ordered = Ordered { lower: 17, upper: 29 };
-    let observed: u64 = read(@bounded);
-    let made: Bounded = make(43);
-    let wrapped: Wrapped = Wrapped { left: 255, right: 1 };
-    let saturated: Saturated = Saturated { left: 255, right: 1 };
-    let signed: SignedWrapped = SignedWrapped { left: -128, right: 1 };
-    let mixed: Mixed in Valid = Mixed { child: bounded, tag: 1 };
+    let small_only: Bounded in Small = bounded as =Small -NamedSmall;
+    let observed: u64 = read(@small_only);
+    let made: Bounded in Small & NamedSmall = make(43);
+    let wrapped: Wrapped = Wrapped { left: 255u8 as + |numeric_policy|::Wrapping, right: 1u8 as + |numeric_policy|::Wrapping };
+    let saturated: Saturated = Saturated { left: 255u8 as + |numeric_policy|::Saturating, right: 1u8 as + |numeric_policy|::Saturating };
+    let signed: SignedWrapped = SignedWrapped { left: -128i8 as + |numeric_policy|::Wrapping, right: 1i8 as + |numeric_policy|::Wrapping };
+    let mixed: Mixed in Valid = Mixed { child: bounded as -Small -NamedSmall, tag: 1 } as +Valid;
     let text: Text = Text { bytes: "go!", tag: 1 };
-    let ready: Text in Ready = text;
-    let generic_byte: Envelope<u8> in Accepted = Envelope { payload: 19u8 };
-    let generic_wide: Envelope<u64> in Accepted = Envelope { payload: 21u64 };
-    let nested: Nested in Small = Nested { payload: bounded };
-    let narrow: Narrow in Small = Narrow { envelope: Envelope { payload: 11u8 } };
-    let wide: Wide in Small = Wide { envelope: Envelope { payload: 13u64 } };
+    let ready: Text in Ready = text as +Ready;
+    let generic_byte: Envelope<u8> in Accepted = Envelope { payload: 19u8 } as +Accepted;
+    let generic_wide: Envelope<u64> in Accepted = Envelope { payload: 21u64 } as +Accepted;
+    let nested: Nested in Small = Nested { payload: bounded as -Small -NamedSmall } as +Small;
+    let narrow: Narrow in Small = Narrow { envelope: Envelope { payload: 11u8 } } as +Small;
+    let wide: Wide in Small = Wide { envelope: Envelope { payload: 13u64 } } as +Small;
     transition changed_ascii == false && counter.value == 1 && observed == 73 && made.amount == 43 && ordered.lower == 17 && ordered.upper == 29 &&
                wrapped.left + wrapped.right == 0 && saturated.left + saturated.right == 255 &&
                signed.left - signed.right == 127 &&

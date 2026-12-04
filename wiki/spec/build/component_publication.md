@@ -1,340 +1,104 @@
 # Native products and component publication
 
-The component identity, authority, entry, custody, and replacement contracts also
-govern [interpreted components](embedding.md#replacement-and-native-equivalence).
-Native mappings and relocations below belong to the native realization, not to
-an interpreter's implementation. A source module is not automatically a component.
+The component identity, authority, entry, custody, and replacement rules here also govern [interpreted components](embedding.md#replacement-and-native-equivalence). Native memory mappings and relocations apply only to native realizations, not to an interpreter. A source module is not automatically a component.
 
-[Psi](../terminal-psi/product.md) is the portable compilation boundary.
-This contract distinguishes compilation products from installed component
-publication. Writing artifact bytes for later consumption does not establish a
-running installation. The deployment requirements below apply to the installed
-component claim, not to ordinary artifact serialization. Platform container layouts
-are separate.
+[Psi](../terminal-psi/product.md) is the portable compilation boundary. This contract separates compiling an artifact from publishing an installed component: writing artifact bytes to disk does not create a running installation. The deployment rules below apply to installed components rather than ordinary artifact serialization, and platform container layouts stay separate.
 
 ## Selection and component closure
 
-A package owns source naming and dependency reach; a requirement owns behavior;
-a component is a selected independently deployable realization and its closed
-code/state/resource/version graph. A boundary is a trust, ABI, or external-supply
-crossing. These are distinct: `public` alone exports neither a component ABI nor
-a replaceable edge.
+Four concepts stay distinct: a package owns source naming and dependency reach; a requirement owns behavior; a component is an independently deployable realization with its closed graph of code, state, resources, and versions; and a boundary is a trust, ABI, or external-supply crossing. Marking a declaration `public` alone exports neither a component ABI nor a replaceable edge.
 
-Provider selection is Fused by default; omission and explicit `CompositionMode::Fused`
-agree. Root Build may request `Independent`, but provider source, target defaults,
-and unique automatic selection cannot. Conflicting modes reject, and an operator
-family cannot split modes across overload coordinates. Independent is semantic,
-not packaging: it requires a closed component graph, symbolic imports/exports,
-entry/leave and resource demands, and installation/replacement obligations.
-Until those exist, reject rather than silently fall back to Fused.
+Provider selection defaults to Fused—omitting the mode matches `CompositionMode::Fused`. Only the root Build may request `Independent`; provider source, target defaults, and unique automatic selection cannot. Conflicting modes reject, and an operator family cannot mix modes across overloads. `Independent` is a semantic contract, not mere packaging: it requires a closed component graph, symbolic imports and exports, entry/leave and resource demands, and installation and replacement obligations. When those requirements are not met, reject rather than falling back silently to Fused.
 
-Composition mode is compiler-owned build vocabulary; an authored same-named or
-same-shaped value cannot select it. Provider source declares satisfaction, not
-its own deployment, selection, replacement authority, or wider envelope.
+Composition mode is compiler-owned build vocabulary; a user-defined value with the same name or shape cannot select it. Provider source declares satisfaction, never its own deployment, selection, replacement authority, or a wider envelope.
 
-Slot identity is the exact closed requirement application. Independently selectable
-families use ordinary closed static arguments with nominal or declared-domain
-identity, not strings, ordinals, vtable indices, addresses, or artifact generations.
-A package may contribute several independent roots.
+Slot identity is the exact closed requirement application. Independently selectable families use ordinary closed static arguments with nominal or declared-domain identity—never strings, ordinals, vtable indices, addresses, or artifact generations. One package may supply multiple independent roots.
 
-For a standalone supplier library, [`Build::export_provider`](provider_selection.md#independent-library-exports-and-owned-providers)
-selects a satisfied requirement as an export root. Derive its export contract
-from that satisfaction and its imports from requirement calls leaving the closure. Concrete-identity edges remain inside, pull in their
-targets when legal, or reject. Duplicable immutable dependencies may be shared or
-copied. Mutable state and linear custody have one owner: fuse them above dependent
-closures or mediate them through a selected service. Foreign-facing C-ABI
-shared libraries instead use `BuildProduct::SharedLibrary` and
-[`Build::export_native`](foreign_bindings.md#foreign-shared-library-exports);
-both share stage 15's PE, ELF, and Mach-O shared-image emitters through
-explicit `FinalImage` export descriptors.
+For a standalone supplier library, [`Build::export_provider`](provider_selection.md#independent-library-exports-and-owned-providers) marks a satisfied requirement as an export root, deriving its export contract from that satisfaction and its imports from requirement calls leaving the closure. Concrete-identity edges stay inside, pull in their targets when allowed, or reject. Duplicable immutable dependencies may be shared or copied. Mutable state and linear custody have one owner: fuse them above dependent closures or mediate them through a selected service. Foreign-facing C-ABI shared libraries instead use `BuildProduct::SharedLibrary` and [`Build::export_native`](foreign_bindings.md#foreign-shared-library-exports); both share the PE, ELF, and Mach-O shared-image emitters through explicit `FinalImage` export descriptors.
 
-Closure includes implementation/helpers/stubs, constants and relocations,
-unwind/executable metadata, mutable state and continuation/frame pools,
-external registrations, selected providers/resources, outgoing requirements,
-versioned-state disposition, and every possible entry. Producer validation
-proves internal identity/custody does not leak; independent consumer validation
-matches every import to an exported requirement and its normalized calling,
-state, representation, and semantic contracts. No omniscient source pass is
-required. The outgoing requirements include each provider's
-[realization inventory](../language/effects.md#direct-synchronous-invocation)
-of possible provider-slot calls. A portable requirement's `invokes` bounds
-entries, not that inventory; replacing a provider reruns the entry and cycle
-checks over it.
+A component closure covers its implementation, helpers, stubs, constants, relocations, unwind and executable metadata, mutable state, continuation/frame pools, external registrations, selected providers and resources, outgoing requirements, versioned-state disposition, and every possible entry. Producer validation proves internal identity and custody do not leak; independent consumer validation matches every import to an exported requirement and its normalized calling, state, representation, and semantic contracts, without needing an omniscient source pass. Outgoing requirements include each provider's [realization inventory](../language/effects.md#direct-synchronous-invocation) of possible provider-slot calls. A portable requirement's `invokes` bounds entries, not that inventory; replacing a provider reruns entry and cycle checks over it.
 
-Initial composition freezes an independent slot's replacement envelope: imports
-and authority, compatibility/observation profile, target semantics, resource
-ceilings, execution modalities, admission policy, and continuity constraints.
-A runtime verifier may accept a candidate inside that envelope without rerunning
-the build program. Widening requires a new owner-controlled composition, never
-permission issued by provider code or downloaded artifacts.
+Initial composition freezes an independent slot's replacement envelope: imports and authority, compatibility/observation profile, target semantics, resource ceilings, execution modalities, admission policy, and continuity rules. A runtime verifier can accept any candidate inside that envelope without rerunning the build. Widening the envelope requires a new owner-controlled composition—provider code and downloaded artifacts can never authorize it.
 
-A first implementation may restrict independent closures to whole packages;
-that does not define components as packages. Calls crossing a replaceable closure
-name ordinary requirements, not concrete machine identities. The same requirement
-may be statically selected and inlined elsewhere; no hot-swap call syntax is implied.
+Calls across a replaceable boundary invoke ordinary requirements, not concrete machines. The same requirement may be statically selected and inlined elsewhere; no hot-swap call syntax is needed.
 
 ### Replacement granularity
 
-Publishing a conformance makes exact static evidence/strategy selectable, not
-replaceable. Selecting executable behavior, layout, cleanup, or a runtime-bearing
-row creates a concrete closure edge: changing that provider requires rebuilding
-already-built consumers. Erased proof contracts retain theorem, proposition,
-exact-subject and assumption dependencies without necessarily pinning runtime
-code. Reuse of those judgments requires host trust in the exact producer artifact
-under [Psi admission](../terminal-psi/product.md#publication-and-separate-consumption).
-Receiving a theorem name or stored conclusion alone grants no trust. Independently updated
-behavior instead crosses a stable requirement through its installed provider slot.
+Publishing a conformance makes exact static evidence or strategy selectable, not replaceable. Selecting executable code, layout, cleanup, or any runtime-bearing row creates a concrete closure edge, so changing that provider forces rebuilding already-built consumers. Erased proof contracts track theorem, proposition, exact-subject, and assumption dependencies without necessarily pinning runtime code, though reusing those judgments requires host trust in the exact producer artifact under [Psi admission](../terminal-psi/product.md#publication-and-separate-consumption); a theorem name or stored conclusion alone grants no trust. Independently updatable behavior crosses a stable requirement through its installed provider slot.
 
-The requested cut is checked by a least fixed point over concrete implementations,
-selected conformances, layout, cleanup, state, and custody edges. A fused consumer
-joins the replacement cohort, as do its fused consumers transitively. The compiler
-proves the requested cut, reports an enlarged cohort for explicit owner acceptance,
-or rejects; it cannot silently label a smaller cut independent. The cohort may
-be the whole program.
+The compiler checks a requested cut via a least fixed point over concrete implementations, selected conformances, layout, cleanup, state, and custody edges. Any fused consumer joins the replacement cohort, along with its fused consumers transitively. The compiler proves the requested cut, reports an enlarged cohort for explicit owner approval, or rejects—never silently labeling a smaller cut independent. The cohort may span the entire program.
 
-[Machine values](../language/machine_values.md) and
-[some packages](../language/some_packages.md) publish code/conformance, concrete
-layout and captured-borrow custody dependencies into this closure. Their indirect
-uniform representation has no semantic global target/witness roster. Adding a
-machine or a new package witness does not by itself change every holder's layout.
-Changes to actual code, contracts or state layout retain their ordinary closure
-edges; Independent components join only when those edges require it.
+[Machine values](../language/machine_values.md) and [some packages](../language/some_packages.md) contribute their code/conformance, concrete layout, and captured-borrow custody edges to this closure. Because their uniform indirect representation has no global target or witness roster, adding a machine or a new `some` witness does not by itself alter every holder's layout. Actual code, contract, or layout changes keep their ordinary closure edges, pulling in Independent components only when those edges demand it.
 
-Artifacts retain attributable closure edges. Source diagnostics identify the
-occurrence/span; a source-free manifest still names consuming artifact and
-declaration, selected conformance/implementation, and the edge enlarging the cut.
-Package-shaped closures are a permissible initial restriction only when removing
-that fence preserves all previously accepted meanings and identities.
+Artifacts record attributable closure edges: source diagnostics cite the occurrence and span, while a source-free manifest names the consuming artifact, declaration, selected conformance/implementation, and the edge enlarging the cut.
 
 ## Verified component descriptions
 
-The component-verification owner exposes a narrow consumer operation such as
-`verify_component(bytes, expected_subject, profile)`, returning an immutable
-`VerifiedComponent` with accepted assumptions or structured failure. These names
-describe API roles, not shipped signatures. The expected subject and profile
-come from independent caller policy; deserialization yields only a candidate.
-A producer-written completeness flag cannot establish the qualification.
+The component-verification owner exposes a narrow consumer operation such as `verify_component(bytes, expected_subject, profile)`, returning an immutable `VerifiedComponent` with accepted assumptions or a structured failure (names indicate roles, not frozen signatures). Independent caller policy supplies the expected subject and profile; deserialization alone yields only an unverified candidate, and a producer-written completeness flag never establishes verification.
 
-The description exposes exact public slots and directions, complete closed
-requirement/calling contracts, all possible entries, outgoing authority demands,
-and checked custody/lifetime constraints. It retains verification-schema and
-semantic-subject identity, selected realization evidence where available, and
-per-fact assumptions. Private bodies do not become author-selectable; their
-authority consequences remain covered. Build-time
-[product references](scoped_execution.md#selecting-product-declarations-without-executing-them)
-are not complete component descriptions: closure follows generated source and
-provider selection, not the early authored declaration frontier.
+The verified description lists exact public slots and directions, closed requirement and calling contracts, all possible entries, outgoing authority demands, and checked custody and lifetime rules. It records the verification schema, semantic subject, realization evidence where available, and per-fact assumptions. Private bodies stay unselectable while their authority effects stay accounted for. Build-time [product references](scoped_execution.md#selecting-product-declarations-without-executing-them) are not complete component descriptions, since closure depends on generated source and provider selection rather than early authored declarations.
 
-For a complete communication-authority profile, every possible outgoing
-invocation/message path must be a declared endpoint demand, a declared external
-participant/mediator, or an accounted physical mechanism whose contract permits
-no additional communication. Startup, constructors, callbacks, timers, cleanup,
-stored authority, and retained provider dependencies all participate. Hidden
-sockets or inherited handles cannot be dismissed as endpoint implementation
-details. Unknown coverage returns `IncompleteAuthority`, never an empty outgoing
-set. Build-generated annotations cannot narrow the verified inventory.
+For a complete communication-authority profile, every reachable outgoing call or message path must map to a declared endpoint demand, a declared external participant/mediator, or an accounted physical mechanism whose contract allows no extra communication. Startup, constructors, callbacks, timers, cleanup, stored authority, and retained provider dependencies all count; hidden sockets and inherited handles cannot be brushed off as implementation details. Unknown coverage returns `IncompleteAuthority`, never an empty outgoing set, and build-generated annotations cannot shrink the verified inventory.
 
-The verifier owns the code-to-inventory claim. Packages may compute instance
-graphs from those facts; installers/providers establish actual provider slots.
-Installation-dependent facts remain requirements until matched to exact receipts.
-Native emission checks the component description in memory. Its realization
-identity binds the target, image bytes and export slot. Its stack obligation
-covers the emitted entry and its entry transport. The early Psi-only
-description omits these native facts. Flat publication stages the shared images
-with the root and revalidates each image against its content-addressed locator.
-It neither emits nor requires a separate description file.
+The verifier owns the code-to-inventory claim. Packages can compute instance graphs from those facts, while installers and providers establish actual slots; installation-dependent facts stay unresolved requirements until matched to exact receipts. Native emission checks the component description in memory, binding realization identity to target, image bytes, and export slot, and checking stack obligations for the emitted entry and its transport. Flat publication stages shared images beside the root and revalidates each against its content-addressed locator without emitting or requiring a separate description file.
 
-Verification grants neither callable authority nor permission to install.
-Wrong subject, incompatible schema, invalid evidence, unaccepted assumptions,
-incomplete authority, and exhausted verification are distinct failure categories.
+Verification grants neither callable authority nor installation permission. Wrong subject, incompatible schema, invalid evidence, unaccepted assumptions, incomplete authority, and exhausted verification remain distinct failures.
 
-`VerifiedComponent` is ordinary descriptive data with verifier-established
-qualification under [authority rules](../resources/authority.md), not a new
-language type category. Its assumptions are inseparable from claim consumption;
-copying public fields or a semantic key cannot forge completeness. Resource and
-profile admission are checked again per installation occurrence. Cryptographic
-identity detects substitution but discharges no semantic premise.
+`VerifiedComponent` is ordinary descriptive data carrying a verifier-established qualification under [authority rules](../resources/authority.md), not a new type category. Its assumptions travel inseparably with any consumption of its claims—copying public fields or a semantic key cannot forge completeness. Resource and profile admission re-check on each installation occurrence, and cryptographic digests detect tampering without discharging semantic premises.
 
-Independent component admission and replacement consume this verified description.
-Reflection alone cannot certify the absence of hidden executable authority.
+Independent component admission and replacement rely on this verified description; reflection alone never proves the absence of hidden executable authority.
 
 ### Consumer acceptance and Build attenuation
 
-Named decision: `component-acceptance-and-build-attenuation`, settled 2026-11-04.
+The receiver chooses which environmental premises and physical permissions it accepts for an admitted component—no component approves its own demands. In a staged build, ordinary artifact production needs no receiver policy; a loader requesting verification supplies its policy at admission and enforces it at execution. In the [version 4 package workflow](../packages/acceptance.md#review-and-publication), consumer decisions live in the project lock.
 
-The receiver decides which environmental premises and physical permissions it
-accepts for a separately admitted component. A component cannot approve its
-own demands. In a staged build, ordinary artifact production requires no
-receiver policy. A loader that requests verification supplies its policy at
-admission. It remains responsible for enforcement when it executes the code.
-The [version 4 package workflow](../packages/acceptance.md#review-and-publication)
-retains consumer decisions in the project lock during migration.
+Each accepted row keeps readable assumption or permission meaning along with exact component/subject, profile, package occurrence, and target scope where applicable. Digests commit to those canonical records; diagnostic hex strings, casing, or copied keys never establish acceptance. Missing, changed, stale, wrong-scope, or exceeded acceptance rejects under ordinary comparison and verification rules. Accepting an environmental premise never proves it true, turns it into checked reach, or grants installation, execution, callable, or host authority.
 
-An accepted row preserves readable assumption or permission meaning and exact
-component/subject, profile, package occurrence, and product target scope where
-applicable. Digests commit to those canonical records; a diagnostic-reported
-hexadecimal string, its case, or a copied key cannot establish acceptance.
-Missing, changed, stale, wrong-scope, or exceeded acceptance rejects under the
-ordinary comparison and verification rules. Accepting an environmental premise
-does not prove it true, turn it into checked reach, or grant installation,
-execution, callable, or host authority.
+When checking a product for a receiver, Build can tighten that receiver's accepted ceiling. Omitting a Build restriction keeps the receiver's ceiling; an explicit empty restriction allows nothing in that category; any restriction wider than receiver acceptance rejects. Selection or restriction never grants new assumptions or permissions, and dependencies cannot approve them for the receiver. Checked reach, authority demands, and accepted assumptions keep separate meanings even when bounded by the same policy.
 
-When checking a product for a particular receiver, Build may further restrict
-that receiver's accepted ceiling. Omitting a Build restriction uses that accepted ceiling; an explicitly
-empty restriction permits no demand in the restricted category. A Build
-restriction that widens beyond acceptance rejects. Selection or restriction
-grants no new assumption or permission, and a dependency cannot approve
-one on the receiver's behalf. Checked reach, authority demands,
-and accepted assumptions retain their distinct meanings even when all are
-bounded by the product policy.
+For every target under admission, verify that the complete selected closure's demands fit the effective Build ceiling and that ceiling fits consumer acceptance—including helpers, callbacks, initialization, constructors, cleanup, retained dependencies, and providers. Unused library code outside the selected product still receives ordinary source checking whenever the library is a [validation subject](validation_subjects.md), rather than in every consumer build. Saying "we will not use it" based on expected runtime behavior never removes a reachable demand; smaller closures must come from checked selection or guarantees. Attenuation neither alters a component's verified inventory nor hides unresolved runtime alternatives—opaque components keep their published demands unless accepted evidence proves a narrower product.
 
-For each target under admission, verify that the complete selected closure's
-demands fit the effective Build ceiling and that this ceiling fits consumer acceptance. Include
-helpers, all possible callbacks, initialization, constructors, cleanup, retained
-dependencies, and selected providers. A library may contain unused functionality
-outside that selected product; this does not waive its ordinary source checks,
-which run whenever the library is a [validation subject](validation_subjects.md)
-rather than in every consumer compile.
-Claiming "we will not use it" from an expected runtime workload cannot remove
-a possible demand. A smaller closure must follow from checked selection or
-guarantees. Attenuation neither rewrites a component's verified inventory nor
-suppresses unresolved runtime alternatives; an opaque component retains its
-published demands unless accepted evidence establishes a narrower product.
-
-The source call `Build::accept_component_assumption(builder, digest)` is retired
-as an independent acceptance API. Any ordinary checked Build operation retained
-for this purpose expresses product selection or attenuation only; it cannot
-approve an assumption. Its exact record/API plumbing belongs to the build and
-acceptance owners. Do not recover the removed source harvester or add a new
-digest-spelling policy language.
+Build operations express product selection or attenuation only, never assumption approval.
 
 ## Candidate acceptance and resources
 
-A deployment-agnostic checked capsule for one exact slot retains symbolic
-imports/exports, resource/lifecycle demands, target dependencies and the evidence
-required for its claims. A portable Psi capsule contains canonical Psi
-and reconstructed obligations. A native-only capsule supplies independently
-checkable native evidence; any intermediate definitions needed by that evidence
-are included or exact accepted dependencies, not a missing separate Psi product.
-Source/provider identity remains audit/correspondence data, not a source-visible
-routing carrier or protocol-instance type.
+A deployment-agnostic checked capsule for one exact slot holds symbolic imports/exports, resource and lifecycle demands, target dependencies, and supporting evidence. A portable Psi capsule holds canonical Psi and reconstructed obligations. A native-only capsule supplies independently checkable native evidence (including or referencing any intermediate definitions it needs, rather than requiring a missing Psi product). Source and provider identities stay audit/correspondence data, not runtime routing carriers or protocol types.
 
-An envelope may admit verified Psi on an interpreter proved against pinned
-semantics, checked target-native realization of that Psi (shipped or lowered
-locally), independently checked native obligations without a separate Psi
-artifact, or disclosed opaque-native executable-TCB admission. The last has no
-reconstructible Omega semantic subject; it is not merely more capability reach.
-Source correspondence, semantic safety, and executable realization are separate
-edges. Producer identity or reproducibility substitutes for none of them.
+An envelope may admit:
+- verified Psi running on an interpreter proved against pinned semantics;
+- checked target-native realization of that Psi (shipped or lowered locally);
+- independently checked native obligations without a separate Psi artifact; or
+- disclosed opaque-native executable-TCB admission (which has no reconstructible Omega semantic subject and is not simply broader capability reach).
 
-[Build-level behavior exclusions](behavior_exclusions.md) are additional exact
-composition properties, not narrowed public callable contracts. Their evidence
-binds complete entries and selected dependencies/realizations under the receiving
-policy. A broad contract alone cannot certify absence; stronger independently
-verified evidence may. Required exclusions enter the installation/replacement
-envelope and must hold for all admitted bindings and later entries. A replacement
-or rebinding that introduces excluded behavior rejects unless a new
-owner-authorized composition changes that requirement. Candidate code cannot
-remove restrictions or reuse a receipt from a weaker policy.
+Source correspondence, semantic safety, and executable realization are separate checks; producer identity or reproducibility substitutes for none of them.
 
-Semantic compatibility and resource admission are separate. Candidates publish
-realized stack, work, and machine-state demand with evidence; runtime provision
-must cover the admitted candidate before publication. A fixed ceiling enters
-requirement identity only when the contract promises replacement without
-reprovisioning. Otherwise a larger candidate may be admitted after additional
-provision, within the owner-authorized envelope.
+[Build-level behavior exclusions](behavior_exclusions.md) are composition-level properties rather than narrowed public callable signatures, binding all entries, dependencies, and realizations under the receiving policy. Broad contracts never prove absence, though stronger verified evidence can. Required exclusions enter the installation and replacement envelope and bind all admitted bindings and future entries: any replacement introducing excluded behavior rejects unless a new owner-authorized composition changes the policy. Candidate code cannot drop exclusions or reuse receipts from a weaker policy.
 
-Stack supply is provider-owned. Precommitted stacks need sufficient capacity;
-growable hosted stacks also need a probing/growth contract. Unknown foreign
-headroom cannot admit a bounded root. Unconstrained renegotiation requires an
-independently provisionable execution domain, not necessarily a component-owned
-stack. Static builds may use selected actual demand; replaceable crossings use
-public promises and candidate admission, not a previous provider's private proof.
+Semantic compatibility and resource admission stay separate. Candidates publish realized stack, work, and machine-state demand with evidence, and runtime provision must cover the candidate before publication. Fixed resource ceilings enter requirement identity only when the contract promises replacement without reprovisioning; otherwise a larger candidate can be admitted after provisioning more resources within the owner's envelope.
+
+Stack supply belongs to the provider. Precommitted stacks need enough capacity, and growable hosted stacks also need a probing/growth contract; unknown foreign headroom cannot admit a bounded root. Unconstrained renegotiation requires an independently provisionable execution domain, not necessarily a per-component stack. Static builds may rely on selected actual demand, while replaceable boundaries rely on public promises and candidate admission—never a prior provider's private proof.
 
 <a id="bindings-and-era-entry"></a>
 
 ## Provider slots and era entry
 
-Named decision: `source-visible-service-binding-retirement`, settled 2026-10-14.
+Each exact closed boundary-trait application is a static provider slot. Source invokes its requirements directly (such as `Console::write(bytes)`). Checked source tracks the exact requirement application and call site, and provider planning records the selected supply for every demanded slot. Every call must enter one admitted realization; missing, ambiguous, wrong-target, incompatible, or unauthorized supply prevents entering code that needs the slot.
 
-These are accepted source semantics.
-`STATIC-MACHINE-MIGRATION` in [TASKS.md](../../../TASKS.md) owns deletion of the
-legacy core carrier, compiler paths, authored fields/parameters, and fixtures.
+A boundary trait is never a data carrier, provider object, capability, or source-visible vtable, and the compiler never injects hidden binding arguments. Multiple static roles use distinct applications (such as `Console<Interactive>` and `Console<Audit>`) or separate wrapper traits, each bound independently by Build. Runtime multiplicity uses explicit domain data—handles, sessions, machine descriptors, or `some` packages—instead of cloning provider slots into generic binding objects.
 
-An exact closed boundary-trait application is a static provider slot. Source
-calls its requirements directly, for example `Console::write(bytes)`. Checked
-source retains the exact requirement application and call occurrence; provider
-planning records the selected supply for each demanded static slot. Every call must enter one
-admitted realization. Missing, ambiguous, wrong-target, incompatible or
-unauthorized supply prevents entry into code that requires the slot.
+Internally, the compiler may keep a provider-slot record linking requirement, selected plan, target, occurrence, lifecycle, and evidence—this is compiler metadata, not source data. Fused lowering may erase it into a direct call or inline body. Independent or replaced calls look up the statically named slot's current era, enter that era, and hold it until matching leave. Closing an era stops new entries, and reclamation waits for acknowledged quiescence. A racing entry lands in either the closing era or the new era, never neither; new calls see the published era while active calls and era-custodied sessions stay on theirs.
 
-Source-visible `Binding<R>` values are retired. A boundary trait is not a data
-carrier, provider object, capability, or source-visible vtable, and no hidden
-binding argument is inserted into requirement signatures. Several simultaneous
-static roles use distinct exact applications, such as `Console<Interactive>` and
-`Console<Audit>`, or separately named wrapper traits. Build selects each slot
-independently. Runtime multiplicity instead uses the protocol's ordinary handles,
-sessions, machine descriptors, `some` packages, or other explicit domain data;
-it does not clone provider slots into generic binding objects.
+Satisfying a requirement does not give a provider hidden source-visible state. The installed era pins the provider's full static dependency closure, including nested boundary requirements and providers, as provider-plan structure rather than hidden source values. Exact-once obligations remain explicit linear sessions, registrations, completions, or shutdown handles returned by the protocol.
 
-The compiler may retain an internal provider-slot record joining exact
-requirement, selected plan, target, occurrence, lifecycle, and evidence. This is
-compiler representation, not source data. Fused lowering may erase it into a
-direct call or inline body. Independent/replaced calls resolve the current era
-of the statically named slot, enter exactly that era, and retain it until matching
-leave. Closing prevents future entry; reclamation waits for acknowledged
-quiescence. Racing entry belongs to either the closing or new era, never neither.
-New calls follow publication; entered calls and era-custodied sessions keep
-their era.
-
-A provider holds no source-visible state merely by satisfying a requirement.
-The installed era pins the selected provider's complete static dependency
-closure, including exact nested boundary requirements and providers. Those
-dependencies are provider-plan structure, not hidden source values. An
-exact-once obligation remains a distinct linear session, registration,
-completion, or shutdown carrier returned by the protocol itself.
-
-Provider-slot identity includes the requirement application, `CallPlan`,
-`StatePlan`, replacement guarantees, and `BindingEntryCeiling`. The selected
-`BindingEntryPlan` must fit that ceiling. Provider changes need not rename the
-slot; changing its ceiling does. Interrupt/bounded-context admissibility derives
-from complete entry/leave work, stack, suspension, blocking, reach/authority,
-and calling/state contracts, not an `isr_safe` switch. RCU, epochs, counters, or
-hazards are runtime choices.
+Provider-slot identity covers the requirement application, `CallPlan`, `StatePlan`, replacement guarantees, and `BindingEntryCeiling`, and the chosen `BindingEntryPlan` must fit that ceiling. Swapping providers need not rename the slot, but changing its ceiling does. Interrupt and bounded-context safety follow from complete entry/leave work, stack, suspension, blocking, reach/authority, and calling/state contracts—not an `isr_safe` flag. RCU, epochs, counters, and hazard pointers are runtime choices.
 
 ### Owned runtime providers
 
-An application that chooses a supplier at runtime owns a core `Provider<R>`
-value in ordinary storage. `R` names an exact closed requirement with a
-runtime-materializable [operation record](../language/machine_values.md#static-callable-selections).
-The value owns callable access to one admitted, installed export and retains
-its installation for the lifetime of that access. Every established value is
-callable. An application can represent absence with an ordinary sum or exit on
-load failure before initializing the variable.
+An application selecting a supplier at runtime holds a core `Provider<R>` in ordinary storage, where `R` is an exact closed requirement with a runtime-materializable [operation record](../language/machine_values.md#static-callable-selections). It owns callable access to one admitted, installed export and keeps that installation alive while accessible. Every constructed `Provider<R>` is callable; represent absence with a normal sum type or exit on load failure before initializing the variable.
 
-**Construction.** A successful `load_provider::<R>(image, description)` binds the export of that
-requirement to the exact installed realization that backs its operations.
-Decoding image or description bytes yields a candidate. Admission checks the
-description against the image, target, complete requirement contract, imports,
-resource demands and receiver policy. Native placement needs its own authority
-and must finish [executable installation](executable_installation.md#placement-lifecycle).
-Deriving the bound export from matching custody is an ordinary checked operation.
-Only authorized routes may establish fresh admission and executable installation
-under the [authority rules](../resources/authority.md#establishment-routes). A
-description for A cannot authorize calling B, even when both export R. Private
-code addresses, a copied qualification or a matching display name cannot
-construct this value. Failure returns no provider and accounts for any staged
-resources. The receiver's [native evidence and opaque-code rules](#candidate-acceptance-and-resources)
-apply at this boundary. Code may receive or move an established provider under
-ordinary ownership rules.
+**Construction.** A successful `load_provider::<R>(image, description)` binds that requirement's export to the installed realization backing its operations. Decoding image or description bytes yields only a candidate: admission verifies the description against the image, target, requirement contract, imports, resource demands, and receiver policy. Native placement requires its own authority and must finish [executable installation](executable_installation.md#placement-lifecycle). Projecting the bound export from matching custody is an ordinary checked operation, whereas establishing fresh admission and installation requires an authorized route under [authority rules](../resources/authority.md#establishment-routes). A description for A cannot authorize calling B even when both export `R`, and private code addresses, copied qualifications, or matching display names cannot construct a provider. Failure returns no provider and accounts for all staged resources. Receiver [native evidence and opaque-code rules](#candidate-acceptance-and-resources) apply here. Once built, `Provider<R>` moves under normal ownership rules.
 
-**Calling.** `Provider::get(@provider)` takes `@Provider<R>` and returns `@R`
-borrowed from that same owner. It projects the operation record already bound
-at construction. Each field keeps its nominal requirement, argument, result,
-reach and other call contracts. The record supplies no implicit receiver. A
-projected callable carries the loan even when extracted into a local, passed to
-a helper, or returned. The borrow covers the whole invocation, including any
-suspension or re-entry. The following access conflict must reject:
+**Calling.** `Provider::get(@provider)` takes `@Provider<R>` and returns `@R` borrowed from that owner, projecting the operation record bound at construction. Each field keeps its nominal requirement, argument, result, reach, and call contracts with no implicit receiver. Extracted callables keep the loan across locals, helper calls, returns, suspension, and re-entry, so this conflict must reject:
 
 ```omega
 let ops: @Console = Provider::get(@preview);
@@ -343,305 +107,118 @@ preview = next;                 // exclusive write conflicts with the later call
 write("still using preview");
 ```
 
-**Replacement.** Once all dependent loans have ended, the owner can move or
-replace the value in a mutable place under the ordinary [ownership and
-cleanup rules](../language/ownership.md). Loading the next value before
-replacement keeps the current provider usable on load failure. No call to a
-designated publisher, reach atom for assignment, or global readiness fact is
-involved. A program can hold two exports of R and use either independently of
-the Build-selected backing of `R::operation`.
+**Replacement.** Once every dependent loan ends, the owner can move or overwrite `Provider<R>` in a mutable place under ordinary [ownership and cleanup rules](../language/ownership.md). Loading the replacement before overwriting keeps the old provider intact if loading fails. No publisher call, assignment reach atom, or global readiness fact is needed, and a program can hold multiple exports of `R` independently of the Build-selected backing of `R::operation`.
 
-This rule covers sequential replacement. A callback, returned session, foreign
-registration or other outstanding user of old code or state must retain its
-borrow or separately own an accounted claim under the custody rules below.
-Replacing a local value supplies no automatic unload, state migration or
-concurrent redirection guarantee.
+This covers sequential replacement only. Outstanding callbacks, sessions, foreign registrations, or other users of old code or state must hold a borrow or own an accounted claim under the custody rules below; replacing a local value gives no automatic unload, state migration, or concurrent redirection.
 
 ### Returned values and custody
 
-Call quiescence does not release returned sessions, descriptors, callbacks,
-cleanup plans, state claims, or handles that still depend on the producing era.
-Each such carrier is affine/linear, retains one accounted era pin, and has an
-unavoidable terminal disposition releasing it. `[copy]` cannot invent pins;
-checked duplication returns another non-copy carrier and increments the ledger.
-An ordinary move transfers its pin. Affine cleanup releases pins on ordinary
-terminal edges; linear terminal protocols release exactly once. Admitted leaks
-or foreign retention keep an era live/quarantined. Process death requires no
-in-process reclamation. A copyable permanent gateway is valid only when it
-resolves through process-lifetime state and pins no era.
+Call quiescence does not release returned sessions, descriptors, callbacks, cleanup plans, state claims, or handles that still depend on the producing era. Every such carrier is affine or linear, holds an accounted era pin, and has an unavoidable terminal disposition that releases it. `[copy]` cannot mint pins; checked duplication returns another non-copy carrier and increments the ledger, while ordinary moves transfer the pin. Affine cleanup releases pins on normal terminal edges; linear protocols release them exactly once. Admitted leaks or foreign retention keep an era live or quarantined (process exit needs no in-process reclamation). A copyable permanent gateway is legal only when it resolves through process-lifetime state and pins no era.
 
-Views follow the same rule for their backing. Every accepted use of a view into
-a producer's image or state must be covered by checked retention of that
-backing; unloading cannot invalidate an outstanding usable view. Detached or
-permanently retained backing can satisfy a
-[caller-chosen result lifetime](../language/lifetimes.md#caller-chosen-result-lifetimes).
-Backing that exists only while one era is held relates the view, through an
-ordinary lifetime parameter, to an input whose contract retains that era, such
-as a keepalive handle for the exact loaded image. Lifetime spelling alone
-establishes no retention, and copying a view cannot invent an era pin.
+Views obey the same rule: every accepted use of a view into a producer's image or state requires checked retention of that backing so unloading cannot invalidate it. Detached or permanently retained backing can satisfy a [caller-chosen result lifetime](../language/lifetimes.md#caller-chosen-result-lifetimes). Backing tied to one era relates the view via a lifetime parameter to an input whose contract pins that era (such as a keepalive handle for the loaded image). Lifetime spelling alone proves no retention, and copying a view never mints an era pin.
 
-Historical origin and current custody differ. Custody follows checked
-establishment, even for transparent provider-local keys. Moves/returns/stores
-preserve it; consumption discharges it; transfer requires a named receiver's
-checked acknowledgement or an admitted boundary receipt. A postcondition alone
-does not create custody.
+Origin and current custody are distinct. Custody follows checked establishment even for transparent provider-local keys: moves, returns, and stores preserve it; consumption discharges it; transfer needs a named receiver's checked acknowledgement or an admitted boundary receipt. A postcondition alone never creates custody.
 
-Root maps at durable roots and suspension points identify claim-bearing places
-using canonical place liveness. The runtime need not instrument every local
-move or trace arbitrary objects. Dynamic containers preserve checked movements
-and terminal dispositions. Exact per-value migration additionally requires
-checked root enumeration; otherwise reports may identify only the holding
-container/component and pins retain the era until ordinary destruction.
-Retention diagnostics name the old era, claim, custodian, and most precise
-known holding path. Long-lived custody is sound; policy chooses wait, retention,
-authored transfer, or rejection.
+Root maps at durable roots and suspension points track claim-bearing places using canonical place liveness, without needing to instrument every local move or trace arbitrary objects. Dynamic containers preserve checked moves and terminal dispositions. Exact per-value migration also needs checked root enumeration; otherwise diagnostics may report only the holding container or component while pins keep the era alive until destruction. Retention diagnostics name the old era, claim, custodian, and most precise known holding path. Long-lived custody is sound—policy chooses wait, retention, authored transfer, or rejection.
 
-By-value opaque crossings also require exact declaration, target-closed shape,
-movement, and physical finalization under
-[opaque representation composition](opaque_representations.md#evidence-and-composition).
-A state-migration theorem cannot reinterpret a live inline carrier under a new
-descriptor: rebuild its fused producers/consumers, enlarge the cohort, or reject.
-Stable indirect descriptors can retain varying provider-owned backing while
-outstanding non-copy handles pin the interpreting era. Local machine descriptors
-do not cross an independently reclaimable boundary; a local proxy may call the
-service, and the boundary returns detached data or an explicit era-pinning handle.
+By-value opaque crossings also require exact declaration, target-closed shape, movement, and physical finalization under [opaque representation composition](opaque_representations.md#evidence-and-composition). No migration theorem can reinterpret a live inline carrier under a new descriptor: rebuild its fused producers and consumers, enlarge the cohort, or reject. Stable indirect descriptors can hide varying provider backing while non-copy handles pin the interpreting era. Local machine descriptors cannot cross an independently reclaimable boundary; use a local proxy calling the service and return detached data or an explicit era-pinning handle.
 
-A paused container can still hold code descriptors and borrowed state in `some`
-packages. Quiescence alone cannot reinterpret old state through a new callable.
-Drain the packages, retain their interpreting era, or consume their borrows,
-explicitly migrate or recreate state, and construct new packages. Removing an
-entry only transfers its custody until the removed value and dependent loans
-are disposed of. There is no global roster to rebuild, but outstanding code,
-layout and custody dependencies still constrain the replacement cut.
+A paused container can hold code descriptors and borrowed state inside `some` packages. Quiescence never lets a new callable reinterpret old state: drain the packages, keep their interpreting era, or consume their borrows, migrate or recreate state explicitly, and construct new packages. Removing an entry only transfers custody until the value and its loans are disposed of. There is no global roster to rebuild, yet live code, layout, and custody edges still constrain the replacement cut.
 
 ## Replacement and coexistence
 
-Capture owns device, clock, scheduler, and other boundary reach. Replayable
-upgrade code operates on owned old state and captured context, writes an
-exclusive output, observes no shared or atomic racing state, and calls only
-deterministic providers. Empty reach is necessary but not sufficient to prove
-that determinism.
+Capture owns device, clock, scheduler, and other boundary reach. Replayable upgrade code runs on owned old state and captured context, writes an exclusive output, observes no shared or racing atomic state, and calls only deterministic providers—empty reach alone does not prove determinism.
 
-Every old activation, continuation, state object, registration, authority, and
-device claim receives a disposition: drain, era retention, migration,
-contracted cancellation/restart, redirection, or acknowledged transfer. Before
-publication, declare coexistence/drain policy, retention budget, state disposition,
-point of no return, and failure behavior on both sides. Provision peak coexistence
-for retained eras plus the candidate. A runtime `max_live_eras` limit is a private
-capacity, not a change to replacement meaning.
+Every old activation, continuation, state object, registration, authority, and device claim needs an explicit disposition: drain, era retention, migration, contracted cancellation/restart, redirection, or acknowledged transfer. Before publication, declare coexistence/drain policy, retention budget, state disposition, point of no return, and failure behavior on both sides, provisioning peak coexistence for retained eras plus the candidate. A runtime `max_live_eras` cap is a private resource limit, not a change to replacement semantics.
 
-Continuity-free replacement publishes/routes new calls first and drains the old
-era afterward. Resettable state alone requires no pause. Observable continuity
-is an explicit service promise proved through provider projections and migration
-theorems under the selected composition plan; no `HotSwappable` marker supplies it.
-For example, an editor may stage V2 while a read is blocked in V1, publish V2
-for new calls, then unload V1 once its calls, sessions and callbacks drain. If
-both versions need exclusive ownership of one device, prepare V2, quiesce the
-old owner and transfer custody under the service's cutover and recovery contract
-before publishing V2. A long-lived device service can retain ownership across
-console replacements. Splitting source modules alone transfers no device claim.
-If a cutover freezes entry, waiting must be allowed by the service contract.
-Otherwise the OS coordinates scheduler/caller topology. Pause authority threads
-linearly through a crash-free window or explicit supervisor recovery.
-Parked continuations retain resumable code/metadata until drained, cancelled,
-migrated, or admitted for indefinite retention. Routing and reclamation are
-separate completion states. Independently reclaimable mappings cannot share a
-page that one owner expects to unmap.
+Continuity-free replacement routes new calls to the new era first and drains the old era afterward; resettable state needs no pause. Observable continuity is an explicit service promise proved via provider projections and migration theorems under the composition plan—no `HotSwappable` marker supplies it. For example, an editor can stage V2 while a read blocks in V1, publish V2 for new calls, and unload V1 once its calls, sessions, and callbacks drain. When both versions need exclusive ownership of one device, prepare V2, quiesce V1, and transfer custody under the cutover and recovery contract before publishing V2 (or keep device ownership in a long-lived device service across console replacements). Splitting source modules never transfers device claims.
 
-For an independently deployed component with shared routing, initial composition
-defines the stable slot, first supplier and replacement envelope. The installation
-supplies the instance data and its owner delegates linear update authority for
-that occurrence. Ordinary replacement of an owned provider needs only exclusive
-access to its place.
-Candidates cannot publish themselves. The installer checks the frozen envelope and returns
-staged lifecycle custody; publication, entry freeze, roots, retirement, and
-release are operational Type-side tokens, never erased theorem conclusions.
+If a cutover freezes entry, the service contract must allow waiting; otherwise the OS coordinates scheduler and caller topology. Pause authority threads linearly through a crash-free window or explicit supervisor recovery. Parked continuations hold resumable code and metadata until drained, cancelled, migrated, or admitted for indefinite retention. Routing cutover and reclamation are separate milestones, and independently reclaimable mappings must never share a page one owner expects to unmap.
+
+For an independently deployed component with shared routing, initial composition defines the stable slot, initial supplier, and replacement envelope; installation supplies instance data and its owner delegates linear update authority for that occurrence. Replacing an owned local provider needs only exclusive access to its place. Candidates never publish themselves: the installer verifies the frozen envelope and returns staged custody, while publication, entry freeze, roots, retirement, and release remain operational Type-side tokens rather than erased theorem conclusions.
 
 | Replacement tier | Existing session behavior |
 | --- | --- |
 | Drain/coexist | Old-era sessions finish without holder participation. |
-| Explicit migration | Holder consumes its old handle and receives a new-era handle with transferred state/custody. |
+| Explicit migration | Holder consumes its old handle and gets a new-era handle with transferred state and custody. |
 | Stable object identity | A stable object table redirects the durable handle without holder cooperation. |
 
-An era/local-key handle needs no generation for checked-code correctness while
-its claim keeps the era/slot unreclaimable; generations may harden foreign or
-admitted holders. Stable-object preparation keeps calls on the old era. Atomic
-cutover selects new state, with racing calls continuing old, bounded-waiting,
-or returning a declared retry as the service permits. Stable identity supplies
-handle transparency, not migration correctness.
+An era or local-key handle needs no generation counter for checked-code soundness while its claim keeps the era and slot unreclaimable, though generations can harden foreign or admitted holders. Stable-object preparation keeps calls on the old era; atomic cutover switches to new state while racing calls continue on the old era, wait boundedly, or return a declared retry as permitted. Stable identity gives handle transparency, not migration correctness.
 
 ### Shared services and executable trust
 
-Replaceable components have no duplicated ambient local runtime. Allocation,
-output, cleanup, and failure services are explicit values or named process-static
-custodians rooted outside eras. Registrations/queued callbacks retain the code
-they may enter. Each process-static service owns key-collision/coexistence policy:
-duplicate rejection, versioned keys, or atomic handover. Atomic handover needs
-a non-replayed receipt binding service, contract, key, registrations, eras, and
-publication/retirement/obligation-transfer facts; the framework cannot infer policy.
+Replaceable components carry no duplicated ambient local runtime. Allocation, output, cleanup, and failure services live as explicit values or named process-static custodians outside eras, and registrations or queued callbacks keep the code they may enter. Each process-static service defines its key-collision and coexistence policy: duplicate rejection, versioned keys, or atomic handover. Atomic handover needs a non-replayed receipt binding service, contract, key, registrations, eras, and publication, retirement, and obligation-transfer facts—the framework never guesses policy.
 
-Before publication, check the candidate's selected-provider executable-TCB manifest.
-The coexisting report unions profile-sealed era manifests with a separate
-process-static baseline, preserving attribution. Any incomplete contributor
-makes that scope incomplete; shared containment needs every contributor's
-evidence. Remove an era only after closed entry, zero active entries/pins/cohort
-holds, complete dispositions, and a fresh release receipt.
+Before publication, check the candidate's selected-provider executable-TCB manifest. The coexisting report unions profile-sealed era manifests with a separate process-static baseline while preserving attribution. One incomplete contributor makes the scope incomplete, and shared containment requires evidence from every contributor. Remove an era only after entry closes, all active entries, pins, and cohort holds hit zero, all dispositions complete, and a fresh release receipt is issued.
 
 ### Opaque retention and quarantine
 
-Uncontained opaque component-local code may retain hidden threads, callbacks,
-pointers, TLS, loader state, or global resources. It defeats a proof of reliable
-native unloading. Select checked code, verified Psi through an admitted execution
-route, or enforced containment with a separately replaceable scope when reliable
-replacement is required.
+Uncontained opaque component-local code can hide threads, callbacks, pointers, TLS, loader state, or global resources, preventing reliable native unloading. When reliable replacement is required, pick checked code, verified Psi on an admitted route, or enforced containment with a separately replaceable scope.
 
-Foreign-retained callbacks must target a process-lifetime current-era gateway
-or carry accepted unregistration and independent unreachability/quiescence
-evidence. Direct registration consumes its external-root handle and returns it
-only after those checks; rejection preserves custody. A gateway makes the Omega
-target replaceable, not the opaque library reclaimable or its manifest complete.
+Foreign-retained callbacks must either target a process-lifetime current-era gateway or carry accepted unregistration plus independent unreachability and quiescence evidence. Direct registration consumes its external-root handle and returns it only after those checks (rejection preserves custody). A gateway makes the Omega target replaceable without making the opaque library reclaimable or its manifest complete.
 
-Mapping reuse requires proof that no live authority reaches it, from closed
-entry/root/pin/custody ledgers and dispositions, not pointer tracing. Inert `address`
-and `Ptr<T>` cannot recreate authority. Complete quiescence permits ordinary
-address reuse. Incomplete drain or unknown opaque holders leave an unmapped,
-reserved range until wider-domain retirement. Quarantine detects stale entry
-but discharges no lock, claim, or protocol debt; repeated quarantines report
-attributed reserved-address capacity loss. [Executable retirement](executable_installation.md#visibility-and-retirement)
-distinguishes reclaimed W+NX placement from continued quarantined reservation.
+Reusing an address mapping requires proof that no live authority can reach it—derived from closed entry, root, pin, and custody ledgers and dispositions, never pointer tracing (inert `address` and `Ptr<T>` cannot recreate authority). Complete quiescence allows normal address reuse; incomplete drain or unknown opaque holders leave an unmapped reserved range until wider-domain retirement. Quarantine catches stale entries without settling locks, claims, or protocol debt, and repeated quarantines report attributed reserved-address loss. [Executable retirement](executable_installation.md#visibility-and-retirement) separates reclaimed W+NX placement from quarantined reservations.
 
 ## Deployment ownership
 
-Deployment transactions, durable journals, storage synchronization, and restart
-recovery belong to an ordinary runtime/library package or the OS. Omega does not
-define their record format, phase protocol, or rollback/roll-forward procedure,
-and neither compilation nor component installation requires a deployment journal.
-This includes journal fact vocabularies and restart reconstruction of era rosters;
-moving them into a compiler representation does not make them compiler-owned.
+Deployment transactions, durable journals, storage sync, and restart recovery belong to runtime libraries or the OS. Omega defines no journal format, phase protocol, or rollback/roll-forward procedure, and neither compilation nor component installation requires one. Moving journal facts or era-roster reconstruction into a compiler representation does not make them compiler-owned.
 
-Those implementations remain subject to ordinary authority and lifetime rules.
-Reading a stored record cannot manufacture an installed-code capability or
-restore a spent one. An installation or reclamation must satisfy its checked
-contract for the actual occurrence, regardless of any recovery record.
+Those runtime packages still obey ordinary authority and lifetime rules: reading a stored record never manufactures an installed-code capability or restores a spent one, and every installation or reclamation must satisfy its checked contract for the live occurrence regardless of recovery logs.
 
-Omega owns normalized identities, contract/resource validation, relocatable
-artifacts, and generic entry/quiescence obligations. Cathedral or another runtime
-owns selection policy, provision, mapping cohorts, scheduler/device quiescence,
-era/drain limits, migration, rollback/retention, and concrete entry algorithms.
-No compiler-owned runtime implementation supplies those responsibilities.
+Omega owns normalized identities, contract and resource validation, relocatable artifacts, and generic entry/quiescence obligations. Cathedral or another runtime owns selection policy, provisioning, mapping cohorts, scheduler/device quiescence, era/drain limits, migration, rollback/retention, and concrete entry algorithms. No compiler-owned runtime provides them.
 
 ## Products and authority
 
 | Product | Contains | Does not establish |
 | --- | --- | --- |
-| Canonical Terminal artifact | Exact semantics, optional debug and required product metadata. | Native target, installed provider, or publication authority. |
-| Native artifact | Final object/image with its required realization metadata. Internal production retains the checked Terminal/provider/realization relationships. | A requirement to ship Terminal, output path, installed occurrence, progress receipt, or `InstalledCode` custody. |
-| Native component candidate | The same native artifact plus exact source-selected provider facts and pending component-progress manifest. | A second lowering route or runnable installation. |
-| Installed runnable | Replayed installation and the real installed-code/provider/progress custody for a live component era. | A new installation merely by recompilation. |
-| Publication receipt | Exact installation/image/path relationship and required file-mode validation. | Authority inferred from a filename or compact report identifier. |
+| Canonical Terminal artifact | Exact semantics, optional debug data, and required product metadata. | Native target, installed provider, or publication authority. |
+| Native artifact | Final object/image plus required realization metadata; internal production retains checked Terminal, provider, and realization links. | A duty to ship Terminal, output path, installed occurrence, progress receipt, or `InstalledCode` custody. |
+| Native component candidate | The native artifact plus source-selected provider facts and pending component-progress manifest. | A second lowering route or runnable installation. |
+| Installed runnable | Replayed installation plus real installed-code, provider, and progress custody for a live component era. | A fresh installation simply by recompiling. |
+| Publication receipt | Exact installation/image/path binding and required file-mode validation. | Authority inferred from a filename or compact report ID. |
 
-A source-free native producer accepts canonical Terminal plus explicit realization
-inputs, not checked/typed/source representations. It verifies, lowers, emits,
-and replays exact bytes. Unresolved/duplicate settlements, executions outside
-the selected requirement closure, target substitution, and object/image drift
-reject before a product exists.
+A source-free native producer takes canonical Terminal plus explicit realization inputs—never checked, typed, or source trees—and verifies, lowers, emits, and replays exact bytes. Unresolved or duplicate settlements, calls outside the selected requirement closure, target swaps, and object/image drift reject before producing any artifact.
 
-Realization retains the exact Terminal authority policy/review and the application
-and physical-child evidence required by the
-[boundary contract](../terminal-psi/boundary_calls.md#operator-applications-and-physical-children).
+Realization keeps the Terminal authority policy/review and all application and physical-child evidence required by the [boundary contract](../terminal-psi/boundary_calls.md#operator-applications-and-physical-children).
 
-A direct native request cannot silently discard pending component progress.
-An authority-distinct dynamic ELF request with an exact normalized interpreter
-selected by [build output configuration](configuration.md#elf-executable-loader-selection)
-retains its complete Terminal/object/selection/evidence/image relationship in a
-separate non-installable product. Producing it grants no loader-policy,
-installation, publication, or execution admission.
+Direct native requests cannot drop pending component progress. A dynamic ELF request with a normalized interpreter selected by [build output configuration](configuration.md#elf-executable-loader-selection) keeps its Terminal/object/selection/evidence/image links inside a separate non-installable product; producing it grants no loader-policy, installation, publication, or execution admission.
 
-Opaque callback companions remain exact by-value custody on success and rejection.
-Retaining or validating them does not infer source origin, registration,
-invocation, address, or lifetime authority. Interpreting an admitted callback
-requires its separate exact source/realization join.
+Opaque callback companions stay exact by-value custody on both success and failure. Holding or validating them never implies source origin, registration, invocation, address, or lifetime authority; interpreting an admitted callback requires its separate source/realization join.
 
 ## Installed provider and progress closure
 
-Installation seals the complete selected provider-plan set to exact installed
-occurrences and a domain-separated strong digest. Include selected plans with no
-execution in this image. Compact `u64` summaries are report coordinates, not
-identity sufficient for acceptance.
+Installation seals the full set of selected provider plans—including plans not executed in this image—to exact installed occurrences and a domain-separated strong digest. Compact `u64` summaries are report coordinates only, never sufficient for acceptance.
 
-A `ProgressProfile` receipt is admissible only when its exact issuer occurrence
-realizes an owner-authorized boundary route and the receipt qualifies its exact
-subject occurrence. Issuer and subject need not be the same occurrence.
+A `ProgressProfile` receipt is valid only when its issuer occurrence realizes an owner-authorized boundary route and the receipt qualifies its exact subject occurrence (issuer and subject may differ).
 
-Component closure checks every pending row and replays the manifest's own
-domain-separated digest. Retain the original manifest and exact evidence;
-compact-equal but structurally different inputs reject.
+Component closure checks every pending row and replays the manifest's domain-separated digest against the original manifest and exact evidence; structurally different inputs with matching compact summaries reject.
 
-External-root summaries likewise retain exact validated roots, boundary/resource
-columns, provider exit assurance, installed occurrences, and the strong selected
-closure digest. Compact root-policy or execution-summary equality grants no
-authority.
+External-root summaries likewise keep exact validated roots, boundary/resource columns, provider exit assurance, installed occurrences, and the strong closure digest; compact root-policy or execution-summary equality grants no authority.
 
 ## Deployment transaction
 
-Deployment receives the candidate and independently acquired installed code,
-provider-occurrence bindings, progress attestations, and profile decision.
-Compilation cannot supply substitutes for those authorities.
+Deployment takes the candidate along with independently acquired installed code, provider-occurrence bindings, progress attestations, and profile decision—compilation can never substitute for those authorities.
 
-The transaction proceeds through installation claim, provider closure, progress
-closure, canonical installation finalization, and publication. Failure retains
-the exact current deployment carrier and every unconsumed later input. A one-shot
-registry claim must not become repeatable because a later step failed.
+The transaction runs through installation claim, provider closure, progress closure, canonical installation finalization, and publication. Any failure hands back the current deployment carrier and every unconsumed input intact, and a one-shot registry claim never becomes reusable because a later step failed.
 
-Runnable binding joins the complete Terminal object/image, canonical installation,
-real linear `InstalledCode` claim, and opaque acceptance. It compares the selected
-provider closure even when no progress rows exist. The closure includes every
-static transitive provider dependency; replacement of any member rechecks the
-whole closure, and cycles reject before publication. The live era retains the
-registry and runnable custody; successful retirement alone releases them.
-Binding or retirement failure preserves exact custody.
+Runnable binding joins the Terminal object/image, canonical installation, linear `InstalledCode` claim, and opaque acceptance, verifying the selected provider closure even when no progress rows exist. That closure covers every static transitive provider dependency; replacing any member rechecks the whole closure, and cycles reject before publication. The live era holds registry and runnable custody until successful retirement releases them, and binding or retirement failure preserves custody intact.
 
 ## Visible component publication
 
-The output owner consumes a deployment-finalized runnable, not selected plans or
-compiler trust labels as a substitute. It derives the requested destination from
-the build output and sealed image filename, then delegates consuming publication.
+The output owner consumes a deployment-finalized runnable—never selected plans or compiler trust labels—derives the target destination from the build output and sealed image filename, and delegates consuming publication.
 
-Publishing an installed component as a flat executable replays the
-installation/image relation, stages exact sealed bytes and executable mode,
-validates before atomic rename, and
-replays the visible file before reporting success. Rejection returns the runnable
-and requested path for retry. Receipt replay detects later byte or mode drift.
+Publishing a flat executable replays the installation/image binding, stages the exact sealed bytes and executable mode, validates before atomic rename, and replays the visible file before reporting success. Failure returns the runnable and requested path for retry, and receipt replay catches subsequent byte or mode drift.
 
-Flat installation v1 retains its fixed `0` destination byte under the existing
-digest domain. No destination enum or optional second-copy receipt is required.
-Whole [macOS packages](macos_application.md) have their own complete scope;
-they cannot reinterpret the old executable-copy receipt. Flat installation,
-output-kind, and general report validation remain required independently.
+Flat installation v1 keeps its fixed `0` destination byte under the existing digest domain, needing no destination enum or optional second-copy receipt. Whole [macOS packages](macos_application.md) have their own scope and cannot reuse the flat executable receipt. Flat installation, output-kind, and general report checks remain independently required.
 
-Reports retain the non-clonable published carrier, permitting borrowed inspection,
-validated path projection, or consuming transfer to the next owner. They must
-not reduce a failed linear transaction to diagnostics while dropping its custody.
+Reports keep the non-clonable published carrier, allowing borrowed inspection, validated path projection, or consuming transfer to the next owner; they must never collapse a failed linear transaction into diagnostics that drop custody.
 
-Container assembly, metadata, signing, and other platform publication requirements
-need their own exact artifact scope. An executable receipt alone does not certify
-an application package.
+Container assembly, metadata, signing, and other platform publication steps need their own artifact scope; an executable receipt alone never certifies an application package.
 
 ## Report and entry-bridge consistency
 
-The output category is explicit, not inferred from a path or a `wrote_output`
-Boolean. Native executable output requires its publication custody;
-object-container output has no executable receipt; check-only has neither output
-nor receipt. A failed native-custody check cannot turn the result into a valid
-object fallback. Written-output handoff paths match the receipt before reporting.
+Output category is explicit rather than inferred from a path or `wrote_output` flag: native executable output requires publication custody, object-container output carries no executable receipt, and check-only produces neither output nor receipt. A failed native-custody check never downgrades into a valid object fallback, and written-output paths must match the receipt before reporting.
 
-A retained program-storage binding and bridge agree exactly. Check-only bridges
-remain pending, native bridges retain final wrapper evidence, and object-only
-output carries no bridge. Final wrapper evidence rejoins the same executable
-inventory, compiler-text derivation, function evidence, and boundary contract
-as publication; independently valid evidence from another image is insufficient.
+Program-storage bindings and bridges must match exactly: check-only bridges stay pending, native bridges carry final wrapper evidence, and object-only outputs carry no bridge. Final wrapper evidence must match the exact executable inventory, compiler-text derivation, function evidence, and boundary contract used for publication—valid evidence from a different image rejects.
 
-Execution consumers use the report's verified executable path, not a conventional
-filename reconstructed under the build directory. Check-only, object-only, or
-internally inconsistent reports provide no executable path. For a bundle, the
-checked inner executable and package root retain one verified relationship.
+Execution consumers read the report's verified executable path instead of guessing a filename under the build directory. Check-only, object-only, and inconsistent reports yield no executable path. In a bundle, the checked inner executable and package root maintain one verified relationship.

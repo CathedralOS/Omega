@@ -113,19 +113,28 @@ fn closed_leaf(
             .boolean_value()
             .zip(right.boolean_value())
             .map(|(left, right)| left == right),
-        semantic_vocabulary::ordered_comparison_operands!(left, right) => left
-            .integer_value()
-            .zip(right.integer_value())
-            .and_then(|((left_type, left), (right_type, right))| {
-                (left_type == right_type)
-                    .then(|| left_type.compare(left, right))
-                    .flatten()
-            })
-            .map(|ordering| match proposition {
+        semantic_vocabulary::ordered_comparison_operands!(left, right) => {
+            if left.scalar_type() != right.scalar_type() {
+                return Ok(None);
+            }
+            let ordering = match (left, right) {
+                (
+                    ScalarTerm::Integer {
+                        scalar_type,
+                        value: left,
+                    },
+                    ScalarTerm::Integer { value: right, .. },
+                ) => scalar_type.compare(*left, *right),
+                _ => left.integer_big().zip(right.integer_big()).and_then(
+                    |((ty, left), (right_ty, right))| ty.compare_big_with(&left, right_ty, &right),
+                ),
+            };
+            ordering.map(|ordering| match proposition {
                 Proposition::Equal(..) => ordering.is_eq(),
                 Proposition::LessThan(..) => ordering.is_lt(),
                 _ => !ordering.is_gt(),
-            }),
+            })
+        }
         semantic_vocabulary::integer_math_comparison_operands!(left, right) => integers
             .compare(left, right)?
             .map(|ordering| match proposition {
@@ -146,6 +155,27 @@ mod tests {
 
     fn literal(value: IeeeFloatValue) -> ScalarTerm {
         ScalarTerm::IeeeFloatLiteral(value)
+    }
+
+    #[test]
+    fn closed_guard_compares_wide_literals_at_their_declared_width() {
+        use semantic_vocabulary::{IntegerSign, IntegerType};
+        let ty = IntegerType::new(IntegerSign::Unsigned, 257).unwrap();
+        let one = bignum::BigInt::from_u64(1);
+        let high = one.shl_bits(256);
+        let left = ScalarTerm::integer_literal(ty, high.clone()).unwrap();
+        let right = ScalarTerm::integer_literal(ty, high.add(&one)).unwrap();
+        let mut evaluator = ClosedIntegerEvaluator::default();
+        for (guard, expected) in [
+            (Proposition::LessThan(left.clone(), right.clone()), true),
+            (Proposition::LessOrEqual(right.clone(), left.clone()), false),
+            (Proposition::Equal(left.clone(), left), true),
+        ] {
+            assert_eq!(
+                closed_guard(&guard, &mut evaluator).unwrap(),
+                Some(expected)
+            );
+        }
     }
 
     #[test]

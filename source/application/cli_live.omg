@@ -3720,6 +3720,7 @@ machine os_exec_with_file(
     out_path: @[u8],
     budget: u64
 ) -> i32
+requires true
 blocks?
 reaches |process_authority|::StandardOutput
       + |process_authority|::StandardError

@@ -11,11 +11,24 @@ fn weak(left: Term, right: Term) -> Proposition {
     Proposition::IntegerMathLessOrEqual(left, right)
 }
 
-fn bare_order(p: &Proposition) -> bool {
-    matches!(
-        math_order(p),
-        Some((_, Term::MathValue { .. }, Term::MathValue { .. }))
-    )
+/// Transitivity alone suffices when the written endpoints already line up.
+fn chains_to(goal: &Proposition, premises: &[ProofNode]) -> bool {
+    let Some((goal_strict, start, end)) = math_order(goal) else {
+        return false;
+    };
+    let mut previous = start;
+    let mut strict = false;
+    for premise in premises {
+        let Some((step_strict, left, right)) = math_order(&premise.conclusion) else {
+            return false;
+        };
+        if left != previous {
+            return false;
+        }
+        previous = right;
+        strict |= step_strict;
+    }
+    previous == end && (strict || !goal_strict)
 }
 
 fn lifted(p: &Proposition) -> Proposition {
@@ -37,11 +50,8 @@ impl Prover<'_> {
     ) -> Option<ProofNode> {
         let math_goal = lifted(goal);
         let premises = self.order_premises(selected)?;
-        // Bare comparisons need only transitivity, with one possible
-        // weakening at the end. Preserve that smaller certificate.
         let count = premises.len();
-        let proof = if bare_order(&math_goal) && premises.iter().all(|p| bare_order(&p.conclusion))
-        {
+        let proof = if chains_to(&math_goal, &premises) {
             let mut proof = balanced(&mut premises.into_iter().map(Some), count, &chain_math)?;
             if matches!(math_goal, Proposition::IntegerMathLessOrEqual(..))
                 && let Some((true, l, r)) = math_order(&proof.conclusion)

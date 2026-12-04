@@ -34,6 +34,7 @@ pub(super) struct PreparedProvider {
     pub(super) rows: Vec<PreparedRow>,
 }
 
+#[derive(PartialEq)]
 pub(super) struct PreparedRow {
     pub(super) canonical: String,
     pub(super) requirement: PackageReviewNominalIdentity,

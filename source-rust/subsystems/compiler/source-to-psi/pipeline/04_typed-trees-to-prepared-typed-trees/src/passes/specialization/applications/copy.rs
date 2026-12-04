@@ -225,7 +225,20 @@ fn copied_parts(
     for handle in state.statement_nodes.handles() {
         let statement = program.statement_table.statement(handle);
         let copied = match statement {
-            StatementNode::Assembly(_) | StatementNode::AssemblyFact(_) => false,
+            // The shared statement copier carries an assembly block's graph,
+            // operands and facts; the operands join the roots below so the
+            // copy substitutes inside them as it does in any expression.
+            StatementNode::Assembly(point) => {
+                if let crate::source_state::statement::AssemblyControlPoint::Entry(graph) = point {
+                    let graph = program.statement_table.assembly(*graph);
+                    roots.extend_from_slice(
+                        program.statement_table.expression_handles(graph.primitives),
+                    );
+                    roots.extend(graph.scratch);
+                }
+                true
+            }
+            StatementNode::AssemblyFact(_) => true,
             StatementNode::Call(call) => call.reflected_field_origin.is_none(),
             StatementNode::LocalData(local) => local.reflected_query_origin.is_none(),
             StatementNode::Assignment(_)

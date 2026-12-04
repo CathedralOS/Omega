@@ -243,7 +243,7 @@ impl EvaluatedBindingReceipt {
             );
         }
         let mut digest = wire::digest_encoder::DomainDigestEncoder::new(
-            b"omega.build-native-binding-receipt.sha256.v1\0",
+            b"omega.build-native-binding-receipt.blake3.v1\0",
         );
         digest.raw(&self.identity);
         origin.feed(requirement, &mut digest);
@@ -331,7 +331,7 @@ fn receipt_identity_digest(
     locator_identity_digest: ForeignLocatorIdentityDigest,
 ) -> [u8; 32] {
     let mut digest = wire::digest_encoder::DomainDigestEncoder::new(
-        b"omega.evaluated-binding-receipt.sha256.v1\0",
+        b"omega.evaluated-binding-receipt.blake3.v1\0",
     );
     match producer_package {
         Some(package) => {

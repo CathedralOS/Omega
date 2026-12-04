@@ -1,0 +1,3 @@
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "pump_network_operating_point_invalid_branch_extent" };
+}

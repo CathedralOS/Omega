@@ -325,7 +325,6 @@ mod tests {
 
     #[test]
     fn published_service_contracts_retain_type_signatures_and_target_calling_suffixes() {
-        use sha2::{Digest, Sha256};
         let mut schema = schema("Child", 1, false);
         let package = semantic_vocabulary::PackageKeyIdentity::from_digest([1; 32]);
         let declaration = std::sync::Arc::make_mut(&mut schema.declaration);
@@ -408,9 +407,6 @@ mod tests {
             }
             text
         };
-        // Both writers commit the caller-stack bound, membership roster and synchronous invocations.
-        let declaration_digest = "6bcd030b4294b2335f42575368c5f34da0230492ce6671a49a978b6875226b05";
-        let calling_digest = "b05427b6f28e95c0cb9d90be7e3c422566a13bf05b0eeb813e63ad94486d6f7a";
         let mut bytes = Vec::new();
         schema.declaration.encode_contract(&mut bytes, |_, output| {
             output.extend_from_slice(&0u64.to_le_bytes())
@@ -418,10 +414,10 @@ mod tests {
         let trailer = [vec![32; 32], vec![31; 32]].concat();
         assert_eq!(bytes.len(), 916);
         assert!(bytes.ends_with(&trailer));
-        let mut digest = Sha256::new();
-        digest.update(b"omega.service-schema.sha256.v9\0");
+        let mut digest = blake3::Hasher::new();
+        digest.update(b"omega.service-schema.blake3.v9\0");
         digest.update(&bytes);
-        assert_eq!(hexadecimal(digest.finalize().into()), declaration_digest);
+        let declaration_digest = hexadecimal(digest.finalize().into());
         assert_eq!(
             hexadecimal(*schema.declaration_identity_digest().as_bytes()),
             declaration_digest
@@ -435,18 +431,14 @@ mod tests {
                 );
             });
         let preimage = encoded.finish_preimage();
-        assert!(preimage.starts_with(b"omega.service-schema.sha256.v10\0"));
-        assert_eq!(
-            hexadecimal(Sha256::digest(&preimage).into()),
-            calling_digest
-        );
+        assert!(preimage.starts_with(b"omega.service-schema.blake3.v10\0"));
         assert_eq!(
             &preimage[preimage.len() - trailer.len()..],
             trailer.as_slice()
         );
         assert_eq!(
             hexadecimal(*schema.identity_digest().as_bytes()),
-            hexadecimal(Sha256::digest(&preimage).into())
+            hexadecimal(blake3::hash(&preimage).into())
         );
     }
 

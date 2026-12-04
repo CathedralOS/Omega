@@ -22,3 +22,8 @@ mbx run -p omega -- packages update --project samples/cli/probes/proposition_sur
 ```
 
 Both green on Linux x86-64; `omega.lock` publishes locally, ignored.
+
+The checker refuses this probe: it declares `proposition` forms the specification
+excludes and names no replacement for. See the open
+[owner question](../../../../OWNER_QUESTIONS.md#open-questions) on formula-less and
+evidence-carrying propositions.

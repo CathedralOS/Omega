@@ -596,6 +596,9 @@ pub(crate) struct Prover<'a> {
     /// All order facts stay fixed within one branch. Repeated failed goals
     /// share the result of looking for a positive cycle among those facts.
     order_contradiction: std::cell::OnceCell<Option<Box<ProofNode>>>,
+    /// Pre-parsed difference-constraint graph built lazily on first order
+    /// search so repeated queries never re-parse facts or fan out through zero.
+    order_graph: std::cell::OnceCell<ordering::premise_order::OrderGraph>,
     /// Full contradiction search result (`Falsehood` proof or none) for this
     /// `Prover`'s fixed facts when `local_only == false` and the search did not
     /// exhaust its step budget.
@@ -1225,6 +1228,7 @@ impl<'a> Prover<'a> {
             bounds,
             bound_facts,
             order_contradiction: std::cell::OnceCell::new(),
+            order_graph: std::cell::OnceCell::new(),
             contradiction_result: None,
             linear_system: std::cell::OnceCell::new(),
             case_split: true,

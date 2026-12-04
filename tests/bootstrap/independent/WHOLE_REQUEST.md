@@ -76,19 +76,49 @@ input and can publish a generated module larger than 4 MiB.
 
 ## Construction progress
 
-At `789a7dab71c`, the seed-built Epsilon constructor read the complete
-256-file construction application as a v1 source set. Its 2,106,243-byte
-request has SHA-256
-`66964065c58c771db3046c807f4fe509ccb796ba30b223ecae84536fdd5f2f06`.
-It returned Incomplete at canonical source byte 1,387,704, the semicolon in
-`requires Kind == [Element; N]` at `core/CompactBinary/compact_binary.omg:666`.
-That run produced zero tape bytes. A self-rebuild requires the successive
+The seed-built Epsilon constructor has replayed this same 256-file v1
+construction application at successive revisions. The 2,106,243-byte request
+has SHA-256 `66964065c58c771db3046c807f4fe509ccb796ba30b223ecae84536fdd5f2f06`.
+Each row gives the first source refusal on the complete request.
+
+| Constructor revision | Packed source byte | Source location |
+| --- | ---: | --- |
+| `789a7dab71c` | 1,387,704 | `core/CompactBinary/compact_binary.omg:666`, the length separator in a fixed-array type operand |
+| `2c6ea4bf4bd` | 1,395,607 | `core/CompactBinary/compact_binary.omg:813`, an applied static operand |
+| `e4cee53018c` | 1,403,044 | `core/CompactBinary/compact_binary.omg:963`, a type equality |
+| `b03651b9e14` | 1,411,421 | `core/access/access.omg:201`, the binder list on `view` |
+| `b59a9441fde` | 1,411,861 | `core/access/access.omg:209`, the intersection in `Granted & Resident<P, Source>` |
+| Epsilon source closure `a8e289da6ebe` | 1,412,570 | `core/access/access.omg:222`, the member selection after `ResourceProfileSupply::<Role>` |
+| `2339828e952` | 1,417,459 | `core/activation.omg:18`, the `suspends?` clause on the bodyless boundary machine |
+| Epsilon source closure `f425e307f7f1` | 1,432,796 | `core/allocator.omg:48`, the linear structural property on a record |
+| `ab4ba62f41b` | 1,434,144 | `core/allocator.omg:81`, the opening brace of an irrefutable record binding (reported Invalid) |
+
+These runs produced zero tape bytes. A self-rebuild requires the successive
 compiler executions described below.
 
 The same bootstrap chain already builds the production kernel typechecker,
 normalizer, substitution, term and universe-level modules together. Their
 test entry exits 42 on the Linux seed and independent Alpha.
 [Kernel replay](kernel_typing.py) · [Typechecker build](https://github.com/CathedralOS/Omega/pull/8298)
+
+The seven-file [inductive checker replay](kernel_inductive.py) adds the production
+inductive checker to those five modules. Its 471,222-byte construction request
+produced 1,315,059 bytes of Alpha tape with SHA-256
+`ea00736748a8091d65cb352fc34f62e78932dc024dc80f08cac6f63e54bbb93c`.
+The entry checks a two-constructor Nat family and requires an empty inductive
+block to fail. That tape exited 42 on both Linux and the independent Alpha
+interpreter. The preceding constructor exhausted its allocation budget on the
+identical request before producing a tape.
+
+The eight-file [signature checker replay](kernel_signature.py) adds the production
+signature module. It checks two declarations, verifies the second depends on both
+assumptions, then checks the second declaration in isolation and requires the
+unknown-declaration error. The 489,027-byte request (SHA-256
+`d8ec0cdff39bf9cd0e1aaa75bc699246f7b87f2bccdef9aae934cb81dbf4c09f`) produced
+1,359,187 tape bytes (SHA-256
+`b76c203e8de452bd48fa9e043534c41a6e1e069650d720962859468e3fa49dcf`) in
+844 CPU seconds. Linux and the independent Alpha interpreter both exited 42
+with empty output.
 
 ## Earlier application runs
 

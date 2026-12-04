@@ -1,27 +1,29 @@
 # Patterns and dispatch
 
-A dispatch evaluates its subject once, tests alternatives in authored order,
-and executes only the selected arm. Matching contributes facts valid for that
-subject and program point. Failed alternatives do not execute their bodies.
-An expression `match` produces compatible arm values; a `transition` selects an
-outgoing control edge. Both use the same pattern vocabulary.
+A dispatch evaluates its subject once, tests arms in source order, and runs
+only the first matching arm. Matching adds facts valid for that subject and
+program point; skipped arms do not run. An expression `match` produces
+compatible values across its arms, while a `transition` selects an outgoing
+control edge. Both share the same pattern vocabulary.
 
-In both forms a comma separates each arm from the next, including after a
-block-valued arm. The last arm may have a trailing comma. A newline alone
-cannot separate arms.
+In both forms, a comma separates each arm from the next, including after a
+block-valued arm. The final arm may end with a trailing comma. A newline alone
+never separates arms.
 
-Decomposing a `some` package uses one stable subject/version opening for all
-dependent fields. Patterns cannot guess its concrete witness, equate it with
-another package's witness, or let dependent bindings escape their valid scope.
-This is ordinary decomposition under the [package opening rules](some_packages.md#opening-by-stable-subject),
-not a runtime type test.
+Decomposing a `some` package opens its witness once for that stable subject and
+storage version across all dependent fields. Patterns cannot guess the concrete
+witness, equate it with another package's witness, or let dependent bindings
+escape their valid scope. This follows the ordinary
+[package opening rules](some_packages.md#opening-by-stable-subject), not a
+runtime type test.
 
 ## Pattern subjects and bindings
 
-Scalars use value patterns. Records use structural or domain patterns.
-Case-bearing subjects use case patterns, domain patterns, and payload bindings.
-Tuple dispatch combines component patterns; `_` waives a component without
-creating a value or fact about it. Payload bindings require a known case shape.
+Scalars match value patterns; records match structural or domain patterns;
+sums match case patterns, domain patterns, and payload bindings. Tuple dispatch
+combines component patterns, and `_` ignores a component without binding a
+value or establishing facts about it. Payload bindings require a known case
+shape.
 
 ```omega
 transition header {
@@ -30,22 +32,19 @@ transition header {
 }
 ```
 
-`field` binds the field, `field as name` renames it, `field as _` waives it, and
-`field: value` is ordinary projected equality. Without `..`, a structural pattern
-mentions every field; adding a field invalidates incomplete patterns. `..` opts
-out of this drift check in arm position. Extraction uses the saved subject and
-retains ordinary ownership and borrow obligations.
+In a record pattern, `field` binds the field, `field as name` binds it under a
+new name, `field as _` ignores it, and `field: value` tests ordinary projected
+equality. Without `..`, a structural pattern must list every field so adding a
+field breaks incomplete patterns; `..` opts out of that check in arm position.
+Extraction reads the saved subject and obeys ordinary ownership and borrow
+rules.
 
 ## Data and case decomposition
 
-Named decision: `record-or-sum-data`, settled 2026-11-10. It replaces
-`separate-data-and-case-decomposition` (2026-10-29) and `case-projection-type`
-(2026-11-09).
-
-A record decomposes into its declared fields. A sum is matched by case. A
-record that [holds a sum](data_and_literals.md#records-sums-and-nested-declarations)
-decomposes into its fields, and the sum is matched through its field like any
-other subject:
+Records decompose into their declared fields, and sums match by case. When a
+record [holds a sum](data_and_literals.md#records-sums-and-nested-declarations),
+it decomposes into its fields and code matches the sum field like any other
+subject:
 
 ```omega
 data Command {
@@ -69,19 +68,19 @@ machine inspect(command: @Command) -> bool {
 }
 ```
 
-Named and positional data patterns express the same record decomposition. A
-positional pattern binds fields by position; binding names need not match
-declaration names. These positions are semantic declaration order, not stable
-schema numbers, physical field offsets or layout-policy order. For `Command`
-the positional pattern is `(_, operation)`. Named patterns account for every
-field once; positional patterns have the corresponding exact arity. An
-explicit `..` may waive the remaining components. `_` and `field as _` ignore
-bindings, not ownership, cleanup or validity obligations.
+Named and positional patterns express the same record decomposition. Positional
+patterns bind fields by semantic declaration order — not stable schema numbers,
+physical offsets, or layout order — and binding names need not match field
+names. For `Command`, the positional pattern is `(_, operation)`. Named
+patterns mention each field once, and positional patterns match the exact field
+count unless an explicit `..` waives the rest. Ignoring a field with `_` or
+`field as _` omits only the binding, never ownership, cleanup, or validity
+obligations.
 
-A case pattern destructures only that case's payload, and case names keep
-their owner-qualified paths. Patterns are one level deep: a record pattern
-binds or tests its fields and does not contain a case pattern. A held sum is
-matched as its own subject, alone or as a tuple component:
+A case pattern destructures only that case's payload, and case names keep their
+owner-qualified paths. Patterns are one level deep: a record pattern binds or
+tests its own fields and cannot embed a case pattern. Match a held sum as its
+own subject, alone or inside a tuple:
 
 ```omega
 match command.op {
@@ -96,68 +95,63 @@ match (command.command_id, command.op) {
 }
 ```
 
-Tuple dispatch preserves each subject's ordinary ownership and borrowing:
+Tuple dispatch preserves ordinary ownership and borrowing for each component:
 inspecting a non-copy field does not move it out of a borrowed parent. The
-parent's established predicates combine with the case fact about `command.op`
-as they do in a direct match.
+parent's live predicates combine with the case fact on `command.op` just as in
+a direct match.
 
-A pattern has no `case` selector, a record has no
-case-only component, and no type names one: `case as name` and `Data::case`
-reject.
+Patterns have no `case` selector and records have no case-only component.
 
 ### A sum held in a field
 
-A field that holds a sum is an ordinary projected place, and the rules for
-facts, loans and invariants apply to it without a special route.
+A field holding a sum is an ordinary projected place, governed by the standard
+fact, loan, and invariant rules without special cases.
 
 - **The case fact belongs to the place.** Matching or testing `command.op`
-  establishes a fact about that exact field place. Outer bindings and
-  still-valid facts remain available inside nested matches, and mutation
-  invalidates facts under ordinary footprint rules.
-- **The holder's predicates combine with it.** Matching `command.op` of an
-  established `Command` combines the selected case with `Command`'s
-  default- and named-domain predicates, including case-dependent type
-  equalities. It drops no constraint on the other fields and creates no
-  validity or authority evidence.
-- **A helper sees the sum's own contract.** A machine receiving
-  `@Command::Operation` is checked independently. It has the sum's default
-  domain and each payload field's declared type under the selected case. Facts
-  the caller holds about the complete record or its other fields do not cross
-  the call; a helper that needs one states it as its own requirement, and the
-  caller proves it.
+  establishes a fact about that exact field place. Outer bindings and valid
+  facts stay live inside nested matches, and mutations invalidate facts under
+  ordinary footprint rules.
+- **The holder's predicates combine with it.** Matching `command.op` on an
+  established `Command` combines the selected case with `Command`'s default-
+  and named-domain predicates, including case-dependent type equalities. It
+  drops no constraint on sibling fields and creates no validity or authority
+  evidence.
+- **A helper sees the sum's own contract.** The compiler checks a machine
+  taking `@Command::Operation` independently, using the sum's default domain
+  and each payload field's declared type for the matched case. Caller facts
+  about the enclosing record or sibling fields do not cross the call; a helper
+  that needs one declares it, and the caller proves it.
 - **Lending the field keeps the holder's obligations.** Through
-  `@mutable command.op` a helper may mutate the active payload or replace the
-  case. The lender owes the complete record's predicates again at handback
-  under [contract-based repair](dependent_values.md#contract-based-repair).
-- **Ownership is ordinary.** Borrowed decomposition retains the subject's
-  lifetime, access and loans, and the other fields stay disjoint sibling
-  places. Owned decomposition follows ordinary move, affine cleanup and
-  linear-custody rules, and a sum moved out of its field is an ordinary owned
-  value.
+  `@mutable command.op`, a helper can mutate the active payload or replace the
+  case. At handback, the lender must re-establish the enclosing record's
+  predicates under
+  [contract-based repair](dependent_values.md#contract-based-repair).
+- **Ownership is ordinary.** Borrowed decomposition preserves the subject's
+  lifetime, access, and loans while leaving sibling fields as disjoint places.
+  Owned decomposition follows standard move, affine cleanup, and linear-custody
+  rules, and moving a sum out of its field yields an ordinary owned value.
 
-Matching an established value combines its [default-domain predicates](data_and_literals.md#case-constraints)
-and any established named-domain predicates with the selected case fact, all
-substituted onto the exact subject and payload bindings. Case-conditional
-consequences follow from that combination, not case-local clauses or a special
-GADT proof route. Type equalities use ordinary generic equality reasoning;
-they may justify operations and results in the arm without a cast. They do not
-change the selected type arguments. At joins, only facts justified on every
-surviving predecessor remain. Payload mutation and case replacement retain
-ordinary subject invalidation and loan rules. Each dispatch evaluates its own
-subject once and proves its own coverage.
+Matching an established value combines its
+[default-domain predicates](data_and_literals.md#case-constraints) and live
+named-domain predicates with the matched case fact, substituted onto the exact
+subject and payload bindings. Case-conditional facts come from that combination,
+not from case-local clauses or a special GADT proof rule. Type equalities use
+ordinary generic equality reasoning: they can justify operations and results in
+the arm without a cast, without altering the selected type arguments. At joins,
+only facts proved on every surviving predecessor remain. Payload mutation and
+case replacement follow ordinary subject invalidation and loan rules. Each
+dispatch evaluates its subject once and proves its own coverage.
 
 ## Irrefutable data bindings
 
-Named decision: `irrefutable-data-bindings`, settled 2026-10-29.
-
 Inside a machine body, `let Pattern = expression;` uses the same named or
-positional data-decomposition patterns as dispatch. The subject's checked type
-and live facts must prove the pattern irrefutable: every admitted value reaches
-that binding. A pattern that can fail rejects; a binding introduces no hidden
-branch, trap, fallback or runtime assertion. Use ordinary match arms when
+positional record patterns as dispatch. The subject's checked type and live
+facts must prove the pattern irrefutable so every admitted value matches. The
+compiler rejects any pattern that can fail; a binding never inserts a hidden
+branch, trap, fallback, or runtime check. Use match arms when multiple
 alternatives remain possible.
 
-For an existing `command: @Command`, the outer match above may instead be written:
+For an existing `command: @Command`, the outer match above can be written:
 
 ```omega
 let Command { command_id as _, op as operation } = command;
@@ -168,77 +162,78 @@ match operation {
 }
 ```
 
-The positional binding is `let (_, operation) = command;`. Named selectors,
-arbitrary positional binding names, exact component coverage, explicit rest and
-ignore forms have the same meaning as in a match pattern. Evaluate the initializer
-once and retain its exact subject snapshot; projections do not reevaluate it.
-Bindings enter the following lexical scope only after formation, irrefutability,
-access and custody obligations are discharged. They retain the same static
-arguments, domain facts and mutation-invalidation rules as dispatch bindings.
+The positional form is `let (_, operation) = command;`. Named selectors,
+positional names, exact field counts, explicit rest, and ignore forms mean the
+same thing as in a match pattern. The binding evaluates its initializer once and
+captures its exact subject snapshot; field projections never re-evaluate it.
+Bound names enter the following lexical scope only after formation,
+irrefutability, access, and custody checks pass. They keep the same static
+arguments, domain facts, and mutation-invalidation rules as dispatch bindings.
 
-Owned decomposition follows ordinary move/copy disposition and residual cleanup;
-it adds no implicit cloning or relaxed multiplicity. A complete consuming
-pattern on a subject with a selected nominal cleanup ends that wrapper without
-invoking the cleanup, and is accepted only in the carrier's owning package or
-its selected cleanup machine under
-[owned cleanup consumers](ownership.md#consumers-and-cleanup). A field-value binding from
-borrowed storage still needs ordinary copy eligibility. Non-copy fields require
-an otherwise-authorized explicit borrow or waiver, not an implicit field move.
-A binding of a borrowed field retains the source's borrow and backing lifetime
-rather than copying its carrier. No reference-pattern syntax, new binding mode or access
-authority follows from destructuring. Ignored components retain their ordinary
-drop, retirement and restoration obligations.
+Owned decomposition follows ordinary move, copy, and residual-cleanup rules
+without implicit cloning or weakened multiplicity. A complete consuming pattern
+on a subject with a selected nominal cleanup ends the wrapper without running
+the cleanup, and is legal only in the carrier's owning package or its selected
+cleanup machine under
+[owned cleanup consumers](ownership.md#consumers-and-cleanup). Binding a field
+by value from borrowed storage requires ordinary copy eligibility; non-copy
+fields need an authorized explicit borrow or waiver, never an implicit move.
+Binding a borrowed field preserves the source borrow and backing lifetime
+instead of copying its carrier. Destructuring introduces no reference-pattern
+syntax, new binding mode, or extra access authority. Ignored components keep
+their drop, retirement, and restoration obligations.
 
-The match and transition forms remain valid, including an irrefutable
-one-arm outer match followed by an inner case match. Prefer a local binding when
-only decomposition is intended. There is no separate `match expression as Pattern`
-header form. Ordinary scalar local declarations are unchanged.
+An irrefutable single-arm `match` or `transition` is also valid, though a local
+binding is clearer when only decomposition is needed.
 
 ## Coverage and domain tests
 
-Every dispatch must cover the admitted subject. Missing runtime coverage is a
-compile error, not an implicit trap or fallthrough. A wildcard closes coverage.
-Coverage is checked separately for each authored dispatch. A later dispatch,
-ordinary result, or explicit crash cannot cover alternatives missing from an
-earlier dispatch, even when lowering places their control edges next to it.
-Finite case coverage includes ordinary and historical-lineage sums, pure
-case-union domains, and prior facts excluding impossible cases. Boolean coverage
-includes true/false and complete Boolean tuple alternatives; complementary
-equality/inequality guards over the same unchanged subjects cover their domain.
-Other value/comparison ladders and predicate-domain guards require a wildcard
-unless their coverage is otherwise established by the specified judgment.
+Every dispatch must cover all admitted values of its subject. Missing coverage
+is a compile error, never an implicit trap or fallthrough. A wildcard closes
+coverage. The compiler checks each dispatch on its own: a later dispatch,
+ordinary result, or explicit crash cannot cover arms omitted from an earlier
+dispatch, even if lowering places their control edges adjacent.
 
-Default- or named-domain constraints may exclude a case when selecting it
+Finite case coverage handles ordinary and historical-lineage sums, pure
+case-union domains, and earlier facts that rule out impossible cases. Boolean
+coverage handles `true`/`false`, complete Boolean tuple combinations, and
+complementary equality/inequality guards over the same unchanged subjects.
+Other value ladders, comparison chains, and predicate-domain guards need a
+wildcard unless another specified rule proves coverage.
+
+Default- or named-domain constraints exclude a case when selecting it
 contradicts the subject's established facts, including exact type equalities.
-Coverage consumes that evidence; it does not require unrestricted theorem search
-over case predicates. If impossibility is not established, the case still needs
-coverage or an explicit proof discharging the dead arm. Failure to construct or
-prove a case is not evidence that it cannot occur. A case whose payload has a
-type proved [uninhabited](data_and_literals.md#the-uninhabited-type-never),
-such as `Never`, contributes no coverage obligation.
+Coverage uses that evidence directly rather than running unrestricted theorem
+search over case predicates. If impossibility is not proved, the case still
+needs an arm or an explicit proof discharging the dead arm. Failing to
+construct or prove a case does not prove it impossible. A case whose payload
+type is proved
+[uninhabited](data_and_literals.md#the-uninhabited-type-never), such as
+`Never`, needs no arm.
 
-An intentional Unit completion is explicit, for example `_ -> {}`. A result-
-producing context still requires a compatible result. A wildcard does not supply
-missing guarantees, discharge linear ownership, or satisfy a migration
-completeness theorem merely by matching unknown input.
+Write an intentional Unit completion explicitly, such as `_ -> {}`. A
+value-producing context still requires a compatible result. A wildcard does not
+supply missing guarantees, discharge linear ownership, or prove migration
+completeness just by catching unknown input.
 
 Executable domain tests require pure, finite runtime-checkable predicates and
-any routed provenance required by [domain membership](domains.md#refinement-and-executable-membership).
-A proof-visible proposition alone does not imply an executable test. Overlapping
-domain alternatives use first-match order; unordered union proofs do not.
+any routed provenance required by
+[domain membership](domains.md#refinement-and-executable-membership). A
+proof-visible proposition alone does not make a test executable. Overlapping
+domain arms match in first-match order; unordered union proofs do not.
 
 ## Bare names in dispatch arms
 
-In a `match` or `transition` with a subject, an ordinary bare name binds
-the subject or positional component for that arm. For example, in
-`match received { count -> count }` the arm binds every received value.
-If `count` already names a visible parameter or local, the binding is a
-[declaration error](state_contracts.md#bindings-and-arrivals). This includes
-a visible `const count: u32` generic parameter. To compare with an existing
-value, write the equality explicitly, as in `received == count`.
+In a `match` or `transition` with a subject, a bare name binds the subject or
+positional component for that arm. In `match received { count -> count }`, the
+arm binds every received value. If `count` already names a visible parameter,
+local, or `const count: u32` generic parameter, the compiler rejects the
+binding as a [declaration error](state_contracts.md#bindings-and-arrivals). To
+compare against an existing value, write the equality explicitly, as in
+`received == count`.
 
-A package or imported constant named `count` permits the same bare binding.
-To test a constant by value, write its qualified path, as in
-`|limits|::count -> 1`. The literals `true` and `false` test their Boolean
-values. In a dispatch without a subject, an arm condition such as
-`ready -> 1` reads the existing value of `ready`.
+A package or imported constant named `count` still allows a bare binding; test
+the constant by value with its qualified path, such as `|limits|::count -> 1`.
+The literals `true` and `false` test their Boolean values. In a dispatch
+without a subject, an arm condition such as `ready -> 1` reads the existing
+value of `ready`.

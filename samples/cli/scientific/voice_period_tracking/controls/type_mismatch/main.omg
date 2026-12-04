@@ -4,3 +4,9 @@ data Main { period: i32; }
 machine main(main: @mutable Main) {
     main.period = true;
 }
+
+// The entry owns ordinary local state; selection supplies no context.
+machine entry_start() {
+    let mutable entry_storage: Main;
+    main(@mutable entry_storage);
+}

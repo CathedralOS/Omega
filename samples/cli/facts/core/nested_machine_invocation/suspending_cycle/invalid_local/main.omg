@@ -26,7 +26,7 @@ machine sum(total: u64, remaining: u64) -> u64 reaches Scheduler suspends? termi
         transition { _ -> sum(next, remaining - 1) }
     }
 }
-machine main() reaches Scheduler crashes? Trap {
+machine main() reaches Scheduler suspends? crashes? Trap {
     let rounds: u64 = 100000;
     let full: u64 = suspends? sum(0, rounds);
     let none: u64 = 0;

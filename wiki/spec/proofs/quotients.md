@@ -1,52 +1,54 @@
 # Relations and quotients
 
-A relation is a mathematical condition, not necessarily an executable decision.
-Quotient formation needs a selected equivalence proof; each operation needs a
-selected proof that its domain and result are independent of representatives.
-The retained representative is not observable quotient meaning.
+A relation is a mathematical condition, not necessarily an executable test.
+Forming a quotient requires a selected equivalence proof, and every lifted
+operation requires a selected proof that its domain and result do not depend on
+which representative was chosen. The stored representative is never observable
+as quotient meaning.
 
-This contract depends on [general proof logic](contracts.md): proof-static
-carrier families, relation expressions, witness/law bundles, and exact selected
-conformances. [Mathematical bindings](mathematical_bindings.md) supply arbitrary
-relation terms, logical hypotheses and existence evidence without quantifier
-keywords. Schematic relation notation below is mathematics, not an extra declaration form.
-These rules imply no arbitrary runtime value-to-type computation or layout.
+This specification builds on [general proof logic](contracts.md)—proof-static
+carrier families, relation expressions, witness/law bundles, and explicit
+conformances. [Mathematical bindings](mathematical_bindings.md) provide
+arbitrary relation terms, logical hypotheses, and existence evidence without new
+quantifier keywords. Schematic notation below is kernel mathematics, not extra
+source syntax, and implies no arbitrary runtime value-to-type computation or
+layout.
 
-The set-quotient foundation below is an assumption-bearing interface.
-It adds no primitive quotient reductions or general higher inductive types to
-the [selected foundation](foundation.md).
-The laws, their interpretation and executable adapters must be checked under
-the stated assumption policy before claiming the corresponding guarantee.
+The set-quotient foundation below is an assumption-bearing interface: it adds
+no primitive quotient reductions or general higher inductive types to the
+[selected foundation](foundation.md). Every law, interpretation, and executable
+adapter must be checked under the stated assumption policy before claiming its
+guarantee.
 
 ## Set-quotient foundation
 
-The notation in this section is kernel mathematics, not new Omega syntax. Start
-with `A : Type u` and `R : A → A → Type v`, with selected proofs that every
-`R(a,b)` is a mere proposition and that `R` is an equivalence relation. A mere
-proposition has propositionally equal inhabitants; it need not be definitionally
-irrelevant. The carrier `A` need not be a set.
+This section uses kernel mathematics, not new Omega syntax. Start with
+`A : Type u` and `R : A → A → Type v`, plus selected proofs that every `R(a,b)`
+is a mere proposition (any two inhabitants are propositionally equal, not
+necessarily definitionally irrelevant) and that `R` is an equivalence relation.
+The carrier `A` need not be a set.
 
-An author may explicitly select the squashed version of a proof-relevant
-relation, using `Box(Squash(R(a,b)))` to express it in relevant `Type`. This is
-not implicit witness erasure. Original witnesses and their dependencies remain
-distinct wherever retained. The quotient's laws concern the selected relation.
+For a proof-relevant relation, an author may explicitly select its boxed
+squash, `Box(Squash(R(a,b)))`, in relevant `Type`. This is not implicit witness
+erasure: original witnesses and their dependencies stay distinct wherever kept,
+and the quotient's laws govern the selected relation.
 
-Use `Q(A,R) : Type max(u,v)`, without resizing it to a lower universe. Its
-identity includes the carrier, relation and level application, not the chosen
-equivalence/proposition-proof implementation. The mathematical carrier is opaque:
-no ordinary record destructuring, recursor inferred from a private representative,
-or executable provider is supplied by its declaration.
+The quotient type is `Q(A,R) : Type max(u,v)`, with no universe lowering. Its
+identity depends on the carrier, relation, and level application, not on which
+equivalence or mere-proposition proof was chosen. The carrier is opaque: its
+declaration provides no record destructuring, no recursor from a private
+representative, and no executable provider.
 
 | Required item | Exact obligation |
 | --- | --- |
-| `project : A → Q(A,R)` | Introduce the quotient image of a representative. |
-| `setQ` | `isSet(Q)`: for all `x,y : Q` and `p,q : Id Q x y`, `Id (Id Q x y) p q`. This is propositional, not definitional proof irrelevance. |
+| `project : A → Q(A,R)` | Maps a representative to its quotient class. |
+| `setQ` | `isSet(Q)`: for all `x,y : Q` and `p,q : Id Q x y`, `Id (Id Q x y) p q` (propositional, not definitional proof irrelevance). |
 | `sound` | For all `a,b : A`, `R(a,b) → Id Q (project(a)) (project(b))`. |
-| `effective` | For all `a,b : A`, `Id Q (project(a)) (project(b)) → R(a,b)`. It supplies evidence of exactly the selected relation. |
-| Dependent elimination | A section into a set-valued family, given representative cases and the transport compatibility below. |
-| Point computation | A relevant identity relating the section at `project(a)` to its supplied case. No new conversion rule. |
+| `effective` | For all `a,b : A`, `Id Q (project(a)) (project(b)) → R(a,b)`, yielding evidence of the exact selected relation. |
+| Dependent elimination | Builds a section into a set-valued family from representative cases and the transport coherence below. |
+| Point computation | A relevant identity relating the section at `project(a)` to its case; adds no conversion rule. |
 
-Precisely, for any explicitly checked level `w`, take:
+For any checked level `w`:
 
 ```text
 P : Q → Type w
@@ -59,104 +61,105 @@ elim(P,sets,d,c) : (z : Q) → P(z)
 beta(P,sets,d,c,a) : Id (P(project(a))) (elim(P,sets,d,c,project(a))) (d(a))
 ```
 
-Here the last argument to `elim` applies its resulting section. The eliminator
-does not target arbitrary higher types. Its coherence is expressed by `c`;
-with set-valued fibers, comparisons between parallel transport proofs are
-propositionally unique. No additional proof-irrelevance conversion is inferred.
-Strict-valued properties use the reference core's boxing/unboxing rules.
+The final argument to `elim` applies the resulting section. Elimination targets
+only set-valued families, not arbitrary higher types; `c` states coherence, and
+set-valued fibers make parallel transport proofs propositionally unique without
+adding proof-irrelevance conversions. Strict-valued properties use the reference
+core's boxing and unboxing rules.
 
-The initial interface explicitly admits these carrier/operation/law declarations
-as named mathematical assumptions, including effectivity. A selected checked
-derivation may instead establish a required law, retaining its actual closure.
-Do not silently use univalence, function/proposition extensionality or resizing
-to call a law assumption-free. The
+The interface admits these carrier, operation, and law declarations as named
+mathematical assumptions, including effectivity. A checked derivation may supply
+a law instead, keeping its own assumption closure. Never silently use
+univalence, function/proposition extensionality, or resizing to call a law
+assumption-free. The
 [HoTT quotient development](https://hott.github.io/Coq-HoTT/coqdoc-html/HoTT.HIT.quotient.html)
-illustrates the transport-based interface, but its effectivity development uses
-an explicit univalence context. Neither its private-inductive representation nor
-its computational behavior is imported as an Omega kernel rule.
+illustrates this transport-based interface, but its effectivity proof relies on
+univalence; Omega imports neither its private-inductive representation nor its
+computational rules into the kernel.
 
-Derive the following from the selected interface, with checked terms, rather
-than adding separate default axioms:
+Checked terms derive the following from the interface without adding default
+axioms:
 
-- Ordinary `lift`, using a constant set-valued family and representative congruence.
-- Coverage: `Squash(Σ (a : A). Id Q (project(a)) z)` for each `z : Q`.
-  This supplies no representative-extraction function.
-- Proposition-valued induction, through set-valued elimination and boxing when needed.
-- Pointwise uniqueness of sections agreeing on projections. Equality of entire
-  functions from pointwise equality needs its own extensionality justification.
+- Ordinary `lift`, via a constant set-valued family and representative
+  congruence.
+- Coverage: `Squash(Σ (a : A). Id Q (project(a)) z)` for every `z : Q` (without
+  allowing representative extraction).
+- Proposition-valued induction, via set-valued elimination and boxing where
+  needed.
+- Pointwise uniqueness of sections that agree on projections (equating whole
+  functions still needs an extensionality justification).
 
-If the selected relation is a boxed squash, effectivity yields that boxed
-existence evidence, and unboxing yields `Squash(R(a,b))`, not an original `R`
-witness. Executable extraction does not follow. Quotient setness also does not
-erase the identities or assumption dependencies of relation witnesses elsewhere.
+When the selected relation is a boxed squash, effectivity returns that boxed
+existence evidence and unboxing yields `Squash(R(a,b))`—never an original `R`
+witness or an executable extraction. Quotient setness also never erases the
+identities or assumption dependencies of relation witnesses elsewhere.
 
 ## Representative layer and executable realization
 
-Representative operations, equivalence proofs and congruence proofs remain
-usable independently of the quotient assumptions. Existing canonical Rat code
-is a starting implementation, not evidence that all invariant/congruence proofs
-or dependency closures are complete. A receiver refusing quotient assumptions
-must still be able to accept representative-level results whose actual closure
-needs none; other mathematical assumptions remain subject to ordinary policy.
+Representative operations, equivalence proofs, and congruence proofs work
+independently of quotient assumptions. A receiver that rejects quotient
+assumptions must still accept representative-level results whose closure uses
+none (while still applying policy to any other assumptions).
 
-Proof-only values may participate in mathematical computation. Quotients are
-not universally proof-only: the representation and materialization rules below
-remain in scope. Axiomatic operations supply no algorithm, even when their
-result carrier has a runtime layout. Evaluation and native use require checked
-computation or a realization with the required correspondence. Proof computation,
-runtime representation and axiom admission are separate judgments.
+Proof-only values may appear in mathematical computation, but quotients are not
+always proof-only: the representation and materialization rules below still
+apply. Axiomatic operations provide no algorithm even when their result has a
+runtime layout; evaluation and native code require checked computation or a
+corresponding realization. Proof computation, runtime representation, and axiom
+admission are separate judgments.
 
-Acceptance pairs a quotient operation with its representative-level theorem
-under a policy refusing quotient assumptions. The integration control depends
-on conversion-independent transitive assumption closure, including helper types
-and statements. Also reject representative-sensitive observation, illicit
-squash extraction, unavailable
-set-valued elimination evidence and universe lowering without justification.
+Acceptance tests pair a quotient operation with its representative-level theorem
+under a policy refusing quotient assumptions, exercising conversion-independent
+transitive assumption closure across helper types and statements. They must also
+reject representative-sensitive observation, illicit squash extraction, missing
+set-valued elimination evidence, and unjustified universe lowering.
 
 ### Execution through ordinary checked bodies
 
-The `executable-quotient-correspondence` decision uses ordinary checked bodies
-and calls, not a quotient execution engine. Preserve the named public
-operation, its contract and mathematical identity. Elaborate its selected
-representative implementation and licensed argument/result adaptations into
-the existing executable representations. The correspondence is
+Quotient operations execute through ordinary checked bodies and calls rather
+than a dedicated quotient engine. Elaboration preserves the public operation,
+its contract, and its mathematical identity, lowering the representative
+implementation and licensed argument/result adaptations onto existing executable
+representations. The correspondence is
 [checked, not retained](#quotient-correspondence-judgment).
 
-If elaboration needs a generated wrapper, it has a stable derived identity and
-passes through the normal machine-body checking and lowering pipeline. Direct
-expansion versus a wrapper is an engineering choice; inlining is an ordinary
-optimization and is never required for correctness. Backends do not each
-implement a special `Quotient::define` or `Quotient::lift` execution path.
+Any generated wrapper gets a stable derived identity and goes through ordinary
+machine-body checking and lowering. Direct expansion versus a wrapper is an
+engineering choice, and inlining is an optional optimization never required for
+correctness. Backends need no special `Quotient::define` or `Quotient::lift`
+execution path.
 
-Congruence and forward-precondition transport theorems justify the selected
-calls and adaptations. They are resultless evidence, not executable witnesses
-or runtime dictionaries. Authored representative code and checked adaptations
-provide the computation; retaining a theorem does not manufacture that code.
-The executable body's connection to the public operation must be checked, not
-inferred from a matching name or a certificate's mere presence.
+Congruence and forward-precondition transport theorems justify the chosen calls
+and adaptations. They are resultless evidence, not executable witnesses or
+runtime dictionaries; authored representative code and checked adaptations do
+the runtime work, and keeping a theorem never manufactures code. The compiler
+must verify how the executable body connects to the public operation rather than
+inferring it from a matching name or the mere presence of a certificate.
 
-Require executable representation and implementation only for runtime-relevant
-execution or requested materialization. Well-formed proof-only correspondence
-metadata does not by itself make an otherwise executable module non-executable;
-it still undergoes its ordinary evidence validation. A demanded operation with
-no justified realization rejects. Mathematical formation, equality and proofs
-remain available without an algorithm for equality, canonicalization, or
-representative extraction. No new quotient reduction rule is introduced.
+Only runtime-relevant execution or requested materialization demands an
+executable representation and implementation. Valid proof-only correspondence
+metadata still checks normally without making an otherwise executable module
+non-executable, while any demanded operation without a justified realization
+rejects. Mathematical formation, equality, and proofs work without algorithms
+for equality, canonicalization, or representative extraction, and add no new
+quotient reduction rules.
 
 ## Families, relations, and evidence
 
-For carrier family `C` with complete typed index pack `I`, a heterogeneous relation
-has mathematical shape `R<I,J>(left: C<I>, right: C<J>)`. The subjects are values,
-not bare index symbols. The relation may instead share one pack and require equal
-indices. No global `index`/`phantom` role on carrier parameters decides this.
-Different families do not match; empty telescopes are the ordinary nullary case.
+For a carrier family `C` with complete typed index pack `I`, a heterogeneous
+relation has the shape `R<I,J>(left: C<I>, right: C<J>)`. Its subjects are
+values, not bare index symbols. A relation may instead share one pack and
+require equal indices; no global `index`/`phantom` role on carrier parameters
+decides this. Different families never match, and empty telescopes form the
+nullary case.
 
 Without an authored heterogeneous relation, structural lifting requires equal
-static arguments. A selected relation may deliberately relate different policies
-or encodings. Normalized relation expressions, binders, and dependencies determine
-semantic identity; a selected proof implementation does not redefine the relation.
+static arguments, though a chosen relation may relate different policies or
+encodings. Normalized relation expressions, binders, and dependencies fix
+semantic identity; choosing a different proof implementation does not redefine
+the relation.
 
-Interpret a heterogeneous family in the set-quotient interface through its total
+A heterogeneous family enters the set-quotient interface through its total
 carrier over the admissible index telescope:
 
 ```text
@@ -164,21 +167,20 @@ A = Σ (I : IndexPack). C<I>
 R_total((I,x),(J,y)) = R<I,J>(x,y)
 ```
 
-The pack's dependent fields and universe levels are checked, not erased from
-mathematical identity or resized to fit the carrier. A homogeneous fixed-pack
-application uses `C<I>` directly. Formation requires explicitly selected law
-evidence that every instance of the exact selected relation is a mere proposition,
-as well as equivalence. For a proof-relevant relation, explicitly select its
-boxed-squash relation and establish those laws. With the
+The checker verifies the pack's dependent fields and universe levels without
+erasing them from mathematical identity or resizing them. A homogeneous
+fixed-pack application uses `C<I>` directly. Formation requires explicitly
+selected laws proving both equivalence and that every instance of the exact
+selected relation is a mere proposition. For a proof-relevant relation, select
+its boxed squash—with the
 [foundation import](mathematical_bindings.md#importing-the-mathematical-foundation)
-aliased as `proof`, write the selected relation's body as
-`|proof|::Box<|proof|::Squash<R(a, b)>>`. Quotient formation checks the
-relation as written. The kernel's boxed-proposition theorem supplies the
-proof that any two witnesses of this relation are equal. The selected
-conformance must also establish reflexivity, symmetry and transitivity. This interpretation grants neither runtime storage for
-arbitrary index packs nor representative extraction.
+aliased as `proof`, write `|proof|::Box<|proof|::Squash<R(a, b)>>`. Quotient
+formation checks the relation as written: the kernel's boxed-proposition theorem
+proves any two witnesses equal, and the selected conformance must still prove
+reflexivity, symmetry, and transitivity. This interpretation adds neither
+runtime storage for arbitrary index packs nor representative extraction.
 
-Relation laws use explicit named closed conformances, never suffix lookup,
+Relation laws come from explicit named closed conformances—never suffix lookup,
 visibility, declaration order, or bare exact-requirement satisfiers:
 
 | Property | Required laws |
@@ -192,13 +194,13 @@ visibility, declaration order, or bare exact-requirement satisfiers:
 Generic selection follows the explicit-argument and closed-map rules for
 [named conformances](../language/conformances.md#declaration-and-selection).
 
-The laws quantify the appropriate packs independently: symmetry changes
-`R<I,J>(x,y)` to `R<J,I>(y,x)`; transitivity composes `R<I,J>(x,y)` and
-`R<J,K>(y,z)` into `R<I,K>(x,z)`. Equivalence inherits its laws without
-redeclaring them. Changing a valid proof conformance changes proof provenance,
-not relation or quotient identity.
+Each law quantifies its index packs independently: symmetry maps `R<I,J>(x,y)`
+to `R<J,I>(y,x)`, and transitivity composes `R<I,J>(x,y)` and `R<J,K>(y,z)` into
+`R<I,K>(x,z)`. Equivalence inherits its laws without redeclaring them. Swapping
+one valid proof conformance for another changes proof provenance, not relation
+or quotient identity.
 
-A named proof implementation owns its entire telescope, like every conformance:
+Like every conformance, a named proof implementation owns its full telescope:
 
 ```omega
 TogetherEvidence<machine Left, machine Right> satisfies ConvergenceEvidence<Left, Right>
@@ -210,20 +212,20 @@ requires machine Right(index: Nat) -> Rat;
 ```
 
 It has a package-root identity and the same normalized row keys as executable
-implementations. Neither has a data subject or needs a special subjectless
-marker. Trait arguments do not infer its implementation telescope. Static-machine examples do not
-replace the required general mathematical function/predicate binders.
+implementations, with no data subject and no special subjectless marker. Trait
+arguments never infer the implementation telescope, and static-machine examples
+do not replace general mathematical function/predicate binders.
 
-Bundles carry witnesses and laws together. Repeated projection preserves the
-same witness; two proofs of convergence may choose different moduli. Statement,
-witness, and derivation identity remain distinct. Nonconstructive existence under
-selected axioms need not yield an executable witness. Outcome, substitution,
-scope, erasure, and trust rules follow [proof contracts](contracts.md).
+Bundles carry witnesses and laws together: repeated projection recovers the same
+witness, while two convergence proofs may pick different moduli. Statement,
+witness, and derivation identity stay distinct, and nonconstructive existence
+under axioms need not yield an executable witness. Outcome, substitution, scope,
+erasure, and trust rules follow [proof contracts](contracts.md).
 
 ### Cauchy sequences and the Real quotient
 
-Core represents a rational sequence by its state and a statically selected
-sampling machine. The declarations below abbreviate the core paths for `Nat` and `Rat`.
+Core represents a rational sequence as a state paired with a statically selected
+sampling machine (abbreviating the core paths for `Nat` and `Rat`):
 
 ```omega
 data Sampler<S> = machine(state: S, n: Nat) -> Rat
@@ -234,46 +236,41 @@ data Sequence<S, const At: Sampler<S>> {
 }
 ```
 
-The sample at index `n` is `At(s.state, n)`. Each selection must admit a
-[mathematical denotation](../language/evaluation.md#invocation-admission)
-on all its inputs. For a constant sequence, the state is a rational `q` and
-the named machine `repeat(q, n)` returns `q`. The same selection works for
-every `q`. In a proof, a theorem may supply a mathematical function from
-natural numbers to rationals as the state. The named sampler `apply` then
-returns that function's value at the given index. The source declaration
-above expresses these two roles with the field type `S` and the named
-sampler parameter `At`.
-[Mathematical function types](mathematical_bindings.md#universes-and-mathematical-function-types)
+The sample at index `n` is `At(s.state, n)`, and each selected sampler must
+admit a [mathematical denotation](../language/evaluation.md#invocation-admission)
+on all inputs. For a constant sequence, the state is a rational `q` and the
+machine `repeat(q, n)` returns `q` for every `q`. In a proof, a theorem can
+store a mathematical function from natural numbers to rationals as the state,
+with `apply` sampling it at `n`. The field `S` and sampler parameter `At` cover
+both patterns; see
+[mathematical function types](mathematical_bindings.md#universes-and-mathematical-function-types).
 
-Core publishes one `Real` type with no universe parameter. To project a
-`Sequence<S, At>` into it, the type `S` of the stored state must belong to
-`Type<0>`. Both `Rat` and the mathematical function type from `Nat` to `Rat`
-meet this condition.
+Core exports one `Real` type with no universe parameter. Projecting
+`Sequence<S, At>` into `Real` requires `S` to belong to `Type<0>`, which both
+`Rat` and the function type from `Nat` to `Rat` satisfy.
 
-A proof may still compute samples from a value `x` whose type belongs to a
-higher universe. Fix `x` and define the mathematical function
-`f(n) = At(x, n)`. The sequence stores `f` and selects `apply` as its sampler.
-For example, if `x` pairs a type `T : Type<0>` with a value of type `T`,
-the pair's type belongs to `Type<1>` and cannot serve directly as the stored
-state for projection. The function from `Nat` to `Rat` can.
+A proof can still compute samples from a value `x` living in a higher universe
+by fixing `x`, defining `f(n) = At(x, n)`, storing `f`, and selecting `apply`.
+For example, a pair of `T : Type<0>` and a value of type `T` lives in `Type<1>`
+and cannot be stored directly as the sequence state, whereas the resulting
+function from `Nat` to `Rat` can.
 
-Each projection requires regularity for the exact sequence being projected.
-For positive indices `m` and `n`, the distance between its samples must be at
-most `1/m + 1/n`. Two regular sequences may have different state types and
-samplers. A proof that their samples converge together establishes identity
-between their projections by quotient soundness.
+Projection requires regularity of the exact sequence: for positive indices `m`
+and `n`, its samples must lie within `1/m + 1/n`. Two regular sequences may use
+different state types and samplers; proving their samples converge together
+identifies their projections via quotient soundness.
 
-The [total carrier](#families-relations-and-evidence) retains each chosen
-state type `S : Type<0>` and therefore lives at least in `Type<1>`. The
-[set-quotient rules](#set-quotient-foundation) determine the universe of
-`Real` from the levels of this carrier and the convergence relation and
-require the selected equivalence laws.
+Because the [total carrier](#families-relations-and-evidence) stores each state
+type `S : Type<0>`, it lives in at least `Type<1>`. The
+[set-quotient rules](#set-quotient-foundation) fix the universe of `Real` from
+the levels of this carrier and the convergence relation, and require the
+selected equivalence laws.
 
 ## Formation and representation
 
-Each closed quotient application selects one closed `MereEquivalence<C, R>` conformance.
-Its four laws apply to the same carrier and relation. For example, if `sign`
-classifies representatives, the quotient author selects its laws on the declaration.
+Every closed quotient application selects one closed `MereEquivalence<C, R>`
+conformance whose four laws apply to that exact carrier and relation. For
+example, when `sign` classifies representatives:
 
 ```omega
 let same_sign(a: Representative, b: Representative): |core|::Type<0> =
@@ -286,8 +283,8 @@ requires same_sign satisfies MereEquivalence<Representative, same_sign> as SameS
 <a id="generic-quotient-selection"></a>
 
 A generic quotient names the applied relation after `%` and the applied
-proof conformance after `as`. For example, a single declaration identifies
-sequences of each admitted element type by their length:
+conformance after `as`. For example, this declaration identifies sequences of
+each element type by length:
 
 ```omega
 data SequenceLength<T> = Seq<T> % same_length<T>
@@ -296,14 +293,13 @@ data SequenceLength<T> = Seq<T> % same_length<T>
 ```
 
 For `SequenceLength<u8>`, the carrier is `Seq<u8>`, the relation is
-`same_length<u8>`, and `SameLength<u8>` must supply all four laws for that
-carrier and relation. Reject an application when the named conformance
-fails to close at the supplied arguments or establishes laws for a different
-carrier or relation.
+`same_length<u8>`, and `SameLength<u8>` must supply all four laws for that pair.
+The checker rejects any application whose conformance fails to close at those
+arguments or proves laws for a different carrier or relation.
 
-The core library defines the fourth law using a
-[named mathematical definition](mathematical_bindings.md#named-mathematical-definitions).
-The dependent arrows bind two witnesses of the same relation application.
+Core defines the fourth law using a
+[named mathematical definition](mathematical_bindings.md#named-mathematical-definitions)
+whose dependent arrows bind two witnesses of the same relation application:
 
 ```omega
 let IsMere<v: |core|::Level>(P: |core|::Type<v>): |core|::Type<v> =
@@ -319,12 +315,12 @@ public trait MereEquivalence<C, R: C -> C -> |core|::Type>:
 {}
 ```
 
-The trait examples elide universe levels. Both parents take the same mathematical
-function `R`. Its result universe is independent of the carrier's universe.
-`Equivalence` still requires only reflexivity, symmetry and transitivity.
-Given closed parent implementations `eqv` and `mere` at the same arguments,
-a library can assemble the four selections using ordinary
-[inherited fields](../language/conformances.md#construction-and-inherited-fields).
+These examples elide universe levels. Both parents take the same function `R`,
+whose result universe is independent of the carrier's universe. `Equivalence`
+still requires only reflexivity, symmetry, and transitivity. Given closed parent
+implementations `eqv` and `mere` at the same arguments, a library can assemble
+the four fields using ordinary
+[inherited fields](../language/conformances.md#construction-and-inherited-fields):
 
 ```omega
 MereEquivalence {
@@ -335,62 +331,63 @@ MereEquivalence {
 }
 ```
 
-For `Sign`, the checker must accept the guarantee of the selected
-`proofs_agree(a, b)` as mathematical evidence and apply it to arbitrary
-`p, q: same_sign(a, b)` to obtain `|core|::Identity::<same_sign(a, b)>(p, q)`.
-Reject a conformance proved for a different, definitionally unequal relation
-on the same carrier. Erasure supplies no proof of this law. The law discharges
-the mere-proposition premise of [effectivity](#set-quotient-foundation).
-Effectivity itself still requires its named admission or a checked derivation.
+For `Sign`, the checker accepts the guarantee of `proofs_agree(a, b)` as
+mathematical evidence and applies it to arbitrary `p, q: same_sign(a, b)` to
+derive `|core|::Identity::<same_sign(a, b)>(p, q)`. It rejects a conformance
+proved for a definitionally unequal relation on the same carrier. Erasure does
+not prove this law. The law discharges the mere-proposition premise of
+[effectivity](#set-quotient-foundation), while effectivity itself still needs
+its named admission or a checked derivation.
 
-The selected conformance contributes proof dependencies. The relation determines
-the quotient's identity for a given carrier and level application.
-Casting an exact carrier instance with `as Quotient` is the sole construction route; struct/case literals cannot
-construct it directly. Proving `R(a,b)` proves equality of quotient images,
-not identity of the representatives.
+The selected conformance contributes proof dependencies, while the relation
+determines quotient identity for a given carrier and level application. Casting
+an exact carrier value with `as Quotient` is the only way to construct a
+quotient; struct and case literals cannot build one directly. Proving `R(a,b)`
+identifies the quotient images, not the underlying representatives.
 
-Construction does not normalize. It may retain the chosen representative and
-its ABI unchanged, while suppressing all synthesized representation observers:
-structural equality, hashing, ordering, serialization, reflection, matching, and
-representative extraction. Only a checked quotient operation licenses an observer.
-An unchanged ABI is not permission to bypass semantic opacity.
+Construction does not normalize: it may keep the chosen representative and its
+ABI unchanged, while suppressing every synthesized observer (structural
+equality, hashing, ordering, serialization, reflection, matching, and
+representative extraction). Only a checked quotient operation can expose an
+observer; an unchanged ABI never bypasses semantic opacity.
 
 Ordinary constant materialization may emit the retained representative without
-canonicalization; equivalent constants need not have equal bytes. A proved
-canonical form is required for stable serialization, public representation,
-canonical const-index identity, structural interning/hashing, or reproducible
-raw-bit observation. See [materialization](../language/constants.md#materialization).
+canonicalizing it, so equivalent constants need not have identical bytes. Stable
+serialization, public representation, canonical const-index identity, structural
+interning/hashing, and reproducible raw-bit observation all require a proved
+canonical form; see [materialization](../language/constants.md#materialization).
 
-Initial quotient carriers exclude affine/linear Type content and owned/routed
-custody. Equating distinct authority or lease occurrences would launder custody
-through logical equality. A future occurrence-preserving relation interface is
-needed to admit them; proof irrelevance and result congruence are insufficient.
+Quotient carriers exclude affine/linear Type content and owned or routed
+custody, because equating distinct authority or lease occurrences would launder
+custody through logical equality. Supporting custody-bearing carriers would
+require an occurrence-preserving relation interface; proof irrelevance and
+result congruence are not enough.
 
-Mathematical equality may depend on selected axioms, whose exact assumptions
-remain transitive dependencies accepted by the consumer. A checked-only policy
-rejects admitted laws. A conformance wrapper cannot make an assumed equality
-assumption-free. Formation/lifting has no special rule for Rat, Real, Cauchy
-sequences, moduli, or convergence; those are library subjects.
+Mathematical equality may depend on selected axioms, which stay transitive
+dependencies for consumers to accept. A checked-only policy rejects admitted
+laws, and a conformance wrapper cannot strip assumptions. Formation and lifting
+have no special rules for Rat, Real, Cauchy sequences, moduli, or convergence—
+those belong to libraries.
 
 ## Lifting operations
 
-Every operation explicitly selects a representative machine `F` and a checked
-resultless congruence theorem. Equivalence alone licenses no operation. No
-ambient theorem search, runtime proof dictionary, or second witness-selection
-mechanism exists.
+Every lifted operation explicitly names a representative machine `F` and a
+checked resultless congruence theorem. Equivalence alone permits no operation,
+and Omega has no ambient theorem search, runtime proof dictionary, or second
+witness-selection mechanism.
 
-The compiler derives the expected theorem schema from exact `F` application,
+The compiler derives the expected theorem schema from the exact `F` application,
 argument correspondence, input relations, and requested result relation. Each
-quotient-bearing argument appears as a left/right representative pair; an ordinary
-pass-through argument uses one shared binder in both calls. The theorem requires
-the selected relations and legality of both calls, then proves result congruence.
-Both calls must denote under that theorem's own premises, before any later
-consumer supplies a public precondition. Extra premises, a finer relation,
-redirected calls, missing/duplicate representatives, or rebound shared arguments
-reject. Validation of an explicit selection is not discovery.
+quotient-bearing argument becomes a left/right representative pair; each
+pass-through argument uses one shared binder across both calls. The theorem must
+assume the selected relations and legality of both calls, then prove result
+congruence. Both calls must denote under the theorem's own premises before any
+caller supplies a public precondition. Extra premises, a finer relation,
+redirected calls, missing or duplicate representatives, or rebound shared
+arguments reject—checking an explicit selection never performs discovery.
 
-Let `Q` be the public quotient precondition and `P` the representative precondition.
-The owner authors `Q`; implementation changes cannot rewrite it.
+Let `Q` be the public quotient precondition and `P` the representative
+precondition. The owner writes `Q`; implementation changes cannot rewrite it.
 
 | Form | Required correspondence |
 | --- | --- |
@@ -398,99 +395,102 @@ The owner authors `Q`; implementation changes cannot rewrite it.
 | `Quotient::lift<F,Congruence,Transport>` | One selected resultless theorem proves the complete ordered implication schema. |
 | `Quotient::define<F,Congruence>` | `Q <-> P`, position-preserving arguments, matching modes/multiplicities, and unchanged result flow on every normal exit. |
 
-`lift` permits explicitly authored adaptation, constants, omission, permutation,
-duplication, and result computation once the complete obligations hold. A selected
-transport theorem remains authoritative even if automation could also prove the
-implication; rows do not mix automatic and theorem-supplied transport.
-`define` checks normalized IR, not a recognized source-body spelling. Any argument
-or result adaptation rejects with a suggestion to use `lift`. For partial `F`,
-the universally checked forward implication supplies legality for both
-representatives; no additional public biconditional surface is implied.
+Once all obligations hold, `lift` allows explicit adaptation, constants,
+omission, permutation, duplication, and result computation. A supplied transport
+theorem is authoritative even when automation could prove the implication; a row
+never mixes automatic and theorem-supplied transport. `define` checks normalized
+IR rather than source syntax and rejects any argument or result adaptation with
+a hint to use `lift`. For partial `F`, the universally checked forward
+implication establishes legality for both representatives with no extra public
+biconditional surface.
 
 The selected theorem must be bodyful, checked, pure, crash-free,
-non-suspending/nonblocking, and terminating. A boundary/admitted declaration
-cannot occupy that selection. Fact-only use emits no representative pairs,
-runtime call, dictionary, or work charge. Recursive theorem citation still
-requires the exact strict-edge [induction rule](contracts.md#citation-and-induction).
-Initial representative machines are pure and terminating, with only semantic
-preconditions and normal results observable. Effectful lifting needs a relation
-over complete behavior; result congruence cannot prove matching I/O or crashes.
+non-suspending/nonblocking, and terminating; a boundary or admitted declaration
+cannot fill that slot. Fact-only use emits no representative pairs, runtime
+calls, dictionaries, or work charges. Recursive theorem citations still obey the
+strict-edge [induction rule](contracts.md#citation-and-induction). Representative
+machines must be pure and terminating with only semantic preconditions and
+normal results observable; effectful lifting would require a relation over full
+behavior because result congruence cannot equate I/O or crashes.
 
-Each operation retains one canonical role-ordered theorem collection. Every form
-has exactly one `Congruence`; only three-argument `lift` also has exactly one
-`ForwardPreconditionTransport`. A role discriminant, exact selected application,
-role-specific correspondence, and common eligibility enter identity. Missing,
-surplus, duplicate, reordered, or unknown roles reject. There is no reserved
-reverse-transport role. Selection/provenance is operation-owned, not variable by
-call site. Retain public operation, `F` application, exact relations, positional
-correspondence, form, and contract/result-flow evidence through publication.
+Each operation keeps one canonical role-ordered theorem collection: every form
+has one `Congruence`, and only three-argument `lift` also has one
+`ForwardPreconditionTransport`. Identity includes the role discriminant, exact
+selected application, role-specific correspondence, and common eligibility.
+Missing, extra, duplicate, reordered, or unknown roles reject, and there is no
+reserved reverse-transport role. Selection and provenance belong to the
+operation (never varying by call site). Publication keeps the public operation,
+`F` application, exact relations, positional correspondence, form, and
+contract/result-flow evidence.
 
 ## Executable observers
 
 Logical quotient equality needs no decision procedure. Executable equality is
 unavailable until a named quotient-owned operation proves `DecidesEquivalence`:
-`equals(x,y) == true <-> R(x,y)`. Representative independence alone is weaker:
-a constant-false answer would satisfy congruence but not this law.
+`equals(x,y) == true <-> R(x,y)`. Representative independence alone is too weak
+because a constant-false function satisfies congruence.
 
-The exact checked law from the named conformance may occupy the lift's theorem
-position. Together with equivalence it derives congruence; the author need not
-prove both. Quotient formation does not bind `==`; the ordinary fixed-operator
-declaration may associate that token with the named operation.
+That exact checked law from the named conformance may fill the lift's theorem
+slot; combined with equivalence it yields congruence, so the author need not
+prove both. Quotient formation does not bind `==`; an ordinary fixed-operator
+declaration binds that token to the named operation.
 
-Other observers need representative independence plus their actual semantic
-law, not one generic substitute. Ordering proves its ordering claims. A canonical
-representative remains equivalent and is idempotent. Hashes agree for equivalent
-values, but equal hashes need not imply equivalence. Where no named role interface
-exists, the ordinary checked operation contract carries its law.
+Other observers require both representative independence and their own semantic
+laws, not one generic substitute: ordering proves its ordering laws, a canonical
+representative proves equivalence and idempotence, and hashing proves equal
+hashes on equivalent values (without requiring equal hashes to imply
+equivalence). Where no named role interface exists, the operation's checked
+contract carries its law.
 
 ## Constructor relations
 
-A relator binds independent left/right packs; using one pack is its homogeneous
-case. The container owner may provide several named checked policies. The quotient
-owner selects one for each relation/container-family pair, retaining it in
-semantic identity. No ambient default or conformance-priority rule fills a missing
-pair.
+A relator binds independent left/right packs, with one shared pack as its
+homogeneous case. A container owner may offer several named checked policies,
+and the quotient owner selects one per relation/container-family pair, recording
+it in semantic identity. No ambient default or conformance priority fills a
+missing pair.
 
-Transparent nondependent products derive structural lifting recursively from field
-relations. A coarser selected lift needs a checked implication from structural
-lifting. Opaque constructors publish that bridge explicitly, with all assumptions
-visible to the receiving policy.
+Transparent nondependent products derive structural lifting recursively from
+field relations. A coarser selected lift needs a checked implication from
+structural lifting; opaque constructors publish that bridge explicitly, keeping
+all assumptions visible to receivers.
 
-Dependent fields lift in dependency order. Relate earlier witnesses first, then
-normalize dependent applications under those facts. Strict logical proofs of
-the same application may use proof irrelevance. Type witnesses and relevant
-identity proofs instead need their appropriate equality/transport; erasure
-alone supplies neither. A coarser witness relation needs an authored transport theorem.
-The quotient owner owes it because it chose that relation. An opaque interface
-without sufficient transport makes the lift unavailable.
+Dependent fields lift in dependency order: relate earlier witnesses first, then
+normalize dependent applications under those facts. Strict logical proofs of the
+same application may use proof irrelevance, whereas Type witnesses and relevant
+identity proofs need explicit equality or transport (erasure provides neither).
+A coarser witness relation requires an authored transport theorem from the
+quotient owner who chose it; without sufficient transport, an opaque interface
+cannot be lifted.
 
-Erased fields remain in this analysis. A relation depending on erased Type
-content has no derived runtime decider unless checked evidence shows that content
-is determined by the runtime-relevant projection. Report the exact undetermined
-component. Proof irrelevance never identifies different proposition applications.
+Erased fields stay in this analysis. A relation depending on erased Type content
+has no derived runtime decider unless checked evidence shows the runtime-relevant
+projection determines that content; otherwise the compiler reports the exact
+undetermined component. Proof irrelevance never identifies different proposition
+applications.
 
 ## Diagnostics and publication
 
-Failures identify the exact failed join: expected theorem schema/application,
-public-to-representative implication, reverse implication for `define`, argument
-position/mode, result-flow exit, or equality soundness/completeness direction.
-Missing automatic implication points to explicit transport; representation
-observation points to a named lifted operation. Effectful, nonterminating, or
-custody-bearing requests name their unsupported behavioral/occurrence relation.
-Diagnostic reconstruction supplies no certificate or execution authority.
+Failures pinpoint the exact broken requirement: expected theorem schema or
+application, public-to-representative implication, reverse implication for
+`define`, argument position or mode, result-flow exit, or equality soundness/
+completeness direction. A missing automatic implication points to explicit
+transport; observing a representation points to a named lifted operation;
+effectful, nonterminating, or custody-bearing requests name the unsupported
+behavioral or occurrence relation. Diagnostic reconstruction grants no
+certificate or execution authority.
 
 ### Quotient correspondence judgment
 
-Validation admits monomorphic total faithful `define` and transport-backed
-`lift` requests with congruence and forward transport evidence. The judgment
-checks the public callable, selected application, theorem roles, relations,
-eligibility, the representative-ordered runtime argument map (`lift` may
-select, permute, repeat, or omit public parameters; `define` stays
-position-preserving), and the complete checked normal-result flow, including
-finite state forwarding that preserves the public telescope positionally.
-Substituted, missing, reversed, surplus, or role/payload-mismatched evidence
-rejects.
+Validation admits monomorphic total faithful `define` requests and
+transport-backed `lift` requests with congruence and forward-transport evidence.
+It checks the public callable, selected application, theorem roles, relations,
+eligibility, representative-ordered runtime argument map (`lift` may select,
+permute, repeat, or omit public parameters, whereas `define` keeps positions),
+and checked normal-result flow—including finite state forwarding that preserves
+the public telescope positionally. Substituted, missing, reversed, extra, or
+role/payload-mismatched evidence rejects.
 
-The correspondence is a checking judgment only. Terminal Psi does not retain
-it, and it grants no executable operation: executable demand follows
+This correspondence is a checking judgment only: Terminal Psi does not keep it,
+and it creates no executable operation. Runtime demand follows
 [ordinary checked-body realization](#execution-through-ordinary-checked-bodies).

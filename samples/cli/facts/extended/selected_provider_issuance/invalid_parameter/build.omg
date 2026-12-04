@@ -3,7 +3,7 @@ use {omega}/language/core/external_binding.omg as native;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "selected_provider_issuance" };
-    Build::accept_boundary::<|app|::InitialSupply>(builder);
+    Build::accept_boundary::<|app|::InitialSupplyProvider>(builder);
     Build::select_provider::<|app|::InitialSupply, |app|::InitialSupplyProvider>(builder, linux_arm64);
     Build::select_provider::<|app|::InitialSupply, |app|::InitialSupplyProvider>(builder, linux_x86_64);
     Build::select_provider::<|app|::InitialSupply, |app|::InitialSupplyProvider>(builder, macos_arm64);
@@ -13,7 +13,7 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::InitialSupply, |app|::InitialSupplyProvider>(builder, cross_platform_cli);
     Build::select_provider::<|app|::InitialSupply, |app|::InitialSupplyProvider>(builder, local_unchecked);
     Build::select_provider::<|app|::InitialSupply, |app|::InitialSupplyProvider>(builder, alpha_bootstrap);
-    Build::accept_boundary::<|app|::Writer>(builder);
+    Build::accept_boundary::<|app|::WriterProvider>(builder);
     Build::select_provider::<|app|::Writer, |app|::WriterProvider>(builder, linux_arm64);
     Build::select_provider::<|app|::Writer, |app|::WriterProvider>(builder, linux_x86_64);
     Build::select_provider::<|app|::Writer, |app|::WriterProvider>(builder, macos_arm64);

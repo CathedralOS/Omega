@@ -197,6 +197,22 @@ impl Program<'_> {
                 return unserved("cast that names a policy for a type that cannot carry one");
             }
             (ValueType::Record(_, _, _) | ValueType::Rigid(_), _) => {
+                if named.is_none()
+                    && let Ok(operand) = self.expression(id, slots, cast.value, None)
+                    && let Some(source_type) = operand.result
+                    && !source_type.qualification().is_none()
+                {
+                    return Err(reject(
+                        id,
+                        source,
+                        format!(
+                            "this cast names a carrier and its operand's type carries {}: the \
+                             operand of a carrier cast carries no domain, so each domain is \
+                             removed by name first (`value as -D as T`)",
+                            self.domains_named(source_type.qualification()),
+                        ),
+                    ));
+                }
                 return unserved("cast to a type that is not a scalar");
             }
         };
@@ -441,11 +457,6 @@ impl Program<'_> {
             else {
                 return unserved("cast whose exact carrier conversion is not supported");
             };
-            // counts_and_addresses.md: "neither arbitrary value-to-address
-            // conversions nor the inverse ... follow from these queries".
-            if from.is_address() || to.is_address() {
-                return unserved("cast to or from an address");
-            }
             if !from.can_widen_to(to) && !from.can_exact_cast_to(to) {
                 return unserved("cast with no exact conversion");
             }

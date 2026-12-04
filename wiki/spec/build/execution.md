@@ -1,181 +1,68 @@
 # Build execution and generated source
 
-[Build declarations](declarations.md) define project description and the
-activation-scoped Build operations. Build execution uses explicitly delegated
-filesystem backing, with a confined snapshot/staging profile by default; effects outside that baseline require
-explicit opt-in. It is not the hermetic evaluator used for constants and proofs.
+[Build declarations](declarations.md) define project metadata and activation-scoped Build operations. Build execution runs with explicitly delegated filesystem backing—confined snapshot/staging by default—and requires opt-in grants for any effect beyond that baseline. It is separate from the hermetic evaluator used for constants and proofs.
 
 ## Admission before execution
 
-1. The invoker supplies the root Build's source, package bindings and execution
-   backing. Package management resolves and reviews the Build libraries. The
-   compiler resolves the imports it needs to check this Build. Admission checks
-   its executable closure, selected services and restricted requests before
-   the interpreter runs its first statement.
-2. Interpret the Build once. Each executed product-library registration fixes
-   its source, alias and delegated context before the coordinator may schedule
-   its acquisition. An import alone performs none of those actions.
-3. For each dependency, review its source and apply the same pre-entry checks
-   to its child Build using the bindings and backing supplied for that child.
-   Child libraries and generated files can feed later compilations. They cannot
-   extend the running parent's or child's imports.
-4. When the entry returns, join every outstanding dependency job. Reject failed,
-   cyclic, unresolved or unadmitted edges and freeze the normalized plan.
-5. Freeze the filesystem view for the next compilation. Check the Product and
-   its selected declarations, targets and behavior exclusions against that view.
-6. Discover registered test roots, admit their execution authority and run
-   enabled [test groups](testing.md). Check required outputs and publish one
-   immutable result set only after required tests pass.
+1. The invoker supplies the root Build's source, package bindings, and execution backing. Package management resolves and reviews the Build's libraries, and the compiler resolves the imports needed to check it. Admission verifies the Build's executable closure, selected services, and restricted requests before the interpreter runs the first statement.
+2. The interpreter runs the Build once. Each executed product-library registration locks in its source, alias, and delegated context before the coordinator schedules acquisition. An import statement alone triggers none of this.
+3. For each dependency, package management reviews its source and applies the same pre-entry checks to its child Build under the child's supplied bindings and backing. Child libraries and generated files can feed later stages, but never add imports to a running parent or child.
+4. When the entry returns, the coordinator joins every outstanding dependency job, rejects failed, cyclic, unresolved, or unadmitted edges, and freezes the normalized plan.
+5. The coordinator freezes the filesystem view for the next stage, and the compiler checks the Product along with its selected declarations, targets, and behavior exclusions against that view.
+6. The driver discovers registered test roots, admits their execution authority, and runs enabled [test groups](testing.md). It validates required outputs and publishes one immutable result set only after all required tests pass.
 
-The application coordinator schedules this work. Package management owns source
-resolution and review, the compiler checks each program, and the interpreter
-executes and resumes its admitted code.
+The application coordinator orchestrates this pipeline: package management handles resolution and review, the compiler checks each program, and the interpreter executes and resumes admitted code.
 
-[Scoped execution](scoped_execution.md) defines the execution-profile/product-target
-distinction, deterministic snapshot and staging protocol, and linear output
-lifecycle. The running Build cannot inspect its unfinished component or execute
-source it has just written for the next stage.
+[Scoped execution](scoped_execution.md) separates the build execution profile from the product target and defines the deterministic snapshot/staging protocol and linear output lifecycle. A running Build cannot inspect its unfinished component or execute source it just generated for the next stage.
 
-[Behavior exclusions](behavior_exclusions.md) are checked against the product's
-complete selected execution scope before its successful publication. They do not
-authorize a build-time query of that unfinished product or change the build
-entry's own admission. Physical exclusions additionally require complete selected
-mechanism classification before realized-product admission.
+The compiler checks [behavior exclusions](behavior_exclusions.md) over the product's full selected execution closure before publishing it. Exclusions never allow build-time inspection of an unfinished product or change the build entry's own admission. Physical exclusions also require complete mechanism classification before admitting the realized product.
 
-Before each Build starts, its exact imports, contracts and authority requirements
-are known. Each supplied provider must satisfy its selected requirement and
-pass review and admission before use. Ordinary suspension preserves the
-checked program, live loans and resources. [Checked Build stages](scoped_execution.md#checked-build-stages)
-describes how a new compilation receives different inputs.
+A Build's exact imports, contracts, and authority needs are known before it starts. Every supplied provider must satisfy its requirement and pass review and admission before use. Suspension preserves the checked program, live loans, and resources. [Checked Build stages](scoped_execution.md#checked-build-stages) explains how a subsequent compilation receives different inputs.
 
-Reach, authority roots, retained storage, resource bounds, failure, and
-termination must fit the executor's policy. A blocking operation must expose
-the progress/failure premise needed to satisfy the build entry's termination
-contract. Service reach need not be empty, but no host service is ambient.
+Reach, authority roots, retained storage, resource limits, failure modes, and termination must all fit the executor's policy. Any blocking operation must expose the progress or failure premise needed for the build entry's termination contract. Service reach need not be empty, but no host service is ambient.
 
-Resolver authority is separate from build authority. Retrieval validates
-requested lineage, revision resolution, object/content identity, archive path
-containment, expansion limits, and immutable destination bytes. It does not
-attest the ambient transport or executor. Dependency code receives neither
-resolver credentials nor the root's filesystem, process, secret, or acceptance
-authority. Each dependency build gets its own admitted package scope. Runtime
-provider selection is not a route around delegated backing and stage admission;
-additional host effects require actual supplied capabilities and accepted policy.
+Resolver authority stays separate from build authority. Retrieval checks lineage, revision resolution, object and content digests, archive path confinement, expansion limits, and immutable output bytes—without attesting the ambient transport or executor. Dependency code never receives resolver credentials or the root's filesystem, process, secret, or acceptance authority; each dependency runs in its own admitted scope. Selecting a runtime provider never bypasses delegated backing or stage admission, and extra host effects require real capabilities and accepted policy.
 
 ## Restricted build requests
 
-A Build can admit [native borrow operations](../resources/native_borrows.md)
-for the product it produces. Its own interpreted execution remains subject to
-its caller's ceiling and interpreter support.
+A Build can admit [native borrow operations](../resources/native_borrows.md) for its output product, while its own interpreted execution stays bound by the caller's ceiling and interpreter support.
 
-Ordinary computation, admitted immutable inputs, private staged outputs, and
-bounded diagnostics use the [default build protocol](scoped_execution.md).
-They do not require an unsafe-build approval merely because a dependency supplies
-the code. This baseline does not provide arbitrary live filesystem, process,
-network, credential, or resolver access. Unsupported host operations remain
-unsupported; acceptance cannot create a missing execution protocol.
+Ordinary computation, admitted immutable inputs, private staged outputs, and bounded diagnostics belong to the [default build protocol](scoped_execution.md) and need no unsafe-build approval just because a dependency supplies the code. That baseline grants no arbitrary live filesystem, process, network, credential, or resolver access. Unsupported host operations remain unsupported—approval cannot conjure a missing protocol.
 
-Checked build contracts expose requests outside that baseline, including requests
-reached through local helpers, installed dependency bindings, or prerequisite
-dependency Build activations. No nested call, dependency edge, or accepted
-runtime permission hides or authorizes a build-host action. Retain the originating
-package, build purpose, operation, logical resource scope, bounds, and applicable
-profile/target context. Delegation uses explicitly supplied capabilities and
-cannot widen their authority.
+Checked build contracts surface any request beyond that baseline, including calls through local helpers, installed dependency bindings, or prerequisite dependency Builds. No nested call, dependency edge, or accepted runtime permission hides or authorizes a build-host action. Diagnostics record the originating package, build purpose, operation, logical resource scope, bounds, and profile/target context. Delegation passes explicit capabilities and can never widen them.
 
-The root invocation sets the [live network ceiling](scoped_execution.md#live-networking-in-a-build).
-The parent chooses whether to delegate its grant on each dependency registration.
+The root invocation sets the [live network ceiling](scoped_execution.md#live-networking-in-a-build), and the parent decides per dependency registration whether to delegate it.
 
-The parent can [supply a filesystem for one dependency](scoped_execution.md#supplying-a-filesystem-to-a-child-build)
-when it registers that dependency. It may compose a restricted or virtual
-provider without the child knowing its physical representation. Alternative
-providers are legal only with explicitly supplied backing within the parent's grant;
-importing a real-filesystem API cannot create such a grant or bypass a virtual
-view. Unsupported operations do not open a host route.
+A parent can also [supply a filesystem for one dependency](scoped_execution.md#supplying-a-filesystem-to-a-child-build) at registration, including a restricted or virtual provider whose backing is invisible to the child. Alternate providers require explicitly supplied backing within the parent's grant; importing a real-filesystem API never grants host access or escapes a virtual view, and unsupported operations never open a host route.
 
-In a staged Build, the invoker's grants approve the root's restricted
-actions within their bounds. Each explicit delegation to a dependency
-approves that child's use within its own bounds. A root grant is never
-automatically available to dependencies. The version 4 install/update
-workflow retains its lock-based review decisions.
-[Restricted-build acceptance](../packages/acceptance.md#restricted-build-acceptance)
+In a staged Build, the invoker's grants authorize the root's restricted actions within their bounds, and each explicit delegation authorizes a dependency's use within its own bounds; a root grant never flows automatically to dependencies. The version 4 install/update flow keeps its lock-based review decisions ([restricted-build acceptance](../packages/acceptance.md#restricted-build-acceptance)).
 
-Checking and audit cannot run an unaccepted restricted action merely to learn
-what it requests. Check each reached Build stage or requested implementation
-before its effects. Individual [launch paths](program_launch.md#grant-and-delegation)
-are checked at the call. If further checking needs an unapproved action, retain a
-pending review/incomplete audit until acceptance and actual grants permit
-continuation. Generated source is then checked and audited normally, not trusted
-because its generator was accepted. Benign work needs no approval ceremony;
-unchanged accepted requests need no recurring approval.
+Checking and audit never run an unaccepted restricted action just to see what it asks for: each Build stage or implementation is checked before its effects, and individual [launch paths](program_launch.md#grant-and-delegation) are checked at the call site. When further checking depends on an unapproved action, retain a pending review or incomplete audit until acceptance and grants allow continuation. Generated source then goes through normal checking and auditing—trusting a generator never makes its output trusted. Benign builds need no approval prompt, and unchanged accepted requests need no repeated approval.
 
-This governs existing helper delegation and dependency build scheduling; it adds
-no recursive build API or permission to import another activation's build entry.
-The executor, not the offered program, enforces actual host confinement.
+These rules govern helper delegation and dependency scheduling without adding a recursive build API or letting one activation import another's build entry. The executor, not the program, enforces host confinement.
 
-The same admission and attenuation rules govern build-time tests, including
-fixtures and selected providers. Completing the build entry does not grant its
-test roots ambient host authority. Restricted test requests join ordinary
-install/update review before test execution. Tests may use delegated virtual
-services without restricted approval, but cannot replace them with live-host
-backing. Runtime permissions and a child package's lock are not build-test grants.
+Build-time tests—including fixtures and selected providers—obey the same admission and attenuation rules. Finishing the build entry gives test roots no ambient host access, and restricted test requests go through install/update review before tests run. Tests may use delegated virtual services without restricted approval, but cannot swap them for live host backing. Runtime permissions and a child package's lock never act as build-test grants.
 
 ## Generated-source boundary
 
-A generator writes ordinary files through the filesystem view its caller gives
-it. The Build plan supplies the next compilation's source view, which can
-contain both handwritten files and files the generator wrote. A generator
-needs write access to its destination. It can run as a Build helper or as an
-ordinary program with the same backing.
+A generator writes ordinary files into whatever filesystem view its caller supplies. The Build plan provides the next stage's source view, which may mix handwritten and generated files. Generators need write access to their destination and can run either as Build helpers or as ordinary programs given the same backing.
 
-For example, a generator writes `parser.omg` into the next stage's package
-root. A handwritten Product file imports it in the ordinary way:
+For example, a generator can write `parser.omg` into the next stage's package root so a handwritten Product file imports it normally:
 
 ```omega
 use parser.omg as parser;
 ```
 
-At handoff, freeze the selected view with its exact logical paths and bytes,
-whether the backing is in memory or on disk. Later writes cannot change the
-inputs to that compilation. A write outside the supplied view, including a
-file exported to the host, contributes no source to it. Writes inside the
-view supply files. Ordinary roots and imports select code. The rules for
-[validation subjects](validation_subjects.md) and
-[registered test discovery](testing.md#registration-and-discovery) also apply
-to the selected package.
+At handoff, the driver freezes the selected view with its exact logical paths and bytes, whether backed by memory or disk, so later writes cannot alter that compilation's inputs. Writes outside the supplied view (including files exported to the host) contribute no source; writes inside it become ordinary files selected by normal roots and imports. [Validation subjects](validation_subjects.md) and [registered test discovery](testing.md#registration-and-discovery) apply to the selected package as usual.
 
-The compiler checks handwritten and generated Product files together under
-the same [file identity and visibility rules](../language/modules.md#file-identity).
-Either can import the other by its logical filename. A file has one identity
-within its package and source context. Producing it grants no extra access
-to other packages or runtime services. The Build activation keeps its own
-admitted code and imports throughout. A separately requested Build can also use
-generated source when its invoker supplies the frozen view before compilation.
+The compiler checks handwritten and generated Product files together under the same [file identity and visibility rules](../language/modules.md#file-identity), so either can import the other by logical filename. Every file has one identity in its package and source context, and generating a file grants no extra access to other packages or runtime services. The Build activation keeps its own admitted code and imports throughout. A separately requested Build can also compile generated source if its invoker hands it the frozen view before compilation.
 
-For an interpreted successor, the parent can supply a directory it holds as
-the [successor package root](declarations.md#successor-package-and-directories).
-A confined disk directory suffices for this handoff.
+For an interpreted successor, the parent can designate any directory it holds as the [successor package root](declarations.md#successor-package-and-directories); a confined disk directory suffices.
 
-The `product-source-view` decision (2026-11-22) retires `Build::include_source`,
-per-file source registration, and the requirement to append generated units
-to an earlier compiler checkpoint. Product checking can reuse valid prior
-work as long as checking the same frozen inputs gives the same result.
+Product checking may reuse valid prior work whenever checking the same frozen inputs yields the same result.
 
 ## Dependency handoff
 
-Review compiles dependencies first. For each dependency in the reviewed
-closure the consumer checks the compiler-issued record of the producer's
-frozen source view under its package identity and logical paths. Its
-source-consumption record commits to the exact paths and contents, producing
-package and dependency closure, Build or Product purpose, execution profile
-and selected target. It retains enough evidence to validate that handoff,
-including when the producer generated no files.
+Review compiles dependencies first. For each dependency in the reviewed closure, the consumer validates the compiler-issued record of the producer's frozen source view under its package identity and logical paths. That record commits to exact paths and contents, producing package and dependency closure, Build or Product purpose, execution profile, and target—keeping enough evidence to verify the handoff even when the producer generated no files.
 
-The consumer checks that the view belongs to the expected dependency and
-review. Missing required inputs, duplicate file identities, a foreign or
-root-self substitution, or a mismatch in purpose, profile, target or closure
-reject. Direct dependency and visibility rules apply to every import.
-Consumption uses the retained snapshot without rerunning the generator or
-reopening a mutable output directory. A package cannot construct this review
-record by supplying its own bytes. The view itself grants no package admission
-or host authority.
+The consumer checks that the view belongs to the expected dependency and review, rejecting missing inputs, duplicate file identities, foreign or root-self substitutions, and any mismatch in purpose, profile, target, or closure. Direct dependency and visibility rules govern every import. Consumption reads the retained snapshot without rerunning the generator or reopening a mutable output directory. A package cannot forge this review record from its own bytes, and the view itself grants no package admission or host authority.

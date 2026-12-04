@@ -1,8 +1,9 @@
 // A match arm treats its integer pattern as the subject's value, so in the arm
 // `which == 0` the window `items[0..which + 2]` has length 2, the same length
 // as the other arm, and the returned window publishes length 2.
-// Invalid control: the other arm selects `holder.bytes[2..3]`, so the arm that does not
-// pin `holder.which` publishes length 1 and the arms disagree.
+// Invalid control: the arm `holder.which == 0` selects
+// `holder.bytes[0..holder.which + 3]`, so the arm the caller reaches publishes
+// length 3 and the arms disagree.
 data Holder {
     which: i64;
     bytes: [u8; 4];
@@ -12,8 +13,8 @@ machine from_field<'row>(holder: @'row mutable Holder) -> @'row mutable [u8]
     ensures result.length == 2
 {
     match holder.which {
-        0 -> @mutable holder.bytes[0..holder.which + 2],
-        _ -> @mutable holder.bytes[2..3]
+        0 -> @mutable holder.bytes[0..holder.which + 3],
+        _ -> @mutable holder.bytes[2..4]
     }
 }
 

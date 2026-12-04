@@ -25,9 +25,9 @@ impl MachineIdentityBytes for Vec<u8> {
     }
 }
 
-impl MachineIdentityBytes for sha2::Sha256 {
+impl MachineIdentityBytes for blake3::Hasher {
     fn identity_bytes(&mut self, bytes: &[u8]) {
-        sha2::Digest::update(self, bytes);
+        self.update(bytes);
     }
 }
 

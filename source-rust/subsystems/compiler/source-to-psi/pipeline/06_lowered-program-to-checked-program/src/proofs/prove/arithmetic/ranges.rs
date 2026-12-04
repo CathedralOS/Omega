@@ -13,12 +13,10 @@ other operand on the earlier equation that fixes it to a literal
 prover supplies the root's own bound and reads the image the kernel computes
 (`map_integer_affine_bound`); it does no endpoint arithmetic itself.
 
-A left shift whose count is a value that no earlier result equation fixes
-(an entry `requires`, a guard or a callee `ensures` says what it is) has no
-landing. Its value is bounded instead by the kernel's direct shift form, the
-image of the value's bound under the count's literal or upper bound
-(`shift_left_image`), carried onto the result through its equation as a
-product's bound is.
+When a shift count has no earlier literal definition, the kernel applies
+`shift_image` to the expression's value and count bounds. The result
+equation carries that proof to the output. A left shift also uses the
+mathematical image to discharge representability.
 
 An unsigned remainder by a divisor that is not a literal has the kernel's
 relational form instead: `result < divisor` from `0 < divisor`
@@ -791,31 +789,29 @@ impl Prover<'_> {
         Some((dividend.clone(), proof))
     }
 
-    /// The kernel's image of an exact left shift's operand bounds: a bound in
-    /// `direction` on the mathematical term `value << count`, from the
-    /// value's bound and what is known of the count (its literal when any
-    /// hypothesis, an assumption as well as an axiom, fixes it, else its
-    /// upper bound, with `0 <= count` for a signed count). The kernel picks
-    /// the count endpoint by the sign of the value's bound
-    /// (`map_direct_shift_left_bound`). It serves both the shift's own
-    /// safety goal and, through `Prover::shifted`, the bound of the value
-    /// the shift defines.
-    pub(in crate::proofs::prove) fn shift_left_image(
+    /// Ask the kernel to bound a shift from the value endpoint and the
+    /// count's equality or bounds. The kernel picks the count endpoint.
+    pub(in crate::proofs::prove) fn shift_image(
         &mut self,
-        value: &IntegerMathTerm,
-        count: &IntegerMathTerm,
+        target: &ScalarTerm,
         direction: Direction,
     ) -> Result<ProofNode, Unproven> {
-        let leaf = |leaf: &IntegerMathTerm| match leaf {
-            IntegerMathTerm::MathValue { source_type, value } => Ok((
-                *source_type,
-                ScalarTerm::value(*value, ScalarType::Integer(*source_type)),
-            )),
-            _ => Err("shift operand is not a value"),
+        let (count_type, value, count, right_shift) = match target {
+            ScalarTerm::ExactIntegerShiftLeft {
+                count_type,
+                value,
+                count,
+                ..
+            } => (*count_type, value.as_ref(), count.as_ref(), false),
+            ScalarTerm::ExactIntegerShiftRight {
+                count_type,
+                value,
+                count,
+                ..
+            } => (*count_type, value.as_ref(), count.as_ref(), true),
+            _ => return Err("expected an exact shift"),
         };
-        let (value_type, value) = leaf(value)?;
-        let (count_type, count) = leaf(count)?;
-        let mut parts = vec![self.evidence(&value, direction)?];
+        let mut parts = vec![self.evidence(value, direction)?];
         let fixed = self
             .facts
             .iter()
@@ -825,45 +821,45 @@ impl Prover<'_> {
                 matches!(
                     fact.proposition(),
                     Proposition::Equal(left, right)
-                        if (left == &count && right.integer_value().is_some())
-                            || (right == &count && left.integer_value().is_some())
+                        if (left == count && right.integer_value().is_some())
+                            || (right == count && left.integer_value().is_some())
                 )
             })
             .map(|fact| fact.proof(&self.facts));
-        match fixed {
-            Some(fixed) => parts.push(fixed),
-            None => {
-                parts.push(self.evidence(&count, Direction::Upper)?);
-                if count_type.sign() == IntegerSign::Signed {
-                    let zero = ScalarTerm::integer(count_type, count_type.zero())
-                        .map_err(|_| "shift count zero")?;
-                    parts.push(self.prove(&Proposition::LessOrEqual(zero, count.clone()))?);
-                }
+        if let Some(fixed) = fixed {
+            parts.push(fixed);
+        } else if !matches!(count, semantic_vocabulary::scalar_integer_literal!()) {
+            parts.push(self.evidence(count, Direction::Upper)?);
+            if right_shift {
+                parts.push(self.evidence(count, Direction::Lower)?);
+            } else if count_type.sign() == IntegerSign::Signed {
+                let zero = ScalarTerm::integer(count_type, count_type.zero())
+                    .map_err(|_| "shift count zero")?;
+                parts.push(self.prove(&Proposition::LessOrEqual(zero, count.clone()))?);
             }
         }
-        let target = ScalarTerm::exact_integer_shift_left(
-            value_type,
-            count_type,
-            value.clone(),
-            count.clone(),
-        )
-        .map_err(|_| "shift term")?;
         let witness = IntegerAffineWitness {
-            root: value,
-            target,
+            root: value.clone(),
+            target: target.clone(),
             definition_axioms: Vec::new(),
             literal_axioms: Vec::new(),
         };
         let form = check_integer_affine_witness(self.context, self.axioms, &witness)
             .map_err(|_| "the kernel refuses the shift's witness")?;
-        let root =
-            Proposition::Conjunction(parts.iter().map(|part| part.conclusion.clone()).collect());
-        let image = map_integer_affine_bound(&form, &root)
+        let root_bound = if parts.len() == 1 {
+            parts.pop().expect("the shift has a value bound")
+        } else {
+            let root = Proposition::Conjunction(
+                parts.iter().map(|part| part.conclusion.clone()).collect(),
+            );
+            node(root, ProofRule::ConjunctionIntroduction(parts))
+        };
+        let image = map_integer_affine_bound(&form, &root_bound.conclusion)
             .map_err(|_| "the kernel maps no bound through the shift")?;
         Ok(node(
             image,
             ProofRule::IntegerAffineBound {
-                root_bound: Box::new(node(root, ProofRule::ConjunctionIntroduction(parts))),
+                root_bound: Box::new(root_bound),
                 witness,
             },
         ))

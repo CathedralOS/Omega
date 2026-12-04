@@ -2,6 +2,6 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "return value expects `T`, but the value is delivered as `bool`"
+    "this value has scalar carrier `bool` but the match's common result type requires `i32`"
   ]
 }

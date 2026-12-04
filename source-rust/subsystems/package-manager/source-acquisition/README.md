@@ -92,7 +92,7 @@ replacement baseline. The manager owns diagnostic fallback and policy
 comparison when old source is unavailable.
 
 `local::staging` replaces one existing regular file in a proposed snapshot
-after checking the file's expected raw-byte SHA-256. It leaves the live tree
+after checking the file's expected raw-byte BLAKE3 digest. It leaves the live tree
 untouched and keeps the original requested/canonical root and pre-edit
 source identity. The shared publisher checks proposed bytes separately from
 unchanged live source. Landing those exact bytes gives the same source

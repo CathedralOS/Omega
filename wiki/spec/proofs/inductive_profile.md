@@ -2,29 +2,31 @@
 
 ## Scope and checking authority
 
-Omega selects unified native inductive declarations (Option C) for the
-mathematical kernel. Ordinary recursive `data`, indexed families and mutually
-recursive declarations use the same checked declaration mechanism. For example,
-core declares `Nat` with ordinary `Zero` and `Succ(prev: Nat)` cases. The
-kernel obtains induction from those constructors. No boundary declaration,
-runtime representation or foreign binding is involved.
+Omega uses unified native inductive declarations in the mathematical kernel.
+Plain recursive `data`, indexed families, and mutually recursive blocks all go
+through one checked declaration mechanism. For example, core declares `Nat` with
+`Zero` and `Succ(prev: Nat)` cases, and the kernel derives induction directly
+from those constructors—no boundary declaration, runtime layout, or foreign
+binding is needed.
 
-The [predicative reference core](foundation.md) is extended with typed function
-eta, relevant identity, the two-element type and checked inductive declarations.
-Source binders follow the [mathematical source contract](mathematical_bindings.md).
+This profile extends the [predicative reference core](foundation.md) with typed
+function eta, relevant identity, the two-element type, and checked inductive
+declarations. Source binders follow the
+[mathematical source contract](mathematical_bindings.md).
 
-A complete verified-profile claim requires checked rules, their combined
-metatheoretic justification and faithful source integration. A profile name or
-successful examples do not establish those obligations.
+Claiming a complete verified profile requires checked rules, a combined
+metatheoretic justification, and faithful source integration. Neither a profile
+name nor passing examples satisfy those obligations.
 
-All notation here is kernel mathematics. `=` below is the relevant identity
-type; `≡` is definitional conversion. Level variables are explicit and checked.
-The reference core's formation, substitution, conversion and strict-layer rules
-remain in force. These additions grant no universe resizing or equality reflection.
+All notation here is kernel mathematics. `=` is the relevant identity type; `≡`
+is definitional conversion. Level variables are explicit and checked. The
+reference core's formation, substitution, conversion, and strict-layer rules
+stay in force; these extensions add neither universe resizing nor equality
+reflection.
 
 ## Typed function eta
 
-Extend conversion with dependent-function eta at one checked function type:
+Conversion includes dependent-function eta at one checked function type:
 
 ```text
 Γ ⊢ f : Π(x : A). B(x)             x is fresh for Γ and f
@@ -32,25 +34,24 @@ Extend conversion with dependent-function eta at one checked function type:
 Γ ⊢ (x ↦ f(x)) ≡ f : Π(x : A). B(x)
 ```
 
-The premise includes well-formedness of the dependent function type. Both
-terms must check at that same type, with the same domain, dependent codomain and
-level application. The rule applies to every Π sort combination admitted by
-the reference core; it creates no additional function types or elimination
-permissions. When this function type is strict, equality of its inhabitants is
-already covered by irrelevance.
+The premise requires the dependent function type to be well-formed. Both terms
+must check at that exact type, with the same domain, dependent codomain, and
+level application. The rule covers every Π sort combination the reference core
+admits and creates no new function types or elimination rules. For a strict
+function type, proof irrelevance already equates its inhabitants.
 
-Typedness is load-bearing. This is a conversion judgment, not an unrestricted
-syntactic rewrite deleting any wrapper shaped like `x ↦ f(x)`. It grants neither
-function extensionality (equality from pointwise proofs), equality reflection,
-K/UIP nor new mathematical assumptions. Assumption closure remains independent
-of conversion. No source lambda, anonymous machine, function-pointer identity
-rule or runtime optimization is introduced.
+Typedness is essential. This rule is a typed conversion judgment, not an
+unrestricted syntactic rewrite that strips any `x ↦ f(x)` wrapper. It does not
+grant function extensionality (equality from pointwise proofs), equality
+reflection, K/UIP, or any new mathematical assumption. Assumption closure stays
+independent of conversion. This rule introduces no source lambda, anonymous
+machine, function-pointer identity rule, or runtime optimization.
 
-This is an explicit extension to the reference core's function beta and pair eta.
-Its combined justification must cover substitution, preservation, normalization
-and decidable conversion, including relevant/strict contexts and checked levels.
-The conversion algorithm must be justified against the typed judgment; success
-in another proof assistant is not that justification.
+Typed function eta explicitly extends the reference core's function beta and
+pair eta. Its combined metatheory must cover substitution, preservation,
+normalization, and decidable conversion across relevant/strict contexts and
+checked levels. The conversion algorithm must be justified against this typed
+judgment; success in another proof assistant does not count.
 
 ## Primitive rules
 
@@ -75,73 +76,71 @@ caseTwo(C,d0,d1,zero) ≡ d0
 caseTwo(C,d0,d1,one)  ≡ d1
 ```
 
-The motive level is independently checked. Relevant identity and two-element
-elimination target relevant `Type`. Strict targets use the existing
-`Box`/unboxing rules. Relevant empty and unit types can still be derived from
-strict empty/unit and boxing.
-
-<a id="derived-indexed-families"></a>
+The kernel checks the motive's universe level independently. Both `Id` and `Two`
+elimination target relevant `Type`; strict targets go through `Box` and
+unboxing. Relevant empty and unit types still derive from strict empty/unit and
+boxing.
 
 ## Native inductive declarations
 
-The kernel checks each declaration block before extending its signature with
-the families, constructors and their dependent induction principles (recursors).
-This applies equally to a plain type, a type with uniform parameters such as
-`Seq<T>`, a family indexed by values such as `Vector<Length, Total>`, and a
-mutual block. Each constructor must return the declared family at the declared
-uniform parameters and well-typed result indices. Check the payload types,
-universe bounds and strict positivity of all recursive occurrences across the
-whole block. A recursive occurrence as the input to a stored function is a
-standard negative case.
+The kernel validates each declaration block before adding its families,
+constructors, and dependent induction principles (recursors) to the signature.
+One mechanism handles plain types, uniformly parameterized types such as
+`Seq<T>`, value-indexed families such as `Vector<Length, Total>`, and mutual
+blocks. Every constructor must return its declared family with the uniform
+parameters and well-typed result indices. The kernel checks payload types,
+universe bounds, and strict positivity of every recursive occurrence across the
+whole block; a recursive occurrence in the input of a stored function fails
+positivity.
 
-The kernel derives each recursor's type and constructor computation rules from
-the admitted block. Eliminating a constructor computes its corresponding branch
-with the constructor arguments and the induction hypotheses for its recursive
-children at their actual indices. For `Nat`, the `Zero` branch receives no
-induction hypothesis and the `Succ(prev)` branch receives one for `prev`.
-For a mutual family, each hypothesis uses its child's family and motive.
-An application to a neutral subject may stay neutral. A producer cannot supply
-a new reduction rule by naming a recursor in a proof artifact.
+From an admitted block, the kernel derives each recursor's type and constructor
+computation rules. Eliminating a constructor reduces to its branch applied to
+the constructor arguments and the induction hypotheses for its recursive
+children at their actual indices. For `Nat`, the `Zero` branch gets no induction
+hypothesis and the `Succ(prev)` branch gets one for `prev`. In a mutual block,
+each hypothesis uses its child's family and motive. Eliminating a neutral
+scrutinee may stay neutral. A proof artifact cannot add a reduction rule just by
+naming a recursor.
 
 ## Declaration correspondence and strict logic
 
-Elaboration must preserve the source declaration's nominal identity, binders,
-parameters, indices, payloads, recursive uses and case-conditional default-domain
-predicates. Those predicates retain their ordinary construction and elimination
-obligations. Independently check the correspondence between the source and
-kernel declarations. Kernel admission alone proves only the declaration supplied
-to it. Data layout, ownership and source visibility follow their existing rules.
+Elaboration must preserve each source declaration's nominal identity, binders,
+parameters, indices, payloads, recursive uses, and case-conditional
+default-domain predicates, which keep their normal construction and elimination
+obligations. The compiler must independently verify that the elaborated kernel
+declaration matches the source declaration; kernel admission alone checks only
+the declaration it receives. Data layout, ownership, and source visibility
+follow their existing rules.
 
-Inductive families inhabit relevant `Type`. Logical derivations can use a
-relevant family and `Squash` when only existence is observable. Native induction
-adds no route for extracting a relevant witness from strict evidence. Diagnostics
-identify the offending declaration, field or index and distinguish invalid
-source from an unsupported elaboration or malformed compiler evidence.
+Inductive families live in relevant `Type`. Logical derivations can pair a
+relevant family with `Squash` when only existence matters; native induction
+creates no way to extract a relevant witness from strict evidence. Diagnostics
+must pinpoint the offending declaration, field, or index and separate invalid
+source from unsupported elaboration or malformed compiler evidence.
 
 ## Required evidence and measurements
 
-Before claiming coverage, demonstrate vectors indexed by length, derivations
-indexed by context and conclusion, mutual families and nested strictly-positive
-data. Include case type equalities and payload couplings. Check dependent
-induction and constructor computation, plus negative recursion, invalid universe
-constraints and unauthorized strict elimination. The current proof-rule count
-is not the definition of the derivation-family customer.
+Before claiming coverage, demonstrate length-indexed vectors, derivations
+indexed by context and conclusion, mutual families, and nested strictly positive
+data, including case type equalities and payload couplings. Test both positive
+cases (dependent induction and constructor computation) and negative cases
+(negative recursion, invalid universe constraints, and unauthorized strict
+elimination).
 
-For constructor computation, expose the constructor but keep its supplied child
-function arbitrary (neutral), not only an already-expanded lambda. Include
-dependent motives, fresh-binder renaming and all admitted Π sort combinations.
-Reject mismatched function types and variable capture; eta alone must not turn
-pointwise equality evidence into function equality. The eliminator need not
-reduce on an entirely neutral tree. Successful concrete evaluation is not a
-substitute for the general constructor-computation check.
+Constructor-computation tests must expose the constructor while keeping its
+child function neutral, not only an already-expanded lambda. Cover dependent
+motives, fresh-binder renaming, and every admitted Π sort combination. Reject
+mismatched function types and variable capture; eta alone must not turn
+pointwise equality into function equality. The eliminator need not reduce on an
+entirely neutral tree, and passing concrete evaluation does not replace the
+general constructor-computation check.
 
-Justify substitution, preservation, normalization and decidable conversion for
-the admitted blocks and generated reductions together with the rest of the
-calculus. The [kernel metatheory](kernel_metatheory.md#native-inductive-declarations-and-scheme-correspondence)
-argues these rules with the rest of the calculus. The [kernel prototypes](../../drafts/designs/recursive_data_encoding_experiments.md)
-supply comparative evidence. End-to-end acceptance requires checking authored
-declarations through elaboration and Psi publication/consumption under the
-existing admission rules. Each change keeps constructor computation,
-induction, index checks and refusal of malformed declarations and forged
-recursors. Track conversion steps, allocation and checking time on the same
-declarations and proofs.
+Justify substitution, preservation, normalization, and decidable conversion for
+admitted blocks and their reductions alongside the rest of the calculus. The
+[kernel metatheory](kernel_metatheory.md#native-inductive-declarations-and-scheme-correspondence)
+gives that combined argument. End-to-end acceptance checks authored declarations
+through elaboration and Psi publication/consumption under the existing admission
+rules. Every change must preserve constructor computation, induction, index
+checks, and rejection of malformed declarations and forged recursors. Track
+conversion steps, allocations, and checking time on the same declarations and
+proofs.

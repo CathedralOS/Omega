@@ -125,10 +125,32 @@ pub(crate) fn unproved(
                      guarantee, domain membership, or guard) in state `{}`",
                     callee_names.machine, names.machine, names.state
                 ),
-                _ => format!(
-                    "cannot prove requires clause {} of the called machine",
-                    u64::from(clause) + 1
-                ),
+                _ => {
+                    // A boundary requirement has no names of its own, so the
+                    // caller's record of the call at this site names it.
+                    let boundary = tables
+                        .invocations
+                        .get(invocation)
+                        .filter(|row| {
+                            matches!(
+                                row.callee,
+                                Callee::Declared(
+                                    semantic_vocabulary::TargetMachineCallable::Boundary(_)
+                                )
+                            )
+                        })
+                        .and_then(|_| names?.callee(site.span()?));
+                    match boundary {
+                        Some(callee) => format!(
+                            "cannot prove requires clause {} of `{callee}`",
+                            u64::from(clause) + 1
+                        ),
+                        None => format!(
+                            "cannot prove requires clause {} of the called machine",
+                            u64::from(clause) + 1
+                        ),
+                    }
+                }
             }
         }
         ObligationKind::NormalGuarantee { clause, .. }
@@ -993,7 +1015,9 @@ fn primitive(scalar_type: ScalarType) -> String {
                 IntegerSign::Unsigned => 'u',
             };
             match integer.carrier() {
-                IntegerCarrier::Address => format!("{sign}size"),
+                // `usize` and `isize` are not Omega carriers
+                // (counts_and_addresses.md); the source type is `address`.
+                IntegerCarrier::Address => String::from("address"),
                 IntegerCarrier::Fixed | IntegerCarrier::Unbounded => match integer.width() {
                     None => sign.to_string(),
                     Some(semantic_vocabulary::IntegerWidth::Bits(bits)) => format!("{sign}{bits}"),

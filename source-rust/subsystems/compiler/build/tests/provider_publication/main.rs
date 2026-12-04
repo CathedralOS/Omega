@@ -2427,6 +2427,45 @@ fn selected_provider_review_keeps_a_guarded_crash_route_over_formal_positions() 
     assert_eq!(plan.methods.len(), 1);
 }
 
+// The root program calls `Bytes::last` at `u8` with count 3 and at `u16` with
+// count 2. Both checked instances realize one schema method through one
+// provider body, so the plan keeps one row and the declared generic signature.
+#[test]
+fn selected_provider_review_keeps_one_method_for_two_generic_instances() {
+    let source =
+        fixture_repository::root().join("samples/cli/facts/core/method_array_operand_inference");
+    let temporary = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "review-two-generic-instances",
+        false,
+    )
+    .unwrap();
+    for file in ["build.omg", "main.omg"] {
+        std::fs::copy(source.join(file), temporary.path().join(file)).unwrap();
+    }
+    let reviewed = reviewed_policy(&temporary.path().join("build.omg"), TargetProfile::LinuxX64);
+    let plan = reviewed
+        .policy
+        .selected_providers
+        .plans
+        .iter()
+        .find(|plan| plan.provider_type.ends_with("SelectedBytes"))
+        .unwrap();
+    let [method] = plan.methods.as_slice() else {
+        panic!("one reviewed method: {:?}", plan.methods);
+    };
+    assert_eq!(method.name, "last");
+    assert_eq!(plan.rows.len(), 1);
+    // Neither instance's element type replaces the declared `T`.
+    let [parameter] = method.signature.parameters.as_slice() else {
+        panic!("one parameter: {:?}", method.signature.parameters);
+    };
+    assert!(
+        !parameter.type_identity.canonical.contains("atom"),
+        "{}",
+        parameter.type_identity.canonical
+    );
+}
+
 #[test]
 fn selected_applied_provider_review_preserves_provider_static_arguments() {
     use review_evidence::record::PackagePolicyBaseline;

@@ -228,12 +228,12 @@ machine ctz16(m: u32) -> u64 terminates? {
     let n0: u64 = match b8 { true -> 8, _ -> 0 };
     let m1: u32 = match b8 { true -> m >> 8, _ -> m };
     let b4: bool = (m1 & 15u32) == 0u32;
-    let n1: u64 = match b4 { true -> n0 + 4, _ -> n0 };
+    let n1: u64 = match b4 { true -> n0 | 4, _ -> n0 };
     let m2: u32 = match b4 { true -> m1 >> 4, _ -> m1 };
     let b2: bool = (m2 & 3u32) == 0u32;
-    let n2: u64 = match b2 { true -> n1 + 2, _ -> n1 };
+    let n2: u64 = match b2 { true -> n1 | 2, _ -> n1 };
     let m3: u32 = match b2 { true -> m2 >> 2, _ -> m2 };
-    match (m3 & 1u32) == 0u32 { true -> n2 + 1, _ -> n2 }
+    match (m3 & 1u32) == 0u32 { true -> n2 | 1, _ -> n2 }
 }
 
 machine is_alpha(b: u8) -> bool terminates? {

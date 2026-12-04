@@ -10,7 +10,7 @@ use super::identity::derive_native_artifact_identity;
 use super::{NativeArtifactParts, NativeProviderExecution, NativeSelectedProviderPlan};
 use ::boundary_applications::TerminalBoundaryApplicationCoverage;
 const DYNAMIC_ELF_NATIVE_ARTIFACT_IDENTITY_DOMAIN: &[u8] =
-    b"omega.dynamic-elf-native-artifact.sha256.v1\0";
+    b"omega.dynamic-elf-native-artifact.blake3.v1\0";
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DynamicElfNativeArtifactIdentity([u8; 32]);

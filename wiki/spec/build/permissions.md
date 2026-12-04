@@ -1,89 +1,92 @@
 # Service permission and terminal authority
 
-[Service reach](../language/effects.md) reports which abstract boundaries may be
-reached. [Authority values](../resources/authority.md) carry permission for an
-invocation. [Provider trust](provider_selection.md#executable-trust-and-containment)
-records evidence for the realization. At an ecosystem admission boundary,
-receiving policy separately checks the dangerous authority exercised by selected
-physical mechanisms. None of these
-axes substitutes for another.
+Four independent axes govern boundary safety:
 
-A boundary requirement contributes only its explicitly declared service row,
-not the name of its containing provider interface. Core-critical and
-root-registered services are always surfaced by
-[package audit policy](../packages/review.md#critical-service-audit-policy).
-That policy neither replaces physical-mechanism classification nor grants
-receiver permission. An empty abstract row cannot hide a selected mechanism's
-filesystem or hardware authority; classification and admitted trust remain
-independently visible.
+- [Service reach](../language/effects.md) names which abstract boundaries code
+  may reach.
+- [Authority values](../resources/authority.md) carry permission for a call.
+- [Provider trust](provider_selection.md#executable-trust-and-containment)
+  records realization evidence.
+- Receiving policy checks the physical authority exercised by selected leaves at
+  an ecosystem admission boundary.
+
+None of these axes replaces another.
+
+A boundary requirement contributes only its declared service row, never its
+enclosing provider interface name. Core-critical and root-registered services
+always surface under
+[package audit policy](../packages/review.md#critical-service-audit-policy),
+which neither replaces physical-mechanism classification nor grants receiver
+permission. An empty abstract row cannot hide filesystem or hardware authority
+in a selected leaf; classification and admitted trust stay independently
+visible.
 
 <a id="compiler-owned-os-classification-tables"></a>
 
-The compiler propagates the [authored boundary reach](../language/effects.md#declarations)
-and records the exact selected import or syscall. Checking that source contract
-requires no compiler-maintained table of OS API meanings. An explicit physical
-exclusion checks the selected mechanism against independent classification
-evidence. If a reachable mechanism has no such classification, the exclusion
-is unproved, even when the boundary author declares empty reach.
+The compiler propagates
+[authored boundary reach](../language/effects.md#declarations) and records the
+exact selected import or syscall without maintaining an internal table of OS API
+meanings. An explicit physical exclusion checks selected mechanisms against
+independent classification evidence; if any reachable leaf lacks classification,
+the exclusion is unproved even when the boundary declares empty reach.
 
-The receiver selects the policy's versioned package, exact dependency closure
-and concrete configuration independently of the offered program.
-Its accepted commitments enter receiver-admission evidence. This authority-class policy
-does not replace memory-safety guarantees or confine which objects may be touched.
+Receivers pick the policy's versioned package, exact dependency closure, and
+configuration independently of the offered program, binding accepted commitments
+into admission evidence. This authority-class policy neither replaces memory
+safety nor confines which objects code may touch.
 
 ## Artifact production versus receiver admission
 
-Ordinary compilation and retained-Terminal lowering produce artifacts, not
-permission to install or execute them in another environment. They require no
-receiving policy. Absence of that input means no receiver-admission claim, not
-an empty deny-all policy and not implicit acceptance. Do not add a mandatory
-policy file, build declaration, or CLI switch merely to emit a binary.
+Ordinary compilation and retained-Terminal lowering build artifacts, not
+permission to install or run them elsewhere, so they need no receiving policy.
+Omitting it means no receiver-admission claim—neither deny-all nor implicit
+approval. Never require a policy file, build declaration, or CLI switch just to
+emit a binary.
 
-The compiler still checks source contracts, project acceptance, selected-provider
-custody, lowering, and all requested guarantees. It retains the mechanism and
-authority evidence needed for those claims. An explicitly requested deployment
-compatibility check applies the supplied policy and rejects incompatibility;
-ordinary production must not silently invent such a request.
+The compiler still checks source contracts, project acceptance, provider
+custody, lowering, and requested guarantees, recording the mechanism and
+authority evidence needed for those claims. An explicit deployment compatibility
+check applies the supplied policy and rejects mismatches; ordinary builds never
+synthesize that check.
 
-An OS, loader, registry, or deployment system selects and enforces its own
-admission policy. Neither a binary nor its build script can authorize itself,
-select the receiver's policy, or enforce rules on its host.
-`omega run` interprets source and saved Psi with the same
-[default Product grants](command_line.md#runtime-directory-mappings).
-Live networking and program launch each require an explicit caller grant.
-Declared reach identifies operations the Product may request. The caller separately
-authorizes [Build-time operations](execution.md#restricted-build-requests) on the build host.
+Each OS, loader, registry, or deployment system enforces its own admission
+policy; no binary or build script can authorize itself, pick the receiver's
+policy, or enforce host rules. `omega run` interprets source and saved Psi with
+the same [default Product grants](command_line.md#runtime-directory-mappings),
+requiring explicit caller grants for live networking and program launch.
+Declared reach lists operations the Product may request, while the caller
+separately authorizes [Build-time operations](execution.md#restricted-build-requests)
+on the build host.
 
-[Build-level exclusions](behavior_exclusions.md) may independently forbid exact
-abstract services or physical terminal classes. Physical exclusions consume the
-classified selected-mechanism closure below; missing classification is failure,
-not evidence of absence. A class exclusion is a producer-requested guarantee,
-not receiver permission, and grants no authority. It uses the same classification
-semantics without requiring a receiving-policy acceptance table. An empty physical
-class set cannot satisfy an abstract service exclusion if that service is invoked.
+[Build-level exclusions](behavior_exclusions.md) can independently forbid exact
+abstract services or physical terminal classes. Physical exclusions read the
+classified selected-mechanism closure below, where missing classification fails
+rather than proving absence. A class exclusion is a producer guarantee—not
+receiver permission or authority—using the same classification rules without a
+receiving-policy acceptance table. An empty physical class set never satisfies
+an abstract service exclusion if that service is called.
 
 ## Two-axis containment
 
-Package review can examine nominal reach before provider selection. Installed
-authority review walks the exact selected-provider closure to imports, syscalls,
-intrinsics, firmware/table operations, and checked physical instructions.
-The accepted versioned receiving policy relates two independently keyed tables:
+Package review inspects nominal reach before provider selection. Installed
+authority review walks the selected provider closure down to imports, syscalls,
+intrinsics, firmware/table ops, and checked physical instructions. The accepted
+versioned receiving policy pairs two independently keyed tables:
 
 | Table | Key and result |
 | --- | --- |
 | Service permission | Exact service identity, normalized schema commitment, and requirement identity map to permitted terminal classes. |
 | Mechanism classification | Exact role-tagged normalized mechanism and checked/admitted contract map to exercised terminal classes. |
 
-For receiver admission, every demanded terminal leaf must satisfy
-`exercised classes subset-of permitted classes`.
-Every admitted leaf needs exactly one explicit classification, including an
-explicit empty set. The policy may be partial over the operating system's
-coordinate universe, but it must be complete for the admitted demand. Unknown,
-missing, duplicate, cyclic, string-only, or substituted leaves reject. Names,
-filenames, aliases, package roles, reviewer judgments, and risk labels are not
-authority identities. Provider context/schema cannot narrow physical behavior.
+Receiver admission requires `exercised classes subset-of permitted classes` for
+every demanded terminal leaf. Every admitted leaf needs one explicit
+classification (including an explicit empty set); the policy may be partial over
+the OS universe, but must be complete for admitted demand. Unknown, missing,
+duplicate, cyclic, string-only, or substituted leaves reject. Names, filenames,
+aliases, package roles, reviewer judgments, and risk labels are never authority
+identities, and provider context or schema cannot narrow physical behavior.
 
-The mechanism identity is a closed role-tagged sum:
+Mechanism identity is a closed role-tagged sum:
 
 - Structural compiler intrinsic.
 - Exact target/ABI, syscall number, and compiler-checked argument contract.
@@ -91,219 +94,209 @@ The mechanism identity is a closed role-tagged sum:
 - Exact firmware/table identity and receiver contract.
 - Exact checked physical-operation catalog entry.
 
-Only meaningful coordinates belong to each role; its discriminant participates
-in identity. A foreign contract uses its strong canonical boundary-entry-plan
-commitment, not a provider report fingerprint. A syscall's checked argument
-contract is distinct from that calling-plan commitment: it accounts for every
-runtime value permitted by the carriers, or the exact retained constants,
-ranges, handle provenance, and other constraints justifying a narrower union.
-Syscall number zero is an ordinary valid coordinate when the target permits it.
-Module-local IDs and readable service names cannot stand in for that evidence.
+Each role includes only its meaningful coordinates, and its discriminant enters
+identity. Foreign contracts use strong canonical boundary-entry-plan commitments
+rather than provider report fingerprints. A syscall's checked argument contract
+is distinct from that calling plan: it covers every runtime value permitted by
+its carriers, or exact retained constants, ranges, handle provenance, and
+constraints justifying a narrower union. Syscall 0 is valid when the target
+allows it. Module-local IDs and readable service names cannot replace this
+evidence.
 
-Each row classifies the union of authority reachable through all permitted
-argument values. Narrowing requires exact checked constraint evidence in the
-mechanism key. An empty row means no class in this vocabulary is exercised;
-it does not mean pure, nonblocking, interference-free, trusted, custody-safe,
-or object-confined. Exact service reach and demanded operation remain visible.
+Each row classifies the union of authority reachable across all permitted
+arguments; narrowing requires checked constraint evidence in the mechanism key.
+An empty row means no class in this vocabulary is exercised—not that the leaf is
+pure, nonblocking, interference-free, trusted, custody-safe, or object-confined.
+Exact service reach and demanded operation stay visible.
 
 The closed classes are filesystem content read/write, metadata query/mutation,
 directory enumeration, namespace mutation, process input, process output,
 process termination, machine control, port I/O, interrupt control, interrupt
 entry, root-memory access, host network stack access, and off-machine network
-transmission. Historical broad `Filesystem`/`Process` risk summaries grant no terminal
-permission. Separate cross-platform realizations satisfy one portable
-requirement; `Linux + Windows` would mean reach union, not provider choice.
+transmission. Broad `Filesystem`/`Process` risk summaries grant no terminal
+permission. Separate cross-platform realizations back one portable requirement;
+`Linux + Windows` means reach union, not provider choice.
 
 ### Physical network authority
 
-Report the [network service](platform_services.md#network-reach) a machine may
-call, whether its selected mechanisms can use the host network stack, and
-whether they can transmit off-machine. Two independent physical authority
-classes describe the provider.
+Report which [network service](platform_services.md#network-reach) a machine may
+call, whether selected mechanisms can use the host network stack, and whether
+they can transmit off-machine using two independent physical classes:
 
 | Physical class | When it applies |
 | --- | --- |
-| `HostNetworkStack` | A selected mechanism can use the host operating system's networking facilities, including a loopback-only socket. |
+| `HostNetworkStack` | A selected mechanism can use the host OS networking facilities, including a loopback-only socket. |
 | `OffMachineNetworkTransmit` | A selected mechanism can cause traffic to leave the machine, including name queries, handshakes, acknowledgments, or application data. |
 
-A provider that only reads a recording in memory exercises neither network
-class. A socket proven confined to loopback exercises `HostNetworkStack`
-alone if its entire selected path stays local. A remote-capable host socket
-can exercise both. An application protocol stack with a device-backed outbound
-flow can exercise `OffMachineNetworkTransmit` without using the host socket
-stack. Device access and custody still require their own evidence.
+An in-memory recording provider exercises neither class. A socket proved
+confined to loopback exercises only `HostNetworkStack` if its entire selected
+path stays local; a remote-capable socket can exercise both. A device-backed
+application protocol stack can exercise `OffMachineNetworkTransmit` without
+using the host stack, while still needing device-access and custody evidence.
 
-Classify the full behavior permitted by the checked mechanism and its backing.
-For example, a host resolver that can fall back from its cache to a live query
-may transmit off-machine even when a particular lookup hits the cache. A grant
-that excludes transmission needs evidence covering every selected path.
-Excluding abstract `NetworkSend` alone allows other operations that can send
-protocol traffic.
+Classify the full behavior permitted by the checked mechanism and backing. For
+example, a host resolver that can fall back from cache to a live query may
+transmit off-machine even when a lookup hits cache. Excluding transmission
+requires evidence covering every selected path; excluding abstract `NetworkSend`
+alone still permits other traffic-sending calls.
 
 ## Consumer acceptance and replay
 
-Permissions are explicit consumer input, not findings that approve themselves.
-A supplied service row joins its exact schema and requirement to one method.
-A partial table may be retained during binding construction; final selected
-closure admission owns demand-completeness. A candidate carries no permission
-merely because its service is familiar.
+Permissions are explicit consumer inputs, never self-approving findings. A
+supplied service row joins its exact schema and requirement to one method.
+Binding construction may keep a partial table; final closure admission enforces
+demand-completeness. Familiarity of a service grants a candidate no permission.
 
-[Package review](../packages/review.md) retains each permission as its own
-blocking obligation with exact service/requirement source custody. Broad risk
-acceptance cannot authorize a specific terminal class. Direct compilation and
-retained-Terminal re-entry compare checked package rows with project acceptance;
-they do not additionally require an ecosystem's receiving permission set.
-Missing, changed, or duplicate required package rows reject. Explicit receiver
-admission separately checks the offered artifact against its independently
-selected policy; unrelated receiving-policy rows are allowed. Project acceptance
-must never be mirrored into that policy to make admission pass.
+[Package review](../packages/review.md) records each permission as a blocking
+obligation with exact service/requirement source custody; broad risk approval
+never authorizes a terminal class. Direct compiles and retained-Terminal
+re-entry compare checked package rows against project acceptance without
+requiring an ecosystem receiving permission set; missing, changed, or duplicate
+package rows reject. Explicit receiver admission separately checks offered
+artifacts against its independently chosen policy (allowing unrelated policy
+rows) and never mirrors project acceptance into that policy to force a pass.
 
-Accepted-permission transport derives solely from obligations accepted by fresh
-root-policy replay. Re-entry binds the retained production report to the accepted
-root's dependency closure, consumed sources, selected build machine,
-invocation-local evaluation usage, build observations, and target. Aggregate
-sponsor/session peaks remain orchestration custody, not invocation identity.
-A constructed
-policy, reconstructed proposal, or Terminal module cannot grant package admission.
-When receiver admission is requested, its exact policy version and strong
-commitment survive admission replay against the native artifact. Ordinary
-artifact evidence does not fabricate that verdict. Classification alone grants
-no execution, installation, or invocation authority.
+Accepted-permission transport comes only from obligations accepted by fresh
+root-policy replay. Re-entry binds the retained production report to the
+accepted root's dependency closure, consumed sources, selected build machine,
+invocation-local evaluation usage, build observations, and target (aggregate
+sponsor/session peaks stay orchestration custody, not invocation ID). No
+constructed policy, reconstructed proposal, or Terminal module grants package
+admission. When requested, receiver admission carries its exact policy version
+and strong commitment through replay against the native artifact; ordinary
+artifact evidence never fabricates that verdict. Classification alone grants no
+execution, installation, or invocation authority.
 
 ## Portable filesystem control and lifecycle authority
 
-The six filesystem facets distinguish operations, not confined objects. Raw
-integer descriptors establish no object-confinement guarantee. The following
-dispositions apply to exact mechanisms and accepted contracts; requirement names
-identify examples, not classification keys.
+The six filesystem facets distinguish operations, not confined objects—raw
+integer descriptors establish no object confinement. The dispositions below
+apply to exact mechanisms and accepted contracts (requirement names are examples,
+not classification keys):
 
 | Cohort | Disposition under the stated contract |
 | --- | --- |
-| `read_link` | Metadata query of the stored link target, not content read or directory enumeration merely because it returns a path. |
+| `read_link` | Metadata query of the stored link target—neither content read nor directory enumeration just because it returns a path. |
 | `sync`, `sync_data` | Explicit empty for durability-only completion of existing changes. |
 | `lock_file`, `lock_file_ex`, `unlock_file` | Explicit empty for ordinary locking/unlocking; there is no coordination class. |
 | `seek`, `get_osfhandle`, `duplicate` | Explicit empty for accepted position, handle-representation, and alias operations. |
-| `get_last_error`, `errno` | Explicit empty for recognized error-state observation, independent of declaring service. |
-| `close`, `find_close`, `close_handle` | Explicit empty only with an established ordinary-release contract, not automatically for generic raw-handle close. |
+| `get_last_error`, `errno` | Explicit empty for recognized error-state observation, regardless of declaring service. |
+| `close`, `find_close`, `close_handle` | Explicit empty only with an established ordinary-release contract, never automatically for generic raw-handle close. |
 
-Locks can deny others access and aliases can share state without becoming content
-or metadata mutation. Adding a coordination class requires a concrete policy
-customer, a new accepted version/commitment, and revalidation. The six facets
-do not require six core traits. Services permit classes and selected mechanisms
-exercise them; source placement inside a raw filesystem service cannot force a broader
-mechanism into filesystem-only classes.
+Locks can block peers and aliases can share state without mutating content or
+metadata; adding a coordination class needs a concrete policy customer, a new
+policy version/commitment, and revalidation. The six facets do not require six
+core traits. Services permit classes and mechanisms exercise them—placing a
+broad mechanism inside a raw filesystem service never shrinks it to
+filesystem-only classes.
 
 ### Requested mutation versus incidental completion
 
 Requesting or arming namespace mutation exercises namespace-mutation authority.
-Ordinary release does not additionally exercise it merely because release
-completes another actor's already-requested deletion. Likewise, durability-only
-completion is not a new logical write request. This is attribution policy, not
-an assumption excluding concurrent deletion.
+Ordinary release does not exercise it just because release completes another
+actor's pending deletion, and durability-only sync is not a new logical write.
+This is attribution policy, not an assumption against concurrent deletion.
 
-Preserve Windows shared-delete behavior; removing `FILE_SHARE_DELETE` to obtain
-an empty row changes the protocol. Do not invent a portable POSIX delete-on-close
-open flag as its counterpart. An ordinary-empty release must exclude deletion
-attached to the released handle itself, whether at acquisition or by a later
-disposition-changing operation, and all other behavior outside ordinary release.
-A generic Win32 closer may release a last kill-on-close job handle and terminate
-processes; filesystem placement does not narrow that mechanism.
+Keep Windows shared-delete behavior—dropping `FILE_SHARE_DELETE` to get an empty
+row breaks the protocol—and do not invent a portable POSIX delete-on-close flag.
+Ordinary-empty release must rule out deletion attached to that handle (at open
+or via a later disposition change) and all non-release behavior. A generic Win32
+closer can drop the last kill-on-close job handle and terminate processes;
+filesystem placement never narrows that leaf.
 
-A completely classified broad mechanism can fail filesystem-only containment.
-An unknown/incompletely classified mechanism instead fails classification.
-Both refuse realization, not source requirement formation. Demand-completeness
-never permits fabricating a broad union for an unsupported leaf.
+A completely classified broad leaf can fail filesystem-only containment; an
+unknown or incompletely classified leaf fails classification. Both reject
+realization, not source requirement formation. Demand-completeness never allows
+fabricating a broad union for an unsupported leaf.
 
 ### Bounded occurrence-specific release proof
 
 Use one retained occurrence, one exact mechanism-plus-checked-contract key, and
-one classification. Constrained and unconstrained uses have distinct keys, not
-competing rows. An unsupported unconstrained operation does not block an
+one classification. Constrained and unconstrained uses carry distinct keys, not
+competing rows, so an unsupported unconstrained call never blocks an
 independently proved constrained use.
 
-The derivation must establish:
+The derivation must prove:
 
 1. Successful acquisition under the exact object/argument contract, excluding
    attached deferred deletion.
-2. Handle identity through aliases and control flow, excluding unproved escape,
+2. Handle identity across aliases and control flow, ruling out unproved escape,
    storage, duplication, substitution, or foreign intervention.
-3. Preservation by every intervening handle-taking call. An empty or query-only
-   authority set is not a preservation contract.
-4. One release on applicable returning paths, no subsequent use, and allowed
-   release behavior under explicit external-environment assumptions.
+3. Preservation across every intervening handle-taking call (empty or query-only
+   authority is not a preservation contract).
+4. One release on returning paths, no subsequent use, and permitted release
+   behavior under explicit external-environment assumptions.
 
-Constants, a digest of an asserted proof, and method-name exceptions do not
-satisfy these obligations. Bind the constraint identity to the derivation and
-exact occurrence. Changed arguments, flow, selected calls, or contracts require
-re-establishment. Failure falls back only to a justified unconstrained
-classification; otherwise reject, never retain an unsupported narrowed row.
+Constants, asserted proof digests, and method-name exceptions never satisfy
+these obligations. Bind the constraint ID to the derivation and exact
+occurrence; changed arguments, flow, calls, or contracts require re-proving.
+Failure falls back only to a justified unconstrained classification—otherwise
+reject, never keeping an unsupported narrowed row.
 
-For an open/query/close sequence, access zero, `OPEN_EXISTING`, and
+In an open/query/close sequence, access zero, `OPEN_EXISTING`, and
 `BACKUP_SEMANTICS` without `DELETE_ON_CLOSE` are useful inputs, not proof of
-object kind or complete lifecycle. Check successful acquisition before query or
-close and preserve read/write/delete sharing. The path need not be constant.
-An `i64 in FileHandle` qualification alone cannot prove lifecycle: copies may
-survive release and refer to recycled handles. Bounded flow proof may reason
-about the integer without making it linear; general owned opaque handles are
-not a prerequisite.
+object kind or full lifecycle. Check acquisition success before query or close
+and keep read/write/delete sharing; paths need not be constant. An
+`i64 in FileHandle` qualification alone cannot prove lifecycle because copies
+can survive release and hit recycled handles. Bounded flow proof may reason over
+the integer without making it linear; general owned opaque handles are not a
+prerequisite.
 
-Failed acquisition, escape, alias reuse, second close, handle-changing calls,
-and stale/substituted proofs must prevent narrowing. External pending deletion
-completed by ordinary close remains compatible with empty classification;
-deferred deletion attached to that handle does not.
+Failed acquisition, escape, alias reuse, double close, handle-changing calls,
+and stale or substituted proofs must block narrowing. External pending deletion
+completed by ordinary close fits empty classification; deferred deletion
+attached to that handle does not.
 
 <a id="freestanding-machine-owner-authority"></a>
 
 ## Privileged services
 
-A checked instruction contributes the services required by its catalog contract
-to the containing machine's reach. Calls propagate that reach through helpers.
-The consuming project must accept new or widened critical reach for the package
-and target through [ordinary package acceptance](../packages/review.md#critical-service-audit-policy).
+Each checked instruction adds its catalog contract's required services to its
+containing machine's reach, propagating through callers. Consuming projects must
+accept new or widened critical reach per package and target under
+[ordinary package acceptance](../packages/review.md#critical-service-audit-policy):
 
 | Hardware service | What the package can reach |
 | --- | --- |
-| `InterruptControl` | Changing the current processor's interrupt mask, including disabling, enabling and restoring it. |
-| `InterruptEntry` | Entry into an installed interrupt handler. Acknowledging a device through a port also contributes `PortIo`. |
-| `PortIo` | Reading or writing hardware I/O ports. The provider scopes access to particular ports. |
-| `RootMemoryAccess` | Accessing physical memory through authority supplied by the system root. Ordinary reads and writes within a borrowed buffer add no such reach. |
-| `MachineControl` | Broad processor control, including halting a processor, switching the active page table and unrestricted system-register writes. |
+| `InterruptControl` | Changing the current processor's interrupt mask (disabling, enabling, or restoring it). |
+| `InterruptEntry` | Entry into an installed interrupt handler; acknowledging a device via an I/O port also adds `PortIo`. |
+| `PortIo` | Reading or writing hardware I/O ports, scoped by the provider to specific ports. |
+| `RootMemoryAccess` | Accessing physical memory via system-root authority; ordinary reads and writes in a borrowed buffer add none. |
+| `MachineControl` | Broad processor control, including halting a CPU, switching active page tables, and unrestricted system-register writes. |
 
-For example, `cli` and a helper that only saves and masks interrupts contribute
-`InterruptControl`. If a later revision also switches the active page table,
-package review must surface the added `MachineControl` reach. A compound
-operation accounts for every effect its contract permits. An ordinary arithmetic
-instruction or memory fence adds no hardware service reach. At receiver
-admission, the [physical classification](#two-axis-containment) of a leaf that
-only changes the interrupt mask is likewise `InterruptControl`. A provider
-that uses additional mechanisms must account for their actual authority.
+For example, `cli` or a save-and-mask helper contributes `InterruptControl`; if
+a later revision also switches active page tables, package review surfaces the
+added `MachineControl` reach. Compound ops account for every effect their
+contract allows, while ordinary arithmetic and memory fences add no hardware
+reach. At receiver admission, the
+[physical classification](#two-axis-containment) of a mask-only leaf is likewise
+`InterruptControl`; providers using extra mechanisms account for their actual
+authority.
 
 ### Where the operation can run
 
-For each output, the compiler checks that the selected target supports the
-instruction and that the selected provider contracts cover its required
-authority. Freestanding describes a target environment. Selecting it alone
-does not establish machine ownership. This rule retires `Build.freestanding`.
-If a build binds both firmware and a hosted process, the compiler must reject
-a direct interrupt-mask change in the hosted output when its execution contract
-lacks that privilege, even if the firmware contract supplies it.
+For every output, the compiler checks that the selected target supports the
+instruction and selected provider contracts cover its authority. Freestanding is
+a target environment, not proof of machine ownership. If one build binds both
+firmware and a hosted process, the compiler must reject a direct interrupt-mask
+change in the hosted output lacking that privilege, even when the firmware
+contract grants it.
 
-A Linux host can check and emit firmware for a target that supplies machine
-control. Emission needs no permission to change the build host's interrupt
-mask. At execution the receiver supplies the actual scoped authority. A Psi
-test can mask interrupts on an explicitly supplied modeled processor. Live
-port I/O requires authority for the ports used. Publishing an interrupt table
-requires the consumer's authority for that CPU and table. Hosted tests use the
-same target or model contracts without a separate check-only grant. See
+A Linux host can check and emit firmware for a machine-control target without
+permission to alter the build host's interrupt mask; at runtime the receiver
+supplies scoped authority. Psi tests may mask interrupts on an explicit modeled
+CPU. Live port I/O needs authority for those ports, and publishing an interrupt
+table needs consumer authority for that CPU and table. Hosted tests use the same
+target or model contracts with no separate check-only grant. See
 [interpreted assembly](../language/assembly.md#interpreted-execution),
-[checked instructions](hardware_materialization.md#checked-instructions) and
+[checked instructions](hardware_materialization.md#checked-instructions), and
 [device access](../resources/device_access.md).
 
-An untrusted binary's manifest is only a claim: permitted CPU instructions can
-bypass it. Source-derived contracts rely on the trusted compiler. Locally
-interpreting or lowering portable Psi does not admit supplied native
-bytes. [Executable installation](executable_installation.md) requires exact
-admitted artifact and placed-byte provenance. Lower-rooted bootstrap assurance
-and hardware control-flow hardening are separate assurance layers. Admitted
-call/state exits do not make opaque in-process code memory-safe or its
-executable inventory complete.
+An untrusted binary's manifest is only a claim—permitted CPU instructions can
+bypass it. Source-derived contracts rely on the trusted compiler, and locally
+interpreting or lowering portable Psi never admits supplied native bytes.
+[Executable installation](executable_installation.md) requires exact admitted
+artifact and placed-byte provenance. Lower-rooted bootstrap assurance and
+hardware control-flow hardening are separate layers. Admitted call/state exits
+make neither opaque in-process code memory-safe nor its executable inventory
+complete.
