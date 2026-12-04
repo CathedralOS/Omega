@@ -1138,14 +1138,16 @@ machine htsv_append_u64(dst: @mutable [u8; 2048], len: @mutable u64, val: u64) t
     let cnt: u64 = fill_rev(@mutable tmp, val, 0);
     emit_rev(dst, len, @tmp, cnt);
     machine fill_rev(tmp: @mutable [u8; 20], v: u64, k: u64) -> u64
-    requires k <= 20 terminates? {
+    requires k <= 20
+    ensures result <= 20 terminates? {
         transition k == 0 && v == 0 {
             true -> { tmp[0] = 48; 1 },
             _ -> loop_d(tmp, v, k)
         }
     }
     machine loop_d(tmp: @mutable [u8; 20], v: u64, k: u64) -> u64
-    requires k <= 20 terminates? {
+    requires k <= 20
+    ensures result <= 20 terminates? {
         transition v > 0 && k < 20 {
             true -> {
                 tmp[k] = (48 + (v % 10)) as u8;
@@ -1249,7 +1251,10 @@ public machine psi_host_run_batch_inputs(
         let eff_end: u64 = match nl <= inputs_raw.length && nl >= pos { true -> nl, _ -> inputs_raw.length };
         let next_pos: u64 = match eff_end < inputs_raw.length { true -> eff_end + 1, _ -> inputs_raw.length };
         let line_end: u64 = match eff_end > pos && inputs_raw[eff_end - 1] == 13 { true -> eff_end - 1, _ -> eff_end };
-        run_one_case(m, @inputs_raw[pos..line_end], ci, cfg, cap_mask, st, mem, env, out_tsv);
+        match line_end >= pos && line_end <= inputs_raw.length {
+            true -> run_one_case(m, @inputs_raw[pos..line_end], ci, cfg, cap_mask, st, mem, env, out_tsv),
+            _ -> {}
+        };
         transition { _ -> walk_lines(m, inputs_raw, next_pos, ci + 1, cfg, cap_mask, st, mem, env, out_tsv) }
     }
 
