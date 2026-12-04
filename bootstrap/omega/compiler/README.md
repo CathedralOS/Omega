@@ -429,7 +429,7 @@ requires its predicate and operands to preserve the compared values.
 An unproved entry bound points at the invoking call or terminal target.
 An unsupported entry predicate points at its authored requirement.
 [Branch checking](checking/branch_facts.epsilon) ·
-[Production universe-level walk](../../../tests/bootstrap/independent/branch_facts.py)
+[Production universe-level walk](../../../tests/fixtures/bootstrap/compiler_cases/branch_facts)
 
 A requirement such as `start + count <= 4096` binds both unsigned parameters
 to one ceiling. Callers can supply a checked sum guard, forward the same bound,
@@ -469,12 +469,12 @@ A guard `a <= limit - b` proves `a + b` fits the unsigned carrier of
 normalizer uses this condition before adding a parameter offset to its
 constant floor.
 [Guard comparisons](checking/guard_comparisons.epsilon) ·
-[Production normalizer](../../../tests/bootstrap/independent/universe_normalization.py)
+[Production normalizer](../../../tests/fixtures/bootstrap/compiler_cases/universe_normalization)
 
 [Entry contracts](checking/entry_bounds.epsilon) ·
 [Word bounds](checking/word_bounds.epsilon) ·
-[Level constructors](../../../tests/bootstrap/independent/level_constructors.py) ·
-[Level successor and refusal tests](../../../tests/bootstrap/independent/word_bounds.py)
+[Level constructors](../../../tests/fixtures/bootstrap/compiler_cases/level_constructors) ·
+[Level successor and refusal tests](../../../tests/fixtures/bootstrap/compiler_cases/word_bounds)
 
 Anonymous constant arithmetic retains its mathematical meaning. The bounded
 folder supports integral `+`, `-`, `*`, and `/` when every intermediate lies in
@@ -599,7 +599,7 @@ carrier mask. Both operands execute once in source order.
 Plain `u64` addition by a nonnegative literal is admitted when
 checked upper bounds prove the complete result at most 2147483647. The emitted
 word addition is then exact; unproved plain arithmetic remains unsupported.
-For plain `u32` and `u64`, a [three-operand bound](../../../tests/bootstrap/independent/variable_sum.py)
+For plain `u32` and `u64`, a [three-operand bound](../../../tests/fixtures/bootstrap/compiler_cases/variable_sum)
 such as `a + b <= limit` also proves the sum fits its carrier. Callers can
 supply the bound using the checked remaining capacity `limit - b`. Equality
 requires both directions or an exact subtraction with the same operands.

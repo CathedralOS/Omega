@@ -1,0 +1,14 @@
+production-level-successor	exit	42
+last-word	exit	42
+two-below-limit	exit	42
+last-wide	exit	42
+wide-two-below	exit	42
+add-high-limb	exit	42
+strict-limb-borrow	exit	42
+strict-sign-bit	exit	42
+inclusive-maximum	refuse	2
+different-variable	refuse	2
+larger-addend	refuse	2
+weaker-guard	refuse	2
+same-low-different-high	refuse	2
+stale-field	refuse	2

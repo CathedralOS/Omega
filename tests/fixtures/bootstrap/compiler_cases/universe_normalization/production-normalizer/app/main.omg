@@ -1,0 +1,15 @@
+use {kernel}/levels.omg;
+
+machine main()->u8 terminates? {
+    let mutable arena:|levels|::LevelArena;
+    let c:u16=|levels|::level_const(@mutable arena,3);
+    let p:u16=|levels|::level_param(@mutable arena,7);
+    let raised:|levels|::LevelRes=|levels|::level_succ(@mutable arena,p);
+    let mixed:u16=|levels|::level_max(@mutable arena,raised.handle,c);
+    let repeat:u16=|levels|::level_max(@mutable arena,p,mixed);
+    let form:|levels|::NormalLevel=|levels|::level_normalize(@arena,repeat);
+    let plain:|levels|::NormalLevel=|levels|::level_normalize(@arena,c);
+    match form.constant==3u64 && form.param_len==1u8 && form.param_ids[0]==7u32 &&
+        form.param_offs[0]==1u64 && plain.constant==3u64 && plain.param_len==0u8
+        {true->42,_->7}
+}
