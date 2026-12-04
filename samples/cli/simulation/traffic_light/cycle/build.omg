@@ -3,7 +3,7 @@ use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 
 machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Package { name: "traffic_cycle" };
+    builder.product = BuildProduct::Package { name: "cycle" };
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     let system_reach: [BoundaryServiceReference; 3] = [
         Build::service::<|process_authority|::StandardInput>(builder),

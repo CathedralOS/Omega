@@ -5,12 +5,13 @@ Showcases `case` member types with `[copy]` property, case-value
 dispatch in transitions, and accumulated scalar state across multiple machine
 calls. Runs to exit **70**.
 
-```sh
-omega run samples/cli/simulation/traffic_light/main.omg < samples/cli/simulation/traffic_light/input.txt
-```
+Run the sample directly with its Build entry, or verify all five programs on
+native and Psi from the repository root.
 
-To compare the published native program with the interpreter, run
-`mbx xtask sample-gate --filter samples/cli/simulation/traffic_light` from the repository root.
+```sh
+omega run samples/cli/simulation/traffic_light/build.omg < samples/cli/simulation/traffic_light/input.txt
+mbx xtask sample-gate --filter samples/cli/simulation/traffic_light
+```
 
 The machine starts in `Red` (zero-initialized) and calls `advance(@mutable light)` four
 times. The third advance must return the light to `Red` or the sample exits 73.

@@ -1,6 +1,7 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+
 // The three traffic-light phases. ZII (zero-initialized) is Red.
 // [copy] is required so Phase can be a field inside a [copy] aggregate.
 public data Phase [copy] {
@@ -46,14 +47,30 @@ public machine announce() reaches |process_authority|::StandardOutput {
     |console|::Console::write_line("traffic_light: cycles Red -> Green -> Yellow through 4 advances");
 }
 
-public machine check_rollover(light: @Light) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+public data Step = machine(light: @mutable Light) reaches |process_authority|::StandardOutput;
+
+// Every control runs this same sequence and changes only what a step does.
+public machine drive(light: @mutable Light, step: Step)
+    invokes step
+    terminates? blocks?
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardInput + |process_exit|::ProcessExit
+{
+    step(light);
+    step(light);
+    step(light);
+    blocks? check_rollover(light);
+    step(light);
+    blocks? finish(light);
+}
+
+machine check_rollover(light: @Light) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     transition light.phase {
         Phase::Red -> {},
         _ -> blocks? report("FAIL: the third advance did not return to Red (exit 73)", 73)
     }
 }
 
-public machine finish(light: @Light) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine finish(light: @Light) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     transition light.advances == 4 {
         true -> blocks? check_phase(light),
         _ -> blocks? report("FAIL: the advance count was not 4 (exit 71)", 71)

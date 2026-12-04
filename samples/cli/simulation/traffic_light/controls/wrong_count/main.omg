@@ -1,19 +1,15 @@
 // Expected exit: 71.
-use {traffic_cycle}/main.omg as cycle;
+use {cycle}/main.omg as cycle;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 
 machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable light: |cycle|::Light;
     |cycle|::announce();
-    |cycle|::advance(@mutable light);
+    blocks? |cycle|::drive(@mutable light, advance_without_counting);
+}
+
+machine advance_without_counting(light: @mutable |cycle|::Light) {
+    |cycle|::advance(light);
     light.advances = 0;
-    |cycle|::advance(@mutable light);
-    light.advances = 0;
-    |cycle|::advance(@mutable light);
-    light.advances = 0;
-    blocks? |cycle|::check_rollover(@light);
-    |cycle|::advance(@mutable light);
-    light.advances = 0;
-    blocks? |cycle|::finish(@light);
 }
