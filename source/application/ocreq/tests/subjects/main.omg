@@ -29,9 +29,13 @@ blocks? terminates? {
     }
     machine choose(name: @[u8; 96], count: u64) terminates? {
         transition count <= 96 {
-            true -> emit(name[..count]),
+            true -> generate(name[..count]),
             false -> |exit|::ProcessExit::exit_process(2)
         }
+    }
+    machine generate(name: @[u8]) terminates? {
+        emit(name);
+        |exit|::ProcessExit::exit_process(0);
     }
 }
 

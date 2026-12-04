@@ -15,7 +15,6 @@ from conformance.vectors import blake3_digest, ocreq_lineage_cases, ocreq_reques
 
 OCOUT_HEADER = b"\xffOCOUT\x01\x00"
 
-
 # Digests of the original independent fixture bytes. Several malformed graphs
 # share a Reject code, so the compiler verdict alone cannot distinguish twins.
 SUBJECT_DIGESTS = {
@@ -107,11 +106,13 @@ def check_complete_psi(program: Path, request: bytes, label: str) -> bytes:
 def main() -> None:
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("program", type=Path)
-    args.add_argument("--omega", default="omega", help="Omega CLI used to run the subject fixtures (default: omega on PATH)")
+    args.add_argument(
+        "--omega", default="omega", help="Omega CLI used to run the subject fixtures (default: omega on PATH)",
+    )
     options = args.parse_args()
     program = options.program.resolve()
 
-    # 1. Preserve original staging & lineage wire conformance checks (provision 25 vs 26).
+    # Reuse the bootstrap lineage vectors and test the exact staging limit.
     name = b"main.omg"
     capacity = 65536
     size = capacity - len(ocreq_request(b"", name))
@@ -149,7 +150,9 @@ def main() -> None:
         "missing-parent",
     ):
         check_reject(program, build_ocreq(subjects[name]), name, expected_code=1)
-    check_reject(program, build_ocreq(subjects["single"], corrupt_commitment=True), "bad-commitment", expected_code=1)
+    check_reject(
+        program, build_ocreq(subjects["single"], corrupt_commitment=True), "bad-commitment", expected_code=1,
+    )
     check_reject(program, build_ocreq(subjects["invalid-source"]), "invalid-source")
 
     print("PASS: OCREQ V1 staging, package keys, ordering, graph, snapshots, commitment, and artifact tests")

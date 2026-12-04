@@ -36,7 +36,10 @@ public machine single(snapshot: Snapshot, role: u64, dangling: bool) reaches |pr
     |rows|::word(1);
     app(snapshot);
     match dangling {
-        true -> { |rows|::word(1); |rows|::edge(0, "missing", 5); },
+        true -> {
+            |rows|::word(1);
+            |rows|::edge(0, "missing", 5);
+        },
         false -> { |rows|::word(0); }
     };
     |rows|::root(0, role);
@@ -53,26 +56,38 @@ public machine graph(shape: Graph) reaches |process|::StandardOutput {
         _ -> ordered(shape)
     }
     machine duplicate() {
-        app(Snapshot::Regular); app(Snapshot::Regular);
-        |rows|::word(1); |rows|::edge(0, "dup", 1);
+        app(Snapshot::Regular);
+        app(Snapshot::Regular);
+        |rows|::word(1);
+        |rows|::edge(0, "dup", 1);
         |rows|::root(0, 2);
     }
     machine reversed() {
-        app(Snapshot::Regular); lib();
-        |rows|::word(1); |rows|::edge(0, "lib", 1);
+        app(Snapshot::Regular);
+        lib();
+        |rows|::word(1);
+        |rows|::edge(0, "lib", 1);
         |rows|::root(0, 2);
     }
     machine ordered(shape: Graph) {
-        lib(); app(Snapshot::Regular);
+        lib();
+        app(Snapshot::Regular);
         match shape {
             Graph::Cycle -> {
-                |rows|::word(2); |rows|::edge(0, "app", 1); |rows|::edge(1, "lib", 0);
+                |rows|::word(2);
+                |rows|::edge(0, "app", 1);
+                |rows|::edge(1, "lib", 0);
             },
             Graph::Unreachable -> { |rows|::word(0); },
             Graph::BadEdges -> {
-                |rows|::word(2); |rows|::edge(1, "z_dep", 0); |rows|::edge(1, "a_dep", 0);
+                |rows|::word(2);
+                |rows|::edge(1, "z_dep", 0);
+                |rows|::edge(1, "a_dep", 0);
             },
-            _ -> { |rows|::word(1); |rows|::edge(1, "lib", 0); }
+            _ -> {
+                |rows|::word(1);
+                |rows|::edge(1, "lib", 0);
+            }
         };
         |rows|::root(1, 2);
     }
@@ -84,17 +99,25 @@ public machine origins(reversed: bool) reaches |process|::StandardOutput {
         false -> ordered(), true -> backwards()
     }
     machine github() {
-        |rows|::github(); |rows|::file("main.omg", "machine main() -> u8 { 40 + 2 }");
+        |rows|::github();
+        |rows|::file("main.omg", "machine main() -> u8 { 40 + 2 }");
     }
     machine ssh() {
-        |rows|::ssh(); |rows|::file("lib.omg", "public machine one() -> u8 { 1 }");
+        |rows|::ssh();
+        |rows|::file("lib.omg", "public machine one() -> u8 { 1 }");
     }
     machine ordered() {
-        github(); ssh();
-        |rows|::word(1); |rows|::edge(0, "dep", 1); |rows|::root(0, 2);
+        github();
+        ssh();
+        |rows|::word(1);
+        |rows|::edge(0, "dep", 1);
+        |rows|::root(0, 2);
     }
     machine backwards() {
-        ssh(); github();
-        |rows|::word(1); |rows|::edge(1, "dep", 0); |rows|::root(1, 2);
+        ssh();
+        github();
+        |rows|::word(1);
+        |rows|::edge(1, "dep", 0);
+        |rows|::root(1, 2);
     }
 }
