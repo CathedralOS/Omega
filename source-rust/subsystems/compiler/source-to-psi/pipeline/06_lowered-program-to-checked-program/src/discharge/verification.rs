@@ -7,7 +7,7 @@ use super::{Evidence, refusal};
 use crate::ProofSearchActivity;
 use crate::control_flow::graph::Graph;
 use crate::proofs::prove;
-use arena::IdTable;
+use arena::{HandleKeyMap, IdTable};
 use proof_admission::{
     AcceptedFact, CertificateEnvelope, EvidenceRoute, Obligation, ObligationClass,
     ProofSystemMarker, verify_obligation,
@@ -108,7 +108,7 @@ fn collect_referenced_indices(
     graph_axiom_count: usize,
     assumptions: &mut Vec<usize>,
     axioms: &mut Vec<usize>,
-    seen: &mut std::collections::HashMap<usize, bool>,
+    seen: &mut HandleKeyMap<usize, bool>,
 ) -> bool {
     use terminal_psi::ProofRule;
     match &node.rule {
@@ -392,7 +392,7 @@ fn collect_referenced_indices(
     }
 }
 
-type RemappedConjunctions = std::collections::HashMap<
+type RemappedConjunctions = HandleKeyMap<
     usize,
     (
         std::sync::Arc<terminal_psi::ProofNode>,
@@ -715,35 +715,61 @@ fn remap_proof_indices(
     }
 }
 
-/// Prune unreferenced ambient assumptions and graph axioms before passing a
-/// certificate to the proof kernel, remapping the proof's indices to match.
-fn compact_for_verification(hypotheses: &mut Hypotheses, certificate: &mut CertificateEnvelope) {
-    let old_ambient = hypotheses.assumptions.len();
-    let old_graph_axioms = hypotheses.axioms.len();
+fn retain_sorted_indices<T>(items: &mut Vec<T>, kept: &[usize]) {
+    let mut keep = kept.iter().copied().peekable();
+    let mut index = 0usize;
+    items.retain(|_| {
+        let keep_this = keep.peek().copied() == Some(index);
+        if keep_this {
+            keep.next();
+        }
+        index += 1;
+        keep_this
+    });
+}
+
+fn referenced_compaction(
+    old_ambient: usize,
+    old_graph_axioms: usize,
+    proof: &terminal_psi::ProofNode,
+) -> Option<(Vec<usize>, Vec<usize>)> {
     if old_ambient == 0 && old_graph_axioms == 0 {
-        return;
+        return None;
     }
     let mut kept_assumptions = Vec::new();
     let mut kept_axioms = Vec::new();
-    let mut seen = std::collections::HashMap::new();
+    let mut seen = HandleKeyMap::default();
     if !collect_referenced_indices(
-        &certificate.proof,
+        proof,
         old_ambient,
         old_graph_axioms,
         &mut kept_assumptions,
         &mut kept_axioms,
         &mut seen,
     ) {
-        return;
+        return None;
     }
     kept_assumptions.sort_unstable();
     kept_assumptions.dedup();
     kept_axioms.sort_unstable();
     kept_axioms.dedup();
     if kept_assumptions.len() == old_ambient && kept_axioms.len() == old_graph_axioms {
-        return;
+        return None;
     }
-    let mut remapped = RemappedConjunctions::new();
+    Some((kept_assumptions, kept_axioms))
+}
+
+/// Prune unreferenced ambient assumptions and graph axioms before passing a
+/// certificate to the proof kernel, remapping the proof's indices to match.
+fn compact_for_verification(hypotheses: &mut Hypotheses, certificate: &mut CertificateEnvelope) {
+    let old_ambient = hypotheses.assumptions.len();
+    let old_graph_axioms = hypotheses.axioms.len();
+    let Some((kept_assumptions, kept_axioms)) =
+        referenced_compaction(old_ambient, old_graph_axioms, &certificate.proof)
+    else {
+        return;
+    };
+    let mut remapped = RemappedConjunctions::default();
     remap_proof_indices(
         &mut certificate.proof,
         old_ambient,
@@ -752,22 +778,10 @@ fn compact_for_verification(hypotheses: &mut Hypotheses, certificate: &mut Certi
         &kept_axioms,
         &mut remapped,
     );
-    hypotheses.assumption_rows = kept_assumptions
-        .iter()
-        .map(|&i| hypotheses.assumption_rows[i])
-        .collect();
-    hypotheses.assumptions = kept_assumptions
-        .iter()
-        .map(|&i| hypotheses.assumptions[i].clone())
-        .collect();
-    hypotheses.axiom_rows = kept_axioms
-        .iter()
-        .map(|&i| hypotheses.axiom_rows[i])
-        .collect();
-    hypotheses.axioms = kept_axioms
-        .iter()
-        .map(|&i| hypotheses.axioms[i].clone())
-        .collect();
+    retain_sorted_indices(&mut hypotheses.assumption_rows, &kept_assumptions);
+    retain_sorted_indices(&mut hypotheses.assumptions, &kept_assumptions);
+    retain_sorted_indices(&mut hypotheses.axiom_rows, &kept_axioms);
+    retain_sorted_indices(&mut hypotheses.axioms, &kept_axioms);
 }
 
 /// Keep the actual program-point dependencies beside the kernel's accepted
@@ -784,18 +798,50 @@ pub(crate) fn verify(
     hypotheses: Hypotheses,
     certificate: CertificateEnvelope,
 ) -> Checked<Evidence> {
-    let mut compacted_hypotheses = hypotheses.clone();
-    let mut compacted_certificate = certificate.clone();
-    compact_for_verification(&mut compacted_hypotheses, &mut compacted_certificate);
-    let fact = verify_certificate(
-        context,
-        id,
-        obligation,
-        &goal,
-        &compacted_hypotheses.assumptions,
-        &compacted_hypotheses.axioms_for(&goal),
-        &compacted_certificate,
-    )?;
+    let old_ambient = hypotheses.assumptions.len();
+    let old_graph_axioms = hypotheses.axioms.len();
+    let fact = if let Some((kept_assumptions, kept_axioms)) =
+        referenced_compaction(old_ambient, old_graph_axioms, &certificate.proof)
+    {
+        let mut compacted_certificate = certificate.clone();
+        let mut remapped = RemappedConjunctions::default();
+        remap_proof_indices(
+            &mut compacted_certificate.proof,
+            old_ambient,
+            old_graph_axioms,
+            &kept_assumptions,
+            &kept_axioms,
+            &mut remapped,
+        );
+        let kept_assumption_props: Vec<Proposition> = kept_assumptions
+            .iter()
+            .map(|&i| hypotheses.assumptions[i].clone())
+            .collect();
+        let kept_axiom_props: Vec<Proposition> = kept_axioms
+            .iter()
+            .map(|&i| hypotheses.axioms[i].clone())
+            .collect();
+        let axioms = formed_observation_axioms(&goal, kept_axiom_props.as_slice());
+        verify_certificate(
+            context,
+            id,
+            obligation,
+            &goal,
+            &kept_assumption_props,
+            &axioms,
+            &compacted_certificate,
+        )?
+    } else {
+        verify_certificate(
+            context,
+            id,
+            obligation,
+            &goal,
+            &hypotheses.assumptions,
+            &hypotheses.axioms_for(&goal),
+            &certificate,
+        )?
+    };
     Ok(Evidence {
         goal,
         assumptions: hypotheses.assumption_rows,

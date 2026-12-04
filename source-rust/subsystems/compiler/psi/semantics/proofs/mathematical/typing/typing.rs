@@ -66,6 +66,18 @@ impl Context {
         &self.signature
     }
 
+    pub(crate) fn set_level_arity(&mut self, level_arity: u32) {
+        self.level_arity = level_arity;
+    }
+
+    pub(crate) fn signature_mut(&mut self) -> &mut Signature {
+        &mut self.signature
+    }
+
+    pub(crate) fn into_signature(self) -> Signature {
+        self.signature
+    }
+
     pub fn with_signature(&self, signature: Signature) -> Context {
         Context {
             bindings: self.bindings.clone(),
@@ -218,8 +230,8 @@ fn inferred_sort(
     budget: &mut Budget,
 ) -> Result<Sort, CoreError> {
     let head = weak_head_normalize(arena, context.signature(), inferred, budget)?;
-    match arena.get(head) {
-        Term::Sort(sort) => Ok(sort),
+    match arena.node(head) {
+        Term::Sort(sort) => Ok(sort.clone()),
         _ => Err(CoreError::NotASort {
             term,
             actual_type: head,
@@ -270,8 +282,14 @@ fn infer_leaf_type(
                 context_depth: context.len(),
             }),
         Term::Sort(sort) => {
-            check_level(context.level_arity(), &sort.level())?;
-            let level = sort.level().successor().ok_or(CoreError::LevelOverflow)?;
+            let level_ref = match sort {
+                Sort::Type(level) | Sort::Strict(level) => level,
+            };
+            check_level(context.level_arity(), level_ref)?;
+            let level = level_ref
+                .clone()
+                .successor()
+                .ok_or(CoreError::LevelOverflow)?;
             Ok(arena.insert(Term::Sort(Sort::Type(level))))
         }
         Term::Pi { .. }
@@ -393,8 +411,8 @@ pub(crate) fn box_body_type(
 mod judgments;
 
 pub(crate) use judgments::{
-    InferredTypes, check_cached, check_certificate_context, check_certificate_context_with_cache,
-    infer_sort_cached,
+    InferredTypes, JudgmentStack, check_cached_in, check_certificate_context,
+    check_certificate_context_with_cache, infer_sort_cached_in,
 };
 
 pub fn check_type(

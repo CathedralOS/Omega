@@ -5,7 +5,9 @@ pub use batch::{MathematicalCertificateBatchError, verify_mathematical_certifica
 use std::collections::BTreeSet;
 
 use super::conversion::Budget;
-use super::signature::{Declaration, Signature, judgment_assumption_closure};
+use super::signature::{
+    Declaration, declaration_assumption_closure, declaration_assumption_closure_count,
+};
 use super::term::{TermArena, TermHandle};
 use super::typing::{Context, CoreError};
 
@@ -45,13 +47,11 @@ impl MathematicalCertificate {
     }
 }
 
-pub fn verify_mathematical_certificate(
+fn verify_shared_certificate(
     arena: &mut TermArena,
     certificate: &MathematicalCertificate,
     budget: &mut Budget,
 ) -> Result<(), CoreError> {
-    // Keep shared syntax and inferred error terms in the caller's arena.
-    let certificate = batch::share_certificate_in_place(arena, certificate)?;
     let mut inferred = crate::typing::InferredTypes::new();
     let signature = crate::signature::check_signature_with_cache(
         arena,
@@ -84,18 +84,59 @@ pub fn verify_mathematical_certificate(
     }
 }
 
+pub fn verify_mathematical_certificate(
+    arena: &mut TermArena,
+    certificate: &MathematicalCertificate,
+    budget: &mut Budget,
+) -> Result<(), CoreError> {
+    if arena.is_all_valid_and_interned() {
+        // Every handle already in the arena is acyclic, non-dummy, and
+        // canonically hash-consed; authenticating each certificate root handle
+        // validates the entire reachable DAG without re-walking or cloning.
+        for declaration in &certificate.signature {
+            arena.try_node(declaration.ty).ok_or(CoreError::DummyTerm)?;
+            if let Some(body) = declaration.body {
+                arena.try_node(body).ok_or(CoreError::DummyTerm)?;
+            }
+        }
+        for &binding in &certificate.context {
+            arena.try_node(binding).ok_or(CoreError::DummyTerm)?;
+        }
+        arena
+            .try_node(certificate.term)
+            .ok_or(CoreError::DummyTerm)?;
+        arena
+            .try_node(certificate.expected)
+            .ok_or(CoreError::DummyTerm)?;
+        return verify_shared_certificate(arena, certificate, budget);
+    }
+    // Keep shared syntax and inferred error terms in the caller's arena.
+    let shared = batch::share_certificate_in_place(arena, certificate)?;
+    verify_shared_certificate(arena, &shared, budget)
+}
+
 pub fn certificate_assumption_closure(
     arena: &TermArena,
     certificate: &MathematicalCertificate,
 ) -> BTreeSet<u32> {
-    let signature = Signature::from_declarations(certificate.signature.clone());
-    let roots: Vec<TermHandle> = certificate
+    let roots = certificate
         .context
         .iter()
         .copied()
-        .chain([certificate.term, certificate.expected])
-        .collect();
-    judgment_assumption_closure(arena, &signature, &roots)
+        .chain([certificate.term, certificate.expected]);
+    declaration_assumption_closure(arena, &certificate.signature, roots)
+}
+
+pub fn certificate_assumption_closure_count(
+    arena: &TermArena,
+    certificate: &MathematicalCertificate,
+) -> usize {
+    let roots = certificate
+        .context
+        .iter()
+        .copied()
+        .chain([certificate.term, certificate.expected]);
+    declaration_assumption_closure_count(arena, &certificate.signature, roots)
 }
 
 /// A required type does not change when its proof appends private declarations.
@@ -107,17 +148,20 @@ pub fn certificate_type_signature_prefix(
 ) -> Result<usize, CoreError> {
     let mut pending = certificate.context.clone();
     pending.push(certificate.expected);
-    let mut visited = Vec::new();
+    let mut visited = vec![0u64; (arena.len() + 65) / 64];
     let mut required = 0;
     while let Some(handle) = pending.pop() {
         let node = arena.try_node(handle).ok_or(CoreError::DummyTerm)?;
-        match visited.binary_search_by_key(
-            &(handle.arena_index(), handle.generation()),
-            |saved: &TermHandle| (saved.arena_index(), saved.generation()),
-        ) {
-            Ok(_) => continue,
-            Err(position) => visited.insert(position, handle),
+        let slot = handle.arena_index() as usize;
+        let word = slot / 64;
+        if word >= visited.len() {
+            visited.resize(word + 1, 0);
         }
+        let bit = 1u64 << (slot % 64);
+        if visited[word] & bit != 0 {
+            continue;
+        }
+        visited[word] |= bit;
         if let crate::Term::Constant { declaration, .. } = node {
             let index = *declaration as usize;
             let row = certificate
