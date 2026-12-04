@@ -972,44 +972,33 @@ fn forwarded_binder_header<'a>(
     let mut pending = elaboration
         .static_reach_applications
         .iter()
-        .flat_map(|call| &call.arguments)
+        .flat_map(|call| call.arguments.iter().map(move |argument| (call, argument)))
         .collect::<Vec<_>>();
     let mut selection = None;
-    while let Some(argument) = pending.pop() {
+    while let Some((call, argument)) = pending.pop() {
         if argument.conformance as usize == index {
-            selection = Some(argument);
+            selection = Some((call, argument));
             break;
         }
-        pending.extend(&argument.arguments);
+        pending.extend(argument.arguments.iter().map(|nested| (call, nested)));
     }
-    let Some(argument) = selection else {
+    let Some((call, argument)) = selection else {
         return header;
     };
-    let binder = |machine: MachineId| {
-        elaboration
-            .static_schemas
-            .iter()
-            .flat_map(|schema| &schema.bindings)
-            .find(|binding| {
-                binding.members.iter().any(|member| {
-                    member
-                        .instances
-                        .iter()
-                        .any(|instance| instance.machine == machine)
-                })
-            })
-            .map(|binding| binding.parameter)
-    };
-    let (Some(callee), Some(caller)) =
-        (binder(argument.requirement), binder(parameter.requirement))
-    else {
+    let Some(own) = elaboration.binder_renaming(argument.requirement, parameter.requirement) else {
         return header;
     };
-    if callee == caller {
-        return header;
+    // The row also names the callee's other binders, which the same call
+    // forwards from the caller's.
+    let mut renamed = vec![own];
+    for (caller, site, from, to) in elaboration.forwarded_binders() {
+        if caller == call.caller
+            && site == call.site
+            && !renamed.iter().any(|(known, _)| *known == from)
+        {
+            renamed.push((from, to));
+        }
     }
-    let from = (callee.arena_index(), callee.generation());
-    let to = (caller.arena_index(), caller.generation());
     let mut header = header.into_owned();
     let proof = &mut header.proof;
     for proposition in proof
@@ -1029,17 +1018,52 @@ fn forwarded_binder_header<'a>(
                 .map(|ensure| &mut ensure.proposition),
         )
     {
-        rename_binder(proposition, from, to);
+        rename_binders(proposition, &renamed);
     }
     std::borrow::Cow::Owned(header)
 }
 
-/// Rename an abstract supplier in every Identity of `proposition`. A clause
-/// names a binder's operations only through Identity applications.
-fn rename_binder(
+/// A generic call that forwards the caller's own record binders to the
+/// callee's states the callee's clauses over the forwarded binders. Record,
+/// per call site, each callee binder renamed to the caller binder it receives,
+/// so a call's `requires` and `ensures` name the binders the caller's facts
+/// name.
+pub(crate) fn forward_binder_suppliers(elaboration: &mut Elaboration) {
+    for (caller, site, from, to) in elaboration.forwarded_binders() {
+        if let Some(tables) = elaboration.tables.machines.get_mut(caller)
+            && !tables.forwarded_suppliers.contains(&(site, from, to))
+        {
+            tables.forwarded_suppliers.push((site, from, to));
+        }
+    }
+}
+
+/// `proposition` with every callee binder that `site` forwards renamed to
+/// the caller binder it receives.
+pub(crate) fn forwarded_at_site(
+    tables: &terminal_check_tables::MachineTables,
+    site: semantic_vocabulary::InvocationSite,
+    proposition: &semantic_vocabulary::Proposition,
+) -> semantic_vocabulary::Proposition {
+    let mut renamed = proposition.clone();
+    let at_site: Vec<_> = tables
+        .forwarded_suppliers
+        .iter()
+        .filter(|(at, ..)| *at == site)
+        .map(|(_, from, to)| (*from, *to))
+        .collect();
+    if !at_site.is_empty() {
+        rename_binders(&mut renamed, &at_site);
+    }
+    renamed
+}
+
+/// Rename each abstract supplier `from` to its `to`, at once, in every
+/// Identity of `proposition`. A clause names a binder's operations only
+/// through Identity applications.
+fn rename_binders(
     proposition: &mut semantic_vocabulary::Proposition,
-    from: (u32, u32),
-    to: (u32, u32),
+    renamed: &[((u32, u32), (u32, u32))],
 ) {
     use semantic_vocabulary::{ClauseDeclaration, ClauseOperand, Proposition};
     match proposition {
@@ -1049,27 +1073,27 @@ fn rename_binder(
                     declaration: ClauseDeclaration::Source { supplier, .. },
                     ..
                 } = &mut value.operand
-                    && *supplier == Some(from)
+                    && let Some((_, to)) = renamed.iter().find(|(from, _)| Some(*from) == *supplier)
                 {
-                    *supplier = Some(to);
+                    *supplier = Some(*to);
                 }
             }
         }
         Proposition::IsMere(inner) | Proposition::Boxed(inner) | Proposition::Squash(inner) => {
-            rename_binder(inner, from, to)
+            rename_binders(inner, renamed)
         }
-        Proposition::Universal { body, .. } => rename_binder(body, from, to),
+        Proposition::Universal { body, .. } => rename_binders(body, renamed),
         Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {
             for part in parts {
-                rename_binder(part, from, to);
+                rename_binders(part, renamed);
             }
         }
         Proposition::Implication {
             premise,
             conclusion,
         } => {
-            rename_binder(premise, from, to);
-            rename_binder(conclusion, from, to);
+            rename_binders(premise, renamed);
+            rename_binders(conclusion, renamed);
         }
         _ => {}
     }

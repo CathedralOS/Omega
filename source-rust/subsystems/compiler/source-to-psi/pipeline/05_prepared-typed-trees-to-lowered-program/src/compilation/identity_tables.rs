@@ -78,6 +78,30 @@ fn of_form(elaboration: &Elaboration, form: (u32, u32)) -> Option<IdentityTable>
                 .map(|instance| (instance.machine, binding.parameter))
         }));
     }
+    // A call that forwards this form's binder to a callee's states the
+    // callee's clauses over the forwarded binder, so the operations the
+    // callee's clauses apply are this binder's operations too.
+    for (_, _, from, to) in elaboration.forwarded_binders() {
+        let renamed: Vec<_> = table
+            .operations
+            .iter()
+            .filter_map(|applied| {
+                let mut applied = applied.clone();
+                match &mut applied.declaration {
+                    semantic_vocabulary::ClauseDeclaration::Source { supplier, .. }
+                        if *supplier == Some(from) =>
+                    {
+                        *supplier = Some(to);
+                        Some(applied)
+                    }
+                    _ => None,
+                }
+            })
+            .collect();
+        for applied in renamed {
+            operation(&mut table, applied);
+        }
+    }
     instances.sort_unstable_by_key(|(machine, supplier)| {
         (*machine, supplier.arena_index(), supplier.generation())
     });
