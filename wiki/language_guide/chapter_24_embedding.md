@@ -1,17 +1,16 @@
 # Chapter 24: Embedding and scripting
 
-An application can run Omega as its scripting language by linking the
-interpreter library. A script is an ordinary Omega program compiled to Psi,
-Omega's portable format. It has the same contracts and ownership rules as
-native code, and it reaches the host only through boundary traits.
+An application can run Omega as its scripting language by linking the Psi
+interpreter. Scripts are ordinary Omega programs compiled to Psi—Omega's
+portable format—with the same ownership and contract checks as native code,
+reaching the host only through boundary traits.
 
 ## One interface, two sides
 
 ```omega
 public boundary trait Game {
     machine set_health(player: u64, health: u32)
-        reaches Game
-        crashes none;
+        reaches Game;
 }
 
 public trait ScriptCalls<Context> {
@@ -19,50 +18,43 @@ public trait ScriptCalls<Context> {
         reaches Game;
 }
 
-data RewardScript { }
+data RewardScript {}
 
 machine reward(context: @mutable RewardScript, player: u64)
-satisfies ScriptCalls<RewardScript>::reward
-reaches Game
+    satisfies ScriptCalls<RewardScript>::reward
+    reaches Game
 {
     Game::set_health(player, 100);
 }
 ```
 
-Host and script depend on the same interface package. The host implements
-`Game`; the script implements `ScriptCalls`. The script can do to the host
-exactly what `Game` offers and nothing else.
+Host and script share one interface package: the host implements `Game`, and
+the script implements `ScriptCalls`. The script can call only what `Game`
+exposes:
 
 ```text
 script call -> typed adapter -> native host call
             <- checked result <- host result
 ```
 
-## Interpreting a program
+## Interpreting and comparing
 
 ```sh
 omega run main.omg
+omega run app.psi
 ```
 
-This command compiles the Product to Psi and interprets its entry. The same
-standalone contract lets you run saved Psi with `omega run app.psi`. The
-Product sees the directory you ran the command from at `/`, read/write.
-To give it only read access to one directory, use
-`omega run --run-directories-readonly ./documents::/input app.psi`. A write
-there returns the filesystem API’s failure. Live networking and program
-launch require their own grants. When running source, its preparing Build
-starts with captured package inputs and private scratch.
-[CLI implementation status](../../source-rust/application/README.md#command-surface)
+`omega run` lowers a Product to Psi (or loads a saved `.psi` artifact) and
+interprets its entry with explicit host grants (for example,
+`--run-directories-readonly ./documents::/input`). Live networking and program
+launch require explicit grants.
 
-To build a native executable, use `omega build main.omg` and launch the resulting
-image on its target host. To compare a project's registered tests, use `omega build --compare-tests build.omg`. For example,
-if both executions exit zero but print different answers, the comparison fails.
-If their observations match but the answer is wrong, the runs agree and the test fails.
-See [comparing native and Psi tests](../spec/build/testing.md#comparing-native-and-psi-tests).
+To verify native execution, build with `omega build main.omg` and run the
+published executable on its target host. To check native/Psi agreement across
+registered tests, run `omega build --compare-tests build.omg`
+([comparing native and Psi tests](../spec/build/testing.md#comparing-native-and-psi-tests)).
 
 ## Loading and calling from a host
-
-In outline:
 
 ```text
 program  = load(psi_bytes, receiving_policy)
@@ -71,33 +63,27 @@ call     = runtime.start(instance, selected_entry, arguments)
 outcome  = call.resume(work_budget)
 ```
 
-`resume` runs the script for a bounded amount of work and reports whether it
-returned, paused on its budget, is waiting on the host, or faulted. Nothing
-runs in the background: the script advances only when the host resumes it.
-Loading a program does not run its build files or give it file access.
+`resume` runs for a bounded work budget and reports whether the script
+returned, hit its budget, waited on the host, or faulted. Nothing runs in the
+background, and loading a `.psi` artifact never runs build files or grants file
+access.
 
-## Editors and live state
+## Editors and hot replacement
 
-An editor can use [reflection](chapter_21_reflection.md) to list a script's
-public operations and call them. It cannot write into a paused script's
-variables: the paused code may be relying on facts about them. Edit a detached
-copy and submit it through an operation that validates it.
+An editor can use [reflection](chapter_21_reflection.md) to discover and invoke
+a script's public operations, but cannot mutate a paused script's variables
+directly because paused code may rely on proved facts about them.
 
-## Replacing code while running
-
-A component with a declared boundary can be replaced in a running program:
+A component with a declared boundary can also be swapped in a running program:
 
 ```text
-compile replacement -> submit to the updater -> check
-                    -> handle state -> publish new entries
-                    -> retire old code once nothing still uses it
+compile replacement -> check -> handle state -> publish new entries -> retire old code
 ```
 
-New calls go to the new code. Calls already in progress finish in the code
-they started in. See
-[component publication](../spec/build/component_publication.md).
+New calls enter the replacement while in-flight calls finish in the old code
+([component publication](../spec/build/component_publication.md)).
 
 ## Where next
 
-The complete rules are in [embedding](../spec/build/embedding.md).
-[Using source packages](packages.md) covers dependencies.
+Complete rules are in [embedding](../spec/build/embedding.md).
+[Using source packages](packages.md) covers builds and dependencies.
