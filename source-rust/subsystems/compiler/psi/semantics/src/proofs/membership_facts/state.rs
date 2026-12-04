@@ -345,6 +345,11 @@ impl Facts {
 pub(crate) enum MembershipFailure {
     Unavailable(Option<MachineId>),
     UnmetInput { machine: MachineId, site: CallSite },
+    /// A normal completion of `machine` reaches its exit without the routed
+    /// membership its contract promises: a result annotation or `ensures`
+    /// is an obligation, never evidence (authority.md, "Establishment
+    /// routes").
+    UnmetResult { machine: MachineId },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -357,7 +362,8 @@ impl MembershipError {
     pub(crate) fn machine(&self) -> Option<MachineId> {
         match self.failure {
             MembershipFailure::Unavailable(machine) => machine,
-            MembershipFailure::UnmetInput { machine, .. } => Some(machine),
+            MembershipFailure::UnmetInput { machine, .. }
+            | MembershipFailure::UnmetResult { machine } => Some(machine),
         }
     }
 }
