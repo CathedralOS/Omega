@@ -406,14 +406,6 @@ impl<'a> Prover<'a> {
                 if let Some(proof) = self.closed(goal.clone()) {
                     return Ok(proof);
                 }
-                let opposite = if matches!(goal, Proposition::LessThan(..)) {
-                    Proposition::LessOrEqual(right.clone(), left.clone())
-                } else {
-                    Proposition::LessThan(right.clone(), left.clone())
-                };
-                if self.closed(opposite).is_some() {
-                    return Err("the instantiated fact is structurally false");
-                }
                 // Carrier endpoints need no search through unrelated facts.
                 // The kernel checks the live value's exact type and endpoint.
                 if decide_primitive(self.context, goal, PrimitiveJudgment::IntegerCarrierBound)
@@ -432,7 +424,25 @@ impl<'a> Prover<'a> {
                                 .then(|| self.linear_order(goal))
                                 .flatten()
                         })
-                        .ok_or(detail)
+                        .ok_or_else(|| {
+                            // Call actuals and data fields can name SSA values
+                            // whose checked definitions fix them to literals.
+                            // Only a proof of the opposite justifies falsehood.
+                            let opposite = if strict {
+                                Proposition::LessOrEqual(right.clone(), left.clone())
+                            } else {
+                                Proposition::LessThan(right.clone(), left.clone())
+                            };
+                            if self
+                                .closed(opposite.clone())
+                                .or_else(|| self.landed_transport(&opposite, true))
+                                .is_some()
+                            {
+                                "the instantiated fact is structurally false"
+                            } else {
+                                detail
+                            }
+                        })
                 })
             }
             Proposition::Equal(left, right) => {

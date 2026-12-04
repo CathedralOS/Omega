@@ -458,7 +458,7 @@ fn both_truth_values_of_an_integer_comparison_can_establish_an_equivalence() {
 }
 
 #[test]
-fn closed_false_orders_are_distinguished_from_unknown_bounds() {
+fn closed_false_orders_are_distinguished_from_open_inputs() {
     for (condition, valid) in [
         ("value >= 0", "1"),
         ("value > -1", "1"),
@@ -481,10 +481,10 @@ fn closed_false_orders_are_distinguished_from_unknown_bounds() {
     assert_eq!(
         one_call_requirement(
             "machine need(value: i32) requires value >= 0 {}
-             machine relay(value: i32) { need(value); }
+             public machine relay(value: i32) { need(value); }
              machine build_entry() { relay(1); }"
         ),
-        "the bounds do not decide the comparison"
+        "does not follow from the premises in scope (counterexample: value = -1)"
     );
 }
 

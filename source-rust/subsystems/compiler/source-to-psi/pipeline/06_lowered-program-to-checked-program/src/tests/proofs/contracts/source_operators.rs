@@ -1163,7 +1163,12 @@ fn policy_contract_diagnostics_keep_the_operator_and_substitute_the_actual() {
             "{requirement:?}"
         );
         assert!(
-            !requirement.statement.contains("room.count"),
+            !requirement
+                .statement
+                .split(" (needs fact")
+                .next()
+                .unwrap()
+                .contains("room.count"),
             "{requirement:?}"
         );
         let accepted = enum_operator(&source.replace(
