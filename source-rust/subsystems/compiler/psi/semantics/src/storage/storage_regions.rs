@@ -87,3 +87,66 @@ pub(crate) fn canonical_field_storage_region<'a>(
     }
     region
 }
+
+/// Convert a canonical field/case/fixed-index path from `root` into runtime
+/// `StructuralPathSegment`s, resolving each field against either the active
+/// sum case's payload fields or the current record's direct fields.
+pub(crate) fn canonical_storage_region(
+    declarations: &[StructuralTypeDeclaration],
+    root: StructuralTypeId,
+    path: &[CanonicalStructuralPathSegment],
+) -> Option<Vec<StructuralPathSegment>> {
+    let mut region = Vec::with_capacity(path.len());
+    let mut tip = Some(root);
+    let mut active_case: Option<&[terminal_psi::StructuralFieldDeclaration]> = None;
+    for segment in path {
+        match segment {
+            CanonicalStructuralPathSegment::Referent => return None,
+            CanonicalStructuralPathSegment::Case(case_id) => {
+                if active_case.is_some() {
+                    return None;
+                }
+                let declaration =
+                    terminal_psi::unique_structural_declaration(declarations, tip?, &[])?;
+                let mut matching = declaration
+                    .shape
+                    .sum_cases()?
+                    .iter()
+                    .filter(|case| case.id == *case_id);
+                let (Some(case), None) = (matching.next(), matching.next()) else {
+                    return None;
+                };
+                region.push(StructuralPathSegment::Case(*case_id));
+                active_case = Some(case.fields.as_slice());
+            }
+            CanonicalStructuralPathSegment::Field(field_id) => {
+                let fields = if let Some(payload) = active_case.take() {
+                    payload
+                } else {
+                    let declaration =
+                        terminal_psi::unique_structural_declaration(declarations, tip?, &[])?;
+                    declaration.shape.direct_fields()?
+                };
+                let field = live_field_by_id(fields, *field_id)?;
+                region.push(StructuralPathSegment::Field(field.identity));
+                tip = field.field_type.as_structural().or(field.inline_carrier);
+            }
+            CanonicalStructuralPathSegment::FixedIndex(index) => {
+                if active_case.is_some() {
+                    return None;
+                }
+                let declaration =
+                    terminal_psi::unique_structural_declaration(declarations, tip?, &[])?;
+                let StructuralTypeShape::FixedArray { element, .. } = &declaration.shape else {
+                    return None;
+                };
+                region.push(StructuralPathSegment::FixedIndex(*index));
+                tip = Some(*element);
+            }
+        }
+    }
+    if active_case.is_some() {
+        return None;
+    }
+    Some(region)
+}

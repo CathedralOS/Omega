@@ -1016,12 +1016,14 @@ impl<'a> Storage<'a> {
                 }
                 // Preserve how the callee can change each input. An atomic event
                 // through a shared input remains compatible with other shared loans.
-                if let Some(regions) = terminal_semantics::borrowed_storage::call_write_regions(
-                    self.module,
-                    self.lowered,
-                    operation,
-                )
-                .map_err(|detail| self.foreign(concerns, &detail))?
+                if let Some(regions) =
+                    terminal_semantics::borrowed_storage::precise_call_write_regions(
+                        self.module,
+                        self.lowered,
+                        operation,
+                        references,
+                    )
+                    .map_err(|detail| self.foreign(concerns, &detail))?
                 {
                     let (upgrade, raw_write) = self.native_write_ceiling(operation, concerns)?;
                     for write in regions {

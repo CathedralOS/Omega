@@ -1008,13 +1008,6 @@ impl Program<'_> {
                         block.statements.handles().skip(position),
                         machine_result,
                     )?;
-                    for arm in block.statements.handles().skip(position).take(taken) {
-                        self.completed_operators.record_transition(
-                            machine_symbol,
-                            arm,
-                            TransitionRead::GuardAndTarget,
-                        );
-                    }
                     completed = true;
                     position += taken.saturating_sub(1);
                     dispatch

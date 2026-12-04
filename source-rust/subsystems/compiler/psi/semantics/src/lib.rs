@@ -229,7 +229,8 @@ pub use storage::collection_backing::{
     collection_backing, collection_view_descriptor,
 };
 pub(crate) use storage::storage_regions::{
-    canonical_field_storage_region, crosses_unaliased_reference, projected_storage_region,
+    canonical_field_storage_region, canonical_storage_region, crosses_unaliased_reference,
+    projected_storage_region,
 };
 pub(crate) use storage::zero_valid_storage::scalar_declaration_accepts_zero;
 pub use structural::atomic_cell::atomic_cell_type;

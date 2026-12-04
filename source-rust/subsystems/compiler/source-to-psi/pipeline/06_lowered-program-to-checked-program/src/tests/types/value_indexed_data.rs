@@ -593,3 +593,188 @@ machine main() -> bool {
         "is_valid(encode(10u8)) must reject because T is open and encode is ambiguous"
     );
 }
+
+#[test]
+fn case_dependent_domains_and_payload_write_frames_have_positive_and_negative_twins() {
+    // 1. Generic default-domain case-type equation recovery + negative twin.
+    let default_eq_pos = r#"
+data Value<T> [copy]
+    requires ((self in Value::Integer) && T == i32)
+       || ((self in Value::Boolean) && T == bool)
+{
+    case Integer(value: i32);
+    case Boolean(value: bool);
+}
+machine extract<T>(v: Value<T>) -> T {
+    match v {
+        Value::Integer { value } -> value,
+        Value::Boolean { value } -> value
+    }
+}
+machine main() -> i32 {
+    let n: Value<i32> = Value::Integer { value: 7 };
+    let b: Value<bool> = Value::Boolean { value: true };
+    match extract(b) {
+        true -> extract(n),
+        false -> 0
+    }
+}
+"#;
+    assert_eq!(verdict(default_eq_pos), "accepted");
+
+    let default_eq_neg = r#"
+data Value<T> [copy]
+    requires ((self in Value::Integer) && T == i32)
+       || (self in Value::Boolean)
+{
+    case Integer(value: i32);
+    case Boolean(value: bool);
+}
+machine extract<T>(v: Value<T>) -> T {
+    match v {
+        Value::Integer { value } -> value,
+        Value::Boolean { value } -> value
+    }
+}
+machine main() -> i32 {
+    let n: Value<i32> = Value::Integer { value: 7 };
+    extract(n)
+}
+"#;
+    match judge_build(&build(default_eq_neg)) {
+        Ok(RouteVerdict::Rejected { violations, .. })
+            if violations.iter().any(|violation| {
+                violation.statement.contains(
+                    "this value has scalar carrier `bool` but the match's common result type requires `i32`",
+                )
+            }) => {}
+        other => panic!("omitting T == bool must reject extract::<i32>, got: {other:?}"),
+    }
+
+    // 2. Named-domain case-type equation recovery + carrier-cast rejection.
+    let named_eq_pos = r#"
+data NamedValue [copy] {
+    case Integer(value: i32);
+    case Boolean(value: bool);
+}
+domain<T> NamedValue::Typed<T>
+    requires ((self in NamedValue::Integer) && T == i32)
+       || ((self in NamedValue::Boolean) && T == bool);
+machine pick_named<T>(v: NamedValue in Typed<T>) -> T {
+    match v {
+        NamedValue::Integer { value } -> value,
+        NamedValue::Boolean { value } -> value
+    }
+}
+machine raw_tag(v: NamedValue) -> u64 {
+    match v {
+        NamedValue::Integer { .. } -> 1,
+        NamedValue::Boolean { .. } -> 2
+    }
+}
+machine main() -> i32 {
+    let n: NamedValue in Typed<i32> = (NamedValue::Integer { value: 5 }) as +Typed<i32>;
+    let tag: u64 = raw_tag(n as -Typed<i32>);
+    match tag == 1 {
+        true -> pick_named::<i32>(n),
+        false -> 0
+    }
+}
+"#;
+    assert_eq!(verdict(named_eq_pos), "accepted");
+
+    let carrier_cast_neg = r#"
+data NamedValue [copy] {
+    case Integer(value: i32);
+    case Boolean(value: bool);
+}
+domain<T> NamedValue::Typed<T>
+    requires ((self in NamedValue::Integer) && T == i32)
+       || ((self in NamedValue::Boolean) && T == bool);
+machine raw_tag(v: NamedValue) -> u64 {
+    match v {
+        NamedValue::Integer { .. } -> 1,
+        NamedValue::Boolean { .. } -> 2
+    }
+}
+machine main() -> u64 {
+    let n: NamedValue in Typed<i32> = (NamedValue::Integer { value: 5 }) as +Typed<i32>;
+    raw_tag(n as NamedValue)
+}
+"#;
+    match judge_build(&build(carrier_cast_neg)) {
+        Ok(RouteVerdict::Rejected { violations, .. })
+            if violations
+                .iter()
+                .any(|violation| violation.statement.contains("this cast names a carrier")) => {}
+        other => panic!(
+            "carrier cast on domain-qualified record must refuse with carrier-cast diagnostic, got: {other:?}"
+        ),
+    }
+
+    // 3. Entry case premises + sum-case preservation across payload-only write
+    // frame (positive) vs whole-sum case replacement (negative).
+    let payload_frame_pos = r#"
+data Interval<const Bound: u64> [copy]
+    requires (self in Interval::Empty)
+       || ((self in Interval::Range) && self.lo <= self.hi && self.hi <= Bound)
+{
+    case Empty;
+    case Range(lo: u64, hi: u64);
+}
+machine touch_hi(span: @mutable Interval<32>) -> u64 requires span in Interval::Range {
+    let saved: u64 = span.hi;
+    span.hi = 0;
+    span.hi = saved;
+    span.hi - span.lo
+}
+machine read_hi(span: @mutable Interval<32>) -> u64 requires span in Interval::Range {
+    span.hi - span.lo
+}
+machine both(span: @mutable Interval<32>) -> u64 requires span in Interval::Range {
+    let a: u64 = touch_hi(span);
+    let b: u64 = read_hi(span);
+    a + b
+}
+machine main() -> u64 {
+    let mutable s: Interval<32> = Interval::Range { lo: 3, hi: 9 };
+    both(@mutable s)
+}
+"#;
+    assert_eq!(verdict(payload_frame_pos), "accepted");
+
+    let whole_sum_write_neg = r#"
+data Interval<const Bound: u64> [copy]
+    requires (self in Interval::Empty)
+       || ((self in Interval::Range) && self.lo <= self.hi && self.hi <= Bound)
+{
+    case Empty;
+    case Range(lo: u64, hi: u64);
+}
+machine clear_span(span: @mutable Interval<32>) -> u64 requires span in Interval::Range {
+    span = Interval::Empty;
+    0
+}
+machine read_hi(span: @mutable Interval<32>) -> u64 requires span in Interval::Range {
+    span.hi - span.lo
+}
+machine both(span: @mutable Interval<32>) -> u64 requires span in Interval::Range {
+    let a: u64 = clear_span(span);
+    let b: u64 = read_hi(span);
+    a + b
+}
+machine main() -> u64 {
+    let mutable s: Interval<32> = Interval::Range { lo: 3, hi: 9 };
+    both(@mutable s)
+}
+"#;
+    match judge_build(&build(whole_sum_write_neg)) {
+        Ok(RouteVerdict::Rejected { unproved, .. })
+            if unproved
+                .iter()
+                .any(|row| matches!(row.kind, ObligationKind::CallRequirement { .. })) => {}
+        other => {
+            panic!("whole-sum replacement must invalidate caller's sum-case fact, got: {other:?}")
+        }
+    }
+}
