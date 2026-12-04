@@ -1,0 +1,66 @@
+// Each exclusive call argument invalidates entry facts for an overlapping
+// place in its caller. A state head points one past its latest event, so zero
+// is the empty history both initially and after rewinding the entire check.
+data OmegaCallEffect {
+    state: i32;
+    previous: i32;
+    before: i32;
+    root: i32;
+    offset: i32;
+    size: i32;
+}
+
+data OmegaCallEffects {
+    count: i32;
+    latest: [i32; 16384];
+    events: [OmegaCallEffect; 16384];
+}
+
+machine OmegaCallEffects::record(@mutable self, state: i32, before: i32, root: i32, offset: i32, size: i32) -> i32 {
+    transition self.count < 16384 {
+        true -> append(self.count)
+        _ -> return 0
+    }
+    machine append(index: i32) {
+        let event: OmegaCallEffect = self.events[index];
+        event.state = state;
+        event.previous = self.latest[state];
+        event.before = before;
+        event.root = root;
+        event.offset = offset;
+        event.size = size;
+        self.events[index] = event;
+        self.latest[state] = index + 1;
+        self.count = index + 1;
+        return 1;
+    }
+}
+
+machine OmegaCallEffects::preserves(@mutable self, state: i32, before: i32, root: i32, offset: i32) -> i32 {
+    transition true { true -> next(self.latest[state]) }
+    machine next(link: i32) {
+        transition link > 0 { true -> event(self.events[link - 1]) _ -> return 1 }
+    }
+    machine event(effect: OmegaCallEffect) {
+        transition (effect.before <= before) && (effect.root == root) &&
+            (effect.offset < offset + 8) && (offset < effect.offset + effect.size) {
+            true -> return 0
+            _ -> next(effect.previous)
+        }
+    }
+}
+
+// Sibling terminal arms share the prefix that precedes their branch.
+// Pop in reverse insertion order to restore every affected state's head.
+machine OmegaCallEffects::rewind(@mutable self, mark: i32) {
+    transition true { true -> next(self.count) }
+    machine next(count: i32) {
+        transition count > mark { true -> pop(count - 1) _ -> finish() }
+    }
+    machine pop(index: i32) {
+        let event: OmegaCallEffect = self.events[index];
+        self.latest[event.state] = event.previous;
+        transition true { true -> next(index) }
+    }
+    machine finish() { self.count = mark; }
+}
