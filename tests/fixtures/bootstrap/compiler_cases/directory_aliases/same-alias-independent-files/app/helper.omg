@@ -1,0 +1,1 @@
+use second/x.omg as api; public machine score()->u8 {|api|::score()}
