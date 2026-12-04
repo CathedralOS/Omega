@@ -156,7 +156,10 @@ the parameter name `block` as a call acknowledgement. The run took 373 CPU
 seconds and produced no tape. With the current call acknowledgements, the
 same request reached byte 1,448,788, the opening parenthesis of
 `Nat::IncreasingTo(64u64)` on BLAKE3 line 157. That run took 364 CPU
-seconds and returned Incomplete.
+seconds and returned Incomplete. With ordered ranking-view arguments retained,
+the complete BLAKE3 unit parsed. The same request returned Incomplete at
+byte 1,461,299, on the generic conformance declaration in `core/c_layout.omg:10`,
+after 412 CPU seconds. No Alpha tape was emitted.
 
 A separate diagnostic followed the file imports from the same construction
 entry. Its 22 source units produced a 324,332-byte request with SHA-256
@@ -242,6 +245,15 @@ returned Invalid and an extra byte after a valid packet returned a framing error
 Both runs produced a refusal coordinate and zero tape bytes.
 
 ## Verify the Omega self-rebuild
+
+The full v1 request above has 2,082,125 bytes in its source buffer. The
+current [construction reader](../../../source/application/construction/input_reader.omg)
+refuses buffers above 131,072 bytes with exit 252. The [construction entry](../../../source/application/construction/main.omg)
+passes the selected entry file's interval to the Alpha compiler. Rebuilding
+the full package therefore requires both storage for its source and compilation
+across its unit boundaries. The [single-file self-rebuild](../../../source/application/construction/tests/alpha_self_rebuild.py)
+exercises three generations using `alpha_compiler.omg` and its authored Build.
+It fits the smaller input profile. The gate below uses the full frozen request.
 
 From the checkout that supplied `product.bin`, run the seed-built Epsilon
 constructor on the complete construction application. Supply a fresh output
