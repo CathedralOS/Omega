@@ -4,9 +4,7 @@
 use super::*;
 use crate::read::refuse_at;
 use crate::source_state::data::TypeParameterKind;
-use crate::source_state::static_applications::{
-    StaticMachineBinding, StaticMachineBindingValue,
-};
+use crate::source_state::static_applications::{StaticMachineBinding, StaticMachineBindingValue};
 use crate::source_state::type_identity::TypeIdentityRequest;
 use source_text::SourceSpan;
 use symbols::SymbolKind;
@@ -30,38 +28,37 @@ impl Program<'_> {
             // its binders replaced by their application's bindings.
             let mut pending = Vec::new();
             let mut trait_arguments = Vec::new();
-            let (template, application) =
-                match typed.machine_instantiation(instance).ok().flatten() {
-                    Some(instantiation) => {
-                        (instantiation.template(), instantiation.binding_application())
-                    }
-                    None => match typed.closed_requirement_application(instance) {
-                        Some(closed) => {
-                            // The requirement's own signature writes the call.
-                            if let Some(original) = typed
-                                .trait_definition_by_symbol(closed.declaring_trait)
-                                .and_then(|declaration| {
-                                    typed.trait_machine_signature_by_symbol(
-                                        declaration,
-                                        closed.template,
-                                    )
-                                })
+            let (template, application) = match typed.machine_instantiation(instance).ok().flatten()
+            {
+                Some(instantiation) => (
+                    instantiation.template(),
+                    instantiation.binding_application(),
+                ),
+                None => match typed.closed_requirement_application(instance) {
+                    Some(closed) => {
+                        // The requirement's own signature writes the call.
+                        if let Some(original) = typed
+                            .trait_definition_by_symbol(closed.declaring_trait)
+                            .and_then(|declaration| {
+                                typed
+                                    .trait_machine_signature_by_symbol(declaration, closed.template)
+                            })
+                        {
+                            for contract in
+                                typed.signature_contracts.span_or_empty(original.contracts)
                             {
-                                for contract in
-                                    typed.signature_contracts.span_or_empty(original.contracts)
-                                {
-                                    pending.extend(
-                                        typed
-                                            .proof_facts
-                                            .span_or_empty(contract.facts)
-                                            .iter()
-                                            .filter_map(|fact| fact.as_expression().copied()),
-                                    );
-                                }
+                                pending.extend(
+                                    typed
+                                        .proof_facts
+                                        .span_or_empty(contract.facts)
+                                        .iter()
+                                        .filter_map(|fact| fact.as_expression().copied()),
+                                );
                             }
-                            // The trait's own binders take the arguments
-                            // the implementation supplies.
-                            if let Some(scope) = self
+                        }
+                        // The trait's own binders take the arguments
+                        // the implementation supplies.
+                        if let Some(scope) = self
                                 .witness_conformance
                                 .and_then(|conformance| typed.conformance_by_symbol(conformance))
                                 .and_then(|conformance| {
@@ -81,11 +78,11 @@ impl Program<'_> {
                                     }
                                 }
                             }
-                            (closed.template, closed.application)
-                        }
-                        None => continue,
-                    },
-                };
+                        (closed.template, closed.application)
+                    }
+                    None => continue,
+                },
+            };
             let declarations = typed
                 .machine_by_symbol(template)
                 .into_iter()

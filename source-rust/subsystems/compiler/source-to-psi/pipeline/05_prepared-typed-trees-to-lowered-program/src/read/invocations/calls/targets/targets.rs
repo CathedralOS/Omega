@@ -722,9 +722,7 @@ impl<'t> Program<'t> {
             }
             // The binding resolves the binder's child to the requirement it
             // stands for, the call's own target.
-            Some(binding)
-                if names_target(binding.selected) && through_binder(binding.original) =>
-            {
+            Some(binding) if names_target(binding.selected) && through_binder(binding.original) => {
                 Ok(())
             }
             Some(_) => unserved("rebound call"),

@@ -40,9 +40,7 @@ fn real_provider_retains_original_mapped_roots_and_faults_without_replay() {
     let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let provider = manifest
         .ancestors()
-        .map(|dir| {
-            dir.join("samples/spec/build/foreign_retained_shared_borrow/fixture/provider.c")
-        })
+        .map(|dir| dir.join("samples/spec/build/foreign_retained_shared_borrow/fixture/provider.c"))
         .find(|path| path.is_file())
         .expect("shared retention provider fixture");
     let profile = TargetProfile::host();
