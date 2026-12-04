@@ -92,6 +92,7 @@ pub(super) fn guard_may_change_storage(scope: &DispatchScope<'_>, root: Expressi
 
 /// Prepare binding evidence once for this scope. Storage versions can then
 /// retain copied scalars without rescanning declarations per guard.
+#[derive(PartialEq, Eq)]
 pub(super) struct CoverageBinding {
     pub(super) symbol: (u32, u32),
     primitive: bool,

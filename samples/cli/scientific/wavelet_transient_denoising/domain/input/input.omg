@@ -8,7 +8,7 @@ use {system}/console.omg;
 public data Reader { consumed: i32; }
 public data Number [copy] { valid: bool; value: f64; }
 
-machine character(reader: @mutable Reader) -> i32 reaches |process_authority|::StandardInput {
+machine character(reader: @mutable Reader) -> i32 blocks? terminates? reaches |process_authority|::StandardInput {
     transition reader.consumed >= 0 && reader.consumed < 4096 {
         true -> blocks? read(reader),
         _ -> -2

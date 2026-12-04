@@ -84,13 +84,13 @@ machine main(main: @mutable Main) blocks? terminates? reaches |process_exit|::Pr
         main.ties = 0 as + |numeric_policy|::Wrapping;
         transition main.length >= 12 { true -> blocks? score(main), _ -> blocks? track(main) }
     }
-    machine score(main: @mutable Main) crashes? Trap crashes? Trap crashes? Trap crashes? Trap terminates? blocks? {
+    machine score(main: @mutable Main) crashes? Trap crashes? Trap crashes? Trap crashes? Trap crashes? Trap crashes? Trap crashes? Trap crashes? Trap crashes? Trap terminates? blocks? {
         transition main.lag <= 8 {
             true -> blocks? calculate(main),
             _ -> blocks? classify(main)
         }
     }
-    machine calculate(main: @mutable Main) crashes? Trap crashes? Trap crashes? Trap crashes? Trap crashes? Trap crashes? Trap crashes? Trap crashes? Trap crashes? Trap crashes? Trap crashes? Trap terminates? blocks? {
+    machine calculate(main: @mutable Main) crashes? Trap crashes? Trap crashes? Trap crashes? Trap crashes? Trap crashes? Trap crashes? Trap crashes? Trap crashes? Trap crashes? Trap crashes? Trap crashes? Trap crashes? Trap crashes? Trap crashes? Trap crashes? Trap terminates? blocks? {
         main.sum = |scores|::lag_sum(@main.samples, main.length, main.lag);
         main.pairs = main.length - main.lag;
         |console|::Console::write("LAG "); |report|::number(main.lag);
