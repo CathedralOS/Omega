@@ -341,7 +341,11 @@ impl Program<'_> {
         Ok(())
     }
 
-    pub(super) fn source(&self, id: MachineId, record: StructuralTypeId) -> Checked<&RecordSource> {
+    pub(in crate::read) fn source(
+        &self,
+        id: MachineId,
+        record: StructuralTypeId,
+    ) -> Checked<&RecordSource> {
         terminal_check_tables::row(&self.record_sources, record, id, Construct::Machine)
     }
 

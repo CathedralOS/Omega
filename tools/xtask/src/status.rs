@@ -800,12 +800,12 @@ mod tests {
                     detail: "(exit 0)".to_owned(),
                 },
                 SampleRow {
-                    sample: "samples/cli/facts/core/length/invalid_local".to_owned(),
+                    sample: "samples/spec/language/length/invalid_local".to_owned(),
                     result: "fail".to_owned(),
                     detail: "error: cannot prove operation safety for `window`".to_owned(),
                 },
                 SampleRow {
-                    sample: "samples/cli/facts/core/length/local".to_owned(),
+                    sample: "samples/spec/language/length/local".to_owned(),
                     result: "rejected".to_owned(),
                     detail: String::new(),
                 },

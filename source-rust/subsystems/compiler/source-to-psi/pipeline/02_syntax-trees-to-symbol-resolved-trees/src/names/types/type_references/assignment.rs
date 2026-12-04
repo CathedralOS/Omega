@@ -929,14 +929,32 @@ pub(in crate::names) fn assign_type_reference_with_definitions(
                 definition_references,
             );
             if let FixedArrayLength::Expression(value) = fixed_array.length {
-                assign_type_reference_handle_symbol_with_context(
-                    symbols,
-                    child_type_references,
-                    type_constraints,
-                    local_type_parameters,
-                    value,
-                    definition_references,
-                );
+                // An extent names a value: a supplied argument such as `N` in
+                // `[u8; N]` after a callable alias expands is the const
+                // binder `N`, as if written there, never a type of that name.
+                if let TypeReference::Named { name, .. } = child_type_references.get(value) {
+                    let binders = if definition_references.contains(&name.source_span()) {
+                        &[][..]
+                    } else {
+                        local_type_parameters
+                    };
+                    let symbol = resolve_value_in_type_symbol(symbols, binders, name);
+                    if symbol.is_valid() {
+                        fixed_array.length = FixedArrayLength::ConstParameter {
+                            symbol,
+                            name: name.clone(),
+                        };
+                    }
+                } else {
+                    assign_type_reference_handle_symbol_with_context(
+                        symbols,
+                        child_type_references,
+                        type_constraints,
+                        local_type_parameters,
+                        value,
+                        definition_references,
+                    );
+                }
             }
             let from_definition = matches!(&fixed_array.length, crate::source_resolved::types::FixedArrayLength::ConstParameter { name, .. } if definition_references.contains(&name.source_span()));
             assign_fixed_array_length_symbol(

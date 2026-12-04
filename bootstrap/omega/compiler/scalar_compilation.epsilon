@@ -68,6 +68,7 @@ data OmegaStateInvocation {
     guard: i32;
     truth: i32;
     next: i32;
+    next_from_caller: i32;
     coordinate: i32;
     acknowledgements: i32;
 }
@@ -344,6 +345,7 @@ data OmegaScalarCompiler {
     // Declared and inferred effects share the blocking, Trap and Abort bits.
     state_effects: [i32; 16384];
     state_incoming: [i32; 16384];
+    state_outgoing: [i32; 16384];
     // 32,768 ordinary calls plus 16,384 transition arms.
     state_invocations: [OmegaStateInvocation; 49152];
     state_invocation_count: i32;
@@ -352,6 +354,7 @@ data OmegaScalarCompiler {
     // An omitted ceiling is -1; an authored ceiling records its first reach_members slot.
     reach_clauses: [i32; 16384];
     service_parents: OmegaServiceParents;
+    dependency_reach: ConstructionDependencyReach;
     reach_counts: [i32; 16384];
     reach_members: [i32; 16384];
     reach_member_count: i32;
@@ -1292,6 +1295,8 @@ machine OmegaScalarCompiler::retain_state_invocation(
         self.state_invocations[edge].guard = -1;
         self.state_invocations[edge].truth = 0;
         self.state_invocations[edge].next = self.state_incoming[target];
+        self.state_invocations[edge].next_from_caller = self.state_outgoing[caller];
+        self.state_outgoing[caller] = edge;
         self.state_invocations[edge].coordinate = coordinate;
         self.state_invocations[edge].acknowledgements = acknowledgements;
         self.state_incoming[target] = edge;
@@ -4374,6 +4379,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         self.stdin_calls[index] = -1;
         self.stdout_calls[index] = -1;
         self.state_incoming[index] = -1;
+        self.state_outgoing[index] = -1;
         self.inferred_index_bound[index] = 0;
         self.invocation_seen[index] = 0;
         self.state_crash_ceilings[index] = 0;
@@ -4410,6 +4416,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
             OmegaRootKind::Const -> non_machine_root(index + 1)
             OmegaRootKind::Domain -> incomplete(4, self.parser.domains[self.parser.roots[index].item_index].keyword_start)
             OmegaRootKind::InstructionEffect -> incomplete(4, self.parser.callable_signatures[self.parser.roots[index].item_index].start)
+            OmegaRootKind::TraitRefinement -> incomplete(4, self.parser.refinements[self.parser.roots[index].item_index].start)
             OmegaRootKind::Trait -> incomplete(4, self.parser.ordinary_traits[self.parser.roots[index].item_index].keyword.start)
             OmegaRootKind::BoundaryTrait -> incomplete(4, self.parser.boundary_traits[self.parser.roots[index].item_index].boundary_keyword.start)
             OmegaRootKind::Use -> incomplete(4, self.parser.uses[

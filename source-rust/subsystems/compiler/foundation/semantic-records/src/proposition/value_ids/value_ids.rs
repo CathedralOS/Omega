@@ -504,6 +504,7 @@ fn walk_iterative(
                             }
                             crate::ClauseOperand::Application { .. }
                             | crate::ClauseOperand::MathematicalApplication { .. }
+                            | crate::ClauseOperand::Construction { .. }
                             | crate::ClauseOperand::FloatMeaning(_) => {}
                         }
                     }

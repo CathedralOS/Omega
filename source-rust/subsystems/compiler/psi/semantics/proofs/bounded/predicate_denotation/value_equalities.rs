@@ -804,6 +804,15 @@ fn replace_unary_operand(original: &ScalarTerm, new_operand: ScalarTerm) -> Scal
             target_type: *target_type,
             operand,
         },
+        // A literal's bits are written in it, so they fold to that integer.
+        ScalarTerm::IeeeFloatBits { format, .. } => {
+            ScalarTerm::ieee_float_bits(*format, (*operand).clone()).unwrap_or(
+                ScalarTerm::IeeeFloatBits {
+                    format: *format,
+                    operand,
+                },
+            )
+        }
         _ => unreachable!("unary scalar term expected"),
     }
 }

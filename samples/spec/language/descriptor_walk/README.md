@@ -1,0 +1,14 @@
+# Descriptor walk
+
+Walk three firmware-style records stored in a field of caller-owned storage.
+The runtime `descriptor_size` determines each step; the shared `Desc` view
+reads the original byte buffer, and kinds 4 and 5 contribute 20 + 30 pages.
+the native/Psi comparison must report native and Terminal exit 50.
+
+Each nested helper receives its mutable storage loan and offset explicitly.
+Its own contract establishes the recast footprint; the loop transfers control
+with constant stack usage. Numeric conversion helpers called from fused states
+remain ordinary dependencies of their authored state owners.
+
+Development runs use the normal target-specific `omega packages update` package workflow
+before accepting the local standard library's program-entry binding.

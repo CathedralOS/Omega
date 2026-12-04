@@ -34,17 +34,11 @@ ensures to_bits(result) == bits
     value
 }
 public machine to_bits(value: f32) -> u32
-{
-    let view: @u32 = @value as @u32;
-    let bits: u32 = $view;
-    bits
-}
+ensures result == $(@value as @u32)
+{ $(@value as @u32) }
 public machine to_bits(value: f64) -> u64
-{
-    let view: @u64 = @value as @u64;
-    let bits: u64 = $view;
-    bits
-}
+ensures result == $(@value as @u64)
+{ $(@value as @u64) }
 
 public machine min<T>() -> T
 requires T == f32 || T == f64
@@ -205,7 +199,7 @@ requires T == f32
 
 public machine is_nan<T>(value: f32) -> bool
 requires T == f32
-ensures result == (value != value)
+ensures (result && value != value) || (!result && value == value)
 { value != value }
 
 public machine is_finite<T>(value: f32) -> bool
@@ -215,7 +209,8 @@ ensures result == (value > negative_infinity::<T>() && value < infinity::<T>())
 
 public machine is_signaling_nan<T>(value: f32) -> bool
 requires T == f32
-ensures result == (is_nan::<T>(value) && (to_bits(value) & 0x0040_0000u32) == 0u32)
+ensures (result && value != value && (to_bits(value) & 0x0040_0000u32) == 0u32)
+    || (!result && (value == value || (to_bits(value) & 0x0040_0000u32) != 0u32))
 { is_nan::<T>(value) && (to_bits(value) & 0x0040_0000u32) == 0u32 }
 
 public machine classify<T>(value: f32) -> Classification<u32>
@@ -279,7 +274,7 @@ requires T == f64
 
 public machine is_nan<T>(value: f64) -> bool
 requires T == f64
-ensures result == (value != value)
+ensures (result && value != value) || (!result && value == value)
 { value != value }
 
 public machine is_finite<T>(value: f64) -> bool
@@ -289,7 +284,8 @@ ensures result == (value > negative_infinity::<T>() && value < infinity::<T>())
 
 public machine is_signaling_nan<T>(value: f64) -> bool
 requires T == f64
-ensures result == (is_nan::<T>(value) && (to_bits(value) & 0x0008_0000_0000_0000u64) == 0u64)
+ensures (result && value != value && (to_bits(value) & 0x0008_0000_0000_0000u64) == 0u64)
+    || (!result && (value == value || (to_bits(value) & 0x0008_0000_0000_0000u64) != 0u64))
 { is_nan::<T>(value) && (to_bits(value) & 0x0008_0000_0000_0000u64) == 0u64 }
 
 public machine classify<T>(value: f64) -> Classification<u64>

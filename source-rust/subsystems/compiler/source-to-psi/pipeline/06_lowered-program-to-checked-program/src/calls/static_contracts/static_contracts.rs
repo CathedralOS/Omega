@@ -961,6 +961,26 @@ pub(crate) fn publish(elaboration: &mut Elaboration) -> Checked<()> {
             .content_guarantees
             .iter()
             .filter(|row| matches!(row, terminal_psi::BoundaryContentGuarantee::Conservation(_)));
+        let required_scalar_ensures: Vec<&semantic_vocabulary::Proposition> = question
+            .required
+            .proof
+            .ensures
+            .iter()
+            .map(|clause| &clause.proposition)
+            .filter(|row| {
+                !matches!(
+                    row,
+                    semantic_vocabulary::Proposition::ContentConservation(_)
+                )
+            })
+            .collect();
+        let scalar_ensures_match = boundary
+            .scalar_ensures
+            .iter()
+            .all(|clause| required_scalar_ensures.contains(&clause))
+            && required_scalar_ensures
+                .iter()
+                .all(|clause| boundary.scalar_ensures.contains(clause));
         if conservation.ne(&required_content)
             || boundary.parameter_order != question.required.parameter_order
             || boundary.scalar_parameters
@@ -972,18 +992,7 @@ pub(crate) fn publish(elaboration: &mut Elaboration) -> Checked<()> {
                     .collect::<Vec<_>>()
             || boundary.structural_parameters != question.required.structural_parameters
             || boundary.scalar_requires != question.required.proof.requires
-            || boundary.scalar_ensures.iter().ne(question
-                .required
-                .proof
-                .ensures
-                .iter()
-                .map(|clause| &clause.proposition)
-                .filter(|row| {
-                    !matches!(
-                        row,
-                        semantic_vocabulary::Proposition::ContentConservation(_)
-                    )
-                }))
+            || !scalar_ensures_match
             || boundary.membership_requires != question.required.proof.membership_requires
             || boundary.membership_ensures != question.required.proof.membership_ensures
             || boundary.crash_routes != question.required.proof.crash_routes

@@ -2348,7 +2348,7 @@ fn bounded_concat_keeps_its_original_room_a1_execution_oracle() {
     // both copies, every bound, and the Room A1/length-seven check stay intact.
     let source = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../../../../../samples/cli/probes/bounded_concat/main.omg"
+        "/../../../../../../samples/spec/language/bounded_concat/main.omg"
     ))
     .replace("machine entry_start()", "machine main()");
     let typed = observed_typed(&source);
