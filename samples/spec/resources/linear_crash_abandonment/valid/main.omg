@@ -1,0 +1,16 @@
+// Expected exit: 0
+// Fact: A crash Trap path abandons live linear values without cleanup, while every normal path must dispose them.
+data Ticket [linear] dropped by release { id: u32; }
+machine release(ticket: Ticket) { let Ticket { id as _ } = move ticket; }
+machine check_ticket(ticket: Ticket, ok: bool) crashes? Trap {
+    transition ok {
+        true -> finish(ticket),
+        false -> fail()
+    }
+    machine finish(t: Ticket) { release(t); }
+    machine fail() crashes Trap { crash Trap; }
+}
+machine main() crashes? Trap {
+    let t: Ticket = Ticket { id: 7 };
+    check_ticket(t, true);
+}

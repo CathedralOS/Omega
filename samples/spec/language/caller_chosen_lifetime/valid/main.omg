@@ -1,0 +1,15 @@
+// Expected exit: 0
+// Fact: A quoted byte literal satisfies any caller-chosen result lifetime.
+machine label<'name>(ignored: @u32) -> @'name [u8] {
+    transition $ignored == 1 {
+        true -> "ok",
+        false -> "ok"
+    }
+}
+machine main() crashes? Trap {
+    let x: u32 = 1;
+    let text: @[u8] = label(@x);
+    transition text.length == 2 && text[0] == 111 && text[1] == 107 { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}

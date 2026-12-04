@@ -1,0 +1,9 @@
+// Expected rejection: public machine guard omits crashes? Abort while calling halt() (crashes Abort).
+machine halt() crashes Abort { crash Abort; }
+public machine guard(ok: bool) {
+    transition ok { true -> done(), false -> halt() }
+    machine done() {}
+}
+machine main() crashes? Abort {
+    guard(true);
+}

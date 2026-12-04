@@ -236,9 +236,16 @@ impl Program<'_> {
             .record_parameter(receiver)
             .and_then(|binding| binding.account.members.get(position))
             .and_then(|member| {
+                // The member's signature names the binder's type arguments,
+                // which the current type scope supplies: a generic body
+                // applied at two types, such as `convert` at `Pair -> Frame`
+                // and `Frame -> Pair`, needs one instance at each.
                 member.instances.iter().find(|instance| {
                     self.symbols.get(instance.machine) == Some(&signature.symbol)
                         && instance.arguments == arguments
+                        && self
+                            .machine_context(instance.machine)
+                            .is_some_and(|row| *row.source_scope == *self.source_scope)
                 })
             })
         {

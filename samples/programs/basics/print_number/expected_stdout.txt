@@ -1,0 +1,4 @@
+print_number: summing [10..50] and printing the total as decimal text
+150
+PASS: the sum 150 printed above (exit 0)
+[press Enter to close]

@@ -1,21 +1,46 @@
 // Expected exit: 0
-// Fact: Atomic swap on Atomic<u32 in AtMost<100>> and Atomic<bool in AnyBool> preserve resident domain bounds.
+use {omega}/language/core/layout.omg;
+
 domain<const Bound: u32> u32::AtMost<Bound> requires self <= Bound;
-domain bool::AnyBool requires self == false || self == true;
-data Cell { value: Atomic<u32 in AtMost<100>>; flag: Atomic<bool in AnyBool>; }
-machine do_swap(cell: @Cell, next: u32 in AtMost<100>) -> u32 {
-    let prior: u32 in AtMost<100> = cell.value.swap(next, NoOrdering);
-    prior as -AtMost<100>
+domain bool::FalseOnly requires self == false;
+data Cells { level: Atomic<u32 in AtMost<100>>; flag: Atomic<bool in FalseOnly>; }
+
+machine swap_level(level: @Atomic<u32 in AtMost<100>>, next: u32 in AtMost<100>) -> u32 {
+    let previous: u32 in AtMost<100> = level.swap(next, NoOrdering);
+    previous as -AtMost<100>
 }
+
+machine exchange_level(level: @Atomic<u32 in AtMost<100>>,
+                       expected: u32 in AtMost<100>, next: u32 in AtMost<100>)
+    -> |layout|::AtomicCompareExchangeOutcome<u32 in AtMost<100>> {
+    let outcome: |layout|::AtomicCompareExchangeOutcome<u32 in AtMost<100>> =
+        level.compare_exchange(expected, next, ReceivePublish, Receive);
+    outcome
+}
+
 machine main() crashes? Trap {
-    let cell: Cell;
-    cell.value.store(10 as +AtMost<100>, NoOrdering);
-    cell.flag.store(true as +AnyBool, NoOrdering);
-    let prior: u32 = do_swap(@cell, 42 as +AtMost<100>);
-    let now: u32 = cell.value.load(NoOrdering) as -AtMost<100>;
-    let ok: bool = cell.flag.load(NoOrdering) as -AnyBool;
-    let slack: u32 = 100 - now;
-    transition prior == 10 && now == 42 && slack == 58 && ok { true -> done(), _ -> bad() }
+    let cells: Cells;
+    cells.level.store(10 as +AtMost<100>, NoOrdering);
+    let previous: u32 = swap_level(@cells.level, 42 as +AtMost<100>);
+
+    let matched: |layout|::AtomicCompareExchangeOutcome<u32 in AtMost<100>> =
+        exchange_level(@cells.level, 42 as +AtMost<100>, 73 as +AtMost<100>);
+    let exchanged: bool = match matched {
+        |layout|::AtomicCompareExchangeOutcome::Exchanged -> true,
+        |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> false
+    };
+    let missed: |layout|::AtomicCompareExchangeOutcome<u32 in AtMost<100>> =
+        exchange_level(@cells.level, 42 as +AtMost<100>, 99 as +AtMost<100>);
+    let saw_resident: bool = match missed {
+        |layout|::AtomicCompareExchangeOutcome::Exchanged -> false,
+        |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> (observed as -AtMost<100>) == 73
+    };
+    let current: u32 = cells.level.load(Receive) as -AtMost<100>;
+    cells.flag.store(false as +FalseOnly, NoOrdering);
+    let flag: bool = cells.flag.load(NoOrdering) as -FalseOnly;
+    transition previous == 10 && exchanged && saw_resident && current == 73 && !flag {
+        true -> done(), _ -> bad()
+    }
     machine done() {}
     machine bad() crashes Trap { crash Trap; }
 }

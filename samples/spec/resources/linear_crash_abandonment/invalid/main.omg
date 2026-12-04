@@ -1,0 +1,10 @@
+// Expected rejection: normal return path leaks linear Ticket without calling release.
+data Ticket [linear] dropped by release { id: u32; }
+machine release(ticket: Ticket) { _ = ticket.id; }
+machine leak_ticket(ticket: Ticket) {
+    _ = ticket.id;
+}
+machine main() {
+    let t: Ticket = Ticket { id: 7 };
+    leak_ticket(t);
+}

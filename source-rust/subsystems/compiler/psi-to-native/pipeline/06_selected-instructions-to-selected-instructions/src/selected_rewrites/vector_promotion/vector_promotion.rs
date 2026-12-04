@@ -1593,12 +1593,24 @@ fn promote_function(
     // ensuring every VirtualRegisterOrigin instruction still exists before renumber_function.
     prune_dead_metadata(function);
 
-    // Late vzeroupper placement (x86-64 only): if any surviving VirtualRegister uses VECTOR256,
-    // clear upper YMM halves immediately before every call and every Return terminator.
+    // Late vzeroupper placement (x86-64 only): if any surviving VirtualRegister uses VECTOR256
+    // or any fused AVX2 YMM instruction (vdot*/vstepup*/vsincdot2*) is present, clear upper YMM
+    // halves immediately before every call and every Return terminator.
     insert_late_vzeroupper(function, environment, keys);
 
     renumber_function(function);
     Ok(())
+}
+
+fn is_fused_avx2_ymm_instruction(kind: &SelectedInstructionKind) -> bool {
+    matches!(
+        kind,
+        SelectedInstructionKind::PackedDot1F32x8
+            | SelectedInstructionKind::PackedDot1F32x64
+            | SelectedInstructionKind::PackedDot4F32x1024x2048
+            | SelectedInstructionKind::PackedStepUpF32x64
+            | SelectedInstructionKind::PackedSincDot2F32x8
+    )
 }
 
 fn insert_late_vzeroupper(
@@ -1623,11 +1635,17 @@ fn insert_late_vzeroupper(
     else {
         return false;
     };
-    if !function
+    let uses_ymm = function
         .virtual_registers
         .iter()
         .any(|vr| vr.class == vec256_class)
-    {
+        || function.blocks.iter().any(|block| {
+            block
+                .instructions
+                .iter()
+                .any(|inst| is_fused_avx2_ymm_instruction(&inst.kind))
+        });
+    if !uses_ymm {
         return false;
     }
 

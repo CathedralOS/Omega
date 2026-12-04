@@ -1,0 +1,11 @@
+// Expected exit: 0
+// Fact: A terminates? generic wrapper terminates when instantiated with a terminating callback.
+data Step = machine(value: u32) -> u32 requires value <= 42 reaches none terminates?;
+machine apply<const F: Step>(value: u32) -> u32 requires value <= 42 terminates? { F(value) }
+machine done_step(value: u32) -> u32 requires value <= 42 { value }
+machine main() crashes? Trap {
+    let v: u32 = apply::<done_step>(42);
+    transition v == 42 { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}

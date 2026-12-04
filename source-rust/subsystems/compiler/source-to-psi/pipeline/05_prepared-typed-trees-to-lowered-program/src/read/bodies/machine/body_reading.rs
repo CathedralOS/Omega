@@ -451,6 +451,12 @@ impl<'t> Program<'t> {
                     statement
                 }
                 StatementNode::LocalData(local) => {
+                    let checks =
+                        self.type_const_argument_checks(id, &slots, local)
+                            .map_err(|refusal| {
+                                self.read_failure_at(refusal, local.symbol, "the local binding")
+                            })?;
+                    body.extend(checks);
                     let (slot, statement) = self.local(id, &slots, local).map_err(|refusal| {
                         self.read_failure_at(refusal, local.symbol, "the local binding")
                     })?;

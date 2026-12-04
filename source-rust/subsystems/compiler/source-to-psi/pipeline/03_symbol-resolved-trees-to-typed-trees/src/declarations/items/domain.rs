@@ -13,6 +13,31 @@ pub(crate) fn lower_domain_definition(
     lowerer: &mut Lowerer,
     domain: &resolved::domain::DomainDefinition,
 ) -> Result<typed::domain::DomainDefinition, Diagnostic> {
+    if domain.classification == Some(language_core::DomainClassification::ProgressProfile) {
+        if domain.alias.is_some() {
+            return Err(Diagnostic::error(format!(
+                "progress profile domain `{}` cannot be a domain alias",
+                domain.name.as_str()
+            ))
+            .with_source_span(domain.name.source_span()));
+        }
+        if domain.predicate_presence != language_core::DomainPredicatePresence::Absent
+            || !lowerer.source_trees.proof_facts(domain.facts).is_empty()
+        {
+            return Err(Diagnostic::error(format!(
+                "progress profile domain `{}` must be predicate-free",
+                domain.name.as_str()
+            ))
+            .with_source_span(domain.name.source_span()));
+        }
+        if domain.access_policy.is_none() {
+            return Err(Diagnostic::error(format!(
+                "progress profile domain `{}` must declare establishment routes in an access policy",
+                domain.name.as_str()
+            ))
+            .with_source_span(domain.name.source_span()));
+        }
+    }
     let facts = lower_proof_facts(lowerer, domain.facts)?;
     let alias = if let Some(alias) = domain.alias.as_ref() {
         let constituents = alias

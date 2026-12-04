@@ -1,0 +1,8 @@
+// Expected rejection: bare suspends (Must) requires a Must callee, not a May (suspends?) callee.
+machine maybe_wait(x: u32) -> u32 requires x < 100 suspends? { x + 1 }
+machine main() crashes? Trap suspends? {
+    let v: u32 = suspends maybe_wait(41);
+    transition v == 42 { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}

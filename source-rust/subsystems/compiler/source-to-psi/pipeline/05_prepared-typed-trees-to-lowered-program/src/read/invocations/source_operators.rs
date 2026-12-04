@@ -628,6 +628,7 @@ impl Program<'_> {
             _ => return Ok(()),
         };
         let mut pending = false;
+        let mut saw_operator_selection = false;
         for occurrence in typed
             .expression_table
             .authored_selection_occurrences(expression)
@@ -643,6 +644,7 @@ impl Program<'_> {
             if selection.kind() != Kind::Operator {
                 continue;
             }
+            saw_operator_selection = true;
             match selection.target() {
                 Target::LateBound(Binding::CheckedOperator) => pending = true,
                 Target::Intrinsic(Intrinsic::BuiltinOperator) => {}
@@ -661,6 +663,14 @@ impl Program<'_> {
                     )));
                 }
             }
+        }
+        if !saw_operator_selection {
+            if !known_intrinsic {
+                return Err(refuse(format!(
+                    "completed operator {expression:?} lost its authored operator selection"
+                )));
+            }
+            return Ok(());
         }
         if !pending {
             return Ok(());

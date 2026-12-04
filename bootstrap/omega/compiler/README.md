@@ -222,10 +222,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,913,570 bytes with SHA-256
-`4020a7cf6b31d80f797efe75c9abb9f4dbdcb575b9a64013b7a3aa1ba42cec7b`.
+The manifest materializes 1,916,613 bytes with SHA-256
+`a4e7f12ad286131edc00ea61955d5378726bc23aea9e57eb7661adc3db07defe`.
 The manifest itself is 12,486 bytes, SHA-256
-`dad96c2b027d16cb79630ce96866b9590c084828c664bcd05799e0e5a6f47020`;
+`d08d3e8a5c366f72c05eb833bccd21e203713958955dfb38f0c0590035d271e0`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -1459,14 +1459,14 @@ without a decoded-byte mirror. Float nodes retain the decimal spelling and its o
 rejection. Floating-point value checking and emission are still incomplete.
 Assignment values, local initializers, ordinary
 call arguments, and transition subjects share one bounded precedence reducer
-over `||`, `&&`, equality, comparison, single-domain contextual `in`, `|`, `^`,
-`&`, `<<`, `>>`, `+`, `-`, `*`, `/`, and `%`. Every ordinary operator
-materializes a source-ordered binary node without evaluation or type guessing;
-membership retains its value and domain path directly in the tagged expression
-row. Domain composition after `in` remains parser-incomplete and cannot fall
-through to the integer bitwise lane. Once formed, an unparenthesized membership
-may continue only into comparison, equality, or logical tiers; grouping is
-required before a tighter operator can apply to its Boolean result.
+over `||`, `&&`, equality, comparison, contextual `in`, `|`, `^`,
+`&`, `<<`, `>>`, `+`, `-`, `*`, `/`, and `%`. Each ordinary operator
+produces a binary syntax node. In `pick() in A | B & Rules::C`, the parser
+records one call and three membership tests. Each test names its domain path
+and refers to the same call node. The parser joins the tests in source order,
+first taking the union with `B`, then the intersection with `Rules::C`.
+An unparenthesized membership may continue into comparison, equality, or
+logical operators. A tighter operator requires grouping the Boolean result.
 Parentheses delimit reduction frames and preserve their exact transient source
 extent without manufacturing a group syntax node. A call on a parenthesized
 value, such as `(input.at)(input.state, n)` in core's Cauchy library, retains

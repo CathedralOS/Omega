@@ -1,0 +1,11 @@
+// Expected exit: 0
+// Fact: A shared borrow of caller storage remains valid across a suspends? call.
+machine park_read(v: @u32) -> u32 requires $v < 100 suspends? { $v + 1 }
+machine main() crashes? Trap suspends? {
+    let value: u32 = 41;
+    let view: @u32 = @value;
+    let observed: u32 = suspends? park_read(view);
+    transition observed == 42 && $view == 41 { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}
