@@ -65,6 +65,7 @@ def observation_kind(data):
 class Route:
     def __init__(self, args, work, shared=None, *, expect_rejection=False):
         self.args = args
+        self.live_pairs = getattr(args, "live_pairs", False)
         self.work = work
         self.steps = []
         self.backends = {}
@@ -129,7 +130,7 @@ class Route:
         build = self.args.gamma_build or self.work / "cold"
         if self.args.gamma_build:
             def check_build():
-                if (build / "compiler.gamma").read_bytes() != gamma_backend_source(self.target(host)):
+                if (build / "compiler.gamma").read_bytes() != self.gamma_source(host):
                     raise ValueError(f"{build}: Gamma compiler source differs from the selected host and checkout")
                 compiler = build / "gamma-compiler"
                 if not os.access(compiler, os.X_OK):
@@ -139,7 +140,10 @@ class Route:
             self.stage(f"reuse {host} cold build at {build}", check_build)
         else:
             launcher = ROOT / "tests/bootstrap/linux_x86_64/bootstrap"
-            command = [launcher, *(["--alpha"] if host == "alpha" else []), ROOT, build]
+            options = ["--alpha"] if host == "alpha" else []
+            if host == "native" and self.live_pairs:
+                options.append("--live-pairs")
+            command = [launcher, *options, ROOT, build]
             self.stage(f"cold-build the {host} Gamma compiler from Alpha and Beta",
                        lambda: invoke(command, b"", self.args.seconds))
         self.host = Program(build / "gamma-compiler")
@@ -147,6 +151,10 @@ class Route:
     @staticmethod
     def target(mode):
         return {"alpha": "alpha", "native": "linux"}[mode]
+
+    def gamma_source(self, mode):
+        target = "linux-live" if mode == "native" and self.live_pairs else self.target(mode)
+        return gamma_backend_source(target)
 
     def image(self, name, target, compiler, source):
         artifact = self.run(name + (".tape" if target == "alpha" else ".elf"),
@@ -164,7 +172,7 @@ class Route:
             return self.host
         if target not in self.backends:
             source = self.file(f"gamma-to-{target}.gamma", f"select the {target} Gamma backend",
-                               lambda: gamma_backend_source(self.target(target)))
+                               lambda: self.gamma_source(target))
             self.backends[target] = self.on_gamma(f"gamma-to-{target}", source)
         return self.backends[target]
 
@@ -312,6 +320,8 @@ def execute_route(route, guest, stdin, expected, verbose):
     uses_delta_interpreter = (args.delta == "interpret" or
                               (args.epsilon == "interpret" and route.epsilon_interpreter == "delta"))
     report = {"gamma": args.gamma, "delta": args.delta, "epsilon": args.epsilon, "profile": args.profile,
+              "native_pair_storage": ("live" if route.live_pairs else "cumulative")
+                                     if "native" in (args.gamma, args.delta, args.epsilon) else None,
               "delta_interpreter": args.delta_interpreter if uses_delta_interpreter else None,
               "epsilon_interpreter": route.epsilon_interpreter if args.epsilon == "interpret" else None,
               "source_sha256": sha256(guest).hexdigest(), "stdin_sha256": sha256(stdin).hexdigest(),
@@ -370,6 +380,8 @@ def main():
                         help="evaluate Epsilon source directly or compile it and interpret the resulting Delta")
     parser.add_argument("--delta-interpreter", choices=("direct", "gamma"), default="direct",
                         help="interpret checked Delta directly or translate it to Gamma and interpret that source")
+    parser.add_argument("--live-pairs", action="store_true",
+                        help="use bounded live pair storage for each Linux native Gamma target")
     parser.add_argument("--gamma-build", type=Path, help="reuse the selected Alpha or native cold build")
     parser.add_argument("--reuse-stages", action="store_true",
                         help="share intermediate outputs of identical invocations within this matrix")
