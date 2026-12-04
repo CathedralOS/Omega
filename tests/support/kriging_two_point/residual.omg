@@ -1,0 +1,88 @@
+use stream.omg;
+use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/numeric_policy/numeric_policy.omg as policy;
+
+data Decimal {
+    digit: bool;
+    point: bool;
+    negative: bool;
+    nonzero: bool;
+    power_of_ten: bool;
+    order: i64 in |policy|::Saturating;
+}
+
+// Compare the decimal token directly with 1e-9. At order -9 only the
+// mantissa 1 followed entirely by zeros is on the inclusive boundary.
+public machine read(separator: i32) -> i32 reaches |process|::StandardInput blocks? terminates? {
+    let mutable value: Decimal;
+    transition |stream|::horizontal(separator) {
+        true -> blocks? sign(@mutable value, blocks? |stream|::skip_space(separator)),
+        false -> -3
+    }
+    machine sign(value: @mutable Decimal, byte: i32) -> i32 blocks? terminates? {
+        value.negative = byte == 45;
+        transition byte == 45 || byte == 43 {
+            true -> blocks? mantissa(value, blocks? |stream|::next()),
+            false -> blocks? mantissa(value, byte)
+        }
+    }
+    machine mantissa(value: @mutable Decimal, byte: i32) -> i32 blocks? terminates? {
+        transition {
+            byte >= 48 && byte <= 57 -> blocks? digit(value, byte),
+            byte == 46 && !value.point -> blocks? point(value),
+            (byte == 101 || byte == 69) && value.digit -> blocks? exponent_sign(value, blocks? |stream|::next()),
+            _ -> finish(value, byte, 0)
+        }
+    }
+    machine digit(value: @mutable Decimal, byte: i32) -> i32 blocks? terminates? {
+        value.digit = true;
+        transition {
+            !value.nonzero && value.point -> blocks? shift(value, byte, -1),
+            value.nonzero && !value.point -> blocks? shift(value, byte, 1),
+            _ -> blocks? classify(value, byte)
+        }
+    }
+    machine shift(value: @mutable Decimal, byte: i32, change: i64) -> i32 blocks? terminates? {
+        value.order = value.order + (change as + |policy|::Saturating);
+        transition { _ -> blocks? classify(value, byte) }
+    }
+    machine classify(value: @mutable Decimal, byte: i32) -> i32 blocks? terminates? {
+        transition byte != 48 {
+            true -> blocks? significant(value, byte),
+            false -> blocks? mantissa(value, blocks? |stream|::next())
+        }
+    }
+    machine significant(value: @mutable Decimal, byte: i32) -> i32 blocks? terminates? {
+        value.power_of_ten = !value.nonzero && byte == 49;
+        value.nonzero = true;
+        transition { _ -> blocks? mantissa(value, blocks? |stream|::next()) }
+    }
+    machine point(value: @mutable Decimal) -> i32 blocks? terminates? {
+        value.point = true;
+        transition { _ -> blocks? mantissa(value, blocks? |stream|::next()) }
+    }
+    machine exponent_sign(value: @Decimal, byte: i32) -> i32 blocks? terminates? {
+        transition {
+            byte == 43 || byte == 45 -> blocks? exponent(value, blocks? |stream|::next(), byte == 45, false, 0 as + |policy|::Saturating),
+            _ -> blocks? exponent(value, byte, false, false, 0 as + |policy|::Saturating)
+        }
+    }
+    machine exponent(value: @Decimal, byte: i32, negative: bool, seen: bool, magnitude: i64 in |policy|::Saturating) -> i32
+    blocks? terminates? {
+        transition {
+            byte >= 48 && byte <= 57 -> blocks? exponent(value, blocks? |stream|::next(), negative, true, magnitude * 10 + ((byte as i64) as + |policy|::Saturating) - 48),
+            !seen -> -3,
+            negative -> finish(value, byte, (0 - magnitude) as - |policy|::Saturating),
+            _ -> finish(value, byte, magnitude as - |policy|::Saturating)
+        }
+    }
+    machine finish(value: @Decimal, byte: i32, exponent: i64) -> i32 {
+        let order: i64 in |policy|::Saturating = value.order + (exponent as + |policy|::Saturating);
+        transition {
+            !value.digit -> -3,
+            !value.nonzero -> byte,
+            !value.negative && (order < -9 || (order == -9 && value.power_of_ten)) -> byte,
+            _ -> -3
+        }
+    }
+}

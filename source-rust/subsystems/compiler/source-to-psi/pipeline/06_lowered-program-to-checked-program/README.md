@@ -538,6 +538,13 @@ requirement, a selected implementation, a Build selection and a machine stage
 04 generated. Nothing is assumed around a call cycle, because a summary is in
 no contract before it is proved.
 
+Input inference also states the case a sum input holds. A nested state
+that reads a payload of its `Slot` input needs `chosen in Slot::Present` the
+way it needs a scalar's bound, and no scalar name carries a case. Each
+arrival states a case of a formal when the caller's storage decides it and
+the callee's entry names it (`held_cases` in `entry_inputs.rs`); an arrival
+that passes another case then fails the joined requirement.
+
 Not served: a result that is not a scalar; what a helper stores through a
 borrowed formal; a fact that names `result` inside a term
 (`result + 1 <= n`), which a return's guarantee does not substitute; and one
@@ -1414,6 +1421,12 @@ zero when its dividend expands over exact add, subtract, multiply, widen and
 exact cast into a polynomial whose every coefficient is divisible by that
 divisor (`multiple_remainder_bound`), resting on the provisional kernel rule
 `IntegerMultipleRemainder`.
+
+A bitwise and or or with a nonnegative literal takes a bound from both bounds
+of its operand together (`bitwise_within_prefix`): values between two
+nonnegative literals share their high bits and the operation keeps them, so
+`112 <= raw <= 127` gives `48 <= raw & 63 <= 63`. This rests on the
+provisional kernel rule `IntegerBitwiseLiteralWithinPrefix`.
 
 `verify_obligation` then decides the whole certificate against the reconstructed
 goal, assumptions and axioms. Search alone supplies no acceptance: a certificate

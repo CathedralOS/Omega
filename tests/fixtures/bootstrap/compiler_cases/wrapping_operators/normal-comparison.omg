@@ -1,0 +1,1 @@
+machine main()->u8{match 0u32 -% 1u32 > 5u32 {true->42,_->7}}

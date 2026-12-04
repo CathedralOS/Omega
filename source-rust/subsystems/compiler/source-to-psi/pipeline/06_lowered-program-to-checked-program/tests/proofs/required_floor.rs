@@ -646,6 +646,140 @@ machine main() {{ _ = bounded(-10i257, {divisor}i257); }}"
 }
 
 #[test]
+fn a_wide_runtime_divisor_keeps_remainder_contracts_in_the_floor() {
+    let one = bignum::BigInt::from_u64(1);
+    let unit = one.shl_bits(128);
+    let near = unit.shl_bits(1);
+    let far = near.add(&unit);
+    for (lower, upper) in [(near.clone(), far.clone()), (far.negate(), near.negate())] {
+        let program = |bound| {
+            format!(
+                "machine bounded(value: i257, divisor: i257) -> i257
+requires {min_value}i257 <= value
+requires value <= {max_value}i257
+requires {lower}i257 <= divisor
+requires divisor <= {upper}i257
+ensures result <= {bound}i257
+{{ value % divisor }}
+machine main() {{ _ = bounded({input}i257, {lower}i257); }}",
+                min_value = unit.shl_bits(2),
+                max_value = far.shl_bits(1),
+                input = near.add(&far),
+            )
+        };
+        let maximum = far.sub(&one);
+        Program::of(&program(maximum.clone()))
+            .judged_floor_only()
+            .accepted();
+        let refusal = Program::of(&program(maximum.sub(&one)))
+            .judged_floor_only()
+            .rejected();
+        assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
+        assert!(
+            refusal.unproved[0].starts_with("NormalGuarantee"),
+            "{refusal:?}"
+        );
+    }
+}
+
+#[test]
+fn a_computed_limit_bounds_a_value_with_a_wide_offset() {
+    let one = bignum::BigInt::from_u64(1);
+    let offset = one.shl_bits(128);
+    let mask = offset.shl_bits(1).sub(&one);
+    for subtract in [false, true] {
+        let (operator, safety, bound) = if subtract {
+            ("-", format!("{offset}u257 <= x"), mask.add(&offset))
+        } else {
+            (
+                "+",
+                format!("x <= {}u257", one.shl_bits(256)),
+                mask.sub(&offset),
+            )
+        };
+        let program = |guarantee| {
+            format!(
+                "machine bounded(x: u257, y: u257) -> u257
+requires {safety}
+requires y <= {mask}u257
+requires x {operator} {offset}u257 <= (y | {mask}u257)
+ensures result <= {guarantee}u257
+{{ x }}
+machine main() {{ _ = bounded({bound}u257, 0u257); }}"
+            )
+        };
+        Program::of(&program(bound.clone()))
+            .judged_floor_only()
+            .accepted();
+        let refusal = Program::of(&program(bound.sub(&one)))
+            .judged_floor_only()
+            .rejected();
+        assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
+        assert!(
+            refusal.unproved[0].starts_with("NormalGuarantee"),
+            "{refusal:?}"
+        );
+    }
+}
+
+#[test]
+fn a_computed_wide_bound_reaches_a_borrowed_member() {
+    let one = bignum::BigInt::from_u64(1);
+    let mask = one.shl_bits(129).sub(&one);
+    let program = |maximum| {
+        format!(
+            "data Packet [copy] {{ value: u257; }}
+machine bounded(p: @Packet, x: u257) -> u257
+requires x <= {mask}u257
+requires p.value <= (x | {mask}u257)
+ensures result <= {maximum}u257
+{{ p.value }}
+machine main() {{
+    let p: Packet = Packet {{ value: {mask}u257 }};
+    _ = bounded(@p, 0u257);
+}}"
+        )
+    };
+    Program::of(&program(mask.clone()))
+        .judged_floor_only()
+        .accepted();
+    let refusal = Program::of(&program(mask.sub(&one)))
+        .judged_floor_only()
+        .rejected();
+    assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
+    assert!(
+        refusal.unproved[0].starts_with("NormalGuarantee"),
+        "{refusal:?}"
+    );
+}
+
+#[test]
+fn a_wide_or_mask_preserves_the_result_bound() {
+    let one = bignum::BigInt::from_u64(1);
+    let mask = one.shl_bits(129).sub(&one);
+    let program = |maximum| {
+        format!(
+            "machine bounded(x: u257) -> u257
+requires x <= {mask}u257
+ensures result <= {maximum}u257
+{{ x | {mask}u257 }}
+machine main() {{ _ = bounded(0u257); }}"
+        )
+    };
+    Program::of(&program(mask.clone()))
+        .judged_floor_only()
+        .accepted();
+    let refusal = Program::of(&program(mask.sub(&one)))
+        .judged_floor_only()
+        .rejected();
+    assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
+    assert!(
+        refusal.unproved[0].starts_with("NormalGuarantee"),
+        "{refusal:?}"
+    );
+}
+
+#[test]
 fn wide_right_shift_maps_the_operands_upper_bound() {
     let source = "machine half(x: u257, limit: u257) -> u257
 requires x <= limit

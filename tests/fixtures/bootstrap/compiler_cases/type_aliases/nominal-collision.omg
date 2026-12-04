@@ -1,0 +1,1 @@
+data Same{value:u8;}data Same=u8;machine main()->u8{42}

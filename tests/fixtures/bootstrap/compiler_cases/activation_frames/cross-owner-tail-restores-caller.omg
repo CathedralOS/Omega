@@ -1,0 +1,8 @@
+data Cell { value:u8; }
+        machine last(value:u8)->u8 {value}
+        machine first(value:u8)->u8 { transition { _ -> last(value) } }
+        machine main()->u8 terminates? {
+            let mutable cell:Cell; cell.value=42;
+            let seen:u8=first(7);
+            match seen==7 {true->cell.value, _->0}
+        }

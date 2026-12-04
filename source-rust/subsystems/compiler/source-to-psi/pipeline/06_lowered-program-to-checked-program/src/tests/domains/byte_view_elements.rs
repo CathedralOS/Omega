@@ -1222,10 +1222,11 @@ fn a_byte_store_needs_mutable_access_and_its_own_index_bound() {
     ] {
         assert_eq!(verdict(program), "rejected", "{program}");
     }
+    // Writing through a shared view is an access error, not a gap.
+    // Writing through a shared view is an access error, not a gap.
     assert_eq!(
         verdict("machine build_entry(bytes: @[u8]) requires bytes.length > 0 { bytes[0] = 42; }"),
-        "statement store through a byte view without mutable access while reading the body of \
-         `build_entry`"
+        "rejected"
     );
     assert_eq!(
         verdict(

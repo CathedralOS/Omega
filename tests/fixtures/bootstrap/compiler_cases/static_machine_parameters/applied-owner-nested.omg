@@ -1,0 +1,1 @@
+machine read()->u8{42} machine id(x:u8)->u8{x} machine main()->u8{id(Missing::<u8>::read())}

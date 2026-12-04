@@ -190,7 +190,7 @@ fn walk_endpoint_steps(
                 if current_is_lower {
                     BigInt::zero()
                 } else {
-                    BigInt::from_i128(*mask)
+                    mask.clone()
                 }
             }
             CheckedIntegerEndpointStep::BitwiseOrLiteralImage(literal) => {
@@ -199,9 +199,7 @@ fn walk_endpoint_steps(
                 } else if mapped.is_negative() {
                     BigInt::from_i64(-1)
                 } else {
-                    let width = mapped
-                        .bit_length()
-                        .max(BigInt::from_i128(*literal).bit_length());
+                    let width = mapped.bit_length().max(literal.bit_length());
                     let one = BigInt::from_i64(1);
                     one.shl_bits(width).sub(&one)
                 }
@@ -280,6 +278,9 @@ fn map_integer_affine_bound_with_remainder_policy(
         BoundRoute::DirectDivision => return map_direct_division_bound(form, root_bound),
         BoundRoute::DirectShift => return map_direct_shift_bound(form, root_bound),
         BoundRoute::Chain => {}
+    }
+    if super::bitwise_prefix::applies(form, root_bound) {
+        return super::bitwise_prefix::map(form, root_bound);
     }
     let ChainRootBound {
         strict,

@@ -1,0 +1,17 @@
+u64	exit	42
+zero	exit	42
+u32-nested	exit	42
+two-files	exit	42
+cross-package-cycle	refuse	2
+entry-reassigned	refuse	2
+different-argument-decreases	refuse	2
+duplicate-rank	refuse	2
+signed-carrier	refuse	2
+equal-self	refuse	2
+zero-step	refuse	2
+wrong-subject	refuse	2
+underflow	refuse	2
+mixed-opt-out	refuse	2
+wrong-view	refuse	2
+stalled-subcycle	refuse	2
+non-tail	refuse	2

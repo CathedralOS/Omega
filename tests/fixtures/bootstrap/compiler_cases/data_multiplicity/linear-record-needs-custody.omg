@@ -1,0 +1,1 @@
+data Receipt [linear]{byte:u8;} machine main()->u8{42}

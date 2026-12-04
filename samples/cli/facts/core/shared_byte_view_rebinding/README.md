@@ -44,3 +44,13 @@ oracle are unchanged. The entry wrapper and each implementation check a tag
 Linux x86-64 native and Terminal Psi agreement for the positive and source
 rejection for the twin; the other hosted targets keep their authored rows,
 unexecuted here.
+
+## Open owner question
+
+Each positive assigns `replacement` to `selected`, and the two parameters carry
+different elided lifetimes. Whether a binding may hold views of two unrelated
+input lifetimes is [owner question 8](../../../../../OWNER_QUESTIONS.md#open-questions).
+Until it is ruled, the compiler refuses all 18 programs at that assignment with
+"nothing relates two lifetimes of one machine". With one shared lifetime binder
+the positive runs (Psi exit 0) and the write twin is refused with
+"requires mutable source access".

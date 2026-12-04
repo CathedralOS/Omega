@@ -14,7 +14,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import compiled
-import packed_tape
+import packed_tape_reference
 
 
 def digest(data):
@@ -40,7 +40,7 @@ def large_tape_control(work, compiler, seconds):
     tape = work / "large.tape"
     status, program = compiled.execute(compiler, guest, seconds)
     assert status == 0 and 0 < len(program) <= 16_777_212
-    expanded, _, _ = packed_tape.inspect(program)
+    expanded, _, _ = packed_tape_reference.inspect(program)
     assert expanded > 16_777_212, "large control fits in the ordinary stamp"
     tape.write_bytes(program)
     executable = work / "large"

@@ -702,6 +702,9 @@ pub(crate) fn assess_target_supply(
         {
             continue;
         }
+        if terminal_semantics::hosted_program_launcher(module, row).is_some() {
+            continue;
+        }
         if !super::boundary_leaf_key(&module.identities, row.kind, declaration)
             .is_some_and(|key| known.binary_search(&key).is_ok())
         {

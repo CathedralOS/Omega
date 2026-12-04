@@ -1,0 +1,4 @@
+machine main()->u8 {
+        match false {true->{let result:u8=0;result},_->next()}
+        machine next()->u8 {42}
+    }

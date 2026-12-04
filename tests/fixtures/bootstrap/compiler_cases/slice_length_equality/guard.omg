@@ -1,0 +1,10 @@
+
+machine pick(data:@[u8],size:u64,index:u64)->u8
+requires size==data.length,index<size { data[index] }
+
+machine relay(a:@[u8],b:@[u8],n:u64,i:u64)->u8 {
+    transition n==a.length && i<n {
+        true -> pick(a,n,i), _ -> 7
+    }
+}
+machine main()->u8 {relay("12*","",3,2)}

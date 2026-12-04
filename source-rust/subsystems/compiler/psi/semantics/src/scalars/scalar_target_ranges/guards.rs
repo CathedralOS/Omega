@@ -267,6 +267,97 @@ impl GroundRange<'_, '_, '_> {
                 guards.push(predicate);
             }
         }
+        guards.extend(self.merge_guards(block, branches));
+        guards
+    }
+
+    /// A block several edges enter is reached along one of them, so it
+    /// holds the disjunction of what each entering path established. A
+    /// conjunction guard's refused arm is such a block: each operand's
+    /// false edge enters it. An entering path with no exact condition
+    /// leaves the merge unguarded.
+    fn merge_guards(&mut self, block: BlockId, branches: &[Branch]) -> Vec<Proposition> {
+        let machine = self.index.machine();
+        let mut guards = Vec::new();
+        for merge in &machine.blocks {
+            if merge.id == machine.entry
+                || !self
+                    .tree()
+                    .is_some_and(|tree| tree.dominates(merge.id, block))
+            {
+                continue;
+            }
+            let entering = machine
+                .blocks
+                .iter()
+                .filter(|source| {
+                    source
+                        .terminator
+                        .successor_edges()
+                        .iter()
+                        .any(|(_, target)| *target == merge.id)
+                })
+                .collect::<Vec<_>>();
+            let edges = entering
+                .iter()
+                .flat_map(|source| source.terminator.successor_edges())
+                .filter(|(_, target)| *target == merge.id)
+                .count();
+            if edges < 2 {
+                continue;
+            }
+            self.remaining = 4096;
+            let mut alternatives = Vec::new();
+            let mut guarded = true;
+            for source in entering {
+                // A back edge re-enters a merge some forward edge already
+                // entered under its own conditions.
+                if self
+                    .tree()
+                    .is_none_or(|tree| tree.dominates(merge.id, source.id))
+                {
+                    continue;
+                }
+                let cut = (source.id, source.operations.len());
+                let mut terms = Vec::new();
+                if let Terminator::Conditional {
+                    condition,
+                    when_true,
+                    when_false,
+                } = &source.terminator
+                {
+                    let when = when_true.target == merge.id;
+                    if when != (when_false.target == merge.id)
+                        && let Some(selected) = self.predicate(*condition, cut, when, branches, 0)
+                    {
+                        terms.push(selected);
+                    }
+                }
+                for branch in branches {
+                    if self
+                        .tree()
+                        .is_some_and(|tree| tree.dominates(branch.entered, source.id))
+                        && let Some(selected) = self.predicate(
+                            branch.condition,
+                            branch.at,
+                            branch.when_true,
+                            branches,
+                            0,
+                        )
+                    {
+                        terms.push(selected);
+                    }
+                }
+                if terms.is_empty() {
+                    guarded = false;
+                    break;
+                }
+                alternatives.push(Proposition::Conjunction(terms));
+            }
+            if guarded && !alternatives.is_empty() {
+                guards.push(Proposition::Disjunction(alternatives));
+            }
+        }
         guards
     }
 

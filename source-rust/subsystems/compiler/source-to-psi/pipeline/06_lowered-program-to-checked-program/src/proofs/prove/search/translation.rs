@@ -65,17 +65,22 @@ impl<'a> Prover<'a> {
         le_proof: ProofNode,
         subject: &ScalarTerm,
         integer: IntegerType,
-        m_val: IntegerValue,
-        delta: i128,
+        m_val: &BoundLiteral,
+        delta: &bignum::BigInt,
         direction: Direction,
     ) -> OffsetTranslation {
-        let Some(shifted) = shift_integer_value(integer, m_val, delta) else {
+        let shifted = m_val
+            .compact()
+            .and_then(|value| shift_integer_value(integer, value, delta.to_i128()?))
+            .map(BoundLiteral::from)
+            .or_else(|| BoundLiteral::from_big(integer, m_val.big().sub(delta)));
+        let Some(shifted) = shifted else {
             return OffsetTranslation::Original(le_proof);
         };
-        let Ok(m_term) = ScalarTerm::integer(integer, m_val) else {
+        let Some(m_term) = m_val.scalar(integer) else {
             return OffsetTranslation::Original(le_proof);
         };
-        let Ok(target_term) = ScalarTerm::integer(integer, shifted) else {
+        let Some(target_term) = shifted.scalar(integer) else {
             return OffsetTranslation::Original(le_proof);
         };
         let Proposition::LessOrEqual(le_left, le_right) = &le_proof.conclusion else {
@@ -92,10 +97,7 @@ impl<'a> Prover<'a> {
         let Some(m_refl) = self.reflexive(Proposition::Equal(m_term.clone(), m_term)) else {
             return OffsetTranslation::Original(le_proof);
         };
-        let Some(negative_delta) = delta.checked_neg() else {
-            return OffsetTranslation::Original(le_proof);
-        };
-        let addend = IntegerMathTerm::literal(IntegerValue::Signed(negative_delta));
+        let addend = IntegerMathTerm::big_literal(&delta.negate());
         let Some(translation) =
             self.prepare_mathematical_order_translation(&embedded_le, addend, &goal)
         else {
@@ -114,7 +116,7 @@ impl<'a> Prover<'a> {
             },
         );
         OffsetTranslation::Translated(Bound {
-            literal: shifted.into(),
+            literal: shifted,
             proof: translation.apply(math_le),
         })
     }
@@ -127,7 +129,7 @@ impl<'a> Prover<'a> {
         le_proof: ProofNode,
         subject: &ScalarTerm,
         integer: IntegerType,
-        m_val: IntegerValue,
+        m_val: BoundLiteral,
         direction: Direction,
     ) -> Option<Bound> {
         let chained = match direction {
@@ -145,18 +147,14 @@ impl<'a> Prover<'a> {
         };
         if !matches!(chained.conclusion, Proposition::LessThan(..)) {
             return Some(Bound {
-                literal: m_val.into(),
+                literal: m_val,
                 proof: chained,
             });
         }
-        let adjacent = step(m_val, direction == Direction::Lower)?;
-        let conclusion = Self::oriented(
-            subject,
-            ScalarTerm::integer(integer, adjacent).ok()?,
-            direction,
-        );
+        let adjacent = m_val.stepped(integer, direction)?;
+        let conclusion = Self::oriented(subject, adjacent.scalar(integer)?, direction);
         Some(Bound {
-            literal: adjacent.into(),
+            literal: adjacent,
             proof: node(
                 conclusion,
                 ProofRule::IntegerOrderDiscreteness {
@@ -176,7 +174,7 @@ impl<'a> Prover<'a> {
         other: &ScalarTerm,
         integer: IntegerType,
         direction: Direction,
-        current: Option<IntegerValue>,
+        current: Option<&BoundLiteral>,
     ) -> Option<Bound> {
         let ScalarTerm::Value { id, .. } = other else {
             return None;
@@ -185,9 +183,7 @@ impl<'a> Prover<'a> {
         if matches!(self.facts[index].proposition(), Proposition::LessThan(..)) {
             literal = literal.stepped(integer, direction)?;
         }
-        if current
-            .is_some_and(|current| !direction.prefers(literal.compare(integer, &current.into())))
-        {
+        if current.is_some_and(|current| !direction.prefers(literal.compare(integer, current))) {
             return None;
         }
         let proof = self.facts[index].proof(&self.facts);
@@ -271,21 +267,27 @@ impl<'a> Prover<'a> {
             | ScalarTerm::ExactIntegerRemainder { .. } => {
                 return self
                     .four_corner_definition(axiom, subject, integer, expression, direction)
-                    .or_else(|| self.chain_step(axiom, subject, integer, expression, direction));
+                    .or_else(|| {
+                        self.chain_step(Some(axiom), subject, integer, expression, direction)
+                    });
             }
             ScalarTerm::SaturatingIntegerAdd { left, right, .. } => {
                 return self
                     .saturating_binary_definition(
                         axiom, subject, integer, left, right, expression, direction, true,
                     )
-                    .or_else(|| self.chain_step(axiom, subject, integer, expression, direction));
+                    .or_else(|| {
+                        self.chain_step(Some(axiom), subject, integer, expression, direction)
+                    });
             }
             ScalarTerm::SaturatingIntegerSubtract { left, right, .. } => {
                 return self
                     .saturating_binary_definition(
                         axiom, subject, integer, left, right, expression, direction, false,
                     )
-                    .or_else(|| self.chain_step(axiom, subject, integer, expression, direction));
+                    .or_else(|| {
+                        self.chain_step(Some(axiom), subject, integer, expression, direction)
+                    });
             }
             ScalarTerm::ExactIntegerAdd { left, right, .. } => (left, right, direction, true),
             ScalarTerm::ExactIntegerSubtract { left, right, .. } => {
@@ -297,10 +299,10 @@ impl<'a> Prover<'a> {
             ScalarTerm::ExactIntegerShiftLeft { .. }
             | ScalarTerm::ExactIntegerShiftRight { .. } => {
                 return self
-                    .chain_step(axiom, subject, integer, expression, direction)
+                    .chain_step(Some(axiom), subject, integer, expression, direction)
                     .or_else(|| self.shifted(axiom, subject, integer, expression, direction));
             }
-            _ => return self.chain_step(axiom, subject, integer, expression, direction),
+            _ => return self.chain_step(Some(axiom), subject, integer, expression, direction),
         };
         let left_proof = self.evidence(left, direction).ok()?;
         let right_proof = self.evidence(right, right_direction).ok()?;

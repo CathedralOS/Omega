@@ -1024,10 +1024,7 @@ impl<'a> Prover<'a> {
                 // image, while a result's local facts can sharpen that image.
                 let image = self
                     .bound_from_arithmetic_image(term, direction)
-                    .or_else(|reason| {
-                        self.bitwise_and_bound(term, integer, direction)
-                            .ok_or(reason)
-                    });
+                    .or_else(|reason| self.bitwise_bound(term, integer, direction).ok_or(reason));
                 let definition = self.bound_on_definition(term, integer, direction);
                 let multiple = (!self.floor_only())
                     .then(|| self.multiple_remainder_bound(term, None, direction))
@@ -1050,6 +1047,12 @@ impl<'a> Prover<'a> {
                     // A read with no arithmetic image, such as a sum input's
                     // payload, still holds a value of its carrier.
                     (Err(reason), None) => self.carrier(term, integer, direction).ok_or(reason)?,
+                };
+                // A mask or an or with a literal, from both bounds of its
+                // other operand.
+                let bound = match self.bitwise_literal_expression_bound(term, direction) {
+                    Some(prefix) => direction.tighter(integer, bound, prefix),
+                    None => bound,
                 };
                 Ok(ComparisonSide {
                     literal: bound.literal,

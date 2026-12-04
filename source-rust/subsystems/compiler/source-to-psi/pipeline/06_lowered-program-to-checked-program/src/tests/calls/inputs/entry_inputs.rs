@@ -1599,6 +1599,86 @@ machine consume(p: @Plan, x: @[u8]) {}
     );
 }
 
+#[test]
+fn a_nested_state_receives_the_case_its_sum_input_holds() {
+    // `inspect` writes no `requires`, so the payload read in `read_payload`
+    // depends on the case the only arrival passes.
+    let source = r#"
+data Slot [copy] { case Absent; case Present(value: u64); }
+machine read_payload(before: Slot) -> u64 requires before in Slot::Present { before.value }
+machine entry() -> u64 {
+    let chosen: Slot = CASE;
+    transition { _ -> inspect(chosen) }
+    machine inspect(chosen: Slot) -> u64 { read_payload(chosen) }
+}
+"#;
+    let helpers = ["inspect"];
+    let verdict = judge_source_arrivals(
+        &source.replace("CASE", "Slot::Present { value: 7 }"),
+        &helpers,
+    );
+    let RouteVerdict::Accepted(accepted) = verdict else {
+        panic!("the arrival's Present case reaches the nested state: {verdict:?}");
+    };
+    accepted.publish_invocation().unwrap();
+
+    let verdict = judge_source_arrivals(&source.replace("CASE", "Slot::Absent {}"), &helpers);
+    let RouteVerdict::Rejected { unproved, .. } = verdict else {
+        panic!("an Absent arrival cannot justify the payload read: {verdict:?}");
+    };
+    assert!(
+        unproved
+            .iter()
+            .any(|row| matches!(row.kind, ObligationKind::CallRequirement { .. })),
+        "{unproved:?}"
+    );
+}
+
+#[test]
+fn a_shared_atomic_payload_call_keeps_the_case_and_a_replacement_loses_it() {
+    // `bump` changes only the atomic cell inside the Cell payload. The sum
+    // still holds Cell for the second call, unless `clear` replaced it.
+    let source = r#"
+data Choice { case Cell(counter: AtomicU32); case Empty; }
+machine make() -> Choice ensures result in Choice::Cell {
+    let mutable choice: Choice = Choice::Cell { .. };
+    choice.counter.store(3u32, NoOrdering);
+    move choice
+}
+machine bump(choice: @Choice, amount: u32) -> u32 requires choice in Choice::Cell {
+    let prior: u32 = choice.counter.fetch_add(amount, NoOrdering);
+    prior
+}
+machine clear(choice: @mutable Choice) { $choice = Choice::Empty {}; }
+machine entry() -> u32 {
+    let mutable choice: Choice = make();
+    let first: u32 = bump(@choice, 5u32);
+    BETWEEN
+    bump(@choice, 8u32)
+}
+"#;
+    let helpers = ["clear", "make"];
+    let verdict = judge_source_arrivals(&source.replace("BETWEEN", ""), &helpers);
+    let RouteVerdict::Accepted(accepted) = verdict else {
+        panic!("an atomic payload write does not change the case: {verdict:?}");
+    };
+    accepted.publish_invocation().unwrap();
+
+    let verdict = judge_source_arrivals(
+        &source.replace("BETWEEN", "clear(@mutable choice);"),
+        &helpers,
+    );
+    let RouteVerdict::Rejected { unproved, .. } = verdict else {
+        panic!("a replaced sum no longer proves Cell: {verdict:?}");
+    };
+    assert!(
+        unproved
+            .iter()
+            .any(|row| matches!(row.kind, ObligationKind::CallRequirement { .. })),
+        "{unproved:?}"
+    );
+}
+
 /// `forward` omits `requires` and receives a reference to a local that holds
 /// 17. The scalar behind the reference crosses into the helper like a record
 /// field behind one, so `read` gets the 17 it requires. The twin passes 5.

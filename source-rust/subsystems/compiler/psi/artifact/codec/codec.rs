@@ -641,6 +641,13 @@ pub(crate) mod execution_code {
             }
         }
 
+        pub fn semantic_byte_count(&self) -> usize {
+            match self {
+                Self::Portable(artifact) => artifact.semantic_bytes().len(),
+                Self::Invocation(code) => code.0.0.semantic_bytes().len(),
+            }
+        }
+
         pub fn portable(
             &self,
         ) -> Result<&CanonicalTerminalArtifact, CanonicalTerminalArtifactError> {

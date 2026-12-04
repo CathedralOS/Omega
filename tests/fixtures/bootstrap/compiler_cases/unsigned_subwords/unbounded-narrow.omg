@@ -1,0 +1,1 @@
+machine handle(index:u32)->u16 {index as u16} machine main()->u8 {42}

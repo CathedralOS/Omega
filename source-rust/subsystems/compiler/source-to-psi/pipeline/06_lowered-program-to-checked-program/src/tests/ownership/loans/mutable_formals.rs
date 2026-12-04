@@ -440,6 +440,44 @@ fn a_whole_borrowed_record_replacement_conflicts_with_a_live_child_loan() {
     );
 }
 
+/// A `mutable` parameter that holds a shared view is a working binding
+/// (state_contracts.md, "Contract inputs and working values"): the body may
+/// point it at another view of the same lifetime, and the binding still
+/// grants only shared access to whichever bytes it names.
+#[test]
+fn a_mutable_shared_view_parameter_rebinds_without_write_access() {
+    let source = r#"
+machine build_entry<'storage>(mutable selected: @'storage [u8], replacement: @'storage [u8]) -> u8
+requires selected.length == 1 && replacement.length == 1 {
+    selected = replacement;
+    selected[0]
+}
+"#;
+    let verdict = crate::tests::build_purpose::judge_build(source).unwrap();
+    let RouteVerdict::Accepted(_) = verdict else {
+        panic!("a mutable binding may replace the shared view it holds: {verdict:?}");
+    };
+    let written = source.replace(
+        "    selected[0]\n",
+        "    selected[0] = 99;\n    selected[0]\n",
+    );
+    assert_ne!(written, source);
+    let verdict = crate::tests::build_purpose::judge_build(&written).unwrap();
+    let RouteVerdict::Rejected { violations, .. } = &verdict else {
+        panic!("rebinding grants no write access through the view: {verdict:?}");
+    };
+    let [violation] = &violations[..] else {
+        panic!("one access violation: {violations:?}");
+    };
+    assert!(
+        violation.statement.starts_with(
+            "this place requires mutable source access, and the reference it is reached \
+             through grants shared access only"
+        ),
+        "{violation:?}"
+    );
+}
+
 #[test]
 fn a_slice_formal_does_not_gain_whole_view_replacement() {
     let source = r#"

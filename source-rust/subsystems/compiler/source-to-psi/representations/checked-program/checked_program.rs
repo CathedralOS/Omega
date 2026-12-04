@@ -42,6 +42,10 @@ impl CheckedProgram {
         &self.elaboration
     }
 
+    pub fn seal_count(&self) -> usize {
+        self.seals.len()
+    }
+
     pub fn optimization(&self) -> Option<&terminal_codec::PsiOptimizationExecutionRecord> {
         self.optimization.as_ref()
     }
@@ -102,6 +106,22 @@ impl<Input: CompilationForPublication> CheckedPublication<Input> {
     ) -> (Input::Source, Arc<CheckedProgram>, Vec<Arc<Elaboration>>) {
         (self.source, self.program, self.further_forms)
     }
+
+    pub fn checked_instruction_count(&self) -> u64 {
+        let mut total = self.program.elaboration.lowered_instruction_count();
+        for form in &self.further_forms {
+            total = total.saturating_add(form.lowered_instruction_count());
+        }
+        total
+    }
+
+    pub fn obligation_count(&self) -> u64 {
+        let mut total = self.program.elaboration.obligation_count();
+        for form in &self.further_forms {
+            total = total.saturating_add(form.obligation_count());
+        }
+        total
+    }
 }
 
 /// An accepted closure published as Terminal Psi: the canonical artifact of
@@ -138,6 +158,7 @@ pub struct CheckedPublicationModule {
     module: terminal_codec::ClosedTerminalModule,
     optimization: Option<terminal_codec::PsiOptimizationExecutionRecord>,
     seals: terminal_codec::EvidenceSeals,
+    lowered_instructions: u64,
 }
 
 impl CheckedPublicationModule {
@@ -145,11 +166,16 @@ impl CheckedPublicationModule {
         self.module.module()
     }
 
+    pub fn lowered_instruction_count(&self) -> u64 {
+        self.lowered_instructions
+    }
+
     pub fn publish(self) -> Result<RoutePublication, PublicationError> {
         let Self {
             module,
             seals,
             optimization,
+            ..
         } = self;
         let identity = module.identity();
         let record = match optimization {
@@ -174,6 +200,7 @@ impl CheckedPublicationModule {
             module,
             seals,
             optimization,
+            ..
         } = self;
         if optimization.is_some() {
             return Err(PublicationError::Semantic(
@@ -192,6 +219,7 @@ fn prepare(
     optimization: Option<&terminal_codec::PsiOptimizationExecutionRecord>,
 ) -> Result<CheckedPublicationModule, PublicationError> {
     validate(elaboration)?;
+    let lowered_instructions = elaboration.lowered_instruction_count();
     let module = terminal_codec::ClosedTerminalModule::new(elaboration.module.clone())
         .map_err(PublicationError::Seals)?;
     let seals = terminal_codec::EvidenceSeals {
@@ -202,6 +230,7 @@ fn prepare(
         module,
         seals,
         optimization: optimization.cloned(),
+        lowered_instructions,
     })
 }
 

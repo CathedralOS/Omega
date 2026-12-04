@@ -6,8 +6,8 @@ data OmegaBranchFact {
 }
 
 // Calls inside an arm may write through loans. A comparison made solely from
-// literal values and immutable scalar cells survives those writes. Inspect its
-// checked leaves so a field or a shared view cannot pass as a local scalar.
+// literals, immutable scalars and immutable slice lengths survives those writes.
+// The slice descriptor holds its length independently of the element storage.
 machine OmegaScalarCompiler::stable_predicate(@mutable self, state: i32, expression: i32) -> i32 {
     transition expression >= 0 { true -> shape(self.parser.expressions[expression]) _ -> return 0 }
     machine shape(row: OmegaExpressionSyntax) {
@@ -24,7 +24,21 @@ machine OmegaScalarCompiler::stable_predicate(@mutable self, state: i32, express
     machine path() {
         transition self.cell_types[49152 + expression] == 1 {
             true -> return self.stable_boolean_initializer(state, expression) >= 0
-            _ -> return self.stable_bound_argument(state, expression)
+            _ -> scalar()
+        }
+    }
+    machine scalar() {
+        transition self.stable_bound_argument(state, expression) {
+            1 -> return 1
+            _ -> slice(self.place_roots[expression], self.state_first_parameter(state))
+        }
+    }
+    machine slice(slot: i32, first: i32) {
+        transition (slot >= first) && (slot - first < self.state_parameter_count(state)) {
+            true -> return (omega_shared_slice_element(self.parameter_types[slot]) > 0) &&
+                (self.parser.machine_parameters[self.parameter_syntax_row(slot)].is_mutable == 0) &&
+                (self.slice_length_operand(expression, slot) == 1)
+            _ -> return 0
         }
     }
     machine operands(row: OmegaBinaryExpressionSyntax) {

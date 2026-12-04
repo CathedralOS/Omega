@@ -1,0 +1,1 @@
+machine flip(x:u64)->u64 { ~x } machine main()->u8 { match flip(9223372036854775808u64) == 9223372036854775807u64 { true -> 42, _ -> 7 } }

@@ -951,6 +951,7 @@ requires true terminates? {
         ir.insts[iid] = |fir|::Inst { op: op, type_id: ty, dst: vid, arg0: a0, arg1: a1, imm: imm, src_tok: pos };
         ir.inst_flags[iid] = ir.erased_mode;
         ir.inst_contract[iid] = 0;
+        ir.field_borrow_carriers[iid] = |fir|::TY_NONE;
         ir.inst_invoke_bit[iid] = 0;
         ir.inst_count = iid;
         match op == |fir|::OP_BORROW || op == |fir|::OP_BORROW_FIELD || op == |fir|::OP_REBORROW || op == |fir|::OP_MAKE_SLICE || op == |fir|::OP_MAKE_SUBSLICE || op == |fir|::OP_RECAST || op == |fir|::OP_BYTE_VIEW_EST {
@@ -1476,7 +1477,8 @@ machine lower_contract_cmp(
     transition {
         k0 == |lex|::TOK_BANG && i < 4094 -> do_bang(src, prog, ts, i + 1, pos0, base, subst_did, subst_ca, res_vid, ir),
         is_in_var -> do_in_variant(src, prog, ts, i, pos0, base, subst_did, subst_ca, res_vid, ir),
-        is_in_dom -> do_in_domain(src, prog, ts, i, pos0, base, ir),
+        is_in_dom && i < 4092 -> domain_membership(src, prog, ts, i, i + 3, pos0, base,
+            ctok_abs_start(ts, i + 2, base), ctok_len(ts, i + 2), subst_did, subst_ca, res_vid, ir),
         is_qual_pred -> do_qual_pred(ts, i + 6, pos0, ir),
         _ -> do_arith_cmp(src, prog, ts, i, base, subst_did, subst_ca, res_vid, ir)
     }
@@ -1491,16 +1493,88 @@ machine lower_contract_cmp(
             _ -> err_expr(ir, pos0)
         }
     }
-    machine do_in_domain(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, i: u64, pos0: u64, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
-    requires i < 4092 terminates? {
-        let dbit: u8 = |fir|::lookup_domain_bit(src, prog, 0, ctok_abs_start(ts, i + 2, base), ctok_len(ts, i + 2));
-        let vid: u64 = match dbit > 0 {
-            true -> emit_val_inst_local(|fir|::OP_CONST_INT, |fir|::TY_BOOL, 0, 0, 1, pos0, ir),
+    machine domain_membership(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, i: u64, next_i: u64, pos: u64, base: u64, name_start: u64, name_len: u64, subst_did: u64, subst_ca: u64, res_vid: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
+        // A contract observes an operand. Looking up a local's type must not move its storage.
+        let local: u64 = match subst_did == 0 && res_vid == 0 {
+            true -> lookup_place(src, ir, pos, ctok_len(ts, i)),
             _ -> 0
         };
-        transition vid > 0 {
-            true -> ExprResult { val_id: vid, type_id: |fir|::TY_BOOL, next_tok: i + 3 },
-            _ -> err_expr(ir, pos0)
+        let carrier: u16 = match local > 0 && local < 128 {
+            true -> place_carrier(prog, ir, local),
+            _ -> {
+                let subject: ExprResult = lower_contract_leaf(src, prog, ts, i, base, |fir|::TY_NONE, subst_did, subst_ca, res_vid, ir);
+                let ty: u16 = |fir|::strip_domains(prog, subject.type_id);
+                match {
+                    subject.val_id == 0 -> |fir|::TY_NONE,
+                    |fir|::is_borrow_type(ty) && subject.val_id < 1024 -> borrowed_carrier(prog, ir, subject.val_id),
+                    _ -> ty
+                }
+            }
+        };
+        let bit: u8 = |fir|::lookup_domain_bit(src, prog, carrier, name_start, name_len);
+        transition bit > 0 && bit < 64 {
+            true -> check_carrier(prog, carrier, bit, next_i, pos, ir),
+            _ -> err_expr(ir, pos)
+        }
+        machine place_carrier(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, pid: u64) -> u16
+        requires pid < 128 terminates? {
+            let place: |fir|::Place = ir.places[pid];
+            let ty: u16 = |fir|::strip_domains(prog, place.type_id);
+            transition {
+                ir.borrowed_array_params[pid] || ty == |fir|::TY_ARRAY -> array_type(prog, place.elem_type, place.field_count, 1),
+                |fir|::is_borrow_type(ty) -> |fir|::strip_domains(prog, place.elem_type),
+                _ -> ty
+            }
+        }
+        machine array_type(prog: @|arena|::ProgramArena, elem: u16, count: u64, tid: u64) -> u16 terminates? {
+            transition tid <= prog.type_count && tid < 256 {
+                true -> {
+                    let t: |arena|::TypeEntry = prog.types[tid];
+                    match t.kind == |arena|::TYK_ARRAY && t.elem_ty == elem && t.array_len == count {
+                        true -> tid as u16,
+                        _ -> array_type(prog, elem, count, tid + 1)
+                    }
+                },
+                _ -> |fir|::TY_NONE
+            }
+        }
+        machine borrowed_carrier(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, vid: u64) -> u16
+        requires vid < 1024 terminates? {
+            let iid: u64 = ir.vals[vid].def_inst;
+            transition iid > 0 && iid < 1024 {
+                true -> {
+                    let ins: |fir|::Inst = ir.insts[iid];
+                    let pid: u64 = ins.arg0;
+                    let whole: bool = ins.op == |fir|::OP_READ || ins.op == |fir|::OP_MOVE || ins.op == |fir|::OP_BORROW
+                        || (ins.op == |fir|::OP_REBORROW && ins.arg1 == |fir|::FIELD_WHOLE);
+                    match whole && pid > 0 && pid < 128 {
+                        true -> place_carrier(prog, ir, pid),
+                        _ -> match ins.op == |fir|::OP_BORROW_FIELD || ins.op == |fir|::OP_REBORROW {
+                            true -> |fir|::strip_domains(prog, ir.field_borrow_carriers[iid]),
+                            _ -> |fir|::TY_NONE
+                        }
+                    }
+                },
+                _ -> |fir|::TY_NONE
+            }
+        }
+        machine check_carrier(prog: @|arena|::ProgramArena, carrier: u16, bit: u8, next_i: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
+        requires bit < 64 terminates? {
+            // Name lookup can return a domain with another carrier for diagnostics.
+            let matches: bool = match bit == |arena|::DOM_BIT_FINITE {
+                true -> |fir|::is_float_type(carrier),
+                _ -> |fir|::domain_carrier_matches(prog, prog.domains[bit as u64].carrier_ty, carrier)
+            };
+            transition carrier != |fir|::TY_NONE && matches {
+                true -> {
+                    let vid: u64 = emit_val_inst_local(|fir|::OP_CONST_INT, |fir|::TY_BOOL, 0, 0, 1, pos, ir);
+                    ExprResult { val_id: vid, type_id: |fir|::TY_BOOL, next_tok: next_i }
+                },
+                _ -> {
+                    _ = |fir|::fail_ir_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos);
+                    ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 }
+                }
+            }
         }
     }
     machine do_qual_pred(ts: @|lex|::SmallTokenStream, arg_i: u64, pos0: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
@@ -1529,7 +1603,7 @@ machine lower_contract_cmp(
         let did: u64 = lookup_data_decl(src, prog, ctok_abs_start(ts, i + 2, base), ctok_len(ts, i + 2));
         transition did > 0 && did < 512 && (prog.decls[did].flags & |arena|::FLAG_IS_SUM) != 0 {
             true -> resolve_sum(src, prog, ts, i, pos0, base, did, subst_did, subst_ca, res_vid, ir),
-            _ -> do_qual_dom_in(src, prog, ts, i, pos0, base, ir)
+            _ -> do_qual_dom_in(src, prog, ts, i, pos0, base, subst_did, subst_ca, res_vid, ir)
         }
         machine resolve_sum(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, i: u64, pos: u64, base: u64, did: u64, subst_did: u64, subst_ca: u64, res_vid: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
         requires i < 4090, did < 512 terminates? {
@@ -1592,19 +1666,14 @@ machine lower_contract_cmp(
                 match stored > 0 { true -> pid, false -> 0 }
             }
         }
-        machine do_qual_dom_in(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, i: u64, pos0: u64, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
+        machine do_qual_dom_in(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, i: u64, pos0: u64, base: u64, subst_did: u64, subst_ca: u64, res_vid: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
         requires i < 4090 terminates? {
             let d_s: u64 = ctok_abs_start(ts, i + 2, base);
             let b_s: u64 = ctok_abs_start(ts, i + 4, base);
             let b_l: u64 = ctok_len(ts, i + 4);
             let d_e: u64 = match b_s < 1000000000 && b_l < 1000000000 { true -> b_s + b_l, _ -> 0 };
-            let dbit: u8 = match d_e >= d_s && d_e > 0 { true -> |fir|::lookup_domain_bit(src, prog, 0, d_s, d_e - d_s), _ -> 0 };
-            let vid: u64 = match dbit > 0 {
-                true -> emit_val_inst_local(|fir|::OP_CONST_INT, |fir|::TY_BOOL, 0, 0, 1, pos0, ir),
-                _ -> 0
-            };
-            transition vid > 0 {
-                true -> ExprResult { val_id: vid, type_id: |fir|::TY_BOOL, next_tok: i + 5 },
+            transition d_e >= d_s && d_e > 0 {
+                true -> domain_membership(src, prog, ts, i, i + 5, pos0, base, d_s, d_e - d_s, subst_did, subst_ca, res_vid, ir),
                 _ -> err_expr(ir, pos0)
             }
         }
@@ -2955,7 +3024,7 @@ machine lower_borrow_expr(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::
         let pid: u64 = lookup_place(src, ir, tok_abs_start(ts, var_i, base), tok_len(ts, var_i));
         let cur_ic: u64 = ir.inst_count;
         transition pid > 0 && pid < 128 && access <= 3 && |fir|::is_borrow_type(ir.places[pid].type_id) && cur_ic < 1023 {
-            true -> emit_op(var_i + 1, |fir|::OP_REBORROW, bty, pid, |fir|::FIELD_WHOLE, access << 32, cur_ic + 1, pos, ir),
+            true -> emit_op(var_i + 1, |fir|::OP_REBORROW, bty, |fir|::TY_NONE, pid, |fir|::FIELD_WHOLE, access << 32, cur_ic + 1, pos, ir),
             _ -> err_expr(ir, pos)
         }
     }
@@ -2977,6 +3046,10 @@ machine lower_borrow_expr(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::
             _ -> FieldPathResult { ok: false, leaf_slot: 0, byte_off: 0, type_id: |fir|::TY_NONE, next_tok: 0, owner_did: 0, member_slot: 0 }
         };
         let op: u8 = match is_rb { true -> |fir|::OP_REBORROW, _ -> |fir|::OP_BORROW_FIELD };
+        let projected: u16 = match fp.type_id == |fir|::TY_ARRAY && fp.member_slot < 512 {
+            true -> prog.members[fp.member_slot].type_id,
+            _ -> fp.type_id
+        };
         let cur_ic: u64 = ir.inst_count;
         let is_sl_full: bool = fp.ok && fp.next_tok < 4092 && tok_kind(ts, fp.next_tok) == |lex|::TOK_LBRACKET && tok_kind(ts, fp.next_tok + 1) == |lex|::TOK_DOT2 && tok_kind(ts, fp.next_tok + 2) == |lex|::TOK_RBRACKET;
         let is_sl_rng: bool = fp.ok && !is_sl_full && fp.next_tok < 4090 && tok_kind(ts, fp.next_tok) == |lex|::TOK_LBRACKET;
@@ -2986,7 +3059,7 @@ machine lower_borrow_expr(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::
             fp.next_tok < 4090 && is_sl_rng && fp.byte_off <= 4194304 && access <= 3 && cur_ic < 1023
                 -> emit_fb_subslice(src, prog, ts, fp.next_tok + 1, op, pid, rec_ty, fp, access, pos, base, ir),
             fp.ok && fp.byte_off <= 4194304 && access <= 3 && cur_ic < 1023
-                -> emit_op(fp.next_tok, op, bty, pid, fp.leaf_slot, (access << 32) | fp.byte_off, cur_ic + 1, pos, ir),
+                -> emit_op(fp.next_tok, op, bty, projected, pid, fp.leaf_slot, (access << 32) | fp.byte_off, cur_ic + 1, pos, ir),
             _ -> err_expr(ir, pos)
         }
     }
@@ -3064,18 +3137,21 @@ machine lower_borrow_expr(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::
         let bimm: u64 = match access == |fir|::ACCESS_MUT { true -> 1, _ -> match access == |fir|::ACCESS_WRITE { true -> 2, _ -> 0 } };
         let already_br: bool = pid > 0 && pid < 128 && |fir|::is_borrow_type(ir.places[pid].type_id);
         transition pid > 0 && pid < 128 && !already_br && cur_ic < 1023 {
-            true -> emit_op(var_i + 1, |fir|::OP_BORROW, bty, pid, 0, bimm, cur_ic + 1, pos, ir),
+            true -> emit_op(var_i + 1, |fir|::OP_BORROW, bty, |fir|::TY_NONE, pid, 0, bimm, cur_ic + 1, pos, ir),
             _ -> err_expr(ir, pos)
         }
     }
-    machine emit_op(next_i: u64, op: u8, bty: u16, a0: u64, a1: u64, imm: u64, next_inst_id: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
+    machine emit_op(next_i: u64, op: u8, bty: u16, field_ty: u16, a0: u64, a1: u64, imm: u64, next_inst_id: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
         let vid: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: bty, def_inst: next_inst_id, src_tok: pos }, pos);
         let iid: u64 = match vid > 0 {
             true -> |fir|::push_inst(ir, |fir|::Inst { op: op, type_id: bty, dst: vid, arg0: a0, arg1: a1, imm: imm, src_tok: pos }, pos),
             _ -> 0
         };
-        transition iid > 0 {
-            true -> ExprResult { val_id: vid, type_id: bty, next_tok: next_i },
+        transition iid > 0 && iid < 1024 {
+            true -> {
+                ir.field_borrow_carriers[iid] = field_ty;
+                ExprResult { val_id: vid, type_id: bty, next_tok: next_i }
+            },
             _ -> ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 }
         }
     }
@@ -9411,6 +9487,7 @@ machine emit_val_inst(op: u8, ty: u16, a0: u64, a1: u64, imm: u64, pos: u64, ir:
         ir.insts[iid] = |fir|::Inst { op: op, type_id: ty, dst: vid, arg0: a0, arg1: a1, imm: imm, src_tok: pos };
         ir.inst_flags[iid] = ir.erased_mode;
         ir.inst_contract[iid] = 0;
+        ir.field_borrow_carriers[iid] = |fir|::TY_NONE;
         ir.inst_invoke_bit[iid] = 0;
         ir.inst_count = iid;
         match op == |fir|::OP_BORROW || op == |fir|::OP_BORROW_FIELD || op == |fir|::OP_REBORROW || op == |fir|::OP_MAKE_SLICE || op == |fir|::OP_MAKE_SUBSLICE || op == |fir|::OP_RECAST || op == |fir|::OP_BYTE_VIEW_EST {
@@ -15565,8 +15642,11 @@ machine seed_params(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mut
             true -> push_named_place_sized(src, ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: pti.is_mut, copy_kind: ck, lifetime_origin: orig, type_id: pti.type_id, elem_type: eff_ety, name_start: p.name_start, name_len: p.name_len, byte_offset: 0, check_slot: 0, field_count: eff_fc }, |fir|::scalar_byte_size(bty), |fir|::scalar_align(bty), p.name_start),
             _ -> push_named_place(src, ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: pti.is_mut, copy_kind: ck, lifetime_origin: orig, type_id: pti.type_id, elem_type: eff_ety, name_start: p.name_start, name_len: p.name_len, byte_offset: 0, check_slot: 0, field_count: eff_fc }, p.name_start)
         };
-        transition pid > 0 {
-            true -> walk(src, prog, mono, first_p, p_count, idx + 1, ir),
+        transition pid > 0 && pid < 128 {
+            true -> {
+                ir.borrowed_array_params[pid] = |fir|::is_borrow_type(bty) && pti.elem_type == |fir|::TY_ARRAY;
+                walk(src, prog, mono, first_p, p_count, idx + 1, ir)
+            },
             _ -> false
         }
     }

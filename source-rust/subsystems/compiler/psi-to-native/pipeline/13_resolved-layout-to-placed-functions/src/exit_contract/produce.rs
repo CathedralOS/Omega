@@ -214,11 +214,9 @@ pub(crate) fn check_exits(
                 let (resolved_block, resolved_row) = layout_rows
                     .get(&instruction_key)
                     .ok_or(MissingInstruction(instruction.id))?;
-                let relaxed_less_than_alternative = matches!(
-                    layout_custody,
-                    WholeFunctionExitLayoutCustody::X86RelaxConditionalBranchesToRel8
-                ) && (instruction.comparison_branch()
-                    == Some(machine_instruction.alternative.key.family))
+                let relaxed_less_than_alternative = layout_custody.relax_conditional_branches
+                    && (instruction.comparison_branch()
+                        == Some(machine_instruction.alternative.key.family))
                     && machine_instruction.alternative.key.variant == 0
                     && resolved_row.alternative.family
                         == machine_instruction.alternative.key.family

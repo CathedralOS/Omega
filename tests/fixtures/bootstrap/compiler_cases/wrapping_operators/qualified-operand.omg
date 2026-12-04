@@ -1,0 +1,1 @@
+machine f(x:u64 in Wrapping)->u64 {x +% 1} machine main()->u8{0}

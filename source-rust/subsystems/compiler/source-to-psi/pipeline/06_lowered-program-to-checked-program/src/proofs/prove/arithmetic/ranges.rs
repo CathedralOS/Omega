@@ -41,6 +41,12 @@ zero when its dividend expands over exact add, subtract, multiply, widen and
 exact cast into a polynomial whose every coefficient is divisible by the
 divisor (`multiple_remainder_bound`), another provisional rule
 (`AcceptedProofRule::IntegerMultipleRemainder`).
+
+A bitwise and or or with a nonnegative literal also takes a bound from both
+of its operand's bounds at once (`bitwise_within_prefix`): values between two
+nonnegative literals share their high bits, and the operation keeps them, so
+`112 <= raw <= 127` gives `48 <= raw & 63 <= 63`. This is the provisional
+rule `AcceptedProofRule::IntegerBitwiseLiteralWithinPrefix`.
 */
 
 use std::cmp::Ordering;
@@ -321,19 +327,19 @@ impl Prover<'_> {
             matches!(
                 axiom,
                 Proposition::Equal(subject, literal)
-                    if subject == term && literal.integer_value().is_some()
+                    if subject == term
+                        && (matches!(literal, semantic_vocabulary::scalar_integer_literal!())
+                            || literal.integer_big().is_some())
             )
         })
     }
 
-    /// A bound on `subject`, the output of the operation `expression` that
-    /// axiom `axiom` defines, through a one-step endpoint chain from the
-    /// operand that is not a literal. Both of the root's bounds are tried,
-    /// because a step may reverse the order (a negative divisor) or give the
-    /// same image from either (a mask).
+    /// Bound an expression or its named result by replaying one operation from
+    /// an operand's bound. Try both ends because an operation may reverse
+    /// their order or return the same bound from either end.
     pub(in crate::proofs::prove) fn chain_step(
         &mut self,
-        axiom: usize,
+        axiom: Option<usize>,
         subject: &ScalarTerm,
         integer: IntegerType,
         expression: &ScalarTerm,
@@ -344,7 +350,7 @@ impl Prover<'_> {
             if !matches!(root, ScalarTerm::Value { .. }) {
                 continue;
             }
-            let Some(witness) = self.step_witness(root, sibling, subject, Some(axiom)) else {
+            let Some(witness) = self.step_witness(root, sibling, subject, axiom) else {
                 continue;
             };
             let Ok(form) = check_integer_affine_witness(self.context, self.axioms, &witness) else {
@@ -393,6 +399,17 @@ impl Prover<'_> {
                         ),
                     });
                 }
+            }
+            if matches!(
+                expression,
+                ScalarTerm::IntegerBitwiseAnd { .. } | ScalarTerm::IntegerBitwiseOr { .. }
+            ) && let Some(within) =
+                self.bitwise_within_prefix(&form, &witness, root, subject, direction)
+            {
+                best = Some(match best.take() {
+                    Some(previous) => direction.tighter(integer, previous, within),
+                    None => within,
+                });
             }
         }
         best
@@ -453,6 +470,168 @@ impl Prover<'_> {
                     ),
                 )
             })
+    }
+
+    /// A bound on `output == root & literal` or `output == root | literal`
+    /// from both of the root's bounds: the kernel's bitwise-within-prefix
+    /// form, a provisional rule
+    /// (`AcceptedProofRule::IntegerBitwiseLiteralWithinPrefix`). Values
+    /// between two nonnegative literals share their high bits, which the
+    /// operation keeps, so `112 <= raw <= 127` gives `48 <= raw & 63`
+    /// where the one-endpoint step gives `0`. `None` when either bound is
+    /// unproved or the kernel refuses the pair (a negative lower bound).
+    fn bitwise_within_prefix(
+        &mut self,
+        form: &CheckedIntegerAffineForm,
+        witness: &IntegerAffineWitness,
+        root: &ScalarTerm,
+        output: &ScalarTerm,
+        direction: Direction,
+    ) -> Option<Bound> {
+        let other = match direction {
+            Direction::Upper => Direction::Lower,
+            Direction::Lower => Direction::Upper,
+        };
+        let parts = vec![
+            self.evidence(root, direction).ok()?,
+            self.evidence(root, other).ok()?,
+        ];
+        let premises =
+            Proposition::Conjunction(parts.iter().map(|part| part.conclusion.clone()).collect());
+        let image = map_integer_affine_bound(form, &premises).ok()?;
+        let literal = match (&image, direction) {
+            (Proposition::LessOrEqual(left, right), Direction::Upper) if left == output => {
+                BoundLiteral::from_scalar(right)
+            }
+            (Proposition::LessOrEqual(left, right), Direction::Lower) if right == output => {
+                BoundLiteral::from_scalar(left)
+            }
+            _ => None,
+        }?;
+        Some(Bound {
+            literal,
+            proof: node(
+                image,
+                ProofRule::IntegerAffineBound {
+                    root_bound: Box::new(node(premises, ProofRule::ConjunctionIntroduction(parts))),
+                    witness: witness.clone(),
+                },
+            ),
+        })
+    }
+
+    /// A bound on the term `root & literal` or `root | literal` itself, by
+    /// the same form with the operation as the witness's target and no
+    /// definition cited.
+    pub(in crate::proofs::prove) fn bitwise_literal_expression_bound(
+        &mut self,
+        term: &ScalarTerm,
+        direction: Direction,
+    ) -> Option<Bound> {
+        let (ScalarTerm::IntegerBitwiseAnd { left, right, .. }
+        | ScalarTerm::IntegerBitwiseOr { left, right, .. }) = term
+        else {
+            return None;
+        };
+        let root = [left.as_ref(), right.as_ref()]
+            .into_iter()
+            .find(|operand| matches!(operand, ScalarTerm::Value { .. }))?;
+        let witness = IntegerAffineWitness {
+            root: root.clone(),
+            target: term.clone(),
+            definition_axioms: Vec::new(),
+            literal_axioms: Vec::new(),
+        };
+        let form = check_integer_affine_witness(self.context, self.axioms, &witness).ok()?;
+        self.bitwise_within_prefix(&form, &witness, root, term, direction)
+    }
+
+    /// A bound on `output == root & mask` or `output == root | mask` when
+    /// `mask` is a value that no earlier result equation fixes but whose two
+    /// bounds meet on a literal, as `requires mask == 63` gives. The step
+    /// cannot cite a landing for such a mask, so the bound is proved for the
+    /// operation with the literal written in, and carried to `output` by
+    /// equality transport through the result equation, fact `index`.
+    pub(in crate::proofs::prove) fn bitwise_with_fixed_operand(
+        &mut self,
+        index: usize,
+        output: &ScalarTerm,
+        integer: IntegerType,
+        expression: &ScalarTerm,
+        direction: Direction,
+    ) -> Option<Bound> {
+        for (root, sibling) in chain_operands(expression) {
+            let (ScalarTerm::Value { .. }, ScalarTerm::Value { id, .. }) = (root, sibling) else {
+                continue;
+            };
+            if root == sibling {
+                continue;
+            }
+            let Some(literal) = self
+                .landed_literal(*id, integer)
+                .and_then(|literal| literal.scalar(integer))
+            else {
+                continue;
+            };
+            // The same operation with the literal in the mask's place.
+            let place = |operand: &ScalarTerm| {
+                Box::new(if operand == sibling {
+                    literal.clone()
+                } else {
+                    operand.clone()
+                })
+            };
+            let closed = match expression {
+                ScalarTerm::IntegerBitwiseAnd {
+                    scalar_type,
+                    left,
+                    right,
+                } => ScalarTerm::IntegerBitwiseAnd {
+                    scalar_type: *scalar_type,
+                    left: place(left),
+                    right: place(right),
+                },
+                ScalarTerm::IntegerBitwiseOr {
+                    scalar_type,
+                    left,
+                    right,
+                } => ScalarTerm::IntegerBitwiseOr {
+                    scalar_type: *scalar_type,
+                    left: place(left),
+                    right: place(right),
+                },
+                _ => continue,
+            };
+            let Some(bound) = self.bitwise_literal_expression_bound(&closed, direction) else {
+                continue;
+            };
+            let Some(endpoint) = bound.literal.scalar(integer) else {
+                continue;
+            };
+            let goal = Self::oriented(output, endpoint, direction);
+            let Some(fixed) = self.landing_equality(*id, integer) else {
+                continue;
+            };
+            let equalities = vec![self.facts[index].proof_arc(&self.facts), Arc::new(fixed)];
+            let denotation = proof_admission::check_value_equality_denotation(
+                self.context,
+                &goal,
+                equalities.iter().map(|equality| &equality.conclusion),
+            );
+            if denotation.as_ref() == Ok(&bound.proof.conclusion) {
+                return Some(Bound {
+                    literal: bound.literal,
+                    proof: node(
+                        goal,
+                        ProofRule::ValueEqualityTransport {
+                            premise: Arc::new(bound.proof),
+                            equalities,
+                        },
+                    ),
+                });
+            }
+        }
+        None
     }
 
     /// A bound on `output == dividend % divisor`, an exact remainder whose

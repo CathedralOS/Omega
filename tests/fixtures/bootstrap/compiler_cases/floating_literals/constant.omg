@@ -1,0 +1,1 @@
+const F:u8=.25;machine main()->u8{42}

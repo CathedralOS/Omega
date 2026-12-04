@@ -1,0 +1,5 @@
+copy-with-trailing-comma	exit	42
+conflicting-properties	refuse	1
+repeated-linear	refuse	1
+linear-record-needs-custody	refuse	2
+linear-sum-needs-custody	refuse	2

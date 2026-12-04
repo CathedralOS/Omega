@@ -1,0 +1,10 @@
+machine main()->u8 {
+    let mutable result:u8 = 1;
+    match false {
+        true -> {
+            match false { true -> {result=3;}, _ -> {result=42;} };
+        },
+        _ -> {result=4;}
+    };
+    result
+}

@@ -1,0 +1,1 @@
+machine f(n:u32)->u32{(n +% 1u32) + 1u32} machine main()->u8{42}

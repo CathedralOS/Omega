@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, atomic::AtomicBool};
 use target::TargetProfile;
 
-use artifacts::compile_timings::{CompileTimings, StageMeta};
+use artifacts::compile_timings::{BoundaryCounts, CompileTimings, StageMeta};
 
 #[derive(Clone, Default)]
 pub(crate) struct NativeTimings(Option<std::sync::Arc<std::sync::Mutex<CompileTimings>>>);
@@ -23,14 +23,24 @@ impl NativeTimings {
         )
     }
 
-    pub(crate) fn measure<T>(&self, stage: StageMeta, run: impl FnOnce() -> T) -> T {
+    pub(crate) fn is_enabled(&self) -> bool {
+        self.0.is_some()
+    }
+
+    pub(crate) fn measure_counted<T>(
+        &self,
+        stage: StageMeta,
+        run: impl FnOnce() -> T,
+        counts: impl FnOnce(&T) -> BoundaryCounts,
+    ) -> T {
         let Some(rows) = &self.0 else { return run() };
         let started = std::time::Instant::now();
         let result = run();
         let elapsed = started.elapsed().as_micros();
+        let boundary = counts(&result);
         rows.lock()
             .expect("native stage timings")
-            .add_completed(stage, elapsed);
+            .add_completed_with_counts(stage, elapsed, boundary);
         result
     }
 

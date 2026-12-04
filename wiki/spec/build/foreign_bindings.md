@@ -91,7 +91,11 @@ reject.
 
 Those two cases are the entire sum. Function-table bindings use the separate
 `FunctionFieldBinding` operand below rather than a `VtableField` case, numeric
-slot, or encoded field name.
+slot, or encoded field name. No `PointerFieldBinding` locator is added: turning
+an embedded foreign data-pointer field into a checked `@T` view uses
+[freestanding table views](foreign_storage.md#freestanding-table-views)
+(`Extent in Granted` plus `|access|::view_extent`) instead of a new binding
+kind.
 
 | DllImport case | Coordinates |
 | --- | --- |
@@ -178,15 +182,20 @@ names nor special lifecycle rules on operation names.
 An admitted physical entry, handoff, or foreign export contract may establish
 provenance for a borrowed table: the caller supplies a live table with the
 agreed layout and guarantees that the chosen field implements the named boundary
-requirement under its calling plan and contract. Omega may rely on that
-guarantee across the borrow's lifetime—including through helpers that forward
-it—while an independent table with matching type, layout, or address bits needs
-its own justification. Every call still requires its declared reach and resource
-authority. Table validity and operation authority are separate: calls missing
-table provenance or field correspondence reject, as do calls lacking resource
-authority on a genuine table. This requires no separate table-validity token or
-firmware issuance; program-built tables remain valid whenever ordinary contracts
-prove the required facts.
+requirement under its calling plan and contract. Likewise, a checked table
+view produced by `|access|::view_extent` over an `Extent in Granted` whose
+issuing route is itself an admitted external, entry, or firmware table supplier
+establishes provenance for `FunctionFieldBinding` under
+[freestanding table views](foreign_storage.md#freestanding-table-views). Omega
+may rely on that guarantee across the borrow's lifetime—including through
+helpers that forward it—while an independent table or unrelated extent with
+matching type, layout, or address bits needs its own justification. Every call
+still requires its declared reach and resource authority. Table validity and
+operation authority are separate: calls missing table provenance or field
+correspondence reject, as do calls lacking resource authority on a genuine
+table. This requires no separate table-validity token or firmware issuance;
+program-built tables remain valid whenever ordinary contracts prove the
+required facts.
 
 A table borrow plus raw address or count integers never proves allocation
 ownership or release rights. Use [allocation](../resources/allocation.md) and

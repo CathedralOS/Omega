@@ -21,22 +21,22 @@ machine number(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) re
 machine fraction(main: @mutable Main, numerator: i32 in |numeric_policy|::Wrapping, denominator: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {
     number(main, numerator); |console|::Console::write("/"); number(main, denominator); |console|::Console::write(" ");
 }
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("LANDCOVER exact planar area; enter fixture 1..6 (7..9 invalid)");
     let read: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable main.input[..]);
     transition read {
         |console|::LineReadResult::LineComplete { count } -> length(main, count),
         _ -> invalid(main)
     }
-    machine length(main: @mutable Main, count: u64) {
+    machine length(main: @mutable Main, count: u64) terminates? {
         transition count == 2 { true -> parse(main), false -> invalid(main) }
     }
-    machine parse(main: @mutable Main) {
+    machine parse(main: @mutable Main) terminates? {
         transition main.input[0] >= 49 && main.input[0] <= 57 && main.input[1] == 10 {
             true -> setup(main), false -> invalid(main)
         }
     }
-    machine setup(main: @mutable Main) {
+    machine setup(main: @mutable Main) terminates? {
         |catalog|::configure(@mutable main.config, main.input[0]);
         transition main.config.grid.width > 0 && main.config.grid.width <= 4 &&
             main.config.grid.height > 0 && main.config.grid.height <= 4 &&
@@ -49,14 +49,14 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             true -> start(main), false -> invalid(main)
         }
     }
-    machine start(main: @mutable Main) {
-        main.column = 0; main.row = 0; main.outside_total = 0;
-        main.totals.forest = 0; main.totals.water = 0; main.totals.urban = 0; main.totals.nodata = 0;
+    machine start(main: @mutable Main) terminates? {
+        main.column = (0 as + |numeric_policy|::Wrapping); main.row = (0 as + |numeric_policy|::Wrapping); main.outside_total = (0 as + |numeric_policy|::Wrapping);
+        main.totals.forest = (0 as + |numeric_policy|::Wrapping); main.totals.water = (0 as + |numeric_policy|::Wrapping); main.totals.urban = (0 as + |numeric_policy|::Wrapping); main.totals.nodata = (0 as + |numeric_policy|::Wrapping);
         main.area = main.config.grid.width * main.config.grid.height;
         |console|::Console::write_line("CELL row col forest water urban nodata outside dominant (fractions of full cell)");
         transition { _ -> cell(main) }
     }
-    machine cell(main: @mutable Main) {
+    machine cell(main: @mutable Main) terminates? {
         let x: i32 in |numeric_policy|::Wrapping = main.config.grid.x + main.column * main.config.grid.width;
         let y: i32 in |numeric_policy|::Wrapping = main.config.grid.y + main.row * main.config.grid.height;
         |resampling|::resample(@mutable main.cell, x, y, main.config.grid.width, main.config.grid.height,
@@ -64,7 +64,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         main.outside = main.area - main.cell.forest - main.cell.water - main.cell.urban - main.cell.nodata;
         transition main.outside >= 0 { true -> report(main), false -> failed(main) }
     }
-    machine report(main: @mutable Main) {
+    machine report(main: @mutable Main) terminates? {
         // Stage immutable report values before borrowing the complete context.
         let row: i32 in |numeric_policy|::Wrapping = main.row;
         let column: i32 in |numeric_policy|::Wrapping = main.column;
@@ -87,8 +87,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         main.column = main.column + 1;
         transition main.column < main.config.grid.columns { true -> cell(main), false -> next_row(main) }
     }
-    machine next_row(main: @mutable Main) {
-        main.column = 0; main.row = main.row + 1;
+    machine next_row(main: @mutable Main) terminates? {
+        main.column = (0 as + |numeric_policy|::Wrapping); main.row = main.row + 1;
         transition main.row < main.config.grid.rows { true -> cell(main), false -> audit(main) }
     }
     machine audit(main: @mutable Main) {
@@ -123,7 +123,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

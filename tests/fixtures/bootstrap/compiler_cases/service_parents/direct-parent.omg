@@ -1,0 +1,3 @@
+boundary trait Leaf: Middle {} boundary trait Middle: Root {} boundary trait Root {}
+        machine operation()->u8 reaches Middle {42}
+        machine main()->u8 reaches Leaf {operation()}

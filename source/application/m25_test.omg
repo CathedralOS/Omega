@@ -170,7 +170,17 @@ machine test_g3_identity_rollback_preopt_and_proof_protect(prog: @mutable |arena
     let s_prot: |popt|::PsiOptStats = |popt|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_DEAD_PURE, false);
     let prot_ok: bool = s_prot.ok && ir.insts[10].op == |fir|::OP_CONST_INT;
 
-    id_ok && rb_ok && prot_ok
+    id_ok && rb_ok && prot_ok && named_layout_rollbacks()
+}
+
+// The rollback flag takes exact native rule names even when the caller runs Psi.
+machine named_layout_rollbacks() -> bool terminates? {
+    let thread: [u8; 23] = "X86ThreadDirectBranches";
+    let elide: [u8; 24] = "X86ElideFallthroughJumps";
+    let first: u64 = |popt|::psi_opt_pass_bit(@thread[..]);
+    let second: u64 = |popt|::psi_opt_pass_bit(@elide[..]);
+    first == (1u64 << 58) && second == (1u64 << 59)
+        && ((first | second) & |popt|::OPT_ALL_MASK) == (first | second)
 }
 
 // --- G4: Lock-Order Acyclic Total Order, Self-Loop (184) & Multi-Worker Cycle (185) ---

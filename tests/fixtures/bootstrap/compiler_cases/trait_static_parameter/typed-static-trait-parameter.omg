@@ -1,0 +1,1 @@
+trait Calling<const Policy: CallingPolicy> {} trait CallingPolicy {} machine main()->u8{42}

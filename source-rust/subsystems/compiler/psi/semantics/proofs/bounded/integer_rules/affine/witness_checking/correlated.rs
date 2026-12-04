@@ -46,15 +46,16 @@ fn check_correlated_witness(
         return Ok(None);
     }
     let endpoint = if let Some((index, Some(landing_index))) = landing {
-        if endpoint.integer_value().is_some() {
+        if endpoint.integer_big().is_some() {
             return Ok(None);
         }
         let landed = landed_integer(context, semantic_axioms, index, landing_index)?;
-        if landed.term != *endpoint || landed.integer_type != *scalar_type {
+        if landed.term != *endpoint
+            || landed.literal.scalar_type().as_integer() != Some(*scalar_type)
+        {
             return Ok(None);
         }
-        ScalarTerm::integer(*scalar_type, landed.value)
-            .map_err(|_| IntegerAffineWitnessError::TargetTypeMismatch)?
+        landed.literal
     } else {
         endpoint.clone()
     };

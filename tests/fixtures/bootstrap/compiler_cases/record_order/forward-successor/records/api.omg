@@ -1,0 +1,1 @@
+public data Packet {start:u32;length:u32;}public machine relay(p:@Packet,i:u32)->u8 requires i<p.length{inside(p,i+1)}public machine inside(p:@Packet,i:u32)->u8 requires i<=p.length{42}

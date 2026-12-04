@@ -6,6 +6,7 @@ mod support;
 mod spec_required_refusals;
 mod target_check;
 mod target_selected_implementations;
+mod timings_tsv;
 mod unreachable_branch_warnings;
 mod unreachable_statement_warnings;
 mod validation_subjects;

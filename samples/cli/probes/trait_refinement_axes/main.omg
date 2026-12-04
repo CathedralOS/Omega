@@ -1,6 +1,6 @@
 // Transparent trait refinement: `trait LocalLogger<T>
 // = Logger<T> { machine * suspends false blocks
-// false terminates; machine logger_flush
+// false terminates; machine flush
 // terminates; }` — a structural bound over an existing
 // conformance narrowed by operational axes only. A
 // refinement is never a `satisfies` target; evidence
@@ -24,7 +24,7 @@ trait Logger<T> {
 
 trait LocalLogger<T> = Logger<T> {
     machine *;
-    machine logger_flush;
+    machine flush;
 }
 
 data Sink {

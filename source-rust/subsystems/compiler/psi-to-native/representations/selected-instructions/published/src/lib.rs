@@ -26,6 +26,10 @@ impl SelectedBody {
             facts: SelectedFacts::new(issuer, facts),
         }
     }
+    pub fn instruction_count(&self) -> u64 {
+        self.facts.parts().selected.plan.instruction_count()
+    }
+
     pub fn into_parts(self) -> (Arc<physical_program::NativeBodyFacts>, SelectedFacts) {
         (self.body, self.facts)
     }

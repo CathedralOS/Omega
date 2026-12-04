@@ -2,8 +2,7 @@
 No-follow source operations and closing drift sweeps.
 
 Capture retains the selected members' opening identities. Enumerated subtrees
-also retain their complete member lists, including control names omitted by the
-source policy. Closing checks compare those identities and member lists before
+also retain the member names included by the source policy. Closing checks compare those identities and member lists before
 publication. Ancestors of explicitly selected files retain directory identities
 without enumerating unrelated siblings. The final sweep checks member identities
 first and reopens every selected directory without following symlinks, so a
@@ -23,10 +22,8 @@ use crate::SourceResolveError;
 use crate::error::{local_source_changed, too_many_files};
 use crate::limits::{DEFAULT_BUILD_OUTPUT_DIRECTORY, LocalSourceLimits};
 #[cfg(test)]
-use crate::tree::filesystem::CapturedEntryObservation;
-use crate::tree::filesystem::{
-    IoResultAt, io_error, open_captured_directory, raw_os_bytes, require_unchanged_entry,
-};
+use crate::tree::filesystem::{CapturedEntryObservation, require_unchanged_entry};
+use crate::tree::filesystem::{IoResultAt, io_error, open_captured_directory, raw_os_bytes};
 
 /// Cap retained capability directory handles so deep or wide trees never press
 /// against host file-descriptor limits while still avoiding per-file root walks.
@@ -285,6 +282,7 @@ pub(super) fn verify_captured_tree(
     root_directory: &CapabilityDirectory,
     root: &Path,
     observations: &CapturedTreeObservations,
+    policy: SourceTreePolicy,
 ) -> Result<(), SourceResolveError> {
     let mut members_by_parent: HashMap<&Path, Vec<&CapturedMemberObservation>> = HashMap::new();
     for member in &observations.members {
@@ -343,6 +341,7 @@ pub(super) fn verify_captured_tree(
         children_by_parent: &children_by_parent,
         members_by_parent: &members_by_parent,
         parallel_members: workers > 1,
+        policy,
     };
 
     if workers <= 1 {
@@ -384,7 +383,7 @@ pub(super) fn verify_captured_tree(
         let mut open_dirs = OpenDirectoryHandles::new(root_directory, root)?;
         for (parent, members) in orphan_members {
             let directory = open_dirs.open(parent, root)?;
-            verify_member_slice(&directory, root, &members)?;
+            verify_member_slice(&directory, root, &members, policy)?;
         }
     }
     Ok(())
@@ -397,6 +396,7 @@ struct VerifyContext<'a, 'b> {
     children_by_parent: &'b HashMap<&'a Path, Vec<&'a CapturedDirectoryObservation>>,
     members_by_parent: &'b HashMap<&'a Path, Vec<&'a CapturedMemberObservation>>,
     parallel_members: bool,
+    policy: SourceTreePolicy,
 }
 
 fn process_verify_task<'a>(
@@ -423,12 +423,20 @@ fn process_verify_task<'a>(
             };
 
             let closing_metadata = directory.dir_metadata().at(&display_path)?;
-            require_unchanged_entry(&record.metadata, &closing_metadata, &display_path)?;
+            context
+                .policy
+                .verify_entry(&record.metadata, &closing_metadata, &display_path)?;
 
             if let Some(listed_names) = &record.listed_names {
                 let mut closed_names: Vec<OsString> = Vec::new();
                 for entry in directory.entries().at(&display_path)? {
-                    closed_names.push(entry.at(&display_path)?.file_name());
+                    let name = entry.at(&display_path)?.file_name();
+                    if !excluded_from_capture(context.policy, &record.relative_path, &name) {
+                        if closed_names.len() == listed_names.len() {
+                            return Err(local_source_changed(&display_path));
+                        }
+                        closed_names.push(name);
+                    }
                 }
                 closed_names.sort();
                 if closed_names != *listed_names {
@@ -456,13 +464,13 @@ fn process_verify_task<'a>(
                         members: batch.to_vec(),
                     }));
                 } else {
-                    verify_member_slice(&directory, context.root, members)?;
+                    verify_member_slice(&directory, context.root, members, context.policy)?;
                 }
             }
             Ok(())
         }
         VerifyTask::MemberBatch { directory, members } => {
-            verify_member_slice(&directory, context.root, &members)
+            verify_member_slice(&directory, context.root, &members, context.policy)
         }
     }
 }
@@ -471,6 +479,7 @@ fn verify_member_slice(
     directory: &CapabilityDirectory,
     root: &Path,
     members: &[&CapturedMemberObservation],
+    policy: SourceTreePolicy,
 ) -> Result<(), SourceResolveError> {
     for member in members {
         let display_path = root.join(&member.relative_path);
@@ -485,7 +494,7 @@ fn verify_member_slice(
             }
             Err(error) => return Err(io_error(&display_path, error)),
         };
-        require_unchanged_entry(&member.metadata, &metadata, &display_path)?;
+        policy.verify_entry(&member.metadata, &metadata, &display_path)?;
     }
     Ok(())
 }
@@ -797,7 +806,12 @@ mod tree_tests {
             &self,
             observations: &CapturedTreeObservations,
         ) -> Result<(), SourceResolveError> {
-            verify_captured_tree(&self.root_directory, &self.root, observations)
+            verify_captured_tree(
+                &self.root_directory,
+                &self.root,
+                observations,
+                super::SourceTreePolicy::ExactMaterialized,
+            )
         }
     }
 

@@ -46,6 +46,13 @@ impl PostAllocationMachineProgram {
         self.environment.physical()
     }
 
+    pub fn instruction_count(&self) -> u64 {
+        self.machine
+            .blocks()
+            .map(|block| block.instructions.len() as u64)
+            .sum()
+    }
+
     /// Bind the settled roots. Neither the machine plan, the function rows,
     /// the preservation requirements nor the allocation publication are
     /// hashed: every record that meets them shares them and compares them

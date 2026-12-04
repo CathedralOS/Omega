@@ -1,0 +1,1 @@
+machine one(d:u8)->u17 requires d<17 { 1u17 << d } machine main()->u8 { match one(16) == 65536u17 { true -> 42, _ -> 7 } }

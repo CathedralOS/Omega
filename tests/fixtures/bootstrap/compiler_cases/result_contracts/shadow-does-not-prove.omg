@@ -1,0 +1,2 @@
+machine lie(result:u8)->u8 ensures result <= 1 {42}
+        machine main()->u8 {lie(0)}

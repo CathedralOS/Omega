@@ -56,10 +56,12 @@ data OmegaRetainedFile {
     case Parsed(syntax: OmegaParser);
 }
 
-// Small source sets keep their first-pass file syntax until global ordinals exist.
-// Larger sets fill the same bounded cache on demand when a unit first loads.
+// The largest source units occupy the fixed set of syntax slots. Unit IDs
+// remain independent of slot order. A zero slot marker means parse on demand.
 data OmegaUnitSyntaxCache {
     entries: [OmegaRetainedFile; 8];
+    units: [i32; 8];
+    slots: [i32; 512];
     count: i32;
 }
 
@@ -170,7 +172,58 @@ machine OmegaScalarCompiler::reset_construction_directory(@mutable self) {
     self.construction.ineligible_coordinate = -1;
 }
 
+// Source extents are known before parsing. Keep the files that would cost
+// the most source bytes to replay. An equal-size candidate does not displace a retained file.
+machine OmegaScalarCompiler::select_syntax_units(@mutable self) {
+    transition true { true -> consider(0) }
+    machine consider(unit: i32) {
+        transition unit < self.parser.sources.unit_count { true -> slot(unit) _ -> return }
+    }
+    machine slot(unit: i32) {
+        transition self.construction.syntax.count < 8 {
+            true -> append(unit, self.construction.syntax.count)
+            _ -> smallest(unit, 1, 0)
+        }
+    }
+    machine append(unit: i32, slot: i32) {
+        self.construction.syntax.count = slot + 1;
+        transition true { true -> select(unit, slot) }
+    }
+    machine smallest(unit: i32, slot: i32, least: i32) {
+        transition slot < 8 {
+            true -> compare(unit, slot, least)
+            _ -> candidate(unit, least, self.construction.syntax.units[least])
+        }
+    }
+    machine compare(unit: i32, slot: i32, least: i32) {
+        transition self.unit_source_size(self.construction.syntax.units[slot]) < self.unit_source_size(self.construction.syntax.units[least]) {
+            true -> smallest(unit, slot + 1, slot)
+            _ -> smallest(unit, slot + 1, least)
+        }
+    }
+    machine candidate(unit: i32, slot: i32, previous: i32) {
+        transition self.unit_source_size(unit) > self.unit_source_size(previous) {
+            true -> replace(unit, slot, previous)
+            _ -> consider(unit + 1)
+        }
+    }
+    machine replace(unit: i32, slot: i32, previous: i32) {
+        self.construction.syntax.slots[previous] = 0;
+        transition true { true -> select(unit, slot) }
+    }
+    machine select(unit: i32, slot: i32) {
+        self.construction.syntax.units[slot] = unit;
+        self.construction.syntax.slots[unit] = slot + 1;
+        transition true { true -> consider(unit + 1) }
+    }
+}
+
+machine OmegaScalarCompiler::unit_source_size(@mutable self, unit: i32) -> i32 {
+    return self.parser.sources.units[unit].end - self.parser.sources.units[unit].start;
+}
+
 machine OmegaScalarCompiler::index_construction_units(@mutable self, source: @[u8], entry: @[u8]) {
+    self.select_syntax_units();
     transition true { true -> units(0, 1) }
     machine units(unit: i32, eligible: i32) {
         self.construction.units[unit] = self.construction.total;
@@ -473,14 +526,13 @@ machine OmegaScalarCompiler::index_construction_units(@mutable self, source: @[u
         transition true { true -> machine_item(unit, local + 1) }
     }
     machine next(unit: i32) {
-        transition (unit == self.construction.syntax.count) && (self.parser.sources.unit_count <= 8) {
+        transition self.construction.syntax.slots[unit] > 0 {
             true -> retain_syntax(unit)
             _ -> advance(unit)
         }
     }
     machine retain_syntax(unit: i32) {
-        self.construction.syntax.entries[unit] = OmegaRetainedFile::Indexed(self.parser);
-        self.construction.syntax.count = unit + 1;
+        self.construction.syntax.entries[self.construction.syntax.slots[unit] - 1] = OmegaRetainedFile::Indexed(self.parser);
         transition true { true -> advance(unit) }
     }
     machine advance(unit: i32) {
@@ -566,12 +618,12 @@ machine OmegaScalarCompiler::index_construction_units(@mutable self, source: @[u
 // another file may use those rows' names, typed signatures or assigned labels.
 // All expression, type, statement and path rows belong to the current file.
 machine OmegaScalarCompiler::load_construction_unit(@mutable self, source: @[u8], unit: i32) {
-    transition unit < self.construction.syntax.count {
+    transition self.construction.syntax.slots[unit] > 0 {
         true -> retained()
         _ -> parse()
     }
     machine retained() {
-        transition self.construction.syntax.entries[unit] {
+        transition self.construction.syntax.entries[self.construction.syntax.slots[unit] - 1] {
             OmegaRetainedFile::Indexed{syntax} -> link(syntax)
             OmegaRetainedFile::Parsed{syntax} -> restore(syntax)
             OmegaRetainedFile::Vacant -> parse()
@@ -588,22 +640,10 @@ machine OmegaScalarCompiler::load_construction_unit(@mutable self, source: @[u8]
         }
     }
     machine replace_indexed() {
-        self.construction.syntax.entries[unit] = OmegaRetainedFile::Parsed(self.parser);
+        self.construction.syntax.entries[self.construction.syntax.slots[unit] - 1] = OmegaRetainedFile::Parsed(self.parser);
     }
     machine parse() {
         self.parse_construction_unit(source, unit);
-        // Compacted parameter homes are rebound as each file loads.
-        transition (self.construction.compact_parameters == 0) && (unit == self.construction.syntax.count) && (unit < 8) {
-            true -> retain_complete()
-            _ -> return
-        }
-    }
-    machine retain_complete() {
-        transition self.parser.status { OmegaParserStatus::Complete -> retain() _ -> return }
-    }
-    machine retain() {
-        self.construction.syntax.entries[unit] = OmegaRetainedFile::Parsed(self.parser);
-        self.construction.syntax.count = unit + 1;
     }
     machine restore(syntax: OmegaParser) {
         // These arrays hold declarations at their program-wide ordinals.
@@ -622,10 +662,11 @@ machine OmegaScalarCompiler::release_unit_syntax(@mutable self) {
     machine release(count: i32) {
         transition count > 0 { true -> clear(count - 1) _ -> return }
     }
-    machine clear(unit: i32) {
-        self.construction.syntax.entries[unit] = OmegaRetainedFile::Vacant;
-        self.construction.syntax.count = unit;
-        transition true { true -> release(unit) }
+    machine clear(slot: i32) {
+        self.construction.syntax.slots[self.construction.syntax.units[slot]] = 0;
+        self.construction.syntax.entries[slot] = OmegaRetainedFile::Vacant;
+        self.construction.syntax.count = slot;
+        transition true { true -> release(slot) }
     }
 }
 

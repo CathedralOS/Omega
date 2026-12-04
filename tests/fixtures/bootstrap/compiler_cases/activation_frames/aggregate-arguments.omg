@@ -1,0 +1,6 @@
+data Pair [copy] { first:u16; last:u16; }
+    machine pair(value:u16)->Pair { Pair {first:1, last:value} }
+    machine observe(left:Pair, right:Pair)->u8 {
+        match left.last==513u16 && right.last==7u16 { true -> 42, _ -> 7 }
+    }
+    machine main()->u8 terminates? { observe(pair(513), pair(7)) }

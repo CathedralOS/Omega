@@ -1,0 +1,1 @@
+machine flip(x:u17)->u17 { ~x } machine main()->u8 { match flip(1u17) == 131070u17 { true -> 42, _ -> 7 } }

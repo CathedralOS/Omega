@@ -1,0 +1,8 @@
+machine round(high:u64, low:u64, sticky:bool)->u8 {
+        transition { _ -> match (high > 9223372036854775808u64) ||
+            (high == 9223372036854775808u64 && (low != 0 || sticky)) {
+                true -> 42, _ -> 7
+            }
+        }
+    }
+    machine main()->u8 {round(9223372036854775808u64,0u64,true)}

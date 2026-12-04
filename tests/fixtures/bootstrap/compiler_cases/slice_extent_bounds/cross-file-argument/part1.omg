@@ -1,0 +1,6 @@
+
+    public machine read(view:@[u8],pos:u32,groups:u32,count:u32,member:u32)->u8
+    requires pos<=8, groups<=8, count<=8, member<=8, ((pos+groups+count+member) as u64) < view.length {
+        let index:u32=pos+groups+count+member;
+        view[index as u64]
+    }
