@@ -277,7 +277,10 @@ pub(crate) fn entry_goal(
 }
 
 /// A conjunction admits independent projections. A disjunction must remain
-/// whole even if only one of its alternatives mentions an unread field.
+/// whole even if only one of its alternatives mentions an unread field;
+/// weakening an unread conjunct inside a disjunct via
+/// `substitute_observed_premise` still follows soundly from the original
+/// premise while keeping the observed SSA values connected.
 pub(crate) fn storage_conjuncts(
     clause: &Proposition,
     bindings: &mut dyn Bindings<Error = Unbound>,
@@ -292,7 +295,14 @@ pub(crate) fn storage_conjuncts(
         }
         match substitute(part, bindings) {
             Ok(part) => stated.push(part),
-            Err(Unbound::Unproved(_)) => stated.extend(unobserved(part)),
+            Err(Unbound::Unproved(_)) => {
+                stated.extend(unobserved(part));
+                match substitute_observed_premise(part, bindings) {
+                    Ok(Proposition::Truth) | Err(Unbound::Unproved(_)) => {}
+                    Ok(observed) => stated.push(observed),
+                    Err(error) => return Err(error),
+                }
+            }
             Err(error) => return Err(error),
         }
     }
