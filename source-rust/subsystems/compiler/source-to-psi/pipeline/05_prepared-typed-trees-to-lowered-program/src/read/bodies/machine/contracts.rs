@@ -817,7 +817,10 @@ impl<'t> Program<'t> {
         };
         // Stage 01 sets `is_mutable` for an exclusive reference; a shared
         // one marked mutable would be a `mutable` binding of the carrier.
-        if access == language_core::ReferenceAccess::Shared && formal.is_mutable {
+        if access == language_core::ReferenceAccess::Shared
+            && formal.is_mutable
+            && referent != BorrowedReferent::Slice
+        {
             return unserved("mutable binding of a shared reference");
         }
         let value_type = self.formal_value_type(id, carrier, referent)?;
