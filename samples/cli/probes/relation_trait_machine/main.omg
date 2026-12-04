@@ -7,10 +7,11 @@
 //   * `related` is a defined proposition (code equality), so every
 //     realizer proves its law from the requirement's own premises.
 //
-// Compile-checked only: declaration surface (proposition
-// contracts aren't callable), no standard-library dependency.
+// No standard-library dependency; the entry applies one realizer and
+// exits 0.
 
 use {omega}/language/core/relation.omg;
+use {omega}/language/core/foundation.omg as proof;
 
 data Carrier {
     code: u32;
@@ -48,6 +49,12 @@ satisfies |relation|::Antisymmetric<Carrier, related>::antisymmetric
 requires
     related(left, right),
     related(right, left)
-ensures left == right
+ensures |proof|::Identity::<Carrier>(left, right)
 {
+}
+
+// The entry applies one realizer so the program has an executable root.
+machine entry_start() {
+    let carrier: Carrier = Carrier { code: 7 };
+    related_reflexive(carrier);
 }

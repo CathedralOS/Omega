@@ -17,7 +17,7 @@ imports omega::language::core::relation — depend-free proof module).
   its law from exactly the requirement's premises, unfolded through the
   definition (antisymmetry through record field equality).
 
-Compile-checked only (no ProcessExit provider):
+Psi exit 0 (no ProcessExit provider):
 
 ```sh
 mbx run -p omega -- --check samples/cli/probes/relation_trait_machine/main.omg
