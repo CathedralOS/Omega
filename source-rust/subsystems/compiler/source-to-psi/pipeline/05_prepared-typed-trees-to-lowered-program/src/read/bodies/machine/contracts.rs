@@ -856,8 +856,8 @@ impl<'t> Program<'t> {
             return Ok((value_type, erased, None));
         };
         let unserved = |what| Err(refuse_at(id, Unserved::Parameter(what)));
-        if erased {
-            return unserved("erased reference parameter");
+        if erased && access != language_core::ReferenceAccess::Shared {
+            return unserved("writable erased reference parameter");
         }
         let (carrier, referent) =
             self.borrowed_formal_carrier(id, formal.type_reference, referee)?;
@@ -884,6 +884,9 @@ impl<'t> Program<'t> {
             return unserved("mutable binding of a shared reference");
         }
         let value_type = self.formal_value_type(id, carrier, referent)?;
+        if erased && value_type.scalar().is_none() {
+            return unserved("erased reference to a structural referent");
+        }
         // Borrowed inputs arrive initialized; stores through mutable borrows
         // still owe data invariants and restore them on normal return.
         let home = match value_type {
@@ -925,7 +928,7 @@ impl<'t> Program<'t> {
         let regions = self.intern_regions(vec![outer]);
         Ok((
             value_type,
-            false,
+            erased,
             Some(crate::body::Borrowed {
                 position: 0,
                 access,

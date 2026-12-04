@@ -364,8 +364,9 @@ impl Signature {
     /// Returns true if the formal at `position` is a structural place (record or borrowed).
     /// The `k`-th such formal (0-based) gets place ID `k + 1` in clauses.
     pub fn is_place(&self, position: usize) -> bool {
-        self.borrowed(position).is_some()
-            || matches!(self.parameters.get(position), Some(ValueType::Record(..)))
+        !self.is_erased(position)
+            && (self.borrowed(position).is_some()
+                || matches!(self.parameters.get(position), Some(ValueType::Record(..))))
     }
 
     /// Returns the structural result place ID, numbered after all structural inputs.

@@ -794,6 +794,16 @@ impl Program<'_> {
                         else {
                             return Err(unavailable("record formal named whole in a clause"));
                         };
+                        if scope.slots[slot].erased {
+                            let id =
+                                scope.values.get(slot).copied().flatten().ok_or_else(|| {
+                                    unavailable("erased referent has no proof value")
+                                })?;
+                            return Ok(ClauseTerm::Scalar(
+                                ScalarTerm::Value { id, scalar_type },
+                                ValueType::Scalar(scalar_type, qualification),
+                            ));
+                        }
                         let root = formal_place(id, scope.slots, slot)?;
                         let version = semantic_vocabulary::ContentPlaceVersion::Current;
                         let term = match scalar_type {

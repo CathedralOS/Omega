@@ -545,10 +545,12 @@ impl Lowering<'_> {
             // supplies the erased term". The argument at an erased position
             // is that term; it is named, not run.
             if signature.is_erased(position) {
-                let witness = self.witness(argument)?;
-                evaluated
-                    .erased
-                    .push(witness.term(&self.erased_applications));
+                let term = if signature.borrowed(position).is_some() {
+                    self.erased_referent(argument)?
+                } else {
+                    self.witness(argument)?.term(&self.erased_applications)
+                };
+                evaluated.erased.push(term);
                 continue;
             }
             if observes_storage {

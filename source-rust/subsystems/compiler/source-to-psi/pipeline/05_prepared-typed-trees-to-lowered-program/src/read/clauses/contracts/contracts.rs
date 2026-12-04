@@ -341,7 +341,9 @@ pub(in crate::read) fn formal_place(
     let earlier = slots[..slot]
         .iter()
         .filter(|formal| {
-            formal.borrowed.is_some() || matches!(formal.value_type, ValueType::Record(_, _, _))
+            !formal.erased
+                && (formal.borrowed.is_some()
+                    || matches!(formal.value_type, ValueType::Record(_, _, _)))
         })
         .count();
     PlaceId::new(earlier as u64 + 1)

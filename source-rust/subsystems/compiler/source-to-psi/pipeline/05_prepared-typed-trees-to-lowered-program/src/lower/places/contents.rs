@@ -145,6 +145,112 @@ impl Observation {
 }
 
 impl Lowering<'_> {
+    /// Name the caller's storage at the proof argument. This path walk cannot
+    /// emit an operation or turn an unevaluated index or temporary into a value.
+    pub(in crate::lower) fn erased_referent(
+        &mut self,
+        argument: &crate::body::Expression,
+    ) -> Checked<ScalarTerm> {
+        use super::{Bound, Step};
+        use crate::body::{ExpressionKind, ValueType};
+        let ExpressionKind::Borrow { place, .. } = &argument.kind else {
+            return Err(self.internal("erased reference argument lost its shared borrow"));
+        };
+        let scalar = place
+            .result
+            .and_then(ValueType::scalar)
+            .ok_or_else(|| self.internal("erased reference observation has no scalar type"))?;
+        let mut prefix = Vec::new();
+        let mut current = place.as_ref();
+        let slot = loop {
+            match &current.kind {
+                ExpressionKind::Slot(slot) => break *slot,
+                ExpressionKind::Referent(descriptor) => {
+                    prefix.push(CanonicalStructuralPathSegment::Referent);
+                    current = descriptor;
+                }
+                ExpressionKind::Field { base, field } => {
+                    let Some(ValueType::Record(owner, ..)) = base.result else {
+                        return Err(self.internal("erased projection has no owner"));
+                    };
+                    let field = self
+                        .declared(Step::Field {
+                            owner,
+                            field: *field,
+                        })?
+                        .id;
+                    prefix.push(CanonicalStructuralPathSegment::Field(field));
+                    current = base;
+                }
+                _ => {
+                    return Err(crate::refuse(
+                        self.id,
+                        Construct::Machine,
+                        crate::Unserved::Expression(
+                            "erased reference needs a statically named place",
+                        ),
+                    ));
+                }
+            }
+        };
+        let bound = *self.slot_mut(slot)?;
+        if prefix.is_empty() && matches!(bound, Some(Bound::Scalar(_) | Bound::Erased(_))) {
+            return Ok(self.witness(current)?.term(&self.erased_applications));
+        }
+        let (root, mut path) = match bound {
+            Some(Bound::Home(root) | Bound::Record(root)) => (root, Vec::new()),
+            Some(Bound::Observed(index)) => {
+                let (root, segments) = self.lineage(self.observed[index].place)?;
+                let mut path = Vec::with_capacity(segments.len());
+                for segment in segments {
+                    path.push(match segment {
+                        Segment::Field(field) => CanonicalStructuralPathSegment::Field(field),
+                        Segment::Case(case) => CanonicalStructuralPathSegment::Case(case),
+                        Segment::FixedIndex(index) => {
+                            CanonicalStructuralPathSegment::FixedIndex(index)
+                        }
+                        Segment::Referent => CanonicalStructuralPathSegment::Referent,
+                        _ => {
+                            return Err(crate::refuse(
+                                self.id,
+                                Construct::Machine,
+                                crate::Unserved::Expression(
+                                    "erased reference with a dynamic projection",
+                                ),
+                            ));
+                        }
+                    });
+                }
+                (root, path)
+            }
+            _ => {
+                return Err(crate::refuse(
+                    self.id,
+                    Construct::Machine,
+                    crate::Unserved::Expression("erased reference has no established backing"),
+                ));
+            }
+        };
+        path.extend(prefix.into_iter().rev());
+        let mut exact = self.exact_root(root)?;
+        for segment in &path {
+            exact = self.project(exact, projection(*segment))?;
+        }
+        self.name_contents(exact, ValueType::plain(scalar))?;
+        match scalar {
+            ScalarType::Boolean => Ok(ScalarTerm::boolean_field_path(root, path)),
+            ScalarType::Integer(integer) => Ok(ScalarTerm::integer_field_path(root, path, integer)),
+            ScalarType::IeeeFloat(format) => {
+                Ok(ScalarTerm::ieee_float_field_path(root, path, format))
+            }
+            ScalarType::Callable(_) => Err(crate::refuse(
+                self.id,
+                Construct::Machine,
+                crate::Unserved::Expression("erased reference to a callable value"),
+            )),
+        }
+    }
+
     pub(in crate::lower) fn name_clause_contents(
         &mut self,
         clause: &Proposition,

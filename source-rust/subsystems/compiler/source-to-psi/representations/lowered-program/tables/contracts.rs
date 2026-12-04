@@ -284,7 +284,7 @@ pub fn formal_value_ids(
     let (mut next_relevant, mut next_erased) = (0, relevant + u64::from(value_result));
     formals
         .map(|(value, erased, borrowed)| {
-            if borrowed || !value {
+            if (borrowed && !erased) || !value {
                 return None;
             }
             let next = if erased {

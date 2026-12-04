@@ -499,7 +499,7 @@ impl<'t> Program<'t> {
                     }
                     _ => false,
                 };
-            let (expr, emitted_result) = if *erased && !proof_subject {
+            let (expr, emitted_result) = if *erased && borrowed.is_none() && !proof_subject {
                 let expr = self.erased_term(id, slots, *argument, formal.scalar())?;
                 let result = expr.result;
                 (expr, result)
@@ -509,11 +509,13 @@ impl<'t> Program<'t> {
                 lent.result = self.borrowed_argument_type(id, slots, &lent, *formal, borrowed)?;
                 // Its position among the runtime actuals, as the invocation
                 // row counts them: erased arguments are not actuals.
-                let actual = formals[..read.len()]
-                    .iter()
-                    .filter(|(_, erased, _)| !erased)
-                    .count();
-                lenders.push((actual, lender));
+                if !*erased {
+                    let actual = formals[..read.len()]
+                        .iter()
+                        .filter(|(_, erased, _)| !erased)
+                        .count();
+                    lenders.push((actual, lender));
+                }
                 (lent, emitted_result)
             } else {
                 let expr = self.expression(id, slots, *argument, Some(*formal))?;
