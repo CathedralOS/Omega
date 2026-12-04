@@ -1,7 +1,7 @@
 use domain/mathematics/mathematics.omg;
 use domain/model/model.omg;
 use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/nat.omg;
 
 // Variable projection solves the two bounded linear asymptotes exactly for
 // every nonlinear shape. Enumerating each box face also covers corners. Shape
@@ -20,22 +20,25 @@ public machine fraction(role: i32, logarithm: f64, log_half: f64, hill: f64) -> 
 }
 machine moments(observations: @|model|::Observations, sums: @mutable Moments, log_half: f64, hill: f64) {
     sums.uu = 0.0; sums.uv = 0.0; sums.vv = 0.0; sums.uy = 0.0; sums.vy = 0.0;
-    transition { _ -> scan(observations, sums, log_half, hill, 0 as + |numeric_policy|::Wrapping) }
+    transition { _ -> scan(observations, sums, log_half, hill, 0) }
     machine scan(observations: @|model|::Observations, sums: @mutable Moments, log_half: f64,
-               hill: f64, position: i32 in |numeric_policy|::Wrapping) {
-        transition position >= 0 && position < 32 && position < observations.group_count {
+               hill: f64, position: u64)
+    requires position <= 32
+    terminates by position -> |nat|::Nat::IncreasingTo(32) {
+        transition position < 32 && position < observations.group_count {
             true -> add(observations, sums, log_half, hill, position),
             _ -> done()
         }
     }
     machine add(observations: @|model|::Observations, sums: @mutable Moments, log_half: f64,
-              hill: f64, position: i32 in |numeric_policy|::Wrapping) {
-        let row_index: i32 = position as - |numeric_policy|::Wrapping;
-        let v: f64 = fraction(observations.group_role[row_index], observations.group_logarithm[row_index], log_half, hill);
+              hill: f64, position: u64)
+    requires position < 32
+    terminates by position -> |nat|::Nat::IncreasingTo(32) {
+        let v: f64 = fraction(observations.group_role[position], observations.group_logarithm[position], log_half, hill);
         let u: f64 = 1.0 - v;
-        let y: f64 = observations.group_mean[row_index];
-        let weight: f64 = observations.group_weight[row_index];
-        sums.fractions[row_index] = v;
+        let y: f64 = observations.group_mean[position];
+        let weight: f64 = observations.group_weight[position];
+        sums.fractions[position] = v;
         sums.uu = sums.uu + weight * u * u; sums.uv = sums.uv + weight * u * v;
         sums.vv = sums.vv + weight * v * v; sums.uy = sums.uy + weight * u * y; sums.vy = sums.vy + weight * v * y;
         transition { _ -> scan(observations, sums, log_half, hill, position + 1) }
@@ -43,20 +46,23 @@ machine moments(observations: @|model|::Observations, sums: @mutable Moments, lo
     machine done() { }
 }
 machine squared_error(observations: @|model|::Observations, sums: @Moments, low: f64, high: f64) -> f64 {
-    transition { _ -> scan(observations, sums, low, high, 0 as + |numeric_policy|::Wrapping, 0.0) }
+    transition { _ -> scan(observations, sums, low, high, 0, 0.0) }
     machine scan(observations: @|model|::Observations, sums: @Moments, low: f64, high: f64,
-               position: i32 in |numeric_policy|::Wrapping, total: f64) -> f64 {
-        transition position >= 0 && position < 32 && position < observations.group_count {
+               position: u64, total: f64) -> f64
+    requires position <= 32
+    terminates by position -> |nat|::Nat::IncreasingTo(32) {
+        transition position < 32 && position < observations.group_count {
             true -> add(observations, sums, low, high, position, total),
             _ -> total
         }
     }
     machine add(observations: @|model|::Observations, sums: @Moments, low: f64, high: f64,
-              position: i32 in |numeric_policy|::Wrapping, total: f64) -> f64 {
-        let row_index: i32 = position as - |numeric_policy|::Wrapping;
-        let v: f64 = sums.fractions[row_index];
-        let residual: f64 = observations.group_mean[row_index] - (low * (1.0 - v) + high * v);
-        transition { _ -> scan(observations, sums, low, high, position + 1, total + observations.group_variance[row_index] + observations.group_weight[row_index] * residual * residual) }
+              position: u64, total: f64) -> f64
+    requires position < 32
+    terminates by position -> |nat|::Nat::IncreasingTo(32) {
+        let v: f64 = sums.fractions[position];
+        let residual: f64 = observations.group_mean[position] - (low * (1.0 - v) + high * v);
+        transition { _ -> scan(observations, sums, low, high, position + 1, total + observations.group_variance[position] + observations.group_weight[position] * residual * residual) }
     }
 }
 machine consider(observations: @|model|::Observations, sums: @Moments, best: @mutable |model|::Candidate,
@@ -74,7 +80,7 @@ machine consider(observations: @|model|::Observations, sums: @Moments, best: @mu
 machine score(observations: @|model|::Observations, query: @|model|::Profile, log_half: f64, hill: f64,
               best: @mutable |model|::Candidate) {
     best.low = 0.0; best.high = 0.0; best.log_half = log_half; best.hill = hill;
-    best.sse = 1.0e30; best.converged = false; best.iterations = 0 as + |numeric_policy|::Wrapping;
+    best.sse = 1.0e30; best.converged = false; best.iterations = 0;
     let mutable sums: Moments;
     moments(observations, @mutable sums, log_half, hill);
     transition sums.uu > 1.0e-20 && sums.vv > 1.0e-20 {
@@ -176,39 +182,46 @@ machine curvature(observations: @|model|::Observations, query: @|model|::Profile
     sums.hill_hill = 0.0;
     sums.half_gradient = 0.0;
     sums.hill_gradient = 0.0;
-    transition { _ -> scan(observations, query, candidate, sums, 0 as + |numeric_policy|::Wrapping) }
+    transition { _ -> scan(observations, query, candidate, sums, 0) }
     machine scan(observations: @|model|::Observations, query: @|model|::Profile, candidate: @|model|::Candidate,
-               sums: @mutable Curvature, position: i32 in |numeric_policy|::Wrapping) {
-        transition position >= 0 && position < 32 && position < observations.group_count {
+               sums: @mutable Curvature, position: u64)
+    requires position <= 32
+    terminates by position -> |nat|::Nat::IncreasingTo(32) {
+        transition position < 32 && position < observations.group_count {
             true -> row(observations, query, candidate, sums, position),
             _ -> project(observations, query, candidate, sums)
         }
     }
     machine row(observations: @|model|::Observations, query: @|model|::Profile, candidate: @|model|::Candidate,
-              sums: @mutable Curvature, position: i32 in |numeric_policy|::Wrapping) {
-        let row_index: i32 = position as - |numeric_policy|::Wrapping;
-        let high_basis: f64 = fraction(observations.group_role[row_index], observations.group_logarithm[row_index],
+              sums: @mutable Curvature, position: u64)
+    requires position < 32
+    terminates by position -> |nat|::Nat::IncreasingTo(32) {
+        let high_basis: f64 = fraction(observations.group_role[position], observations.group_logarithm[position],
                                        candidate.log_half, candidate.hill);
         let low_basis: f64 = 1.0 - high_basis;
-        let residual: f64 = observations.group_mean[row_index] - candidate.low * low_basis - candidate.high * high_basis;
-        transition observations.group_role[row_index] == 0 {
+        let residual: f64 = observations.group_mean[position] - candidate.low * low_basis - candidate.high * high_basis;
+        transition observations.group_role[position] == 0 {
             true -> sample(observations, query, candidate, sums, position, low_basis, high_basis, residual),
             _ -> add(observations, query, candidate, sums, position, low_basis, high_basis, residual, 0.0, 0.0)
         }
     }
     machine sample(observations: @|model|::Observations, query: @|model|::Profile, candidate: @|model|::Candidate,
-                 sums: @mutable Curvature, position: i32 in |numeric_policy|::Wrapping, low_basis: f64,
-                 high_basis: f64, residual: f64) {
+                 sums: @mutable Curvature, position: u64, low_basis: f64,
+                 high_basis: f64, residual: f64)
+    requires position < 32
+    terminates by position -> |nat|::Nat::IncreasingTo(32) {
         let derivative: f64 = (candidate.high - candidate.low) * high_basis * low_basis;
         let half_derivative: f64 = 0.0 - candidate.hill * derivative;
-        let hill_derivative: f64 = (observations.group_logarithm[position as - |numeric_policy|::Wrapping] - candidate.log_half) * derivative;
+        let hill_derivative: f64 = (observations.group_logarithm[position] - candidate.log_half) * derivative;
         transition { _ -> add(observations, query, candidate, sums, position, low_basis, high_basis,
                                residual, half_derivative, hill_derivative) }
     }
     machine add(observations: @|model|::Observations, query: @|model|::Profile, candidate: @|model|::Candidate,
-              sums: @mutable Curvature, position: i32 in |numeric_policy|::Wrapping, low_basis: f64,
-              high_basis: f64, residual: f64, half_derivative: f64, hill_derivative: f64) {
-        let weight: f64 = observations.group_weight[position as - |numeric_policy|::Wrapping];
+              sums: @mutable Curvature, position: u64, low_basis: f64,
+              high_basis: f64, residual: f64, half_derivative: f64, hill_derivative: f64)
+    requires position < 32
+    terminates by position -> |nat|::Nat::IncreasingTo(32) {
+        let weight: f64 = observations.group_weight[position];
         sums.low_low = sums.low_low + weight * low_basis * low_basis;
         sums.low_high = sums.low_high + weight * low_basis * high_basis;
         sums.high_high = sums.high_high + weight * high_basis * high_basis;
@@ -298,61 +311,77 @@ machine curvature(observations: @|model|::Observations, query: @|model|::Profile
     machine fixed_hill(sums: @mutable Curvature) { sums.hill_gradient = 0.0; sums.hill_hill = 1.0; sums.half_hill = 0.0; }
     machine done() { }
 }
+// The largest grid has nine positions on each axis, including both ends.
 machine seed_grid(observations: @|model|::Observations, query: @|model|::Profile, seed: @|model|::Candidate, best: @mutable |model|::Candidate,
-                  t_count: i32 in |numeric_policy|::Wrapping, h_count: i32 in |numeric_policy|::Wrapping) {
+                  t_count: u64, h_count: u64)
+    requires t_count <= 8 && h_count <= 8 {
     sample_shape(observations, query, seed.log_half, seed.hill, best);
-    transition { _ -> grid(observations, query, best, t_count, h_count, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping) }
+    transition { _ -> grid(observations, query, best, t_count, h_count, 0, 0) }
     machine grid(observations: @|model|::Observations, query: @|model|::Profile, best: @mutable |model|::Candidate,
-               t_count: i32 in |numeric_policy|::Wrapping, h_count: i32 in |numeric_policy|::Wrapping,
-               t_position: i32 in |numeric_policy|::Wrapping, h_position: i32 in |numeric_policy|::Wrapping) {
+               t_count: u64, h_count: u64,
+               t_position: u64, h_position: u64)
+    requires t_count <= 8 && h_count <= 8 && t_position <= 8 && h_position <= 8
+    terminates by t_position * 9 + h_position -> |nat|::Nat::IncreasingTo(80) {
         let t: f64 = observations.lower_log_half + (observations.upper_log_half - observations.lower_log_half)
-            * |float_operations|::F64::from_i32(t_position as - |numeric_policy|::Wrapping) / |float_operations|::F64::from_i32(t_count as - |numeric_policy|::Wrapping);
-        let h: f64 = 0.2 + 4.8 * |float_operations|::F64::from_i32(h_position as - |numeric_policy|::Wrapping) / |float_operations|::F64::from_i32(h_count as - |numeric_policy|::Wrapping);
+            * |float_operations|::F64::from_u64(t_position) / |float_operations|::F64::from_u64(t_count);
+        let h: f64 = 0.2 + 4.8 * |float_operations|::F64::from_u64(h_position) / |float_operations|::F64::from_u64(h_count);
         let mutable candidate: |model|::Candidate;
         sample_shape(observations, query, t, h, @mutable candidate);
         transition candidate.sse < best.sse {
-            true -> accept(observations, query, best, @candidate, t_count, h_count, t_position, h_position),
+            true -> accept(observations, query, best, candidate, t_count, h_count, t_position, h_position),
             _ -> next(observations, query, best, t_count, h_count, t_position, h_position)
         }
     }
-    machine accept(observations: @|model|::Observations, query: @|model|::Profile, best: @mutable |model|::Candidate, candidate: @|model|::Candidate,
-                 t_count: i32 in |numeric_policy|::Wrapping, h_count: i32 in |numeric_policy|::Wrapping,
-                 t_position: i32 in |numeric_policy|::Wrapping, h_position: i32 in |numeric_policy|::Wrapping) {
-        copy_candidate(best, candidate);
+    machine accept(observations: @|model|::Observations, query: @|model|::Profile, best: @mutable |model|::Candidate, candidate: |model|::Candidate,
+                 t_count: u64, h_count: u64,
+                 t_position: u64, h_position: u64)
+    requires t_count <= 8 && h_count <= 8 && t_position <= 8 && h_position <= 8
+    terminates by t_position * 9 + h_position -> |nat|::Nat::IncreasingTo(80) {
+        copy_candidate(best, @candidate);
         transition { _ -> next(observations, query, best, t_count, h_count, t_position, h_position) }
     }
     machine next(observations: @|model|::Observations, query: @|model|::Profile, best: @mutable |model|::Candidate,
-               t_count: i32 in |numeric_policy|::Wrapping, h_count: i32 in |numeric_policy|::Wrapping,
-               t_position: i32 in |numeric_policy|::Wrapping, h_position: i32 in |numeric_policy|::Wrapping) {
+               t_count: u64, h_count: u64,
+               t_position: u64, h_position: u64)
+    requires t_count <= 8 && h_count <= 8 && t_position <= 8 && h_position <= 8
+    terminates by t_position * 9 + h_position -> |nat|::Nat::IncreasingTo(80) {
         transition h_position < h_count {
             true -> grid(observations, query, best, t_count, h_count, t_position, h_position + 1),
             _ -> next_t(observations, query, best, t_count, h_count, t_position)
         }
     }
     machine next_t(observations: @|model|::Observations, query: @|model|::Profile, best: @mutable |model|::Candidate,
-                 t_count: i32 in |numeric_policy|::Wrapping, h_count: i32 in |numeric_policy|::Wrapping, t_position: i32 in |numeric_policy|::Wrapping) {
+                 t_count: u64, h_count: u64, t_position: u64)
+    requires t_count <= 8 && h_count <= 8 && t_position <= 8
+    terminates by t_position * 9 + 8 -> |nat|::Nat::IncreasingTo(80) {
         transition t_position < t_count {
-            true -> grid(observations, query, best, t_count, h_count, t_position + 1, 0 as + |numeric_policy|::Wrapping),
+            true -> grid(observations, query, best, t_count, h_count, t_position + 1, 0),
             _ -> done()
         }
     }
     machine done() { }
 }
+// Each of the 100 Newton iterations admits at most 20 damping trials.
+// An accepted step advances to the next iteration even on the last trial.
 machine newton(observations: @|model|::Observations, query: @|model|::Profile, best: @mutable |model|::Candidate) {
-    transition { _ -> iteration(observations, query, best, 0.000001, 0 as + |numeric_policy|::Wrapping) }
+    transition { _ -> iteration(observations, query, best, 0.000001, 0) }
     machine iteration(observations: @|model|::Observations, query: @|model|::Profile, best: @mutable |model|::Candidate,
-                    damping: f64, count: i32 in |numeric_policy|::Wrapping) {
+                    damping: f64, count: u64)
+    requires count < 100
+    terminates by count * 20 -> |nat|::Nat::IncreasingTo(2000) {
         let mutable sums: Curvature;
         curvature(observations, query, best, @mutable sums);
         best.iterations = count + 1;
         transition |mathematics|::magnitude(sums.half_gradient) < 0.0000001 * |mathematics|::clamp(sums.half_half, 0.000000000001, 1.0e30)
             && |mathematics|::magnitude(sums.hill_gradient) < 0.0000001 * |mathematics|::clamp(sums.hill_hill, 0.000000000001, 1.0e30) {
             true -> converged(best, count + 1),
-            _ -> trial(observations, query, best, @sums, damping, count, 0 as + |numeric_policy|::Wrapping)
+            _ -> trial(observations, query, best, sums, damping, count, 0)
         }
     }
-    machine trial(observations: @|model|::Observations, query: @|model|::Profile, best: @mutable |model|::Candidate, sums: @Curvature,
-                damping: f64, count: i32 in |numeric_policy|::Wrapping, attempt: i32 in |numeric_policy|::Wrapping) {
+    machine trial(observations: @|model|::Observations, query: @|model|::Profile, best: @mutable |model|::Candidate, sums: Curvature,
+                damping: f64, count: u64, attempt: u64)
+    requires count < 100 && attempt <= 19
+    terminates by count * 20 + attempt -> |nat|::Nat::IncreasingTo(2000) {
         let half_diagonal: f64 = sums.half_half + damping * |mathematics|::clamp(sums.half_half, 1.0, 1.0e30);
         let hill_diagonal: f64 = sums.hill_hill + damping * |mathematics|::clamp(sums.hill_hill, 1.0, 1.0e30);
         let determinant: f64 = half_diagonal * hill_diagonal - sums.half_hill * sums.half_hill;
@@ -361,48 +390,58 @@ machine newton(observations: @|model|::Observations, query: @|model|::Profile, b
             _ -> retry(observations, query, best, sums, damping, count, attempt, 1.0)
         }
     }
-    machine step(observations: @|model|::Observations, query: @|model|::Profile, best: @mutable |model|::Candidate, sums: @Curvature,
+    machine step(observations: @|model|::Observations, query: @|model|::Profile, best: @mutable |model|::Candidate, sums: Curvature,
                half_diagonal: f64, hill_diagonal: f64, determinant: f64,
-               damping: f64, count: i32 in |numeric_policy|::Wrapping, attempt: i32 in |numeric_policy|::Wrapping) {
+               damping: f64, count: u64, attempt: u64)
+    requires count < 100 && attempt <= 19
+    terminates by count * 20 + attempt -> |nat|::Nat::IncreasingTo(2000) {
         let half_step: f64 = |mathematics|::clamp((hill_diagonal * sums.half_gradient - sums.half_hill * sums.hill_gradient) / determinant, -1.0, 1.0);
         let hill_step: f64 = |mathematics|::clamp((half_diagonal * sums.hill_gradient - sums.half_hill * sums.half_gradient) / determinant, -1.0, 1.0);
         let mutable candidate: |model|::Candidate;
         sample_shape(observations, query, best.log_half + half_step, best.hill + hill_step, @mutable candidate);
         let movement: f64 = |mathematics|::clamp(|mathematics|::magnitude(candidate.log_half - best.log_half), |mathematics|::magnitude(candidate.hill - best.hill), 1.0e30);
         transition candidate.sse < best.sse {
-            true -> accept(observations, query, best, @candidate, damping, count, movement),
+            true -> accept(observations, query, best, candidate, damping, count, movement),
             _ -> retry(observations, query, best, sums, damping, count, attempt,
                         |mathematics|::clamp(|mathematics|::magnitude(half_step), |mathematics|::magnitude(hill_step), 1.0e30))
         }
     }
     machine accept(observations: @|model|::Observations, query: @|model|::Profile, best: @mutable |model|::Candidate,
-                 candidate: @|model|::Candidate, damping: f64, count: i32 in |numeric_policy|::Wrapping, movement: f64) {
-        copy_candidate(best, candidate);
+                 candidate: |model|::Candidate, damping: f64, count: u64, movement: f64)
+    requires count < 100
+    terminates by count * 20 + 19 -> |nat|::Nat::IncreasingTo(2000) {
+        copy_candidate(best, @candidate);
         transition { _ -> budget(observations, query, best, |mathematics|::clamp(damping / 3.0, 0.0000000001, 1.0e30), count + 1) }
     }
-    machine retry(observations: @|model|::Observations, query: @|model|::Profile, best: @mutable |model|::Candidate, sums: @Curvature,
-                damping: f64, count: i32 in |numeric_policy|::Wrapping, attempt: i32 in |numeric_policy|::Wrapping, movement: f64) {
+    machine retry(observations: @|model|::Observations, query: @|model|::Profile, best: @mutable |model|::Candidate, sums: Curvature,
+                damping: f64, count: u64, attempt: u64, movement: f64)
+    requires count < 100 && attempt <= 19
+    terminates by count * 20 + attempt -> |nat|::Nat::IncreasingTo(2000) {
         transition |mathematics|::magnitude(sums.half_gradient) < 0.0000001 * |mathematics|::clamp(sums.half_half, 0.000000000001, 1.0e30)
             && |mathematics|::magnitude(sums.hill_gradient) < 0.0000001 * |mathematics|::clamp(sums.hill_hill, 0.000000000001, 1.0e30) {
             true -> converged(best, count + 1),
             _ -> attempts(observations, query, best, sums, damping, count, attempt)
         }
     }
-    machine attempts(observations: @|model|::Observations, query: @|model|::Profile, best: @mutable |model|::Candidate, sums: @Curvature,
-                   damping: f64, count: i32 in |numeric_policy|::Wrapping, attempt: i32 in |numeric_policy|::Wrapping) {
+    machine attempts(observations: @|model|::Observations, query: @|model|::Profile, best: @mutable |model|::Candidate, sums: Curvature,
+                   damping: f64, count: u64, attempt: u64)
+    requires count < 100 && attempt <= 19
+    terminates by count * 20 + attempt -> |nat|::Nat::IncreasingTo(2000) {
         transition attempt < 19 {
             true -> trial(observations, query, best, sums, damping * 10.0, count, attempt + 1),
             _ -> done()
         }
     }
     machine budget(observations: @|model|::Observations, query: @|model|::Profile, best: @mutable |model|::Candidate,
-                 damping: f64, count: i32 in |numeric_policy|::Wrapping) {
+                 damping: f64, count: u64)
+    requires count <= 100
+    terminates by count * 20 -> |nat|::Nat::IncreasingTo(2000) {
         transition count < 100 {
             true -> iteration(observations, query, best, damping, count),
             _ -> done()
         }
     }
-    machine converged(best: @mutable |model|::Candidate, count: i32 in |numeric_policy|::Wrapping) { best.iterations = count; best.converged = true; }
+    machine converged(best: @mutable |model|::Candidate, count: u64) { best.iterations = count; best.converged = true; }
     machine done() { }
 }
 // With one nonlinear shape fixed, eliminate linear coefficients and minimize
@@ -416,33 +455,39 @@ machine axis_score(observations: @|model|::Observations, query: @|model|::Profil
 }
 machine golden(observations: @|model|::Observations, query: @|model|::Profile, best: @mutable |model|::Candidate,
                lower: f64, upper: f64) {
-    best.sse = 1.0e30; best.converged = false; best.iterations = 0 as + |numeric_policy|::Wrapping;
-    transition { _ -> scan(observations, query, best, lower, upper, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping) }
+    best.sse = 1.0e30; best.converged = false; best.iterations = 0;
+    transition { _ -> scan(observations, query, best, lower, upper, 0, 0) }
     machine scan(observations: @|model|::Observations, query: @|model|::Profile, best: @mutable |model|::Candidate,
-               lower: f64, upper: f64, position: i32 in |numeric_policy|::Wrapping, best_position: i32 in |numeric_policy|::Wrapping) {
-        let axis: f64 = lower + (upper - lower) * |float_operations|::F64::from_i32(position as - |numeric_policy|::Wrapping) / 16.0;
+               lower: f64, upper: f64, position: u64, best_position: u64)
+    requires position <= 16
+    terminates by position -> |nat|::Nat::IncreasingTo(16) {
+        let axis: f64 = lower + (upper - lower) * |float_operations|::F64::from_u64(position) / 16.0;
         let mutable candidate: |model|::Candidate;
         axis_score(observations, query, axis, @mutable candidate);
         transition candidate.sse < best.sse {
-            true -> accept(observations, query, best, @candidate, lower, upper, position),
+            true -> accept(observations, query, best, candidate, lower, upper, position),
             _ -> next(observations, query, best, lower, upper, position, best_position)
         }
     }
     machine accept(observations: @|model|::Observations, query: @|model|::Profile, best: @mutable |model|::Candidate,
-                 candidate: @|model|::Candidate, lower: f64, upper: f64, position: i32 in |numeric_policy|::Wrapping) {
-        copy_candidate(best, candidate);
+                 candidate: |model|::Candidate, lower: f64, upper: f64, position: u64)
+    requires position <= 16
+    terminates by position -> |nat|::Nat::IncreasingTo(16) {
+        copy_candidate(best, @candidate);
         transition { _ -> next(observations, query, best, lower, upper, position, position) }
     }
     machine next(observations: @|model|::Observations, query: @|model|::Profile, best: @mutable |model|::Candidate,
-               lower: f64, upper: f64, position: i32 in |numeric_policy|::Wrapping, best_position: i32 in |numeric_policy|::Wrapping) {
+               lower: f64, upper: f64, position: u64, best_position: u64)
+    requires position <= 16
+    terminates by position -> |nat|::Nat::IncreasingTo(16) {
         transition position < 16 {
             true -> scan(observations, query, best, lower, upper, position + 1, best_position),
             _ -> begin(observations, query, best, lower, upper, best_position)
         }
     }
     machine begin(observations: @|model|::Observations, query: @|model|::Profile, best: @mutable |model|::Candidate,
-                lower: f64, upper: f64, position: i32 in |numeric_policy|::Wrapping) {
-        let center: f64 = lower + (upper - lower) * |float_operations|::F64::from_i32(position as - |numeric_policy|::Wrapping) / 16.0;
+                lower: f64, upper: f64, position: u64) {
+        let center: f64 = lower + (upper - lower) * |float_operations|::F64::from_u64(position) / 16.0;
         let spacing: f64 = (upper - lower) / 16.0;
         let mutable search: AxisSearch;
         search.lower = |mathematics|::clamp(center - spacing, lower, upper);
@@ -451,48 +496,62 @@ machine golden(observations: @|model|::Observations, query: @|model|::Profile, b
         search.right = search.lower + 0.6180339887498948482 * (search.upper - search.lower);
         axis_score(observations, query, search.left, @mutable search.left_value);
         axis_score(observations, query, search.right, @mutable search.right_value);
-        transition { _ -> iterate(observations, query, best, @mutable search, 0 as + |numeric_policy|::Wrapping) }
+        iterate(observations, query, best, @mutable search, 0);
     }
     machine iterate(observations: @|model|::Observations, query: @|model|::Profile, best: @mutable |model|::Candidate,
-                  search: @mutable AxisSearch, count: i32 in |numeric_policy|::Wrapping) {
+                  search: @mutable AxisSearch, count: u64)
+    requires count <= 32
+    terminates by count -> |nat|::Nat::IncreasingTo(32) {
         transition search.left_value.sse < best.sse {
             true -> accept_left(observations, query, best, search, count),
             _ -> select_right(observations, query, best, search, count)
         }
     }
     machine accept_left(observations: @|model|::Observations, query: @|model|::Profile, best: @mutable |model|::Candidate,
-                      search: @mutable AxisSearch, count: i32 in |numeric_policy|::Wrapping) {
+                      search: @mutable AxisSearch, count: u64)
+    requires count <= 32
+    terminates by count -> |nat|::Nat::IncreasingTo(32) {
         copy_candidate(best, @search.left_value);
         transition { _ -> select_right(observations, query, best, search, count) }
     }
     machine select_right(observations: @|model|::Observations, query: @|model|::Profile, best: @mutable |model|::Candidate,
-                       search: @mutable AxisSearch, count: i32 in |numeric_policy|::Wrapping) {
+                       search: @mutable AxisSearch, count: u64)
+    requires count <= 32
+    terminates by count -> |nat|::Nat::IncreasingTo(32) {
         transition search.right_value.sse < best.sse {
             true -> accept_right(observations, query, best, search, count),
             _ -> decision(observations, query, best, search, count)
         }
     }
     machine accept_right(observations: @|model|::Observations, query: @|model|::Profile, best: @mutable |model|::Candidate,
-                       search: @mutable AxisSearch, count: i32 in |numeric_policy|::Wrapping) {
+                       search: @mutable AxisSearch, count: u64)
+    requires count <= 32
+    terminates by count -> |nat|::Nat::IncreasingTo(32) {
         copy_candidate(best, @search.right_value);
         transition { _ -> decision(observations, query, best, search, count) }
     }
     machine decision(observations: @|model|::Observations, query: @|model|::Profile, best: @mutable |model|::Candidate,
-                   search: @mutable AxisSearch, count: i32 in |numeric_policy|::Wrapping) {
+                   search: @mutable AxisSearch, count: u64)
+    requires count <= 32
+    terminates by count -> |nat|::Nat::IncreasingTo(32) {
         transition count >= 32 {
             true -> finish(best, search, count),
             _ -> narrow(observations, query, best, search, count)
         }
     }
     machine narrow(observations: @|model|::Observations, query: @|model|::Profile, best: @mutable |model|::Candidate,
-                 search: @mutable AxisSearch, count: i32 in |numeric_policy|::Wrapping) {
+                 search: @mutable AxisSearch, count: u64)
+    requires count < 32
+    terminates by count -> |nat|::Nat::IncreasingTo(32) {
         transition search.left_value.sse < search.right_value.sse {
             true -> left(observations, query, best, search, count),
             _ -> right(observations, query, best, search, count)
         }
     }
     machine left(observations: @|model|::Observations, query: @|model|::Profile, best: @mutable |model|::Candidate,
-               search: @mutable AxisSearch, count: i32 in |numeric_policy|::Wrapping) {
+               search: @mutable AxisSearch, count: u64)
+    requires count < 32
+    terminates by count -> |nat|::Nat::IncreasingTo(32) {
         search.upper = search.right; search.right = search.left;
         copy_candidate(@mutable search.right_value, @search.left_value);
         search.left = search.upper - 0.6180339887498948482 * (search.upper - search.lower);
@@ -500,14 +559,16 @@ machine golden(observations: @|model|::Observations, query: @|model|::Profile, b
         transition { _ -> iterate(observations, query, best, search, count + 1) }
     }
     machine right(observations: @|model|::Observations, query: @|model|::Profile, best: @mutable |model|::Candidate,
-                search: @mutable AxisSearch, count: i32 in |numeric_policy|::Wrapping) {
+                search: @mutable AxisSearch, count: u64)
+    requires count < 32
+    terminates by count -> |nat|::Nat::IncreasingTo(32) {
         search.lower = search.left; search.left = search.right;
         copy_candidate(@mutable search.left_value, @search.right_value);
         search.right = search.lower + 0.6180339887498948482 * (search.upper - search.lower);
         axis_score(observations, query, search.right, @mutable search.right_value);
         transition { _ -> iterate(observations, query, best, search, count + 1) }
     }
-    machine finish(best: @mutable |model|::Candidate, search: @AxisSearch, count: i32 in |numeric_policy|::Wrapping) {
+    machine finish(best: @mutable |model|::Candidate, search: @AxisSearch, count: u64) {
         best.iterations = count;
         best.converged = (search.upper - search.lower < 0.000001);
     }
@@ -531,11 +592,11 @@ machine optimize(observations: @|model|::Observations, query: @|model|::Profile,
         }
     }
     machine full(observations: @|model|::Observations, query: @|model|::Profile, seed: @|model|::Candidate, best: @mutable |model|::Candidate) {
-        seed_grid(observations, query, seed, best, 8 as + |numeric_policy|::Wrapping, 8 as + |numeric_policy|::Wrapping);
+        seed_grid(observations, query, seed, best, 8, 8);
         newton(observations, query, best);
     }
     machine nuisance(observations: @|model|::Observations, query: @|model|::Profile, seed: @|model|::Candidate, best: @mutable |model|::Candidate) {
-        seed_grid(observations, query, seed, best, 4 as + |numeric_policy|::Wrapping, 2 as + |numeric_policy|::Wrapping);
+        seed_grid(observations, query, seed, best, 4, 2);
         newton(observations, query, best);
     }
 }
@@ -543,49 +604,59 @@ machine optimize(observations: @|model|::Observations, query: @|model|::Profile,
 // Exclusion needs no nuisance optimization when this contribution alone is
 // above the cutoff. This bound is never reported as a converged fit or as a
 // profile endpoint's fitted objective.
-machine control_bound(observations: @|model|::Observations, parameter: i32, value: f64) -> f64 {
-    transition { _ -> scan(observations, parameter, value, 0 as + |numeric_policy|::Wrapping, 0.0) }
-    machine scan(observations: @|model|::Observations, parameter: i32, value: f64,
-               position: i32 in |numeric_policy|::Wrapping, sum: f64) -> f64 {
-        transition position >= 0 && position < 32 && position < observations.count {
+machine control_bound(observations: @|model|::Observations, parameter: u64, value: f64) -> f64 {
+    transition { _ -> scan(observations, parameter, value, 0, 0.0) }
+    machine scan(observations: @|model|::Observations, parameter: u64, value: f64,
+               position: u64, sum: f64) -> f64
+    requires position <= 32
+    terminates by position -> |nat|::Nat::IncreasingTo(32) {
+        transition position < 32 && position < observations.count {
             true -> row(observations, parameter, value, position, sum),
             _ -> sum
         }
     }
-    machine row(observations: @|model|::Observations, parameter: i32, value: f64,
-              position: i32 in |numeric_policy|::Wrapping, sum: f64) -> f64 {
-        let row_index: i32 = position as - |numeric_policy|::Wrapping;
-        transition (parameter == 0 && observations.role[row_index] == 1)
-            || (parameter == 1 && observations.role[row_index] == 2) {
+    machine row(observations: @|model|::Observations, parameter: u64, value: f64,
+              position: u64, sum: f64) -> f64
+    requires position < 32
+    terminates by position -> |nat|::Nat::IncreasingTo(32) {
+        transition (parameter == 0 && observations.role[position] == 1)
+            || (parameter == 1 && observations.role[position] == 2) {
             true -> add(observations, parameter, value, position, sum),
             _ -> scan(observations, parameter, value, position + 1, sum)
         }
     }
-    machine add(observations: @|model|::Observations, parameter: i32, value: f64,
-              position: i32 in |numeric_policy|::Wrapping, sum: f64) -> f64 {
-        let residual: f64 = value - observations.response[position as - |numeric_policy|::Wrapping];
+    machine add(observations: @|model|::Observations, parameter: u64, value: f64,
+              position: u64, sum: f64) -> f64
+    requires position < 32
+    terminates by position -> |nat|::Nat::IncreasingTo(32) {
+        let residual: f64 = value - observations.response[position];
         transition { _ -> scan(observations, parameter, value, position + 1, sum + residual * residual) }
     }
 }
 public machine bounds(observations: @mutable |model|::Observations) {
     observations.lower_log_half = 1.0e30; observations.upper_log_half = 0.0;
-    transition { _ -> scan(observations, 0 as + |numeric_policy|::Wrapping) }
-    machine scan(observations: @mutable |model|::Observations, position: i32 in |numeric_policy|::Wrapping) {
-        transition position >= 0 && position < 32 && position < observations.count {
+    transition { _ -> scan(observations, 0) }
+    machine scan(observations: @mutable |model|::Observations, position: u64)
+    requires position <= 32
+    terminates by position -> |nat|::Nat::IncreasingTo(32) {
+        transition position < 32 && position < observations.count {
             true -> row(observations, position),
             _ -> finish(observations)
         }
     }
-    machine row(observations: @mutable |model|::Observations, position: i32 in |numeric_policy|::Wrapping) {
-        transition observations.role[position as - |numeric_policy|::Wrapping] == 0 {
+    machine row(observations: @mutable |model|::Observations, position: u64)
+    requires position < 32
+    terminates by position -> |nat|::Nat::IncreasingTo(32) {
+        transition observations.role[position] == 0 {
             true -> update(observations, position),
             _ -> scan(observations, position + 1)
         }
     }
-    machine update(observations: @mutable |model|::Observations, position: i32 in |numeric_policy|::Wrapping) {
-        let row_index: i32 = position as - |numeric_policy|::Wrapping;
-        observations.lower_log_half = |mathematics|::clamp(observations.logarithm[row_index], 0.0, observations.lower_log_half);
-        observations.upper_log_half = |mathematics|::clamp(observations.logarithm[row_index], observations.upper_log_half, 100.0);
+    machine update(observations: @mutable |model|::Observations, position: u64)
+    requires position < 32
+    terminates by position -> |nat|::Nat::IncreasingTo(32) {
+        observations.lower_log_half = |mathematics|::clamp(observations.logarithm[position], 0.0, observations.lower_log_half);
+        observations.upper_log_half = |mathematics|::clamp(observations.logarithm[position], observations.upper_log_half, 100.0);
         transition { _ -> scan(observations, position + 1) }
     }
     machine finish(observations: @mutable |model|::Observations) {
@@ -593,7 +664,7 @@ public machine bounds(observations: @mutable |model|::Observations) {
         observations.upper_log_half = observations.upper_log_half + 2.30258509299404568402;
     }
 }
-public machine parameter(candidate: @|model|::Candidate, position: i32) -> f64 {
+public machine parameter(candidate: @|model|::Candidate, position: u64) -> f64 {
     transition position {
         0 -> candidate.low,
         1 -> candidate.high,
@@ -601,95 +672,109 @@ public machine parameter(candidate: @|model|::Candidate, position: i32) -> f64 {
         _ -> candidate.hill
     }
 }
-machine domain_edge(observations: @|model|::Observations, position: i32, side: i32) -> f64 {
+machine domain_edge(observations: @|model|::Observations, position: u64, side: u64) -> f64 {
     transition position {
         2 -> log_half(observations, side),
         3 -> hill(side),
         _ -> asymptote(side)
     }
-    machine log_half(observations: @|model|::Observations, side: i32) -> f64 {
+    machine log_half(observations: @|model|::Observations, side: u64) -> f64 {
         transition side == 0 { true -> observations.lower_log_half, _ -> observations.upper_log_half }
     }
-    machine hill(side: i32) -> f64 { transition side == 0 { true -> 0.2, _ -> 5.0 } }
-    machine asymptote(side: i32) -> f64 { transition side == 0 { true -> 0.0, _ -> 100.0 } }
+    machine hill(side: u64) -> f64 { transition side == 0 { true -> 0.2, _ -> 5.0 } }
+    machine asymptote(side: u64) -> f64 { transition side == 0 { true -> 0.0, _ -> 100.0 } }
 }
 // A hard parameter bound does not establish a confidence endpoint. Every
 // profile must cross the nominal 95% known-sigma threshold on both sides.
 // An open profile, failed nuisance minimization or wrong direction is refused.
 machine profile_endpoint(observations: @|model|::Observations, fit: @mutable |model|::Fit,
-                         position: i32 in |numeric_policy|::Wrapping, side: i32) -> bool {
-    let edge: f64 = domain_edge(observations, position as - |numeric_policy|::Wrapping, side);
-    let center: f64 = parameter(@fit.candidate, position as - |numeric_policy|::Wrapping);
-    let exclusion: f64 = control_bound(observations, position as - |numeric_policy|::Wrapping, edge);
+                         position: u64, side: u64) -> bool
+    requires position < 4 && side <= 1 {
+    let edge: f64 = domain_edge(observations, position, side);
+    let center: f64 = parameter(@fit.candidate, position);
+    let exclusion: f64 = control_bound(observations, position, edge);
     transition exclusion > fit.cutoff {
-        true -> bisect(observations, fit, position, side, center, edge, 0 as + |numeric_policy|::Wrapping),
+        true -> bisect(observations, fit, position, side, center, edge, 0),
         _ -> optimize_edge(observations, fit, position, side, center, edge)
     }
-    machine optimize_edge(observations: @|model|::Observations, fit: @mutable |model|::Fit, position: i32 in |numeric_policy|::Wrapping,
-                        side: i32, center: f64, edge: f64) -> bool {
-        let query: |model|::Profile = |model|::Profile { fixed: position as - |numeric_policy|::Wrapping, value: edge };
+    machine optimize_edge(observations: @|model|::Observations, fit: @mutable |model|::Fit, position: u64,
+                        side: u64, center: f64, edge: f64) -> bool
+    requires position < 4 && side <= 1 {
+        let query: |model|::Profile = |model|::Profile { fixed: position as i32, value: edge };
         let mutable candidate: |model|::Candidate;
         optimize(observations, @query, @fit.candidate, @mutable candidate);
         transition candidate.converged && candidate.sse > fit.cutoff {
-            true -> bisect(observations, fit, position, side, center, edge, 0 as + |numeric_policy|::Wrapping),
+            true -> bisect(observations, fit, position, side, center, edge, 0),
             _ -> false
         }
     }
-    machine bisect(observations: @|model|::Observations, fit: @mutable |model|::Fit, position: i32 in |numeric_policy|::Wrapping,
-                 side: i32, inside: f64, outside: f64, iteration: i32 in |numeric_policy|::Wrapping) -> bool {
+    machine bisect(observations: @|model|::Observations, fit: @mutable |model|::Fit, position: u64,
+                 side: u64, inside: f64, outside: f64, iteration: u64) -> bool
+    requires position < 4 && side <= 1 && iteration <= 22
+    terminates by iteration -> |nat|::Nat::IncreasingTo(22) {
         let middle: f64 = (inside + outside) / 2.0;
-        let exclusion: f64 = control_bound(observations, position as - |numeric_policy|::Wrapping, middle);
+        let exclusion: f64 = control_bound(observations, position, middle);
         transition exclusion > fit.cutoff && iteration < 22 {
             true -> bisect(observations, fit, position, side, inside, middle, iteration + 1),
             _ -> optimize_middle(observations, fit, position, side, inside, outside, middle, iteration)
         }
     }
-    machine optimize_middle(observations: @|model|::Observations, fit: @mutable |model|::Fit, position: i32 in |numeric_policy|::Wrapping,
-                          side: i32, inside: f64, outside: f64, middle: f64, iteration: i32 in |numeric_policy|::Wrapping) -> bool {
-        let query: |model|::Profile = |model|::Profile { fixed: position as - |numeric_policy|::Wrapping, value: middle };
+    machine optimize_middle(observations: @|model|::Observations, fit: @mutable |model|::Fit, position: u64,
+                          side: u64, inside: f64, outside: f64, middle: f64, iteration: u64) -> bool
+    requires position < 4 && side <= 1 && iteration <= 22
+    terminates by iteration -> |nat|::Nat::IncreasingTo(22) {
+        let query: |model|::Profile = |model|::Profile { fixed: position as i32, value: middle };
         let mutable candidate: |model|::Candidate;
         optimize(observations, @query, @fit.candidate, @mutable candidate);
         transition candidate.converged {
-            true -> classify(observations, fit, position, side, inside, outside, middle, @candidate, iteration),
+            true -> classify(observations, fit, position, side, inside, outside, middle, candidate.sse, iteration),
             _ -> false
         }
     }
-    machine classify(observations: @|model|::Observations, fit: @mutable |model|::Fit, position: i32 in |numeric_policy|::Wrapping,
-                   side: i32, inside: f64, outside: f64, middle: f64,
-                   candidate: @|model|::Candidate, iteration: i32 in |numeric_policy|::Wrapping) -> bool {
+    machine classify(observations: @|model|::Observations, fit: @mutable |model|::Fit, position: u64,
+                   side: u64, inside: f64, outside: f64, middle: f64,
+                   error: f64, iteration: u64) -> bool
+    requires position < 4 && side <= 1 && iteration <= 22
+    terminates by iteration -> |nat|::Nat::IncreasingTo(22) {
         transition iteration >= 22 {
-            true -> capacity(fit, position, side, middle, candidate.sse),
-            _ -> branch(observations, fit, position, side, inside, outside, middle, candidate.sse, iteration)
+            true -> capacity(fit, position, side, middle, error),
+            _ -> branch(observations, fit, position, side, inside, outside, middle, error, iteration)
         }
     }
-    machine branch(observations: @|model|::Observations, fit: @mutable |model|::Fit, position: i32 in |numeric_policy|::Wrapping,
-                 side: i32, inside: f64, outside: f64, middle: f64, error: f64,
-                 iteration: i32 in |numeric_policy|::Wrapping) -> bool {
+    machine branch(observations: @|model|::Observations, fit: @mutable |model|::Fit, position: u64,
+                 side: u64, inside: f64, outside: f64, middle: f64, error: f64,
+                 iteration: u64) -> bool
+    requires position < 4 && side <= 1 && iteration < 22
+    terminates by iteration -> |nat|::Nat::IncreasingTo(22) {
         transition error > fit.cutoff {
             true -> bisect(observations, fit, position, side, inside, middle, iteration + 1),
             _ -> bisect(observations, fit, position, side, middle, outside, iteration + 1)
         }
     }
-    machine capacity(fit: @mutable |model|::Fit, position: i32 in |numeric_policy|::Wrapping, side: i32, value: f64, error: f64) -> bool {
-        let slot: i32 in |numeric_policy|::Wrapping = position * 2 + side as + |numeric_policy|::Wrapping;
-        transition position >= 0 && position < 4 && slot >= 0 && slot < 8 {
+    machine capacity(fit: @mutable |model|::Fit, position: u64, side: u64, value: f64, error: f64) -> bool
+    requires position < 4 && side <= 1 {
+        let slot: u64 = position * 2 + side;
+        transition position < 4 && slot < 8 {
             true -> store(fit, position, slot, side, value, error),
             _ -> false
         }
     }
-    machine store(fit: @mutable |model|::Fit, position: i32 in |numeric_policy|::Wrapping, slot: i32 in |numeric_policy|::Wrapping,
-                side: i32, value: f64, error: f64) -> bool {
-        fit.endpoint_sse[slot as - |numeric_policy|::Wrapping] = error;
+    machine store(fit: @mutable |model|::Fit, position: u64, slot: u64,
+                side: u64, value: f64, error: f64) -> bool
+    requires position < 4 && slot < 8 {
+        fit.endpoint_sse[slot] = error;
         transition side == 0 {
             true -> lower(fit, position, value),
             _ -> upper(fit, position, value)
         }
     }
-    machine lower(fit: @mutable |model|::Fit, position: i32 in |numeric_policy|::Wrapping, value: f64) -> bool {
-        fit.lower[position as - |numeric_policy|::Wrapping] = value; true
+    machine lower(fit: @mutable |model|::Fit, position: u64, value: f64) -> bool
+    requires position < 4 {
+        fit.lower[position] = value; true
     }
-    machine upper(fit: @mutable |model|::Fit, position: i32 in |numeric_policy|::Wrapping, value: f64) -> bool {
-        fit.upper[position as - |numeric_policy|::Wrapping] = value; true
+    machine upper(fit: @mutable |model|::Fit, position: u64, value: f64) -> bool
+    requires position < 4 {
+        fit.upper[position] = value; true
     }
 }
 public machine fit_curve(observations: @mutable |model|::Observations, fit: @mutable |model|::Fit) {
@@ -698,7 +783,7 @@ public machine fit_curve(observations: @mutable |model|::Observations, fit: @mut
     group_replicates(observations);
     let seed: |model|::Candidate = |model|::Candidate { low: 0.0, high: 100.0,
         log_half: (observations.lower_log_half + observations.upper_log_half) / 2.0,
-        hill: 1.0, sse: 1.0e30, converged: false, iterations: 0 as + |numeric_policy|::Wrapping };
+        hill: 1.0, sse: 1.0e30, converged: false, iterations: 0 };
     let query: |model|::Profile = |model|::Profile { fixed: -1, value: 0.0 };
     optimize(observations, @query, @seed, @mutable fit.candidate);
     fit.cutoff = fit.candidate.sse + 3.841458820694124 * observations.sigma * observations.sigma;
@@ -715,42 +800,52 @@ public machine fit_curve(observations: @mutable |model|::Observations, fit: @mut
     machine direction(observations: @|model|::Observations, fit: @mutable |model|::Fit) {
         let signed_amplitude: f64 = (fit.candidate.high - fit.candidate.low) * |float_operations|::F64::from_i32(observations.direction);
         transition signed_amplitude > 0.0 {
-            true -> profiles(observations, fit, 0 as + |numeric_policy|::Wrapping, 0),
+            true -> profiles(observations, fit, 0, 0),
             _ -> wrong_direction(fit)
         }
     }
-    machine profiles(observations: @|model|::Observations, fit: @mutable |model|::Fit, position: i32 in |numeric_policy|::Wrapping, side: i32) {
-        transition position >= 0 && position < 4 {
+    // Each parameter visits its lower and upper side, in that order.
+    machine profiles(observations: @|model|::Observations, fit: @mutable |model|::Fit, position: u64, side: u64)
+    requires position <= 4 && side <= 1
+    terminates by position * 2 + side -> |nat|::Nat::IncreasingTo(9) {
+        transition position < 4 {
             true -> endpoint(observations, fit, position, side),
-            _ -> reconstruct(observations, fit, 0 as + |numeric_policy|::Wrapping)
+            _ -> reconstruct(observations, fit, 0)
         }
     }
-    machine endpoint(observations: @|model|::Observations, fit: @mutable |model|::Fit, position: i32 in |numeric_policy|::Wrapping, side: i32) {
+    machine endpoint(observations: @|model|::Observations, fit: @mutable |model|::Fit, position: u64, side: u64)
+    requires position < 4 && side <= 1
+    terminates by position * 2 + side -> |nat|::Nat::IncreasingTo(9) {
         let closed: bool = profile_endpoint(observations, fit, position, side);
         transition closed {
             true -> next(observations, fit, position, side),
             _ -> unidentified(fit)
         }
     }
-    machine next(observations: @|model|::Observations, fit: @mutable |model|::Fit, position: i32 in |numeric_policy|::Wrapping, side: i32) {
+    machine next(observations: @|model|::Observations, fit: @mutable |model|::Fit, position: u64, side: u64)
+    requires position < 4 && side <= 1
+    terminates by position * 2 + side -> |nat|::Nat::IncreasingTo(9) {
         transition side == 0 {
             true -> profiles(observations, fit, position, 1),
             _ -> profiles(observations, fit, position + 1, 0)
         }
     }
-    machine reconstruct(observations: @|model|::Observations, fit: @mutable |model|::Fit, position: i32 in |numeric_policy|::Wrapping) {
-        transition position >= 0 && position < 32 && position < observations.count {
+    machine reconstruct(observations: @|model|::Observations, fit: @mutable |model|::Fit, position: u64)
+    requires position <= 32
+    terminates by position -> |nat|::Nat::IncreasingTo(32) {
+        transition position < 32 && position < observations.count {
             true -> row(observations, fit, position),
             _ -> success(fit)
         }
     }
-    machine row(observations: @|model|::Observations, fit: @mutable |model|::Fit, position: i32 in |numeric_policy|::Wrapping) {
-        let row_index: i32 = position as - |numeric_policy|::Wrapping;
-        let v: f64 = fraction(observations.role[row_index], observations.logarithm[row_index],
+    machine row(observations: @|model|::Observations, fit: @mutable |model|::Fit, position: u64)
+    requires position < 32
+    terminates by position -> |nat|::Nat::IncreasingTo(32) {
+        let v: f64 = fraction(observations.role[position], observations.logarithm[position],
                                fit.candidate.log_half, fit.candidate.hill);
         let predicted: f64 = fit.candidate.low * (1.0 - v) + fit.candidate.high * v;
-        fit.reconstruction[row_index] = predicted;
-        fit.residual[row_index] = observations.response[row_index] - predicted;
+        fit.reconstruction[position] = predicted;
+        fit.residual[position] = observations.response[position] - predicted;
         transition { _ -> reconstruct(observations, fit, position + 1) }
     }
     machine flat(fit: @mutable |model|::Fit) { fit.status = 3; }
@@ -763,57 +858,65 @@ public machine fit_curve(observations: @mutable |model|::Observations, fit: @mut
 // discards noise: SSE = within-group SSE + weight*(mean-prediction)^2. Original
 // rows remain available for every reported prediction and residual. Welford
 // accumulation avoids cancellation in the retained within-group variance.
+// The group cursor ranges from 0 through 32, including the full-table sentinel.
 machine group_replicates(observations: @mutable |model|::Observations) {
-    observations.group_count = 0 as + |numeric_policy|::Wrapping;
-    transition { _ -> row(observations, 0 as + |numeric_policy|::Wrapping) }
-    machine row(observations: @mutable |model|::Observations, position: i32 in |numeric_policy|::Wrapping) {
-        transition position >= 0 && position < 32 && position < observations.count {
-            true -> search(observations, position, 0 as + |numeric_policy|::Wrapping),
+    observations.group_count = 0;
+    transition { _ -> row(observations, 0) }
+    machine row(observations: @mutable |model|::Observations, position: u64)
+    requires position <= 32
+    terminates by position * 33 -> |nat|::Nat::IncreasingTo(1056) {
+        transition position < 32 && position < observations.count {
+            true -> search(observations, position, 0),
             _ -> done()
         }
     }
-    machine search(observations: @mutable |model|::Observations, position: i32 in |numeric_policy|::Wrapping, group: i32 in |numeric_policy|::Wrapping) {
-        transition group >= 0 && group < 32 {
+    machine search(observations: @mutable |model|::Observations, position: u64, group: u64)
+    requires position < 32 && group <= 32
+    terminates by position * 33 + group -> |nat|::Nat::IncreasingTo(1056) {
+        transition group < 32 {
             true -> capacity(observations, position, group),
             _ -> done()
         }
     }
-    machine capacity(observations: @mutable |model|::Observations, position: i32 in |numeric_policy|::Wrapping, group: i32 in |numeric_policy|::Wrapping) {
+    machine capacity(observations: @mutable |model|::Observations, position: u64, group: u64)
+    requires position < 32 && group < 32
+    terminates by position * 33 + group -> |nat|::Nat::IncreasingTo(1056) {
         transition group < observations.group_count {
             true -> compare(observations, position, group),
             _ -> initialize(observations, position, group)
         }
     }
-    machine compare(observations: @mutable |model|::Observations, position: i32 in |numeric_policy|::Wrapping, group: i32 in |numeric_policy|::Wrapping) {
-        let row_index: i32 = position as - |numeric_policy|::Wrapping;
-        let group_index: i32 = group as - |numeric_policy|::Wrapping;
-        transition observations.group_dose[group_index] == observations.dose[row_index]
-            && observations.group_role[group_index] == observations.role[row_index] {
+    machine compare(observations: @mutable |model|::Observations, position: u64, group: u64)
+    requires position < 32 && group < 32
+    terminates by position * 33 + group -> |nat|::Nat::IncreasingTo(1056) {
+        transition observations.group_dose[group] == observations.dose[position]
+            && observations.group_role[group] == observations.role[position] {
             true -> accumulate(observations, position, group),
             _ -> search(observations, position, group + 1)
         }
     }
-    machine initialize(observations: @mutable |model|::Observations, position: i32 in |numeric_policy|::Wrapping, group: i32 in |numeric_policy|::Wrapping) {
-        let row_index: i32 = position as - |numeric_policy|::Wrapping;
-        let group_index: i32 = group as - |numeric_policy|::Wrapping;
-        observations.group_dose[group_index] = observations.dose[row_index];
-        observations.group_role[group_index] = observations.role[row_index];
-        observations.group_logarithm[group_index] = observations.logarithm[row_index];
-        observations.group_mean[group_index] = 0.0;
-        observations.group_weight[group_index] = 0.0;
-        observations.group_variance[group_index] = 0.0;
-        observations.group_count = observations.group_count + 1;
+    machine initialize(observations: @mutable |model|::Observations, position: u64, group: u64)
+    requires position < 32 && group < 32
+    terminates by position * 33 + group -> |nat|::Nat::IncreasingTo(1056) {
+        observations.group_dose[group] = observations.dose[position];
+        observations.group_role[group] = observations.role[position];
+        observations.group_logarithm[group] = observations.logarithm[position];
+        observations.group_mean[group] = 0.0;
+        observations.group_weight[group] = 0.0;
+        observations.group_variance[group] = 0.0;
+        observations.group_count = group + 1;
         transition { _ -> accumulate(observations, position, group) }
     }
-    machine accumulate(observations: @mutable |model|::Observations, position: i32 in |numeric_policy|::Wrapping, group: i32 in |numeric_policy|::Wrapping) {
-        let group_index: i32 = group as - |numeric_policy|::Wrapping;
-        let response: f64 = observations.response[position as - |numeric_policy|::Wrapping];
-        let weight: f64 = observations.group_weight[group_index] + 1.0;
-        let delta: f64 = response - observations.group_mean[group_index];
-        let mean: f64 = observations.group_mean[group_index] + delta / weight;
-        observations.group_variance[group_index] = observations.group_variance[group_index] + delta * (response - mean);
-        observations.group_mean[group_index] = mean;
-        observations.group_weight[group_index] = weight;
+    machine accumulate(observations: @mutable |model|::Observations, position: u64, group: u64)
+    requires position < 32 && group < 32
+    terminates by position * 33 + group -> |nat|::Nat::IncreasingTo(1056) {
+        let response: f64 = observations.response[position];
+        let weight: f64 = observations.group_weight[group] + 1.0;
+        let delta: f64 = response - observations.group_mean[group];
+        let mean: f64 = observations.group_mean[group] + delta / weight;
+        observations.group_variance[group] = observations.group_variance[group] + delta * (response - mean);
+        observations.group_mean[group] = mean;
+        observations.group_weight[group] = weight;
         transition { _ -> row(observations, position + 1) }
     }
     machine done() { }
