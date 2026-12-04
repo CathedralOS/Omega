@@ -1541,7 +1541,6 @@ public machine main() crashes? Trap {{
     }
 }
 
-
 #[test]
 fn packed_f32x8_arithmetic_fma_splat_and_hsum_agree_across_engines_and_targets() {
     let a: [f32; 8] = [1.0, -2.0, 3.5, 4.0, -0.5, 6.0, 7.25, -8.0];
@@ -1746,7 +1745,6 @@ machine dot_loop(acc0: [f32; 8], cur_a0: [f32; 8], b: [f32; 8], step: [f32; 8]) 
         }
     }
 }
-
 
 #[test]
 fn packed_f32x8_vec256_promotion_loop_and_chain_pass_every_validator() {
