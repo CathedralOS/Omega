@@ -41,6 +41,14 @@ intermediates below 2^40; the explicitly Wrapping i64 carriers never overflow
 for accepted inputs. No floating-point arithmetic or external numerics package
 is used.
 
+The input reader and the solver's bracket scan are bounded loops (96 bytes,
+`maximum * 1024` ticks) written as machine-call cycles, so they declare
+`terminates?`; the reader also declares `blocks?` because each byte waits on
+standard input. The decimal printer proves its own termination with its
+divisor as a descending `u64` witness. `build.omg` grants the `system`
+dependency standard input, standard output and process exit, the services the
+console provider reaches.
+
 Each `ROOT` row contains these twelve integers:
 
 | Positions | Meaning |

@@ -5,7 +5,7 @@ requires index <= 5
 {}
 
 machine choose(index: u64, count: u64)
-requires count >= 1, count <= 2, index + count <= 8
+requires index <= 8, count >= 1, count <= 2, index + count <= 8
 {
     transition count == 2 {
         true -> place(index),
