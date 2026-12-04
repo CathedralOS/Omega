@@ -1,5 +1,6 @@
 """Run closed-source Omega test cases through a supplied bootstrap compiler and Alpha."""
 import argparse
+import json
 from pathlib import Path
 import struct
 import subprocess
@@ -19,15 +20,40 @@ def application_packet(source):
     return encode([("app", 0)], [], units, 0, b"main", paths=paths)[0]
 
 
-def kernel_packet(driver_name, modules):
-    kernel = ROOT / "source/subsystems/compiler/math-kernel"
-    driver = ROOT / "tests/fixtures/bootstrap/kernel_terms/pass" / driver_name / "main.omg"
-    sources = [(0, driver.read_bytes()), *((1, (kernel / name).read_bytes()) for name in modules)]
-    return encode([("app", 0), ("kernel", 1)], [(0, 1, "kernel")], sources,
-                  0, b"main", paths=["main.omg", *modules])[0]
+def package_fixture(case_directory, manifest):
+    records = json.loads(manifest.read_text(encoding="utf-8"))
+    packages = [(record["name"], record.get("role", 0)) for record in records]
+    indices = {name: index for index, (name, _) in enumerate(packages)}
+    if not packages or len(indices) != len(packages):
+        raise ValueError(f"{manifest}: expected distinct packages")
+    edges, units, paths = [], [], []
+    local_sources = set(case_directory.rglob("*.omg"))
+    for owner, record in enumerate(records):
+        if not record["name"] or Path(record["name"]).name != record["name"] or record["name"] == "..":
+            raise ValueError(f"{manifest}: invalid package name {record['name']!r}")
+        for dependency in record.get("uses", []):
+            edges.append((owner, indices[dependency], dependency))
+        if "root" in record:
+            base = (ROOT / record["root"]).resolve()
+            base.relative_to(ROOT)
+        else:
+            base = case_directory / record["name"]
+        for name in record["files"]:
+            path = base / name
+            if Path(name).is_absolute() or ".." in Path(name).parts or path.suffix != ".omg":
+                raise ValueError(f"{manifest}: invalid Omega source {name}")
+            units.append((owner, path.read_bytes()))
+            paths.append(name)
+            local_sources.discard(path)
+    if not units or local_sources:
+        raise ValueError(f"{case_directory}: missing unit or unlisted Omega source: {local_sources}")
+    return encode(packages, edges, units, 0, b"main", paths=paths)[0]
 
 
 def fixture_packet(case_directory):
+    for manifest in (case_directory / "packages.json", case_directory.parent / "packages.json"):
+        if manifest.is_file():
+            return package_fixture(case_directory, manifest)
     main = case_directory / "main.omg"
     if not main.is_file():
         raise ValueError(f"{case_directory}: missing main.omg")
@@ -76,12 +102,18 @@ def run_cases(description, programs=None, refusals=None):
     parser = argparse.ArgumentParser(description=description)
     if programs is None:
         parser.add_argument("suite", type=Path, help="directory containing cases.tsv and its Omega sources")
+        parser.add_argument("--case", help="run one named fixture from the suite")
     parser.add_argument("constructor", type=Path)
     parser.add_argument("output", type=Path, help="new directory for exact packets, observations and tapes")
     parser.add_argument("--seconds", type=int, help="optional limit per invocation")
     args = parser.parse_args()
     if programs is None:
         programs, refusals = fixture_cases(args.suite)
+        if args.case is not None:
+            programs = [row for row in programs if row[0] == args.case]
+            refusals = [row for row in refusals if row[0] == args.case]
+            if not programs and not refusals:
+                parser.error(f"{args.suite}: unknown case {args.case!r}")
     directory = args.output.resolve()
     directory.mkdir(parents=True, exist_ok=False)
     producer = args.constructor.resolve(strict=True)

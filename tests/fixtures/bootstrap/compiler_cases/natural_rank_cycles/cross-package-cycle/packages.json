@@ -1,0 +1,20 @@
+[
+  {
+    "name": "app",
+    "files": [
+      "main.omg"
+    ],
+    "uses": [
+      "peer"
+    ]
+  },
+  {
+    "name": "peer",
+    "files": [
+      "part1.omg"
+    ],
+    "uses": [
+      "app"
+    ]
+  }
+]

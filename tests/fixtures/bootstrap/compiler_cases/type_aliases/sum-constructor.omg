@@ -1,0 +1,1 @@
+data Mode [copy]{case First;case Second;} data State=Mode;machine choose(x:State)->u8{match x==Mode::Second {true->42,_->7}}machine main()->u8{choose(State::Second)}

@@ -1,0 +1,1 @@
+data First=Second;data Second=Third;data Third=First;machine main()->u8{42}

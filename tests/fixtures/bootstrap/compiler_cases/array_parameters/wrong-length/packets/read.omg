@@ -1,0 +1,1 @@
+public machine read(words:[u32;3])->u8{match words[0]==41 && words[1]==42 {true->42,_->7}}

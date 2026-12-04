@@ -1,0 +1,27 @@
+[
+  {
+    "name": "app",
+    "files": [
+      "main.omg"
+    ],
+    "uses": [
+      "kernel",
+      "types"
+    ]
+  },
+  {
+    "name": "kernel",
+    "files": [
+      "fill.omg"
+    ],
+    "uses": [
+      "types"
+    ]
+  },
+  {
+    "name": "types",
+    "files": [
+      "types.omg"
+    ]
+  }
+]

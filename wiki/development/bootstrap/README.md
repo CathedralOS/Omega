@@ -635,7 +635,7 @@ The entry accepted a well-typed term, rejected an unbound variable, and exited
 lowering consecutive Epsilon fields as one path reproduced that tape in
 788 CPU seconds on Linux. The previous field lowering exhausted the
 immutable-pair budget on the same request.
-[Typechecker input](../../../tests/bootstrap/independent/kernel_typing.py) ·
+[Typechecker input](../../../tests/fixtures/bootstrap/compiler_cases/math_kernel/kernel-typing) ·
 [First successful build](https://github.com/CathedralOS/Omega/pull/8298) ·
 [Field lowering comparison](https://github.com/CathedralOS/Omega/pull/8360)
 

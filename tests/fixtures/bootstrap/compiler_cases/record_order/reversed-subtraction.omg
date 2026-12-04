@@ -1,0 +1,25 @@
+data Context { size: u32; entries: [u32; 128]; }
+machine lookup(context: @Context, index: u32) -> u32 {
+    let size: u32 = context.size;
+    transition index < size && size <= 128 {
+        true -> read(context, index),
+        _ -> 0
+    }
+    machine read(context: @Context, index: u32) -> u32
+    requires index < context.size, context.size <= 128 {
+        let distance: u32 = index + 1;
+        let position: u32 = distance - context.size;
+        context.entries[position]
+    }
+}
+
+machine main() -> u8 {
+    let mutable context: Context;
+    context.size = 5;
+    context.entries[4] = 17;
+    context.entries[0] = 25;
+    match lookup(@context, 0) == 17 && lookup(@context, 4) == 25 && lookup(@context, 5) == 0 {
+        true -> 42,
+        _ -> 7
+    }
+}
