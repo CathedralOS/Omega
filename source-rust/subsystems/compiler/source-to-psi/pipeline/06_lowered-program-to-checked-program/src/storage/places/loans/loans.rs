@@ -794,6 +794,8 @@ impl<'a> super::Storage<'a> {
                                 &formed,
                                 post_loans.by_obligation,
                             )
+                            || self.write_only_call_spares(loan, earlier)
+                            || self.write_only_call_spares(earlier, loan)
                         {
                             continue;
                         }
