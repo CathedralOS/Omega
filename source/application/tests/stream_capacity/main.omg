@@ -2,6 +2,8 @@ use stream_code.omg as code;
 use executable_output.omg as output;
 use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_psi_to_native}/pe64.omg as pe;
+use {compiler_psi_to_native}/emit.omg as emit;
+use {compiler_psi_to_native}/emit_arm64.omg as arm64;
 use {omega}/language/core/filesystem_authority.omg as auth;
 use {system}/filesystem.omg as fs;
 use {system}/filesystem_host.omg as paths;
@@ -19,7 +21,7 @@ reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|:
     page[0] = 17; page[65535] = 77;
     let full: bool = started && blocks? fill(scratch.file, @mutable view, @page, 0);
     // Cover different windows, a spanning instruction, and the last legal four bytes.
-    let x64: [u8; 3] = [2, 2, 2];
+    let x64: [u8; 3] = [|emit|::FIXUP_CALL, |emit|::FIXUP_CALL, |emit|::FIXUP_CALL];
     let pos: [u32; 3] = [2097152, 2162686, 10485756];
     let tgt: [u32; 3] = [1, 1, 0];
     let offsets: [u64; 2] = [16, 10485748];
@@ -28,7 +30,7 @@ reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|:
     let dense: bool = full && blocks? full_fixup_table(scratch.file);
     let calls: bool = dense && blocks? |code|::patch_calls(scratch.file, @view, true, @x64[..],
         @pos[..], @tgt[..], @offsets[..], @emitted[..]);
-    let arm: [u8; 1] = [5]; let ap: [u32; 1] = [5242880]; let at: [u32; 1] = [0];
+    let arm: [u8; 1] = [|arm64|::FIXUP_A64_BL26]; let ap: [u32; 1] = [5242880]; let at: [u32; 1] = [0];
     view.fixup_count = 1;
     let arm_ok: bool = calls && blocks? |code|::patch_calls(scratch.file, @view, false, @arm[..],
         @ap[..], @at[..], @offsets[..], @emitted[..]);
@@ -38,7 +40,9 @@ reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|:
     // Place both kinds of Windows import relocation beyond the old 2 MiB loader ceiling.
     let mutable lay: |pe|::Pe64LinkedLayout; lay.ok = true; lay.user_code_rva = 4096;
     lay.thunk_rvas[0] = 8200; lay.iat_rvas[0] = 20971520;
-    let im: [u8; 32]; let ik: [u8; 2] = [4,3]; let ip: [u32; 2] = [7340031,7340040];
+    let im: [u8; 32];
+    let ik: [u8; 2] = [|emit|::FIXUP_DLL_IMPORT, |emit|::FIXUP_IAT_EXIT_PROCESS];
+    let ip: [u32; 2] = [7340031, 7340040];
     let it: [u32; 2] = [0,0]; view.fixup_count = 2;
     let imports: bool = rejects && blocks? |code|::patch_imports(scratch.file, @view, @lay, @im, @ik[..], @ip[..], @it[..]);
     let overflow: bool = imports && !(blocks? |code|::append(scratch.file, @mutable view, "x", 1));
@@ -75,7 +79,7 @@ blocks? reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite t
         transition i < 131072 { true -> store(kinds, i), _ -> {} }
     }
     machine store(kinds: @mutable [u8; 131072], i: u64) requires i < 131072 terminates? {
-        kinds[i] = 2;
+        kinds[i] = |emit|::FIXUP_CALL;
         transition { _ -> fill_calls(kinds, i + 1) }
     }
 }
