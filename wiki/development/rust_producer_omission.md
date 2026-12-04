@@ -1,41 +1,39 @@
 # Rust producer omission audit
 
-`mbx xtask rust-producer-omission` checks a declared set of bootstrap inputs
-for dependencies on the Rust compiler or its build tools. An undeclared
-dependency falls outside the audit. [Rust compiler and trust boundary](../../source-rust/README.md)
+`mbx xtask rust-producer-omission` scans a declared set of bootstrap inputs for
+dependencies on the Rust compiler or its build tools. Anything undeclared sits
+outside the audit. See [Rust compiler and trust boundary](../../source-rust/README.md).
 
 ## Inputs
 
-- `--manifest PATH` (repeatable) — one member spelling per line. A file
-  whose first line is a `*SourceClosureV1` header is read as a
-  `*.sources` closure manifest and contributes its `member` row spellings
-  (the fifth field). Other files give one relative path per line,
-  skipping blank and `#` lines. Members are relative to the manifest's own
-  directory, as `mbx xtask source-closure` reads them.
-- `--steps PATH` (repeatable) — the set's declared build and run commands,
-  one per line (env scripts, run sheets, wrapper contents).
-  Each shell token is checked.
-- `--root DIR` — the declared checkout root; members that resolve outside it
-  count as checkout-derived paths. Defaults to this checkout.
+- `--manifest PATH` (repeatable) — one member path per line. Files starting with
+  a `*SourceClosureV1` header are parsed as `*.sources` closure manifests using
+  the fifth field of each `member` row; other files list one relative path per
+  line, skipping blank and `#` lines. Paths are relative to the manifest's
+  directory, matching `mbx xtask source-closure`.
+- `--steps PATH` (repeatable) — declared build and run commands, one per line
+  (env scripts, run sheets, wrapper scripts). The auditor checks every shell
+  token.
+- `--root DIR` — declared checkout root (defaults to the current checkout).
+  Members resolving outside it count as checkout-derived paths.
 - `--record OUT.json` — write the `ReleaseRecordSubstrateV1` audit record
-  (subject, member/step counts, checks, findings, verdict) for the
-  release-record family.
-- `--require omitted|present` — also fail when the verdict differs from this;
-  use it to fix the expected state in a gate.
+  (subject, member/step counts, checks, findings, verdict).
+- `--require omitted|present` — fail if the verdict does not match; use this to
+  pin the expected state in a gate.
 
 ## Findings
 
-| Check | A member or step fails it when it |
+| Check | Fails when a member or step |
 | --- | --- |
-| `producer-artifact` | has a `source-rust`, archived `omega-rust-v2` or legacy `omega-rust` path component |
-| `producer-build-step` | invokes `cargo`, `rustc`, `rustup`, `mbx`, `nextest`, or `cargo-nextest`, or references one of those Rust trees |
-| `checkout-derived-path` | spells `..` traversal, an absolute path, `CARGO_MANIFEST_DIR`/`OUT_DIR`, or reaches `source/library` through checkout-relative traversal |
-| `canonical-spelling` | is not a canonical relative POSIX path (same byte rules as `mbx xtask source-closure`) |
+| `producer-artifact` | contains a `source-rust`, archived `omega-rust-v2`, or legacy `omega-rust` path component |
+| `producer-build-step` | invokes `cargo`, `rustc`, `rustup`, `mbx`, `nextest`, or `cargo-nextest`, or references those Rust trees |
+| `checkout-derived-path` | uses `..` traversal, an absolute path, `CARGO_MANIFEST_DIR`/`OUT_DIR`, or reaches `source/library` via checkout-relative traversal |
+| `canonical-spelling` | is not a canonical relative POSIX path (same rules as `mbx xtask source-closure`) |
 
 Exit status: `0` = expected verdict matched (omitted by default), `1` = verdict
-mismatch, `2` = malformed input. With `--require present`, findings produce
-status zero. Record subjects use canonical absolute input paths, so the inputs can be
-found from any working directory.
+mismatch, `2` = malformed input. With `--require present`, findings exit `0`.
+Record subjects store canonical absolute paths so inputs resolve from any
+working directory.
 
 ## Example
 
@@ -59,28 +57,28 @@ mbx xtask rust-producer-omission `
 
 ## Gate
 
-The gate audits the declared manifests for the bootstrap languages,
-and the invocation scripts under `tools/bootstrap/`. Chain hygiene also checks
-the bound member and entry identities. [Omission gate](../../tools/rust_producer_omission.sh) · [Chain hygiene](../../tools/bootstrap/check-chain-hygiene.sh)
+The gate audits the bootstrap language manifests and scripts under
+`tools/bootstrap/`, while chain hygiene checks bound member and entry
+identities. See [Omission gate](../../tools/rust_producer_omission.sh) and
+[Chain hygiene](../../tools/bootstrap/check-chain-hygiene.sh).
 
-This is **developer-only verification**. Build its Rust executable once with
-`mbx build -p xtask`, then run the shell gate. `OMEGA_XTASK_BIN` can name an
-already-built verifier; the archive regression fixtures reuse it and pass
-their own `--root`. Rust builds this auditor and the source-closure,
-alpha-forge, and gamma-invoke commands. Those commands pack and run bytes;
-they do not compile a bootstrap stage. The ordinary build still uses the
-documented Alpha seed, accepted Beta tape and source inputs.
+This is **developer-only verification**. Build the Rust verifier once with
+`mbx build -p xtask`, then run the shell gate. `OMEGA_XTASK_BIN` can point to an
+existing binary; archive regression tests reuse it with their own `--root`. Rust
+builds this auditor plus the source-closure, alpha-forge, and gamma-invoke
+helpers, which only pack and run bytes rather than compiling a bootstrap stage.
+The bootstrap build still uses the Alpha seed, accepted Beta tape, and source
+inputs.
 
-The verifier rejects invocations without inputs, malformed manifests, non-regular input
-files, and forbidden member spellings. The source-closure materializer separately
-checks member existence, symlinks, inventory, and byte identities before packing.
-Step inspection tokenizes each physical shell line, including quoted and
-escaped names, and ignores comments. Incomplete shell fragments are split
-on whitespace. The audit reads declared text; it does not run the shell or
-find indirect dependencies.
+The verifier rejects empty input sets, malformed manifests, non-regular files,
+and forbidden member paths. Source-closure packing separately checks member
+existence, symlinks, inventory, and byte hashes. Step inspection tokenizes each
+shell line (including quotes and escapes), ignores comments, and splits
+incomplete fragments on whitespace. Because it only reads declared text, it does
+not run the shell or discover indirect dependencies.
 
 ## Boundary
 
-The product can still carry a dependency on this checkout when it locates the
-bundled `source/library` at runtime. That dependency belongs to the product's
-input set. [Toolchain library lookup](../../source-rust/subsystems/compiler/build/inputs/source/toolchain_library.rs)
+The product can still depend on this checkout at runtime when locating bundled
+`source/library`; that dependency belongs to the product's input set. See
+[Toolchain library lookup](../../source-rust/subsystems/compiler/build/inputs/source/toolchain_library.rs).
