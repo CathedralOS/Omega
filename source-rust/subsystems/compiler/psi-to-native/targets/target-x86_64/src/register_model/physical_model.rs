@@ -198,9 +198,9 @@ fn build_x86_64_physical_register_model() -> PhysicalRegisterModel {
             name.clone(),
             VECTOR128,
             vec![low],
-            vec![low, high],
+            vec![low],
             128,
-            RegisterWriteSemantics::ZeroExtendsParent,
+            RegisterWriteSemantics::ExactView,
             true,
         );
         named_views.insert(name, view);
