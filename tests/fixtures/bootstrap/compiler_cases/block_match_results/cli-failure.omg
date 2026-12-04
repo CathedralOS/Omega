@@ -1,0 +1,13 @@
+data Log {value:u8;}
+        machine record(log:@mutable Log) {log.value=41;}
+        machine check(log:@mutable Log,ok:bool)->bool {
+            match ok {true->true,_->{
+                record(log);
+                false
+            }}
+        }
+        machine main()->u8 {
+            let mutable log:Log;
+            let okay:bool=check(@mutable log,false);
+            match (okay && log.value==0) || (!okay && log.value==41) {true->42,_->7}
+        }

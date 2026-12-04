@@ -683,6 +683,90 @@ machine main() {{ _ = bounded({input}i257, {lower}i257); }}",
 }
 
 #[test]
+fn a_computed_limit_bounds_a_value_with_a_wide_offset() {
+    let one = bignum::BigInt::from_u64(1);
+    let offset = one.shl_bits(128);
+    let mask = offset.shl_bits(1).sub(&one);
+    for subtract in [false, true] {
+        let (operator, safety, bound) = if subtract {
+            ("-", format!("{offset}u257 <= x"), mask.add(&offset))
+        } else {
+            (
+                "+",
+                format!("x <= {}u257", one.shl_bits(256)),
+                mask.sub(&offset),
+            )
+        };
+        let program = |guarantee| {
+            format!(
+                "machine bounded(x: u257, y: u257) -> u257
+requires {safety}
+requires y <= {mask}u257
+requires x {operator} {offset}u257 <= (y | {mask}u257)
+ensures result <= {guarantee}u257
+{{ x }}
+machine main() {{ _ = bounded({bound}u257, 0u257); }}"
+            )
+        };
+        Program::of(&program(bound.clone()))
+            .judged_floor_only()
+            .accepted();
+        let refusal = Program::of(&program(bound.sub(&one)))
+            .judged_floor_only()
+            .rejected();
+        assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
+        assert!(
+            refusal.unproved[0].starts_with("NormalGuarantee"),
+            "{refusal:?}"
+        );
+    }
+}
+
+#[test]
+fn a_computed_wide_bound_reaches_a_borrowed_member() {
+    let one = bignum::BigInt::from_u64(1);
+    let mask = one.shl_bits(129).sub(&one);
+    let program = |maximum| {
+        format!(
+            "data Packet [copy] {{ value: u257; }}
+machine bounded(p: @Packet, x: u257) -> u257
+requires x <= {mask}u257
+requires p.value <= (x | {mask}u257)
+ensures result <= {maximum}u257
+{{ p.value }}
+machine main() {{
+    let p: Packet = Packet {{ value: {mask}u257 }};
+    _ = bounded(@p, 0u257);
+}}"
+        )
+    };
+    Program::of(&program(mask.clone()))
+        .judged_floor_only()
+        .accepted();
+    let refusal = Program::of(&program(mask.sub(&one)))
+        .judged_floor_only()
+        .rejected();
+    assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
+    assert!(
+        refusal.unproved[0].starts_with("NormalGuarantee"),
+        "{refusal:?}"
+    );
+}
+
+#[test]
+fn a_branch_bound_on_an_addend_limits_the_other_operand() {
+    let positive = include_str!("../fixtures/required_floor/pass/branch_addend_bound/main.omg");
+    let negative = include_str!("../fixtures/required_floor/fail/branch_addend_bound/main.omg");
+    assert_eq!(positive.replace("needed == 2", "needed == 1"), negative);
+    Program::of(positive).judged_floor_only().accepted();
+    let rejection = Program::of(negative).judged_floor_only().rejected();
+    assert!(
+        rejection.unproved.len() == 1 && rejection.unproved[0].starts_with("CallRequirement"),
+        "{rejection:?}"
+    );
+}
+
+#[test]
 fn a_wide_or_mask_preserves_the_result_bound() {
     let one = bignum::BigInt::from_u64(1);
     let mask = one.shl_bits(129).sub(&one);

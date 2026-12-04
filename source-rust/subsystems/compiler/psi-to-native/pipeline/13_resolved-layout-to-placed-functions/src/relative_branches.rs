@@ -18,6 +18,7 @@ pub(super) struct FunctionFrameBranchOrigins {
 pub(super) struct FrameBranchOrigin {
     pub(super) instruction: SelectedInstructionId,
     pub(super) branch: FunctionFragmentBranchEvidence,
+    pub(super) elided: bool,
 }
 
 pub use placed_body::{CheckedBranchSpan, CheckedFunctionBranches, RelativeBranchError};
@@ -148,6 +149,7 @@ fn validate_rows<'a, 'bytes>(
         let bytes = bytes_for(candidate).ok_or(Error::ArtifactMismatch)?;
         validate_branch_row(
             &source_row.branch,
+            source_row.elided,
             candidate,
             bytes,
             fragments.target.architecture,
@@ -185,6 +187,7 @@ const fn conditional_branch_family(
 
 pub(super) fn validate_branch_row(
     source_branch: &FunctionFragmentBranchEvidence,
+    source_elided: bool,
     candidate: &FunctionFragmentInstructionSpan,
     bytes: &[u8],
     architecture: Architecture,
@@ -195,6 +198,36 @@ pub(super) fn validate_branch_row(
     let Some(branch) = candidate.branch.as_deref() else {
         return Err(RelativeBranchError::ArtifactMismatch);
     };
+    if bytes.is_empty() != source_elided {
+        return Err(RelativeBranchError::BranchBytes(candidate.instruction));
+    }
+    if source_elided {
+        let (Branch::Jump(source), Branch::Jump(placed)) = (source_branch, branch) else {
+            return Err(RelativeBranchError::BranchBytes(candidate.instruction));
+        };
+        let form = controls
+            .get(candidate.instruction)
+            .map(|forms| &forms.baseline)
+            .ok_or(RelativeBranchError::BranchBytes(candidate.instruction))?;
+        return if architecture == Architecture::X86_64
+            && candidate.alternative == form.alternative
+            && candidate.alternative.family == MachineAlternativeFamily::Jump
+            && source.source_block == placed.source_block
+            && source.target_edge == placed.target_edge
+            && source.target_block == placed.target_block
+            && source.decoded_effects == placed.decoded_effects
+            && form.footprint.encoded == placed.decoded_effects
+            && block_offset(placed.target_block) == Some(candidate.offset)
+            && placed.target_offset == candidate.offset
+            && placed.byte_displacement == 0
+        {
+            Ok(())
+        } else {
+            Err(RelativeBranchError::BranchFallthroughMismatch(
+                candidate.instruction,
+            ))
+        };
+    }
     let form = controls
         .get(candidate.instruction)
         .and_then(|forms| forms.matching(candidate.alternative, bytes.len()))

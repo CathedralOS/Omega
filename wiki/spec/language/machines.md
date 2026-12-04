@@ -271,11 +271,6 @@ references, capabilities, and lifetime-bearing values—explicitly. Enclosing
 generic value binders stay in scope and reserve their names under the
 [local binding rule](state_contracts.md#bindings-and-arrivals).
 
-A named evidence output in `ensures` (such as `selected` in
-`ensures Outcome::Success -> { selected: … }`) can be assigned only in that
-machine's own body and is out of scope inside nested machines. A nested helper
-that supplies it declares its own guarantee, and a terminal call to that helper
-discharges the caller's guarantee from the callee's guarantee and result case.
 Enclosing static generic bindings stay in lexical scope, with resolution and
 specialization tracking their exact identities and creating no implicit runtime
 environment. Nested contracts may reference that static context and their own

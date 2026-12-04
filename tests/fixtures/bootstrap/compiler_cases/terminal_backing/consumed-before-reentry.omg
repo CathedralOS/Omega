@@ -1,0 +1,9 @@
+data Cell [copy] {value:u8;} machine run(round:u8,prior:u8)->u8 terminates? {
+        let mutable current:Cell;
+        current.value=match round==0 {true->13,_->29};
+        transition {_->consume(@current,round,prior)}
+        machine consume(held:@Cell,round:u8,prior:u8)->u8 terminates? {
+            transition round==0 {true->run(1,held.value),_->match prior==13 && held.value==29 {true->42,_->7}}
+        }
+    }
+    machine main()->u8 terminates? {run(0,0)}

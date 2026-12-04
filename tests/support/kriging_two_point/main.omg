@@ -1,0 +1,97 @@
+use stream.omg;
+use residual.omg;
+use {system}/console.omg;
+use {system}/stderr.omg;
+use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/process_exit.omg as exit;
+
+machine entry_start() reaches |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |exit|::ProcessExit
+blocks? terminates? {
+    let first: i32 = blocks? |stream|::next();
+    transition {
+        first == 115 -> blocks? header(),
+        first == 101 -> blocks? invalid_input(),
+        _ -> bad()
+    }
+    machine header() blocks? terminates? {
+        let ok: bool = blocks? |stream|::literal("tatus ordinary-kriging; decimal scientific tokens");
+        transition ok {
+            true -> blocks? newline(blocks? |stream|::line_end(blocks? |stream|::next())),
+            false -> bad()
+        }
+    }
+    machine newline(byte: i32) blocks? terminates? {
+        transition byte == 10 { true -> blocks? rows(false), false -> bad() }
+    }
+    machine invalid_input() blocks? terminates? {
+        let ok: bool = blocks? |stream|::literal("rror invalid input\n");
+        let end: i32 = blocks? |stream|::next();
+        transition ok && end == -1 { true -> |exit|::ProcessExit::exit_process(64), false -> bad() }
+    }
+    machine rows(seen_query: bool) blocks? terminates? {
+        let byte: i32 = blocks? |stream|::next();
+        transition {
+            byte == -1 && seen_query -> |exit|::ProcessExit::exit_process(0),
+            _ -> blocks? query(blocks? |stream|::skip_space(byte))
+        }
+    }
+    machine query(byte: i32) blocks? terminates? {
+        transition byte == 113 { true -> blocks? query_label(), false -> bad() }
+    }
+    machine query_label() blocks? terminates? {
+        let ok: bool = blocks? |stream|::literal("uery");
+        transition ok { true -> blocks? query_numbers(), false -> bad() }
+    }
+    machine query_numbers() blocks? terminates? {
+        let prediction: i32 = blocks? copy_field(blocks? |stream|::next());
+        |console|::Console::write(" ");
+        let variance: i32 = blocks? copy_field(prediction);
+        |console|::Console::write(" ");
+        let scaled: i32 = blocks? |residual|::read(variance);
+        let bias: i32 = blocks? |residual|::read(scaled);
+        let end: i32 = blocks? |stream|::line_end(blocks? |stream|::skip_space(bias));
+        transition end == 10 { true -> blocks? weight_label(), false -> bad() }
+    }
+    machine weight_label() blocks? terminates? {
+        let first: i32 = blocks? |stream|::skip_space(blocks? |stream|::next());
+        let ok: bool = blocks? |stream|::literal("eights");
+        transition first == 119 && ok { true -> blocks? weights(), false -> bad() }
+    }
+    machine weights() blocks? terminates? {
+        let first: i32 = blocks? copy_field(blocks? |stream|::next());
+        |console|::Console::write(" ");
+        let second: i32 = blocks? copy_field(first);
+        let end: i32 = blocks? |stream|::line_end(blocks? |stream|::skip_space(second));
+        |console|::Console::write_line("");
+        transition {
+            end == -1 -> |exit|::ProcessExit::exit_process(0),
+            end == 10 -> blocks? rows(true),
+            _ -> bad()
+        }
+    }
+}
+
+// Forward the original token bytes for the host's 80-digit Decimal comparison.
+machine copy_field(separator: i32) -> i32 reaches |process|::StandardInput + |process|::StandardOutput
+blocks? terminates? {
+    transition |stream|::horizontal(separator) {
+        true -> blocks? begin(blocks? |stream|::skip_space(separator)),
+        false -> -3
+    }
+    machine begin(byte: i32) -> i32 blocks? terminates? {
+        transition byte > 32 && byte < 127 { true -> blocks? copy(byte), false -> -3 }
+    }
+    machine copy(byte: i32) -> i32 blocks? terminates? {
+        |console|::Console::write_byte(byte);
+        let next: i32 = blocks? |stream|::next();
+        transition next > 32 && next < 127 {
+            true -> blocks? copy(next),
+            false -> next
+        }
+    }
+}
+
+machine bad() reaches |process|::StandardError + |exit|::ProcessExit {
+    |stderr|::ErrorConsole::write_line("expected paired query and weights rows with finite residuals between 0 and 1e-9");
+    |exit|::ProcessExit::exit_process(1);
+}

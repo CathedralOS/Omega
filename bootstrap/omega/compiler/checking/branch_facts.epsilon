@@ -6,8 +6,8 @@ data OmegaBranchFact {
 }
 
 // Calls inside an arm may write through loans. A comparison made solely from
-// literal values and immutable scalar cells survives those writes. Inspect its
-// checked leaves so a field or a shared view cannot pass as a local scalar.
+// literals, immutable scalars and immutable slice lengths survives those writes.
+// The slice descriptor holds its length independently of the element storage.
 machine OmegaScalarCompiler::stable_predicate(@mutable self, state: i32, expression: i32) -> i32 {
     transition expression >= 0 { true -> shape(self.parser.expressions[expression]) _ -> return 0 }
     machine shape(row: OmegaExpressionSyntax) {
@@ -24,7 +24,21 @@ machine OmegaScalarCompiler::stable_predicate(@mutable self, state: i32, express
     machine path() {
         transition self.cell_types[49152 + expression] == 1 {
             true -> return self.stable_boolean_initializer(state, expression) >= 0
-            _ -> return self.stable_bound_argument(state, expression)
+            _ -> scalar()
+        }
+    }
+    machine scalar() {
+        transition self.stable_bound_argument(state, expression) {
+            1 -> return 1
+            _ -> slice(self.place_roots[expression], self.state_first_parameter(state))
+        }
+    }
+    machine slice(slot: i32, first: i32) {
+        transition (slot >= first) && (slot - first < self.state_parameter_count(state)) {
+            true -> return (omega_shared_slice_element(self.parameter_types[slot]) > 0) &&
+                (self.parser.machine_parameters[self.parameter_syntax_row(slot)].is_mutable == 0) &&
+                (self.slice_length_operand(expression, slot) == 1)
+            _ -> return 0
         }
     }
     machine operands(row: OmegaBinaryExpressionSyntax) {
@@ -185,6 +199,66 @@ machine OmegaScalarCompiler::statement_arm_interval(@mutable self, state: i32, b
             OmegaGuardGoal::Interval(root, 0, minimum, maximum), condition, truth) == 1) {
             true -> return 1
             _ -> next(self.enclosing_match_edges[test])
+        }
+    }
+}
+
+// A numeric match meets a bound only when each possible result meets it.
+// Replaying these facts at an immutable initializer is safe for a pure match:
+// neither testing a later guard nor evaluating the result can change a place.
+data OmegaMatchBound {
+    case Interval(minimum: i32, maximum: i32);
+    case Word(low: i32, high: i32);
+}
+
+machine OmegaScalarCompiler::match_meets_bound(
+    @mutable self, source: @[u8], state: i32, before: i32, row: OmegaExpressionSyntax,
+    bound: OmegaMatchBound
+) -> i32 {
+    transition (row.payload2 < 0) || (self.pure_value(row.payload2) == 1) {
+        true -> next(row.payload0, -1)
+        _ -> return 0
+    }
+    machine next(index: i32, last: i32) {
+        transition index >= 0 {
+            true -> arm(self.parser.match_arms[index])
+            _ -> return self.match_result_meets_bound(source, state, before, row.payload1, bound, last, 0)
+        }
+    }
+    machine arm(choice: OmegaValueMatchArm) {
+        transition self.pure_value(choice.condition) {
+            1 -> predicate(choice)
+            _ -> return 0
+        }
+    }
+    machine predicate(choice: OmegaValueMatchArm) {
+        transition row.payload2 < 0 {
+            true -> result(choice, choice.condition)
+            _ -> result(choice, -1)
+        }
+    }
+    machine result(choice: OmegaValueMatchArm, guard: i32) {
+        transition self.match_result_meets_bound(source, state, before, choice.value, bound, guard, 1) {
+            1 -> next(choice.next_arm, guard)
+            _ -> return 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::match_result_meets_bound(
+    @mutable self, source: @[u8], state: i32, before: i32, value: i32,
+    bound: OmegaMatchBound, guard: i32, truth: i32
+) -> i32 {
+    transition self.pure_value(value) {
+        1 -> check()
+        _ -> return 0
+    }
+    machine check() {
+        transition bound {
+            OmegaMatchBound::Interval{minimum, maximum} ->
+                return self.prove_bound(source, state, before, value, minimum, maximum, guard, truth)
+            OmegaMatchBound::Word{low, high} ->
+                return self.prove_word_ceiling(source, state, before, value, low, high, guard, truth)
         }
     }
 }

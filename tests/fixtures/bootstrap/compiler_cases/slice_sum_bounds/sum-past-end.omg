@@ -1,0 +1,1 @@
+machine accept(i:u32,n:u32,view:@[u8])->u8 requires ((i+n) as u64) <= view.length {42}machine main()->u8 {let buf:[u8;4]=[7,0,0,42];accept(1,4,@buf[..])}

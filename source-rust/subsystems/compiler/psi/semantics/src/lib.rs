@@ -74,6 +74,9 @@ pub use access::accessor_scalar_boundaries::{
 };
 pub use calls::closed_conformances;
 pub use calls::closed_reach;
+pub use calls::program_launcher::{
+    CapturedRunResultShape, HostedProgramLauncherShape, RunResultShape, hosted_program_launcher,
+};
 pub use descriptors::descriptor_results;
 pub use owned_sequence_bounds::closed_owned_sequence_bounds;
 pub use references::resident_references::{

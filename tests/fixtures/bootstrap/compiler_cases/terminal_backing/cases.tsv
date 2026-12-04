@@ -1,0 +1,11 @@
+cross-machine	exit	42
+cross-file	exit	42
+forward-through-cycle	exit	42
+consumed-before-reentry	exit	42
+forwards-a-different-input	exit	42
+reenters-lending-state	refuse	2
+cycle-forwards-loan	refuse	2
+second-loan-survives	refuse	2
+projected-loan-survives	refuse	2
+mutable-borrow-of-immutable-local	refuse	1
+alias-in-one-transfer	refuse	1

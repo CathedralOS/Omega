@@ -360,7 +360,9 @@ pub fn call_write_regions(
 /// `module` and has a checked `published_writes` frame, retains sum-case
 /// payload subpaths from the internal transitive write frame. Writes beneath a
 /// sum case invalidate that payload without claiming the sum's discriminant
-/// changed. Falls back to [`call_write_regions`] whenever no case-payload write
+/// changed. A shared formal qualifies when the write is an inline atomic cell
+/// of the payload, the only change a shared borrow permits. Falls back to
+/// [`call_write_regions`] whenever no case-payload write
 /// appears or any target cannot be projected precisely.
 pub fn precise_call_write_regions(
     module: &terminal_psi::TerminalModule,
@@ -461,9 +463,6 @@ pub fn precise_call_write_regions(
                 else {
                     return call_write_regions(module, caller, operation);
                 };
-                if formal.access == terminal_psi::StructuralAccess::SharedBorrow {
-                    return call_write_regions(module, caller, operation);
-                }
                 let actual = call
                     .structural_arguments
                     .get(position)
@@ -535,11 +534,18 @@ pub fn precise_call_write_regions(
                 ) else {
                     return call_write_regions(module, caller, operation);
                 };
-                if crate::shared_mutation(
+                let mutation = crate::shared_mutation(
                     module.types.structural_types.iter(),
                     formal.structural_type,
                     &canonical_path,
-                ) == crate::SharedMutation::Unbounded
+                );
+                // A callee can change a shared formal only through an inline
+                // atomic cell. Any other write keeps the whole-formal frame.
+                let shared = formal.access == terminal_psi::StructuralAccess::SharedBorrow;
+                if shared && mutation != crate::SharedMutation::Inline {
+                    return call_write_regions(module, caller, operation);
+                }
+                if mutation == crate::SharedMutation::Unbounded
                     || crate::canonical_structural_path_tip(
                         module.types.structural_types.iter(),
                         formal.structural_type,
@@ -581,7 +587,7 @@ pub fn precise_call_write_regions(
                         root: Some(actual.place),
                         projection: Projection::new(&region.path),
                     },
-                    shared_atomic: false,
+                    shared_atomic: shared && actual.access == formal.access,
                 });
             }
         }

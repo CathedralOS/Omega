@@ -1,0 +1,1 @@
+use part1.omg; machine loop()->u8 {loop()} machine main()->u8 {42}

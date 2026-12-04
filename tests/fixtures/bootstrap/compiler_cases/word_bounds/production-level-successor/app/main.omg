@@ -1,0 +1,10 @@
+use {kernel}/levels.omg;
+
+machine main()->u8 {
+    let mutable arena:|levels|::LevelArena;
+    let first:u16=|levels|::level_const(@mutable arena,4294967294);
+    let folded:|levels|::LevelRes=|levels|::level_succ(@mutable arena,first);
+    let overflow:|levels|::LevelRes=|levels|::level_succ(@mutable arena,folded.handle);
+    match folded.err==|levels|::ERR_OK && overflow.err==|levels|::ERR_LEVEL_OVERFLOW &&
+        arena.count==2u16 {true->42,_->7}
+}

@@ -10,6 +10,8 @@ pub(super) fn execute(
     input: Option<Box<dyn std::io::Read + Send>>,
     psi_work_budget: u64,
     directories: platform_custody::directory_mappings::DirectoryMappings,
+    program_launch: terminal_runtime::TerminalProgramLaunchDelegation,
+    guest_arguments: Vec<String>,
 ) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
     let target = report.target.target_name();
     let program = report
@@ -32,6 +34,8 @@ pub(super) fn execute(
             input,
             psi_work_budget,
             filesystem,
+            program_launch,
+            guest_arguments,
         );
     }
     retained_image_runtime::execute(
@@ -52,6 +56,8 @@ pub(super) fn execute(
             output_limits: None,
             standard_input: input,
             clock: Some(terminal_runtime::TerminalClockEnvironment::Host),
+            program_launch,
+            guest_arguments,
             containment: None,
         },
         program.image,

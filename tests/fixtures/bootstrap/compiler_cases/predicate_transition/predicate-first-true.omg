@@ -1,0 +1,1 @@
+machine main()->u8{transition{true->42,true->7,_ ->1}}

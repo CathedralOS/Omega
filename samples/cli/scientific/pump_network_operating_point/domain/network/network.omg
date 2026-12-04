@@ -16,17 +16,26 @@ public data Network [copy] {
 }
 
 public machine valid(network: @Network) -> bool {
-    network.a >= 0 && network.a <= 64
-    && network.b >= -16 && network.b <= 16
-    && network.c >= 0 && network.c <= 16
-    && network.d >= 1 && network.d <= 16
-    && network.r1 >= 1 && network.r1 <= 16
-    && network.r2 >= 1 && network.r2 <= 16
-    && network.elevation >= 0 && network.elevation <= 64
-    && network.maximum >= 1 && network.maximum <= 16
-    && network.demand >= 0 && network.demand <= 16
-    && !(network.c == 0 && network.a == network.elevation * network.d
-        && network.b * (network.r1 + network.r2) == network.d * network.r1 * network.r2)
+    let a: i64 = network.a as - |numeric_policy|::Wrapping;
+    let b: i64 = network.b as - |numeric_policy|::Wrapping;
+    let c: i64 = network.c as - |numeric_policy|::Wrapping;
+    let d: i64 = network.d as - |numeric_policy|::Wrapping;
+    let r1: i64 = network.r1 as - |numeric_policy|::Wrapping;
+    let r2: i64 = network.r2 as - |numeric_policy|::Wrapping;
+    let elevation: i64 = network.elevation as - |numeric_policy|::Wrapping;
+    let maximum: i64 = network.maximum as - |numeric_policy|::Wrapping;
+    let demand: i64 = network.demand as - |numeric_policy|::Wrapping;
+    a >= 0 && a <= 64
+    && b >= -16 && b <= 16
+    && c >= 0 && c <= 16
+    && d >= 1 && d <= 16
+    && r1 >= 1 && r1 <= 16
+    && r2 >= 1 && r2 <= 16
+    && elevation >= 0 && elevation <= 64
+    && maximum >= 1 && maximum <= 16
+    && demand >= 0 && demand <= 16
+    && !(c == 0 && a == ((network.elevation * network.d) as - |numeric_policy|::Wrapping)
+        && ((network.b * (network.r1 + network.r2)) as - |numeric_policy|::Wrapping) == ((network.d * network.r1 * network.r2) as - |numeric_policy|::Wrapping))
 }
 
 public machine residual(network: @Network, ticks: i64 in |numeric_policy|::Wrapping) -> i64 in |numeric_policy|::Wrapping {
@@ -37,5 +46,7 @@ public machine residual(network: @Network, ticks: i64 in |numeric_policy|::Wrapp
 }
 
 public machine opposite(left: i64 in |numeric_policy|::Wrapping, right: i64 in |numeric_policy|::Wrapping) -> bool {
-    (left < 0 && right > 0) || (left > 0 && right < 0)
+    let l: i64 = left as - |numeric_policy|::Wrapping;
+    let r: i64 = right as - |numeric_policy|::Wrapping;
+    (l < 0 && r > 0) || (l > 0 && r < 0)
 }

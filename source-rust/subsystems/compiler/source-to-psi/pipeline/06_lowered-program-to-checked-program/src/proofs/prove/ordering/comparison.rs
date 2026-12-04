@@ -1048,6 +1048,12 @@ impl<'a> Prover<'a> {
                     // payload, still holds a value of its carrier.
                     (Err(reason), None) => self.carrier(term, integer, direction).ok_or(reason)?,
                 };
+                // A mask or an or with a literal, from both bounds of its
+                // other operand.
+                let bound = match self.bitwise_literal_expression_bound(term, direction) {
+                    Some(prefix) => direction.tighter(integer, bound, prefix),
+                    None => bound,
+                };
                 Ok(ComparisonSide {
                     literal: bound.literal,
                     expression_proof: Some(bound.proof),

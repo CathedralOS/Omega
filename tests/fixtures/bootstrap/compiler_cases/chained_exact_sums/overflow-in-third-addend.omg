@@ -1,0 +1,3 @@
+machine total(a:u31,b:u31,c:u31)->u32 {
+        (a as u32)+(b as u32)+(c as u32)
+    }machine main()->u8{42}

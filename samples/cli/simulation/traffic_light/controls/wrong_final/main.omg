@@ -1,0 +1,15 @@
+// Expected exit: 72.
+use {cycle}/main.omg as cycle;
+use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/process_exit.omg;
+
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+    let mutable light: |cycle|::Light;
+    |cycle|::announce();
+    blocks? |cycle|::drive(@mutable light, advance_with_wrong_final_phase);
+}
+
+machine advance_with_wrong_final_phase(light: @mutable |cycle|::Light) {
+    |cycle|::advance(light);
+    match light.advances == 4 { true -> { light.phase = |cycle|::Phase::Yellow; }, _ -> {} };
+}

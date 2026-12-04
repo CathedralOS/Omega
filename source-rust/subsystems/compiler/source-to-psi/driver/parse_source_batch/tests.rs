@@ -83,11 +83,26 @@ fn stage_batch_preserves_page_identity_metadata_and_owned_literals() {
     let (actual_pages, actual_sources) = SourceInput(input)
         .parse_batch(FIRST_PAGE, Layout::Shared, &mut timings)
         .unwrap();
-    assert_eq!(timings.phases().len(), 1);
+    assert_eq!(timings.phases().len(), 2);
     assert_eq!(
         timings.phases()[0].phase,
-        "Source ingress: SourceFiles -> SyntaxTrees"
+        "Psi 00: SourceFiles -> TokenStreams"
     );
+    assert_eq!(timings.phases()[0].input_kind, Some("bytes"));
+    assert_eq!(timings.phases()[0].output_kind, Some("tokens"));
+    assert!(timings.phases()[0].input_units.unwrap_or(0) > 0);
+    assert!(timings.phases()[0].output_units.unwrap_or(0) > 0);
+    assert_eq!(
+        timings.phases()[1].phase,
+        "Psi 01: TokenStreams -> SyntaxTrees"
+    );
+    assert_eq!(timings.phases()[1].input_kind, Some("tokens"));
+    assert_eq!(timings.phases()[1].output_kind, Some("syntax_nodes"));
+    assert_eq!(
+        timings.phases()[1].input_units,
+        timings.phases()[0].output_units
+    );
+    assert!(timings.phases()[1].output_units.unwrap_or(0) > 0);
     let records = actual_sources.sources.span_or_empty(actual_sources.batch);
     assert_eq!(records.len(), texts.len());
     for (index, source) in records.iter().enumerate() {

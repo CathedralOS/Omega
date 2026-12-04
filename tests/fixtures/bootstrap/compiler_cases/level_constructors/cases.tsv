@@ -1,0 +1,7 @@
+production-constructors	exit	42
+bounded-word	exit	42
+bounded-wide	exit	42
+zero-addend	exit	42
+right-bound-does-not-bound-left	refuse	2
+unknown-operand	refuse	2
+invalidated-field	refuse	2

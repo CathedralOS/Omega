@@ -1,0 +1,1 @@
+public boundary trait Input {machine send<const K:@'a u8>()->u8 reaches none;} machine main()->u8{42}

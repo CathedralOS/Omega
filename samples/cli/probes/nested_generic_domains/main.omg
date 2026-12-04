@@ -27,8 +27,8 @@ data Packet [copy] {
 
 domain Packet::SmallCount requires self.count in Nested;
 
-const SCALAR: u64 in Nested = 3;
-const RECORD: Packet in SmallCount = Packet { count: 3 };
+const SCALAR: u64 in Nested = 3 as +Nested;
+const RECORD: Packet in SmallCount = Packet { count: 3 } as +SmallCount;
 
 data Main {
     hits: i32 in |numeric_policy|::Wrapping;
@@ -40,7 +40,7 @@ machine accept(scalar: u64 in Nested, bounded: u64 in Below<5>,
 
 machine main(main: @mutable Main) {
     main.hits = (0i32) as + |numeric_policy|::Wrapping;
-    // SCALAR/RECORD literals re-prove their nested requires; Below<5>
+    // SCALAR/RECORD casts re-prove their nested requires; Below<5>
     // needs an explicit `as` grant (literal/const args can't prove it).
     accept(SCALAR, 3 as u64 +Below<5>, RECORD);
     main.hits = (1i32) as + |numeric_policy|::Wrapping;

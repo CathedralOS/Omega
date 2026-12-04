@@ -234,6 +234,29 @@ pub(crate) fn require_unchanged_entry(
     observed: &cap_std::fs::Metadata,
     display_path: &Path,
 ) -> Result<(), SourceResolveError> {
+    require_same_entry(initial, observed, display_path)?;
+    let same_modified =
+        initial.modified().at(display_path)? == observed.modified().at(display_path)?;
+    #[cfg(unix)]
+    let same_change_time = {
+        use cap_fs_ext::OsMetadataExt;
+
+        initial.ctime() == observed.ctime() && initial.ctime_nsec() == observed.ctime_nsec()
+    };
+    #[cfg(not(unix))]
+    let same_change_time = true;
+
+    if initial.len() != observed.len() || !same_modified || !same_change_time {
+        return Err(local_source_changed(display_path));
+    }
+    Ok(())
+}
+
+pub(crate) fn require_same_entry(
+    initial: &cap_std::fs::Metadata,
+    observed: &cap_std::fs::Metadata,
+    display_path: &Path,
+) -> Result<(), SourceResolveError> {
     #[cfg(not(windows))]
     let same_identity = cap_fs_ext::MetadataExt::dev(initial)
         == cap_fs_ext::MetadataExt::dev(observed)
@@ -247,23 +270,9 @@ pub(crate) fn require_unchanged_entry(
                 if initial_volume == observed_volume && initial_index == observed_index
         )
     };
-    let same_modified =
-        initial.modified().at(display_path)? == observed.modified().at(display_path)?;
-    #[cfg(unix)]
-    let same_change_time = {
-        use cap_fs_ext::OsMetadataExt;
-
-        initial.ctime() == observed.ctime() && initial.ctime_nsec() == observed.ctime_nsec()
-    };
-    #[cfg(not(unix))]
-    let same_change_time = true;
-
     if initial.file_type() != observed.file_type()
         || !same_identity
-        || initial.len() != observed.len()
         || initial.permissions() != observed.permissions()
-        || !same_modified
-        || !same_change_time
     {
         return Err(local_source_changed(display_path));
     }

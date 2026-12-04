@@ -207,13 +207,22 @@ use main.omg as app;
 Build::bind(builder, |abi|::ProgramEntry, |app|::start);
 Build::bind_native::<WindowsAudioPlaybackIo::c_play_sound>(builder, windows_x86_64, native_locator);
 Build::select_provider::<|abi|::Console, TestConsole>(builder);
+Build::select_representation::<OpaqueHandle, LocalHandle>(builder);
+let allowed: [BoundaryServiceReference; 1] = [Build::service::<|abi|::Console>(builder)];
+Build::exclude_service::<|abi|::Network>(builder);
+Build::audit_service::<|abi|::Console>(builder);
 _ = builder.tests.group::<Tests::memory>();
 ```
 
 Only those declaration-reference operands resolve in the product context, using
 the site's package authority, exact target, and expected slot/requirement
-signature. `bind_native` and `select_provider` run as admitted Build ops without
-running any product receiver, body, initializer, or provider. User-defined
+signature. `bind_native`, `select_provider`, `select_representation`,
+`service`, `exclude_service`, and `audit_service` run as admitted Build ops
+without running any product receiver, body, initializer, or provider. In
+particular, `Build::service::<S>(builder)` carries the service declaration
+reference unresolved until the product's dependencies are admitted, so a single
+Build can register a dependency and list that dependency's own boundary service
+in its `max_reach` ceiling without a separate preparing stage. User-defined
 same-named helpers get no special resolution. This extends the
 "selection is not invocation" rule rather than adding syntax quotation or call
 exceptions.

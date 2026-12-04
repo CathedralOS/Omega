@@ -130,6 +130,12 @@ impl CheckedIntegerAffineForm {
         )
     }
 
+    /// Whether this form and child are the provisional
+    /// bitwise-within-prefix form (`bitwise_prefix::map`).
+    pub(crate) fn is_bitwise_within_prefix(&self, root_bound: &Proposition) -> bool {
+        super::bitwise_prefix::applies(self, root_bound)
+    }
+
     /// Whether this is the provisional integer-multiple remainder form.
     pub(crate) fn is_multiple_remainder(&self) -> bool {
         self.multiple_remainder_bounds().is_some()
@@ -248,6 +254,9 @@ pub fn check_integer_affine_witness(
     }
     if let Some(form) = super::remainder::check_multiple_witness(context, semantic_axioms, witness)?
     {
+        return Ok(form);
+    }
+    if let Some(form) = super::bitwise_prefix::check_direct_witness(context, witness)? {
         return Ok(form);
     }
     if let Some(form) = check_correlated_add_witness(context, semantic_axioms, witness)? {

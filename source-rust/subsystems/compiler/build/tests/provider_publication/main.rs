@@ -843,6 +843,8 @@ fn folded_layout_reopens_only_with_its_selected_target_and_plan_preimages() {
         output_limits: None,
         standard_input: None,
         clock: None,
+        program_launch: Default::default(),
+        guest_arguments: Vec::new(),
         containment: None,
     })
     .unwrap();

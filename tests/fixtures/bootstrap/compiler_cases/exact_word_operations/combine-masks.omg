@@ -1,0 +1,1 @@
+machine byte(value:u64)->u8   { ((value & 31u64) | 32u64) as u8 } machine main()->u8 { byte(10u64) }

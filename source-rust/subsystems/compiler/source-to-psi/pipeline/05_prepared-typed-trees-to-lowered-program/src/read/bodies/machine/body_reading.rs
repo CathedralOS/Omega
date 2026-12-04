@@ -204,6 +204,41 @@ impl<'t> Program<'t> {
             };
         }
         let mut body = Vec::with_capacity(statements.len());
+        // A `mutable` parameter that holds a shared view is a working
+        // binding the body may replace (state_contracts.md, "Contract
+        // inputs and working values"). The formal's own slot names the
+        // caller's descriptor, which has no stored value to replace, so the
+        // body gets a local of the same name that starts as a copy of that
+        // view. Contracts were read against the formal and keep naming the
+        // supplied input. Stage 01 also marks an exclusive reference
+        // mutable; that formal names the caller's storage and gets no copy.
+        for (position, formal) in formals.iter().enumerate() {
+            if !formal.is_mutable
+                || slots[position].borrowed != Some(language_core::ReferenceAccess::Shared)
+            {
+                continue;
+            }
+            let value_type = slots[position].value_type;
+            body.push(Statement::Bind {
+                slot: slots.len(),
+                value: crate::Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Slot(position),
+                    result: Some(value_type),
+                    source: SourceOrigin::Unpositioned(crate::Unpositioned::MachineEntry),
+                },
+            });
+            slots.push(Slot {
+                symbol: formal.symbol,
+                value_type,
+                assignable: true,
+                homed: false,
+                erased: false,
+                borrowed: None,
+                borrowed_regions: crate::body::Regions::NONE,
+            });
+            slot_names.push(formal.name.as_str().to_owned());
+        }
         let mut completed = false;
         // Set once an arm whose guard closed type equations decide as true
         // has completed the machine: the arms after it are the branches of

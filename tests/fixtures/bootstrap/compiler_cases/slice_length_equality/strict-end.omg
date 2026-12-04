@@ -1,0 +1,4 @@
+
+machine pick(data:@[u8],size:u64,index:u64)->u8
+requires size==data.length,index<=size { data[index] }
+machine main()->u8 {pick("12*",3,2)}

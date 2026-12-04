@@ -1,8 +1,8 @@
 // Placed-access custody surface: `Extent in Granted & Vacant`
 // carries the dormant-content qualification into a
 // Vacant-qualified field — only the qualifier-free source
-// shape is an implicit strengthening. `held.e as Extent`
-// erases both qualifications on exit.
+// shape is an implicit strengthening. `held.e as -Granted
+// -Vacant` removes both qualifications by name on exit.
 //
 //   * `use {omega}/language/core/extent.omg` — depend-free
 //     import of the linear `Extent` + `Granted`/`Vacant`
@@ -22,7 +22,7 @@ data Held {
 machine keep(whole: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant) -> |extent|::Extent
 {
     let held: Held = Held { e: whole };
-    held.e as |extent|::Extent
+    held.e as - |extent|::Extent::Granted - |extent|::Extent::Vacant
 }
 
 data Main { hits: i32 in |numeric_policy|::Wrapping; }

@@ -1,0 +1,38 @@
+order-slice-first-byte	exit	42
+order-slice-endpoint	exit	7
+order-slice-empty	exit	7
+order-slice-inverted	refuse	2	0	scan(@
+order-slice-past-end	refuse	2	0	scan(@
+order-slice-end-is-not-byte	refuse	2	0	path[
+unsupported-entry-predicate	refuse	2	0	requires
+order-scalar-forward	exit	42
+order-scalar-reverse-spelling	exit	42
+order-scalar-strict-implies-inclusive	exit	42
+order-scalar-reflexive	exit	42
+order-scalar-reversed-actuals	refuse	2	0	take
+order-scalar-unproved	refuse	2	0	take
+order-scalar-negative-guard	exit	42
+order-scalar-wrong-direction	refuse	2	0	take
+order-scalar-inclusive-is-not-strict	refuse	2	0	take
+order-scalar-effectful-argument	refuse	2	0	take
+order-slice-forward	exit	42
+order-slice-wrong-length	refuse	2	0	end
+order-u32-unit-limit	exit	42
+order-u32-empty	exit	7
+order-u32-wrong-pair	refuse	2	0	file
+order-u32-successor	exit	42
+order-u32-successor-inclusive	refuse	2	0	+
+order-u32-successor-wrong-base	refuse	2	0	+
+order-u32-successor-two	refuse	2	0	+
+order-u8-unit-limit	exit	42
+order-u8-empty	exit	7
+order-u8-wrong-pair	refuse	2	0	file
+order-u8-successor	exit	42
+order-u8-successor-inclusive	refuse	2	0	+
+order-u8-successor-wrong-base	refuse	2	0	+
+order-u8-successor-two	refuse	2	0	+
+order-u32-last-successor	exit	42
+order-unsigned-carrier-mismatch	refuse	2	0	requires
+order-narrow-index-slice-length	refuse	2	0	requires
+order-cross-file	exit	42
+order-cross-file-swapped	refuse	2	0	|

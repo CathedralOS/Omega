@@ -1,0 +1,2 @@
+machine value(n:u13)->u64 { let copy:u16=n as u16; copy as u64 }
+       machine main()->u8 { match value(8191u13) == 8191u64 {true->42, _->7} }

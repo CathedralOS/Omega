@@ -47,27 +47,34 @@ data Main {
 
 machine main(main: @mutable Main) {
     main.player = Player { health: 5 };
-    main.gauge = Gauge { level: 7 };
+    main.gauge = Gauge { level: 7 as +Ten };
     transition main.player {
         Player::Alive -> alive(main),
         Player::Dead -> dead(main),
         _ -> other(main)
     }
-    // Gauge literals grant i32::Ten at construction (7 <= 10);
-    // refusing 11 here is the negative twin of this probe.
-    main.hits = main.hits + (main.gauge.level as i32 + |numeric_policy|::Wrapping);
 }
 
 machine alive(main: @mutable Main) {
     main.hits = (1i32) as + |numeric_policy|::Wrapping;
+    add_level(main);
 }
 
 machine dead(main: @mutable Main) {
     main.hits = (2i32) as + |numeric_policy|::Wrapping;
+    add_level(main);
 }
 
 machine other(main: @mutable Main) {
     main.hits = (3i32) as + |numeric_policy|::Wrapping;
+    add_level(main);
+}
+
+// A transition ends its machine, so each arm adds the gauge level.
+// `7 as +Ten` grants i32::Ten at construction (7 <= 10);
+// refusing 11 there is the negative twin of this probe.
+machine add_level(main: @mutable Main) {
+    main.hits = main.hits + (main.gauge.level as -Ten as i32 + |numeric_policy|::Wrapping);
 }
 
 // The entry owns ordinary local state; selection supplies no context.

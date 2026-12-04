@@ -1,0 +1,6 @@
+nominal-record-subranges	exit	42
+empty-backing-reborrow	exit	42
+nominal-record-projection	exit	42
+record-slice-missing-bound	refuse	2
+record-slice-affine-read	refuse	2
+record-slice-distinct-nominal	refuse	1

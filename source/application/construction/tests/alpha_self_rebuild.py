@@ -8,6 +8,7 @@ import argparse
 import csv
 import hashlib
 import runpy
+import struct
 import subprocess
 import sys
 import tempfile
@@ -23,6 +24,75 @@ import compiled  # noqa: E402
 alpha_observe = runpy.run_path(
     str(ROOT / "tests/bootstrap/interpreted/alpha/reference/alpha_ref.py")
 )["observe"]
+
+
+def encode_packet(
+    packages: list[tuple[str, int]],
+    edges: list[tuple[int, int, str]],
+    units: list[tuple[int, str, bytes]],
+    entry_unit: int,
+    entry_name: str,
+    *,
+    build_sources: list[tuple[int, str, bytes]] | None = None,
+    build_entries: list[tuple[int, int]] | None = None,
+    buffer_length_override: int | None = None,
+) -> bytes:
+    """Encode a closed source-set v1 or v2 packet."""
+    buf = bytearray()
+
+    def put_bytes(data: bytes) -> tuple[int, int]:
+        start = len(buf)
+        buf.extend(data)
+        return start, len(buf)
+
+    entry_start, entry_end = put_bytes(entry_name.encode("utf-8"))
+
+    pkg_rows: list[int] = []
+    for name, role in packages:
+        ns, ne = put_bytes(name.encode("utf-8"))
+        pkg_rows.extend((ns, ne, role))
+
+    edge_rows: list[int] = []
+    for req, tgt, alias in edges:
+        as_, ae = put_bytes(alias.encode("utf-8"))
+        edge_rows.extend((req, tgt, as_, ae))
+
+    unit_rows: list[int] = []
+    for owner, path, src in units:
+        ss, se = put_bytes(src)
+        ps, pe = put_bytes(path.encode("utf-8"))
+        unit_rows.extend((owner, ss, se, ps, pe))
+
+    build_entry_rows: list[int] = []
+    build_file_rows: list[int] = []
+    version = 1
+    if build_sources is not None:
+        version = 2
+        assert build_entries is not None
+        for req_ord, build_ord in build_entries:
+            build_entry_rows.extend((req_ord, build_ord))
+        for supplier, path, src in build_sources:
+            ss, se = put_bytes(src)
+            ps, pe = put_bytes(path.encode("utf-8"))
+            build_file_rows.extend((supplier, ss, se, ps, pe))
+
+    buf_len = len(buf) if buffer_length_override is None else buffer_length_override
+    header = [
+        0,
+        version,
+        len(packages),
+        len(edges),
+        len(units),
+        entry_unit,
+        entry_start,
+        entry_end,
+        buf_len,
+    ]
+    if version == 2:
+        header.append(len(build_sources))
+
+    words = header + pkg_rows + edge_rows + unit_rows + build_entry_rows + build_file_rows
+    return struct.pack(f"<{len(words)}I", *words) + bytes(buf)
 
 
 def sha256_hex(data: bytes) -> str:
@@ -86,7 +156,7 @@ reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
 """
     cases: dict[str, tuple[bytes, int]] = {
         "alpha_io_connected": (
-            abs_mod.encode_packet(
+            encode_packet(
                 [("app", 0)],
                 [],
                 [(0, "main.omg", io_src)],
@@ -98,7 +168,7 @@ reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
             0,
         ),
         "reject_missing_alpha_entry": (
-            abs_mod.encode_packet(
+            encode_packet(
                 [("app", 0)],
                 [],
                 [(0, "main.omg", io_src)],
@@ -112,7 +182,7 @@ reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
             247,
         ),
         "reject_missing_exit_service": (
-            abs_mod.encode_packet(
+            encode_packet(
                 [("app", 0)],
                 [],
                 [(0, "main.omg", io_src)],
@@ -124,7 +194,7 @@ reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
             247,
         ),
         "reject_missing_stdin_service": (
-            abs_mod.encode_packet(
+            encode_packet(
                 [("app", 0)],
                 [],
                 [(0, "main.omg", io_src)],
@@ -136,7 +206,7 @@ reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
             247,
         ),
         "reject_missing_stdout_service": (
-            abs_mod.encode_packet(
+            encode_packet(
                 [("app", 0)],
                 [],
                 [(0, "main.omg", io_src)],
@@ -148,7 +218,7 @@ reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
             247,
         ),
         "reject_missing_system_provider": (
-            abs_mod.encode_packet(
+            encode_packet(
                 [("app", 0)],
                 [],
                 [(0, "main.omg", io_src)],
@@ -199,7 +269,7 @@ def verify_self_rebuild_and_repeat_outputs(binary: Path) -> None:
     construction_dir = ROOT / "source/application/construction"
     src = (construction_dir / "alpha_compiler.omg").read_bytes()
     build_src = (construction_dir / "build.omg").read_bytes()
-    packet = abs_mod.encode_packet(
+    packet = encode_packet(
         packages=[("omega_construction", 0)],
         edges=[],
         units=[(0, "alpha_compiler.omg", src)],
@@ -253,7 +323,7 @@ def verify_self_rebuild_and_repeat_outputs(binary: Path) -> None:
 
         # Exercise gen2 Alpha compiler on fresh positive and negative Omega programs.
         for val, expr in [(42, b"42"), (43, b"17 + 26")]:
-            prog_pkt = abs_mod.encode_packet(
+            prog_pkt = encode_packet(
                 [("app", 0)], [], [(0, "main.omg", b"machine main() -> u8 { " + expr + b" }\n")], 0, "main"
             )
             comp = subprocess.run([str(gen2_exe)], input=prog_pkt, capture_output=True)
@@ -263,7 +333,7 @@ def verify_self_rebuild_and_repeat_outputs(binary: Path) -> None:
             nat_code, nat_out = run_alpha_native(comp.stdout, b"")
             assert nat_code == val and nat_out == b""
 
-        bad_type_pkt = abs_mod.encode_packet(
+        bad_type_pkt = encode_packet(
             [("app", 0)], [], [(0, "main.omg", b"machine main() -> u8 { true }\n")], 0, "main"
         )
         bad_res = subprocess.run([str(gen2_exe)], input=bad_type_pkt, capture_output=True)

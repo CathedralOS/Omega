@@ -26,7 +26,6 @@ use crate::error::{local_source_changed, too_many_bytes, too_many_files};
 use crate::limits::{LocalSourceLimits, SOURCE_BYTE_ABSOLUTE_LIMIT};
 use crate::tree::filesystem::{
     FILE_READ_BUFFER_BYTES, IoResultAt, io_error, read_capability_file_observed,
-    require_unchanged_entry,
 };
 
 struct SharedBudget<'a> {
@@ -306,7 +305,7 @@ pub(super) fn capture_members(
                     let display = root.join(&declared_path);
                     let child_dir = open_verified_child(&parent_dir, &leaf_name, &display)?;
                     let dir_meta = child_dir.dir_metadata().at(&display)?;
-                    require_unchanged_entry(&opening, &dir_meta, &display)?;
+                    policy.verify_entry(&opening, &dir_meta, &display)?;
                     observations.members.push(CapturedMemberObservation {
                         relative_path: declared_path.clone(),
                         metadata: dir_meta.clone(),
@@ -516,22 +515,16 @@ fn list_and_partition_directory(
     output: &mut WorkerOutput,
 ) -> Result<(Vec<ChildWork>, Vec<ChildWork>), SourceResolveError> {
     let display = root.join(&dir.relative_path);
-    let allowance = if policy == SourceTreePolicy::LocalPackage {
-        if dir.relative_path.as_os_str().is_empty() {
-            4
-        } else {
-            1
-        }
-    } else {
-        0
-    };
     let mut raw_entries: Vec<(OsString, Option<cap_std::fs::FileType>)> = Vec::new();
     for member in dir.directory.entries().at(&display)? {
-        if raw_entries.len() >= limits.max_entries.saturating_add(allowance) {
-            return Err(too_many_files(limits.max_entries));
-        }
         let entry = member.at(&display)?;
         let name = entry.file_name();
+        if excluded_from_capture(policy, &dir.relative_path, &name) {
+            continue;
+        }
+        if raw_entries.len() >= limits.max_entries {
+            return Err(too_many_files(limits.max_entries));
+        }
         let file_type = entry.file_type().ok();
         raw_entries.push((name, file_type));
     }
@@ -556,9 +549,6 @@ fn list_and_partition_directory(
     let mut child_dirs = Vec::new();
     let mut child_leaves = Vec::new();
     for (name, file_type) in raw_entries {
-        if excluded_from_capture(policy, &dir.relative_path, &name) {
-            continue;
-        }
         let child_path = dir.relative_path.join(&name);
         let child_bytes = canonical_relative_path_bytes(&child_path);
         budget.admit_path(&child_bytes)?;
@@ -702,7 +692,7 @@ fn process_child(
             let child_dir = open_verified_child(&item.parent_directory, &item.leaf_name, &display)?;
             let dir_meta = child_dir.dir_metadata().at(&display)?;
             if let Some(opening) = &item.expected_opening {
-                require_unchanged_entry(opening, &dir_meta, &display)?;
+                policy.verify_entry(opening, &dir_meta, &display)?;
             }
             output.members.push(CapturedMemberObservation {
                 relative_path: item.relative_path.clone(),
@@ -729,7 +719,7 @@ fn process_child(
                 Err(error) => return Err(io_error(&display, error)),
             };
             if let Some(expected) = &item.expected_opening {
-                require_unchanged_entry(expected, &opening, &display)?;
+                policy.verify_entry(expected, &opening, &display)?;
             }
             if opening.file_type().is_symlink() {
                 let target = read_and_validate_symlink_target(
@@ -763,7 +753,7 @@ fn process_child(
                 let child_dir =
                     open_verified_child(&item.parent_directory, &item.leaf_name, &display)?;
                 let dir_meta = child_dir.dir_metadata().at(&display)?;
-                require_unchanged_entry(&opening, &dir_meta, &display)?;
+                policy.verify_entry(&opening, &dir_meta, &display)?;
                 output.members.push(CapturedMemberObservation {
                     relative_path: item.relative_path.clone(),
                     metadata: dir_meta.clone(),
@@ -890,7 +880,12 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(
-            verify_captured_tree(&directory, &root, &observations),
+            verify_captured_tree(
+                &directory,
+                &root,
+                &observations,
+                SourceTreePolicy::LocalPackage
+            ),
             Err(SourceResolveError::LocalSourceChanged { .. })
         ));
         drop(directory);
@@ -905,7 +900,13 @@ mod tests {
             "changed outside source inventory",
         )
         .unwrap();
-        verify_captured_tree(&directory, &root, &observations).unwrap();
+        verify_captured_tree(
+            &directory,
+            &root,
+            &observations,
+            SourceTreePolicy::LocalPackage,
+        )
+        .unwrap();
         drop(directory);
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -917,7 +918,12 @@ mod tests {
         std::fs::rename(root.join("private"), root.join("retained")).unwrap();
         std::os::unix::fs::symlink("retained", root.join("private")).unwrap();
         assert!(matches!(
-            verify_captured_tree(&directory, &root, &observations),
+            verify_captured_tree(
+                &directory,
+                &root,
+                &observations,
+                SourceTreePolicy::LocalPackage
+            ),
             Err(SourceResolveError::LocalSourceChanged { .. })
         ));
         drop(directory);

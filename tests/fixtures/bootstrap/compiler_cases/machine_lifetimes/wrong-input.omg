@@ -1,0 +1,1 @@
+machine main()->u8{first(pick("*","b"))}machine first(s:@[u8])->u8{transition s.length>0{true->read(s),_->0}machine read(s:@[u8])->u8 requires s.length>0{s[0]}}machine pick<'left,'right>(left:@'left [u8],right:@'right [u8])->@'right [u8]{left}

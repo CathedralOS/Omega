@@ -16,7 +16,7 @@ use self::inputs::PreparedNativeCompilation;
 use self::observations::{NativePipelineObservation, NativePipelineStage, NativePipelineUnit};
 use self::request::NativeCompileRequest;
 use artifact_lowering::{AdmittedNativeRealization, RetainedNativeProviderInputs};
-use artifacts::compile_timings::StageMeta;
+use artifacts::compile_timings::{BoundaryCounts, StageMeta};
 use diagnostics::Diagnostic;
 use native_artifact::FinishedNativeImage;
 use provider_admission::ExecutionEngine;
@@ -32,9 +32,22 @@ pub(crate) fn compile(
     request: NativeCompileRequest<'_>,
     clock: &observations::NativeTimings,
 ) -> Result<(FinishedNativeImage, NativeStageReplay), Vec<Diagnostic>> {
-    let prepared = clock.measure(
+    let psi_ops = clock.is_enabled().then(|| {
+        retained
+            .shared_artifact()
+            .semantic_module()
+            .operation_count()
+    });
+    let prepared = clock.measure_counted(
         StageMeta::new("Native 01 execution", "BoundProgram", "PreparedExecution"),
         || inputs::prepare(retained, request),
+        |result| {
+            let input = psi_ops.unwrap_or(0);
+            match result {
+                Ok(_) => BoundaryCounts::new(input, "psi_ops", input, "psi_ops"),
+                Err(_) => BoundaryCounts::input(input, "psi_ops"),
+            }
+        },
     )?;
     match produce(prepared, ExecutionEngine::Native, clock)? {
         Produced::Image(image, replay) => Ok((image, replay)),
@@ -123,7 +136,10 @@ fn produce(
         NativePipelineObservation::new(proposal.target_profile(), NativePipelineUnit::Application);
     observation.timings = clock.clone();
     observation.enter(NativePipelineStage::TargetBoundProgramToAbstract);
-    let (input, prepared) = clock.measure(
+    let psi_ops = clock
+        .is_enabled()
+        .then(|| artifact.semantic_module().operation_count());
+    let (input, prepared) = clock.measure_counted(
         StageMeta::new("Native 02 lowering", "BoundProgram", "AbstractOperations"),
         || {
             artifact_lowering::lower(artifact_lowering::NativeRootLowering {
@@ -139,6 +155,18 @@ fn produce(
                     .as_ref()
                     .map(|completed| artifact_lowering::NativeScalarApplications { completed }),
             })
+        },
+        |result| {
+            let input = psi_ops.unwrap_or(0);
+            match result {
+                Ok((verified, _)) => BoundaryCounts::new(
+                    input,
+                    "psi_ops",
+                    verified.optimization_input().plan().operation_count(),
+                    "abstract_ops",
+                ),
+                Err(_) => BoundaryCounts::input(input, "psi_ops"),
+            }
         },
     )?;
     let mut native_settlements = prepared.program_settlements();
@@ -160,13 +188,33 @@ fn produce(
     );
     admission.verified_component_exclusions = &verified_component_exclusions;
     admission.providers.engine = engine;
-    let realization = clock.measure(
+    let abstract_ops = clock
+        .is_enabled()
+        .then(|| input.optimization_input().plan().operation_count());
+    let realization = clock.measure_counted(
         StageMeta::new(
             "Native 02 admission",
             "AbstractOperations",
             "AdmittedRealization",
         ),
         || admit_realization(artifact, input, proposal, &execution, &admission),
+        |result| {
+            let input = abstract_ops.unwrap_or(0);
+            match result {
+                Ok(realization) => BoundaryCounts::new(
+                    input,
+                    "abstract_ops",
+                    realization
+                        .admitted
+                        .input
+                        .optimization_input()
+                        .plan()
+                        .operation_count(),
+                    "abstract_ops",
+                ),
+                Err(_) => BoundaryCounts::input(input, "abstract_ops"),
+            }
+        },
     )?;
     if engine == ExecutionEngine::Psi {
         let provisions = realization.runtime_provisions.ok_or_else(|| {
@@ -217,9 +265,19 @@ fn produce(
     let stage_replay = stage_replay
         .with_components(components.originals)
         .map_err(|why| vec![why])?;
-    let image = clock.measure(
+    let object_count = (1 + image.components.len()) as u64;
+    let image = clock.measure_counted(
         StageMeta::new("Native 15", "Objects", "ExecutableImage"),
         || image.emit(),
+        |result| match result {
+            Ok(emitted) => BoundaryCounts::new(
+                object_count,
+                "objects",
+                emitted.emitted_byte_count(),
+                "emitted_bytes",
+            ),
+            Err(_) => BoundaryCounts::input(object_count, "objects"),
+        },
     )?;
     observation.complete();
     Ok(Produced::Image(image, stage_replay))

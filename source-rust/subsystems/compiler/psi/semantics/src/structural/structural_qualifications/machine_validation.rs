@@ -1013,15 +1013,17 @@ pub(super) fn validate_machine(
                         domain(module, *id).is_some_and(|domain| domain.byte_predicate.is_some())
                     };
                     // A standalone zero can carry ordinary projected fields' defaults
-                    // and unrestricted marker domains at array elements. A new whole
-                    // domain, issuer, prerequisite, or predicated element is only a
-                    // provisional initializer for a record or selected case field.
+                    // and unrestricted marker domains, whole or at array elements:
+                    // zero already satisfies a domain with no predicate, issuer or
+                    // prerequisite. Any other new whole domain or element domain is
+                    // only a provisional initializer for a record or selected case
+                    // field, whose repair window proves it.
                     if rows.clone().filter(|row| !byte(row)).any(|(path, id)| {
                         domain(module, id).is_some_and(|domain| {
-                            path.is_empty()
-                                || domain.establishment_routes.is_some()
+                            domain.establishment_routes.is_some()
                                 || !domain.has_no_required_memberships()
-                                || (path.last() == Some(&StructuralPathSegment::AllElements)
+                                || ((path.is_empty()
+                                    || path.last() == Some(&StructuralPathSegment::AllElements))
                                     && !domain.predicate.as_ref().is_some_and(|predicate| {
                                         predicate.proposition == Proposition::Truth
                                     }))

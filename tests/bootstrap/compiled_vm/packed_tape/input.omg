@@ -1,0 +1,69 @@
+use {system}/console.omg;
+use {system}/stderr.omg;
+use {omega}/language/core/never.omg;
+use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/process_exit.omg;
+
+public machine reject(reason: @[u8]) -> |never|::Never
+reaches |process|::StandardError + |process_exit|::ProcessExit {
+    |stderr|::ErrorConsole::write_line(reason);
+    |process_exit|::ProcessExit::exit_process(1)
+}
+
+public machine byte() -> u8 blocks? terminates?
+reaches |process|::StandardInput + |process|::StandardError + |process_exit|::ProcessExit {
+    let next: |console|::ByteRead = blocks? |console|::Console::read_byte();
+    transition next {
+        |console|::ByteRead::Byte { value } -> value as u8,
+        |console|::ByteRead::Eof -> reject("truncated packed Alpha tape"),
+        |console|::ByteRead::Error -> reject("packed Alpha tape read failed")
+    }
+}
+
+public machine expect_end() blocks? terminates?
+reaches |process|::StandardInput + |process|::StandardError + |process_exit|::ProcessExit {
+    let next: |console|::ByteRead = blocks? |console|::Console::read_byte();
+    transition next {
+        |console|::ByteRead::Eof -> done(),
+        |console|::ByteRead::Error -> reject("packed Alpha tape read failed"),
+        _ -> reject("bytes follow the instruction stream")
+    }
+    machine done() {}
+}
+
+public machine skip(count: u64) blocks? terminates?
+reaches |process|::StandardInput + |process|::StandardError + |process_exit|::ProcessExit {
+    transition { _ -> blocks? scan(count) }
+    machine scan(count: u64) blocks? terminates? {
+        transition count > 0u64 { true -> blocks? next(count), _ -> done() }
+    }
+    machine next(count: u64) requires count > 0u64 blocks? terminates? {
+        _ = blocks? byte();
+        transition { _ -> blocks? scan(count - 1u64) }
+    }
+    machine done() {}
+}
+
+public machine immediate(register: u8) -> u64 blocks? terminates?
+reaches |process|::StandardInput + |process|::StandardError + |process_exit|::ProcessExit {
+    let opcode: u8 = blocks? byte();
+    let destination: u8 = blocks? byte();
+    transition opcode == 1 && destination == register {
+        true -> blocks? word(),
+        _ -> reject("unrecognized packed Alpha entry")
+    }
+    machine word() -> u64 blocks? terminates? {
+        let a: u64 = (blocks? byte()) as u64;
+        let b: u64 = (blocks? byte()) as u64;
+        let c: u64 = (blocks? byte()) as u64;
+        let d: u64 = (blocks? byte()) as u64;
+        let e: u8 = blocks? byte();
+        let f: u8 = blocks? byte();
+        let g: u8 = blocks? byte();
+        let h: u8 = blocks? byte();
+        transition e == 0 && f == 0 && g == 0 && h == 0 {
+            true -> (a | (b << 8u64) | (c << 16u64) | (d << 24u64)),
+            _ -> reject("packed Alpha entry word exceeds its interval")
+        }
+    }
+}

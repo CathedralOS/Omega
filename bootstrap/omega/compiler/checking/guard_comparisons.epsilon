@@ -6,9 +6,9 @@ data OmegaGuardGoal {
     case WordCeiling(root: i32, offset: i32, low: i32, high: i32);
     case SumCeiling(left: i32, right: i32, maximum: i32);
     case TermCeiling(state: i32, term: i32, bindings: OmegaEquationBindings, maximum: i32);
-    case SliceTerm(state: i32, term: i32, slice: i32, bindings: OmegaEquationBindings, strength: i32);
+    case SliceTerm(state: i32, term: i32, slice: i32, bindings: OmegaEquationBindings, width: i32, strength: i32);
     case VariableSum(state: i32, a: i32, b: i32, limit: i32, reverse: i32, strength: i32);
-    case FieldOrder(left: i32, root: i32, offset: i32, field: i32, strictness: i32);
+    case PlaceOrder(left: i32, left_offset: i32, left_field: i32, right: i32, right_offset: i32, right_field: i32, strictness: i32);
     case SumWithinCarrier(left: i32, right: i32, width: i32);
 }
 
@@ -126,13 +126,13 @@ machine OmegaScalarCompiler::comparison_implies(@mutable self, goal: OmegaGuardG
         OmegaGuardGoal::TermCeiling{state, term, bindings, maximum} ->
             return (self.literal_below_ceiling(other, maximum, 0, strict) == 1) &&
                 (self.match_equation_term(state, term, OmegaEquationValue::Checked(subject), bindings) == 1)
-        OmegaGuardGoal::SliceTerm{state, term, slice, bindings, strength} ->
-            return (strict >= strength) && (self.guard_slice_term(state, term, slice, bindings, subject, other) == 1)
+        OmegaGuardGoal::SliceTerm{state, term, slice, bindings, width, strength} ->
+            return (strict >= strength) && (self.guard_slice_term(state, term, slice, bindings, width, subject, other) == 1)
         OmegaGuardGoal::VariableSum{state, a, b, limit, reverse, strength} ->
             return (strict >= strength) && (self.guard_variable_sum(state, a, b, limit, reverse, subject, other) == 1)
-        OmegaGuardGoal::FieldOrder{left, root, offset, field, strictness} ->
-            return (strict >= strictness) && (self.guard_scalar_field(subject, left, 0, -1) == 1) &&
-                (self.guard_scalar_field(other, root, offset, field) == 1)
+        OmegaGuardGoal::PlaceOrder{left, left_offset, left_field, right, right_offset, right_field, strictness} ->
+            return (strict >= strictness) && (self.guard_scalar_field(subject, left, left_offset, left_field) == 1) &&
+                (self.guard_scalar_field(other, right, right_offset, right_field) == 1)
         OmegaGuardGoal::SumWithinCarrier{left, right, width} ->
             return self.prove_sum_from_difference(left, right, width, subject, other)
     }
@@ -143,11 +143,20 @@ machine OmegaScalarCompiler::comparison_implies(@mutable self, goal: OmegaGuardG
 machine OmegaScalarCompiler::prove_sum_from_difference(
     @mutable self, left: i32, right: i32, width: i32, subject: i32, other: i32
 ) -> i32 {
-    transition self.value_kinds[other] {
-        OmegaCheckedValueKind::ExactSubtraction -> difference(self.parser.binary_expressions[self.value_payloads[other]])
+    let value: i32 = self.immutable_value_source(other);
+    transition self.value_kinds[value] {
+        OmegaCheckedValueKind::ExactSubtraction -> difference(value, self.parser.binary_expressions[self.value_payloads[value]])
         _ -> return 0
     }
-    machine difference(row: OmegaBinaryExpressionSyntax) {
+    machine difference(value: i32, row: OmegaBinaryExpressionSyntax) {
+        // A stored difference still bounds the original addend. Re-reading
+        // a mutable home after capture would compare a different value.
+        transition (value == other) || (self.sum_operand(self.value_states[other], row.right) >= 0) {
+            true -> word(row)
+            _ -> return 0
+        }
+    }
+    machine word(row: OmegaBinaryExpressionSyntax) {
         let bits: i32 = omega_unsigned_width(self.cell_types[49152 + row.left]);
         transition (bits > 0) && (bits <= width) {
             true -> return self.same_sum_places(left, right, subject, row.right)

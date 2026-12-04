@@ -1,0 +1,13 @@
+byte-index	exit	42
+subword-index	exit	42
+word-index	exit	42
+signed-index	exit	42
+wide-index	exit	42
+guarded-word-write	exit	42
+guarded-byte-write	exit	42
+boolean-index	refuse	1
+past-end	refuse	2
+signed-negative	refuse	2
+signed-upper-only	refuse	2
+one-past-literal	refuse	1
+mutable-index-changed	refuse	2

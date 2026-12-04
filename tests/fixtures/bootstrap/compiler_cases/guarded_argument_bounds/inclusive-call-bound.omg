@@ -1,0 +1,6 @@
+
+        machine checked(m:u32)->u8 requires m<=3 {42}
+        machine scan(m:u32,n:u32)->u8 requires n<=4 {
+            transition m<=n {true->checked(m),_->7}
+        }
+        machine main()->u8 {scan(3,4)}

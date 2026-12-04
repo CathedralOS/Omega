@@ -279,6 +279,9 @@ fn map_integer_affine_bound_with_remainder_policy(
         BoundRoute::DirectShift => return map_direct_shift_bound(form, root_bound),
         BoundRoute::Chain => {}
     }
+    if super::bitwise_prefix::applies(form, root_bound) {
+        return super::bitwise_prefix::map(form, root_bound);
+    }
     let ChainRootBound {
         strict,
         bound,
