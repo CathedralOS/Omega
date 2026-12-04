@@ -52,14 +52,18 @@ fn order(proposition: &Proposition) -> Option<Order<'_>> {
 /// `a == b` implies both `a <= b` and `b <= a` for every IEEE value (false for
 /// NaN). A strict conclusion needs a strict edge; an empty chain establishes
 /// nothing, in particular no reflexive fact about a possibly-NaN value.
+///
+/// An equality conclusion needs a chain of equalities alone. IEEE equality
+/// holds only between two non-NaN values with the same real value (so `-0.0
+/// == 0.0`), which makes it symmetric and transitive; an order premise such as
+/// `a <= b` would not carry equality on.
 pub(crate) fn check_chain<'a>(
     conclusion: &Proposition,
     premises: impl IntoIterator<Item = &'a Proposition>,
 ) -> Result<(), ProofError> {
     let invalid = ProofError::IeeeFloatOrderMismatch;
-    let goal = order(conclusion)
-        .filter(|goal| !goal.symmetric)
-        .ok_or_else(|| invalid("conclusion is not positive IEEE order"))?;
+    let goal = order(conclusion).ok_or_else(|| invalid("conclusion is not positive IEEE order"))?;
+    let equality_only = |premise: &Order<'_>| !goal.symmetric || premise.symmetric;
     let mut premises = premises.into_iter();
     let step_from = |current: &ScalarTerm, edge: &Order<'a>| -> Option<&'a ScalarTerm> {
         if edge.format != goal.format {
@@ -77,11 +81,17 @@ pub(crate) fn check_chain<'a>(
         .next()
         .and_then(order)
         .ok_or_else(|| invalid("chain has no positive ordered premise"))?;
+    if !equality_only(&first) {
+        return Err(invalid("an equality chain cites an order premise"));
+    }
     let mut last = step_from(goal.left, &first)
         .ok_or_else(|| invalid("first premise changes the format or subject"))?;
     let mut strict = first.strict;
     for premise in premises {
         let next = order(premise).ok_or_else(|| invalid("premise is not positive IEEE order"))?;
+        if !equality_only(&next) {
+            return Err(invalid("an equality chain cites an order premise"));
+        }
         last = step_from(last, &next)
             .ok_or_else(|| invalid("middle subject or format does not rejoin"))?;
         strict |= next.strict;

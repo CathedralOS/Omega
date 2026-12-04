@@ -7237,6 +7237,7 @@ fn inferred_crashes_update_ordinary_self_and_no_normal_calls_atomically() {
     crate::crashes::publish(
         &mut elaboration,
         id(2),
+        crate::crashes::Narrowing::Contract,
         routes.clone(),
         calls,
         &mut Default::default(),
@@ -7256,6 +7257,7 @@ fn inferred_crashes_update_ordinary_self_and_no_normal_calls_atomically() {
     crate::crashes::publish(
         &mut elaboration,
         id(2),
+        crate::crashes::Narrowing::Contract,
         routes.clone(),
         calls,
         &mut Default::default(),
