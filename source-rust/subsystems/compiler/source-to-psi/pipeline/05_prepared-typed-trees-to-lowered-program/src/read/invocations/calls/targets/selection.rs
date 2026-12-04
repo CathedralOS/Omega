@@ -299,6 +299,7 @@ impl<'t> Program<'t> {
                     == Some(EqualityProtocol)
         });
         let outer = std::mem::replace(&mut self.witness_conformance, conformance);
+        let outer_header = std::mem::replace(&mut self.selected_header, true);
         let required = self.requirement_signature(
             id,
             required_source,
@@ -309,6 +310,7 @@ impl<'t> Program<'t> {
             },
         );
         self.witness_conformance = outer;
+        self.selected_header = outer_header;
         let (mut required, _) = required?;
         if evidence_comparison {
             required.termination = crate::body::Termination::Promised;

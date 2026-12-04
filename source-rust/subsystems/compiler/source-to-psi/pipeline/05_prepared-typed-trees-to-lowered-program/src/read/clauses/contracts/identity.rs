@@ -746,7 +746,10 @@ impl Program<'_> {
         carrier: Option<ValueType>,
     ) -> Checked<Option<(ValueType, Vec<OperandArm>)>> {
         let unserved = |what| refuse_at(id, Unserved::Contract(what));
-        if self.mathematical || carrier.is_some_and(|carrier| carrier.scalar().is_some()) {
+        if self.mathematical
+            || self.denoting_application
+            || carrier.is_some_and(|carrier| carrier.scalar().is_some())
+        {
             return Ok(None);
         }
         let table = &self.typed.expression_table;
@@ -836,6 +839,7 @@ impl Program<'_> {
             },
         )?;
         self.record_realized_definition(id, member)?;
+        self.unfolded_operands += 1;
         Ok(Some(read))
     }
 

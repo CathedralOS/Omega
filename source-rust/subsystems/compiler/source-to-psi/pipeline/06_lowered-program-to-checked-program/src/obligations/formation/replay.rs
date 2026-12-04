@@ -271,13 +271,21 @@ pub fn prepare_replay<'source>(
     let generic_shape_result =
         validate_generic_shape_with_memberships(&memberships, &elaboration.static_reach_parameters);
     drop(memberships);
+    let formation_result = match generic_shape_result {
+        Ok(()) => Ok(module(
+            &elaboration.module,
+            &elaboration.predicate_sources,
+            activity,
+        )),
+        Err(error) => Err(error),
+    };
     elaboration.module.interfaces.provider_candidates = saved_provider_candidates;
     elaboration
         .module
         .proofs
         .closed_conformance_applications
         .truncate(saved_closed_conformances);
-    generic_shape_result.map_err(|error| {
+    formation_result.map_err(|error| {
         use terminal_semantics::structural_qualifications::QualificationViolation;
         if let Some(violation) = error.violation {
             return match violation {
@@ -323,12 +331,7 @@ pub fn prepare_replay<'source>(
                 error.detail
             ),
         )
-    })?;
-    module(
-        &elaboration.module,
-        &elaboration.predicate_sources,
-        activity,
-    )?;
+    })??;
     clause_applications::check(
         &elaboration.module,
         &elaboration.clause_applications,

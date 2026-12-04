@@ -66,9 +66,6 @@ pub(super) fn visit_declarations_with_sidecars(
             visit_type_reference(program, retained, parameter.type_reference);
         }
         match &proposition.body {
-            crate::source_state::proposition::PropositionBody::Witness { evidence } => {
-                visit_type_reference(program, retained, *evidence);
-            }
             crate::source_state::proposition::PropositionBody::Transparent { proposition } => {
                 visit_proposition_formula(program, retained, proposition);
             }
