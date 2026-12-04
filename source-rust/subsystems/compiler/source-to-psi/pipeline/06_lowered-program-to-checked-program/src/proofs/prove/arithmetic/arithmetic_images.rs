@@ -153,6 +153,20 @@ impl<'a> Prover<'a> {
         direction: Direction,
         preferred: Option<&IntegerMathTerm>,
     ) -> Result<(Result<ProofNode, Unproven>, Option<ProofNode>), Unproven> {
+        if !self.enter_search() {
+            return Err(SEARCH_DEPTH_EXHAUSTED);
+        }
+        let result = self.arithmetic_images_entered(term, direction, preferred);
+        self.leave_search();
+        result
+    }
+
+    fn arithmetic_images_entered(
+        &mut self,
+        term: &IntegerMathTerm,
+        direction: Direction,
+        preferred: Option<&IntegerMathTerm>,
+    ) -> Result<(Result<ProofNode, Unproven>, Option<ProofNode>), Unproven> {
         if let IntegerMathTerm::Embed(scalar) = term {
             let lifted = lift_exact_integer_order(&Proposition::LessOrEqual(
                 scalar.as_ref().clone(),

@@ -789,20 +789,12 @@ impl<'program> AppliedTraitScope<'program> {
                 let (Some(bound), None) = (bounds.next(), bounds.next()) else {
                     return Err("implementation binder has no unique exact bound");
                 };
-                if !bound.arguments.is_empty() || !bound.lifetime_arguments.is_empty() {
-                    return Err("applied implementation bound needs closed source preparation");
-                }
                 bound.trait_symbol
             }
             crate::source_state::data::TypeParameterKind::Const { type_reference } => {
                 let schema = program
                     .static_record_schema(type_reference, self.declaration.symbol)
                     .ok_or("trait argument is not an implementation binder")?;
-                if !schema.substitutions.is_empty()
-                    || !schema.declaration.lifetime_parameters.is_empty()
-                {
-                    return Err("applied implementation bound needs closed source preparation");
-                }
                 schema.declaration.symbol
             }
             _ => return Err("trait argument is not an implementation binder"),
@@ -828,6 +820,11 @@ impl<'program> AppliedTraitScope<'program> {
                     || !program.conformance_type_parameters(selected).is_empty()
                 {
                     return Err("generic implementation argument needs closed source preparation");
+                }
+                if !self.implementation_fits_bound(program, parameter, selected) {
+                    return Err(
+                        "implementation argument supplies another application of its trait",
+                    );
                 }
                 Ok(NamedImplementationArgument {
                     conformance: selected,
@@ -1017,7 +1014,42 @@ impl<'program> AppliedTraitScope<'program> {
                 matched = Some(scope.clone());
             }
         });
-        if ambiguous { None } else { matched }
+        if ambiguous {
+            return None;
+        }
+        if matched.is_none()
+            && let Some(base) = &required.declaration.refines
+        {
+            let base = required.refined_base_scope(program, base)?;
+            return self.matched_schema_scope(program, &base, closed_schema);
+        }
+        matched
+    }
+
+    /// Whether the closed operation record `selected` supplies exactly the
+    /// application its binder's bound names in this scope. An unapplied
+    /// bound, such as `const Encode: Encoding`, admits every record of its
+    /// trait; an applied bound, such as `const Model:
+    /// RepresentationModel<Value, Frame>`, admits only a record whose own
+    /// application of that trait has the same identity once this scope's
+    /// arguments are substituted.
+    pub fn implementation_fits_bound(
+        &self,
+        program: &'program TypedTrees,
+        binder: SymbolHandle,
+        selected: &'program super::Conformance,
+    ) -> bool {
+        let Some(expected) = self.bound_scope(program, binder) else {
+            return false;
+        };
+        if expected.substitutions.len() == self.substitutions.len()
+            && expected.declaration.lifetime_parameters.is_empty()
+        {
+            return true;
+        }
+        Self::from_conformance(program, selected)
+            .and_then(|scope| scope.declaring_scope(program, expected.declaration.symbol))
+            .is_some_and(|actual| actual.same_application(program, &expected))
     }
 
     pub fn bound_scope(&self, program: &'program TypedTrees, binder: SymbolHandle) -> Option<Self> {
@@ -1080,6 +1112,15 @@ impl<'program> AppliedTraitScope<'program> {
             .chain(self.declaration.refines.iter())
             .map(|parent| self.parent_scope(program, parent))
             .collect()
+    }
+
+    /// The base application of a transparent refinement, in this scope.
+    pub fn refined_base_scope(
+        &self,
+        program: &'program TypedTrees,
+        base: &super::TraitRequirement,
+    ) -> Option<Self> {
+        self.parent_scope(program, base).ok()
     }
 
     fn parent_scope(

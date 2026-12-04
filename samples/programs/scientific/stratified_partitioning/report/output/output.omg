@@ -1,0 +1,82 @@
+use data/dataset/dataset.omg;
+use partition/allocation/allocation.omg;
+use partition/audit/audit.omg;
+use {omega}/language/core/process_authority.omg;
+use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+public machine number(value: i32 in |numeric_policy|::Saturating)
+reaches |process_authority|::StandardOutput
+invokes |console|::Console
+{
+    |console|::Console::write_byte(((value / 100) % 10 + 48) as - |numeric_policy|::Saturating as i32);
+    |console|::Console::write_byte(((value / 10) % 10 + 48) as - |numeric_policy|::Saturating as i32);
+    |console|::Console::write_byte((value % 10 + 48) as - |numeric_policy|::Saturating);
+}
+public machine report(sample_data: @|dataset|::Dataset, result: @|allocation|::Allocation, audit: @|audit|::Audit)
+terminates? reaches |process_authority|::StandardOutput
+invokes |console|::Console
+{
+    |console|::Console::write("mask "); number(result.mask); |console|::Console::write_line("");
+    |console|::Console::write("train "); number(sample_data.count - result.test_count);
+    |console|::Console::write(" test "); number(result.test_count); |console|::Console::write_line("");
+    |console|::Console::write("score "); number(result.score);
+    |console|::Console::write(" total_error "); number(result.total_error); |console|::Console::write_line("");
+    transition { _ -> rows(sample_data, result, audit, 1 as + |numeric_policy|::Saturating) }
+    // Canonical output sorted by record ID, independent of input order.
+    machine rows(sample_data: @|dataset|::Dataset, result: @|allocation|::Allocation, audit: @|audit|::Audit, id: i32 in |numeric_policy|::Saturating) terminates? {
+        transition id <= 99 {
+            true -> find(sample_data, result, audit, id, 0 as + |numeric_policy|::Saturating),
+            _ -> metrics(sample_data, result, audit)
+        }
+    }
+    machine find(sample_data: @|dataset|::Dataset, result: @|allocation|::Allocation, audit: @|audit|::Audit, id: i32 in |numeric_policy|::Saturating, index: i32 in |numeric_policy|::Saturating) terminates? {
+        transition index < sample_data.count && index >= 0 && index < 16 {
+            true -> match_id(sample_data, result, audit, id, index),
+            _ -> rows(sample_data, result, audit, id + 1)
+        }
+    }
+    machine match_id(sample_data: @|dataset|::Dataset, result: @|allocation|::Allocation, audit: @|audit|::Audit, id: i32 in |numeric_policy|::Saturating, index: i32 in |numeric_policy|::Saturating)
+    terminates? requires index >= 0 && index < 16
+    {
+        transition sample_data.records[index as - |numeric_policy|::Saturating].id == id {
+            true -> assignment(sample_data, result, audit, id, index),
+            _ -> find(sample_data, result, audit, id, index + 1)
+        }
+    }
+    machine assignment(sample_data: @|dataset|::Dataset, result: @|allocation|::Allocation, audit: @|audit|::Audit, id: i32 in |numeric_policy|::Saturating, index: i32 in |numeric_policy|::Saturating)
+    terminates? requires index >= 0 && index < 16
+    {
+        |console|::Console::write("id "); number(id);
+        |console|::Console::write(" group "); number(sample_data.records[index as - |numeric_policy|::Saturating].group);
+        let included: bool = audit.assignments[index as - |numeric_policy|::Saturating] == 1;
+        transition included {
+            true -> test(sample_data, result, audit, id),
+            _ -> train(sample_data, result, audit, id)
+        }
+    }
+    machine test(sample_data: @|dataset|::Dataset, result: @|allocation|::Allocation, audit: @|audit|::Audit, id: i32 in |numeric_policy|::Saturating) terminates? {
+        |console|::Console::write_line(" test");
+        transition { _ -> rows(sample_data, result, audit, id + 1) }
+    }
+    machine train(sample_data: @|dataset|::Dataset, result: @|allocation|::Allocation, audit: @|audit|::Audit, id: i32 in |numeric_policy|::Saturating) terminates? {
+        |console|::Console::write_line(" train");
+        transition { _ -> rows(sample_data, result, audit, id + 1) }
+    }
+    machine metrics(sample_data: @|dataset|::Dataset, result: @|allocation|::Allocation, audit: @|audit|::Audit) {
+        |console|::Console::write("stratum 001 total "); number(sample_data.totals[0]);
+        |console|::Console::write(" test "); number(result.counts[0]);
+        |console|::Console::write(" error "); number(|allocation|::absolute(sample_data.denominator * result.counts[0] - sample_data.numerator * sample_data.totals[0])); |console|::Console::write_line("");
+        |console|::Console::write("stratum 002 total "); number(sample_data.totals[1]);
+        |console|::Console::write(" test "); number(result.counts[1]);
+        |console|::Console::write(" error "); number(|allocation|::absolute(sample_data.denominator * result.counts[1] - sample_data.numerator * sample_data.totals[1])); |console|::Console::write_line("");
+        |console|::Console::write("stratum 003 total "); number(sample_data.totals[2]);
+        |console|::Console::write(" test "); number(result.counts[2]);
+        |console|::Console::write(" error "); number(|allocation|::absolute(sample_data.denominator * result.counts[2] - sample_data.numerator * sample_data.totals[2])); |console|::Console::write_line("");
+        transition result.score == 0 {
+            true -> exact(),
+            _ -> approximate()
+        }
+    }
+    machine exact() { |console|::Console::write_line("balance exact"); }
+    machine approximate() { |console|::Console::write_line("balance impossible_exact"); }
+}

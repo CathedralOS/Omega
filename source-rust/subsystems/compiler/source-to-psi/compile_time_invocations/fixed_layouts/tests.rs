@@ -1,7 +1,7 @@
 use super::*;
 
 const AUTHORED: &str = include_str!(
-    "../../../../../../samples/cli/facts/extended/fixed_layout_storage/local/main.omg"
+    "../../../../../../samples/spec/layouts/fixed_layout_storage/local/main.omg"
 );
 
 fn with_reflection(source: &str) -> Result<TypedTrees, String> {

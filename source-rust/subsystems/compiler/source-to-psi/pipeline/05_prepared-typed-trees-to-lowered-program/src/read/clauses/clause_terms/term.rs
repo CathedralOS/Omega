@@ -713,6 +713,57 @@ impl Program<'_> {
                     // That referent is storage, so the clause's consumer
                     // observes it at entry or completion through the same
                     // exact input place as a projected record field.
+                    // `$(@value as @u32)` reads a float value through a
+                    // same-width shared view of its unsigned bits
+                    // (recasts.md): the bits the value presents. This is
+                    // the body of `|float|::to_bits`, so a clause that
+                    // calls it names those bits.
+                    ExpressionNode::Unary(unary)
+                        if unary.operator == UnaryOperator::Dereference
+                            && let ExpressionNode::Cast(cast) = table.expression(unary.operand)
+                            && let Some(borrow) = table.borrow_expression(cast.value)
+                            && borrow.access == language_core::ReferenceAccess::Shared =>
+                    {
+                        // A recast keeps the borrow's access and records the
+                        // referent it presents as its target type.
+                        let referee = match *typed
+                            .type_reference_table
+                            .type_reference(cast.target_type)
+                        {
+                            crate::source_state::types::TypeReferenceNode::Reference {
+                                referee,
+                                access: language_core::ReferenceAccess::Shared,
+                                ..
+                            } => referee,
+                            crate::source_state::types::TypeReferenceNode::Reference { .. } => {
+                                return Err(unavailable(
+                                    "a clause reads a representation view other than a shared one",
+                                ));
+                            }
+                            _ => cast.target_type,
+                        };
+                        let target = self.value_type(id, referee)?;
+                        let (operand, source) = self
+                            .clause_term(id, scope, borrow.target, ClauseUse::Scalar(None))?
+                            .scalar(id)?;
+                        let (
+                            ValueType::Scalar(ScalarType::IeeeFloat(format), Qualification::NONE),
+                            ValueType::Scalar(ScalarType::Integer(integer), Qualification::NONE),
+                        ) = (source, target)
+                        else {
+                            return Err(unavailable(
+                                "a clause reads a representation view other than a float's unsigned bits",
+                            ));
+                        };
+                        if integer != format.bits_type() {
+                            return Err(unavailable(
+                                "a clause reads a representation view other than a float's unsigned bits",
+                            ));
+                        }
+                        let term = ScalarTerm::ieee_float_bits(format, operand)
+                            .map_err(|_| unavailable("a float bits view reads another format"))?;
+                        (term, target)
+                    }
                     ExpressionNode::Unary(unary)
                         if unary.operator == UnaryOperator::Dereference =>
                     {
@@ -2582,6 +2633,102 @@ impl Program<'_> {
                             supplier: None,
                         },
                         arguments: vec![value],
+                    }
+                }
+                // A record or case literal of data with storage is that data
+                // built from its fields' operands in declared order. Every
+                // field is written (no `..`) and none is erased, so the
+                // operands determine the whole value.
+                (ExpressionNode::StructLiteral(literal), Some(written)) if !self.mathematical => {
+                    let constructed = [
+                        literal.application_type,
+                        table.constructed_value_type_reference(expression),
+                    ]
+                    .into_iter()
+                    .find(|reference| reference.is_valid())
+                    .map(|reference| self.value_type(id, reference))
+                    .transpose()?
+                    .unwrap_or(written);
+                    if constructed != written {
+                        return Err(unavailable(
+                            "Identity operand differs from the written carrier",
+                        ));
+                    }
+                    let ValueType::Record(record, ..) = written else {
+                        return Err(unavailable("clause constructor of a scalar type"));
+                    };
+                    if literal.zero_omitted_fields || literal.package.is_some() {
+                        return Err(unavailable(
+                            "clause constructor with omitted or package-hidden fields",
+                        ));
+                    }
+                    let data = self.data_type(id, record)?;
+                    if !self.source(id, record)?.erased.is_empty() {
+                        return Err(unavailable("clause constructor of data with erased fields"));
+                    }
+                    let opened = crate::read::authority::Opened::constructing(record);
+                    let (case, declared): (Option<usize>, Vec<ValueType>) =
+                        match literal.case_symbol.filter(|symbol| symbol.is_valid()) {
+                            Some(symbol) => {
+                                let case = self.case_position(id, opened, symbol)?;
+                                let fields = data
+                                    .cases()
+                                    .get(case)
+                                    .ok_or_else(|| unavailable("clause constructor lost its case"))?
+                                    .fields
+                                    .iter()
+                                    .map(|field| field.value_type)
+                                    .collect();
+                                (Some(case), fields)
+                            }
+                            None => (
+                                None,
+                                data.fields().iter().map(|field| field.value_type).collect(),
+                            ),
+                        };
+                    let case_id = match case {
+                        Some(case) => Some(
+                            self.data_type(id, record)?
+                                .cases()
+                                .get(case)
+                                .ok_or_else(|| unavailable("clause constructor lost its case"))?
+                                .id,
+                        ),
+                        None => None,
+                    };
+                    let mut fields = vec![None; declared.len()];
+                    for authored in typed.expression_table.struct_fields(literal.fields) {
+                        let position =
+                            match (self.member_of(id, opened, authored.field_symbol)?, case) {
+                                (crate::read::places::Member::Field(field), None) => field,
+                                (
+                                    crate::read::places::Member::Payload { case: owner, field },
+                                    Some(case),
+                                ) if owner == case => field,
+                                _ => {
+                                    return Err(unavailable(
+                                        "clause constructor names a field of another case",
+                                    ));
+                                }
+                            };
+                        let term = self
+                            .clause_term(
+                                id,
+                                scope,
+                                authored.value,
+                                ClauseUse::Operand(declared[position], values),
+                            )?
+                            .operand(id)?;
+                        if fields[position].replace(term).is_some() {
+                            return Err(unavailable("clause constructor names a field twice"));
+                        }
+                    }
+                    ClauseOperand::Construction {
+                        case: case_id,
+                        arguments: fields
+                            .into_iter()
+                            .collect::<Option<_>>()
+                            .ok_or_else(|| unavailable("clause constructor misses a field"))?,
                     }
                 }
                 _ => {

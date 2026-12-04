@@ -1,0 +1,16 @@
+// Expected exit: 0
+// Fact: Forwarding a static callback result proves F::ensures(x, result) and specializes stronger guarantees for callers.
+data Nondecreasing = machine(value: u64) -> u64 requires value < 1000 ensures result >= value;
+machine add_one(value: u64) -> u64 requires value < 1000 ensures result == value + 1 { value + 1 }
+machine forward<const F: Nondecreasing>(x: u64) -> u64
+requires x < 1000
+ensures F::ensures(x, result)
+{
+    F(x)
+}
+machine main() crashes? Trap {
+    let observed: u64 = forward::<add_one>(41);
+    transition observed == 42 { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}

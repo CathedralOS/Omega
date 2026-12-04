@@ -111,6 +111,34 @@ ensures |proof|::Identity::<Coin>(a, b) {{}}"
     );
 }
 
+/// A record literal on one side of an Identity states the record as its
+/// fields rebuilt, so the Identity is the identity of each field with the
+/// literal's operand for it. `rebuilt` holds by reflexivity at each field,
+/// and `same` proves record identity by citing it for both records. The twin
+/// writes `last: value.first`, whose field identity nothing proves.
+#[test]
+fn a_record_is_identical_to_its_fields_rebuilt_and_not_to_other_fields() {
+    let program = |last: &str| {
+        format!(
+            "use {{omega}}/language/core/foundation.omg as proof;
+data Pair [copy] {{ first: u8; last: u8; }}
+machine rebuilt<'value>(value: @'value Pair) reaches none
+ensures |proof|::Identity::<Pair>(value, Pair {{ first: value.first, last: {last} }}) {{ }}
+machine same<'left, 'right>(left: @'left Pair, right: @'right Pair) reaches none
+requires left.first == right.first
+requires left.last == right.last
+ensures |proof|::Identity::<Pair>(left, right) {{ rebuilt(left); rebuilt(right); }}"
+        )
+    };
+    let verdict = judged(&program("value.last"));
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+    let verdict = judged(&program("value.first"));
+    assert!(
+        matches!(verdict, RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()),
+        "{verdict:?}"
+    );
+}
+
 #[test]
 fn a_record_is_identical_when_every_field_is() {
     let verdict = judged(FROM_FIELDS);

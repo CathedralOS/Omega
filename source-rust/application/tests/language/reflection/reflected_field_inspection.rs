@@ -36,7 +36,7 @@ fn run_project(route: &[&str], project: &Path) -> (Option<i32>, String) {
 fn runtime_visitors_preserve_field_order_and_mutate_the_actual_fields() {
     for fact in ["typed_reflection", "typed_reflection_mutation"] {
         let project = support::repository_root()
-            .join("samples/cli/facts/extended")
+            .join("samples/spec/language")
             .join(fact)
             .join("local");
         for command in ["run", "build"] {
@@ -50,7 +50,7 @@ fn runtime_visitors_preserve_field_order_and_mutate_the_actual_fields() {
 fn runtime_visitors_reject_callbacks_that_exclude_an_actual_field_type() {
     for fact in ["typed_reflection", "typed_reflection_mutation"] {
         let project = support::repository_root()
-            .join("samples/cli/facts/extended")
+            .join("samples/spec/language")
             .join(fact)
             .join("invalid_local");
         let (status, report) = run_project(&["--check"], &project);
@@ -197,7 +197,7 @@ fn runtime_visitors_preserve_the_contexts_borrowed_storage() {
 
 #[test]
 fn the_wire_program_round_trips_thirteen_bytes_and_every_field() {
-    let project = support::repository_root().join("samples/cli/systems/wire_protocol");
+    let project = support::repository_root().join("samples/programs/systems/wire_protocol");
     for command in ["run", "build"] {
         let (status, report) = run_project(&[command], &project);
         assert_eq!(status, Some(70), "{report}");

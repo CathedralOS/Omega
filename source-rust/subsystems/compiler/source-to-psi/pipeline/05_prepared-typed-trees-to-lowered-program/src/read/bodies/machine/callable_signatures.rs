@@ -494,6 +494,45 @@ impl<'t> Program<'t> {
                 }
             }
         }
+        // An enclosing `const` binder read as this form's input (a callback
+        // binder `CountedCallback<Count>` in `apply<const Count: u64, ..>`)
+        // sizes the form's formals (`value: @[u8; Count]`), so it needs the
+        // input identity the contract allocates for it after the form's own.
+        if inputs.is_empty() && !rigid.is_empty() {
+            let binders =
+                rigid
+                    .iter()
+                    .map(|binder| {
+                        let parameter = binder
+                            .symbol
+                            .is_valid()
+                            .then(|| self.typed.data_type_parameter_by_symbol(binder.symbol))
+                            .flatten();
+                        match parameter.map(|parameter| &parameter.kind) {
+                            Some(
+                                crate::source_state::data::TypeParameterKind::Const {
+                                    type_reference,
+                                }
+                                | crate::source_state::data::TypeParameterKind::Value {
+                                    type_reference,
+                                },
+                            ) => Some((binder.symbol, *type_reference)),
+                            _ => None,
+                        }
+                    })
+                    .collect::<Option<Vec<_>>>();
+            if let Some(binders) = binders {
+                let formals = span(
+                    |span| self.typed.state_parameters.span(span),
+                    requirement.parameters,
+                    id,
+                    "parameter span",
+                )?;
+                inputs = self
+                    .const_inputs(id, formals, requirement.return_type, &binders, 0)?
+                    .1;
+            }
+        }
         // A requirement read rigidly at a supplied type with an open computed
         // length, such as `Value = [u8; Count + Bias]`, takes one input per
         // length after its binders, at the positions the implementation's

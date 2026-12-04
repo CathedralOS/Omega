@@ -1,0 +1,99 @@
+// A concrete carrier spells a sign letter followed by a canonical positive
+// decimal u64 width. The bare letters denote unbounded integer carriers.
+machine omega_integer_suffix(spelling: @[u8], maximum_width: @[u8]) -> i32 {
+    transition (spelling.len >= 1) && (spelling.len <= maximum_width.len + 1) {
+        true -> sign()
+        _ -> return 0
+    }
+    machine sign() {
+        transition (spelling[0] == 'u') || (spelling[0] == 'i') {
+            true -> width()
+            _ -> return 0
+        }
+    }
+    machine width() {
+        transition spelling.len == 1 {
+            true -> return 1
+            _ -> first_digit()
+        }
+    }
+    machine first_digit() {
+        transition spelling[1] != '0' {
+            true -> digit(1, spelling.len == maximum_width.len + 1)
+            _ -> return 0
+        }
+    }
+    machine digit(index: i32, at_limit: i32) {
+        transition index < spelling.len {
+            true -> check(index, at_limit, spelling[index])
+            _ -> return 1
+        }
+    }
+    machine check(index: i32, at_limit: i32, byte: i32) {
+        transition (byte >= '0') && (byte <= '9') &&
+            ((at_limit == 0) || (byte <= maximum_width[index - 1])) {
+            true -> digit(index + 1, at_limit && (byte == maximum_width[index - 1]))
+            _ -> return 0
+        }
+    }
+}
+
+// Read the unsigned magnitude of a lexed integer independent of its eventual
+// carrier. Four 16-bit limbs keep every intermediate within Epsilon's i32.
+machine omega_natural_magnitude(source: @[u8], start: i32, end: i32) -> OmegaNaturalMagnitude {
+    transition (start + 1 < end) && (source[start] == '0') {
+        true -> prefix(source[start + 1])
+        _ -> digit(start, 10, 0, 0, 0, 0)
+    }
+    machine prefix(letter: i32) {
+        transition letter {
+            'x' -> digit(start + 2, 16, 0, 0, 0, 0)
+            'X' -> digit(start + 2, 16, 0, 0, 0, 0)
+            'o' -> digit(start + 2, 8, 0, 0, 0, 0)
+            'O' -> digit(start + 2, 8, 0, 0, 0, 0)
+            'b' -> digit(start + 2, 2, 0, 0, 0, 0)
+            'B' -> digit(start + 2, 2, 0, 0, 0, 0)
+            _ -> digit(start, 10, 0, 0, 0, 0)
+        }
+    }
+    machine digit(cursor: i32, radix: i32, high: i32, midhigh: i32, midlow: i32, low: i32) {
+        transition cursor < end {
+            true -> byte(cursor, radix, high, midhigh, midlow, low, source[cursor])
+            _ -> finish(high, midhigh, midlow, low)
+        }
+    }
+    machine byte(cursor: i32, radix: i32, high: i32, midhigh: i32, midlow: i32, low: i32, value: i32) {
+        transition value == '_' {
+            true -> digit(cursor + 1, radix, high, midhigh, midlow, low)
+            _ -> value_digit(cursor, radix, high, midhigh, midlow, low, omega_hex_value(value))
+        }
+    }
+    machine value_digit(cursor: i32, radix: i32, high: i32, midhigh: i32, midlow: i32, low: i32, value: i32) {
+        transition (value >= 0) && (value < radix) {
+            true -> accumulate(cursor, radix, high, midhigh, midlow, low * radix + value)
+            _ -> invalid_digit(cursor)
+        }
+    }
+    machine invalid_digit(cursor: i32) { return OmegaNaturalMagnitude::Invalid(cursor); }
+    machine accumulate(cursor: i32, radix: i32, high: i32, midhigh: i32, midlow: i32, low: i32) {
+        let second: i32 = midlow * radix + low / 65536;
+        let third: i32 = midhigh * radix + second / 65536;
+        let fourth: i32 = high * radix + third / 65536;
+        transition fourth < 65536 {
+            true -> digit(cursor + 1, radix, fourth, third % 65536, second % 65536, low % 65536)
+            _ -> overflow()
+        }
+    }
+    machine finish(high: i32, midhigh: i32, midlow: i32, low: i32) {
+        return OmegaNaturalMagnitude::Value(omega_literal_word(midlow, low), omega_literal_word(high, midhigh));
+    }
+    machine overflow() { return OmegaNaturalMagnitude::OutOfRange; }
+}
+
+// Keep the bit pattern of the entire word even when its i32 representation is negative.
+machine omega_literal_word(high: i32, low: i32) -> i32 {
+    transition high < 32768 {
+        true -> return high * 65536 + low
+        _ -> return (high - 65536) * 65536 + low
+    }
+}

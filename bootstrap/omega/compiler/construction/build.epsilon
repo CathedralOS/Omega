@@ -1,3 +1,16 @@
+// A checked source selection keeps its variant and spelling until the
+// invocation matches it against the supplied package graph.
+data GroundSource {
+    case Path(location: OmegaRelativeSpan);
+    case Bundled(name: OmegaRelativeSpan);
+}
+data GroundBuildValue {
+    case Invalid;
+    case Source(selection: GroundSource);
+    case Description(selection: GroundSource);
+    case Registration;
+}
+
 // One fully evaluated ground Build. Its Product operands keep their authored
 // source sites until the Product resolver supplies the declaration identities.
 // Unsupported statements cannot produce a partial set of choices.
@@ -8,11 +21,11 @@ data ConstructionBuildResult {
     first_machine: i32;
     is_application: i32;
     product_parse_failed: i32;
-    // An executed Build publishes the authored relative paths it registered.
-    // The embedding matches these spans against its independent package roots.
-    registrations: [OmegaRelativeSpan; 256];
+    registrations: [GroundSource; 256];
+    // Indexed by parsed local declaration. Resolution searches only earlier
+    // statements in this particular Build machine.
+    locals: [GroundBuildValue; 16384];
     registration_count: i32;
-    pending_location: OmegaRelativeSpan;
     machine_end: i32;
     calls_active: [i32; 4096];
     selected_targets: [i32; 7];
@@ -344,7 +357,7 @@ machine OmegaScalarCompiler::check_ground_application(@mutable self, source: @[u
     }
     machine products() {
         self.parser.sources.unit_count = config;
-        self.parser.parse_set(source);
+        self.parser.parse_build_designators(source);
         self.parser.sources.unit_count = config + 1;
         transition self.parser.status {
             OmegaParserStatus::Complete -> scope(self.parser.machine_count, self.parser.use_count, self.parser.root_count)
@@ -511,52 +524,42 @@ machine OmegaScalarCompiler::visit_build_statements(@mutable self, source: @[u8]
     machine statement(offset: i32, row: OmegaStatementSyntax) {
         transition row.kind {
             OmegaStatementKind::Call -> call(offset, self.parser.call_statements[row.item_index])
-            OmegaStatementKind::LocalData -> registration(offset, self.parser.local_data_statements[row.item_index])
+            OmegaStatementKind::LocalData -> local_value(offset, row.item_index, self.parser.local_data_statements[row.item_index])
+            OmegaStatementKind::Discard -> discarded(offset, self.ground_value(source, body, handle, offset, row.item_index, execute))
             OmegaStatementKind::Assignment -> after(offset, self.assign_build_product(source, handle, package,
                 self.parser.assignment_statements[row.item_index], execute))
             _ -> finish(0)
         }
     }
-    // Registration values may be named and left unused. A local cannot
-    // shadow a name that this ground interpreter resolves as a Build operation.
-    machine registration(offset: i32, row: OmegaLocalDataStatementSyntax) {
-        transition (self.parser.sources.equal_name(source, row.name, handle) == 0) &&
+    machine discarded(offset: i32, value: GroundBuildValue) {
+        transition value { GroundBuildValue::Invalid -> finish(0) _ -> next(offset + 1) }
+    }
+    machine local_value(offset: i32, local: i32, row: OmegaLocalDataStatementSyntax) {
+        transition (row.is_mutable == 0) && (row.has_initial_value == 1) &&
+            (self.parser.sources.equal_name(source, row.name, handle) == 0) &&
             (self.build_prelude_name(source, row.name) == 0) && (self.build_target(source, row.name) < 0) &&
             (self.local_build_machine(source, row.name) == -1) &&
             (self.file_import_named(source, self.parser.sources.unit_at(row.name.start), row.name) == -1) &&
-            (row.is_mutable == 0) && (row.has_initial_value == 1) &&
-            (self.check_path_registration(source, handle, row) == 1) {
-            true -> prior_local(offset, row.name, 0)
+            (self.build_prior_local(source, body, offset, row.name) < 0) {
+            true -> declared(offset, local, row)
             _ -> finish(0)
         }
     }
-    machine prior_local(offset: i32, name: OmegaRelativeSpan, previous: i32) {
-        transition previous < offset {
-            true -> prior_statement(offset, name, previous, self.parser.statements[body.first_statement + previous])
-            _ -> registration_result(offset)
-        }
-    }
-    machine prior_statement(offset: i32, name: OmegaRelativeSpan, previous: i32, row: OmegaStatementSyntax) {
-        transition row.kind {
-            OmegaStatementKind::LocalData -> distinct(offset, name, previous, self.parser.local_data_statements[row.item_index].name)
-            _ -> prior_local(offset, name, previous + 1)
-        }
-    }
-    machine distinct(offset: i32, name: OmegaRelativeSpan, previous: i32, other: OmegaRelativeSpan) {
-        transition self.parser.sources.equal_name(source, name, other) {
-            0 -> prior_local(offset, name, previous + 1)
+    machine declared(offset: i32, local: i32, row: OmegaLocalDataStatementSyntax) {
+        transition row.role {
+            OmegaLocalBindingRole::Declared -> typed(offset, local, row.type_reference,
+                self.ground_value(source, body, handle, offset, row.initial_value, execute))
             _ -> finish(0)
         }
     }
-    machine registration_result(offset: i32) {
-        transition execute { 0 -> next(offset + 1) _ -> register(offset) }
+    machine typed(offset: i32, local: i32, annotation: i32, value: GroundBuildValue) {
+        transition self.build_value_matches(source, annotation, value) {
+            1 -> store(offset, local, value)
+            _ -> finish(0)
+        }
     }
-    machine register(offset: i32) {
-        transition self.build.registration_count < 256 { true -> recorded(offset) _ -> finish(0) }
-    }
-    machine recorded(offset: i32) {
-        self.build.registrations[self.build.registration_count] = self.build.pending_location;
-        self.build.registration_count = self.build.registration_count + 1;
+    machine store(offset: i32, local: i32, value: GroundBuildValue) {
+        self.build.locals[local] = value;
         transition true { true -> next(offset + 1) }
     }
     machine call(offset: i32, site: OmegaCallStatementSyntax) {

@@ -9,7 +9,7 @@ and apply `Buffer` at its value. generics.md, "Transparent type aliases":
 "Closed argument expressions may execute ordinary admitted compile-time code.
 A computed const value retains its declared carrier and canonical value".
 
-The first program is the Build of `samples/cli/probes/build_const_storage`
+The first program is the Build of `samples/spec/build/build_const_storage`
 without its record literals: a field of type `Buffer<outer()>`, where `outer`
 itself holds a `Buffer<leaf()>`, so one evaluation waits for another. The
 Build lends its `Buffer<outer()>` to a machine that takes a `Buffer<4>`, which

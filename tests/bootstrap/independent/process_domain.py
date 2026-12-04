@@ -2,9 +2,11 @@
 """Exercise a standalone Alpha process assigned to one exact Build deployment."""
 import argparse
 import runpy
+from itertools import chain
 from pathlib import Path
 
-from build_dependencies import deployments
+from build_dependencies import deployments as dependency_deployments
+from build_designators import deployments as designator_deployments
 from service_reach import (ROOT, add_invocation_budget, epsilon_request, execute,
                            pack, rooted_application_cases, stamp)
 
@@ -40,8 +42,9 @@ DEPLOYMENTS = {
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
-    path_cases = {name: (wire, roots, status) for name, wire, roots, status in deployments()}
-    parser.add_argument('--deployment', choices=[*DEPLOYMENTS, *path_cases], default='selected')
+    deployments = chain(dependency_deployments(), designator_deployments())
+    standalone = {name: (wire, roots, status) for name, wire, roots, status in deployments}
+    parser.add_argument('--deployment', choices=[*DEPLOYMENTS, *standalone], default='selected')
     route = parser.add_mutually_exclusive_group()
     route.add_argument('--constructor', type=Path, help='native constructor built from the generated embedding')
     route.add_argument('--evaluator', type=Path, help='run the generated embedding under an Epsilon evaluator')
@@ -50,8 +53,8 @@ def main():
     work = args.output.resolve()
     work.mkdir(parents=True, exist_ok=True)
     cases = {name: (wire, outcome) for name, wire, outcome in rooted_application_cases()}
-    if args.deployment in path_cases:
-        approved, roots, expected = path_cases[args.deployment]
+    if args.deployment in standalone:
+        approved, roots, expected = standalone[args.deployment]
     else:
         case, process_exit = DEPLOYMENTS[args.deployment]
         approved, refusal = cases[case]
