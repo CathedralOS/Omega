@@ -165,7 +165,11 @@ same request reached byte 1,448,788, the opening parenthesis of
 seconds and returned Incomplete. With ordered ranking-view arguments retained,
 the complete BLAKE3 unit parsed. The same request returned Incomplete at
 byte 1,461,299, on the generic conformance declaration in `core/c_layout.omg:10`,
-after 412 CPU seconds. No Alpha tape was emitted.
+after 412 CPU seconds. No Alpha tape was emitted. The bootstrap parser subsequently
+consumed all 6,456 bytes of the production C layout file, including both the
+generic conformance and its public inline member. Appending a malformed
+declaration reported the syntax error in the appended source. The service
+controls also rejected selecting an unapplied generic provider.
 
 A separate diagnostic followed the file imports from the same construction
 entry. Its 22 source units produced a 324,332-byte request with SHA-256

@@ -818,8 +818,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             126 -> trait_member()
             127 -> boundary_requirement_name()
             128 -> signature_parameters()
-            140 -> public_implementation_satisfies()
+            140 -> implementation_header()
             141 -> implementation_trait_name()
+            142 -> public_implementation_machine()
             143 -> implementation_member()
             144 -> statement_after_double_colon()
             145 -> expression_after_double_colon()
@@ -1381,6 +1382,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             128 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedMachineParameterOrEnd, source.len, source.len)
             140 -> unsupported_implementation_name()
             141 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedTraitName, source.len, source.len)
+            142 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedTraitMemberOrEnd, source.len, source.len)
             143 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedTraitMemberOrEnd, source.len, source.len)
             144 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedPathMember, source.len, source.len)
             145 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedExpressionPathMember, source.len, source.len)
@@ -1859,10 +1861,24 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition self.scan.token_kind {
             OmegaTokenKind::Keyword -> target_machine_keyword()
             OmegaTokenKind::Identifier -> target_identifier()
+            OmegaTokenKind::Punctuation -> target_punctuation()
             _ -> incomplete_root()
         }
     }
 
+    machine target_punctuation() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::Less -> private_implementation_parameters()
+            _ -> incomplete_root()
+        }
+    }
+    machine private_implementation_parameters() {
+        self.pending_implementation_name.start = self.machine_target_start;
+        self.pending_implementation_name.end = self.machine_target_end;
+        self.implementation_is_public = 0;
+        self.implementation_first_parameter = self.static_parameter_count;
+        transition true { true -> start_static_list(OmegaStaticParameterOwner::Implementation) }
+    }
     machine target_identifier() {
         transition self.scan.span_equals(source, self.machine_target_start, self.machine_target_end, "boundary") {
             1 -> start_private_boundary_trait()
@@ -1882,6 +1898,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine private_implementation() {
+        self.implementation_first_parameter = self.static_parameter_count;
         self.pending_implementation_name.start = self.machine_target_start;
         self.pending_implementation_name.end = self.machine_target_end;
         transition true { true -> begin_implementation(0) }
@@ -10863,14 +10880,34 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine possible_public_implementation() {
+        self.implementation_first_parameter = self.static_parameter_count;
+        self.implementation_is_public = 1;
         self.pending_implementation_name.start = self.scan.token_start;
         self.pending_implementation_name.end = self.scan.token_end;
         self.cursor = self.scan.next_cursor;
         transition true { true -> scan_semantic(140) }
     }
-    machine public_implementation_satisfies() {
+    machine implementation_header() {
         transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "satisfies") {
-            1 -> begin_implementation(1)
+            1 -> begin_implementation(self.implementation_is_public)
+            _ -> possible_implementation_parameters()
+        }
+    }
+    machine possible_implementation_parameters() {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Punctuation -> implementation_parameter_opener()
+            _ -> unsupported_implementation_name()
+        }
+    }
+    machine implementation_parameter_opener() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::Less -> first_implementation_parameters()
+            _ -> unsupported_implementation_name()
+        }
+    }
+    machine first_implementation_parameters() {
+        transition self.implementation_first_parameter == self.static_parameter_count {
+            true -> start_static_list(OmegaStaticParameterOwner::Implementation)
             _ -> unsupported_implementation_name()
         }
     }
@@ -10886,6 +10923,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine open_implementation(is_public: i32) {
+        self.implementations[self.implementation_count].first_static_parameter = self.implementation_first_parameter;
+        self.implementations[self.implementation_count].static_parameter_count = self.static_parameter_count - self.implementation_first_parameter;
         self.implementations[self.implementation_count].name = self.pending_implementation_name;
         self.implementations[self.implementation_count].start = self.item_start;
         self.implementations[self.implementation_count].is_public = is_public;
@@ -10997,6 +11036,17 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine implementation_keyword() {
         transition self.scan.keyword {
             OmegaKeywordKind::Machine -> begin_machine_root()
+            OmegaKeywordKind::Pub -> public_implementation_modifier()
+            _ -> incomplete_root()
+        }
+    }
+    machine public_implementation_modifier() {
+        self.item_start = self.scan.token_start;
+        transition true { true -> binding_next(142) }
+    }
+    machine public_implementation_machine() {
+        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "machine") {
+            1 -> begin_unscoped_machine(1)
             _ -> incomplete_root()
         }
     }
@@ -11245,6 +11295,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             OmegaStaticParameterOwner::Signature -> after_lifetime_marker()
             OmegaStaticParameterOwner::Data -> after_lifetime_marker()
             OmegaStaticParameterOwner::Machine -> after_lifetime_marker()
+            OmegaStaticParameterOwner::Implementation -> after_lifetime_marker()
             _ -> incomplete_root()
         }
     }
@@ -11423,6 +11474,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition self.static_list_owner {
             OmegaStaticParameterOwner::Data -> finish_data_parameters()
             OmegaStaticParameterOwner::Trait -> finish_trait_static_parameters()
+            OmegaStaticParameterOwner::Implementation -> scan_semantic(140)
             OmegaStaticParameterOwner::Signature -> scan_semantic(128)
             OmegaStaticParameterOwner::Machine -> scan_semantic(195)
             OmegaStaticParameterOwner::Domain -> finish_domain_static_parameters()
