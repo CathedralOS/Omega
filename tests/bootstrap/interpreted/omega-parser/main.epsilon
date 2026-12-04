@@ -395,6 +395,7 @@ machine Main::main(@mutable self) {
     assert self.parser.call_expressions[1].first_machine_argument == 0;
     assert self.parser.call_expressions[1].machine_argument_count == 1;
     self.check_static_path(self.parser.static_machine_arguments[2], 1);
+    self.check_nominal_multiplicity("data Receipt [linear,] requires self.value > 0 { value: u32; } data Maybe [linear] {case None;case Some(value:u8);} data Again [copy,] {}");
     self.check_opaque_parameters("public boundary data Ready<'storage, A, const Entry: |task|::Worker<A>> [linear]; public boundary data Raw<T>; data Next {}");
     self.check_suspension_contracts("public boundary machine park<T>(x:T)->T reaches none suspends?; trait Wait { machine wait() suspends blocks?; } machine outer() { 42 machine nested() requires true suspends? {} }");
     self.check_applied_call_owner("machine f()->u8 { |layout|::Sink::<Box<u8>,4>::note::<Handler>(Outer::<bool>::read()); plain::<u32>(3) }");
@@ -2844,4 +2845,29 @@ machine Main::check_opaque_parameters(@mutable self, source: @[u8]) {
     assert raw.static_parameter_count == 1;
     assert self.parser.data_items[2].is_opaque == 0;
     assert self.parser.data_items[2].static_parameter_count == 0;
+}
+
+machine Main::check_nominal_multiplicity(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.data_count == 3;
+    assert self.parser.data_items[0].requirement_count == 1;
+    assert self.parser.data_items[0].field_count == 1;
+    assert self.parser.data_items[1].case_count == 2;
+    transition self.parser.data_items[0].multiplicity {
+        OmegaDataMultiplicity::Linear -> sum()
+        _ -> self.console.exit_process(1)
+    }
+    machine sum() {
+        transition self.parser.data_items[1].multiplicity {
+            OmegaDataMultiplicity::Linear -> copied()
+            _ -> self.console.exit_process(1)
+        }
+    }
+    machine copied() {
+        transition self.parser.data_items[2].multiplicity {
+            OmegaDataMultiplicity::Unrestricted -> return
+            _ -> self.console.exit_process(1)
+        }
+    }
 }
