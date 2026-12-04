@@ -1,0 +1,179 @@
+// Runtime-input codegen benchmark: `call_heavy`.
+//
+// Usage: bench_runtime_call_heavy <iters> [seed]
+//
+// Executes `iters` outer iterations of `128` dispatches through a 4-state
+// machine and a 6-deep acyclic helper call chain passing small `[copy]` structs
+// and `@mutable` accumulator state.
+
+use {bench_runtime_harness}/harness.omg as h;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/process_authority.omg as proc_auth;
+use {omega}/language/core/process_exit.omg as proc_exit;
+use {system}/arguments.omg as args_svc;
+use {system}/console.omg as console;
+use {system}/time.omg as time;
+use {system}/time_host.omg as time_host;
+
+const DISPATCHES_PER_ITER: u64 = 128;
+
+data Pair [copy] {
+    lo: u64;
+    hi: u64;
+}
+
+data FsmState [copy] {
+    mode: u64;
+    a: u64;
+    b: u64;
+    c: u64;
+    d: u64;
+}
+
+machine wrap_add(x: u64, y: u64) -> u64 terminates? {
+    let r: u64 in |numeric_policy|::Wrapping = (x as + |numeric_policy|::Wrapping) + (y as + |numeric_policy|::Wrapping);
+    r as - |numeric_policy|::Wrapping
+}
+
+machine wrap_sub(x: u64, y: u64) -> u64 terminates? {
+    let r: u64 in |numeric_policy|::Wrapping = (x as + |numeric_policy|::Wrapping) - (y as + |numeric_policy|::Wrapping);
+    r as - |numeric_policy|::Wrapping
+}
+
+machine wrap_mul(x: u64, y: u64) -> u64 terminates? {
+    let r: u64 in |numeric_policy|::Wrapping = (x as + |numeric_policy|::Wrapping) * (y as + |numeric_policy|::Wrapping);
+    r as - |numeric_policy|::Wrapping
+}
+
+machine rotl13(v: u64) -> u64 terminates? {
+    (v <<% 13) | (v >> 51)
+}
+
+machine rotr17(v: u64) -> u64 terminates? {
+    (v >> 17) | (v <<% 47)
+}
+
+machine mix_lo(x: u64, k: u64) -> u64 terminates? {
+    let t: u64 = wrap_add(x ^ k, 11400714819323198485);
+    rotl13(t) ^ (t >> 29)
+}
+
+machine mix_hi(x: u64, k: u64) -> u64 terminates? {
+    let t: u64 = wrap_mul(x ^ 14029467366897019727, k | 1);
+    rotr17(t) ^ (t >> 31)
+}
+
+machine combine_pair(p: Pair, salt: u64) -> Pair terminates? {
+    let nl: u64 = mix_lo(p.lo, p.hi ^ salt);
+    let nh: u64 = mix_hi(p.hi, nl ^ salt);
+    Pair { lo: wrap_add(nl, nh >> 7), hi: wrap_sub(nh, nl >> 11) }
+}
+
+machine eval_lane_a(st: @mutable FsmState, step_id: u64) terminates? {
+    let p: Pair = combine_pair(Pair { lo: st.a, hi: st.b }, step_id);
+    st.a = p.lo;
+    st.b = p.hi;
+    st.c = wrap_add(st.c, p.lo ^ p.hi);
+    st.mode = (p.lo & 3);
+}
+
+machine eval_lane_b(st: @mutable FsmState, step_id: u64) terminates? {
+    let p: Pair = combine_pair(Pair { lo: st.b, hi: st.c }, step_id ^ 165);
+    st.b = p.lo;
+    st.c = p.hi;
+    st.d = wrap_sub(st.d, p.lo ^ p.hi);
+    st.mode = ((p.hi >> 2) & 3);
+}
+
+machine eval_lane_c(st: @mutable FsmState, step_id: u64) terminates? {
+    let p: Pair = combine_pair(Pair { lo: st.c, hi: st.d }, step_id ^ 90);
+    st.c = p.lo;
+    st.d = p.hi;
+    st.a = st.a ^ wrap_add(p.lo, p.hi);
+    st.mode = ((p.lo >> 4) & 3);
+}
+
+machine eval_lane_d(st: @mutable FsmState, step_id: u64) terminates? {
+    let p: Pair = combine_pair(Pair { lo: st.d, hi: st.a }, step_id ^ 60);
+    st.d = p.lo;
+    st.a = p.hi;
+    st.b = st.b ^ wrap_sub(p.hi, p.lo);
+    st.mode = ((p.hi >> 6) & 3);
+}
+
+machine dispatch_step(st: @mutable FsmState, step_id: u64) terminates? {
+    transition st.mode {
+        0 -> eval_lane_a(st, step_id),
+        1 -> eval_lane_b(st, step_id),
+        2 -> eval_lane_c(st, step_id),
+        _ -> eval_lane_d(st, step_id)
+    }
+}
+
+machine run_call_heavy(iters: u64, seed: u64) -> u64 terminates? {
+    let mutable st: FsmState = FsmState {
+        mode: seed & 3,
+        a: seed ^ 14695981039346656037,
+        b: wrap_add(seed, 6364136223846793005),
+        c: wrap_mul(seed | 1, 1442695040888963407),
+        d: rotl13(seed ^ 1609587929392839161)
+    };
+    outer(@mutable st, 0, iters);
+    let p1: Pair = combine_pair(Pair { lo: st.a, hi: st.b }, st.mode);
+    let p2: Pair = combine_pair(Pair { lo: st.c, hi: st.d }, p1.lo ^ p1.hi);
+    p1.lo ^ p1.hi ^ p2.lo ^ p2.hi
+
+    machine outer(st: @mutable FsmState, iter: u64, iters: u64) terminates? {
+        transition iter < iters {
+            true -> inner(st, iter, iters, 0),
+            false -> {}
+        }
+    }
+
+    machine inner(st: @mutable FsmState, iter: u64, iters: u64, k: u64)
+    requires iter < iters terminates? {
+        transition k < DISPATCHES_PER_ITER {
+            true -> {
+                dispatch_step(st, (iter <<% 7) ^ k);
+                inner(st, iter, iters, k + 1)
+            },
+            false -> outer(st, iter + 1, iters)
+        }
+    }
+}
+
+public machine main()
+reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost
+terminates? {
+    let mutable raw_cmd: [u8; 4096];
+    let cmd_len: u64 = |args_svc|::CommandLine::read_command_line(@mutable raw_cmd);
+    let mutable args: |h|::ArgList;
+    |h|::tokenize_cmdline(@raw_cmd[0..cmd_len], @mutable args);
+
+    let p_iters: |h|::ParsedU64 = |h|::parse_arg_u64(@args, 1, 30000);
+    let p_seed: |h|::ParsedU64 = |h|::parse_arg_u64(@args, 2, 7777);
+    transition p_iters.ok && p_seed.ok && p_iters.value > 0 {
+        true -> run_it(p_iters.value, p_seed.value),
+        false -> {
+            |console|::Console::write_line("usage: bench_runtime_call_heavy <iters> [seed]");
+            |proc_exit|::ProcessExit::exit_process(2);
+        }
+    }
+
+    machine run_it(iters: u64, seed: u64)
+    reaches |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost
+    terminates? {
+        let start: |time|::Instant = |time|::instant_now();
+        let checksum: u64 = run_call_heavy(iters, seed);
+        let elapsed: |time|::Duration = |time|::elapsed_since(start);
+        let elapsed_ns: u64 = |h|::duration_to_ns(elapsed.seconds, elapsed.subsecond_nanoseconds);
+        let work_sat: u64 in |numeric_policy|::Saturating = (iters as + |numeric_policy|::Saturating) * (DISPATCHES_PER_ITER as + |numeric_policy|::Saturating);
+        let work_units: u64 = work_sat as - |numeric_policy|::Saturating;
+        let mutable tbuf: |h|::TextBuf;
+        |h|::format_result_line(@mutable tbuf, "call_heavy", iters, work_units, "dispatches", checksum);
+        |console|::Console::write(@tbuf.bytes[0..tbuf.len]);
+        |h|::format_timing_line(@mutable tbuf, elapsed_ns);
+        |console|::Console::write(@tbuf.bytes[0..tbuf.len]);
+        |proc_exit|::ProcessExit::exit_process(0);
+    }
+}

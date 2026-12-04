@@ -12,8 +12,59 @@ pub(crate) use termination::PsiTermination;
 use diagnostics::Diagnostic;
 use package_compilation::build_execution::BuildSnapshotRequest;
 use platform_custody::temporary_directory::TemporaryDirectory;
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 const DEFAULT_PSI_WORK_ALLOWANCE: u64 = 10_000_000;
+static NEXT_LOCAL_RUN_SCRATCH: AtomicU64 = AtomicU64::new(0);
+
+enum RunScratchDirectory {
+    Temp(TemporaryDirectory),
+    Local { path: PathBuf, keep: bool },
+}
+
+impl RunScratchDirectory {
+    // Under empty-environment confinement (such as `ProgramLaunch` on Windows),
+    // `std::env::temp_dir()` falls back to `C:\Windows` and rejects directory
+    // creation with `PermissionDenied`. Fall back to a private per-invocation
+    // directory inside the caller's own writable working directory.
+    fn create(purpose: &str, keep: bool) -> io::Result<Self> {
+        match TemporaryDirectory::create(purpose, keep) {
+            Ok(dir) => Ok(Self::Temp(dir)),
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                let cwd = std::env::current_dir()?;
+                let builder = &mut std::fs::DirBuilder::new();
+                #[cfg(unix)]
+                std::os::unix::fs::DirBuilderExt::mode(builder, 0o700);
+                loop {
+                    let seq = NEXT_LOCAL_RUN_SCRATCH.fetch_add(1, Ordering::Relaxed);
+                    let path = cwd.join(format!("omega-{purpose}-{}-{seq}", std::process::id()));
+                    match builder.create(&path) {
+                        Ok(()) => return Ok(Self::Local { path, keep }),
+                        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+                        Err(err) => return Err(err),
+                    }
+                }
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn path(&self) -> &Path {
+        match self {
+            Self::Temp(dir) => dir.path(),
+            Self::Local { path, .. } => path,
+        }
+    }
+}
+
+impl Drop for RunScratchDirectory {
+    fn drop(&mut self) {
+        if let Self::Local { path, keep: false } = self {
+            let _ = std::fs::remove_dir_all(path);
+        }
+    }
+}
 
 pub struct RunRequest {
     pub run_directories: platform_custody::directory_mappings::DirectoryMappings,
@@ -95,7 +146,7 @@ pub fn run_project(
     let psi_work_budget = request
         .psi_work_budget
         .map_or(DEFAULT_PSI_WORK_ALLOWANCE, std::num::NonZeroU64::get);
-    let output_directory = TemporaryDirectory::create("probe", request.keep_artifacts)
+    let output_directory = RunScratchDirectory::create("probe", request.keep_artifacts)
         .map_err(RunError::TemporaryStorage)?;
     let build_dir = output_directory.path().to_path_buf();
     let report = prepare_program(
