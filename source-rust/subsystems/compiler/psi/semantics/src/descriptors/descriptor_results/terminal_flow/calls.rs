@@ -526,6 +526,15 @@ impl FlowAdapter<'_> {
             && !preserves_descriptor_liveness
         {
             self.mark_opaque_call_occupancy(step, position, structural_arguments)?;
+            // A provider can keep a caller loan past return only through its
+            // result or a reference it writes into an argument. When the
+            // declaration names an output for every writable reference slot
+            // and no argument reaches a reference through another reference,
+            // the stored effects below carry every such loan to its slot, so
+            // no loan escapes anywhere else.
+            if self.declared_provider_footprint(declaration, result, structural_arguments) {
+                step.may_escape = false;
+            }
         }
         let mut declarations = self
             .module
@@ -712,6 +721,56 @@ impl FlowAdapter<'_> {
                 .or_default()
                 .extend(rows);
         }
+    }
+
+    fn declared_provider_footprint(
+        &self,
+        declaration: &terminal_psi::BoundaryMachineDeclaration,
+        result: Option<&terminal_psi::StructuralOperationResult>,
+        actuals: &[StructuralArgument],
+    ) -> bool {
+        let types = &self.module.types.structural_types;
+        !declaration.reference_outputs.is_empty()
+            // A result holds caller loans only in descriptor slots. When the
+            // declared result lifetimes name every such slot, the provider
+            // invocation gives each one debts that retain the inputs its
+            // group names, so the result carries no loan undeclared.
+            && result.is_none_or(|result| {
+                plain_owned_shape_indexed(self.zeroed_cases.types(), result.structural_type)
+                    || self
+                        .slot_kind
+                        .slots(types, result.place, result.structural_type)
+                        .is_some_and(|slots| {
+                            slots.is_empty()
+                                || crate::boundary_result_slots(
+                                    types,
+                                    declaration,
+                                    self.slot_kind,
+                                    result,
+                                )
+                                .is_ok_and(|declared| declared.len() == slots.len())
+                        })
+            })
+            && super::super::provider_outputs_cover_writable_slots(types, declaration)
+            && actuals.iter().all(|actual| {
+                let Some(root_type) = self.graph.place_types.get(&actual.place) else {
+                    return false;
+                };
+                // A moved value can stay in provider custody with its loans.
+                if actual.access == StructuralAccess::Owned {
+                    return crate::runtime_structural_path_tip(
+                        types.iter(),
+                        *root_type,
+                        &actual.path,
+                    )
+                    .is_some_and(|selected| {
+                        plain_owned_shape_indexed(self.zeroed_cases.types(), selected.id)
+                    });
+                }
+                !self
+                    .slot_kind
+                    .may_write_indirect_contents(types, *root_type, actual)
+            })
     }
 
     fn mark_opaque_call_occupancy(

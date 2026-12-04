@@ -640,6 +640,19 @@ impl<'a> InputCollector<'a> {
                     .binary_search_by_key(&storage, |row| row.record)
                     .ok()?];
                 let declaration = module.structural_type(storage)?;
+                // A record whose lifetimes no stored reference carries, such
+                // as `Pending<'source> { slot: u64; }`, still retains them as
+                // a whole: its borrowed leaf is the record itself, with shared
+                // access, as `borrowed_result_leaves` enumerates it. Each of
+                // its own lifetime arguments anchors that leaf.
+                if declaration.has_erased_lifetimes {
+                    if data.lifetime_parameters.is_empty() {
+                        return None;
+                    }
+                    for binding in &child_env {
+                        self.record_stored(target, binding.region, StructuralAccess::SharedBorrow);
+                    }
+                }
                 for (case, field) in declaration.shape.fields_with_case() {
                     let Some(child) = field.field_type.as_structural() else {
                         continue;

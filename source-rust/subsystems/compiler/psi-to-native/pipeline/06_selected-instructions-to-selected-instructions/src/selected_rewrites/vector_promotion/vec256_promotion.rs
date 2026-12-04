@@ -121,7 +121,7 @@ fn analyze_vec256_slots(
                 | LocalStorageSlotId::StructuralBlockParameter { .. }
                 | LocalStorageSlotId::EdgeSnapshot { .. }
         );
-        if !candidate || size < 32 || size > MAX_TRACKED_SLOT_BYTES {
+        if !candidate || !(32..=MAX_TRACKED_SLOT_BYTES).contains(&size) {
             escaped.insert(*slot);
         }
     }
