@@ -143,11 +143,20 @@ machine OmegaScalarCompiler::comparison_implies(@mutable self, goal: OmegaGuardG
 machine OmegaScalarCompiler::prove_sum_from_difference(
     @mutable self, left: i32, right: i32, width: i32, subject: i32, other: i32
 ) -> i32 {
-    transition self.value_kinds[other] {
-        OmegaCheckedValueKind::ExactSubtraction -> difference(self.parser.binary_expressions[self.value_payloads[other]])
+    let value: i32 = self.immutable_value_source(other);
+    transition self.value_kinds[value] {
+        OmegaCheckedValueKind::ExactSubtraction -> difference(value, self.parser.binary_expressions[self.value_payloads[value]])
         _ -> return 0
     }
-    machine difference(row: OmegaBinaryExpressionSyntax) {
+    machine difference(value: i32, row: OmegaBinaryExpressionSyntax) {
+        // A stored difference still bounds the original addend. Re-reading
+        // a mutable home after capture would compare a different value.
+        transition (value == other) || (self.sum_operand(self.value_states[other], row.right) >= 0) {
+            true -> word(row)
+            _ -> return 0
+        }
+    }
+    machine word(row: OmegaBinaryExpressionSyntax) {
         let bits: i32 = omega_unsigned_width(self.cell_types[49152 + row.left]);
         transition (bits > 0) && (bits <= width) {
             true -> return self.same_sum_places(left, right, subject, row.right)
