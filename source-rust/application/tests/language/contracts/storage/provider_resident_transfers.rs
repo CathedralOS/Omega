@@ -89,8 +89,9 @@ fn saved_provider_resident_returns_the_claim_written_before_reborrowing() {
     let lock = consumer.path().join("host.lock");
     std::fs::copy(producer.path().join("omega.lock"), &lock).unwrap();
     let approval = {
-        use sha2::{Digest, Sha256};
-        format!("{:x}", Sha256::digest(std::fs::read(&lock).unwrap()))
+        blake3::hash(&std::fs::read(&lock).unwrap())
+            .to_hex()
+            .to_string()
     };
     drop(producer);
     let manifest = report
@@ -108,7 +109,7 @@ fn saved_provider_resident_returns_the_claim_written_before_reborrowing() {
         .current_dir(consumer.path())
         .env("OMEGA_LIBRARY_ROOT", consumer.path().join("absent"))
         .env("OMEGA_HOST_PACKAGE_LOCK", &lock)
-        .env("OMEGA_HOST_PACKAGE_LOCK_SHA256", approval)
+        .env("OMEGA_HOST_PACKAGE_LOCK_BLAKE3", approval)
         .args([
             "run",
             "--trusted-artifact",

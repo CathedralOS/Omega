@@ -6,7 +6,7 @@ image_digest!(FinalImageSymbolDigest);
 
 pub fn final_image_symbol_digest(image: &FinalImage) -> FinalImageSymbolDigest {
     let mut digest = crate::digest_encoder::DomainDigestEncoder::new(
-        b"omega.final-image-symbol-table.sha256.v1\0",
+        b"omega.final-image-symbol-table.blake3.v1\0",
     );
     digest.byte(match image.target.architecture {
         target::Architecture::Aarch64 => 1,

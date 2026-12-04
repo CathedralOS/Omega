@@ -17,7 +17,7 @@ use terminal_psi::{
     TerminalBoundaryApplicationDemands,
 };
 
-const COVERAGE_IDENTITY_DOMAIN: &[u8] = b"omega.d29-operator-application-coverage.sha256.v1\0";
+const COVERAGE_IDENTITY_DOMAIN: &[u8] = b"omega.d29-operator-application-coverage.blake3.v1\0";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BoundaryApplicationCoverageIdentity([u8; 32]);

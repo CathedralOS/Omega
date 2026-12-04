@@ -17,7 +17,6 @@ use build_declarations::{
     BuildDeclaration, BuildDeclarationKind, ProjectName, WorkspaceMemberPath,
 };
 use build_execution::SourceBuildDeclaration;
-use sha2::{Digest, Sha256};
 use std::fmt;
 use std::path::Path;
 
@@ -32,15 +31,15 @@ pub(crate) struct BuildDeclarationCommitment([u8; 32]);
 
 impl BuildDeclarationCommitment {
     pub fn derive(bytes: &[u8]) -> Self {
-        let mut hasher = Sha256::new();
+        let mut hasher = blake3::Hasher::new();
         hasher.update(
-            u64::try_from(BUILD_DECLARATION_COMMITMENT_DOMAIN.len())
+            &u64::try_from(BUILD_DECLARATION_COMMITMENT_DOMAIN.len())
                 .expect("fixed domain length fits u64")
                 .to_be_bytes(),
         );
         hasher.update(BUILD_DECLARATION_COMMITMENT_DOMAIN);
         hasher.update(
-            u64::try_from(bytes.len())
+            &u64::try_from(bytes.len())
                 .expect("host slice length fits u64")
                 .to_be_bytes(),
         );

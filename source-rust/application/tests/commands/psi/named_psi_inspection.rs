@@ -823,7 +823,6 @@ crashes? Abort { crash Abort; }
 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
 #[test]
 fn reopened_program_uses_the_host_pinned_package_lock() {
-    use sha2::{Digest, Sha256};
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let fixture = root.join("tests/fixtures/providers/run/native_boundary_supply");
     let consumer = TemporaryDirectory::create("psi-lock-consumer", false).unwrap();
@@ -886,17 +885,17 @@ fn reopened_program_uses_the_host_pinned_package_lock() {
             .unwrap()
             .contains("\nnative_bindings_v1 ")
     );
-    let digest = format!("{:x}", Sha256::digest(&bytes));
+    let digest = blake3::hash(&bytes).to_hex().to_string();
     let receive = |args: &[&str], pin: Option<&str>| {
         let mut command = omega(consumer.path());
         command
             .env_remove("OMEGA_HOST_PACKAGE_LOCK")
-            .env_remove("OMEGA_HOST_PACKAGE_LOCK_SHA256")
+            .env_remove("OMEGA_HOST_PACKAGE_LOCK_BLAKE3")
             .env("OMEGA_LIBRARY_ROOT", consumer.path().join("absent-library"));
         if let Some(pin) = pin {
             command
                 .env("OMEGA_HOST_PACKAGE_LOCK", &lock)
-                .env("OMEGA_HOST_PACKAGE_LOCK_SHA256", pin);
+                .env("OMEGA_HOST_PACKAGE_LOCK_BLAKE3", pin);
         }
         command
             .args(args)
