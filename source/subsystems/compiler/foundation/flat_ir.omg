@@ -1307,6 +1307,7 @@ public data SuspensionCrossing [copy] {
 
 public data FlatIR {
     // Lowered representation for ONE machine (reset between machines):
+    borrowed_array_params: [bool; 128]; // For these places, elem_type and field_count describe the referent array.
     places: [Place; 128]; // :IrSentinelZero — live entries 1..=place_count.
     place_consumed: [u8; 128]; // 1 if place was moved or destructured (skipped by emit_scope_cleanups).
     place_flags: [u8; 128];    // Parallel PLACE_* flags (PLACE_ERASED = 1; 0 = runtime).
@@ -1699,6 +1700,7 @@ public machine push_place_sized(ir: @mutable FlatIR, p: Place, byte_size: u64, a
         };
         ir.place_consumed[next] = 0;
         ir.place_flags[next] = 0;
+        ir.borrowed_array_params[next] = false;
         ir.place_count = next;
         ir.frame_bytes = end_off;
         ir.check_slots = ir.check_slots + cslots;
@@ -1747,6 +1749,7 @@ public machine push_place_sized_anon(ir: @mutable FlatIR, p: Place, byte_size: u
         };
         ir.place_consumed[next] = 0;
         ir.place_flags[next] = PLACE_COLLAPSE_SLOTS;
+        ir.borrowed_array_params[next] = false;
         ir.place_count = next;
         ir.frame_bytes = end_off;
         ir.check_slots = ir.check_slots + 1;
@@ -1785,6 +1788,7 @@ public machine push_place_erased(ir: @mutable FlatIR, p: Place, err_pos: u64) ->
         };
         ir.place_consumed[next] = 0;
         ir.place_flags[next] = PLACE_ERASED;
+        ir.borrowed_array_params[next] = false;
         ir.place_count = next;
         ir.check_slots = ir.check_slots + cslots;
         next

@@ -64,6 +64,22 @@ def main():
             )
             check(rust, omega, directory, mismatch=carrier != "Cell")
 
+    # The array's extent and its element type are part of the carrier.
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        for domain, formal, mismatch in (
+            ("[u8; 32]", "@mutable [u8; 32]", False),
+            ("[u8; 32]", "@mutable [u8; 3]", True),
+            ("[u8]", "@[u8]", False),
+            ("[u8; 32]", "@[u8]", True),
+        ):
+            (directory / "main.omg").write_text(
+                f"domain {domain}::Ascii; "
+                f"machine copy(buffer: {formal}) requires buffer in Ascii {{}} "
+                "machine main() {}"
+            )
+            check(rust, omega, directory, mismatch)
+
 
 if __name__ == "__main__":
     main()
