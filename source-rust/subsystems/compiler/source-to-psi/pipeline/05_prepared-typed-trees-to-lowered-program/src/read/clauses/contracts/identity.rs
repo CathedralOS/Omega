@@ -599,8 +599,8 @@ impl Program<'_> {
                 if !reached[position] {
                     continue;
                 }
-                renumbered[position] =
-                    u32::try_from(kept.len()).map_err(|_| unserved("clause term table overflow"))?;
+                renumbered[position] = u32::try_from(kept.len())
+                    .map_err(|_| unserved("clause term table overflow"))?;
                 let mut value = value.clone();
                 if let ClauseOperand::Application { arguments, .. }
                 | ClauseOperand::MathematicalApplication { arguments, .. }

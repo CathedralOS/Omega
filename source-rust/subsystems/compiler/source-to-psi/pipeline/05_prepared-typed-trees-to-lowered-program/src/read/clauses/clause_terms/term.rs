@@ -2616,27 +2616,25 @@ impl Program<'_> {
                         return Err(unavailable("clause constructor of data with erased fields"));
                     }
                     let opened = crate::read::authority::Opened::constructing(record);
-                    let (case, declared): (Option<usize>, Vec<ValueType>) = match literal
-                        .case_symbol
-                        .filter(|symbol| symbol.is_valid())
-                    {
-                        Some(symbol) => {
-                            let case = self.case_position(id, opened, symbol)?;
-                            let fields = data
-                                .cases()
-                                .get(case)
-                                .ok_or_else(|| unavailable("clause constructor lost its case"))?
-                                .fields
-                                .iter()
-                                .map(|field| field.value_type)
-                                .collect();
-                            (Some(case), fields)
-                        }
-                        None => (
-                            None,
-                            data.fields().iter().map(|field| field.value_type).collect(),
-                        ),
-                    };
+                    let (case, declared): (Option<usize>, Vec<ValueType>) =
+                        match literal.case_symbol.filter(|symbol| symbol.is_valid()) {
+                            Some(symbol) => {
+                                let case = self.case_position(id, opened, symbol)?;
+                                let fields = data
+                                    .cases()
+                                    .get(case)
+                                    .ok_or_else(|| unavailable("clause constructor lost its case"))?
+                                    .fields
+                                    .iter()
+                                    .map(|field| field.value_type)
+                                    .collect();
+                                (Some(case), fields)
+                            }
+                            None => (
+                                None,
+                                data.fields().iter().map(|field| field.value_type).collect(),
+                            ),
+                        };
                     let case_id = match case {
                         Some(case) => Some(
                             self.data_type(id, record)?
@@ -2649,19 +2647,19 @@ impl Program<'_> {
                     };
                     let mut fields = vec![None; declared.len()];
                     for authored in typed.expression_table.struct_fields(literal.fields) {
-                        let position = match (self.member_of(id, opened, authored.field_symbol)?, case)
-                        {
-                            (crate::read::places::Member::Field(field), None) => field,
-                            (
-                                crate::read::places::Member::Payload { case: owner, field },
-                                Some(case),
-                            ) if owner == case => field,
-                            _ => {
-                                return Err(unavailable(
-                                    "clause constructor names a field of another case",
-                                ));
-                            }
-                        };
+                        let position =
+                            match (self.member_of(id, opened, authored.field_symbol)?, case) {
+                                (crate::read::places::Member::Field(field), None) => field,
+                                (
+                                    crate::read::places::Member::Payload { case: owner, field },
+                                    Some(case),
+                                ) if owner == case => field,
+                                _ => {
+                                    return Err(unavailable(
+                                        "clause constructor names a field of another case",
+                                    ));
+                                }
+                            };
                         let term = self
                             .clause_term(
                                 id,
