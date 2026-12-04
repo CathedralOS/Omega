@@ -37,9 +37,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Enforce non-bypassable `EfiBootSession` (`Active`/`ExitRetry` -> `BootServicesExited`) with a private `ExitBootServices` `FunctionFieldBinding` leaf and the checked `GetMemoryMap` -> `EfiMemoryMapSnapshot` -> `ExitBootServices` -> `BootServicesExited` -> post-exit RAM `Extent in Granted` chain in `source/library/system/targets/uefi_x86_64/`.
   - Model `EfiSystemTable` and `EfiRuntimeServicesTable` (`EfiRuntimeServicesData`) survival across `ExitBootServices` up to the one-shot linear `RuntimeServices::SetVirtualAddressMap` phase boundary, and verify an end-to-end `uefi_x86_64::PhysicalEntry` image invoking `UefiBootServices` through `view_extent` views.
 
-- **ATOMIC-DOMAIN-RESIDENT.** `Atomic<T in D>` is implemented across typing, lowering, the checker and Psi validation ([atomic operations](wiki/spec/language/concurrency.md#atomic-operations)), `data requires` over an atomic field rejects, and all 38 `atomic_bounded_fetch` and `atomic_bounded_resident` samples are rewritten onto `Atomic<u32 in AtMost<100>>`. What remains:
-  - Swap and compare-exchange through `@Atomic<T>` parameters, and `Atomic<bool in D>`, have no sample yet.
-
 - **ELIDED-LOCAL-VIEW-REBINDING.** Implement the ratified [carried-loan transport](wiki/spec/language/lifetimes.md#carried-loan-transport) rule allowing a `mutable` local with an elided view lifetime to take the common intersection of all input lifetimes assigned to it.
   - Verify positive and negative twins in `shared_byte_view_rebinding` (migrated onto a `mutable` local under `MUTABLE-LOCAL-SYNTAX-AND-PARAM-RETIREMENT`).
 

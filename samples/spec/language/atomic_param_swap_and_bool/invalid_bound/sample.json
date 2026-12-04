@@ -1,1 +1,1 @@
-{"role":"intended-invalid","entry":"main.omg","rejection_contains":["domain"]}
+{"role":"intended-invalid","entry":"main.omg","rejection_contains":["atomic operand must have the cell's exact resident type, including its domains"]}
