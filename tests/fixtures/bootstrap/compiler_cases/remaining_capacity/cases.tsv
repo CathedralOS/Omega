@@ -1,0 +1,15 @@
+last-slot	exit	42
+inclusive-endpoint	exit	42
+wide-index	exit	42
+guarded-difference	exit	42
+sum-to-difference	exit	42
+permuted-operands	exit	42
+zero-capacity	exit	42
+one-past-last-slot	refuse	2
+underflow-before-subscript	refuse	2
+weaker-difference	refuse	2
+unguarded-subtraction	refuse	2
+wrong-operand	refuse	2
+wrong-minuend	refuse	2
+larger-array-index	refuse	2
+strict-zero	refuse	2

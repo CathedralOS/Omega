@@ -1,0 +1,14 @@
+[
+  {
+    "name": "kernel",
+    "role": 1,
+    "files": [
+      "driver.omg",
+      "whnf.omg",
+      "subst.omg",
+      "term.omg",
+      "levels.omg"
+    ],
+    "root": "source/subsystems/compiler/math-kernel"
+  }
+]

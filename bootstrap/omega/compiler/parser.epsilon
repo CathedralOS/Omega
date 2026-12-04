@@ -641,6 +641,14 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
 }
 
+// The source grammar for static arguments is shared by all three uses.
+// The owner only determines which syntax row receives the completed handle.
+data OmegaApplicationOwner {
+    case Reach(index: i32);
+    case DomainConstraint;
+    case DomainDeclaration;
+}
+
 // Both productions use the same token and type grammar. A speculative type
 // runs on a private parser value. Its caller commits the syntax tables only
 // after the type and its position on an equality have both been established.
@@ -3515,33 +3523,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
 
     machine start_reach_application(index: i32) {
         transition self.reach_operands[index].application < 0 {
-            true -> parse_reach_application(index)
+            true -> parse_named_application(self.reach_operands[index].name.start, OmegaApplicationOwner::Reach(index))
             _ -> incomplete_root()
         }
-    }
-    machine parse_reach_application(index: i32) {
-        let trial: OmegaParser = self;
-        trial.cursor = self.reach_operands[index].name.start;
-        trial.type_consumer = OmegaTypeConsumer::AppliedOperand;
-        trial.read_unit_grammar(source, OmegaGrammarGoal::AppliedOperand);
-        transition trial.status {
-            OmegaParserStatus::Parsing -> parsed_reach_application(index, trial)
-            _ -> type_application_failure(trial)
-        }
-    }
-    machine parsed_reach_application(index: i32, trial: OmegaParser) {
-        transition trial.applied_type >= 0 {
-            true -> commit_reach_application(index, trial)
-            _ -> incomplete_root()
-        }
-    }
-    machine commit_reach_application(index: i32, trial: OmegaParser) {
-        self.commit_type_operand_syntax(trial);
-        self.reach_operands[index].application = trial.type_root;
-        self.reach_operands[index].end = trial.type_end;
-        self.cursor = trial.cursor;
-        self.scan = trial.scan;
-        transition true { true -> reach_tail_token() }
     }
     machine finish_reach_clause() {
         let index: i32 = self.machine_clause_count;
@@ -11483,12 +11467,13 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.domains[self.domain_count].start = self.item_start;
         self.domains[self.domain_count].keyword_start = self.scan.token_start;
         self.domains[self.domain_count].access_policy = -1;
+        self.domains[self.domain_count].application = -1;
         self.domains[self.domain_count].first_requirement = self.requirement_count;
         self.type_consumer = OmegaTypeConsumer::DomainCarrier;
         transition true { true -> begin_type_for(129) }
     }
     machine domain_carrier_token() {
-        transition self.scan.token_kind {
+        transition self.reference_token(source) {
             OmegaTokenKind::Punctuation -> domain_carrier_punctuation()
             _ -> named_domain_carrier()
         }
@@ -11525,7 +11510,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine domain_separator_punctuation() {
         transition self.scan.punctuation {
             OmegaPunctuationKind::ColonColon -> retain_type_nodes(self.type_end, self.scan.next_cursor)
-            OmegaPunctuationKind::Less -> incomplete_root()
+            OmegaPunctuationKind::Less -> type_lifetime_position()
             _ -> missing_domain_separator()
         }
     }
@@ -11610,8 +11595,15 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             OmegaPunctuationKind::Semicolon -> retain_domain()
             OmegaPunctuationKind::LeftParen -> syntax_failure(OmegaParseDiagnosticCode::RetiredDomainSubject,
                 self.scan.token_start, self.scan.token_end)
-            OmegaPunctuationKind::Less -> incomplete_root()
+            OmegaPunctuationKind::Less -> domain_indices()
+            OmegaPunctuationKind::ColonColon -> incomplete_root()
             OmegaPunctuationKind::Equal -> incomplete_root()
+            _ -> missing_domain_end()
+        }
+    }
+    machine domain_indices() {
+        transition self.domains[self.domain_count].application < 0 {
+            true -> parse_named_application(self.domains[self.domain_count].name.start, OmegaApplicationOwner::DomainDeclaration)
             _ -> missing_domain_end()
         }
     }
@@ -13385,17 +13377,17 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine type_domain_separator() {
         transition self.scan.punctuation {
             OmegaPunctuationKind::ColonColon -> begin_domain_member()
-            OmegaPunctuationKind::Less -> parse_domain_application()
+            OmegaPunctuationKind::Less -> parse_named_application(self.type_domain_name_start, OmegaApplicationOwner::DomainConstraint)
             _ -> append_type_domain(-1)
         }
     }
-    machine parse_domain_application() {
+    machine parse_named_application(start: i32, owner: OmegaApplicationOwner) {
         let trial: OmegaParser = self;
-        trial.cursor = self.type_domain_name_start;
+        trial.cursor = start;
         trial.type_consumer = OmegaTypeConsumer::AppliedOperand;
         trial.read_unit_grammar(source, OmegaGrammarGoal::AppliedOperand);
         transition trial.status {
-            OmegaParserStatus::Parsing -> parsed_domain_application(trial)
+            OmegaParserStatus::Parsing -> parsed_application(trial, owner)
             _ -> type_application_failure(trial)
         }
     }
@@ -13412,18 +13404,34 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.scan = trial.scan;
         return;
     }
-    machine parsed_domain_application(trial: OmegaParser) {
+    machine parsed_application(trial: OmegaParser, owner: OmegaApplicationOwner) {
         transition trial.applied_type >= 0 {
-            true -> retain_domain_application(trial)
+            true -> commit_application(trial, owner)
             _ -> incomplete_root()
         }
     }
-    machine retain_domain_application(trial: OmegaParser) {
+    machine commit_application(trial: OmegaParser, owner: OmegaApplicationOwner) {
         self.commit_type_operand_syntax(trial);
-        self.type_end = trial.type_end;
         self.cursor = trial.cursor;
         self.scan = trial.scan;
-        transition true { true -> append_type_domain(trial.type_root) }
+        transition owner {
+            OmegaApplicationOwner::DomainConstraint -> constraint_application(trial.type_root, trial.type_end)
+            OmegaApplicationOwner::Reach{index} -> reach_application(index, trial.type_root, trial.type_end)
+            OmegaApplicationOwner::DomainDeclaration -> declared_application(trial.type_root)
+        }
+    }
+    machine constraint_application(root: i32, end: i32) {
+        self.type_end = end;
+        transition true { true -> append_type_domain(root) }
+    }
+    machine reach_application(index: i32, root: i32, end: i32) {
+        self.reach_operands[index].application = root;
+        self.reach_operands[index].end = end;
+        transition true { true -> reach_tail_token() }
+    }
+    machine declared_application(root: i32) {
+        self.domains[self.domain_count].application = root;
+        transition true { true -> domain_tail_token() }
     }
     machine append_type_domain(application: i32) {
         transition self.type_domain_count < 16384 {

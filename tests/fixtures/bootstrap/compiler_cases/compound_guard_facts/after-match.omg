@@ -1,0 +1,6 @@
+machine marker(tag:u8) -> bool { tag == 1 }
+machine take(end:u32, start:u32, tag:u8) -> u32 {
+    let seen:u32 = match end > start && marker(tag) { true -> end - start, _ -> 0 };
+    end - start
+}
+machine main() -> u8 { match take(9, 2, 1) == 7 { true -> 42, _ -> 1 } }

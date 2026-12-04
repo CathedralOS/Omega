@@ -16,7 +16,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 ## Lowering, checker, and data-flow
 
-- **ATOMIC-PUBLICATION-SEQUENCES.** Specify when a reader can rely on a publication through an intervening atomic operation. A producer writes a payload and stores 1 to a flag with `Publish`. A second participant changes 1 to 2 with a `NoOrdering` read-modify-write. A third loads 2 with `Receive`. Record the owners’ ruling for that execution and for the variant where the second participant uses a `NoOrdering` atomic store of 2. Check the allowed outcomes against the x86-64 and AArch64 implementations. [Atomic ordering rules](wiki/spec/language/concurrency.md#fences-and-participants) · [Compiler coverage](source-rust/subsystems/compiler/foundation/language-core/atomic_operations.md)
+- **ATOMIC-PUBLICATION-SEQUENCES.** Check the ratified publication-sequence rule (consecutive successful RMWs of any ordering continue a `Publish` release sequence; a separate plain `NoOrdering` store breaks it) against the x86-64 and AArch64 atomic encoders and the protocol/event checker. [Atomic ordering rules](wiki/spec/language/concurrency.md#fences-and-participants) · [Compiler coverage](source-rust/subsystems/compiler/foundation/language-core/atomic_operations.md)
 
 - **NEGATIVE-TWIN-REASONS.** (covers **REQUIRES-UNIFICATION**) Make each maintained negative program reach its pinned obligation and reject there. Start with a failing positive/negative pair and preserve its input difference and expected diagnostic.
 
@@ -31,8 +31,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 - **SELFHOST-LINUX-EMISSION-STORAGE.** Make `omega build --target linux_x86_64 source/application/build.omg` publish a runnable Omega-written compiler. At [#8405](https://github.com/CathedralOS/Omega/pull/8405) the full product passes source checking and publishes Psi. The native entry needs 14,903,528 bytes of stack on its deepest call path. Linux supplies 8,388,608 bytes, including 65,536 reserved for loader and host calls. The streaming build currently puts its 10 MiB code buffer in a local in [cli_live.omg](source/application/cli_live.omg). Preserve the supported emission capacity and the checked stack bound. Verify the resulting Linux compiler can run `batch-check` and build and run `samples/cli/arithmetic/led_mixer`.
 
 - **WINDOWS-PROGRAM-LAUNCH-STATUS.** Preserve the full `u32` exit status of a tool launched by a Build on Windows. Exercise the same granted tool in two modes on a Windows host. One mode exits normally with `0xC0000005` and must yield `Exited(0xC0000005)`. The other mode terminates with an unhandled access violation carrying the same code and must yield `AbnormalExit`. [Launch completion](wiki/spec/build/program_launch.md#completion) · [Windows launcher tests](source-rust/subsystems/compiler/build/evaluation/authority/program/tests/confined.rs)
-
-- **LOCAL-CAPTURE-EXCLUDED-ENTRIES.** Compare the included names when opening and closing a mutable local source directory. Exercise creation and removal of the excluded root output directory between those observations, including the resulting change to parent metadata. Both must preserve the captured source identity. An added source file in the same enumerated directory must still reject, as must replacement of the selected directory. Keep exact materialized trees under their full verification policy. [Local source capture](wiki/spec/packages/sources.md#local-source-capture)
 
 - **SAMPLE-CORPUS.** (covers **CANARY-CORPUS**, **SQUALR-HEADLESS**, **MACOS-APPLICATION-PUBLICATION**) Run the release programs, [Squalr](samples/apps/README.md) and [macOS application bundles](wiki/spec/build/macos_application.md) under the [release matrix](wiki/drafts/reference/rust_compiler_completion.md#release-matrix).
   - Build [Hollow](samples/gui/dungeon_crawler/README.md) on Windows x86-64. With the game window focused, capture the player’s position or framebuffer pixels before and after a movement key and verify that they change. [Earlier Windows build and desktop checks](https://github.com/CathedralOS/Omega/pull/7785)
@@ -49,11 +47,20 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **PROPOSITION-SURFACE-RETIREMENT.** Enforce the ratified retirement of formula-less and `evidence`-carrying `proposition` declarations in [mathematical bindings](wiki/spec/proofs/mathematical_bindings.md#scope).
   - Reject formula-less `proposition` declarations and `proposition ... evidence ...` declarations with named evidence outputs in the parser, and keep assembly effects (`port_written`, etc.) as compiler-known `core` declarations with no authored `proposition` syntax for other packages.
-  - Rewrite `named_proposition_roster`, `plural_named_witnesses`, `proposition_surface`, `assembly_proposition_labels`, and `outcome_structural_evidence` onto `let` formulas, ordinary constrained records/domains, and generic theorem parameters.
+  - Rewrite `named_proposition_roster`, `plural_named_witnesses`, `proposition_surface`, and `assembly_proposition_labels` onto `let` formulas, ordinary constrained records/domains, and generic theorem parameters.
 
 - **BUILD-SERVICE-PRODUCT-OPERAND.** Implement the ratified [product-reference selection](wiki/spec/build/scoped_execution.md#selecting-product-declarations-without-executing-them) and [dependency reach](wiki/spec/packages/staged_inputs.md#dependency-reach) rule giving `Build::service` a designated product operand.
   - Carry `Build::service::<S>(builder)` unresolved until product dependencies are admitted (alongside `select_representation`, `exclude_service`, and `audit_service`) in `language-core` and Build evaluation so one Build can register a dependency and list that dependency's own boundary service in `max_reach`.
   - Update the 40 `opaque_closed_carrier_exchange` programs to name `|producer|::AddressParts` in `producer`'s `max_reach` ceiling.
+
+- **ASM-LOOP-RANKING.** Implement the ratified [assembly loop ranking](wiki/spec/language/assembly.md#contracts-and-clobbers) and [ranking scope](wiki/spec/language/termination.md#ranking) rule placing `terminates by` on cyclic nested `asm machine` blocks (never on enclosing Omega machine headers).
+  - Support `terminates by <register> -> <View>` on nested `asm machine` blocks across parsing, Stage 05 lowering, and Stage 06 backedge descent checking, keeping enclosing ordinary Omega machine headers free of assembly registers.
+  - Move `terminates by` onto `asm machine loop` in `checked_asm_rank_decrease`, and add `terminates by` clauses on `asm machine loop` in `checked_asm_countdown` and `checked_asm_zero_branch`.
+
+- **ATOMIC-DOMAIN-RESIDENT.** Implement the ratified `Atomic<T>` domain-qualified resident-value contract in [atomic operations](wiki/spec/language/concurrency.md#atomic-operations) and [data constraints](wiki/spec/language/data_and_literals.md).
+  - Parameterize builtin atomics as `Atomic<T>` over admitted hardware atomic scalar carriers (`bool`, `i8`/`i16`/`i32`/`i64`, `u8`/`u16`/`u32`/`u64`, optionally qualified `in D`), keeping `AtomicBool`/`AtomicI8`–`AtomicI64`/`AtomicU8`–`AtomicU64` as unqualified shorthands and rejecting non-hardware widths (`u23`, `u69`) and non-atomic types.
+  - Enforce `T`'s domain on zero-initialization, `store`, `swap`, `compare_exchange`, and RMW `fetch_*` (requiring proof that the post-state stays in `T`'s domain for every prior `old: T`), and return `T` with its domain on `load` and prior-value results.
+  - Reject `data requires` scalar predicates written directly against atomic cell fields as ill-typed, and rewrite the 38 `atomic_bounded_fetch` and `atomic_bounded_resident` samples onto `Atomic<u32 in AtMost<100>>`.
 
 ## Rust compiler release closure
 
@@ -76,10 +83,8 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **LOWERED-CHECKER-SECTOR-UNREACHED-REFUSALS.** The reader, the checker and shared semantics hold 2,433 "not supported" refusal sites in non-test code: 2,008 in stage 05 (1,854 in `read/`, mostly `Unserved::<Family>("…")`), 300 in stage 06 (213 in `storage/`) and 120 in `psi/semantics`. No sample reaches 2,316 of them. For each module, either write a valid sample that reaches the construct and make the checker judge it, or delete the site because the construct can no longer arrive there. Start with stage 06 `storage/` (208 unreached) and stage 05 `read/typing/` and `read/invocations/`.
 
-- **LOWERED-CHECKER-SECTOR-GATED-ZEROED-STORAGE.** 3 valid application programs are refused with "unestablished storage: zeroed storage of a gated type is used before its requires holds": [sort_visualizer](samples/cli/algorithms/sort_visualizer), [run_length_encode](samples/cli/collections/run_length_encode) and [substring_search](samples/cli/text/substring_search). Each declares `let mutable entry_storage: Main;` where `Main` has a `[u8; N] in Utf8` field. All-zero bytes are valid UTF-8, but the checker's kernel certificate for the zeroed field supplies the fact `160 <= 0` to an assumption of the form `160 <= …`, so the proof fails and the program is refused. Raised at stage 06 `discharge/machine.rs`. [Default domains and zero initialization](wiki/spec/language/dependent_values.md#default-domains-and-zero-initialization)
-
-- **LOWERED-CHECKER-SECTOR-APP-PROGRAMS.** The other 5 failing programs among the 175 application projects outside `facts/`, `probes/` and `scientific/`:
-  - [binary_search_viz](samples/cli/algorithms/binary_search_viz) and [print_number](samples/cli/basics/print_number): "cannot prove the value of this cast is in the domain it adds" for a `[u8; N]` cast into `Utf8` (and `Ascii`). In `binary_search_viz` the proof search runs out of steps (`Incomplete` code 37, `proof_search_goal_steps`); it also has the zeroed-storage refusal above.
+- **LOWERED-CHECKER-SECTOR-APP-PROGRAMS.** Four application projects outside `facts/`, `probes/` and `scientific/` still need work.
+  - [print_number](samples/cli/basics/print_number): "cannot prove the value of this cast is in the domain it adds" for a `[u8; N]` cast into `Utf8` (and `Ascii`).
   - [cellular_automaton](samples/cli/simulation/cellular_automaton): "this call has no visible declaration in its source scope" for the record application of `Main` (35 sites), then "contract recursive clause call without decreasing concrete operands" in `cell_is_bit`.
   - [borrowed_partition_support](samples/cli/support/fact_dependencies/borrowed_partition_support): "transferring conserved content cannot also introduce it" (**SAMPLE-SECTOR-CONTENT-CUSTODY**).
   - [Hollow](samples/gui/dungeon_crawler): the gate's report cut its diagnostic off after the unreachable-branch warnings; rerun it with `mbx xtask sample-gate --source-only --filter samples/gui/dungeon_crawler` and read the error.
@@ -100,20 +105,17 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 - **SAMPLE-SECTOR-ACCEPTED-INVALID.** 15 failing samples. A session claimed this sector (soundness (accepted-invalid)) on 2026-12-04. The compiler accepts intended-invalid programs (the gate reports "expected rejection exit 1, got Some(0)"). Take this first: each one is a program the compiler should refuse.
   - 15 samples: "expected rejection exit N, got Some(N)". Families: `foreign_reference_result` 9, `matched_field_windows` 4, `inline_member_helper` 1, `target_layout_derived_constant` 1.
 
-- **SAMPLE-SECTOR-SINGLE-FAMILY-A.** 262 failing samples. A session claimed this sector (single-family rows 19-32) on 2026-12-04.
+- **SAMPLE-SECTOR-SINGLE-FAMILY-A.** 170 failing samples. A session claimed this sector (single-family rows 19-32) on 2026-12-04.
   - 19 samples: "not supported yet: contract clause application needs an unconditional pure and total operation". Families: `static_evidence_premise` 18, `denotational_self_requirement` 1.
-  - 19 samples: "not supported yet: contract result binding". Families: `outcome_structural_evidence` 19.
-  - 19 samples: "not supported yet: declaration a checked specialization has no prepared template contract". Families: `may_write_codec` 19.
   - 19 samples: "not supported yet: declaration holding a call whose name resolves to no declaration". Families: `core_float_representation` 17, `w100` 2.
-  - 19 samples: "not supported yet: machine a boundary conformer is callable only through its provider slot; declaration … (Handle { arena_index: N, generation: N }); ". Families: `target_recursive_bound` 18, `selected_provider_ranges` 1.
-  - 19 samples: "not supported yet: machine a default requirement has no structural carrier". Families: `view_extent_after_write` 19.
+  - 1 sample: "not supported yet: machine a boundary conformer is callable only through its provider slot; declaration … (Handle { arena_index: N, generation: N }); ". Families: `selected_provider_ranges` 1.
   - 19 samples: "not supported yet: machine declared requirement with external supply or an alias". Families: `open_index_distributivity` 18, `ring_law_trait` 1.
   - 19 samples: "not supported yet: preparing logical claim transport: owned claim transport requires an exact inline path". Families: `recoverable_replacement_window` 19.
   - 19 samples: "not supported yet: record operation argument lost its applied schema". Families: `implementation_region_forwarding` 19.
   - 19 samples: "not supported yet: the checker could not judge this program (reference formation changes its captured referent type". Families: `reference_recast_backing_footprint` 18, `fixed_layout_storage` 1.
   - 18 samples: "… does not satisfy the callback binder of …: its static parameters do not match the binder's". Families: `named_const_callable_family` 18.
   - 18 samples: "applied requirement namespace needs an implementation operand". Families: `representation_agreement` 18.
-  - 18 samples: "call may block and requires a … or … acknowledgement". Families: `sealed_requirement_member` 17, `captured_map_result` 1.
+  - 1 sample: "call may block and requires a … or … acknowledgement". Families: `captured_map_result` 1.
   - 18 samples: "not supported yet: a byte result has no admitted predicate source". Families: `saved_byte_predicate` 18.
 
 - **SAMPLE-SECTOR-SINGLE-FAMILY-B.** 225 failing samples. A session claimed this sector (single-family rows 33-45) on 2026-12-04.
@@ -155,8 +157,8 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 43 samples: "dependency … exceeds its reach ceiling with service …". Families: `opaque_closed_carrier_exchange` 40, `principal_component_row` 1, `process_exit_binding` 1, `range_only_localization` 1.
   - 39 samples: "this call's declared result-domain set does not equal its expected result-domain set; without an expected result, a call selects the empty set: declar". Families: `foreign_retained_shared_borrow` 9, `foreign_nested_record_backing` 8, `foreign_retained_mutable_borrow` 8, `selected_provider_issuance` 8, `case_store_shapes` 1, `const_extent_node_ordinal` 1, and 4 more.
 
-- **SAMPLE-SECTOR-REQUIRES-CONTRACT.** 40 failing samples. A session claimed this sector (requires-contract by family) on 2026-12-04. The families fail on different unproved facts, so work this one family at a time.
-  - 40 samples: "cannot prove requires contract for call ...". Families: `match_reference_referent` 13, `match_computed_root` 10, `nested_array_element_projection` 8, and 7 more.
+- **SAMPLE-SECTOR-REQUIRES-CONTRACT.** 14 failing samples. A session claimed this sector (requires-contract by family) on 2026-12-04. The families fail on different unproved facts, so work this one family at a time.
+  - 14 samples: "cannot prove requires contract for call ...". Families: `nested_array_element_projection` 8, and 5 more.
 
 - **SAMPLE-SECTOR-BITWISE-DISPATCH-ENTRY.** 40 failing samples. A session claimed this sector (bitwise, dispatch and hosted entry) on 2026-12-04.
   - 10 samples: "not supported yet: cannot prove requires contract for call ...". Families: `signed_64bit_bitwise_and_mask_bound` 2, `unsigned_64bit_bitwise_or_bound` 2, `checked_asm_add_carry` 3, `checked_asm_flag_snapshot` 2, `runtime_count_index` 1. These are intended-invalid twins the checker refuses without a verdict. The bitwise four (`invalid_field`, `invalid_match_join`) read the operand through a record field or a join, where the input counterexample search does not reach, so it cannot show `masked` reaching a value below 40. The asm twins compare flag words (`snapshot ^ 1 & 2261 == 85`), which no rule decides.
@@ -202,8 +204,8 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 3 samples: "not supported yet: contract dynamic selection used as a static structural subject". Families: `partitioned_match_records` 1, `partitioned_scan_output` 1, `reborrowed_partition_output` 1.
   - 3 samples: "not supported yet: declaration proposition". Families: `named_proposition_roster` 1, `plural_named_witnesses` 1, `proposition_surface` 1.
 
-- **SAMPLE-SECTOR-UNCLAIMED.** 731 failing samples that no session has claimed. When you take a bullet, move it into its own sector item.
-  - 22 samples: "storage is changed while a conflicting reference remains live (conflicting loans)". Families: `match_loan_last_use` 14, `match_computed_root` 4, `reference_arrival_handoff` 2, `case_match_payload_loan` 1, `stamped_message_dispatch` 1.
+- **SAMPLE-SECTOR-UNCLAIMED.** 718 failing samples that no session has claimed. When you take a bullet, move it into its own sector item.
+  - 18 samples: "storage is changed while a conflicting reference remains live (conflicting loans)". Families: `match_loan_last_use` 14, `reference_arrival_handoff` 2, `case_match_payload_loan` 1, `stamped_message_dispatch` 1.
   - 21 samples: "machine … has an uncovered Trap crash; publish a same-cause … route whose guard covers this site". Families: `build_target_provider` 9, `disk_collision_lab` 5, `returned_write_destination` 4, `mold_front_vent_analysis` 2, `inferred_record_equation_call` 1.
   - 20 samples: "root grant subject … must name one visible provider or admitted machine declaration". Families: `progress_selector` 9, `selected_value_application` 8, `write_only_reference_store` 1, `sealed_requirement_member` 1, `selected_crash_formal` 1.
   - 19 samples: "cannot prove requires clause N of the called machine". Families: `ieee_guard_i32_from_f64` 11, `stored_exclusive_byte_view` 1, `stored_shared_byte_view_element_lend` 1, `signed_64bit_shift_right_arithmetic_bound` 1, `signed_64bit_wrapping_subtraction_bound` 1, `signed_8bit_exact_subtraction_bound` 1, and 3 more.
@@ -214,7 +216,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 13 samples: "unestablished storage: owned storage is used after its value was transferred or consumed". Families: `match_projected_product_custody` 9, `borrowed_case_result` 3, `nested_machine_invocation` 1.
   - 12 samples: "not supported yet: call a writable provider borrow needs its exact payload region". Families: `foreign_reference_result` 9, `computed_record_window` 2, `matched_field_windows` 1.
   - 12 samples: "not supported yet: call argument that names storage another argument lends". Families: `descriptor_replacement_order` 9, `float_first_case_zero` 1, `stage_vector_match` 1, `layered_particle_settling` 1.
-  - 9 samples: "<path> … is not a type property: Omega has no data property or generic bound for suspension, CPU affinity, host-thread affinity or address stability". Families: `suspension_transported_loan` 9.
   - 11 samples: "the evaluated call operand is not a runtime callable". Families: `phase_change_calorimetry` 2, `conservative_advection` 1, `d_optimal_calibration_design` 1, `laboratory_protocol` 1, `metabolic_flux_analysis` 1, `microphone_delay_beamforming` 1, and 4 more.
   - 10 samples: "… has no field … for this pattern to name". Families: `foreign_nested_record_backing` 9, `foreign_retained_shared_borrow` 1.
   - 10 samples: "boundary requirement … has no provider on target …: the Build selects none and the target package declares no default". Families: `foreign_indirect_float_record_result` 10.

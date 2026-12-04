@@ -1,0 +1,30 @@
+// This participant is the only writer. Releasing its flag allows its next acquisition to return.
+data Flag { held: AtomicU32; neighbor: AtomicU32; }
+
+machine acquire(flag: @Flag) terminates? {
+    let prior: u32 = flag.held.swap(1, ReceivePublish);
+    transition prior == 1 {
+        true -> acquire(flag),
+        _ -> acquired()
+    }
+    machine acquired() {}
+}
+
+machine expect(actual: u32, wanted: u32) crashes? Trap {
+    transition actual == wanted { true -> done(), _ -> failed() }
+    machine done() {}
+    machine failed() crashes Trap { crash Trap; }
+}
+
+machine main() terminates? crashes? Trap {
+    let mutable flag: Flag;
+    flag.neighbor.store(11, Publish);
+    acquire(@flag);
+    let prior: u32 = flag.held.swap(0, ReceivePublish);
+    expect(prior, 1);
+    let current: u32 = flag.held.load(Receive);
+    expect(current, 0);
+    let neighbor: u32 = flag.neighbor.load(Receive);
+    expect(neighbor, 11);
+    acquire(@flag);
+}

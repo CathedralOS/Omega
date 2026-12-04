@@ -1,0 +1,1 @@
+machine main()->u8{0x2Au32}

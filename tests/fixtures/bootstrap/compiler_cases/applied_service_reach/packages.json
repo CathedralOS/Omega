@@ -1,0 +1,18 @@
+[
+  {
+    "name": "app",
+    "files": [
+      "main.omg"
+    ],
+    "uses": [
+      "lib"
+    ]
+  },
+  {
+    "name": "lib",
+    "role": 1,
+    "files": [
+      "port.omg"
+    ]
+  }
+]

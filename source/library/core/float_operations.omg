@@ -5,15 +5,14 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // Public floating-point operations.
 //
-// Primitive spellings resolve to the Float operators below. Each target's
-// declared realization table binds each canonical operation to a catalog
-// intrinsic, a checked Omega machine satisfying the same contract, or
-// unsupported; no Build program selects or overrides them. Public signatures
-// and contracts stay at these boundaries.
+// Floating-point operators resolve to the `Float` declarations below. Each
+// target's float table binds each operation to a hardware intrinsic, a
+// checked Omega implementation with the same contract, or unsupported; build
+// scripts cannot override these bindings.
 //
-// Named operations use format-qualified F32/F64 names. For example,
-// F32::fused_multiply_add and F64::fused_multiply_add are distinct requirements;
-// choosing one does not depend on the expected result type.
+// Named operations live under `F32` or `F64` (for example,
+// `F32::fused_multiply_add` and `F64::fused_multiply_add`) so callers select
+// precision explicitly instead of relying on expected-type inference.
 
 
 
@@ -25,18 +24,15 @@ public data FloatClass [copy] {
     case Zero(negative: bool);
 }
 
-// Runtime-carrier to proof-meaning projections. NaN payloads intentionally
-// disappear here; a raw-bit consumer needs the stronger refinement described
-// in chapter 5. These are exact compiler primitives: bare bodyless machine
-// signatures supplied by the closed catalog because this sealed toolchain
-// source declares them with exactly this path and shape. Merely naming a
-// declaration `Float::meaning32` elsewhere grants no primitive.
+// Maps runtime `f32`/`f64` values to proof-level `FloatMeaning` values.
+// NaN payloads are intentionally erased here; code that inspects raw bits
+// needs the bit-level API described in language guide chapter 5. These are
+// compiler primitives recognized by their exact path in this core module.
 machine Float::meaning32(value: f32) -> |float_meaning|::FloatMeaning;
 machine Float::meaning64(value: f64) -> |float_meaning|::FloatMeaning;
 
-// Public proof views are ordinary machines. The sealed projections remain
-// private and keep their exact artifact contract; clients receive their
-// meaning through these checked library result guarantees.
+// Public wrappers around the private `Float::meaning32` / `Float::meaning64`
+// primitives so callers can refer to a float's proof meaning in contracts.
 public machine F32::meaning(value: f32) -> |float_meaning|::FloatMeaning
 ensures |proof|::Identity::<|float_meaning|::FloatMeaning>(result, Float::meaning32(value))
 {
@@ -49,14 +45,10 @@ ensures |proof|::Identity::<|float_meaning|::FloatMeaning>(result, Float::meanin
     Float::meaning64(value)
 }
 
-// The executable, representation-free semantic definitions. These are exact
-// compiler primitives from the closed float-semantics catalog: bare bodyless
-// machine signatures supplied because this sealed toolchain source declares
-// them with exactly this path and complete signature (the `from_integer`
-// carriers are distinct catalog rows). The compiler's core implementation is
-// the current checked provider for these proof-only operations; target
-// realizations cite the same identities. Merely naming a declaration
-// `FloatSemantics::add` elsewhere grants no primitive.
+// Format-independent mathematical semantics for IEEE-754 operations.
+// These are proof-only compiler primitives recognized by their exact path and
+// signature in this core module; target implementations prove agreement with
+// these definitions.
 public machine FloatSemantics::add(
     format: |float_format|::FloatFormat,
     left: |float_meaning|::FloatMeaning,
@@ -96,8 +88,8 @@ public machine FloatSemantics::convert(
     value: |float_meaning|::FloatMeaning
 ) -> |float_meaning|::FloatMeaning;
 
-// Primitive integer carriers project to one mathematical integer before the
-// destination format performs its nearest-even landing.
+// Each integer type converts as its exact mathematical integer value before
+// rounding to nearest-even in the destination float format.
 public machine FloatSemantics::from_integer(format: |float_format|::FloatFormat, value: i8) -> |float_meaning|::FloatMeaning;
 public machine FloatSemantics::from_integer(format: |float_format|::FloatFormat, value: i16) -> |float_meaning|::FloatMeaning;
 public machine FloatSemantics::from_integer(format: |float_format|::FloatFormat, value: i32) -> |float_meaning|::FloatMeaning;
@@ -107,9 +99,9 @@ public machine FloatSemantics::from_integer(format: |float_format|::FloatFormat,
 public machine FloatSemantics::from_integer(format: |float_format|::FloatFormat, value: u32) -> |float_meaning|::FloatMeaning;
 public machine FloatSemantics::from_integer(format: |float_format|::FloatFormat, value: u64) -> |float_meaning|::FloatMeaning;
 
-// Normal-return meanings for toward-zero float-to-integer conversion. The
-// unqualified and Trapping requirements share the exact semantic value on
-// successful return; Saturating owns its total clamp/NaN-to-zero meaning.
+// Mathematical results for toward-zero float-to-integer conversion. The
+// checked and `Trapping` forms share the same result when conversion succeeds;
+// `Saturating` clamps out-of-range values and maps NaN to zero.
 public machine FloatSemantics::to_i8(value: |float_meaning|::FloatMeaning) -> i8;
 public machine FloatSemantics::to_i16(value: |float_meaning|::FloatMeaning) -> i16;
 public machine FloatSemantics::to_i32(value: |float_meaning|::FloatMeaning) -> i32;
@@ -294,13 +286,10 @@ public machine FloatSemantics::fused_multiply_add_toward_negative(
     addend: |float_meaning|::FloatMeaning
 ) -> |float_meaning|::FloatMeaning;
 
-// Primitive fixed-token identities. Selection is operand-driven and recorded
-// in checked operator evidence; the result contract is equality with the one
-// executable semantic definition above. Each is a top-level token-bearing
-// boundary signature: the fixed token after `boundary machine` identifies
-// the required operator slot, and a realizing boundary machine reaches it
-// through the ordinary exact `satisfies` relationship without redeclaring
-// the token.
+// Floating-point operator declarations. Overload resolution picks the `f32`
+// or `f64` operation from operand types, and each contract requires agreement
+// with `FloatSemantics` above. Implementations bind to these declarations via
+// `satisfies` without repeating the operator token.
 public boundary machine + Float::add(left: f32, right: f32) -> f32
 ensures
     |proof|::Identity::<|float_meaning|::FloatMeaning>(
@@ -473,9 +462,9 @@ ensures
         Float::meaning64(right)
     );
 
-// Distinct named carrier requirements. Multiply-then-add and FMA are never
-// alternative providers for one requirement, and directed modes are never an
-// ambient control-state parameter.
+// Named float operations. `multiply_then_add` and `fused_multiply_add` are
+// distinct operations (never interchangeable implementations of one another),
+// and directed rounding is always explicit rather than ambient CPU state.
 public boundary machine F32::negate(value: f32) -> f32
 ensures
     |proof|::Identity::<|float_meaning|::FloatMeaning>(
@@ -593,8 +582,9 @@ ensures
         )
     );
 
-// Destination-owned ordinary format conversions. These are total (including
-// infinities) and round nearest-even; same-format qualification remains `as`.
+// Float-to-float format conversions. Always total (including infinities and
+// NaNs) and round to nearest-even; use `as` only for domain changes on the
+// same float type.
 public boundary machine F32::from_f64(value: f64) -> f32
 ensures
     |proof|::Identity::<|float_meaning|::FloatMeaning>(
@@ -614,8 +604,7 @@ ensures
         )
     );
 
-// Integer-to-float conversion is total and rounds nearest-even. The source
-// spelling is part of the destination-owned requirement identity.
+// Total integer-to-float conversions, rounding to nearest-even.
 public boundary machine F32::from_i8(value: i8) -> f32
 ensures |proof|::Identity::<|float_meaning|::FloatMeaning>(
     Float::meaning32(result),
@@ -698,12 +687,12 @@ ensures |proof|::Identity::<|float_meaning|::FloatMeaning>(
     FloatSemantics::from_integer(|float_format|::FloatFormat::BINARY64, value)
 );
 
-// Destination-owned float-to-integer conversion. Unqualified results require
-// proof that the finite toward-zero result fits; Trapping and Saturating are
-// exact result-domain overloads. Wrapping deliberately has no declaration.
-// Trap guards are the complements of the finite toward-zero admission ranges.
-// Use minimum minus one only when representable: wider signed carriers have
-// no floating value between their minimum and the next lower integer.
+// Float-to-integer conversions (truncating toward zero). Plain return types
+// require proving the truncated value fits; `Trapping` traps on NaN or out-
+// of-range inputs; `Saturating` clamps and maps NaN to zero. `Wrapping` is
+// intentionally omitted. Lower bounds use `min - 1` only when that float is
+// representable; wider signed types have no representable float between
+// their minimum and the next lower integer.
 
 public boundary machine I8::from_f32(value: f32) -> i8
 requires
@@ -1413,10 +1402,9 @@ ensures
         )
     );
 
-// Checked software realizations that a target's declared float realization
-// table can select in place of a catalog intrinsic. Each machine proves the
-// exact canonical FloatSemantics contract of its operation and executes as an
-// ordinary checked Omega call with full calling, storage and state accounting.
+// Checked software fallbacks that a target's float table can select when no
+// hardware intrinsic is used. Each proves the same `FloatSemantics` contract
+// and runs as an ordinary checked Omega machine.
 public machine FloatSoftware::multiply_then_add_f32(
     left: f32,
     right: f32,

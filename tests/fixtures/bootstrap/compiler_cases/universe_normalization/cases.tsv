@@ -1,0 +1,13 @@
+complete-kernel-package	exit	42
+production-normalizer	exit	42
+word-limit	exit	42
+wide-limit	exit	42
+reversed-guard-and-operands	exit	42
+fallback	exit	42
+nonmaximum-limit	exit	42
+different-addend	refuse	2
+different-subtrahend	refuse	2
+inverted-guard	refuse	2
+guard-with-unrelated-alternative	refuse	2
+unsafe-subtraction-in-guard	refuse	2
+wide-subtraction-underflow	refuse	2

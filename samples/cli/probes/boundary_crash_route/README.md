@@ -1,18 +1,17 @@
 # Boundary Crash Route
 
-Depend-free compile-scope probe: boundary machines and conditional crash
-routes — the first sample declaring a `boundary machine` and satisfying
-it.
+Depend-free compile-scope probe: a boundary operator with a conditional
+crash route.
 
-- `boundary machine == Comparison::equal` overloads `==` for
-  `i32 in Compared`, the probe's own domain home (bare i32 operands would
-  join the core's primitive family), through the Comparison carrier and declares a conditional crash route:
-  `crashes Trap !(right >= 0)` — any `==` whose right operand can't be
+- The boundary trait `Comparison` declares `==` for `i32 in Compared`,
+  the probe's own domain home (bare i32 operands would join the core's
+  primitive family), with a conditional crash route:
+  `crashes? Trap !(right >= 0)` — any `==` whose right operand can't be
   proven non-negative propagates the Trap route.
-- `ComparisonProvider::equal` satisfies the boundary machine — the
-  provider is an ordinary machine bound by `satisfies`.
+- `Checked satisfies Comparison` supplies the operator, and `build.omg`
+  selects it as the provider on every target.
 - `safe` discharges the route with `requires value >= 0`; `may_crash`
-  propagates it and `wrapper` covers it by declaration.
+  publishes it with `crashes? Trap` and `wrapper` covers it by declaration.
 - The entry calls both on the dormant path (right = 0 ≥ 0).
 
 Compile-checked only (no system dependency, no ProcessExit provider):

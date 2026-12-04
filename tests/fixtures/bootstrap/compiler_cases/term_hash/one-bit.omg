@@ -1,0 +1,1 @@
+machine intersect(a:u1,b:u1)->u1 {a & b} machine combine(a:u1,b:u1)->u1 {a | b} machine exclusive(a:u1,b:u1)->u1 {a ^ b} machine main()->u8 {match intersect(1,1)==1u1 && combine(1,1)==1u1 && exclusive(1,1)==0u1 {true->42,_->7}}

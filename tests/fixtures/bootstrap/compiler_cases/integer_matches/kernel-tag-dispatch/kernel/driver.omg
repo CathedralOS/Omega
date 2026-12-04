@@ -1,0 +1,15 @@
+use term.omg;
+use whnf.omg;
+
+machine main() -> u8 terminates? {
+    match |term|::term_subterm_count(3) == 2u32
+        && |term|::term_subterm_count(13) == 4u32
+        && |term|::term_subterm_count(24) == 3u32
+        && |term|::term_subterm_count(255) == 0u32
+        && |whnf|::whnf_focus_slot(5) == 0u8
+        && |whnf|::whnf_focus_slot(13) == 3u8
+        && |whnf|::whnf_focus_slot(0) == 255u8 {
+        true -> 42,
+        _ -> 7
+    }
+}

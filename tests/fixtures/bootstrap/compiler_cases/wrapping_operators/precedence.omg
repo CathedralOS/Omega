@@ -1,0 +1,1 @@
+machine main()->u8{10u8 +% 16u8 *% 2u8}

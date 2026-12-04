@@ -66,7 +66,18 @@ impl PolicySource<'_> {
             .map(|service| declarations.surface_service_name(*service))
             .collect::<Result<Vec<_>, _>>()?;
         surface_reach.sort_unstable();
-        let ceiling_matches = surface_reach == method.service_reach;
+        // A generic method's schema names its reach over the method's own
+        // parameters. The checked instance reaches that row at its arguments.
+        let ceiling_matches = match source_compiler::representations::source_state::service_declarations::projection::closed_requirement_service_reach_names(
+            self.typed(),
+            signature.symbol,
+        ) {
+            Some(names) => {
+                let (declared, applied) = names.map_err(unavailable)?;
+                declared == method.service_reach && applied == surface_reach
+            }
+            None => surface_reach == method.service_reach,
+        };
 
         let invocation_contract = declarations
             .accepted

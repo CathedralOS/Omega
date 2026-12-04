@@ -121,17 +121,13 @@ ensures |proof|::Identity::<|nat|::Nat>(
     sample_within_reflexive(q, |nat|::four(), n);
 }
 
-// Constructive Cauchy obligations over core Rat's division-free metric.
+// Constructive Cauchy convergence predicates over `Rat`'s division-free metric.
 //
-// Quantification uses Omega's ordinary theorem-machine rule: `precision`,
-// `left_index`, and `right_index` are arbitrary symbolic inputs. A modulus is
-// a static machine, so no callable value or proof object exists at runtime.
-// Each selected generator and modulus must publish unconditional termination;
-// a predicate cannot assign a mathematical value to a partial invocation.
-// `cauchy_at == Zero` is the point obligation after both indices have reached
-// that modulus. `converges_together_at == Zero` is the heterogeneous twin for
-// two generators and is the atom from which the Real quotient relation will
-// be built.
+// `precision`, `left_index`, and `right_index` are symbolic proof inputs, and
+// generators and moduli are compile-time machines that must terminate.
+// `cauchy_at == Zero` states that two samples past the modulus lie within
+// `1/precision`; `converges_together_at == Zero` states the same bound
+// between two sequences and forms the basis for `Real` equality.
 
 data RationalSequence = machine(index: |nat|::Nat) -> |rat|::Rat;
 data CauchyModulus = machine(precision: |nat|::Nat) -> |nat|::Nat;
@@ -216,11 +212,10 @@ ensures
     |rat|::rat_close_symmetric(left, right, precision);
 }
 
-// Pointwise transitivity consumes the doubled-precision Left~Middle and
-// Middle~Right obligations at one shared middle index.  All quantifier-side
-// admissibility remains explicit: both precision levels, every modulus
-// threshold used by either premise or conclusion, and positivity of the
-// actual middle sample's denominator are ordinary requires facts.
+// Pointwise transitivity combining doubled-precision `Left ~ Middle` and
+// `Middle ~ Right` bounds at a shared middle index. Both precisions, modulus
+// thresholds, and positivity of the middle sample's denominator are explicit
+// preconditions.
 machine converges_together_at_triangle_split<
     const Left: RationalSequence,
     const Middle: RationalSequence,
@@ -285,15 +280,11 @@ ensures
     |rat|::rat_close_triangle_split(left, middle, right, precision);
 }
 
-// HETEROGENEOUS MODULUS COMPOSITION.  `converges_together_at_triangle_split`
-// transports closeness across one shared modulus; the quotient relation's
-// transitivity instead has to compose two independent witnesses: Left~Middle
-// certified by LeftModulus and Middle~Right by RightModulus.  The composed
-// modulus for a requested precision is the doubled-precision maximum
-// `nat_max(LeftModulus(2e), RightModulus(2e))` -- beyond it, both premises hold
-// at 2e and the rational triangle law closes the gap at e.  A machine-level
-// combinator keeps the composed modulus a static machine, so it occupies a
-// typed static callable binder exactly like an atomic modulus.
+// Composes two independent convergence moduli `LeftModulus` and
+// `RightModulus` into `nat_max(LeftModulus(2e), RightModulus(2e))` so that
+// beyond the combined threshold both `Left ~ Middle` and `Middle ~ Right`
+// hold at precision `2e`, giving `Left ~ Right` at precision `e` by the
+// triangle inequality.
 machine doubled_nat_max_modulus<const FirstModulus: CauchyModulus, const SecondModulus: CauchyModulus>(
     precision: |nat|::Nat
 ) -> |nat|::Nat
@@ -304,11 +295,8 @@ machine doubled_nat_max_modulus<const FirstModulus: CauchyModulus, const SecondM
     transition { _ -> (|nat_metric|::nat_max(first_threshold, second_threshold)) }
 }
 
-// Threshold transfer for the composed modulus: an index that has crossed both
-// doubled-precision thresholds has crossed their nat_max.  This discharges the
-// composed-modulus admissibility facts of the heterogeneous transitivity
-// theorem from the per-modulus premises' thresholds: the caller supplies both
-// premise thresholds at 2e and receives the composed threshold at e.
+// Shows that an index past both `LeftModulus(2e)` and `RightModulus(2e)` is
+// past `doubled_nat_max_modulus(e)`.
 machine doubled_nat_max_threshold<
     const FirstModulus: CauchyModulus,
     const SecondModulus: CauchyModulus
@@ -347,7 +335,6 @@ ensures
     );
 }
 
-// Heterogeneous transitivity, `converges_together_at_composed`, is not yet
-// provided here. The threshold lemma above supplies its composed-modulus
-// admissibility; a future theorem must still cite the rational triangle law
-// with both independent doubled-precision premises.
+// Note: `converges_together_at_composed` (combining the threshold lemma
+// above with the rational triangle inequality for two independent moduli) is
+// not yet implemented.

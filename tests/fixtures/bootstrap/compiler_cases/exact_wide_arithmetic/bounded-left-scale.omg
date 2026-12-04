@@ -1,0 +1,2 @@
+public machine calculate(n:u32)->u32 requires n<=21 { 2*n }
+    machine main()->u8 {match calculate(21)==42 { true -> 42, _ -> 1 } }

@@ -1,0 +1,1 @@
+use part1.omg; machine main()->u8 reaches |part1|::Device {|part1|::start()}

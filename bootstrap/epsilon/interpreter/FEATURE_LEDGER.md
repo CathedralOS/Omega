@@ -1,64 +1,59 @@
 # Epsilon feature ledger
 
-Epsilon is justified by the smallest robust surface needed to author the
-Epsilon-written full Omega compiler source closure `D` and execute it with the
-Delta-written Epsilon evaluator.
+Epsilon exists to provide the smallest solid language needed to write the full
+Omega compiler closure `D` and run it in the Delta-written Epsilon evaluator.
 
-[`../LANGUAGE.md`](../LANGUAGE.md) is the normative Epsilon v1 contract.
-This ledger is rationale and change control, not a second specification or a
-vote by historical samples. A future facility belongs to Epsilon only when at
-least one of these holds and the normative contract is revised explicitly:
+[`../LANGUAGE.md`](../LANGUAGE.md) is the canonical Epsilon v1 specification.
+This file records feature rationale and change control; it is neither a second
+spec nor a vote by old samples. Add a feature to Epsilon only by explicitly
+revising the spec when at least one of these holds:
 
-1. the Epsilon-written Omega compiler closure `D` requires it;
-2. implementing or compiling `D` coherently requires it;
-3. it materially reduces total implementation or assurance cost without
-   weakening deterministic failure, resource, or safety behavior.
+1. the Epsilon-written Omega compiler closure `D` needs it;
+2. implementing or compiling `D` cleanly needs it;
+3. it substantially cuts total implementation or audit cost without weakening
+   deterministic failure, resource, or safety guarantees.
 
 ## Retained baseline
 
 - deterministic byte input and artifact/diagnostic output;
-- explicit process termination and failure;
-- finite nominal data, sums, records, arrays, and bounded views, including the
-  allocation-free adapter from a place-valued fixed array to its full
-  immutable view;
-- zero-field records and positive fixed-array lengths with target capacity kept
-  outside language validity;
-- profile-owned static-storage refusal with an exact-or-bounded canonical
-  witness rather than target-dependent type validity or arbitrary-precision
-  source arithmetic;
+- explicit process exit and trap failure;
+- finite nominal data, sums, records, fixed arrays, and bounded views, including
+  zero-copy conversion from a place-valued fixed array to its full immutable
+  view;
+- zero-field records and positive fixed-array lengths, keeping target memory
+  limits separate from language validity;
+- profile-owned static-storage refusal with an exact or bounded test value
+  instead of target-dependent type validity or arbitrary-precision source math;
 - checked integer arithmetic sufficient for compiler indexing and layout;
 - deterministic control flow, calls, and recursion with five locally checked
   block-exit effects, no reachability-dependent validity, and explicit resource
-  ceilings;
-- free machines plus owner-qualified data methods whose mandatory first input
+  limits;
+- free machines and owner-qualified data methods whose required first parameter
   is the owning mutable instance; reserved `self` is that ordinary receiver
-  binding, not a second value model or an owner-qualified static facility;
-- enough source custody to consume the exact package-resolved closure `D`;
-- deterministic execution under the selected evaluator profile.
+  binding, not a separate value model or static method mechanism;
+- source handling sufficient to consume the package-resolved closure `D`;
+- deterministic execution under the chosen evaluator profile.
 
 ## Not implied
 
-Implementing an Omega operation does not automatically add the corresponding
-surface to Epsilon. Private paired-word arithmetic, layout records, checked
-indexes, or provider tables may remain implementation techniques. Epsilon does
-not acquire Omega's proof language, dependent authoring surface, general
-boundary-trait system, package model, optimizer, or runtime merely because the
-compiler it produces implements those facilities for Omega programs. Epsilon's
-closed `boundary trait Console` spelling denotes only the four sealed byte-I/O
-operations fixed by its own contract.
+Supporting an Omega feature in the compiler does not add that feature to
+Epsilon. Helper techniques like paired-word math, layout records, checked
+indexes, or provider tables can stay private implementation code. Epsilon does
+not inherit Omega's proof language, dependent types, general boundary traits,
+package system, optimizer, or runtime just because `D` compiles them for Omega.
+Epsilon's closed `boundary trait Console` covers only the four fixed byte-I/O
+operations in its spec.
 
 ## Decision method
 
-For each candidate:
+For every proposed feature:
 
-- cite the exact canonical compiler or `C` use;
-- compare a Epsilon-language facility with a private implementation technique;
-- state resource and rejection behavior;
-- retain lower-rung meaning and mutation controls;
-- remove the candidate when the motivating source disappears.
+- cite the exact canonical compiler or `C` call site that needs it;
+- compare adding an Epsilon language feature against a private helper;
+- specify its resource limits and rejection errors;
+- keep lower-stage semantics and mutation tests intact;
+- remove the feature if its motivating code is removed.
 
-The former Epsilon-to-Delta bridge and versioned native-publication matrix are
-deleted. New progress is measured against the
-Delta-written Epsilon evaluator, exact closure `D`, and Omega's
-`alpha_bootstrap` product edge—not a growing sequence of private snapshot
-formats.
+The old Epsilon-to-Delta bridge and versioned native-publication matrix are
+gone. Measure progress against the Delta-written Epsilon evaluator, exact
+closure `D`, and Omega's `alpha_bootstrap` target—not private snapshot formats.

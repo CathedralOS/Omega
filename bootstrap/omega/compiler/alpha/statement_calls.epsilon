@@ -1,0 +1,17 @@
+// Both state statements and transition arms emit the destination retained
+// during checking. The enclosing statement sequence advances after the call.
+machine OmegaScalarCompiler::emit_checked_statement_call(@mutable self, statement: i32) -> i32 {
+    let call: OmegaCallStatementSyntax = self.parser.call_statements[self.parser.statements[statement].item_index];
+    let callee: i32 = self.call_targets[statement];
+    transition callee == -100 {
+        true -> return self.emit_io_out_set(call.first_argument)
+        _ -> service(callee, call)
+    }
+    machine service(callee: i32, call: OmegaCallStatementSyntax) {
+        transition callee == -101 {
+            true -> return (self.emit_value(self.parser.call_arguments[call.first_argument]) == 1) &&
+                (self.tape.emit_r(18, 0) == 1)
+            _ -> return self.emit_value_call(callee, call.first_argument, call.argument_count)
+        }
+    }
+}

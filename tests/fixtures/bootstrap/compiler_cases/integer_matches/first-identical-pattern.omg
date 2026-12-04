@@ -1,0 +1,1 @@
+machine main()->u8 {match 7u8 {7->42,7->3,_->4}}

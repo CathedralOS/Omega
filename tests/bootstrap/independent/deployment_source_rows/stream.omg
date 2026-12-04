@@ -1,0 +1,61 @@
+use {system}/console.omg;
+use {wire}/codec.omg;
+use {system}/stderr.omg;
+use {omega}/language/core/never.omg;
+use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/process_exit.omg;
+
+public machine reject(message: @[u8]) -> |never|::Never
+reaches |process|::StandardError + |process_exit|::ProcessExit {
+    |stderr|::ErrorConsole::write_line(message);
+    |process_exit|::ProcessExit::exit_process(1)
+}
+
+machine byte() -> u8 blocks? terminates?
+reaches |process|::StandardInput + |process|::StandardError + |process_exit|::ProcessExit {
+    let next: |console|::ByteRead = blocks? |console|::Console::read_byte();
+    transition next {
+        |console|::ByteRead::Byte { value } -> value as u8,
+        |console|::ByteRead::Eof -> reject("truncated source request"),
+        |console|::ByteRead::Error -> reject("source request read failed")
+    }
+}
+
+public machine word() -> u32 blocks? terminates?
+reaches |process|::StandardInput + |process|::StandardError + |process_exit|::ProcessExit {
+    let a: u8 = blocks? byte();
+    let b: u8 = blocks? byte();
+    let c: u8 = blocks? byte();
+    let d: u8 = blocks? byte();
+    |codec|::u32_from_le_bytes(a, b, c, d)
+}
+
+public machine skip(count: u32) blocks? terminates?
+reaches |process|::StandardInput + |process|::StandardError + |process_exit|::ProcessExit {
+    transition { _ -> blocks? scan(count) }
+    machine scan(remaining: u32) blocks? terminates? {
+        transition remaining > 0u32 { true -> blocks? next(remaining), _ -> done() }
+    }
+    machine next(remaining: u32) requires remaining > 0u32 blocks? terminates? {
+        _ = blocks? byte();
+        transition { _ -> blocks? scan(remaining - 1u32) }
+    }
+    machine done() {}
+}
+
+public machine finish() blocks? terminates?
+reaches |process|::StandardInput + |process|::StandardError + |process_exit|::ProcessExit {
+    let next: |console|::ByteRead = blocks? |console|::Console::read_byte();
+    transition next {
+        |console|::ByteRead::Eof -> done(),
+        _ -> reject("deployment frame length differs from its header")
+    }
+    machine done() {}
+}
+
+public machine emit(word: u32) reaches |process|::StandardOutput {
+    |console|::Console::write_byte((word & 255u32) as i32);
+    |console|::Console::write_byte(((word >> 8u32) & 255u32) as i32);
+    |console|::Console::write_byte(((word >> 16u32) & 255u32) as i32);
+    |console|::Console::write_byte((word >> 24u32) as i32);
+}

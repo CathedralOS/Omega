@@ -1,0 +1,15 @@
+machine add_digit(value: u32, digit: u8) -> u32
+requires digit <= 9
+{
+    transition value <= 429496720 {
+        true -> (digit as u32) + 10 * value,
+        _ -> 0
+    }
+}
+
+machine main() -> u8 {
+    match add_digit(429496720, 5) == 4294967205 {
+        true -> 42,
+        _ -> 1
+    }
+}

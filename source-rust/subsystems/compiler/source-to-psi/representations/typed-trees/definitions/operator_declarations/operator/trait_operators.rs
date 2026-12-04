@@ -399,3 +399,59 @@ pub(crate) fn abstract_requirement_may_have_operator_bound(
     }
     false
 }
+
+/// A token-bearing requirement of a non-generic boundary trait names the
+/// operator slot its Build-selected provider supplies (expressions.md,
+/// "Executable supply"). Like a named call `Trait::member(...)`, the operator
+/// selects the requirement itself; provider planning binds the realization.
+pub fn boundary_trait_operator_requirements<'program>(
+    program: &'program TypedTrees,
+    spelling: OperatorSpelling,
+    operand_types: &[Option<TypeReferenceHandle>],
+    use_site: source_text::SourceSpan,
+) -> Vec<&'program crate::source_state::signature::StateSignature> {
+    use crate::source_state::trait_definition::AppliedTraitScope;
+    program
+        .traits()
+        .iter()
+        .filter(|declaration| {
+            declaration.is_boundary
+                && program.trait_type_parameters(declaration).is_empty()
+                && boundary_trait_visible(program, declaration, use_site)
+        })
+        .flat_map(|declaration| {
+            program
+                .trait_machine_signatures(declaration)
+                .iter()
+                .filter(move |requirement| {
+                    requirement.spelling == Some(spelling)
+                        && program
+                            .state_signature_type_parameters(requirement)
+                            .is_empty()
+                        && trait_operator_operand_bindings(
+                            program,
+                            &AppliedTraitScope::abstract_scope(declaration),
+                            requirement,
+                            operand_types,
+                        )
+                        .is_some()
+                })
+        })
+        .collect()
+}
+
+fn boundary_trait_visible(
+    program: &TypedTrees,
+    declaration: &crate::source_state::trait_definition::TraitDefinition,
+    use_site: source_text::SourceSpan,
+) -> bool {
+    let provenance = program
+        .symbols
+        .symbol_provenance_source_span(declaration.symbol);
+    (declaration.is_public
+        || provenance
+            .is_none_or(|provenance| program.symbols.same_source_package(use_site, provenance)))
+        && program
+            .symbols
+            .source_reference_can_see_symbol(use_site, declaration.symbol)
+}

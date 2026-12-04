@@ -1,0 +1,1 @@
+public machine bounded()->u8 ensures result <= 42 { 42 }

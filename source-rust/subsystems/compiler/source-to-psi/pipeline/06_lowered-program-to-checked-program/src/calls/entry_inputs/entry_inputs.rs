@@ -10,9 +10,10 @@ it to the same prover and kernel as an authored requirement. Describing an
 arrival is inference, never evidence: the final discharge checks all calls,
 body operations and joins before anything can be accepted.
 
-Only facts about exact actuals cross here. Scalar inputs and the current
-values of fields under structural inputs have names in the callee, and so
-does the case a sum input holds when the callee's entry names it. A written
+Only facts about exact actuals cross here. Scalar inputs, the scalar a
+reference such as `@i64` refers to, and the current values of fields under
+structural inputs have names in the callee, and so does the case a sum input
+holds when the callee's entry names it. A written
 boundary stops caller inference, while its own declared facts can justify calls
 within its body.
 */
@@ -270,7 +271,6 @@ fn seed_arrival_values(
     seeds: &mut Vec<ValueId>,
     actuals: &[ValueId],
     fields: &[(ScalarTerm, ScalarTerm)],
-    extra_seeds: &[ValueId],
     heads: &[(BlockId, MachineId, Vec<(ScalarTerm, ValueId)>)],
 ) {
     seeds.clear();
@@ -281,7 +281,6 @@ fn seed_arrival_values(
             true
         });
     }
-    seeds.extend_from_slice(extra_seeds);
     for (_, _, names) in heads {
         seeds.extend(names.iter().map(|(_, value)| *value));
     }
@@ -393,14 +392,8 @@ fn describe_arrivals<'calls>(
             terminal_check_tables::row(machines, callee, id, Construct::Machine)?,
             &target.structural_parameters,
         )?;
-        let (field_crossings, extra_seeds) = fields.observations().field_crossings_with_seeds();
-        seed_arrival_values(
-            &mut seed_values,
-            actuals,
-            &field_crossings,
-            &extra_seeds,
-            &heads,
-        );
+        let field_crossings = fields.observations().field_crossings();
+        seed_arrival_values(&mut seed_values, actuals, &field_crossings, &heads);
         let known = known_at_indexed(
             tables,
             graph,
@@ -462,14 +455,8 @@ fn describe_arrivals<'calls>(
             terminal_check_tables::row(machines, callee, id, Construct::Machine)?,
             &target.structural_parameters,
         )?;
-        let (field_crossings, extra_seeds) = fields.observations().field_crossings_with_seeds();
-        seed_arrival_values(
-            &mut seed_values,
-            &actuals,
-            &field_crossings,
-            &extra_seeds,
-            &heads,
-        );
+        let field_crossings = fields.observations().field_crossings();
+        seed_arrival_values(&mut seed_values, &actuals, &field_crossings, &heads);
         let known = known_at_indexed(
             tables,
             graph,

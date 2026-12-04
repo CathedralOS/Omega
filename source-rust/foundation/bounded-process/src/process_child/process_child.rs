@@ -223,6 +223,9 @@ impl BoundedProcessChild {
             let status = self.child.try_wait_primary()?;
             if let Some(status) = status {
                 self.status = Some(status);
+                if self.observe_resources && self.resource_usage.is_none() {
+                    self.resource_usage = Some(self.child.resource_usage());
+                }
             }
             Ok(status)
         }
@@ -233,6 +236,10 @@ impl BoundedProcessChild {
     pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
         if self.observe_resources {
             if let Some(status) = self.status {
+                #[cfg(windows)]
+                if self.resource_usage.is_none() {
+                    self.resource_usage = Some(self.child.resource_usage());
+                }
                 return Ok(Some(status));
             }
             #[cfg(unix)]

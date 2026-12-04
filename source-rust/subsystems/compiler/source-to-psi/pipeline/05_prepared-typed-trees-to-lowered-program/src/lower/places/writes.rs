@@ -321,11 +321,23 @@ impl<'a> Lowering<'a> {
             memberships,
             source,
         )?;
-        let suffix = steps[position + 1..].to_vec();
-        for step in &suffix {
+        // The rest of the path now starts at the captured element, so a
+        // later index names its collection beneath that element.
+        let mut suffix = steps[position + 1..].to_vec();
+        for step in &mut suffix {
+            if let Step::Index {
+                collection_place, ..
+            } = step
+            {
+                *collection_place = exact;
+            }
             exact = self.step(exact, *step)?;
         }
-        Ok((captured, suffix, exact))
+        // The captured element can hold another view that the rest of the
+        // path indexes, as `partitions[selected].records[position]` does.
+        // An inner view needs its own captured descriptor, so capture its
+        // element the same way, from the element just captured.
+        self.capture_view_element(captured, suffix, exact, access, source)
     }
 
     /// The jump reborrows the same storage with the permission of the actual

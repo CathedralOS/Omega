@@ -11,21 +11,21 @@ use {omega}/language/core/process_exit.omg;
 use {omega}/language/core/time_authority.omg as time;
 use {omega}/language/core/unsafe.omg as trust;
 
-// Explicit application-owned macOS window state and stateless operations.
-// Named provider maps select these machines; selection creates no hidden state.
-// Cocoa calls use the raw Objective-C/Core Graphics seams below. Window owns
-// the persistent handles; each invocation keeps scratch in ordinary locals.
-// The Win32-shaped geometry keeps the samples' existing client-area sizes:
-// create subtracts 16/39 from outer dimensions, while blit stretches 64x64 pixels.
-// Class/style inputs do not select Cocoa classes or grant foreign authority.
+// Application-owned macOS window state and Cocoa/CoreGraphics wrappers.
+// `Window` holds the live Cocoa handles; each operation keeps temporary values
+// in local variables with no hidden global state.
+// Window geometry matches the Win32 sample conventions: `macos_window_create`
+// subtracts 16/39 from outer dimensions to get the client area, and blitting
+// stretches 64x64 pixel buffers. `class_name` and `style` are ignored and do
+// not select Cocoa classes or grant extra privileges.
 
 
 public domain [u8]::CString
 requires
     |bytes|::no_nul(@self[..]);
 
-// AppKit must be loaded before looking up Cocoa classes through libobjc.
-// The explicit import owns that dependency; class names do not select libraries.
+// Explicit import so AppKit is loaded before looking up Cocoa classes through
+// `libobjc`; class names do not dynamically load frameworks.
 public boundary trait AppKit {
     machine load() -> bool
     reaches
@@ -38,8 +38,8 @@ public boundary trait AppKit {
 ;
 }
 
-// The Objective-C runtime seam (libobjc). Human method names stay here;
-// the exact native symbol locators belong to the SDK Build.
+// Objective-C runtime (`libobjc`) calls. Native symbol bindings live in
+// `system/build.omg`.
 public boundary trait ObjectiveC {
     machine get_class(name: @[u8; 256]) -> u64
     requires name[255] == 0
@@ -111,9 +111,9 @@ public boundary trait ObjectiveC {
         |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput +
         |process|::StandardOutput + |process_exit|::ProcessExit
 ;
-    // RUNTIME byte-buffer string arg (`initWithUTF8String:` over the samples'
-    // title bytes). The complete borrowed extent includes its terminating NUL. Earlier NULs
-    // remain legal: the foreign call observes the prefix before the first one.
+    // Pass a NUL-terminated UTF-8 byte buffer (such as `initWithUTF8String:`
+    // for window titles). Earlier embedded NUL bytes are allowed; Objective-C
+    // reads up to the first NUL.
     machine send_byte_string<const Count: u64>(recv: u64, sel: u64, text: @[u8; Count]) -> u64
     requires Count > 0
     requires text[Count - 1] == 0
@@ -134,10 +134,10 @@ public boundary trait ObjectiveC {
         |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput +
         |process|::StandardOutput + |process_exit|::ProcessExit
 ;
-    // Autorelease-pool scope (objc_autoreleasePoolPush/Pop). The event pump runs
-    // outside any Cocoa-managed pool, so dequeued autoreleased NSEvents would
-    // leak every frame without one. `pool_pop` is a void C call; the u64 result
-    // is scratch.
+    // Autorelease pool (`objc_autoreleasePoolPush` / `objc_autoreleasePoolPop`).
+    // The event loop runs outside any Cocoa-managed pool, so dequeued
+    // autoreleased `NSEvent` objects would leak every frame without one.
+    // `pool_pop` is void in C; its `u64` return value is unused.
     machine pool_push() -> u64 reaches none;
     machine pool_pop(pool: u64) -> u64
     reaches
@@ -150,21 +150,20 @@ public boundary trait ObjectiveC {
 ;
 }
 
-// The Core Graphics seam (CoreGraphics framework) for the framebuffer blit.
+// CoreGraphics framework calls for framebuffer blitting and keyboard state.
 public boundary trait CoreGraphics {
     machine color_space_rgb() -> u64 reaches none;
     machine color_space_release(space: u64) reaches none;
-    // `CGEventSourceKeyState(state_id, keycode) -> bool` — is a physical key down?
-    // The macOS backing for `Input.key_state` (see macos_key_state below).
+    // `CGEventSourceKeyState(state_id, keycode) -> bool`: check whether a
+    // physical key is down (backs `macos_key_state` below).
     machine event_source_key_state(state_id: u64, keycode: u64) -> u64
     reaches |presentation|::GlobalInputObservation
 ;
 }
 
-// Objective-C reads a class or selector name up to its NUL. Each name is
-// copied into a terminated 256-byte buffer, the one extent the leaves accept,
-// so a leaf never reads past storage it was lent. A name that does not fit
-// looks up nothing and gives 0, which Objective-C uses for "no such name".
+// Look up an Objective-C class by copying `name` into a NUL-terminated
+// 256-byte buffer so `objc_getClass` never reads past the buffer. Returns 0 if
+// `name` does not fit or the class does not exist.
 machine macos_objc_class(name: @[u8]) -> u64
 reaches
     |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
@@ -189,7 +188,8 @@ reaches none
     transition fits { true -> ObjectiveC::register_selector(@terminated), _ -> (0) }
 }
 
-// Affine owned handle set. Close consumes it; loans do not transfer ownership.
+// Owned macOS window handles. `macos_window_close` consumes `Window`; borrows
+// do not transfer ownership.
 public data Window {
     window: u64;
     view: u64;
@@ -206,9 +206,8 @@ public data Window {
     ksel: u64;
     pool: u64;
 }
-// Title borrows the complete live NUL-terminated UTF-8 buffer, matching
-// ObjectiveC::send_byte_string. NSString copies it before this call returns;
-// Window retains no title loan. The buffer length is not a window API limit.
+// `title` borrows a NUL-terminated UTF-8 buffer of any non-zero length.
+// `NSString` copies the text before this returns, so `Window` keeps no borrow.
 public machine macos_window_create<const Count: u64>(class_name: [u8; 7], title: @[u8; Count], style: u32, x: i32, y: i32, width: i32, height: i32) -> Window
 requires Count > 0
 requires title[Count - 1] == 0

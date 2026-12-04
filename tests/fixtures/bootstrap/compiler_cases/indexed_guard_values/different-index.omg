@@ -1,0 +1,9 @@
+data Table {map:[u32;4];other:[u32;4];values:[u8;3];}
+        machine found(table:@Table,i:u32,j:u32)->bool requires i<4,j<4 {
+            table.map[j]<3 && table.values[table.map[i]]==42
+        }
+        machine main()->u8 {
+            let mutable table:Table;
+            table.map[1]=2;table.values[2]=42;
+            match found(@table,1,0) {true->42,_->7}
+        }

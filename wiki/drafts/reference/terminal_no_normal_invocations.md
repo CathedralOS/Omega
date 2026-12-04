@@ -1,29 +1,28 @@
 # Ordinary invocations without normal completion
 
-An ordinary call whose selected checked body has no normal completion still
-performs ordinary invocation entry. `InvokeNoNormal` retains the exact callee,
-scalar and erased actuals, structural arguments, input claim transfers,
-requirement obligations and crash continuations. Its edge has an invocation
-identity distinct from operation identities and external completion identities.
-The canonical reader reconstructs the selected callee's control graph; a
-returning, absent or ambiguous callee cannot justify this terminator.
+An ordinary call whose callee never returns normally still runs normal call
+entry. `InvokeNoNormal` records the exact callee, scalar and erased arguments,
+structural arguments, ownership transfers, requirement checks, and crash
+continuations, with its own invocation ID distinct from operation and
+external-completion IDs. The canonical reader reconstructs the callee's control
+graph and rejects this terminator if the callee can return normally, is missing,
+or is ambiguous.
 
-The caller remains suspended in its activation. This edge introduces no result,
-normal successor, normal cleanup, restored-loan receipt or abandonment
-permission. Callee crashes follow the retained crash routes. Absence of a normal
-return does not prove termination or authorize disposal of the caller's remaining
-resources. The callee's declared result and physical calling convention remain
-intact, including hidden result storage where its ABI requires it; the caller
-publishes no semantic result from that storage. An interpreter observing an
-unexpected normal return refuses the malformed execution.
+The caller stays paused in its activation. This edge produces no return value,
+normal successor, normal cleanup, loan restoration, or permission to abandon
+resources; callee crashes follow the recorded crash edges. Never returning
+normally neither proves termination nor lets the caller drop remaining live
+resources. The callee keeps its declared return type and ABI — including any
+hidden return buffer — though the caller never reads a semantic result from it.
+If the interpreter ever sees a normal return here, it rejects the run as
+malformed.
 
-This is an implementation note for the reference producer. The accepted
+This implementation note covers the reference compiler. The ratified
 [call and outcome contract](../../spec/terminal-psi/calls_and_outcomes.md)
-governs ordinary invocation, absence of a crash result, caller suspension and
-retained custody. This representation preserves those rules; it adds no source
-completion promise or authority.
+governs call entry, crash handling, caller suspension, and resource ownership;
+this terminator preserves those rules without adding any new source promise.
 
-The owning representation is
-[Terminal control flow](../../../omega-rust/psi/compilation/representations/terminal-psi/src/terminal_module/control_flow/termination.rs).
-Its canonical wire marker is documented in
+The type lives in
+[Terminal control flow](../../../omega-rust/psi/compilation/representations/terminal-psi/src/terminal_module/control_flow/termination.rs),
+with its wire tag in
 [encoding](../../../source-rust/subsystems/compiler/psi/artifact/wire/encoding.md).

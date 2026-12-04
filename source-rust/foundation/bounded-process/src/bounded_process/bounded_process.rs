@@ -33,6 +33,7 @@ pub(crate) use budget::BoundedCaptureBudgetExceeded;
 pub(crate) use capture_contract::BoundedProcessStream;
 pub use capture_contract::{
     BoundedCaptureLimits, BoundedProcessInput, BoundedProcessOutput, BoundedProcessRunError,
+    BoundedProcessTruncatedOutput,
 };
 use std::io::{Read, Write};
 use std::process::ChildStdin;
@@ -40,7 +41,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Instant;
 
 enum StreamCaptureResult {
-    Complete(Vec<u8>),
+    Complete { bytes: Vec<u8>, truncated: bool },
     Overflow,
     AggregateOverflow(BoundedCaptureBudgetExceeded),
     Failed(String),
@@ -77,13 +78,57 @@ pub fn run_bounded_process(
     capture_child(child, input, limits, captured_output_budget, started)
 }
 
+/// Run a bounded child capturing up to `limits.stdout_bytes` and
+/// `limits.stderr_bytes` per stream. Excess output is drained and discarded
+/// (bounded by `captured_output_budget` as a drain safety cap) rather than
+/// failing with `OutputOverflow`, reporting `stdout_truncated` /
+/// `stderr_truncated` and wall-clock `elapsed` alongside OS resource usage.
+pub fn run_bounded_process_truncating(
+    mut prepared: BoundedProcessPrepared,
+    input: BoundedProcessInput,
+    limits: BoundedCaptureLimits,
+    drain_budget: BoundedCaptureBudget,
+) -> Result<BoundedProcessTruncatedOutput, BoundedProcessRunError> {
+    validate_limits(limits)?;
+    let started = Instant::now();
+    let input_is_piped = !matches!(&input, BoundedProcessInput::Null);
+    if input_is_piped {
+        prepared.stdin_piped();
+    } else {
+        prepared.stdin_null();
+    }
+    prepared.stdout_piped().stderr_piped().observe_resources();
+
+    let child = BoundedProcessChild::spawn(prepared)
+        .map_err(|error| BoundedProcessRunError::Spawn(error.to_string()))?;
+    capture_child_inner(child, input, limits, drain_budget, started, true)
+}
+
 pub fn capture_child(
-    mut child: BoundedProcessChild,
+    child: BoundedProcessChild,
     input: BoundedProcessInput,
     limits: BoundedCaptureLimits,
     captured_output_budget: BoundedCaptureBudget,
     started: Instant,
 ) -> Result<BoundedProcessOutput, BoundedProcessRunError> {
+    let output = capture_child_inner(child, input, limits, captured_output_budget, started, false)?;
+    Ok(BoundedProcessOutput {
+        status: output.status,
+        stdout: output.stdout,
+        stderr: output.stderr,
+        resource_usage: output.resource_usage,
+        limits_reached: output.limits_reached,
+    })
+}
+
+fn capture_child_inner(
+    mut child: BoundedProcessChild,
+    input: BoundedProcessInput,
+    limits: BoundedCaptureLimits,
+    captured_output_budget: BoundedCaptureBudget,
+    started: Instant,
+    truncate: bool,
+) -> Result<BoundedProcessTruncatedOutput, BoundedProcessRunError> {
     validate_limits(limits)?;
     let deadline = started.checked_add(limits.timeout).unwrap_or(started);
     let cleanup_reserve = limits.cleanup_timeout.min(limits.timeout / 4);
@@ -109,6 +154,7 @@ pub fn capture_child(
             BoundedProcessStream::Stdout,
             limits.stdout_bytes,
             captured_output_budget.clone(),
+            truncate,
             &sender,
         ),
         "stdout capture",
@@ -122,6 +168,7 @@ pub fn capture_child(
             BoundedProcessStream::Stderr,
             limits.stderr_bytes,
             captured_output_budget,
+            truncate,
             &sender,
         ),
         "stderr capture",
@@ -147,8 +194,8 @@ pub fn capture_child(
     }
 
     let mut status_complete = false;
-    let mut stdout = None;
-    let mut stderr = None;
+    let mut stdout: Option<(Vec<u8>, bool)> = None;
+    let mut stderr: Option<(Vec<u8>, bool)> = None;
     let mut input_complete = !input_is_piped;
     loop {
         if Instant::now() >= deadline {
@@ -172,17 +219,21 @@ pub fn capture_child(
             && input_complete
             && let (Some(stdout), Some(stderr)) = (&mut stdout, &mut stderr)
         {
-            let stdout = std::mem::take(stdout);
-            let stderr = std::mem::take(stderr);
+            let (stdout, stdout_truncated) = std::mem::take(stdout);
+            let (stderr, stderr_truncated) = std::mem::take(stderr);
+            let elapsed = started.elapsed();
             let completion = child
                 .finish()
                 .map_err(|error| BoundedProcessRunError::Finalize(error.to_string()))?;
-            return Ok(BoundedProcessOutput {
+            return Ok(BoundedProcessTruncatedOutput {
                 status: completion.status(),
                 resource_usage: completion.resource_usage().cloned(),
                 limits_reached: completion.limits_reached().to_vec(),
                 stdout,
                 stderr,
+                stdout_truncated,
+                stderr_truncated,
+                elapsed,
             });
         }
 
@@ -197,8 +248,8 @@ pub fn capture_child(
             .min(execution_deadline.saturating_duration_since(now));
         match receiver.recv_timeout(wait) {
             Ok(WorkerResult::Stream(capture)) => {
-                let bytes = match capture.result {
-                    StreamCaptureResult::Complete(bytes) => bytes,
+                let captured = match capture.result {
+                    StreamCaptureResult::Complete { bytes, truncated } => (bytes, truncated),
                     StreamCaptureResult::Overflow => {
                         let limit = match capture.stream {
                             BoundedProcessStream::Stdout => limits.stdout_bytes,
@@ -223,8 +274,8 @@ pub fn capture_child(
                     }
                 };
                 match capture.stream {
-                    BoundedProcessStream::Stdout => stdout = Some(bytes),
-                    BoundedProcessStream::Stderr => stderr = Some(bytes),
+                    BoundedProcessStream::Stdout => stdout = Some(captured),
+                    BoundedProcessStream::Stderr => stderr = Some(captured),
                 }
             }
             Ok(WorkerResult::Input(result)) => match result {
@@ -259,6 +310,7 @@ fn spawn_stream_capture<R>(
     stream: BoundedProcessStream,
     limit: usize,
     budget: BoundedCaptureBudget,
+    truncate: bool,
     sender: &mpsc::Sender<WorkerResult>,
 ) -> std::io::Result<()>
 where
@@ -268,7 +320,7 @@ where
     std::thread::Builder::new()
         .name(format!("omega-bounded-{}", stream.name()))
         .spawn(move || {
-            let result = capture_stream(reader, limit, &budget);
+            let result = capture_stream(reader, limit, &budget, truncate);
             let _ = sender.send(WorkerResult::Stream(StreamCapture { stream, result }));
         })?;
     Ok(())
@@ -304,31 +356,52 @@ fn capture_stream<R>(
     mut reader: R,
     limit: usize,
     budget: &BoundedCaptureBudget,
+    truncate: bool,
 ) -> StreamCaptureResult
 where
     R: Read,
 {
     let mut bytes = Vec::new();
+    let mut truncated = false;
     let mut chunk = [0_u8; 64 * 1024];
     loop {
         let count = match reader.read(&mut chunk) {
-            Ok(0) => return StreamCaptureResult::Complete(bytes),
+            Ok(0) => return StreamCaptureResult::Complete { bytes, truncated },
             Ok(count) => count,
             Err(error) => return StreamCaptureResult::Failed(error.to_string()),
         };
-        let Some(next_length) = bytes.len().checked_add(count) else {
-            return StreamCaptureResult::Overflow;
-        };
-        if next_length > limit {
-            return StreamCaptureResult::Overflow;
+        if truncate {
+            if let Err(exceeded) = budget.charge(count) {
+                return StreamCaptureResult::AggregateOverflow(exceeded);
+            }
+            let remaining = limit.saturating_sub(bytes.len());
+            let keep = count.min(remaining);
+            if keep < count {
+                truncated = true;
+            }
+            if keep > 0 {
+                if bytes.try_reserve(keep).is_err() {
+                    return StreamCaptureResult::Failed(
+                        "output capture allocation failed".to_owned(),
+                    );
+                }
+                bytes.extend_from_slice(&chunk[..keep]);
+            }
+        } else {
+            let Some(next_length) = bytes.len().checked_add(count) else {
+                return StreamCaptureResult::Overflow;
+            };
+            if next_length > limit {
+                return StreamCaptureResult::Overflow;
+            }
+            if let Err(exceeded) = budget.charge(count) {
+                return StreamCaptureResult::AggregateOverflow(exceeded);
+            }
+            if bytes.try_reserve(count).is_err() {
+                return StreamCaptureResult::Failed("output capture allocation failed".to_owned());
+            }
+            bytes.extend_from_slice(&chunk[..count]);
         }
-        if let Err(exceeded) = budget.charge(count) {
-            return StreamCaptureResult::AggregateOverflow(exceeded);
-        }
-        if bytes.try_reserve(count).is_err() {
-            return StreamCaptureResult::Failed("output capture allocation failed".to_owned());
-        }
-        bytes.extend_from_slice(&chunk[..count]);
     }
 }
 

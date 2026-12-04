@@ -1,0 +1,3 @@
+machine main()->u8 {
+        transition match false {true -> true, _ -> false} {true -> 40, _ -> 42}
+    }

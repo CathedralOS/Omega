@@ -28,9 +28,21 @@ pub(super) struct BlockCtx<'a> {
         HashMap<(VirtualRegisterId, VirtualRegisterId), VirtualRegisterId>,
     pub(super) ext_store8_info: HashMap<SelectedInstructionId, ExtStore8Info>,
     pub(super) ext_load8_origin: HashMap<VirtualRegisterId, ExtLoad8Origin>,
+    pub(super) ext_load4_origin: HashMap<VirtualRegisterId, ExtLoad8Origin>,
     pub(super) ext_load_pair_vec:
         HashMap<(VirtualRegisterId, VirtualRegisterId), VirtualRegisterId>,
     pub(super) ext_load_single_vec: HashMap<VirtualRegisterId, VirtualRegisterId>,
+    pub(super) ext_load4_quad_vec: HashMap<
+        (
+            VirtualRegisterId,
+            VirtualRegisterId,
+            VirtualRegisterId,
+            VirtualRegisterId,
+        ),
+        VirtualRegisterId,
+    >,
+    pub(super) ext_load4_splat_vec: HashMap<VirtualRegisterId, VirtualRegisterId>,
+    pub(super) bits_to_f32_origin: HashMap<VirtualRegisterId, VirtualRegisterId>,
     pub(super) clmul_origin: HashMap<VirtualRegisterId, (VirtualRegisterId, VirtualRegisterId)>,
     pub(super) bit_and_origin: HashMap<VirtualRegisterId, (VirtualRegisterId, VirtualRegisterId)>,
     pub(super) bit_andnot_origin:
@@ -60,9 +72,21 @@ pub(super) struct SavedBlockCtxState {
         HashMap<(VirtualRegisterId, VirtualRegisterId), VirtualRegisterId>,
     pub(super) ext_store8_info: HashMap<SelectedInstructionId, ExtStore8Info>,
     pub(super) ext_load8_origin: HashMap<VirtualRegisterId, ExtLoad8Origin>,
+    pub(super) ext_load4_origin: HashMap<VirtualRegisterId, ExtLoad8Origin>,
     pub(super) ext_load_pair_vec:
         HashMap<(VirtualRegisterId, VirtualRegisterId), VirtualRegisterId>,
     pub(super) ext_load_single_vec: HashMap<VirtualRegisterId, VirtualRegisterId>,
+    pub(super) ext_load4_quad_vec: HashMap<
+        (
+            VirtualRegisterId,
+            VirtualRegisterId,
+            VirtualRegisterId,
+            VirtualRegisterId,
+        ),
+        VirtualRegisterId,
+    >,
+    pub(super) ext_load4_splat_vec: HashMap<VirtualRegisterId, VirtualRegisterId>,
+    pub(super) bits_to_f32_origin: HashMap<VirtualRegisterId, VirtualRegisterId>,
     pub(super) clmul_origin: HashMap<VirtualRegisterId, (VirtualRegisterId, VirtualRegisterId)>,
     pub(super) bit_and_origin: HashMap<VirtualRegisterId, (VirtualRegisterId, VirtualRegisterId)>,
     pub(super) bit_andnot_origin:
@@ -88,8 +112,12 @@ impl<'a> BlockCtx<'a> {
             materialized_indexed_base: self.materialized_indexed_base.clone(),
             ext_store8_info: self.ext_store8_info.clone(),
             ext_load8_origin: self.ext_load8_origin.clone(),
+            ext_load4_origin: self.ext_load4_origin.clone(),
             ext_load_pair_vec: self.ext_load_pair_vec.clone(),
             ext_load_single_vec: self.ext_load_single_vec.clone(),
+            ext_load4_quad_vec: self.ext_load4_quad_vec.clone(),
+            ext_load4_splat_vec: self.ext_load4_splat_vec.clone(),
+            bits_to_f32_origin: self.bits_to_f32_origin.clone(),
             clmul_origin: self.clmul_origin.clone(),
             bit_and_origin: self.bit_and_origin.clone(),
             bit_andnot_origin: self.bit_andnot_origin.clone(),
@@ -113,8 +141,12 @@ impl<'a> BlockCtx<'a> {
         self.materialized_indexed_base = state.materialized_indexed_base;
         self.ext_store8_info = state.ext_store8_info;
         self.ext_load8_origin = state.ext_load8_origin;
+        self.ext_load4_origin = state.ext_load4_origin;
         self.ext_load_pair_vec = state.ext_load_pair_vec;
         self.ext_load_single_vec = state.ext_load_single_vec;
+        self.ext_load4_quad_vec = state.ext_load4_quad_vec;
+        self.ext_load4_splat_vec = state.ext_load4_splat_vec;
+        self.bits_to_f32_origin = state.bits_to_f32_origin;
         self.clmul_origin = state.clmul_origin;
         self.bit_and_origin = state.bit_and_origin;
         self.bit_andnot_origin = state.bit_andnot_origin;
@@ -156,8 +188,11 @@ impl<'a> BlockCtx<'a> {
 
     pub(super) fn invalidate_ext_loads(&mut self) {
         self.ext_load8_origin.clear();
+        self.ext_load4_origin.clear();
         self.ext_load_pair_vec.clear();
         self.ext_load_single_vec.clear();
+        self.ext_load4_quad_vec.clear();
+        self.ext_load4_splat_vec.clear();
     }
 
     pub(super) fn alloc_vreg(
@@ -799,11 +834,8 @@ impl<'a> BlockCtx<'a> {
                 if p_pure {
                     self.ext_load_single_vec.insert(g, v);
                 }
-                self.folded_ext_load_groups.push(FoldedExtLoadGroup {
-                    lo_id: orig.inst_id,
-                    hi_id: None,
-                    replacement_id: id,
-                });
+                self.folded_ext_load_groups
+                    .push(FoldedExtLoadGroup::from_pair(orig.inst_id, None, id));
                 return Ok((Some(id), v));
             }
             let (id, v) = self.emit_def_inst(
@@ -857,11 +889,8 @@ impl<'a> BlockCtx<'a> {
                     if p_pure {
                         self.ext_load_single_vec.insert(g_lo, v);
                     }
-                    self.folded_ext_load_groups.push(FoldedExtLoadGroup {
-                        lo_id: orig.inst_id,
-                        hi_id: None,
-                        replacement_id: id,
-                    });
+                    self.folded_ext_load_groups
+                        .push(FoldedExtLoadGroup::from_pair(orig.inst_id, None, id));
                     return Ok((Some(id), v));
                 }
                 let (id, v) = self.emit_def_inst(
@@ -904,11 +933,12 @@ impl<'a> BlockCtx<'a> {
                     if p_pure {
                         self.ext_load_pair_vec.insert((g_lo, g_hi), v);
                     }
-                    self.folded_ext_load_groups.push(FoldedExtLoadGroup {
-                        lo_id: orig_lo.inst_id,
-                        hi_id: Some(orig_hi.inst_id),
-                        replacement_id: id,
-                    });
+                    self.folded_ext_load_groups
+                        .push(FoldedExtLoadGroup::from_pair(
+                            orig_lo.inst_id,
+                            Some(orig_hi.inst_id),
+                            id,
+                        ));
                     return Ok((Some(id), v));
                 }
                 let (id, v) = self.emit_def_inst(
@@ -920,6 +950,116 @@ impl<'a> BlockCtx<'a> {
                     prov_for_only_op.unwrap_or_default(),
                 )?;
                 self.vec_high8_zero.insert(v, false);
+                return Ok((Some(id), v));
+            }
+        }
+
+        // 3b. Four 32-bit GPR lanes (e.g. `[f32; 4]` / `[u32; 4]` packed into a local slot):
+        //     (a) 4 contiguous external Load32 -> single PackedLoad128 (zero stack stores / zero STLF)
+        //     (b) 4-way splat `[x, x, x, x]` -> PackedLoad32ZeroExtend / PackedFromGpr64ZeroExtend
+        //         + PackedTblU8x16Reg broadcast mask (zero stack stores / zero STLF).
+        if width == 16
+            && let (Some(g0), Some(g1), Some(g2), Some(g3)) = (
+                match_gpr_bytes(&slice[0..4]),
+                match_gpr_bytes(&slice[4..8]),
+                match_gpr_bytes(&slice[8..12]),
+                match_gpr_bytes(&slice[12..16]),
+            )
+        {
+            let arch = self.environment.physical().model().architecture;
+            if let (Some(&o0), Some(&o1), Some(&o2), Some(&o3)) = (
+                self.ext_load4_origin.get(&g0),
+                self.ext_load4_origin.get(&g1),
+                self.ext_load4_origin.get(&g2),
+                self.ext_load4_origin.get(&g3),
+            ) && o0.base == o1.base
+                && o0.base == o2.base
+                && o0.base == o3.base
+                && o0.offset.checked_add(4) == Some(o1.offset)
+                && o0.offset.checked_add(8) == Some(o2.offset)
+                && o0.offset.checked_add(12) == Some(o3.offset)
+                && packed_mem_offset_supported(arch, o0.offset, 16)
+            {
+                if p_pure && let Some(&v) = self.ext_load4_quad_vec.get(&(g0, g1, g2, g3)) {
+                    return Ok((None, v));
+                }
+                let (id, v) = self.emit_def_inst(
+                    out,
+                    SelectedInstructionKind::PackedLoad128 {
+                        byte_offset: o0.offset,
+                    },
+                    self.packed_keys.load_128,
+                    &[o0.base],
+                    true,
+                    prov_for_only_op.unwrap_or_default(),
+                )?;
+                self.vec_high8_zero.insert(v, false);
+                if p_pure {
+                    self.ext_load4_quad_vec.insert((g0, g1, g2, g3), v);
+                }
+                self.folded_ext_load_groups
+                    .push(FoldedExtLoadGroup::from_quad(
+                        [o0.inst_id, o1.inst_id, o2.inst_id, o3.inst_id],
+                        id,
+                    ));
+                return Ok((Some(id), v));
+            }
+            if g0 == g1
+                && g1 == g2
+                && g2 == g3
+                && let Some(tbl_key) = self.packed_keys.tbl_u8x16_reg
+            {
+                if p_pure && let Some(&v) = self.ext_load4_splat_vec.get(&g0) {
+                    return Ok((None, v));
+                }
+                let v_lo = if let Some(&o0) = self.ext_load4_origin.get(&g0)
+                    && packed_mem_offset_supported(arch, o0.offset, 4)
+                {
+                    let (load_id, v) = self.emit_def_inst(
+                        out,
+                        SelectedInstructionKind::PackedLoad32ZeroExtend {
+                            byte_offset: o0.offset,
+                        },
+                        self.packed_keys.load_32,
+                        &[o0.base],
+                        true,
+                        SelectedInstructionProvenance::default(),
+                    )?;
+                    self.vec_high8_zero.insert(v, true);
+                    self.folded_ext_load_groups
+                        .push(FoldedExtLoadGroup::from_pair(o0.inst_id, None, load_id));
+                    v
+                } else {
+                    let (_id, v) = self.emit_def_inst(
+                        out,
+                        SelectedInstructionKind::PackedFromGpr64ZeroExtend,
+                        self.packed_keys.from_gpr64_zero_extend,
+                        &[g0],
+                        true,
+                        SelectedInstructionProvenance::default(),
+                    )?;
+                    self.vec_high8_zero.insert(v, true);
+                    v
+                };
+                const SPLAT32_MASK_HALF: u64 = 0x0302_0100_0302_0100;
+                let (_, v_mask) = self.get_or_materialize_vec_const(
+                    out,
+                    SPLAT32_MASK_HALF,
+                    SPLAT32_MASK_HALF,
+                    None,
+                )?;
+                let (id, v) = self.emit_def_inst(
+                    out,
+                    SelectedInstructionKind::PackedTblU8x16Reg,
+                    tbl_key,
+                    &[v_lo, v_mask],
+                    true,
+                    prov_for_only_op.unwrap_or_default(),
+                )?;
+                self.vec_high8_zero.insert(v, false);
+                if p_pure {
+                    self.ext_load4_splat_vec.insert(g0, v);
+                }
                 return Ok((Some(id), v));
             }
         }

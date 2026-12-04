@@ -1,16 +1,14 @@
-//! Canonical numeric declarations retain the same semantic contract before
-//! realization and after artifact receiving. Arithmetic retains its complete
-//! FloatMeaning equation. IEEE comparison is a different predicate,
-//! distinct from structural value equality: NaNs never equal themselves and
-//! signed zeros compare equal. Both directions tie the Boolean result to it.
+//! Canonical numeric declarations keep the same contract before lowering and
+//! after loading a Psi artifact. Arithmetic keeps its `FloatMeaning` equation,
+//! while IEEE comparisons use a distinct predicate (NaN != NaN, -0 == +0) tied
+//! to the Boolean result in both directions.
 
 use numerics::intrinsics::NumericIntrinsic;
 use numerics::intrinsics::PrimitiveFloatBinaryOperation;
 use semantic_vocabulary::{IeeeFloatComparisonKind, Proposition, ScalarTerm, ScalarType, ValueId};
 
-/// One semantic relation serves a comparison's full result contract and its
-/// use as a source predicate. Selection has already authenticated the exact
-/// declaration; this description neither resolves a spelling nor grants execution.
+/// Shared comparison metadata used for both result contracts and predicates;
+/// caller has already verified the declaration.
 struct Comparison {
     kind: IeeeFloatComparisonKind,
     format: semantic_vocabulary::IeeeFloatFormat,
@@ -64,8 +62,8 @@ impl Comparison {
     }
 }
 
-/// The truth of an authenticated Boolean comparison call, with exact actuals.
-/// IEEE comparison remains distinct from structural equality of stored bits.
+/// Builds the IEEE comparison proposition for a verified comparison call
+/// (distinct from structural bit equality).
 pub fn comparison_predicate(
     meaning: NumericIntrinsic,
     left: ScalarTerm,
@@ -74,8 +72,8 @@ pub fn comparison_predicate(
     Comparison::from_meaning(meaning)?.predicate(left, right)
 }
 
-/// The exact Core declaration for each supported semantic operation. Consumers
-/// authenticate its sealed source and full signature separately from this name.
+/// Returns the Core declaration path for a supported numeric intrinsic;
+/// callers verify its source and signature separately.
 pub fn declaration_path(meaning: NumericIntrinsic) -> Result<String, &'static str> {
     use numerics::arithmetic::ArithmeticDomain;
     let declaration = match meaning {
@@ -114,8 +112,8 @@ pub fn declaration_path(meaning: NumericIntrinsic) -> Result<String, &'static st
     Ok(declaration)
 }
 
-/// Authenticate the unique proved checked Omega machine candidate that realizes
-/// a canonical float boundary on a target declaring `CheckedMachine`.
+/// Verifies and returns the unique checked Omega machine implementing a float
+/// boundary on targets that use `CheckedMachine`.
 pub fn checked_float_machine_candidate(
     module: &terminal_psi::TerminalModule,
     boundary: semantic_vocabulary::BoundaryMachineId,
@@ -168,8 +166,8 @@ pub fn checked_float_machine_candidate(
     Ok((position, candidate))
 }
 
-/// Core retains float-result requirements as machines and integer-result
-/// converters as operators. The artifact checker reconstructs that source form.
+/// Returns whether Core declares this intrinsic as a machine (float results)
+/// or an operator (integer converters).
 pub fn declaration_kind(
     meaning: NumericIntrinsic,
 ) -> Result<semantic_vocabulary::BoundaryRequirementKind, &'static str> {
@@ -186,9 +184,8 @@ pub fn declaration_kind(
     }
 }
 
-/// The full normal-result contract of the supported closed primitive. Inputs
-/// occupy consecutive values starting at 1; the normal result follows them,
-/// just as an ordinary scalar callable does. Unsupported operations refuse.
+/// Builds the `ensures` clauses for a supported primitive, with inputs as
+/// values `1..=N` and the result as `N + 1`.
 pub fn ensures(meaning: NumericIntrinsic) -> Result<Vec<Proposition>, &'static str> {
     if let Some((target, policy)) = integer_conversion(meaning) {
         use numerics::float_semantics::{FloatSemanticOperation, FloatSemanticValueKind};
@@ -342,8 +339,8 @@ fn integer_conversion(
     }
 }
 
-/// Keep the converter's complete finite/toward-zero range requirement. Exact
-/// carrier casts prove a separate, stronger predicate before this call.
+/// Builds finite/range `requires` clauses for exact float-to-integer
+/// conversions; exact casts prove a stronger predicate separately.
 pub fn requires(meaning: NumericIntrinsic) -> Result<Vec<Proposition>, &'static str> {
     let Some((target, policy)) = integer_conversion(meaning) else {
         return Ok(Vec::new());
@@ -358,9 +355,8 @@ pub fn requires(meaning: NumericIntrinsic) -> Result<Vec<Proposition>, &'static 
     semantic_vocabulary::float_integer_preconditions(source.clone(), target)
 }
 
-/// Keep the selected converter's complete guarded failure route. Its result
-/// graph describes normal completion; Trapping has no input precondition and
-/// may instead leave through this exact entry guard.
+/// Builds the guarded `Trap` crash route for trapping float-to-integer
+/// conversions (which have no entry precondition).
 pub fn crash_routes(
     meaning: NumericIntrinsic,
 ) -> Result<Vec<terminal_psi::CrashRouteBucket>, &'static str> {
@@ -383,8 +379,8 @@ pub fn crash_routes(
     }])
 }
 
-/// The static result policy belongs to the selected declaration, separately
-/// from the converter's executable saturation or trapping semantics.
+/// Returns the arithmetic policy (`Saturating` or `Trapping`) carried by a
+/// float-to-integer conversion's result type, if any.
 pub fn result_policy(
     meaning: NumericIntrinsic,
 ) -> Result<Option<numerics::arithmetic::ArithmeticDomain>, &'static str> {
@@ -394,9 +390,8 @@ pub fn result_policy(
     }))
 }
 
-/// Match the complete canonical scalar result. Qualification IDs alone carry
-/// no policy authority: resolve the one actual domain and check its carrier,
-/// built-in identity and unrestricted policy metadata.
+/// Checks that `result` matches `meaning`'s scalar type and arithmetic policy
+/// domain (verifying the actual domain declaration, not just an ID).
 pub fn result_matches(
     module: &terminal_psi::TerminalModule,
     meaning: NumericIntrinsic,
@@ -427,8 +422,8 @@ pub fn result_matches(
     }
 }
 
-/// The selected primitive's actual scalar result, including its permanent
-/// float format. Catalog rows with structural results stay outside this path.
+/// Returns the primitive's scalar result type; rejects intrinsics with
+/// structural results.
 pub fn result_scalar_type(meaning: NumericIntrinsic) -> Result<ScalarType, &'static str> {
     use numerics::intrinsics::NumericResult;
     let signature = meaning
@@ -452,8 +447,8 @@ fn carrier_name(carrier: numerics::intrinsics::NumericType) -> String {
     }
 }
 
-/// Rejoin a retained numeric primitive to its exact catalog declaration and
-/// complete public contract. Neither a name nor a numeric tag grants execution.
+/// Verifies that a numeric primitive boundary matches its Core declaration and
+/// full contract; neither a name nor a tag alone allows execution.
 pub fn validate_boundary(
     module: &terminal_psi::TerminalModule,
     boundary: &terminal_psi::BoundaryMachineDeclaration,
@@ -633,8 +628,8 @@ pub fn validate_boundary(
     Ok(())
 }
 
-/// Wire ingress owns canonical ordering. Compare the complete guarded
-/// contract semantically here, preserving causes, route shape and every leaf.
+/// Compares crash routes semantically (wire loading enforces canonical order),
+/// matching causes, guard shapes, and commutative predicates.
 fn crash_routes_match(
     actual: &[terminal_psi::CrashRouteBucket],
     expected: &[terminal_psi::CrashRouteBucket],
@@ -858,8 +853,8 @@ mod tests {
         let mut module = terminal_psi::TerminalModule::declarations();
         assert!(checked_float_machine_candidate(&module, boundary, expected).is_err());
 
-        // A user-declared machine with the same display path must never pass
-        // authentication because its nominal owner digest does not match core.
+        // A user machine with the same display path must fail verification
+        // because its nominal owner digest does not match Core.
         let mut ids = std::mem::take(&mut module.identities).into_builder();
         let fake_decl = terminal_psi::NominalDeclarationIdentity::new(ids.intern(
             "nominal(package-owner(0000000000000000000000000000000000000000000000000000000000000000),path(FloatSoftware::multiply_then_add_f32))",

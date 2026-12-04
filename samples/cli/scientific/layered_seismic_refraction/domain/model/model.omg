@@ -1,4 +1,3 @@
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public domain f64::SurfaceOffset;
 public domain f64::Velocity;
 public domain f64::TravelTime;
@@ -19,12 +18,12 @@ public machine direct_time(offset: f64 in SurfaceOffset, velocity: f64 in Veloci
 }
 public data Model {
  velocities: [f64; 4]; numerators: [f64; 4]; scales: [f64; 4]; thicknesses: [f64; 3]; critical: [f64; 4]; intercept: [f64; 4];
- layers: i32 in |numeric_policy|::Wrapping; offsets: i32 in |numeric_policy|::Wrapping;
+ layers: i32; offsets: i32;
 }
 // Newton's positive square root; the iteration bound is independent of input.
-machine square_root(value: f64) -> f64 {
+machine square_root(value: f64) -> f64 terminates? {
  transition { _ -> iterate(value, 1.0, 0) }
- machine iterate(value: f64, estimate: f64, count: i32 in |numeric_policy|::Wrapping) -> f64 {
+ machine iterate(value: f64, estimate: f64, count: i32) -> f64 terminates? {
   let next: f64 = 0.5 * (estimate + value / estimate);
   transition count < 63 { true -> iterate(value, next, count + 1), false -> done(next) }
  }
@@ -32,17 +31,20 @@ machine square_root(value: f64) -> f64 {
 }
 // Snell's horizontal slowness is 1 / refractor velocity. The critical
 // offset includes both inclined legs; the half-space leg is nonnegative.
-public machine branch(model: @mutable Model, refractor: i32 in |numeric_policy|::Wrapping)
+public machine branch(model: @mutable Model, refractor: i32)
+terminates?
 requires refractor >= 1 && refractor < 4 {
  model.critical[refractor] = 0.0; model.intercept[refractor] = 0.0;
  transition { _ -> layer(model, refractor, 0) }
- machine layer(model: @mutable Model, refractor: i32 in |numeric_policy|::Wrapping, index: i32 in |numeric_policy|::Wrapping)
+ machine layer(model: @mutable Model, refractor: i32, index: i32)
+ terminates?
  requires refractor >= 1 && refractor < 4 {
   transition index >= 0 && index < refractor && index < 3 {
    true -> accumulate(model, refractor, index), false -> done()
   }
  }
- machine accumulate(model: @mutable Model, refractor: i32 in |numeric_policy|::Wrapping, index: i32 in |numeric_policy|::Wrapping)
+ machine accumulate(model: @mutable Model, refractor: i32, index: i32)
+ terminates?
  requires refractor >= 1 && refractor < 4
  requires index >= 0 && index < 3 {
   let ratio: f64 = model.velocities[index] / model.velocities[refractor];

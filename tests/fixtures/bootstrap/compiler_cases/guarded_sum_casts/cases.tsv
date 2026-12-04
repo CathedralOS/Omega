@@ -1,0 +1,10 @@
+narrow	exit	42
+strict-next-word	exit	42
+commuted	exit	42
+inclusive-extra	refuse	2
+other-addend	refuse	2
+opposite	refuse	2
+wrong-operation	refuse	2
+unguarded	refuse	2
+after-write	refuse	2
+live-span	exit	42

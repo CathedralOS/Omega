@@ -1,9 +1,9 @@
-//! Stage 01 of the native pipeline: settle target provider selections, bind an
-//! admitted program or component export to its target calling contracts, and
-//! issue target-selected execution reach before native lowering.
+//! Stage 01 of the native pipeline: resolves target provider choices, binds
+//! accepted programs or component exports to target calling conventions, and
+//! computes target-specific reachable code before native lowering.
 //!
-//! Callers enter through the single sealed [`bind`] entry point. Foreign
-//! representations and internal stage modules stay behind this boundary:
+//! Callers enter only through [`bind`]. Foreign types and internal modules
+//! stay private:
 //!
 //! Only stage 00 imports the admission issuer:
 //! ```compile_fail,E0432
@@ -48,9 +48,9 @@
 //! ```
 #![forbid(unsafe_code)]
 
-// Canonical Terminal/native plan data and Build-row receipt normalization.
-// Source inspection and nominations belong to the source coordinator; missing
-// provider authority never becomes a source fallback or a fabricated proof.
+// Normalizes Terminal/native plans and Build receipts. Source inspection belongs
+// to the source coordinator; missing provider permission never falls back to
+// source or fabricates a proof.
 
 #[path = "calling_policy_plans/calling_policy_plans.rs"]
 mod calling_policy_plans;
@@ -99,15 +99,15 @@ mod sealed {
     }
 }
 
-/// Sealed Stage 01 binding requests accepted by [`bind`].
+/// Stage 01 binding requests accepted by [`bind`].
 pub trait BindingRequest: sealed::BindingRequestSealed {}
 
-/// Execute one Stage 01 target-binding request.
+/// Runs one Stage 01 target-binding request.
 pub fn bind<R: BindingRequest>(request: R) -> Result<R::Output, R::Error> {
     request.execute()
 }
 
-/// Select native providers for one admitted program or package demand.
+/// Selects native providers for an accepted program or package.
 pub struct PublishedProviderSelection<Publisher> {
     pub demand: admitted_native_inputs::AdmittedProviderDemand<Publisher>,
     pub components: BTreeMap<
@@ -127,7 +127,7 @@ impl<Publisher> sealed::BindingRequestSealed for PublishedProviderSelection<Publ
 
 impl<Publisher> BindingRequest for PublishedProviderSelection<Publisher> {}
 
-/// Settle one admitted program's entry, permissions and provider plans for its target.
+/// Resolves an accepted program's entry, permissions, and provider plans for its target.
 pub struct PublishedApplicationBinding<'a, Publisher> {
     pub demand: admitted_native_inputs::AdmittedProviderDemand<Publisher>,
     pub settings: NativeApplicationSettings<'a>,
@@ -157,7 +157,7 @@ impl<Publisher> sealed::BindingRequestSealed for PublishedApplicationBinding<'_,
 
 impl<Publisher> BindingRequest for PublishedApplicationBinding<'_, Publisher> {}
 
-/// Bind one separately compiled supplier export to its publication and crossing ABI.
+/// Binds a separately compiled supplier export to its target ABI.
 pub struct ComponentExportBinding<'a, Publisher> {
     pub selection: &'a PublishedSelection<Publisher, SelectedExecution>,
     pub selected: &'a psi_provider_selections::AdmittedComponentProvider,
@@ -184,7 +184,7 @@ impl<Publisher> sealed::BindingRequestSealed for ComponentExportBinding<'_, Publ
 
 impl<Publisher> BindingRequest for ComponentExportBinding<'_, Publisher> {}
 
-/// Issue the target-selected execution reach for a retained native proposal.
+/// Computes the target-selected reachable code for a native proposal.
 pub struct ProgramExecutionPreparation<'a> {
     pub proposal: &'a target_bound_proposal::TerminalNativeRealizationProposal,
     pub authorization: &'a psi_authorization::AdmittedTerminalArtifact,
@@ -201,7 +201,7 @@ impl sealed::BindingRequestSealed for ProgramExecutionPreparation<'_> {
 
 impl BindingRequest for ProgramExecutionPreparation<'_> {}
 
-/// Bind one reachable native callable against an already prepared program execution.
+/// Binds one reachable native callable to a prepared program execution.
 pub struct CallableExecutionPreparation<'a> {
     pub proposal: &'a target_bound_proposal::TerminalNativeRealizationProposal,
     pub execution: &'a target_bound_program::PreparedNativeExecution,

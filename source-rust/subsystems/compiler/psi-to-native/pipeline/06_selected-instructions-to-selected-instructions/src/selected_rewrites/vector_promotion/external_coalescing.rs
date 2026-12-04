@@ -604,7 +604,9 @@ pub(super) fn register_op_purity(kind: &SelectedInstructionKind) -> Option<bool>
         | SelectedInstructionKind::ShiftLeftI64Immediate { .. }
         | SelectedInstructionKind::ShiftRightU64Immediate { .. }
         | SelectedInstructionKind::ShiftRightI64Immediate { .. }
-        | SelectedInstructionKind::BitwiseAndI64Mask { .. } => Some(true),
+        | SelectedInstructionKind::BitwiseAndI64Mask { .. }
+        | SelectedInstructionKind::Float32ToBits
+        | SelectedInstructionKind::BitsToFloat32 => Some(true),
         SelectedInstructionKind::PackedMaterializeZero
         | SelectedInstructionKind::PackedFromGpr64ZeroExtend
         | SelectedInstructionKind::PackedFromGpr64Pair

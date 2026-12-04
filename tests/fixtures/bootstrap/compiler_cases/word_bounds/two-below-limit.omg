@@ -1,0 +1,7 @@
+const LIMIT:u32=4294967294;
+        machine run(v:u32)->u32 {
+            transition v<LIMIT {true->bump(v), _->0}
+            machine bump(v:u32)->u32 requires v<LIMIT {v+2}
+        }
+        machine main()->u8 {match run(4294967293)==4294967295u32 &&
+            run(LIMIT)==0u32 {true->42, _->7}}

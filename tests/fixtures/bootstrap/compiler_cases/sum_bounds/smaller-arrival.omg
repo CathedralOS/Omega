@@ -1,0 +1,1 @@
+machine add(a:u32,b:u32)->u32 requires a+b<=42 {a+b} machine relay(a:u32,b:u32,i:u32)->u32 requires a+b<=42,i<=b {add(a,i)} machine main()->u8{match relay(30,12,5)==35u32 {true->42,_->7}}

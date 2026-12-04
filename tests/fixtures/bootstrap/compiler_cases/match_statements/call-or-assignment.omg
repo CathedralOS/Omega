@@ -1,0 +1,11 @@
+data Table { value:u8; }
+        machine select(table:@mutable Table) {
+            match false {true -> clear(table), _ -> {table.value = 43;}};
+            machine clear(table:@mutable Table) { table.value = 42; }
+        }
+        machine main()->u8 {
+            let mutable table:Table;
+            table.value = 7;
+            select(@mutable table);
+            table.value
+        }

@@ -1,0 +1,5 @@
+data Counter {value:u64;}
+        machine change(c:@mutable Counter) {c.value=18446744073709551615;}
+        machine bump(c:@mutable Counter)->u64 requires c.value<18446744073709551615 {
+            change(c);c.value+1}
+        machine main()->u8 {42}

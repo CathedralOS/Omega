@@ -442,7 +442,7 @@ public machine policy_mode_from_mask(mask: u64) -> u64 terminates? {
     }
 }
 
-// Resolve the unique `dropped by` cleanup DeclId across a carrier's default domain and all bits in `mask`.
+// Find the unique `dropped by` cleanup DeclId across a type's default domain and all bits in `mask`.
 // Returns 0 if none, `decl_id` if unique, or CLEANUP_CONFLICT if two distinct non-zero cleanup decls exist.
 public machine resolve_mask_cleanup(prog: @|arena|::ProgramArena, base_ty: u16, mask: u64) -> u64 terminates? {
     let base_cl: u64 = match is_data_type(base_ty) {
@@ -553,7 +553,7 @@ public machine intern_qual_type(prog: @mutable |arena|::ProgramArena, base_ty: u
     }
 }
 
-// Immutable lookup of an already-interned domain-qualified TypeId.
+// Read-only lookup for an interned domain-qualified TypeId.
 public machine lookup_qual_type(prog: @|arena|::ProgramArena, base_ty: u16, domain_mask: u64) -> u16 terminates? {
     transition {
         domain_mask == 0 -> base_ty,
@@ -1131,7 +1131,7 @@ public const SIMD_PK_VINTERLEAVE3_U8X16: u64          = 47; // 48B SoA (3ch x 16
 public const SIMD_PK_VDEINTERLEAVE4_U8X16: u64        = 48; // 64B AoS (4ch x 16) -> 64B SoA (ld4.16b + st1.16b)
 public const SIMD_PK_VINTERLEAVE4_U8X16: u64          = 49; // 64B SoA (4ch x 16) -> 64B AoS (ld1.16b + st4.16b)
 public const SIMD_PK_VINTERLEAVE4_U8X8: u64           = 50; // 32B SoA (4ch x 8)  -> 32B AoS (ld1.8b  + st4.8b)
-// Fused packed-NEON sub-ops produced by `opt_pass_simd_fusion`:
+// Fused packed-NEON sub-ops emitted by `opt_pass_simd_fusion`:
 public const SIMD_PK_BSL: u64                         = 53; // (mask & a) | (~mask & b): arg0=mask, arg1=a, aux=b
 public const SIMD_PK_MLA_I32: u64                     = 54; // acc + a * b: arg0=a, arg1=b, aux=acc
 public const SIMD_PK_SQRSHRN_PAIR: u64                = 55; // pack(srshr(lo,c), srshr(hi,c)): arg0=lo, arg1=hi, aux=c (1..=16)
@@ -1306,7 +1306,7 @@ public data SuspensionCrossing [copy] {
 }
 
 public data FlatIR {
-    // Lowered representation for ONE machine (reset between machines):
+    // Lowered IR for one machine (reset between machines):
     borrowed_array_params: [bool; 128]; // For these places, elem_type and field_count describe the referent array.
     places: [Place; 128]; // :IrSentinelZero — live entries 1..=place_count.
     place_consumed: [u8; 128]; // 1 if place was moved or destructured (skipped by emit_scope_cleanups).
@@ -1328,18 +1328,18 @@ public data FlatIR {
     erased_mode: u8;      // When INST_ERASED, push_inst stamps inst_flags[next] = INST_ERASED.
     has_borrow: u8;       // 1 if any borrow/reborrow/slice op was pushed (O(1) NLL gate in Pass 3).
     has_m16_ops: u8;      // 1 if any M16 op (110..=120) was pushed (0 new arrays in FlatIR).
-    // M17 6 single-byte fast-path gate flags (Layers 1..9 pay 0 cycles):
+    // M17 six single-byte fast-path flags (Layers 1..9 pay 0 cycles):
     has_suspend: u8;
     has_act_claim: u8;
     has_run_op: u8;
     has_device_op: u8;
     has_content_op: u8;
     has_bounded_growth: u8;
-    // M18 single-byte fast-path gate flag (0 new arrays in FlatIR!):
+    // M18 single-byte fast-path flag (adds no arrays to FlatIR):
     has_m18_ops: u8;
-    // M19 single-byte fast-path gate flag (0 new arrays in FlatIR!):
+    // M19 single-byte fast-path flag (adds no arrays to FlatIR):
     has_m19_ops: u8;
-    // M25 single-byte fast-path gate flag for static deadlock soundness (0 new arrays in FlatIR!):
+    // M25 single-byte fast-path flag for static deadlock checks (adds no arrays to FlatIR):
     has_sync_ops: u8;
     has_atomic_receiver: bool;
     // Compact 16-entry suspension crossing table (~320 B, O(1) reset):
@@ -1363,6 +1363,7 @@ public data FlatIR {
     // Status & diagnostics:
     err_pos: u64; // Source byte offset of first lowering error when ok == false.
     err_kind: u8; // Optional CHK_* code for Pass 2 semantic refusals (e.g. CHK_ACK_MISSING).
+    err_diag: u8; // First-failure lowering diagnostic sub-code (101..160; 0 = generic).
     ok: bool;     // True only if the entire machine lowered cleanly.
 }
 
@@ -1430,8 +1431,8 @@ machine span_eq_lit_ir(src: @[u8], s: u64, l: u64, lit: @[u8]) -> bool terminate
 }
 
 // Look up a domain name (e.g. `Wrapping`, `Positive`, `Positive::Small`, or `Carrier::Name`)
-// in `prog.domains[1..=domain_count]`. Prefers an exact `carrier_ty` match when `carrier_ty != 0`,
-// falling back to any matching user domain so the caller can diagnose `CHK_DOMAIN_MISMATCH`.
+// in `prog.domains[1..=domain_count]`. Prefer an exact `carrier_ty` match when `carrier_ty != 0`,
+// or fall back to any matching user domain so callers report `CHK_DOMAIN_MISMATCH`.
 public machine domain_carrier_matches(prog: @|arena|::ProgramArena, dom_carrier: u16, base_ty: u16) -> bool terminates? {
     transition {
         dom_carrier == 0 || dom_carrier == base_ty -> true,
@@ -1640,6 +1641,7 @@ public machine reset_flat_ir(ir: @mutable FlatIR) terminates? {
     ir.proof.prop_count = 0;
     ir.err_pos = 0;
     ir.err_kind = 0;
+    ir.err_diag = 0;
     ir.ok = false;
     clear_dirty(ir, 0, dbc);
 
@@ -1659,7 +1661,22 @@ public machine reset_flat_ir(ir: @mutable FlatIR) terminates? {
 
 public machine fail_ir(ir: @mutable FlatIR, pos: u64) -> bool terminates? {
     ir.ok = false;
-    ir.err_pos = pos;
+    match ir.err_diag == 0 {
+        true -> { ir.err_pos = pos; },
+        _ -> {}
+    };
+    false
+}
+
+public machine fail_ir_diag(ir: @mutable FlatIR, code: u8, pos: u64) -> bool terminates? {
+    ir.ok = false;
+    match ir.err_diag == 0 {
+        true -> {
+            ir.err_diag = code;
+            ir.err_pos = pos;
+        },
+        _ -> {}
+    };
     false
 }
 
@@ -1714,7 +1731,7 @@ public machine push_place_sized(ir: @mutable FlatIR, p: Place, byte_size: u64, a
         next
     }
     machine fail_p(ir: @mutable FlatIR, pos: u64) -> u64 terminates? {
-        _ = fail_ir(ir, pos);
+        _ = fail_ir_diag(ir, 103, pos);
         0
     }
 }
@@ -1763,7 +1780,7 @@ public machine push_place_sized_anon(ir: @mutable FlatIR, p: Place, byte_size: u
         next
     }
     machine fail_p(ir: @mutable FlatIR, pos: u64) -> u64 terminates? {
-        _ = fail_ir(ir, pos);
+        _ = fail_ir_diag(ir, 103, pos);
         0
     }
 }
@@ -1801,7 +1818,7 @@ public machine push_place_erased(ir: @mutable FlatIR, p: Place, err_pos: u64) ->
         next
     }
     machine fail_ep(ir: @mutable FlatIR, pos: u64) -> u64 terminates? {
-        _ = fail_ir(ir, pos);
+        _ = fail_ir_diag(ir, 103, pos);
         0
     }
 }
@@ -1850,7 +1867,7 @@ public machine push_val(ir: @mutable FlatIR, v: Val, err_pos: u64) -> u64 termin
         next
     }
     machine fail_v(ir: @mutable FlatIR, pos: u64) -> u64 terminates? {
-        _ = fail_ir(ir, pos);
+        _ = fail_ir_diag(ir, 102, pos);
         0
     }
 }
@@ -1917,7 +1934,7 @@ public machine push_inst(ir: @mutable FlatIR, ins: Inst, err_pos: u64) -> u64 te
         next
     }
     machine fail_i(ir: @mutable FlatIR, pos: u64) -> u64 terminates? {
-        _ = fail_ir(ir, pos);
+        _ = fail_ir_diag(ir, 101, pos);
         0
     }
 }
@@ -1950,7 +1967,7 @@ public machine push_block(ir: @mutable FlatIR, b: Block, err_pos: u64) -> u64 te
         next
     }
     machine fail_b(ir: @mutable FlatIR, pos: u64) -> u64 terminates? {
-        _ = fail_ir(ir, pos);
+        _ = fail_ir_diag(ir, 104, pos);
         0
     }
 }
@@ -1969,7 +1986,7 @@ public machine push_call_arg(ir: @mutable FlatIR, vid: u64, err_pos: u64) -> u64
         next
     }
     machine fail_ca(ir: @mutable FlatIR, pos: u64) -> u64 terminates? {
-        _ = fail_ir(ir, pos);
+        _ = fail_ir_diag(ir, 105, pos);
         0
     }
 }
@@ -1988,7 +2005,7 @@ public machine push_call_arg_with_off(ir: @mutable FlatIR, vid: u64, byte_off: u
         next
     }
     machine fail_ca(ir: @mutable FlatIR, pos: u64) -> u64 terminates? {
-        _ = fail_ir(ir, pos);
+        _ = fail_ir_diag(ir, 105, pos);
         0
     }
 }
@@ -2014,7 +2031,7 @@ public machine open_block(ir: @mutable FlatIR, pos: u64) -> u64 terminates? {
         bid
     }
     machine fail_open(ir: @mutable FlatIR, pos: u64) -> u64 terminates? {
-        _ = fail_ir(ir, pos);
+        _ = fail_ir_diag(ir, 104, pos);
         0
     }
 }
@@ -2024,7 +2041,7 @@ public machine close_block(ir: @mutable FlatIR, term_inst: u64, pos: u64) -> boo
     let first: u64 = ir.cur_blk_start;
     transition bid > 0 && bid <= ir.block_count && bid < 512 && term_inst >= first && term_inst <= ir.inst_count && term_inst < 1024 {
         true -> commit(ir, bid, first, term_inst),
-        _ -> fail_ir(ir, pos)
+        _ -> fail_ir_diag(ir, 106, pos)
     }
     machine commit(ir: @mutable FlatIR, bid: u64, first: u64, term_inst: u64) -> bool
     requires bid < 512, term_inst >= first, term_inst < 1024 terminates? {

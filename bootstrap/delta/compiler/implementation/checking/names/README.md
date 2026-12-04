@@ -1,87 +1,81 @@
 # Exact-name construction cursors
 
-[`../names.gamma`](../names.gamma) owns ordinary exact-name lookup and insertion.
-The helpers here share that sparse-trie representation while retaining a
-construction focus across consecutive admitted names. They serve these builders:
+[`../names.gamma`](../names.gamma) implements ordinary exact-name lookup and
+insertion. The helpers in this directory share that sparse-trie layout while
+keeping a focus cursor across consecutive names for four builders:
 
-- [`../collection.gamma`](../collection.gamma) owns authored-order collection
-  and global row provision. It keeps separate type, constructor, and function
-  cursors, then finishes their roots into the ordinary global catalog.
-- [`../declarations/functions.gamma`](../declarations/functions.gamma) owns
-  left-to-right parameter cataloging. It carries a local-name cursor while
-  resolving parameter annotations and provisioning active rows, then finishes
-  the ordinary trie in the counted environment used by body checking.
+- [`../collection.gamma`](../collection.gamma) collects global declarations in
+  authored order and checks row limits. It keeps separate type, constructor, and
+  function cursors, then finishes them into the ordinary global catalog.
+- [`../declarations/functions.gamma`](../declarations/functions.gamma) catalogs
+  function parameters left to right. It updates a local-name cursor while
+  resolving parameter annotations and checking active-row limits, then finishes
+  the trie for body checking.
 - [`../declarations.gamma`](../declarations.gamma) starts from the completed
-  census tries. It retains already-complete nullary constructor rows, replaces
-  payload constructor and function rows after their declarations resolve, then
-  finishes both typed catalogs. Original census roots remain available for
-  declaration custody checks throughout that pass.
-- [`../types/matches.gamma`](../types/matches.gamma) retains a private cursor
-  for each match's exact coverage set. It commits only after binder checks,
-  and nested matches retain independent immutable state. Final exhaustiveness
-  uses the distinct count; no later phase consumes this working trie.
+  census tries. It keeps complete nullary constructor rows, replaces payload
+  constructor and function rows once their types resolve, then finishes both
+  typed catalogs. The original census roots stay available for cross-checks
+  throughout the pass.
+- [`../types/matches.gamma`](../types/matches.gamma) keeps a private cursor for
+  each match's seen constructors. It commits only after binder checks, and
+  nested matches keep independent immutable state. Exhaustiveness checks the
+  distinct count; no later phase reads this trie.
 
-These builders do not change the name representation delivered to later consumers.
+Downstream phases receive ordinary tries, not cursors.
 
-[`cursor.gamma`](cursor.gamma) defines the private cursor and its endpoint and
-finish operations. [`cursor_navigation.gamma`](cursor_navigation.gamma) seeks
-an exact source name by retaining its shared prefix, climbing departed parents,
-and descending existing byte edges. [`cursor_commit.gamma`](cursor_commit.gamma)
-inserts an absent terminal or child only after the caller admits that row, or
-replaces an existing terminal after resolution without changing child edges.
+[`cursor.gamma`](cursor.gamma) defines the cursor record, endpoint helpers, and
+finish logic. [`cursor_navigation.gamma`](cursor_navigation.gamma) moves to an
+exact source name by keeping its shared prefix, climbing departed parents, and
+descending existing byte edges. [`cursor_commit.gamma`](cursor_commit.gamma)
+inserts a missing terminal or child once the caller accepts the row, or replaces
+an existing terminal after resolution without altering child edges.
 
-A cursor contains its focus depth, a source coordinate identifying that prefix,
-the ordinary sparse trie at the focus, and a counted immutable ancestor spine.
-The ancestors retain complete tagged tries, including terminal options and
-every live or superseded sibling row. A seek rebuilds
-only departed prefixes; a commit leaves common ancestors deferred. Earlier
-cursors and finished roots remain immutable and independently usable.
+A cursor holds its focus depth, a source offset naming that prefix, the sparse
+trie at the focus, and a counted immutable ancestor spine. Ancestors store
+complete tagged tries, including terminal options and all live or superseded
+sibling rows. Seeking rebuilds only departed prefixes; committing defers shared
+ancestors. Earlier cursors and finished roots remain immutable and usable.
 
-Seeking does not insert rows. Callers retain their own admission order: global
-duplicates precede provision, type provision precedes constructor collection,
-and parameter conflicts precede their own annotations and provision. No later
-declaration or parameter is examined after failure. Counters, per-type tags,
-and exact metadata payloads remain owned by the callers.
-Names are compared byte for byte, including prefix endpoints; pair references
-never act as truth values or identities. Navigation and long fresh suffixes
-use tail loops, not call depth proportional to identifier length.
+Seeking never inserts rows. Callers keep their own check order: global
+duplicates precede row-limit checks, type limits precede constructor collection,
+and parameter conflicts precede annotations and row limits. No later declaration
+or parameter runs after an error. Callers keep control of counters, per-type
+tags, and metadata payloads. Names compare byte for byte, including prefix
+endpoints; pair addresses never act as booleans or IDs. Navigation and long
+fresh suffixes use tail loops, so call depth does not grow with identifier
+length.
 
-This is shared construction working state, not a new name representation or a
-source sorting pass. General lookup and insertion in `../names.gamma` remain intact.
-The change reduces repeated rebuilding when consecutive authored names share
-prefixes; arbitrary name order retains the same semantics without promising
-the same allocation savings. It does not raise a Gamma bound or convert a raw
-evaluator resource failure into a compiler-owned outcome.
+This cursor is shared working state, not a new trie representation or a sorting
+pass. General lookup and insertion in `../names.gamma` stay unchanged. It cuts
+rebuilding when consecutive names share prefixes, while arbitrary name order
+keeps identical behavior without promising the same savings. It does not raise
+any Gamma limit or turn evaluator resource failures into compiler diagnostics.
 
 The [customer cost investigation](../../../../../../wiki/drafts/reference/bootstrap_cost_review.md#delta-simplification)
-compares prefix reuse with rebuilding from the root on the exact Epsilon source.
-It supports retaining the current implementation without expansion, not claiming
-that the customer requires it to fit or that boundary conformance is complete.
+compares prefix reuse with root rebuilding on the Epsilon source. It supports
+keeping this implementation as-is, without claiming the customer needs it to fit
+or that boundary compliance is complete.
 
-Trie tag `0` is absence. Tag `1` carries a terminal option and sparse child
-rows. A nonterminal with one edge instead uses `(pair (byte + 2) child)`: one
-pair per byte, with no separate absent terminal or singleton child list. Source
-identifier bytes cannot collide with the absence or branch tags. Lookup and
-ancestor reconstruction read this form directly. Adding a prefix terminal or
-sibling expands just that node into the ordinary tag-1 form, preserving its
-existing edge. Terminal nodes keep tag 1 even when they
-have no children. No node deletion or recompression pass is needed.
+Trie tag `0` means empty. Tag `1` holds a terminal option and sparse child rows.
+A nonterminal with one child instead uses `(pair (byte + 2) child)`: one pair
+per byte, with no empty terminal or singleton child list. Source identifier
+bytes cannot collide with tag `0` or `1`. Lookup and ancestor rebuilds read this
+form directly. Adding a prefix terminal or sibling expands only that node into
+tag `1`, keeping its existing edge. Terminal nodes keep tag `1` even with no
+children. No deletion or recompression pass is needed.
 
-For a fresh length-`L` name subsequently visited and rebuilt during declaration
-resolution, the unary path, ancestor spine, and rebuilt unary path cost one
-pair per byte each, rather than the former five, one, and five. Branch and
-terminal overhead is separate. This is a path-specific allocation argument,
-not a bound on the complete compiler or all admitted source shapes.
+For a fresh length-`L` name later visited and rebuilt during declaration
+resolution, the unary path, ancestor spine, and rebuilt unary path each cost 1
+pair per byte instead of 5, 1, and 5. Branch and terminal costs are separate.
+This is a per-path argument, not a bound on the full compiler or all inputs.
 
 ## Pair accounting
 
-This section charges every pair the shared tries and cursors allocate, in the
-same style as the
+This section charges every pair allocated by `../names.gamma` and the cursor
+helpers, matching the style of the
 [normalization audit](../../normalization/README.md#traversal-and-rebuild-pairs).
-It covers `../names.gamma` and the cursor helpers here; the builders that call
-them are listed above. Parser and grammar pairs are not covered — they are
-preflighted under the
-[syntax provision](../syntax/README.md#syntax-storage), which bounds them below
+Parser and grammar pairs are excluded because the
+[syntax storage limit](../syntax/README.md#syntax-storage) caps them below
 2,857,368 pairs at 40 bytes each.
 
 | Site | Pairs | Charged per |
@@ -100,48 +94,44 @@ preflighted under the
 | `identity_cursor_present` | <=1 | presence check |
 | `empty_identity_cursor` | 4 | builder |
 
-The 5-pair level bound is a rebuilt tag-1 node: two pairs retain its tag and
-terminal option, and the replacement prepends one fresh
-`(pair stored-byte (pair child rest))` row at three pairs. Replacement no
-longer copies each younger sibling over the retained row: exact-byte lookup
-stops at the first matching row, so a superseded row stays an unreachable
-predecessor inside this version and inside every older immutable snapshot.
-The presence precondition still scans the existing rows without allocating,
-and absence remains a contradiction. Byte-keyed rows admit at most 63
-children because source identifier bytes are 26 uppercase, 26 lowercase, ten
-digits, and underscore ([`../source.gamma`](../source.gamma)); retained
-predecessors may lengthen a children list past that count, but a lookup scan
-still stops at the newest matching row, so repeated replacement costs its
-prepending events, not a rescanned copy per level.
+The 5-pair limit for rebuilding a tag-1 branch node comes from 2 pairs for its
+tag and terminal option plus 3 pairs to prepend one
+`(pair stored-byte (pair child rest))` row. Replacement does not copy younger
+siblings over the old row: exact-byte lookup stops at the first matching row,
+leaving any superseded row unreachable in the new version while keeping older
+immutable snapshots intact. Presence checks scan existing rows without
+allocating, and missing rows remain errors. Source identifiers have 63 valid
+bytes (26 uppercase, 26 lowercase, 10 digits, underscore; see
+[`../source.gamma`](../source.gamma)). Retained predecessors can make a child
+list longer than 63, but lookup still stops at the newest match, so repeated
+replacements pay only for prepends rather than copying siblings at every level.
 
 ### Builder aggregates
 
-Let a builder's name events be its seeks, commits, replaces, or ordinary
-inserts, and let `W_b` total the bytes of the names it processes. A cursor
-seek departs `depth_before - common` levels and descends
-`depth_after - common` existing edges, so over the builder's life
-`departed + final depth = descended` exactly. Departed rebuild levels,
-descended spine cells, and fresh suffix bytes are therefore each bounded by
-`W_b`. An ordinary `name_trie_insert` rebuilds exactly its descended levels,
-so the same `W_b` bound applies to a plain insertion sequence. One finish per
-builder rebuilds its remaining depth, itself bounded by its last name's bytes.
-Each cursor event allocates at most `19 + descended + fresh + 5*departed`
-pairs — the cursor record, absent-edge marker, presence check, and commit node
-work — and each ordinary insert at most
+Call each seek, commit, replace, or plain insert a name event, and let `W_b` be
+the total bytes of names a builder processes. A cursor seek leaves
+`depth_before - common` levels and descends `depth_after - common` existing
+edges, so over a builder's run `departed + final depth = descended` exactly.
+Departed rebuilds, descended spine cells, and fresh suffix bytes are each at
+most `W_b`. Plain `name_trie_insert` rebuilds exactly its descended levels, so
+the same `W_b` bound holds. One finish per builder rebuilds its remaining depth,
+at most the last name's length. Each cursor event allocates at most
+`19 + descended + fresh + 5*departed` pairs (cursor record, miss marker,
+presence check, and commit work), and each plain insert allocates at most
 `15 + descended + fresh + 5*rebuilt`.
 
 ### Whole-compiler rollup
 
-Across every builder, define `V <= S` name-token occurrences that are bound,
-declared, or coverage-committed — declaration, parameter, `let`, and pattern
-binder names plus match-arm constructor names — where `S` is the retained-node
-count and `N <= 4,194,304` the admitted source bytes. Each token participates in at most two events —
-census commit then resolution seek for declaration names, catalog commit then
-lowering bind for parameters, checking then lowering binds for `let` and
-pattern binders, and one coverage seek/commit for arm names — so
-`E_n <= 2*V` events total `W_n <= 2*N` name bytes. Resolved-row replacements
-`K_r <= V`, builders number `F + M + 5` for `F` functions and `M` matches,
-and `Q <= 3*S + 1` lookup evaluations serve every caller.
+Across all builders, let `V <= S` be the name-token occurrences that are bound,
+declared, or recorded for match coverage (declaration, parameter, `let`, and
+pattern binder names, plus match-arm constructors), where `S` is the retained
+syntax-node count and `N <= 4,194,304` is the source byte length. Each token
+enters at most two events — census commit and resolution seek for declarations,
+catalog commit and lowering bind for parameters, checking and lowering binds for
+`let` and pattern binders, and one coverage seek/commit for match arms — so
+`E_n <= 2*V` events total `W_n <= 2*N` bytes. Resolved-row replacements satisfy
+`K_r <= V`, builders total `F + M + 5` for `F` functions and `M` matches, and
+lookups total `Q <= 3*S + 1`.
 
 ```text
 name-trie and cursor pairs
@@ -150,12 +140,12 @@ name-trie and cursor pairs
   <= 10*S + 46*V + 12*N + 22
 ```
 
-Because `descended + fresh <= W_b` (each byte of a processed name is shared,
-descended, or a fresh suffix) and every pushed ancestor cell is rebuilt at most
-once (`departed + final depth = descended`), the per-byte cost is
-`descended + fresh + 5*descended <= 6*W_b <= 12*N` (tightening the earlier
-`17*W_n = 34*N` envelope). Combined with the syntax-ledger and Heavy-Light
-capture bounds in the
+Because `descended + fresh <= W_b` (each byte is shared, descended, or a fresh
+suffix) and every pushed ancestor cell is rebuilt at most once
+(`departed + final depth = descended`), per-byte cost is
+`descended + fresh + 5*descended <= 6*W_b <= 12*N`, tightening the earlier
+`17*W_n = 34*N` bound. Combined with the syntax-ledger and Heavy-Light capture
+bounds in the
 [cumulative pair containment proof](../../boundary/execution_storage.md#cumulative-pair-containment),
-every admitted profile-1 composition stays below the selected Gamma evaluator's
+every accepted profile-1 input fits inside the Gamma evaluator's
 3,422,447,206-pair arena.

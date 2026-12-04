@@ -14,8 +14,8 @@ pub type Position = (BlockId, u32);
 pub(crate) type AliasSources = BTreeMap<PlaceId, Vec<(PlaceId, Projection)>>;
 
 /// Writable referents carried by a call argument, split into exact static
-/// paths and writable `ElementView` descriptors whose elements carry writable
-/// referents (invalidated through their resolved backings).
+/// paths and writable `ElementView` descriptors, whose elements and anything
+/// those elements carry are invalidated through their resolved backings.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CarriedWritableReferents {
     pub exact: Vec<Vec<terminal_psi::ResolvedStructuralPathSegment>>,
@@ -31,7 +31,7 @@ impl CarriedWritableReferents {
 /// The referents a callee can store into through the `@mutable` references
 /// carried by a value it receives with `access`: exact paths relative to the
 /// value and ending in `Referent` (outermost first), plus any writable
-/// `ElementView` descriptors whose elements carry writable referents.
+/// `ElementView` descriptors, whose elements the callee can store into.
 /// Lowering writes each of them at a call that has no narrower frame,
 /// and the checker derives the same rows, because a caller's fact
 /// survives a call only when its storage is disjoint from the callee's
@@ -130,10 +130,13 @@ pub fn carried_writable_referents(
                 element,
                 access: Some(access),
             } if upgrade || *access == StructuralAccess::MutableBorrow => {
-                let element = walk(types, *element, active, upgrade)?;
-                if !element.is_empty() {
-                    found.element_views.push(Vec::new());
-                }
+                // The callee can store into the view's own elements, as
+                // `emit` stores into `partitions[selected].records`, even
+                // when those elements carry no references of their own. The
+                // element walk still refuses an element type whose
+                // referents have no finite list.
+                walk(types, *element, active, upgrade)?;
+                found.element_views.push(Vec::new());
             }
             _ => {}
         }

@@ -1,0 +1,1 @@
+machine f(x:u31)->u31 {x} machine main()->u8 {match f(2147483647u31) == 2147483647u64 {true -> 42, _ -> 7}}

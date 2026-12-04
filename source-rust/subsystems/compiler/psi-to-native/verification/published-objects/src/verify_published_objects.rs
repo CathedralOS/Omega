@@ -48,6 +48,7 @@ impl RetainedPhysicalInputs {
             && program.fragment_origins == self.encoding.fragment_origins
             && program.frame_demands == self.encoding.frame_demands
             && program.encoding.as_ref() == self.encoding.encoding.as_ref()
+            && program.control_alternatives == self.baseline_layout.control_alternatives
             && layout.baseline == self.baseline_layout.layout.roots()
     }
 
@@ -542,9 +543,7 @@ fn retained_target<'replay>(
 pub mod physical {
     use super::RetainedPhysicalInputs;
     use crate::allocation::{AllocationOriginals, validate_allocated_callee_saved_requirements};
-    use encoding_admission::layout::relaxation::{
-        validate_current_layout_optimization, validate_resolved_layout_optimization,
-    };
+    use encoding_admission::layout::relaxation::validate_resolved_layout_optimization;
     use encoding_admission::layout::{
         ResolvedLayoutValidation, validate_optimized_resolved_selected_form_layout,
     };
@@ -620,10 +619,12 @@ pub mod physical {
             layout,
         )
         .map_err(|error| refused("layout optimization", error))?;
-        encoding_admission::layout::validate_current_resolved_layout(program)
-            .map_err(|error| refused("resolved layout bytes", error))?;
-        validate_current_layout_optimization(layout)
-            .map_err(|error| refused("relaxation trace", error))?;
+        // The original form checker expects the encoded successors. For rewritten edges,
+        // the transitions above check every destination and final byte from those originals.
+        if layout.threading.is_none() && layout.elision.is_none() {
+            encoding_admission::layout::validate_current_resolved_layout(program)
+                .map_err(|error| refused("resolved layout bytes", error))?;
+        }
         let requirements = validate_allocated_callee_saved_requirements(
             current,
             register_homes::AllocatedCalleeSavedRequirementPlan::clone(

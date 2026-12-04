@@ -60,8 +60,11 @@ the `BoundFunctionBody` and bound entry recipes that stage 11 encodes. Only that
 module links the [binding issuer](representations/bound-framed-machine/issuer/issuer.rs),
 so stage 11 cannot accept a body or entry that skipped the check.
 
-Stages 12 and 13 share the work of laying out a function. Stage 12 fixes the
-instruction order and retains branch relaxation history when audit is requested. Stage 13 writes
+Stage 12 orders the blocks in each function. On x86-64,
+`X86ThreadDirectBranches` lets a branch skip a block whose sole instruction
+jumps elsewhere. `X86ElideFallthroughJumps` lets execution continue into
+the next block when an unconditional jump would land there. Each rule is
+selected independently. An audit retains the layout used to check the changes. Stage 13 writes
 instructions directly at their framed offsets and places calls and relocations
 in the closed text section. An audit retains the original layout and unframed
 rows so it can independently check the placed bytes. [Placement](pipeline/13_resolved-layout-to-placed-functions/src/place_function_text.rs)
@@ -100,8 +103,8 @@ requires each optimization to have one phase owner. It leaves the list of
 phases to this compiler. That list is `OptimizationExecutionPhase` in
 [`optimization-selections`](../foundation/optimization-selections/optimization_selections.rs). The
 table shows each phase's catalog entry count and the native stages that name the
-phase, measured on `baa76c5b222e` (after archiving Stage 03), with the two
-`SelectedLowering` entries added since.
+phase, measured on `baa76c5b222e` (after archiving Stage 03), with subsequent
+additions to `SelectedLowering` and `FunctionRelativeLayout`.
 
 | Phase | Catalog entries | Stages naming it |
 | --- | --- | --- |
@@ -111,7 +114,7 @@ phase, measured on `baa76c5b222e` (after archiving Stage 03), with the two
 | `PreAllocation` | 10 | 06, 07 |
 | `AllocationRecovery` | 2 | 06, 07, 13 |
 | `PostAllocationMachine` | 9 | 08, 13 |
-| `FunctionRelativeLayout` | 1 | 12, 13 |
+| `FunctionRelativeLayout` | 3 | 12, 13 |
 
 Call inlining and vector promotion run only when a build selects them, as the
 `SelectedLowering` entries `SelectedAcyclicCallInlining` and

@@ -9,8 +9,8 @@ use terminal_psi::{
     StructuralPathSegment, StructuralTypeDeclaration, StructuralTypeShape,
 };
 
-/// Classify the actual memory operand, including a separately retained
-/// field selector. Knowing its scalar carrier supplies no access or bounds.
+/// Classifies the scalar type of a memory operand, including a separately
+/// stored field selector. Does not grant access rights or bounds proof.
 pub(crate) fn primitive_operation_projection_type<'a>(
     declarations: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
     root: StructuralTypeId,
@@ -27,9 +27,9 @@ pub(crate) fn primitive_operation_projection_type<'a>(
     primitive_projection_type(declarations, root, &path)
 }
 
-/// A primitive store changes a scalar in one storage region. After a reference
-/// crossing it cannot consume its container's owned value or content claims.
-/// The storage path and its write authority are checked independently.
+/// Returns true if a primitive scalar store preserves container ownership.
+/// Stores across a reference never consume the container's owned value or
+/// content claims; path validity and write permission are checked separately.
 pub fn primitive_store_preserves_custody(
     multiplicity: terminal_psi::StructuralMultiplicity,
     has_claims: bool,
@@ -212,9 +212,9 @@ fn primitive_read_scalar_field(field: &StructuralFieldType) -> Option<ScalarType
     }
 }
 
-/// A contract reads the declared scalar at an exact canonical path. Inline
-/// scalar fields need no separately materialized structural declaration;
-/// their field declaration already owns the carrier and qualification.
+/// Returns the declared scalar type at a canonical path for contract checks.
+/// Inline scalar fields need no separate structural type; the field row owns
+/// its type and qualification directly.
 pub fn canonical_primitive_read_type<'a>(
     declarations: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
     root: StructuralTypeId,
@@ -278,17 +278,12 @@ pub fn canonical_primitive_read_path<'a>(
     canonical
 }
 
-/// The region of inline storage a projection names, as the canonical
-/// path every analysis of that storage compares: what is read, what is
-/// written, what is moved.
+/// Returns the canonical path of the inline storage region named by `path` for
+/// read, write, and move analyses.
 ///
-/// A static projection of declared storage has its own path, and so
-/// does a primitive scalar read. A byte field is the third case: its
-/// descriptor is inline storage of its record, so its region is the
-/// carrier's path and the field. The static projection stops there
-/// because a view's bytes lie outside the record; the descriptor does
-/// not. A payload field's carrier is the sum, and its region lies under
-/// the case, as a scalar payload leaf's does.
+/// Handles static storage projections, primitive scalar reads, and inline byte
+/// descriptors (stopping at the field because a view's bytes live outside the
+/// record). Payload fields include their enclosing sum's `Case` segment.
 pub fn canonical_inline_region<'a>(
     declarations: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
     root: StructuralTypeId,
@@ -387,9 +382,9 @@ pub enum Position<Scalar = ScalarType> {
     ByteElement,
 }
 
-/// A scalar field is a stored leaf even without a synthetic structural
-/// carrier row. Use the same primitive reader grammar as static paths;
-/// callers still distinguish byte elements and enforce their own access.
+/// Resolves the tip of a runtime read path, treating inline scalar fields as
+/// leaves even without a synthetic structural type row. Callers still check
+/// byte elements and access permissions.
 pub fn runtime_read_projection_tip<'a>(
     declarations: impl StructuralDeclarations<'a>,
     root: StructuralTypeId,
@@ -424,11 +419,9 @@ pub fn runtime_structural_path_tip<'a>(
     }
 }
 
-/// Where a projection walk reads declarations. Each answer equals the one a
-/// scan of the module's whole declaration list gives when it accepts exactly
-/// one row with the identity, so an index changes the cost of a walk and
-/// never its result. Any declaration iterator is such a scan; a hot caller
-/// passes the module's `StructuralTypeIndex` instead.
+/// Lookup adapter used during projection walks. Results must match scanning
+/// the full declaration list (accepting only unique IDs), so an index such as
+/// `StructuralTypeIndex` speeds up walks without changing results.
 pub trait StructuralDeclarations<'a>: Clone {
     /// The one declaration with this identity; none when it is absent or
     /// declared twice.
@@ -522,8 +515,8 @@ where
     }
 }
 
-/// The storage carrier of an inline field when its address is lent. An
-/// owned byte carrier keeps its storage type rather than a copied view.
+/// Returns the storage type of an inline field when borrowing its address.
+/// Owned byte fields keep their owned storage type rather than a copied view.
 pub fn borrowed_storage_field_type(field: &StructuralFieldType) -> Option<StructuralFieldType> {
     match field.byte_sequence_carrier() {
         Some(carrier @ ByteSequenceCarrier::BoundedOwned { .. }) => {
@@ -533,9 +526,8 @@ pub fn borrowed_storage_field_type(field: &StructuralFieldType) -> Option<Struct
     }
 }
 
-/// Resolve the actual type selected by a storage path, including scalar
-/// leaves without a separate inline declaration. This supplies neither
-/// bounds evidence nor permission to access the selected storage.
+/// Resolves the target type of a storage path, including scalar leaves without
+/// a separate inline declaration. Grants neither bounds proof nor access rights.
 pub fn borrowed_projection_type<'a>(
     declarations: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
     root: StructuralTypeId,
@@ -547,8 +539,7 @@ pub fn borrowed_projection_type<'a>(
     }
     if matches!(path.last(), Some(StructuralPathSegment::Field(_))) {
         let field = crate::runtime_structural_field(declarations.clone(), root, path)?;
-        // A field can spell its carrier without an inline type ID. An
-        // explicit but invalid ID cannot be replaced by another row.
+        // A field may omit an inline type ID, but an invalid explicit ID must fail.
         if field.relevance.is_erased() || field.inline_carrier.is_some() {
             return None;
         }
@@ -626,8 +617,8 @@ pub fn projection_stays_in_inline_storage<'a>(
     .is_some()
 }
 
-/// Returns the exact declared descriptor stored at an inline path.
-/// The storage of a borrowed view belongs to its carrier. Its elements do not.
+/// Returns the declared descriptor stored at an inline path. A borrowed view's
+/// descriptor lives inline in its container, while its elements live elsewhere.
 pub fn inline_descriptor_type<'a>(
     declarations: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
     root: StructuralTypeId,
@@ -1294,9 +1285,9 @@ mod declaration_lookup_tests {
         ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap())
     }
 
-    /// A record whose fields reach an inline scalar carrier, a fixed array,
-    /// a scalar without a carrier, a type declared twice, an absent type and
-    /// carriers that do not fit, plus representation views.
+    /// Record whose fields cover an inline scalar type, fixed array, scalar
+    /// without a stored type, duplicate type, absent type, mismatched types,
+    /// and representation views.
     fn declarations() -> Vec<StructuralTypeDeclaration> {
         let record = StructuralTypeShape::Record {
             storage: StructuralRecordStorage::Packed,

@@ -434,6 +434,14 @@ impl<'t> Program<'t> {
             self.unify(id, &free, result, expected, &mut bound)?;
         }
         if let Some(span) = source.span() {
+            let requires = match &callee {
+                CallTarget::Boundary { boundary, .. } => self
+                    .boundaries
+                    .row(*boundary)
+                    .filter(|row| !row.names.requires.is_empty())
+                    .map(|row| (row.names.formals.clone(), row.names.requires.clone())),
+                _ => None,
+            };
             // A boundary requirement has no `MachineNames` of its own, so
             // the caller records the name it called.
             let callee = match &callee {
@@ -447,6 +455,9 @@ impl<'t> Program<'t> {
             .map(|symbol| self.typed.symbols.name(symbol).to_owned());
             let typed = self.typed;
             if let Some(names) = self.machine_names_mut(id) {
+                names
+                    .callee_requires
+                    .extend(requires.map(|(formals, requires)| (span, formals, requires)));
                 let shown = arguments
                     .iter()
                     .map(|argument| typed.expression_table.display_name(*argument))

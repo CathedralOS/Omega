@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use machine_code::OptimizedMachineLayout;
 
-use optimization_core::{OptimizationExecutionPhase, OptimizationSelections};
+use optimization_core::OptimizationExecutionPhase;
 use register_homes::AllocatedCalleeSavedRequirements;
 
 use crate::exit_contract::{
@@ -84,7 +84,9 @@ pub(super) fn checked_exits(
     let protocol = &program.protocol;
     let facts = &program.context.publication;
     let selections = facts.selections();
-    validate_layout_optimization_roots(layout, selections)?;
+    layout
+        .validate_receipts()
+        .map_err(|_| FunctionRelativeOptimizationRealizationError::RootMismatch)?;
     let layout = layout.layout();
     let post_allocation = selections.for_phase(OptimizationExecutionPhase::PostAllocationMachine);
     let post = facts.record();
@@ -130,33 +132,4 @@ pub(super) fn verify_frame_requirements(
         exits,
     )
     .map_err(FunctionRelativeOptimizationRealizationError::ExitContract)
-}
-
-/// Without relaxation the current layout is the baseline and keeps its roots.
-/// Relaxation must issue the exact layout that placement consumes.
-fn validate_layout_optimization_roots(
-    layout: &OptimizedMachineLayout,
-    selections: &OptimizationSelections,
-) -> Result<(), FunctionRelativeOptimizationRealizationError> {
-    let phase = selections.project_phase(OptimizationExecutionPhase::FunctionRelativeLayout);
-    if layout.selections != phase {
-        return Err(FunctionRelativeOptimizationRealizationError::RootMismatch);
-    }
-    let baseline = &layout.baseline;
-    let enabled = machine_code::layout::relaxation_policy::x86_rel8_selected(
-        &phase,
-        layout.program.context.target.architecture,
-    )
-    .map_err(|_| FunctionRelativeOptimizationRealizationError::RootMismatch)?;
-    match (enabled, layout.relaxation.as_deref()) {
-        (false, None) if layout.layout().roots() == *baseline => Ok(()),
-        (true, Some(issued))
-            if *issued.machine() == baseline.machine
-                && *issued.pre_layout() == baseline.pre_layout
-                && Arc::ptr_eq(&issued.layout, &layout.program.layout) =>
-        {
-            Ok(())
-        }
-        _ => Err(FunctionRelativeOptimizationRealizationError::RootMismatch),
-    }
 }

@@ -1,0 +1,5 @@
+data Table {items:[u8;3];}
+        machine f(table:@Table,i:u64)->bool {
+            let high:u64=4294967297u64;
+            i<2 && table.items[i+high]==42
+        }machine main()->u8{42}

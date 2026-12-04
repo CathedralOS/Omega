@@ -1,0 +1,6 @@
+arbitrary_names	exit	42
+overload	refuse	2
+duplicate_parameter	refuse	1
+private_authority	refuse	1
+unknown_type	refuse	2
+local_console	exit	42

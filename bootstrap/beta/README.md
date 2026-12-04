@@ -1,18 +1,17 @@
 # Beta
 
-Beta is the first trusted language above Alpha. It gives Alpha instructions
-human-readable mnemonics, numeric address assertions, hexadecimal operands, and data spelling while
-remaining a deliberately small imperative tape-assembly language.
+Beta is the first trusted language above Alpha. It is a minimal imperative
+assembly language that gives Alpha instructions readable mnemonics, numeric
+address assertions, hex operands, and raw word data.
 
-[`LANGUAGE.md`](LANGUAGE.md) defines the exact deterministic relation from one
-Beta source byte sequence to one raw Alpha `.tape`. The compiler is the
-platform-independent [`beta_compiler_bytecode.tape`](beta_compiler_bytecode.tape),
-an admitted Alpha program in the trusted bootstrap chain. Its readable
-[`beta_compiler.beta`](beta_compiler.beta) source must
-reconstruct that tape byte-for-byte.
-The finite [compiler root audit](AUDIT.md) binds its identities,
-decoded Alpha inventory, control flow, memory profile, and independent
-source-to-tape correspondence.
+[`LANGUAGE.md`](LANGUAGE.md) specifies the exact mapping from Beta source bytes
+to a raw Alpha `.tape`. The compiler is the platform-independent
+[`beta_compiler_bytecode.tape`](beta_compiler_bytecode.tape), a checked-in Alpha
+program in the bootstrap chain. Its readable source
+[`beta_compiler.beta`](beta_compiler.beta) must reproduce that tape
+byte-for-byte. The [compiler root audit](AUDIT.md) records its hashes, decoded
+Alpha instruction counts, control flow, memory bounds, and independent
+source-to-tape checks.
 
 ```text
 audited native Alpha VM
@@ -21,54 +20,50 @@ audited native Alpha VM
     -> program.tape
 ```
 
-The compiler is written in Beta and reconstructs its admitted tape
-byte-for-byte. The checked-in tape is the cold-start implementation; the
-reconstruction makes its source-level behavior reviewable without introducing
-a second platform-native compiler.
+The Beta compiler is written in Beta and rebuilds its own checked-in tape
+byte-for-byte. The committed tape breaks the cold-start loop, while
+self-reconstruction lets humans audit the readable source without adding a
+second native compiler.
 
-Gamma's evaluator is written in Beta, so the Alpha-to-Beta and Beta-to-Gamma
-edges both depend on this language judgment. Successful compilation yields
-Alpha tape whose execution is governed by
+Gamma's evaluator is written in Beta, so both the Alpha-to-Beta and
+Beta-to-Gamma steps depend on Beta. Compiled Alpha tapes execute under
 [`bootstrap/alpha/SEMANTICS.md`](../alpha/SEMANTICS.md).
 
 ## Beta compiler
 
-The admitted tape is a 1,773-byte Alpha program.
-`tests/bootstrap/interpreted/beta/compiler/reconstruction.sh` requires the readable source to
-reproduce it byte-for-byte.
+The checked-in tape is 1,773 bytes.
+`tests/bootstrap/interpreted/beta/compiler/reconstruction.sh` verifies that
+compiling the readable source reproduces it byte-for-byte.
 
-The compiler accepts mnemonic opcodes, complete-token lowercase hexadecimal
-registers `rH`/`rHH`, `0x`-prefixed lowercase hexadecimal 64-bit words,
-numeric address assertions, comments, and fixed-width `dw` data. It
-emits in one pass; mnemonic rows carry their NUL-terminated operand-width lists;
-and bounded source/output pointers use a documented high-register ABI. It emits
-no host container. Current local build
-scripts may stamp an emitted tape into a native Alpha seed because the seeds do
-not yet load an external tape directly.
+The compiler accepts mnemonic opcodes, lowercase hex registers `rH`/`rHH`,
+`0x`-prefixed lowercase 64-bit hex words, numeric address assertions, comments,
+and 64-bit `dw` data words. It compiles in one pass using a mnemonic table with
+NUL-terminated operand-width strings and bounded source/output pointers in high
+registers. It emits raw tapes only, not native executables; local build scripts
+stamp the emitted tape into a native Alpha seed because the seeds do not yet
+load external tape files directly.
 
-The minimized implementation validates source bytes while reading, retains
-absolute bounded pointers, shares one hexadecimal parser, checks every authored
-address assertion against the running output cursor, and drives operands from
-visible NUL-terminated width lists beside each mnemonic. Alpha's specified
-zero-initialized register file supplies named persistent state and constants.
-The source transport admits 64 MiB so readable prior-rung expansions can pass
-through Beta; emitted Alpha remains capped by the exact 16,777,212-byte seed hole.
-There is no symbol table, label identity, relocation pass, hash, fixup chain, or
-compressed name. Comma removal and new Alpha opcodes remain rejected because
-their additional trust cost outweighs the remaining byte savings.
-Retained numeric control targets repeat the human block name in a comment beside
-the instruction; the corresponding address assertion names that block too.
-Comments aid the finite audit but never select target identity or affect encoding.
+The minimized compiler validates source bytes while reading, bounds all pointers
+explicitly, shares one hex parser, checks every address assertion against the
+output cursor, and drives operand encoding from the width string beside each
+mnemonic. Alpha's zero-initialized registers hold persistent state and constants.
+The compiler buffers up to 64 MiB of source so readable outputs from higher
+stages fit, while emitted tapes stay within the 16,777,212-byte seed limit. It
+has no symbol table, labels, relocation pass, hashing, fixup chains, or name
+compression. Removing commas or adding Alpha opcodes stays rejected because the
+extra trust cost outweighs small byte savings. Comments repeat human block names
+beside numeric branch targets and address assertions to help auditing without
+affecting encoding.
 
-Materialization and disposable builds live under `tools/bootstrap/beta/`.
-Reconstruction, the independent compiler, regressions, and examples live under
+Build scripts live in `tools/bootstrap/beta/`. Self-reconstruction, the
+independent reference compiler, regression tests, and examples live in
 `tests/bootstrap/interpreted/beta/compiler/`.
 
 ## Retention inventory
 
 | Retained child | Direct role | Deletion condition |
 | --- | --- | --- |
-| `LANGUAGE.md` | Exact Beta-source-to-Alpha-tape language relation. | Replace only with a versioned contract and synchronized compiler and edge gates. |
-| `beta_compiler_bytecode.tape` | Admitted Alpha program implementing the trusted Beta compiler. | Replace atomically with its exact checked relation and reconstruction. |
-| `beta_compiler.beta` | Authoritative readable self-reconstruction source. | Delete only if another equally direct reconstruction replaces it. |
-| `AUDIT.md` | Finite decoded audit and source-to-tape correspondence for the admitted pair. | Replace only with a stronger audit of the exact admitted subject. |
+| `LANGUAGE.md` | Exact Beta-source-to-Alpha-tape specification. | Replace only with a versioned spec and synchronized compiler and tests. |
+| `beta_compiler_bytecode.tape` | Checked-in Alpha program implementing the Beta compiler. | Replace atomically with its checked spec and reconstruction. |
+| `beta_compiler.beta` | Readable source that rebuilds the compiler tape. | Delete only if an equally direct reconstruction replaces it. |
+| `AUDIT.md` | Decoded instruction audit and source-to-tape check for the checked-in pair. | Replace only with a stronger audit of the exact checked-in pair. |

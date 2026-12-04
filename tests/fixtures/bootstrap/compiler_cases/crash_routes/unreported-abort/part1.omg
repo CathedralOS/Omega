@@ -1,0 +1,1 @@
+public machine read()->u8 crashes? Abort {42}

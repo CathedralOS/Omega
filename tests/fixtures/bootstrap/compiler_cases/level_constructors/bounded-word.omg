@@ -1,0 +1,2 @@
+machine add(value:u32)->u32 requires value<=2147483647 {value+2147483647}
+        machine main()->u8 {match add(2147483647)==4294967294u32 {true->42,_->7}}
