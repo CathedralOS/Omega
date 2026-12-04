@@ -2358,7 +2358,7 @@ requires vid < 1024 terminates? {
         let projection: bool = read.op == |fir|::OP_FIELD_READ || read.op == |fir|::OP_DEREF_FIELD_READ;
         let pid: u64 = read.arg0;
         let first: u64 = match whole { true -> 0, false -> read.arg1 };
-        transition (whole || projection) && pid > 0 && pid < 128 && first < 128 && unchanged(ir, def + 1, idx) {
+        transition (whole || projection) && pid > 0 && pid < 128 && first < 128 && |fir|::observed_place_unchanged(ir, def + 1, idx) {
             true -> {
                 let base: u64 = place_slot(ir, pid);
                 let fc: u64 = ir.places[pid].field_count;
@@ -2371,34 +2371,20 @@ requires vid < 1024 terminates? {
             false -> {}
         }
     }
-    // A value can outlive a write to its source. Only use the current slots while
-    // straight-line, observational instructions separate its read from this store.
-    machine unchanged(ir: @|fir|::FlatIR, i: u64, end: u64) -> bool terminates? {
-        transition {
-            i == end -> true,
-            i < end && i < 1024 -> {
-                let op: u8 = ir.insts[i].op;
-                match op == |fir|::OP_READ || op == |fir|::OP_FIELD_READ || op == |fir|::OP_CONST_INT
-                    || op == |fir|::OP_BORROW || op == |fir|::OP_BORROW_FIELD || op == |fir|::OP_DEREF_FIELD_READ {
-                    true -> unchanged(ir, i + 1, end), false -> false
-                }
-            },
-            _ -> false
-        }
-    }
     machine collect(cs: @CheckState, base: u64, count: u64, k: u64, fields: @mutable RecordFieldBounds)
     requires base < 128 terminates? {
         transition k < count && k < 16 && base + k < 128 {
-            true -> {
-                let s: u64 = base + k;
-                fields.lo[k] = cs.place_lo[s];
-                fields.hi[k] = cs.place_hi[s];
-                fields.lo_neg[k] = cs.place_lo_neg[s];
-                fields.hi_neg[k] = cs.place_hi_neg[s];
-                collect(cs, base, count, k + 1, fields);
-            },
+            true -> copy_slot(cs, base, count, k, base + k, fields),
             false -> {}
         }
+    }
+    machine copy_slot(cs: @CheckState, base: u64, count: u64, k: u64, s: u64, fields: @mutable RecordFieldBounds)
+    requires base < 128, k < 16, s < 128 terminates? {
+        fields.lo[k] = cs.place_lo[s];
+        fields.hi[k] = cs.place_hi[s];
+        fields.lo_neg[k] = cs.place_lo_neg[s];
+        fields.hi_neg[k] = cs.place_hi_neg[s];
+        collect(cs, base, count, k + 1, fields)
     }
 }
 
@@ -8792,10 +8778,11 @@ machine check_deref_field_read_inst(prog: @|arena|::ProgramArena, ir: @|fir|::Fl
     machine verify(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, pid: u64, f_idx: u64, cs: @mutable CheckState) -> bool
     requires dst < 1024, pid < 128, f_idx < 256 terminates? {
         let pty: u16 = ir.places[pid].type_id;
+        let erased: bool = idx < 1024 && (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
         let lid: u64 = cs.place_loan_id[pid] as u64;
         let mask: u64 = field_bit(f_idx);
         transition {
-            pty == |fir|::TY_BORROW_WRITE -> reject(cs, CHK_WRITE_ONLY_READ, idx, ins.src_tok),
+            !erased && pty == |fir|::TY_BORROW_WRITE -> reject(cs, CHK_WRITE_ONLY_READ, idx, ins.src_tok),
             !|fir|::is_borrow_type(pty) -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
             (cs.place_rest_mask[pid] & mask) != 0 -> reject(cs, CHK_RESTORE_MISSING, idx, ins.src_tok),
             lid > 0 && lid < 32 -> check_l(prog, ir, ins, idx, dst, pid, f_idx, lid, cs),
@@ -8811,7 +8798,7 @@ machine check_deref_field_read_inst(prog: @|arena|::ProgramArena, ir: @|fir|::Fl
             && (cs.loan_field_mask[lid] & fmask) == fmask
             && !has_reborrow_conflict(cs, lid, cs.loan_root[lid] as u64, fmask, false);
         transition {
-            cs.loan_kind[lid] == (|fir|::ACCESS_WRITE as u8) -> reject(cs, CHK_WRITE_ONLY_READ, idx, ins.src_tok),
+            !erased && cs.loan_kind[lid] == (|fir|::ACCESS_WRITE as u8) -> reject(cs, CHK_WRITE_ONLY_READ, idx, ins.src_tok),
             !erased && act != LOAN_ACTIVE && act != LOAN_FROZEN && !susp_ok -> reject(cs, CHK_BORROW_CONFLICT, idx, ins.src_tok),
             true -> read_dfr_bounds(prog, ir, idx, dst, pid, f_idx, ins.imm, ins.type_id, |fir|::strip_domains(prog, ins.type_id), cs)
         }
