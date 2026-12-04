@@ -1259,6 +1259,8 @@ impl crate::source_state::TypedTrees {
         self.prepare_root_state_declarations();
         self.with_data_members(|_| ());
         self.with_data_definition_index(|_| ());
+        self.const_declaration_by_symbol(any_symbol);
+        self.const_declaration_for_evaluation_entry(any_symbol);
         self.data_type_parameter_by_symbol(any_symbol);
         self.domain_position_by_symbol(any_symbol);
         self.with_call_target_index(|_| ());
@@ -1274,6 +1276,8 @@ impl crate::source_state::TypedTrees {
         self.tables.data_definitions.seal();
         self.tables.data_type_parameters.seal();
         indexes.domains.seal_with(SymbolRows::densify);
+        indexes.constants_by_symbol.seal();
+        indexes.constants_by_entry.seal();
         indexes.call_targets.seal();
         indexes
             .requirement_applications
@@ -1290,6 +1294,8 @@ impl crate::source_state::TypedTrees {
         self.tables.data_definitions.unseal();
         self.tables.data_type_parameters.unseal();
         indexes.domains.unseal();
+        indexes.constants_by_symbol.unseal();
+        indexes.constants_by_entry.unseal();
         indexes.call_targets.unseal();
         indexes.requirement_applications.unseal();
         indexes.operator_spellings.unseal();
