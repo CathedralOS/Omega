@@ -8,6 +8,7 @@ use index.omg as index;
 use mono.omg as mono;
 use lower.omg as lower;
 use check.omg as chk;
+use case_copies_test.omg as case_copies;
 
 machine lower_plain(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, did: u64, ts: @mutable |lex|::TokenStream, ir: @mutable |fir|::FlatIR) -> bool terminates? {
     |mono|::reset_mono(mono);
@@ -384,7 +385,7 @@ machine test_check_sums_and_exhaustiveness(ts: @mutable |lex|::TokenStream, prog
         && !|chk|::check_machine(prog, ir, cs)
         && cs.err_kind == |chk|::CHK_NON_EXHAUSTIVE;
 
-    ok_p && ok_n
+    ok_p && ok_n && |case_copies|::copied_case_guards(prog, ir, cs)
 }
 
 machine test_check_range_and_record_patterns(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
