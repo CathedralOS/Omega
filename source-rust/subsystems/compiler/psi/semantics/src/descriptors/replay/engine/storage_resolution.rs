@@ -1473,41 +1473,47 @@ impl<'a> Replay<'a> {
             return state.arrival_backing.get(location)?.clone();
         }
         let resolution = self.resolve_storage_with_depth(machine, state, location, depth)?;
-        let location = resolution.local_coordinate().unwrap_or(location).clone();
-        let root = DescriptorLocation::whole(location.root);
-        if let Some(carrier) = self.reference_referent_carrier(machine, state, &location, depth)? {
+        let location = resolution.local_coordinate().unwrap_or(location);
+        if let Some(carrier) = self.reference_referent_carrier(machine, state, location, depth)? {
             return self.read_with_depth(machine, state, &carrier, depth);
         }
-        let external_pointee =
-            state
-                .slots
-                .get(&root)
-                .and_then(Option::as_ref)
-                .is_some_and(|origins| {
-                    origins.iter().any(|origin| {
-                    matches!(origin, Origin::Storage(backing) if backing.root != root.root)
-                })
-                });
-        if let Some(value) = state.slots.get(&location)
-            && (value.is_some() || location.path.is_empty() || !external_pointee)
-        {
-            return if include_selected {
-                state.selected_inline_contents(&location, value.clone())
+        let read_exact = |value: &Value| {
+            if include_selected {
+                state.selected_inline_contents(location, value.clone())
             } else {
                 value.clone()
-            };
+            }
+        };
+        let exact = state.slots.get(location);
+        if let Some(value) = exact
+            && (value.is_some() || location.path.is_empty())
+        {
+            return read_exact(value);
+        }
+        // An unknown projected slot can refer through the root to external storage.
+        let root = DescriptorLocation::whole(location.root);
+        let root_origins = state.slots.get(&root).and_then(Option::as_ref);
+        let external_pointee = root_origins.is_some_and(|origins| {
+            origins.iter().any(
+                |origin| matches!(origin, Origin::Storage(backing) if backing.root != root.root),
+            )
+        });
+        if let Some(value) = exact
+            && !external_pointee
+        {
+            return read_exact(value);
         }
         if self.slot_kind.tracks_references()
             && location.path.contains(&DescriptorPathSegment::Referent)
             && self
-                .resolved_location(machine, state, &location, depth)
+                .resolved_location(machine, state, location, depth)
                 .and_then(|(_, endpoint)| endpoint)
                 .is_some_and(|endpoint| self.slot_kind.is_slot_indexed(&self.type_index, endpoint))
         {
             return self.read_contents_with_depth(
                 machine,
                 state,
-                &DescriptorContentsQuery::from_location(&location),
+                &DescriptorContentsQuery::from_location(location),
                 depth,
             );
         }
@@ -1531,15 +1537,12 @@ impl<'a> Replay<'a> {
             }
             return None;
         }
-        if !external_pointee && state.slots.has_unknown_ancestor(&location) {
+        if !external_pointee && state.slots.has_unknown_ancestor(location) {
             return None;
         }
-        let path = self.resolved_location(machine, state, &location, depth)?.0;
+        let path = self.resolved_location(machine, state, location, depth)?.0;
         let projection = Projection::new(&path);
-        state
-            .slots
-            .get(&root)?
-            .as_ref()?
+        root_origins?
             .iter()
             .map(|origin| match origin {
                 Origin::ProducedContents(_) | Origin::OwnerBacking(_) => None,
