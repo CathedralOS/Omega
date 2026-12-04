@@ -70,10 +70,21 @@ its bounds allow either operand to exceed the maximum of 50 required by `apply`.
    `target_body` emit native executables for all six hosted targets.
 
 Matching-host execution covers Linux x86-64 (19/19 pass), macOS x86-64
-(19/19 pass), and earlier Windows x86-64 / macOS ARM64 runs; `linux_arm64` and
-`windows_arm64` emit native images here and await matching-host execution.
+(19/19 pass), macOS ARM64 (19/19 pass), and earlier Windows x86-64 runs;
+`linux_arm64` and `windows_arm64` emit native images here and await
+matching-host execution.
 
 ## Run record
+
+Fresh (`macos_arm64`, `Darwin arm64`, based on `6422f866eee` with the
+rigid-carrier trait-schema fix): `mbx xtask sample-gate --filter
+samples/cli/facts/core/named_conformance_dispatch` completed 19/19 on
+`macos_arm64` (full gate). The root and all nine positive places (`local`,
+`field`, `parameter`, `call_result`, `match_join`, `const_name`, `other_state`,
+`other_machine`, and `target_body`) passed with native wait status 0 and Psi
+unit return (native/Psi agreement), and all nine `invalid_*` twins rejected
+with their pinned diagnostic fragments. `linux_x86_64`, `linux_arm64`,
+`macos_x86_64`, `windows_x86_64`, and `windows_arm64` were not run here.
 
 Fresh (`macos_x86_64`, `Darwin x86_64`): `mbx xtask sample-gate --filter
 samples/cli/facts/core/named_conformance_dispatch` completed 19/19 on

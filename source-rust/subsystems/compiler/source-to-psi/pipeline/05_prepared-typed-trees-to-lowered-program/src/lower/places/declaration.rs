@@ -49,7 +49,7 @@ pub(super) fn zero_eligibility(
                     "opaque initialization requires boundary-supplied contents",
                 ));
             }
-            StorageShape::AtomicCell(_) => return Ok(Vec::new()),
+            StorageShape::AtomicCell(..) => return Ok(Vec::new()),
             StorageShape::PrimitiveScalar {
                 scalar_type: ScalarType::Callable(_),
                 ..
@@ -252,7 +252,7 @@ pub(crate) fn declare<'a, 'b>(
                         // Shared byte views use inline byte fields; mutable views
                         // use structural descriptors to preserve affine ownership.
                         match types.get(nested).map(|row| &row.shape) {
-                            Some(crate::StorageShape::AtomicCell(cell)) => {
+                            Some(crate::StorageShape::AtomicCell(cell, _)) => {
                                 inline_carrier = Some(nested);
                                 StructuralFieldType::from(*cell)
                             }
@@ -333,7 +333,7 @@ pub(crate) fn declare<'a, 'b>(
         field_identities.push(indexes);
         payload_identities.push(case_indexes);
         let shape = match &record.shape {
-            crate::StorageShape::AtomicCell(cell) => StructuralTypeShape::AtomicCell(*cell),
+            crate::StorageShape::AtomicCell(cell, _) => StructuralTypeShape::AtomicCell(*cell),
             crate::StorageShape::Opaque => StructuralTypeShape::Opaque,
             crate::StorageShape::BorrowingOpaque { lifetime_count } => {
                 StructuralTypeShape::BorrowingOpaque {

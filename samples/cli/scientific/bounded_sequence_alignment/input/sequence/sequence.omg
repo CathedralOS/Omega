@@ -14,12 +14,12 @@ public data Sequence {
 public machine read_sequence(sequence: @mutable Sequence) -> i32
 reaches |process_authority|::StandardInput
 invokes |console|::Console
-blocks?
+blocks? terminates?
 crashes? Trap
 {
-    sequence.length = 0;
+    sequence.length = (0) as + |numeric_policy|::Wrapping;
     transition { _ -> blocks? next(sequence) }
-    machine next(sequence: @mutable Sequence) -> i32 blocks? {
+    machine next(sequence: @mutable Sequence) -> i32 blocks? terminates? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Error -> (2),
@@ -27,25 +27,25 @@ crashes? Trap
             |console|::ByteRead::Byte { value } -> blocks? byte(sequence, value)
         }
     }
-    machine byte(sequence: @mutable Sequence, value: i32) -> i32 blocks? {
+    machine byte(sequence: @mutable Sequence, value: i32) -> i32 blocks? terminates? {
         transition value == 10 {
             true -> finish(sequence),
             false -> blocks? normalize(sequence, value)
         }
     }
-    machine normalize(sequence: @mutable Sequence, value: i32) -> i32 blocks? {
+    machine normalize(sequence: @mutable Sequence, value: i32) -> i32 blocks? terminates? {
         transition value >= 97 && value <= 122 {
             true -> blocks? alphabet(sequence, value - 32),
             false -> blocks? alphabet(sequence, value)
         }
     }
-    machine alphabet(sequence: @mutable Sequence, value: i32) -> i32 blocks? {
+    machine alphabet(sequence: @mutable Sequence, value: i32) -> i32 blocks? terminates? {
         transition value == 65 || value == 67 || value == 71 || value == 84 || value == 78 {
             true -> blocks? capacity(sequence, value),
             false -> (2)
         }
     }
-    machine capacity(sequence: @mutable Sequence, value: i32) -> i32 blocks? {
+    machine capacity(sequence: @mutable Sequence, value: i32) -> i32 blocks? terminates? {
         transition sequence.length >= 0 && sequence.length < 16 && value >= 0 && value <= 255 {
             true -> blocks? store(sequence, value),
             false -> (3)
@@ -53,9 +53,9 @@ crashes? Trap
     }
     machine store(sequence: @mutable Sequence, value: i32) -> i32
     requires sequence.length >= 0 && sequence.length < 16, value >= 0 && value <= 255
-    blocks?
+    blocks? terminates?
     {
-        sequence.bases[sequence.length] = value as u8;
+        sequence.bases[sequence.length as - |numeric_policy|::Wrapping] = value as u8;
         sequence.length = sequence.length + 1;
         transition { _ -> blocks? next(sequence) }
     }

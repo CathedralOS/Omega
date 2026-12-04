@@ -1714,7 +1714,10 @@ impl Lowering<'_> {
         Ok(result)
     }
 
-    fn declared_qualification(&self, value: ValueId) -> Checked<crate::body::Qualification> {
+    pub(in crate::lower) fn declared_qualification(
+        &self,
+        value: ValueId,
+    ) -> Checked<crate::body::Qualification> {
         self.value_qualifications
             .get((value.get() - 1) as usize)
             .copied()

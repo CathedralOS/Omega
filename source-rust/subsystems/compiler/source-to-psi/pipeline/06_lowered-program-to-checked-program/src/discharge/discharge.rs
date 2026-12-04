@@ -858,6 +858,7 @@ pub(crate) fn finish_discharge<'m>(
             }
             let lowered = terminal_machine(&module.machines, id, id)?;
             let beyond = unreached.values(lowered, tables);
+            let call_witnesses = unreached.call_witnesses(lowered, tables);
             let proved = &theorems[theorems.partition_point(|(machine, _)| *machine < id)
                 ..theorems.partition_point(|(machine, _)| *machine <= id)];
             let borrow_ends = verified.map(|verified| {
@@ -871,6 +872,7 @@ pub(crate) fn finish_discharge<'m>(
                 id,
                 tables,
                 &beyond,
+                &call_witnesses,
                 inputs.carried.map(|position| &carried[position]),
                 inputs.branches,
                 equality::LawScope {
@@ -963,6 +965,7 @@ pub(crate) fn discharge_inner(
 pub(crate) struct Unreached {
     pub(crate) formals: IdTable<MachineId, Vec<ValueId>>,
     pub(crate) results: IdTable<MachineId, bool>,
+    pub(crate) witnesses: IdTable<MachineId, Vec<prove::ResultWitness>>,
 }
 
 impl Unreached {
@@ -970,6 +973,7 @@ impl Unreached {
         Self {
             formals: elaboration.tables.machines.map(|_, _| Vec::new()),
             results: elaboration.tables.machines.map(|_, _| false),
+            witnesses: elaboration.tables.machines.map(|_, _| Vec::new()),
         }
     }
 
@@ -990,6 +994,33 @@ impl Unreached {
         values
     }
 
+    /// Direct scalar calls inside `lowered` whose callees have proved concrete
+    /// `(arguments -> result)` witnesses.
+    pub(crate) fn call_witnesses(
+        &self,
+        lowered: &TerminalMachine,
+        tables: &MachineTables,
+    ) -> Vec<prove::CallResultWitness> {
+        let mut out = Vec::new();
+        for call in tables.invocations.values() {
+            if let Callee::Declared(semantic_vocabulary::TargetMachineCallable::Machine(callee)) =
+                call.callee
+                && let Some(witnesses) = self.witnesses.get(callee)
+                && !witnesses.is_empty()
+                && let InvocationSite::Operation(operation) = call.site
+                && let Some(result) = operation_result(lowered, operation)
+            {
+                let actuals = crate::scalar_actuals(&call.actuals);
+                out.push(prove::CallResultWitness {
+                    result,
+                    actuals,
+                    witnesses: witnesses.clone(),
+                });
+            }
+        }
+        out
+    }
+
     pub(crate) fn mark_formal(&mut self, machine: MachineId, formal: ValueId) {
         if let Some(formals) = self.formals.get_mut(machine)
             && !formals.contains(&formal)
@@ -1002,6 +1033,16 @@ impl Unreached {
         self.results
             .get_mut(machine)
             .is_some_and(|result| std::mem::replace(result, unreached) != unreached)
+    }
+
+    pub(crate) fn set_witnesses(
+        &mut self,
+        machine: MachineId,
+        witnesses: Vec<prove::ResultWitness>,
+    ) {
+        if let Some(slot) = self.witnesses.get_mut(machine) {
+            *slot = witnesses;
+        }
     }
 }
 

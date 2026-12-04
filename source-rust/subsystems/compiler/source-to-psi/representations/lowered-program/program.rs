@@ -89,6 +89,11 @@ pub enum EstablishedCondition {
     /// the stated condition, such as "the float value is exactly
     /// representable in f32".
     ExactRepresentation(String),
+    /// An atomic read-modify-write installs a resident that must stay in the
+    /// cell's domains for every prior value the cell can hold
+    /// (`wiki/spec/language/concurrency.md`, "Atomic operations"). Holds
+    /// the domain's stated requirement.
+    AtomicResident(String),
     /// The normalized measure must lie inside its declared interval.
     RankRange,
     /// A recursive IncreasingTo transfer must preserve the declared bound.
@@ -428,6 +433,25 @@ pub fn self_place() -> Option<semantic_vocabulary::PlaceId> {
 }
 
 impl Elaboration {
+    /// Use a service's source name in diagnostics when it identifies one
+    /// application. Distinct applications of the same trait keep their
+    /// portable identities so an error can distinguish them.
+    pub fn service_display_name(&self, service: semantic_vocabulary::ServiceId) -> Option<&str> {
+        let services = &self.module.interfaces.services;
+        let position = services.iter().position(|row| row.id == service)?;
+        let names = &self.reach.names;
+        if let Some(name) = names.get(position)
+            && !name.is_empty()
+            && !names
+                .iter()
+                .enumerate()
+                .any(|(other, candidate)| other != position && candidate == name)
+        {
+            return Some(name);
+        }
+        self.module.identities.text(services[position].identity)
+    }
+
     /// Total lowered operations across all machines in this elaboration.
     pub fn lowered_instruction_count(&self) -> u64 {
         if !self.sources.is_empty() {

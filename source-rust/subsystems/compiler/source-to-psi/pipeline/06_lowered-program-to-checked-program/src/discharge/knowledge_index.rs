@@ -1158,6 +1158,37 @@ pub(crate) fn search_certificate(
     counterexamples: Option<&mut Vec<(ObligationId, prove::OrderCounterexample)>>,
     diagnose: bool,
 ) -> Checked<CertificateEnvelope> {
+    search_certificate_with_witnesses(
+        context,
+        values,
+        id,
+        obligation,
+        goal,
+        assumptions,
+        axioms,
+        unreached,
+        &[],
+        activity,
+        counterexamples,
+        diagnose,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn search_certificate_with_witnesses(
+    context: &PropositionContext,
+    values: &dyn known::ProofValues,
+    id: MachineId,
+    obligation: ObligationId,
+    goal: &Proposition,
+    assumptions: &[Proposition],
+    axioms: &[Proposition],
+    unreached: &[ValueId],
+    call_witnesses: &[prove::CallResultWitness],
+    activity: &mut ProofSearchActivity,
+    counterexamples: Option<&mut Vec<(ObligationId, prove::OrderCounterexample)>>,
+    diagnose: bool,
+) -> Checked<CertificateEnvelope> {
     let mut prover = prove::Prover::new(context, assumptions, axioms, values, activity);
     let proof = prover.prove(goal).map_err(|reason| {
         if !diagnose {
@@ -1196,6 +1227,15 @@ pub(crate) fn search_certificate(
                 obligation,
                 UnprovedCause::NoDerivation,
                 "the two sides differ by a proved nonzero offset at the declared integer width"
+                    .to_owned(),
+            );
+        }
+        if prover.refutes_by_known_bits(goal) {
+            return unproved(
+                id,
+                obligation,
+                UnprovedCause::NoDerivation,
+                "a proved bit of one side contradicts the required bit of the other side"
                     .to_owned(),
             );
         }
@@ -1240,7 +1280,7 @@ pub(crate) fn search_certificate(
         }
         let cause = if prover.has_rules_for(goal) && !prover.beyond_rules(goal, unreached) {
             UnprovedCause::NoDerivation
-        } else if prover.has_input_counterexample(goal, unreached) {
+        } else if prover.has_input_counterexample_with_calls(goal, unreached, call_witnesses) {
             return unproved(
                 id,
                 obligation,

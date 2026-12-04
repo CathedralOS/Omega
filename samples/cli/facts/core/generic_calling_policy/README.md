@@ -70,6 +70,14 @@ Earlier runs covered [local Psi](https://github.com/CathedralOS/Omega/pull/7758)
 [selected placement cases](https://github.com/CathedralOS/Omega/pull/7760)
 and [all 33 cases on macOS ARM64](https://github.com/CathedralOS/Omega/pull/7997).
 
+A serial sample-gate run at `054cc36ef819` repeated the complete Linux
+package review for the two projects that timed out at `0c46704c2d44`.
+The root requested review in 15m 24s and resumed in 11m 46s.
+The `const_name` project took 9m 04s and 10m 07s respectively.
+Both produced native exit 0 and a Psi unit return. Each step had the original
+1,800-second limit. Both projects had byte-identical `build.omg` and `main.omg`
+files in the two runs. [Earlier full-family run](https://github.com/CathedralOS/Omega/pull/8139) · [Timeout report](https://github.com/CathedralOS/Omega/pull/8234)
+
 ## Governing contracts
 
 - [Named conformances](../../../../../wiki/spec/language/conformances.md#declaration-and-selection): independent explicit implementation telescopes and inline members, with exact package-scoped identities.

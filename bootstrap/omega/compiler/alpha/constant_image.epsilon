@@ -1,0 +1,45 @@
+machine OmegaScalarCompiler::emit_constant_image(@mutable self) -> i32 {
+    transition self.tape.begin_literal_span(self.constant_image.length) {
+        1 -> image()
+        _ -> return 0
+    }
+    machine image() {
+        self.constant_image.address = self.tape.length;
+        transition true { true -> copy(0, self.tape.length + self.constant_image.length) }
+    }
+    machine copy(index: i32, end: i32) {
+        transition self.tape.length < end { true -> write(index, end) _ -> return 1 }
+    }
+    machine write(index: i32, end: i32) {
+        self.tape.bytes[self.tape.length] = self.constant_image.bytes[index];
+        self.tape.length = self.tape.length + 1;
+        transition true { true -> copy(index + 1, end) }
+    }
+}
+
+machine OmegaScalarCompiler::emit_constant_address(@mutable self, image: i32) -> i32 {
+    return self.tape.emit_imm(0, self.constant_image.address + self.constant_image.offsets[image], 0);
+}
+
+// The image address is immutable across evaluation of the selector, including
+// calls. Restore it directly instead of introducing a temporary array or loan.
+machine OmegaScalarCompiler::emit_constant_element(@mutable self, expression: i32) -> i32 {
+    let plan: OmegaIndexPlan = self.index_plans[expression];
+    transition plan.bound_kind {
+        OmegaIndexBoundKind::Unproved -> return self.tape.fail_internal(expression)
+        OmegaIndexBoundKind::SliceLength -> return self.tape.fail_internal(expression)
+        _ -> layout(plan)
+    }
+    machine layout(plan: OmegaIndexPlan) {
+        transition (plan.stride > 0) && (plan.bound_limit >= 0) && (plan.bound_limit < plan.extent) {
+            true -> element(plan)
+            _ -> return self.tape.fail_internal(expression)
+        }
+    }
+    machine element(plan: OmegaIndexPlan) {
+        return (self.emit_value(plan.selector) == 1) && (self.tape.emit_rr(2, 2, 0) == 1) &&
+            (self.emit_constant_address(self.value_payloads[expression]) == 1) &&
+            (self.emit_element_address(plan.stride) == 1) &&
+            (self.emit_address_value(plan.element_type, plan.stride) == 1);
+    }
+}

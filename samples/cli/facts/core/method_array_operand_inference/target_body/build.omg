@@ -13,6 +13,9 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::Bytes, |app|::X86Bytes>(builder, macos_x86_64);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::arm_entry);
     Build::select_provider::<|app|::SelectedBodyCheck, |app|::ArmBodyCheck>(builder, linux_arm64);
+    Build::select_provider::<|app|::SelectedBodyCheck, |app|::ArmBodyCheck>(builder, windows_arm64);
     Build::select_provider::<|app|::Bytes, |app|::ArmBytes>(builder, linux_arm64);
+    Build::select_provider::<|app|::Bytes, |app|::ArmBytes>(builder, windows_arm64);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::arm_entry);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::arm_entry);
 }

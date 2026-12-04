@@ -1,0 +1,2 @@
+machine suspend()->u8 {42}
+machine main()->u8 {blocks? suspend()}

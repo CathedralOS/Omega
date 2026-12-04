@@ -91,6 +91,7 @@ ensures result.base == whole.base, result.length == whole.length,
 machine merge(left: Region in Owned, right: Region in Owned) -> Region in Owned
 requires left.base <= 58 && left.length <= 58 - left.base
     && right.base == left.base + left.length && right.length <= 58 - right.base
+    && left.length <= 58 && right.length <= 58
 ensures result.base == left.base, result.length == left.length + right.length,
     |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
         separate(Owned::content(old(@left)), Owned::content(old(@right))),
@@ -105,6 +106,7 @@ ensures result.base == left.base, result.length == left.length + right.length,
 machine merge_reversed(right: Region in Owned, left: Region in Owned) -> Region in Owned
 requires left.base <= 58 && left.length <= 58 - left.base
     && right.base == left.base + left.length && right.length <= 58 - right.base
+    && left.length <= 58 && right.length <= 58
 ensures result.base == left.base, result.length == left.length + right.length,
     |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
         separate(Owned::content(old(@left)), Owned::content(old(@right))),
@@ -118,6 +120,7 @@ ensures result.base == left.base, result.length == left.length + right.length,
 machine merge_selected(left: Region in Owned, right: Region in Owned, flag: bool) -> Region in Owned
 requires left.base <= 58 && left.length <= 58 - left.base
     && right.base == left.base + left.length && right.length <= 58 - right.base
+    && left.length <= 58 && right.length <= 58
 ensures result.base == left.base, result.length == left.length + right.length,
     |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
         separate(Owned::content(old(@left)), Owned::content(old(@right))),
@@ -133,6 +136,7 @@ ensures result.base == left.base, result.length == left.length + right.length,
 machine merge_wrapped(left: Region in Owned, right: Region in Owned) -> Region in Owned
 requires left.base <= 58 && left.length <= 58 - left.base
     && right.base == left.base + left.length && right.length <= 58 - right.base
+    && left.length <= 58 && right.length <= 58
 ensures result.base == left.base, result.length == left.length + right.length,
     |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
         separate(Owned::content(old(@left)), Owned::content(old(@right))),

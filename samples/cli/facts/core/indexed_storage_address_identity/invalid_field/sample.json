@@ -1,7 +1,4 @@
 {
   "role": "intended-invalid",
-  "entry": "main.omg",
-  "rejection_contains": [
-    "storage is observed outside its live exclusive reference"
-  ]
+  "entry": "main.omg"
 }

@@ -161,6 +161,31 @@ impl PolicySource<'_> {
         (typed.symbols.get(field.symbol).parent == scope.owner).then_some(field.type_reference)
     }
 
+    /// An unannotated float literal passed to a non-generic operator machine
+    /// takes the width of the formal it fills, as the checked call did.
+    fn operator_float_literal(
+        &self,
+        operator: SymbolHandle,
+        formal: TypeReferenceHandle,
+        literal: &numeric_literals::FloatLiteral,
+    ) -> Result<PackageReviewContractExpression, Vec<Diagnostic>> {
+        use numeric_literals::FloatFormat;
+        use review_evidence::record::PackageReviewFloatLiteral;
+        let formal = self.declared_type(operator, formal)?.canonical;
+        let format = if formal == builtin_type_identity(symbols::BuiltinTypeAtom::F32) {
+            FloatFormat::F32
+        } else if formal == builtin_type_identity(symbols::BuiltinTypeAtom::F64) {
+            FloatFormat::F64
+        } else {
+            return Err(unavailable("the checked width of a floating literal"));
+        };
+        let literal = literal.with_landing(format);
+        Ok(PackageReviewContractExpression::Float(match format {
+            FloatFormat::F32 => PackageReviewFloatLiteral::F32(literal.f32_bits()),
+            FloatFormat::F64 => PackageReviewFloatLiteral::F64(literal.landed_f64().to_bits()),
+        }))
+    }
+
     fn operand_type(
         &self,
         expression: ExpressionHandle,
@@ -784,6 +809,14 @@ impl PolicySource<'_> {
                         "the complete static, evidence or builtin arguments of this contract call",
                     ));
                 }
+                // A non-generic operator machine, such as the `f32` `==` that
+                // `Float::equal` declares, is selected by its operand types,
+                // which also give an unannotated float literal operand its width.
+                let operator_machine = source
+                    .machine_token_binding_by_symbol(call.target_symbol)
+                    .filter(|binding| {
+                        binding.spelling.is_some() && binding.type_parameters.is_empty()
+                    });
                 let mut static_arguments = Vec::new();
                 let target = if let Some(function) = source
                     .symbols
@@ -836,10 +869,12 @@ impl PolicySource<'_> {
                         {
                             call.target_symbol
                         }
+                        // A non-generic operator machine, such as the `f32`
+                        // `==` that `Float::equal` declares, is selected by
+                        // its operand types alone; its symbol is the target.
+                        None if operator_machine.is_some() => call.target_symbol,
                         _ => {
-                            return Err(unavailable(
-                                "the checked named target of a contract call",
-                            ));
+                            return Err(unavailable("the checked named target of a contract call"));
                         }
                     };
                     // For an applied generic, the selected symbol is the copy
@@ -918,11 +953,29 @@ impl PolicySource<'_> {
                             .map(Box::new)
                     })
                     .transpose()?;
+                let formals = operator_machine
+                    .map(|binding| source.state_parameters.span_or_empty(binding.parameters));
                 let arguments = source
                     .expression_table
                     .expression_handles(call.arguments)
                     .iter()
-                    .map(|a| self.scoped_expression_in(*a, scope, match_subjects, depth + 1))
+                    .enumerate()
+                    .map(|(position, a)| {
+                        if let (Some(formals), ExpressionNode::Float(literal)) =
+                            (&formals, source.expression_table.expression(*a))
+                            && literal.landing().is_none()
+                        {
+                            let formal = formals.get(position).ok_or_else(|| {
+                                unavailable("the operator formal of a floating literal")
+                            })?;
+                            return self.operator_float_literal(
+                                call.target_symbol,
+                                formal.type_reference,
+                                literal,
+                            );
+                        }
+                        self.scoped_expression_in(*a, scope, match_subjects, depth + 1)
+                    })
                     .collect::<Result<_, _>>()?;
                 Expression::Call {
                     receiver,

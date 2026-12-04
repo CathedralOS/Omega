@@ -174,6 +174,10 @@ impl<'p> PartialNode<'p> {
                 left_equals_middle: a,
                 middle_equals_right: b,
             }
+            | IntegerMultiplyOrder {
+                nonnegative: a,
+                relation: b,
+            }
             | IntegerSubtractOrder {
                 difference: a,
                 positive: b,
@@ -1229,6 +1233,24 @@ impl<'a> Elaboration<'a> {
                     .insert(AcceptedProofRule::IntegerMathOrderTranslation);
                 self.denotation
                     .mathematical_order_translation(&relation.conclusion, addend, ev)
+            }
+            ProofRule::IntegerMultiplyOrder {
+                nonnegative,
+                relation,
+            } => {
+                let (nonnegative_ev, relation_ev) = (ops.take(nonnegative), ops.take(relation));
+                integer_order_rules::multiply_order(
+                    &nonnegative.conclusion,
+                    &relation.conclusion,
+                    &proof.conclusion,
+                )
+                .map_err(BoundedDenotationError::Certificate)?;
+                self.rule_instance(
+                    AcceptedProofRule::IntegerMultiplyOrder,
+                    vec![nonnegative.conclusion.clone(), relation.conclusion.clone()],
+                    vec![nonnegative_ev, relation_ev],
+                    &proof.conclusion,
+                )
             }
             ProofRule::IntegerOrderSubstitution {
                 relation,

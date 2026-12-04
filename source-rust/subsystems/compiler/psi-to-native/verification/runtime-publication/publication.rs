@@ -33,6 +33,7 @@ pub struct RuntimeComponent {
     plan: provider_stack_contribution::SameStackProviderPlanCommitment,
     stack_bytes: u64,
     stack_alignment: u32,
+    hosted_foreign_frames: std::collections::BTreeSet<[u8; 32]>,
 }
 
 impl RuntimeComponent {
@@ -52,9 +53,10 @@ impl RuntimeComponent {
             image_contents,
             export_slot,
         )?;
-        let stack_bytes = demand
-            .ceiling_bytes()
-            .ok_or("component calls require a finite stack demand without hosted imports")?;
+        let (stack_bytes, hosted_foreign_frames) = demand
+            .same_stack_supply()
+            .ok_or("component calls require a stack demand without compiler imports")?;
+        let hosted_foreign_frames = hosted_foreign_frames.clone();
         let stack_alignment = demand.stack_alignment();
         if selection.provider() != runtime.identity()
             || selection.provider() != authority.subject()
@@ -93,6 +95,7 @@ impl RuntimeComponent {
             ),
             stack_bytes,
             stack_alignment,
+            hosted_foreign_frames,
         })
     }
     pub fn artifact(&self) -> &Arc<terminal_codec::CanonicalTerminalArtifact> {
@@ -121,6 +124,11 @@ impl RuntimeComponent {
     pub const fn stack_alignment(&self) -> u32 {
         self.stack_alignment
     }
+    /// Hosted bindings whose unbounded frames run above `stack_bytes`; every
+    /// caller inherits them.
+    pub const fn hosted_foreign_frames(&self) -> &std::collections::BTreeSet<[u8; 32]> {
+        &self.hosted_foreign_frames
+    }
 
     pub fn validate_same_stack(
         &self,
@@ -129,6 +137,7 @@ impl RuntimeComponent {
         if contribution.provider_plan_commitment() != self.plan
             || contribution.bytes() != self.stack_bytes
             || contribution.alignment() != u64::from(self.stack_alignment)
+            || *contribution.hosted_foreign_frames() != self.hosted_foreign_frames
         {
             return Err(
                 "component same-stack contribution differs from its actual image demand or exact provider plan",

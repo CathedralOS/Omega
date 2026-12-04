@@ -83,6 +83,9 @@ pub(super) fn prepare_promises(module: &TerminalModule) -> Judged<Vec<(MachineId
                 )?
             };
             let fact = binding.membership(module, Some(machine.id), row)?;
+            if result && conserved_into_result(module, machine, &fact) {
+                continue;
+            }
             // Cases, indices and dereferences still owe formation evidence;
             // their conditional field types cannot establish that themselves.
             if fact.needs_projection_evidence() || !predicates.contains(&fact.domain) {
@@ -435,5 +438,71 @@ pub(super) fn bind_return_fact(
     Ok(Fact {
         subject,
         domain: fact.domain,
+    })
+}
+
+/// A whole result keeps a content domain when one of the machine's own
+/// conservation laws equates its projection with that of owned inputs that
+/// arrive in the domain: the body proves the law, so the result carries
+/// exactly the authority the consumed inputs carried
+/// ([content custody](wiki/spec/resources/content_custody.md#source-conservation-contracts)).
+/// Equal geometry alone never qualifies; only the law's exact transfer does.
+fn conserved_into_result(module: &TerminalModule, machine: &TerminalMachine, fact: &Fact) -> bool {
+    use semantic_vocabulary::{ContentPlaceVersion, ContentTerm, Proposition};
+    let terminal_psi::TerminalMachineResult::Structural(result) = &machine.result else {
+        return false;
+    };
+    let (Domain::Structural(domain), Subject::Storage { location, .. }) =
+        (fact.domain, &fact.subject)
+    else {
+        return false;
+    };
+    if *location != DescriptorLocation::whole(result.place) {
+        return false;
+    }
+    let Some(owner) = module
+        .types
+        .structural_domains
+        .iter()
+        .find(|declared| declared.id == domain)
+        .and_then(|declared| declared.content_projection.as_ref())
+    else {
+        return false;
+    };
+    let projection = |term: &ContentTerm| match term {
+        ContentTerm::Projection {
+            projection,
+            subject,
+        } if *projection == owner.identity && subject.segments.is_empty() => Some(subject.clone()),
+        _ => None,
+    };
+    let is_result = |term: &ContentTerm| {
+        projection(term).is_some_and(|subject| {
+            subject.version == ContentPlaceVersion::Current && subject.root == result.place
+        })
+    };
+    let consumed_inputs = |term: &ContentTerm| {
+        let terms = match term {
+            ContentTerm::Separate(terms) => terms.as_slice(),
+            single => std::slice::from_ref(single),
+        };
+        !terms.is_empty()
+            && terms.iter().all(|term| {
+                projection(term).is_some_and(|subject| {
+                    subject.version == ContentPlaceVersion::Entry
+                        && machine.structural_parameters.iter().any(|formal| {
+                            formal.place == subject.root
+                                && formal.access == terminal_psi::StructuralAccess::Owned
+                                && formal.qualifications.contains(&domain)
+                        })
+                })
+            })
+    };
+    machine.ensures.iter().any(|clause| {
+        let Proposition::ContentConservation(law) = &clause.proposition else {
+            return false;
+        };
+        (is_result(law.left()) && consumed_inputs(law.right()))
+            || (is_result(law.right()) && consumed_inputs(law.left()))
     })
 }
