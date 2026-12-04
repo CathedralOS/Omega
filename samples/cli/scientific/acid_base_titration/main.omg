@@ -9,18 +9,18 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 0.
 // Expected output contains: status=ok
 data Main { reader: |input|::Reader; }
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput terminates? blocks? crashes? Trap {
     main.reader.consumed = 0;
     let mutable input: |input|::Input;
     let valid: bool = blocks? |input|::read_input(@mutable main.reader, @mutable input);
     transition valid { true -> rows(main, @input, 6 as + |numeric_policy|::Wrapping), _ -> invalid(main) }
-    machine rows(main: @mutable Main, input: @|input|::Input, position: i32 in |numeric_policy|::Wrapping) {
+    machine rows(main: @mutable Main, input: @|input|::Input, position: i32 in |numeric_policy|::Wrapping) terminates? crashes? Trap {
         transition position >= 6 && position < 22 && position < input.count {
             true -> row(main, input, position),
             _ -> done(main)
         }
     }
-    machine row(main: @mutable Main, input: @|input|::Input, position: i32 in |numeric_policy|::Wrapping) {
+    machine row(main: @mutable Main, input: @|input|::Input, position: i32 in |numeric_policy|::Wrapping) terminates? crashes? Trap {
         let mutable result: |equilibrium|::Equilibrium;
         |equilibrium|::solve(input, input.values[position as - |numeric_policy|::Wrapping], @mutable result);
         |report|::report(input.values[position as - |numeric_policy|::Wrapping], @result);
@@ -31,7 +31,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput terminates? blocks? crashes? Trap {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }
