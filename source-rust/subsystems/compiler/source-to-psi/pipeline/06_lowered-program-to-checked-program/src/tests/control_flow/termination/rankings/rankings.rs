@@ -590,6 +590,64 @@ machine entry() -> u64 {{ count(0, 5) }}
 }
 
 #[test]
+fn a_ranked_loop_reads_an_array_up_to_its_const_generic_extent() {
+    // `walk` and `step` each receive `Count` as a loop-head parameter, while
+    // the array's extent names the `Count` the invocation entered with. Every
+    // arrival passes that entered value, so the heads keep it and the guard
+    // `index < Count` bounds both the read and the rank.
+    let run = |guard: &str, requires: &str| {
+        let source = format!(
+            r#"
+data Elements<const Count: u64> {{ weights: [u32; Count]; }}
+machine amplitude<const Count: u64>(elements: @Elements<Count>) -> u32 {{
+    transition {{ _ -> walk(elements, 0, 0) }}
+    machine walk(elements: @Elements<Count>, index: u64, total: u32) -> u32
+    terminates by index -> |nat|::Nat::IncreasingTo(Count) {{
+        transition {guard} {{
+            true -> step(elements, index, total),
+            _ -> total
+        }}
+    }}
+    machine step(elements: @Elements<Count>, index: u64, total: u32) -> u32
+    {requires} terminates by index -> |nat|::Nat::IncreasingTo(Count) {{
+        let next: u32 = elements.weights[index];
+        transition {{ _ -> walk(elements, index + 1, next) }}
+    }}
+}}
+machine entry() -> u32 {{
+    let elements: Elements<4> = Elements {{ weights: [1, 2, 3, 4] }};
+    amplitude::<4>(@elements)
+}}
+"#
+        );
+        crate::tests::boundary_calls::compilation_results_of(&typed_with_ranking_catalog(&source))
+    };
+    for requires in ["", "requires index < Count"] {
+        let results = run("index < Count", requires);
+        assert!(
+            !results.is_empty()
+                && results
+                    .iter()
+                    .all(|result| matches!(result, Ok(RouteVerdict::Accepted(_)))),
+            "`{requires}`: {:?}",
+            observed_verdicts(&results)
+        );
+        // One step past the extent: the read and the descent both lose
+        // their proof, so the program is refused.
+        let past = run("index <= Count", &requires.replace('<', "<="));
+        assert!(
+            past.iter().any(|result| matches!(result,
+                Ok(RouteVerdict::Rejected { unproved, .. }) if unproved.iter().any(|row|
+                    matches!(row.kind, ObligationKind::CollectionRequirement { .. })
+                )
+            )),
+            "`{requires}` one past the extent: {:?}",
+            observed_verdicts(&past)
+        );
+    }
+}
+
+#[test]
 fn increasing_to_keeps_the_extent_of_a_mutated_buffer_field() {
     let program = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
