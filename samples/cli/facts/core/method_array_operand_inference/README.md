@@ -36,7 +36,7 @@ that read and must report a conflicting loan.
 
 ## Status
 
-On the current source 20 of the 21 programs pass. Package review records
+On the current source all 21 programs pass. Package review records
 `Bytes::last`'s result `T` with no returned borrow, because the elided region
 of `bytes` cannot appear in a caller-chosen `T`. The nested `arrived` state
 declares `crashes? Trap`, since it transitions to `bad`. The
@@ -44,11 +44,10 @@ declares `crashes? Trap`, since it transitions to `bad`. The
 checked plan keeps one row for the method, and review checks both instances
 and records the method once with its declared signature.
 
-One row still stops in package review. The
-[returned reference](returned_reference/main.omg) closes `last` at
+The [returned reference](returned_reference/main.omg) closes `last` at
 `@'a Ticket`. Its checked boundary returns the lifetime stored in the array's
-elements, and the review cannot yet walk a reference stored in an array
-element of a borrowed formal ("original public type identity is malformed").
+elements. Review reads that lifetime through the element family of the
+borrowed array, so every element's reference answers for the result.
 
 ## What the programs check
 
