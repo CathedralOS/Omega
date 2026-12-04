@@ -1670,19 +1670,17 @@ impl Program<'_> {
 /// - implementation parameters with one closed trait bound;
 /// - parent edges checked by `served_parent`.
 ///
-/// Refuses boundary lifetimes, unsupported binder kinds, and parameterized
-/// refinements.
+/// Refuses boundary lifetimes and unsupported binder kinds.
 pub(in crate::read) fn served_trait_header(
     typed: &crate::source_state::TypedTrees,
     declared: &crate::source_state::trait_definition::TraitDefinition,
 ) -> Result<(), &'static str> {
     served_trait_parameters(typed, declared)?;
     if let Some(base) = &declared.refines {
-        if !base.symbol.is_valid()
-            || !base.lifetime_arguments.is_empty()
-            || !base.arguments.is_empty()
-        {
-            return Err("trait with a parameterized transparent refinement");
+        // The base application's arguments are checked with the other
+        // parents below: `parent_scopes` includes the refined base.
+        if !base.symbol.is_valid() {
+            return Err("trait refinement lost its base trait");
         }
         let Some(base_trait) = typed.trait_definition_by_symbol(base.symbol) else {
             return Err("trait refinement lost its base trait");

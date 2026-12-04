@@ -57,6 +57,24 @@ impl<'program> AppliedTraitScope<'program> {
         .map(|identity| (owner, identity))
     }
 
+    /// The portable applications of the refinements whose clauses reach
+    /// this scope, sorted. Empty when no refinement narrows its contract.
+    pub fn portable_refinement_identities(&self, program: &TypedTrees) -> Option<Vec<String>> {
+        let mut identities = self
+            .refinement_prefixes(program)
+            .iter()
+            .map(|scope| {
+                scope
+                    .portable_application_identity(program)
+                    .and_then(|identity| program.type_identity_text(identity))
+                    .filter(|text| !text.is_empty())
+            })
+            .collect::<Option<Vec<_>>>()?;
+        identities.sort();
+        identities.dedup();
+        Some(identities)
+    }
+
     pub(crate) fn callable_refinement_clauses(
         &self,
         program: &TypedTrees,
@@ -267,6 +285,32 @@ impl TypedTrees {
             )?;
             if signature.service_reach_is_installation_bound {
                 signature.service_reach_row = row;
+            } else if matches!(clause.service_reach, TraitRefinementReach::Concrete(_))
+                && signature.contract_axes.reaches.is_open()
+            {
+                // An omitted base reach is a selection-dependent row; the
+                // refinement's written ceiling closes it, as `reaches none`
+                // means empty reach (conformances.md, "Transparent
+                // refinements"). `check_refined_service_ceilings` keeps the
+                // written services inside the base's declared ceiling.
+                signature.service_reach_row = row;
+                signature.contract_axes.reaches = language_core::ReachAxis::Closed;
+                self.authored_service_reach_rows.push(
+                    crate::source_state::signature::AuthoredServiceReachRow {
+                        owner: signature.symbol,
+                        keyword_source_spans: Vec::new(),
+                        targets: self
+                            .service_reach_rows
+                            .services(row)
+                            .iter()
+                            .map(|service| crate::source_state::signature::AuthoredServiceReachTarget {
+                                service: crate::source_state::signature::ReachSubject::Service(*service),
+                                source_span: source_text::SourceSpan::default(),
+                            })
+                            .collect(),
+                        installation_bound: false,
+                    },
+                );
             } else {
                 let current = signature.service_reach_row;
                 let abstract_row = self.service_reach_rows.is_abstract(current)

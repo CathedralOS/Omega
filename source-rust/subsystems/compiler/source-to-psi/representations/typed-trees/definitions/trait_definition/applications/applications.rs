@@ -1017,7 +1017,16 @@ impl<'program> AppliedTraitScope<'program> {
                 matched = Some(scope.clone());
             }
         });
-        if ambiguous { None } else { matched }
+        if ambiguous {
+            return None;
+        }
+        if matched.is_none()
+            && let Some(base) = &required.declaration.refines
+        {
+            let base = required.refined_base_scope(program, base)?;
+            return self.matched_schema_scope(program, &base, closed_schema);
+        }
+        matched
     }
 
     pub fn bound_scope(&self, program: &'program TypedTrees, binder: SymbolHandle) -> Option<Self> {
@@ -1080,6 +1089,15 @@ impl<'program> AppliedTraitScope<'program> {
             .chain(self.declaration.refines.iter())
             .map(|parent| self.parent_scope(program, parent))
             .collect()
+    }
+
+    /// The base application of a transparent refinement, in this scope.
+    pub fn refined_base_scope(
+        &self,
+        program: &'program TypedTrees,
+        base: &super::TraitRequirement,
+    ) -> Option<Self> {
+        self.parent_scope(program, base).ok()
     }
 
     fn parent_scope(

@@ -28,6 +28,26 @@ impl TypedTrees {
                 .static_operand_from_type_reference(reference)
                 .is_ok_and(|operand| self.trait_machine_signature(operand.symbol).is_some()),
             TypeParameterKind::Machine { .. } => true,
+            // An implementation argument that is a closed named
+            // implementation or a forwarded const record binder is one
+            // const record value, so it takes the same identity as the
+            // const operand a call site supplies for it.
+            TypeParameterKind::Implementation => {
+                let crate::source_state::types::TypeReferenceNode::Named { symbol, .. } =
+                    self.type_reference_node(reference)
+                else {
+                    return false;
+                };
+                symbol.is_valid()
+                    && (self.conformance_by_symbol(*symbol).is_some_and(|record| {
+                        record.lifetime_parameters.is_empty()
+                            && self.conformance_type_parameters(record).is_empty()
+                    }) || self
+                        .data_type_parameter_by_symbol(*symbol)
+                        .is_some_and(|binder| {
+                            matches!(binder.kind, TypeParameterKind::Const { .. })
+                        }))
+            }
             _ => kind.is_const_or_value(),
         }
     }

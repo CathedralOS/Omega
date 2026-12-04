@@ -145,8 +145,10 @@ impl TypedTrees {
                         && self.requirement_application_matches_scope(target, scope)
                 });
                 if !matches { continue; }
+                // A refinement prefix gives the closed instance its own
+                // refined contract (`applied_callable_signature_requests`).
                 let signature = if let Some(closed) = &prepared {
-                    closed.signature
+                    self.applied_callable_signature(scope, target).unwrap_or(closed.signature)
                 } else if let Some(applied) = self.applied_callable_signature(scope, signature.symbol) {
                     applied
                 } else if scope.keeps_declared_signatures(self) {

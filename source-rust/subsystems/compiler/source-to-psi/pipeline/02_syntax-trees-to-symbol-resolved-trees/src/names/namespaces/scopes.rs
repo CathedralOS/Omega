@@ -608,7 +608,11 @@ impl TraitLexicalScopes {
             .map(|trait_definition| {
                 let mut visited = vec![trait_definition.symbol];
                 let mut requirements = Vec::new();
-                for parent in program.trait_requirements(trait_definition.requires) {
+                for parent in program
+                    .trait_requirements(trait_definition.requires)
+                    .iter()
+                    .chain(trait_definition.refines.iter())
+                {
                     collect_trait_requirements(
                         program,
                         parent.symbol,
@@ -687,7 +691,14 @@ fn collect_trait_requirements(
             requirements.push(requirement.symbol);
         }
     }
-    for parent in program.trait_requirements(trait_definition.requires) {
+    // A transparent refinement adds no requirement of its own: every
+    // requirement a binder bounded by it can call is its base's
+    // (conformances.md, "Transparent refinements").
+    for parent in program
+        .trait_requirements(trait_definition.requires)
+        .iter()
+        .chain(trait_definition.refines.iter())
+    {
         collect_trait_requirements(program, parent.symbol, visited, requirements);
     }
 }
