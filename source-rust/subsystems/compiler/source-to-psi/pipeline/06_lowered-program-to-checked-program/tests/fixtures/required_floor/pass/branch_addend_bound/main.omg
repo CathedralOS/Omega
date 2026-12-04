@@ -1,0 +1,17 @@
+data Placement [copy] { index: u64; }
+
+machine use_pair(st: @mutable Placement)
+requires st.index <= 6
+{ st.index = st.index + 2; }
+
+machine place(st: @mutable Placement, needed: u64, size: u64)
+requires st.index <= 8, needed >= 1, needed <= 2, st.index + needed <= 8
+{
+    transition needed == 2 && size > 8 && size <= 16 {
+        true -> use_pair(st),
+        _ -> done()
+    }
+}
+
+machine main() {}
+machine done() {}

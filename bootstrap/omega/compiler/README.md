@@ -85,6 +85,17 @@ The Rust compiler's front end also separates tokenization, parsing and name
 resolution. Its later stages produce Psi. The Epsilon compiler's executable
 product is an Alpha tape. [Rust pipeline](../../../source-rust/subsystems/compiler/source-to-psi/pipeline)
 
+A domain declaration retains its carrier type, its declared name and any family
+indices. For `domain<T> View<T>::Ready<T, 7>`, the parser records `View<T>`
+as the carrier and the ordered arguments `T, 7` on `Ready`. File-qualified
+carriers use the same type grammar as unqualified carriers. Resolving a domain
+and checking its access policy are later compiler operations.
+
+A pure numeric `match` can establish a bound for the value it returns.
+Every arm and the fallback must meet that bound. When a predicate selects
+an arm, the checker may use its truth value to bound that arm's result.
+A literal-pattern comparison introduces no predicate fact. [Match bounds](../../../tests/fixtures/bootstrap/compiler_cases/match_bounds)
+
 ### Private helper arrivals
 
 A private nested helper with no authored `requires` can infer one unsigned
@@ -159,10 +170,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,801,403 bytes with SHA-256
-`a2f60d37ee085df5f54e10431808886fabcd8df3950bdaf49212f534f5708350`.
-The manifest itself is 11,098 bytes, SHA-256
-`cb967bdb2e4563298ca0a8d0f011308b430a5946fd8a14fa8ff2a0ed9197805f`;
+The manifest materializes 1,808,835 bytes with SHA-256
+`5b605a6ec9972f2f8fdd6b91221d17dc430d85ab8cd9144a0d9f1f4a3c39faa5`.
+The manifest itself is 11,099 bytes, SHA-256
+`472e371d046661c74ea7e4fbc5ab5e576fd058e3d36d8c0fb60813808d9b117d`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -637,6 +648,13 @@ passing the indexed byte to a predicate. That guard remains valid across calls
 when both the cursor and descriptor are immutable. Its saturating cursor advance
 also keeps a checked subtraction in a local and compares against that limit.
 [Scanner programs and refusal cases](../../../tests/fixtures/bootstrap/compiler_cases/guarded_slice_scans)
+For a literal scale, the bootstrap checker divides the available unsigned
+capacity by the scale and checks the input against that bound. This covers the
+decimal scanner in `math-kernel/certificate.omg`. On the successful path,
+`acc <= 429496720` and `digit <= 9` leave room for both `acc * 10` and the
+addition. The same rule applies to other literal bases and to commuted operands.
+[Scaled arithmetic cases](../../../tests/fixtures/bootstrap/compiler_cases/scaled_u32)
+
 Qualified `u32 in Trapping` supports addition, subtraction and multiplication;
 qualified `u64 in Trapping` supports addition and subtraction. Each selected
 core operator checks overflow or underflow and realizes an abnormal Alpha Trap.

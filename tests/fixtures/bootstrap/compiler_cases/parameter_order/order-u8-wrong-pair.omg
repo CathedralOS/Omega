@@ -1,0 +1,1 @@
+machine search(unit:u8,limit:u8)->u8 {transition unit<limit {true->file(limit,unit),_ ->7}machine file(unit:u8,limit:u8)->u8 requires unit<limit {42}}machine main()->u8{search(0,1)}

@@ -1,0 +1,1 @@
+machine scan(path:@[u8],start:u64,index:u64)->u8 requires start<=index && index<=path.length {transition index<path.length {true->byte(path,start,index),_ ->7}machine byte(path:@[u8],start:u64,index:u64)->u8 requires start<=index && index<path.length {path[index]}}machine main()->u8{let path:[u8;1]=[42];scan(@path[..],1,0)}

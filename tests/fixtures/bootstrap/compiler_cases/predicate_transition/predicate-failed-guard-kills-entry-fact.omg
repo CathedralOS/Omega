@@ -1,0 +1,1 @@
+data Cell requires length<=2,{bytes:[u8;2];length:u64;} machine mutate(cell:@mutable Cell)->bool{cell.length=2;false} machine choose(cell:@mutable Cell)->u8 requires cell.length<2 {transition{mutate(cell)->0,_ ->cell.bytes[cell.length]}} machine main()->u8{0}

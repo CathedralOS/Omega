@@ -1,0 +1,1 @@
+machine choose(left:@[u8],right:@[u8],n:u64)->u8 requires n<=left.length {end(left,n)}machine end(path:@[u8],n:u64)->u8 requires n<=path.length {42}machine main()->u8{let a:[u8;1]=[42];let b:[u8;1]=[7];choose(@a[..],@b[..],1)}
