@@ -1177,3 +1177,35 @@ fn policy_contract_diagnostics_keep_the_operator_and_substitute_the_actual() {
         );
     }
 }
+
+#[test]
+fn nominal_cleanup_contract_diagnostics_keep_the_operator() {
+    let source = r#"
+        use {omega}/language/core/numeric_policy/numeric_policy.omg;
+        data Room dropped by drop_room { count: u32 in |numeric_policy|::Wrapping; }
+        machine drop_room(mutable room: Room) requires room.count == 10u32 {
+            let Room { count } = move room;
+        }
+        machine entry() -> bool {
+            let room: Room = Room { count: 11u32 as + |numeric_policy|::Wrapping };
+            true
+        }
+    "#;
+    let verdict = enum_operator(source).expect("the cleanup contract is well typed");
+    let RouteVerdict::Rejected { unproved, .. } = verdict else {
+        panic!("the cleanup requirement must be rejected: {verdict:?}");
+    };
+    let requirement = unproved
+        .iter()
+        .find(|row| matches!(row.kind, ObligationKind::CallRequirement { .. }))
+        .expect("cleanup has an unproved requirement");
+    assert!(
+        requirement.statement.contains("room.count == 10"),
+        "{requirement:?}"
+    );
+    let accepted = enum_operator(&source.replace("count: 11u32", "count: 10u32")).unwrap();
+    assert!(
+        matches!(accepted, RouteVerdict::Accepted(_)),
+        "{accepted:?}"
+    );
+}
