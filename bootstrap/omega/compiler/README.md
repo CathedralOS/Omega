@@ -159,10 +159,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,801,403 bytes with SHA-256
-`a2f60d37ee085df5f54e10431808886fabcd8df3950bdaf49212f534f5708350`.
+The manifest materializes 1,805,332 bytes with SHA-256
+`dab9e2a6a9e85b4ae66be8f80762cd855998b29215e45b638a74bbeac0496da4`.
 The manifest itself is 11,098 bytes, SHA-256
-`cb967bdb2e4563298ca0a8d0f011308b430a5946fd8a14fa8ff2a0ed9197805f`;
+`906d5884ca14ea141c111516dad5d997055887fda90624888a079fee2f7702fd`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -637,6 +637,13 @@ passing the indexed byte to a predicate. That guard remains valid across calls
 when both the cursor and descriptor are immutable. Its saturating cursor advance
 also keeps a checked subtraction in a local and compares against that limit.
 [Scanner programs and refusal cases](../../../tests/fixtures/bootstrap/compiler_cases/guarded_slice_scans)
+For a literal scale, the bootstrap checker divides the available unsigned
+capacity by the scale and checks the input against that bound. This covers the
+decimal scanner in `math-kernel/certificate.omg`. On the successful path,
+`acc <= 429496720` and `digit <= 9` leave room for both `acc * 10` and the
+addition. The same rule applies to other literal bases and to commuted operands.
+[Scaled arithmetic cases](../../../tests/fixtures/bootstrap/compiler_cases/scaled_u32)
+
 Qualified `u32 in Trapping` supports addition, subtraction and multiplication;
 qualified `u64 in Trapping` supports addition and subtraction. Each selected
 core operator checks overflow or underflow and realizes an abnormal Alpha Trap.
