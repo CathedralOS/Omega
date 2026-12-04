@@ -1,0 +1,76 @@
+use {omega}/language/core/filesystem_authority.omg as authority;
+use {system}/filesystem.omg as fs;
+use {system}/filesystem_host.omg as paths;
+
+public machine write_image(path: @[u8] in |paths|::Path, data: @[u8]) -> bool
+blocks?
+reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
+      + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation
+      + |authority|::FilesystemNamespaceMutation terminates? {
+    let opened: |fs|::OpenResult = blocks? |fs|::Filesystem::create(path);
+    transition opened {
+        |fs|::OpenResult::Ok { file } -> {
+            let written: bool = blocks? write_bytes(file, data);
+            blocks? finish(file, written)
+        },
+        _ -> false
+    }
+}
+
+public machine write_bytes(file: |fs|::File, data: @[u8]) -> bool
+blocks? reaches |authority|::FilesystemContentWrite terminates? {
+    blocks? write_from(file, data, 0)
+    machine write_from(file: |fs|::File, data: @[u8], off: u64) -> bool
+    requires off <= data.length
+    blocks? reaches |authority|::FilesystemContentWrite terminates? {
+        transition off < data.length {
+            true -> blocks? write_chunk(file, data, off),
+            _ -> true
+        }
+    }
+    machine write_chunk(file: |fs|::File, data: @[u8], off: u64) -> bool
+    requires off < data.length
+    blocks? reaches |authority|::FilesystemContentWrite terminates? {
+        let rem: u64 = data.length - off;
+        let chunk: u64 = match rem > 65536 { true -> 65536, _ -> rem };
+        let wr: |fs|::IoResult = blocks? |fs|::Filesystem::write(file, @data[off..off + chunk]);
+        transition wr {
+            |fs|::IoResult::Ok { count } -> match count > 0 && count <= chunk && count <= rem {
+                true -> blocks? write_from(file, data, off + count),
+                _ -> false
+            },
+            _ -> false
+        }
+    }
+}
+
+public machine finish(file: |fs|::File, written: bool) -> bool
+blocks? reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation terminates? {
+    let ready: bool = written && blocks? prepare_permissions(file);
+    let closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
+    match closed { |fs|::UnitResult::Ok -> ready, _ -> false }
+
+    machine prepare_permissions(file: |fs|::File) -> bool
+    blocks? reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation terminates? {
+        let res: |fs|::MetadataResult = blocks? |fs|::Filesystem::metadata(file);
+        transition res {
+            |fs|::MetadataResult::Ok { meta } -> match |fs|::metadata_is_file(@meta) {
+                true -> blocks? set_mode(file, meta.permissions),
+                _ -> false
+            },
+            _ -> false
+        }
+    }
+    machine set_mode(file: |fs|::File, permissions: |fs|::Permissions) -> bool
+    blocks? reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation terminates? {
+        transition permissions {
+            |fs|::Permissions::Posix { mode } -> {
+                // Match the native process root mode of the Rust publisher (0755).
+                let updated: |fs|::UnitResult = blocks? |fs|::Filesystem::set_file_permissions(file, |fs|::Permissions::Posix { mode: 493 });
+                match updated { |fs|::UnitResult::Ok -> true, _ -> false }
+            },
+            |fs|::Permissions::Readonly { value } -> true,
+            _ -> false
+        }
+    }
+}

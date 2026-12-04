@@ -51,6 +51,7 @@ reaches |process_exit|::ProcessExit
       + |process_authority|::ProcessArguments
       + |fsauth|::FilesystemContentRead
       + |fsauth|::FilesystemContentWrite
+      + |fsauth|::FilesystemMetadataQuery
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation
       + |core_wait|::WaitWake
@@ -72,6 +73,7 @@ reaches |process_exit|::ProcessExit
           + |process_authority|::StandardOutput
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation
           + |core_wait|::WaitWake {
@@ -94,6 +96,7 @@ reaches |process_exit|::ProcessExit
           + |process_authority|::StandardOutput
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation
           + |core_wait|::WaitWake {
@@ -111,6 +114,7 @@ reaches |process_exit|::ProcessExit
           + |process_authority|::StandardOutput
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation {
         let len: u64 = match count <= line.length { true -> count, _ -> line.length };
