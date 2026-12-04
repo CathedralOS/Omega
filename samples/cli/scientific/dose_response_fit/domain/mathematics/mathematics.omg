@@ -4,7 +4,7 @@
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public machine exponential(value: f64) -> f64 {
     let reduced: f64 = value / 128.0;
-    transition { _ -> term(reduced, 1.0, 1.0, 1.0, 1) }
+    transition { _ -> term(reduced, 1.0, 1.0, 1.0, 1 as + |numeric_policy|::Wrapping) }
     machine term(reduced: f64, sum: f64, previous: f64, denominator: f64,
                count: i32 in |numeric_policy|::Wrapping) -> f64 {
         let next: f64 = previous * reduced / denominator;
@@ -33,7 +33,7 @@ public machine logarithm(value: f64) -> f64 {
     }
     machine begin(value: f64, exponent: f64) -> f64 {
         let ratio: f64 = (value - 1.0) / (value + 1.0);
-        transition { _ -> series(ratio * ratio, ratio, 0.0, 1.0, exponent, 0) }
+        transition { _ -> series(ratio * ratio, ratio, 0.0, 1.0, exponent, 0 as + |numeric_policy|::Wrapping) }
     }
     machine series(square: f64, term: f64, sum: f64, denominator: f64,
                  exponent: f64, count: i32 in |numeric_policy|::Wrapping) -> f64 {

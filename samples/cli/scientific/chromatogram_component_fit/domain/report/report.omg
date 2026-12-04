@@ -16,11 +16,11 @@ machine number(value: f64) reaches |process_authority|::StandardOutput {
     machine negative(bytes: @mutable [u8; 21], value: f64) {
         bytes[0] = 45;
         let scaled: i64 in |numeric_policy|::Saturating = |float_operations|::I64::from_f64((0.0 - value) * 1000000.0 + 0.5);
-        transition { _ -> digits(bytes, scaled as - |numeric_policy|::Saturating + |numeric_policy|::Wrapping, 20) }
+        transition { _ -> digits(bytes, scaled as - |numeric_policy|::Saturating + |numeric_policy|::Wrapping, 20 as + |numeric_policy|::Wrapping) }
     }
     machine positive(bytes: @mutable [u8; 21], value: f64) {
         let scaled: i64 in |numeric_policy|::Saturating = |float_operations|::I64::from_f64(value * 1000000.0 + 0.5);
-        transition { _ -> digits(bytes, scaled as - |numeric_policy|::Saturating + |numeric_policy|::Wrapping, 20) }
+        transition { _ -> digits(bytes, scaled as - |numeric_policy|::Saturating + |numeric_policy|::Wrapping, 20 as + |numeric_policy|::Wrapping) }
     }
     machine digits(bytes: @mutable [u8; 21],
                  remaining: i64 in |numeric_policy|::Wrapping, position: i32 in |numeric_policy|::Wrapping) {
@@ -71,7 +71,7 @@ crashes? Trap
         |console|::Console::write("a_area="); number(fit.area_a);
         |console|::Console::write("b_area="); number(fit.area_b);
         |console|::Console::write("sse="); number(fit.sse);
-        transition { _ -> samples(fit, 0) }
+        transition { _ -> samples(fit, 0 as + |numeric_policy|::Wrapping) }
     }
     machine samples(fit: @|model|::Fit, index: i32 in |numeric_policy|::Wrapping) {
         transition index >= 0 && index < 5 {

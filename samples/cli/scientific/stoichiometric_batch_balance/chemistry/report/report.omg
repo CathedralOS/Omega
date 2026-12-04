@@ -8,7 +8,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 machine number(value: i64 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput
 invokes |console|::Console
 {
-    transition { _ -> place(value, 1000000000000, false) }
+    transition { _ -> place(value, 1000000000000 as + |numeric_policy|::Wrapping, false) }
     machine place(value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping, started: bool) {
         transition divisor > 0 {
             true -> digit(value, divisor, started),

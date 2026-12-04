@@ -30,7 +30,7 @@ invokes |console|::Console
         transition { _ -> digits(reader, absolute as - |numeric_policy|::Wrapping) }
     }
     machine digits(reader: @mutable |input|::Reader, value: i64) {
-        transition { _ -> seek(reader, value as i64 + |numeric_policy|::Wrapping, 1) }
+        transition { _ -> seek(reader, value as i64 + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping) }
     }
     machine seek(reader: @mutable |input|::Reader, value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping) {
         transition divisor > 0 && divisor <= value / 10 {
@@ -60,7 +60,7 @@ machine real(reader: @mutable |input|::Reader, value: f64) reaches |process_auth
     let amount: i64 in |numeric_policy|::Wrapping = scaled as - |numeric_policy|::Saturating + |numeric_policy|::Wrapping;
     integer(reader, (amount / 1000000000000) as - |numeric_policy|::Wrapping);
     |console|::Console::write_byte(46);
-    transition { _ -> fraction(reader, amount % 1000000000000, 100000000000) }
+    transition { _ -> fraction(reader, amount % 1000000000000, 100000000000 as + |numeric_policy|::Wrapping) }
     machine fraction(reader: @mutable |input|::Reader, amount: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping) {
         transition divisor > 0 { true -> digit(reader, amount, divisor), false -> {} }
     }
@@ -75,7 +75,7 @@ public machine report(reader: @mutable |input|::Reader, group: i32 in |numeric_p
 invokes |console|::Console
 {
     |console|::Console::write("TABLE "); integer(reader, group as - |numeric_policy|::Wrapping as i64); |console|::Console::write_line("");
-    transition { _ -> row(reader, table, 0) }
+    transition { _ -> row(reader, table, 0 as + |numeric_policy|::Wrapping) }
     machine row(reader: @mutable |input|::Reader, table: @|model|::Table, index: i32 in |numeric_policy|::Wrapping) {
         transition index >= 0 && index < 32 && index < table.count {
             true -> emit(reader, table, index),

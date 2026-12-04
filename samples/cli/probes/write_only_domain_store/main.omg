@@ -31,8 +31,8 @@ data Main { hits: i32 in |numeric_policy|::Wrapping; }
 machine exercise(main: @mutable Main) {
     main.hits = (0i32) as + |numeric_policy|::Wrapping;
     let mutable tagged: Tagged;
-    retag(@write tagged, "omega600");
-    let copy: [u8; 8] = tagged.label;
+    retag(@write tagged, "omega600" as +Utf8);
+    let copy: [u8; 8] = tagged.label as -Utf8;
     transition copy[0] == 111 {
         true -> pass(main),
         _ -> fail(main)

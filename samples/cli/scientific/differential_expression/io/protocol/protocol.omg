@@ -23,9 +23,9 @@ reaches |process_exit|::ProcessExit + |process_authority|::StandardInput
 blocks?
 crashes? Trap
 {
-    protocol.position = 0;
-    protocol.length = 0;
-    protocol.accumulator = 0;
+    protocol.position = 0 as + |numeric_policy|::Wrapping;
+    protocol.length = 0 as + |numeric_policy|::Wrapping;
+    protocol.accumulator = 0 as + |numeric_policy|::Wrapping;
     protocol.negative = false;
     protocol.digits = false;
     protocol.started = false;
@@ -145,7 +145,7 @@ crashes? Trap
     }
     machine reset(protocol: @mutable Protocol, final: bool) -> bool {
         protocol.position = protocol.position + 1;
-        protocol.accumulator = 0;
+        protocol.accumulator = 0 as + |numeric_policy|::Wrapping;
         protocol.negative = false;
         protocol.digits = false;
         protocol.started = false;
@@ -169,11 +169,11 @@ reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
 
  true -> negative(protocol, value),
 
- false -> digits(protocol, value, 1000000000, false)
+ false -> digits(protocol, value, 1000000000 as + |numeric_policy|::Wrapping, false)
     }
     machine negative(protocol: @mutable Protocol, value: i32 in |numeric_policy|::Wrapping) {
         |console|::Console::write_byte(45);
-        transition { _ -> digits(protocol, 0 - value, 1000000000, false) }
+        transition { _ -> digits(protocol, 0 - value, 1000000000 as + |numeric_policy|::Wrapping, false) }
     }
     machine digits(protocol: @mutable Protocol, value: i32 in |numeric_policy|::Wrapping,
         divisor: i32 in |numeric_policy|::Wrapping, started: bool)
@@ -237,12 +237,12 @@ reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
 
  true -> negative(protocol, value),
 
- false -> normalize(protocol, value, 0)
+ false -> normalize(protocol, value, 0 as + |numeric_policy|::Wrapping)
         }
     }
     machine negative(protocol: @mutable Protocol, value: f64) {
         |console|::Console::write_byte(45);
-        transition { _ -> normalize(protocol, 0.0 - value, 0) }
+        transition { _ -> normalize(protocol, 0.0 - value, 0 as + |numeric_policy|::Wrapping) }
     }
     machine normalize(protocol: @mutable Protocol, value: f64, exponent: i32 in |numeric_policy|::Wrapping) {
         transition value >= 10.0 {
