@@ -16,12 +16,14 @@ pub(crate) fn check<T: Send>(
     let mut result = IdTable::default();
     if worker_budget::current_workers() == 1 || tables.len() < 2 {
         for (id, tables) in tables.iter_mut() {
-            result.push(check(id, tables, activity)?);
+            let mut local = activity.independent_scope();
+            let checked = check(id, tables, &mut local);
+            activity.merge(local);
+            result.push(checked?);
         }
         return Ok(result);
     }
 
-    let mode = activity.mode();
     let first_failure = AtomicU64::new(u64::MAX);
     // Queue references, not prepared contexts or copies of body payloads.
     // Sort largest machines first (LPT) so dominant bodies start immediately
@@ -44,7 +46,7 @@ pub(crate) fn check<T: Send>(
         .into_par_iter()
         .with_max_len(1)
         .map(|(id, tables)| {
-            let mut activity = crate::ProofSearchActivity::with_mode(mode);
+            let mut activity = activity.independent_scope();
             if id.get() > first_failure.load(Ordering::Relaxed) {
                 return (id, Ok(None), activity);
             }
