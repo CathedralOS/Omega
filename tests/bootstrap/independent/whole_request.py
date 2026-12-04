@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT / "tests/bootstrap"))
 from compiled import delta_request, pack, shell
 from conformance.vectors import epsilon_request
 from independent.epsilon.composition import compiler_source, linked_program
+from independent import construct
 
 
 def write(work, name, data):
@@ -46,10 +47,12 @@ def main():
                         help="use the prepared directory and frame the Epsilon compiler output for Delta")
     parser.add_argument("--product-cli", action="store_true",
                         help="capture source/application/build.omg and its packages instead of the construction application")
+    parser.add_argument("--deployment-revision", metavar="COMMIT",
+                        help="prepare a v2 process deployment from the exact Git commit and package roots")
     args = parser.parse_args()
     work = args.output.resolve()
     if args.frame_result:
-        if args.receipt or args.entry_control or args.product_cli:
+        if args.receipt or args.entry_control or args.product_cli or args.deployment_revision:
             parser.error("--frame-result uses an already prepared directory")
         try:
             program = linked_program(args.frame_result.read_bytes())
@@ -59,14 +62,29 @@ def main():
         write(work, "omega.delta", program)
         write(work, "omega.dcreq", delta_request(program, support, profile=2))
         return
+    if args.deployment_revision and args.entry_control:
+        parser.error("--entry-control uses a partial v1 request outside the complete v2 deployment")
     work.mkdir(parents=True)
     product = work / "product.bin"
-    constructor = ROOT / "tests/bootstrap/independent/construct.py"
-    command = [sys.executable, constructor, "--input", product]
-    if args.product_cli:
-        command.append("--product-cli")
-    subprocess.run(command, check=True)
-    guest = constructor_source(work)
+    if args.deployment_revision:
+        from independent.process_domain import embedding
+        try:
+            packet, manifest = construct.compiler_input(True, product_cli=args.product_cli,
+                                                       revision=args.deployment_revision)
+            packages, _ = construct.package_graph(args.product_cli)
+            roots = b''.join(root.encode('ascii') + b'\0' for _, root, _ in packages)
+        except (ValueError, subprocess.CalledProcessError) as error:
+            parser.exit(1, f"{parser.prog}: {error}\n")
+        write(work, "product.bin", packet)
+        product.with_suffix(".json").write_text(json.dumps(manifest, indent=2) + "\n")
+        library = pack("bootstrap/omega/compiler/omega_compiler.epsilon.sources", work / "omega.epsilon")
+        guest = embedding(library, packet, roots)
+    else:
+        command = [sys.executable, Path(construct.__file__), "--input", product]
+        if args.product_cli:
+            command.append("--product-cli")
+        subprocess.run(command, check=True)
+        guest = constructor_source(work)
     evaluator = pack("bootstrap/epsilon/interpreter/epsilon_compiler.delta.sources",
                      work / "evaluator.delta")
     support = pack("bootstrap/delta/compiler/support/support.gamma.sources", work / "support.bin")
@@ -82,13 +100,12 @@ def main():
         source = (ROOT / entry["path"]).read_bytes()
         if sha256(source).hexdigest() != entry["sha256"]:
             raise SystemExit("entry source changed after the constructor captured it")
-        builder = runpy.run_path(str(constructor))
-        package_specs, edges = builder["package_graph"](args.product_cli)
+        package_specs, edges = construct.package_graph(args.product_cli)
         packages = [(name, role) for name, _, role in package_specs]
         package_root = package_specs[entry["package"]][1]
         logical_path = Path(entry["path"]).relative_to(package_root).as_posix()
-        stdin, _, _, _ = builder["encode"](packages, edges, [(entry["package"], source)],
-                                            0, builder["ENTRY_NAME"], paths=[logical_path])
+        stdin, _, _, _ = construct.encode(packages, edges, [(entry["package"], source)],
+                                            0, construct.ENTRY_NAME, paths=[logical_path])
         write(work, "entry-unit.bin", stdin)
         write(work, "entry-unit.eereq", epsilon_request(evaluator, guest, stdin))
 

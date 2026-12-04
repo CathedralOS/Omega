@@ -663,6 +663,13 @@ impl WindowBacking {
             Self::Alternatives(targets) => targets,
         }
     }
+    /// The one storage a window names, when it names exactly one.
+    pub(super) fn exact(self) -> Option<BackingPath> {
+        match self {
+            Self::Exact(target) => Some(target),
+            Self::Resident(_) | Self::Alternatives(_) => None,
+        }
+    }
 }
 
 pub(super) fn lookup_structural_type(

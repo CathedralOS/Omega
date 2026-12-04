@@ -91,7 +91,9 @@ pub fn unknown_owned_claims(row: &StructuralTypeDeclaration) -> bool {
 
 /// A nominal linear value owes its own claim when no owned component
 /// already carries that obligation. Arrays and references do not create
-/// an extra nominal obligation from their container shape.
+/// an extra nominal obligation from their container shape. The one linear
+/// byte descriptor, an activation-storage claim, owns its exclusive bytes
+/// (resources/activation_storage.md, "Custody").
 pub fn intrinsic_claim_required(
     multiplicity: terminal_psi::StructuralMultiplicity,
     shape: &StructuralTypeShape,
@@ -101,7 +103,9 @@ pub fn intrinsic_claim_required(
         && !contains_owned_claim
         && matches!(
             shape,
-            StructuralTypeShape::Record { .. }
+            StructuralTypeShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView {
+                access: Some(terminal_psi::StructuralAccess::MutableBorrow),
+            }) | StructuralTypeShape::Record { .. }
                 | StructuralTypeShape::Sum { .. }
                 | StructuralTypeShape::Mixed { .. }
                 | StructuralTypeShape::TargetSum { .. }
