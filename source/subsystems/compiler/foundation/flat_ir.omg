@@ -1325,7 +1325,6 @@ public data FlatIR {
     inst_contract: [u64; 1024]; // Parallel boundary contract DeclId for OP_CALL (0 = use callee DeclId).
     inst_invoke_bit: [u8; 1024]; // Parallel 1-based callback invoke bit (1..63, 0 = none).
     inst_count: u64;      // Always <= 1023.
-    active_domain_predicates: u64; // Domains being expanded on this contract expression path.
     erased_mode: u8;      // When INST_ERASED, push_inst stamps inst_flags[next] = INST_ERASED.
     has_borrow: u8;       // 1 if any borrow/reborrow/slice op was pushed (O(1) NLL gate in Pass 3).
     has_m16_ops: u8;      // 1 if any M16 op (110..=120) was pushed (0 new arrays in FlatIR).
@@ -1611,7 +1610,6 @@ public machine reset_flat_ir(ir: @mutable FlatIR) terminates? {
     ir.check_slots = 0;
     ir.val_count = 0;
     ir.inst_count = 0;
-    ir.active_domain_predicates = 0;
     ir.erased_mode = 0;
     ir.has_borrow = 0;
     ir.has_m16_ops = 0;
