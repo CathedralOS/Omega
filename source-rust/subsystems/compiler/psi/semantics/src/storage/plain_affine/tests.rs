@@ -343,12 +343,11 @@ fn resident_refill_with_an_empty_case_cannot_reintroduce_a_guarded_claim() {
                 },
             });
         }
-        let (mut flow, mut state) = claims::Flow::new(
-            &machine,
-            &types,
-            claims::Mode::Verify,
-            |op| matches!(op, Op::BoundaryCall { boundary, .. } if *boundary == id(1)),
-        )?;
+        let (mut flow, mut state) =
+            claims::Flow::new(&machine, &types, claims::Mode::Verify, |op| {
+                matches!(op, Op::BoundaryCall { boundary, .. } if *boundary == id(1))
+                    .then_some((terminal_psi::TerminalAccessorKind::Take, None))
+            })?;
         let mut installed = None;
         fn custody(
             installed: &mut Option<Vec<Binding>>,
@@ -716,7 +715,7 @@ fn a_returned_value_settles_its_claim_only_when_the_return_transfers_it() {
     // Storage can return the value. Follow its claim to the returning block
     // and check what the return owes before and after it hands that claim back.
     let (mut flow, mut claims) =
-        claims::Flow::new(&machine, &types, claims::Mode::Verify, |_| false).unwrap();
+        claims::Flow::new(&machine, &types, claims::Mode::Verify, |_| None).unwrap();
     let terminal_psi::Terminator::Jump {
         target,
         structural_arguments,
@@ -1217,7 +1216,7 @@ fn a_borrowed_successor_preserves_the_sources_exact_logical_claim() {
     machine.blocks[1].structural_parameters[0].multiplicity =
         terminal_psi::StructuralMultiplicity::Unrestricted;
     let (mut flow, mut state) =
-        claims::Flow::new(&machine, &types, claims::Mode::Publish, |_| false).unwrap();
+        claims::Flow::new(&machine, &types, claims::Mode::Publish, |_| None).unwrap();
     let original = state.clone();
     flow.successor(&mut state, &machine, id(2), std::slice::from_ref(&argument))
         .unwrap();
@@ -1229,7 +1228,7 @@ fn a_borrowed_successor_preserves_the_sources_exact_logical_claim() {
 
     machine.blocks[1].structural_parameters[0].access = StructuralAccess::Owned;
     let (mut flow, mut state) =
-        claims::Flow::new(&machine, &types, claims::Mode::Publish, |_| false).unwrap();
+        claims::Flow::new(&machine, &types, claims::Mode::Publish, |_| None).unwrap();
     flow.successor(&mut state, &machine, id(2), &[argument])
         .unwrap();
     assert_eq!(state.live().count(), 1);
@@ -3535,7 +3534,7 @@ fn an_indexed_move_cannot_drop_a_live_logical_claim() {
     };
     let machine = transferring(&[id(1)], &[id(3)], vec![argument.clone()]);
     let (mut flow, mut state) =
-        claims::Flow::new(&machine, &types, claims::Mode::Publish, |_| false).unwrap();
+        claims::Flow::new(&machine, &types, claims::Mode::Publish, |_| None).unwrap();
     assert_eq!(state.live().count(), 2);
     let before = state.clone();
     assert!(matches!(
