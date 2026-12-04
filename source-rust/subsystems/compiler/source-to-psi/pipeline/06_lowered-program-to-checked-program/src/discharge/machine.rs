@@ -1431,7 +1431,21 @@ pub(super) fn fill_contract_facts<'a>(
         };
         let call = sites.invocation(module, lowered, tables, row)?;
         let contract = &call.contract;
-        let erased = erased_actuals(contract, call.inputs, id, invocation)?;
+        let mut erased = erased_actuals(contract, call.inputs, id, invocation)?;
+        if !erased.is_empty() {
+            let concerns = Construct::Invocation(invocation);
+            storage
+                .at_call(
+                    references,
+                    tables,
+                    &row.actuals,
+                    call.structural_inputs(),
+                    row.site,
+                    concerns,
+                )?
+                .freeze_erased_terms(&mut erased)
+                .map_err(|unbound| unbound.refusal(id, concerns))?;
+        }
         // Selected operation equations for this call (`AppliedOperation`).
         let applied = match row.callee {
             Callee::Declared(semantic_vocabulary::TargetMachineCallable::Machine(callee)) => tables

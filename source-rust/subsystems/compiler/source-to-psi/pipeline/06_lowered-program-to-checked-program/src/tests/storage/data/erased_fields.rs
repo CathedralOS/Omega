@@ -42,6 +42,26 @@ pub(super) fn verdict(fixture: &str) -> String {
 /// The record's erased field is declared and supplied but has no storage,
 /// so a machine reading its relevant field is judged like any other.
 #[test]
+fn erased_shared_reference_names_the_scalar_at_the_call() {
+    let source = "
+        machine keep(value: i32, witness [erased]: @i32) -> i32
+        requires $witness == 7 { value }
+        machine main() {
+            let scalar: i32 = 7;
+            let reference: @i32 = @scalar;
+            let direct: i32 = keep(1, @scalar);
+            let aliased: i32 = keep(2, reference);
+        }";
+    assert_eq!(verdict(source), "accepted");
+    let wrong = source.replace("scalar: i32 = 7", "scalar: i32 = 8");
+    let rejected = verdict(&wrong);
+    assert!(rejected.contains("requires"), "{rejected}");
+    let runtime = source.replace("{ value }", "{ $witness }");
+    let rejected = verdict(&runtime);
+    assert!(rejected.contains("erased"), "{rejected}");
+}
+
+#[test]
 fn data_with_an_erased_field_is_stored_without_it() {
     assert_eq!(verdict(PASS), "accepted");
 }
