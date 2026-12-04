@@ -974,7 +974,13 @@ machine lower_contract_leaf(
     let kw_self: [u8; 4] = "self";
     let has_dot: bool = (k == |lex|::TOK_IDENT || k == |lex|::TOK_DATA) && i < 4093 && ctok_kind(ts, i + 1) == |lex|::TOK_DOT && ctok_kind(ts, i + 2) == |lex|::TOK_IDENT;
     let is_self_dot: bool = has_dot && span_eq(src, pos, len, @kw_self[..]) && subst_did > 0 && subst_did < 512 && prog.decls[subst_did].kind == |arena|::DECL_DATA;
+    let domain_owner: bool = subst_did > 0 && subst_did < 512 && prog.decls[subst_did].kind == |arena|::DECL_DOMAIN;
+    let scope_file: u64 = match domain_owner && subst_did < 512 { true -> prog.decls[subst_did].file_id, _ -> prog.mods.active_fid };
     transition {
+        domain_owner && (has_dot || k == |lex|::TOK_DOLLAR) -> err_expr(ir, pos),
+        domain_owner && k == |lex|::TOK_IDENT && span_eq(src, pos, len, @kw_self[..]) && res_vid > 0 && res_vid < 1024 && i < 4095
+            -> ret_res(prog, i + 1, res_vid, expected_ty, pos, ir),
+        domain_owner && k == |lex|::TOK_IDENT && i < 4095 -> try_const(src, prog, i, pos, len, expected_ty, scope_file, ir),
         k == |lex|::TOK_DOLLAR && subst_did > 0 && i < 4094 && ctok_kind(ts, i + 1) == |lex|::TOK_IDENT
             -> try_subst_deref(src, prog, ts, i, pos, expected_ty, subst_did, subst_ca, base, ir),
         is_self_dot -> try_data_field(src, prog, i + 2, ctok_abs_start(ts, i + 2, base), ctok_len(ts, i + 2), expected_ty, subst_did, subst_ca, res_vid, ir),
@@ -992,9 +998,9 @@ machine lower_contract_leaf(
             && ctok_kind(ts, i + 2) == |lex|::TOK_PIPE
             && ctok_kind(ts, i + 3) == |lex|::TOK_COLON2
             && ctok_kind(ts, i + 4) == |lex|::TOK_IDENT
-            -> try_qual_const(src, prog, ts, i, expected_ty, pos, base, ir),
+            -> try_qual_const(src, prog, ts, i, expected_ty, pos, base, scope_file, ir),
         (k == |lex|::TOK_IDENT || k == |lex|::TOK_DATA) && lookup_place(src, ir, pos, len) == 0 && i < 4095
-            -> try_const(src, prog, i, pos, len, expected_ty, ir),
+            -> try_const(src, prog, i, pos, len, expected_ty, scope_file, ir),
         _ -> lower_leaf_slice(src, @ts.tokens[..], ts.count, i, base, expected_ty, ir)
     }
     machine try_subst_field(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, i: u64, pos: u64, len: u64, exp_ty: u16, subst_did: u64, subst_ca: u64, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
@@ -1134,7 +1140,7 @@ machine lower_contract_leaf(
         transition {
             lp > 0 && lp < 128 -> emit_local_rd(prog, i + 1, lp, exp_ty, pos, ir),
             !is_sum -> try_rec_df(src, prog, i, pos, len, exp_ty, data_did, pid, res_vid, ir),
-            _ -> try_const(src, prog, i, pos, len, exp_ty, ir)
+            _ -> try_const(src, prog, i, pos, len, exp_ty, prog.mods.active_fid, ir)
         }
     }
     machine try_rec_df(src: @[u8], prog: @|arena|::ProgramArena, i: u64, pos: u64, len: u64, exp_ty: u16, data_did: u64, pid: u64, res_vid: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
@@ -1143,7 +1149,7 @@ machine lower_contract_leaf(
         transition {
             fi.found && pid > 0 && pid < 128 -> emit_data_fr(prog, i + 1, pid, fi, exp_ty, pos, ir),
             fi.found && pid == 0 && res_vid > 0 && res_vid < 1024 -> ret_res(prog, i + 1, res_vid, exp_ty, pos, ir),
-            _ -> try_const(src, prog, i, pos, len, exp_ty, ir)
+            _ -> try_const(src, prog, i, pos, len, exp_ty, prog.mods.active_fid, ir)
         }
     }
     machine emit_local_rd(prog: @|arena|::ProgramArena, next_i: u64, lp: u64, exp_ty: u16, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
@@ -1220,24 +1226,24 @@ machine lower_contract_leaf(
         let av: u64 = lookup_callee_param_arg(src, prog, ir, subst_did, subst_ca, pos, len);
         transition av > 0 && av < 1024 {
             true -> ret_res(prog, i + 1, av, exp_ty, pos, ir),
-            _ -> try_const(src, prog, i, pos, len, exp_ty, ir)
+            _ -> try_const(src, prog, i, pos, len, exp_ty, prog.mods.active_fid, ir)
         }
     }
-    machine try_qual_const(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, i: u64, exp_ty: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
+    machine try_qual_const(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, i: u64, exp_ty: u16, pos: u64, base: u64, scope_file: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
     requires i < 4090 terminates? {
         let a_s: u64 = ctok_abs_start(ts, i + 1, base);
         let a_l: u64 = ctok_len(ts, i + 1);
         let n_s: u64 = ctok_abs_start(ts, i + 4, base);
         let n_l: u64 = ctok_len(ts, i + 4);
-        let cid: u64 = lookup_qualified_decl(src, prog, prog.mods.active_fid, a_s, a_l, n_s, n_l, |arena|::DECL_CONST);
+        let cid: u64 = lookup_qualified_decl(src, prog, scope_file, a_s, a_l, n_s, n_l, |arena|::DECL_CONST);
         transition cid > 0 && cid < 512 {
             true -> emit_c(src, prog, i + 5, cid, exp_ty, pos, ir),
             _ -> err_expr(ir, pos)
         }
     }
-    machine try_const(src: @[u8], prog: @|arena|::ProgramArena, i: u64, pos: u64, len: u64, exp_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult
+    machine try_const(src: @[u8], prog: @|arena|::ProgramArena, i: u64, pos: u64, len: u64, exp_ty: u16, scope_file: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
     requires i < 4095 terminates? {
-        let cid: u64 = lookup_const_decl(src, prog, pos, len);
+        let cid: u64 = |arena|::lookup_decl_scoped(src, prog, 0, scope_file, |arena|::DECL_CONST, false, pos, len);
         transition cid > 0 && cid < 512 {
             true -> emit_c(src, prog, i + 1, cid, exp_ty, pos, ir),
             _ -> err_expr(ir, pos)
@@ -1835,46 +1841,49 @@ machine lower_scalar_membership(src: @[u8], prog: @|arena|::ProgramArena, de: |a
         let start: u64 = de.pred_start;
         let ok: bool = |lex|::lex_slice_small(@src[start .. start + de.pred_len], @mutable ts);
         let self_name: [u8; 4] = "self";
-        let nested: bool = ts.count == 3 && ctok_kind(@ts, 1) == |lex|::TOK_IDENT && ctok_kind(@ts, 2) == |lex|::TOK_IN
+        let qualified: bool = ts.count == 5 && ctok_kind(@ts, 4) == |lex|::TOK_COLON2 && ctok_kind(@ts, 5) == |lex|::TOK_IDENT;
+        let nested: bool = (ts.count == 3 || qualified) && ctok_kind(@ts, 1) == |lex|::TOK_IDENT && ctok_kind(@ts, 2) == |lex|::TOK_IN
             && ctok_kind(@ts, 3) == |lex|::TOK_IDENT && span_eq(src, ctok_abs_start(@ts, 1, start), ctok_len(@ts, 1), @self_name[..]);
         transition {
             !ok -> err_expr(ir, pos),
             nested -> {
                 let ty: u16 = |fir|::strip_domains(prog, raw_ty);
-                let bit: u8 = |fir|::lookup_domain_bit(src, prog, ty, ctok_abs_start(@ts, 3, start), ctok_len(@ts, 3));
-                next_domain(src, prog, bit, ty, self_vid, raw_ty, seen, pos, ir)
+                let ns: u64 = ctok_abs_start(@ts, 3, start);
+                let last: u64 = match qualified { true -> 5, _ -> 3 };
+                let end: u64 = ctok_abs_start(@ts, last, start);
+                let len: u64 = ctok_len(@ts, last);
+                let bit: u8 = match end >= ns && end <= src.length && len <= src.length - end {
+                    true -> |fir|::lookup_domain_bit(src, prog, ty, ns, (end - ns) + len),
+                    _ -> 0
+                };
+                next_domain(src, prog, bit, de.decl_id, ty, self_vid, raw_ty, seen, pos, ir)
             },
-            !uses_only_self(src, @ts, start, 1) -> err_expr(ir, pos),
             _ -> {
-                let lhs: ExprResult = lower_contract_arith_cmp(src, prog, @ts, 1, start, 0, 0, self_vid, ir);
-                finish(src, prog, @ts, start, self_vid, 0, lhs, pos, ir)
+                let lhs: ExprResult = lower_contract_arith_cmp(src, prog, @ts, 1, start, de.decl_id, 0, self_vid, ir);
+                finish(src, prog, @ts, start, de.decl_id, self_vid, 0, lhs, pos, ir)
             }
         }
     }
-    // A domain declaration has its own lexical scope. In particular, a
-    // caller's local variable cannot supply a name occurring in the predicate.
-    machine uses_only_self(src: @[u8], ts: @|lex|::SmallTokenStream, start: u64, i: u64) -> bool terminates? {
-        let kw: [u8; 4] = "self";
-        transition {
-            i > ts.count -> true,
-            i >= 4095 -> false,
-            ctok_kind(ts, i) == |lex|::TOK_IDENT && !span_eq(src, ctok_abs_start(ts, i, start), ctok_len(ts, i), @kw[..]) -> false,
-            _ -> uses_only_self(src, ts, start, i + 1)
-        }
-    }
-    machine next_domain(src: @[u8], prog: @|arena|::ProgramArena, bit: u8, ty: u16, self_vid: u64, raw_ty: u16, seen: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
+    machine next_domain(src: @[u8], prog: @|arena|::ProgramArena, bit: u8, owner: u64, ty: u16, self_vid: u64, raw_ty: u16, seen: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
         transition bit >= |arena|::DOM_FIRST_USER_BIT && bit < 64 {
             true -> {
                 let de: |arena|::DomainEntry = prog.domains[bit as u64];
-                match de.parent_bit == 0 && de.is_alias == 0 && prog.access_policies.has_policy[bit as u64] == 0 && de.carrier_ty == ty {
-                    true -> lower_scalar_membership(src, prog, de, self_vid, raw_ty, seen, pos, ir),
+                let same_scope: bool = owner > 0 && owner < 512 && de.decl_id > 0 && de.decl_id < 512
+                    && prog.decls[owner].file_id == prog.decls[de.decl_id].file_id;
+                let eligible: bool = same_scope && de.parent_bit == 0 && de.is_alias == 0 && prog.access_policies.has_policy[bit as u64] == 0 && de.carrier_ty == ty;
+                match {
+                    eligible && de.pred_len == 0 -> {
+                        let value: u64 = emit_val_inst_local(|fir|::OP_CONST_INT, |fir|::TY_BOOL, 0, 0, 1, pos, ir);
+                        ExprResult { val_id: value, type_id: |fir|::TY_BOOL, next_tok: 0 }
+                    },
+                    eligible -> lower_scalar_membership(src, prog, de, self_vid, raw_ty, seen, pos, ir),
                     _ -> err_expr(ir, pos)
                 }
             },
             _ -> err_expr(ir, pos)
         }
     }
-    machine finish(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, start: u64, self_vid: u64, disjunction: u64, acc: ExprResult, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
+    machine finish(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, start: u64, domain_id: u64, self_vid: u64, disjunction: u64, acc: ExprResult, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
         let tok: u16 = ctok_kind(ts, acc.next_tok);
         transition {
             acc.val_id == 0 || acc.type_id != |fir|::TY_BOOL -> err_expr(ir, pos),
@@ -1883,16 +1892,16 @@ machine lower_scalar_membership(src: @[u8], prog: @|arena|::ProgramArena, de: |a
                 ExprResult { val_id: value, type_id: |fir|::TY_BOOL, next_tok: acc.next_tok }
             },
             acc.next_tok < 4094 && (tok == |lex|::TOK_AMP2 || tok == |lex|::TOK_PIPE2) -> {
-                let rhs: ExprResult = lower_contract_arith_cmp(src, prog, ts, acc.next_tok + 1, start, 0, 0, self_vid, ir);
+                let rhs: ExprResult = lower_contract_arith_cmp(src, prog, ts, acc.next_tok + 1, start, domain_id, 0, self_vid, ir);
                 match {
                     rhs.val_id == 0 || rhs.type_id != |fir|::TY_BOOL -> err_expr(ir, pos),
                     tok == |lex|::TOK_PIPE2 -> {
                         let prefix: u64 = join_or(disjunction, acc.val_id, pos, ir);
-                        finish(src, prog, ts, start, self_vid, prefix, rhs, pos, ir)
+                        finish(src, prog, ts, start, domain_id, self_vid, prefix, rhs, pos, ir)
                     },
                     _ -> {
                         let value: u64 = emit_val_inst_local(|fir|::OP_LOG_AND, |fir|::TY_BOOL, acc.val_id, rhs.val_id, 0, pos, ir);
-                        finish(src, prog, ts, start, self_vid, disjunction, ExprResult { val_id: value, type_id: |fir|::TY_BOOL, next_tok: rhs.next_tok }, pos, ir)
+                        finish(src, prog, ts, start, domain_id, self_vid, disjunction, ExprResult { val_id: value, type_id: |fir|::TY_BOOL, next_tok: rhs.next_tok }, pos, ir)
                     }
                 }
             },
