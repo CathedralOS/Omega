@@ -204,10 +204,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,841,475 bytes with SHA-256
-`61053f15dc2a4422c4b75cab62812f397661e6acd2f884f9bc985c6e0138c825`.
+The manifest materializes 1,847,432 bytes with SHA-256
+`2d0495a387489a21d365730f98cf3c7d4dacf762f928a546d81f86ae1e716a4e`.
 The manifest itself is 12,129 bytes, SHA-256
-`899422ea08f9b6325e8906fa4bc0f89574a229090179c323fda2d90dc3bfdeb4`;
+`82c161fb5152619084947ac65c742dea774004f2d63e63d2fc9557ab628a97bc`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -1726,7 +1726,7 @@ input and the 284-unit source graph at `0b29148fc65e`. The latter contains
 `94895e169fd2f36b6a2b0c93f5db3a3911432d5de63d6210bd8bd9a762387d38`.
 Both runs passed the `read_byte()` header and ordinary call syntax, then
 returned `Incomplete` at packed byte 2,571 / unit byte 2,441. On line 71,
-`read_input()` uses `true -> block rows(...)` to enter a nested machine.
+`read_input()` uses `true -> blocks? rows(...)` to enter a nested machine.
 That transfer needs its own checked envelope. Both observations ended at the
 refusal coordinate. The source graph has yet to reach checking of the
 `ByteRead` payload and the Console and ProcessExit services.

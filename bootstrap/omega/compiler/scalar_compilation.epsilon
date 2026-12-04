@@ -1148,12 +1148,10 @@ machine OmegaScalarCompiler::parameter_type(
         transition array >= 0 { true -> parameter_array(kind, array, 0) _ -> return kind }
     }
     machine parameter_array(kind: i32, array: i32, reference: i32) {
-        let slot: i32 = 32768 + parameter_index;
-        self.construction.arrays[slot].count = self.array_count(source, array);
-        self.construction.arrays[slot].element = self.array_element_kind(source, array);
+        let retained: i32 = self.retain_array_shape(source, 32768 + parameter_index, array);
         transition reference {
-            1 -> return omega_array_reference(16384 + slot, kind / 100000 - 4)
-            _ -> return omega_fixed_array_type(16384 + slot, kind / 100000 - 2)
+            1 -> return omega_array_reference(retained, kind / 100000 - 4)
+            _ -> return omega_fixed_array_type(retained, kind / 100000 - 2)
         }
     }
 }
@@ -2095,7 +2093,7 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine declared_call(call: OmegaCallExpressionSyntax, target: i32) {
-        transition (self.state_types[target] == expected) || (self.uninhabited_type(self.state_types[target]) == 1) {
+        transition (self.matches_array_or_value(source, self.state_types[target], expected) == 1) || (self.uninhabited_type(self.state_types[target]) == 1) {
             true -> checked_call(call, target)
             _ -> rejected(call.start)
         }
@@ -3265,7 +3263,7 @@ machine OmegaScalarCompiler::check_transition_target(
     }
     machine signature(row: OmegaTransitionStatementSyntax, target: i32) {
         transition (row.argument_count == self.state_parameter_count(target)) &&
-            (self.state_types[state_index] == self.state_types[target]) {
+            (self.matches_array_or_value(source, self.state_types[state_index], self.state_types[target]) == 1) {
             true -> arguments(row, target)
             _ -> reject(row.start)
         }
@@ -3967,8 +3965,29 @@ machine OmegaScalarCompiler::check_signatures(@mutable self, source: @[u8], owne
         transition (kind > 0) && (kind < 200000) &&
             ((self.type_copy(source, kind) == 1) || (self.uninhabited_type(kind) == 1) || (self.inhabited_sum(kind) == 1)) {
             true -> retain_result(index, kind)
+            _ -> aggregate_result(index, kind, self.fixed_array_row(kind))
+        }
+    }
+    machine aggregate_result(index: i32, kind: i32, array: i32) {
+        transition array >= 0 {
+            true -> array_result(index, kind, array)
             _ -> slice_result(index, kind)
         }
+    }
+    machine array_result(index: i32, kind: i32, array: i32) {
+        transition (self.type_copy(source, kind) == 1) && (self.type_size(source, kind) > 0) {
+            true -> owned_result(index, kind, array)
+            _ -> unsupported(self.parser.machine_items[owner].start)
+        }
+    }
+    machine owned_result(index: i32, kind: i32, array: i32) {
+        transition self.construction.active {
+            1 -> retained_result(index, kind, self.retain_array_shape(source, 53248 + index, array))
+            _ -> retain_result(index, kind)
+        }
+    }
+    machine retained_result(index: i32, kind: i32, array: i32) {
+        transition true { true -> retain_result(index, omega_fixed_array_type(array, kind / 100000 - 2)) }
     }
     machine slice_result(index: i32, kind: i32) {
         transition omega_shared_slice_element(kind) > 0 {
@@ -5998,7 +6017,7 @@ machine OmegaScalarCompiler::fixed_array_row(@mutable self, kind: i32) -> i32 {
     }
     machine local_or_retained(row: i32) {
         transition (row < self.parser.type_reference_count) || ((self.construction.active == 1) &&
-            (row >= 16384) && (row < 65536)) || ((row >= 65536) && (row < 69632)) {
+            (row >= 16384) && (row < 86016)) || ((row >= 65536) && (row < 69632)) {
             true -> return row
             _ -> return -1
         }
