@@ -97,11 +97,20 @@ pub(crate) fn require_decomposition_laws(
         .ok_or("qualified decomposition requires an owned structural result")?;
     for id in &formal.qualifications {
         let owner = conserved(id, formal.structural_type)?;
-        let covered = laws(machine, owner).any(|(_, exchange)| {
-            exchange
-                .inputs
+        // A law that is not a partition licenses opening its input only when
+        // the result declares the same domain; otherwise the law names a
+        // projection the result does not have and cannot stand for the input.
+        let declared = result.qualifications.contains(id)
+            || result
+                .projected_qualifications
                 .iter()
-                .any(|input| input.root == formal.place)
+                .any(|qualification| qualification.domain == *id);
+        let covered = laws(machine, owner).any(|(law, exchange)| {
+            (declared || is_partition(law))
+                && exchange
+                    .inputs
+                    .iter()
+                    .any(|input| input.root == formal.place)
                 && exchange
                     .outputs
                     .iter()
