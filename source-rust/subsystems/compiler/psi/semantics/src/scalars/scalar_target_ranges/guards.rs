@@ -452,7 +452,7 @@ impl GroundRange<'_, '_, '_> {
         Some(Proposition::Disjunction(alternatives))
     }
 
-    fn exact_operand(&mut self, id: ValueId, cut: Point) -> Option<ScalarTerm> {
+    pub(super) fn exact_operand(&mut self, id: ValueId, cut: Point) -> Option<ScalarTerm> {
         let ty = self.index.value_type(id)?;
         let ScalarType::Integer(integer) = ty else {
             return None;
