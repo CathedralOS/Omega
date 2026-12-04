@@ -204,10 +204,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,831,114 bytes with SHA-256
-`3016243b53df8444b5e5caa151df08dfa50ce5dcee9ca788c6c4decec0e6dde0`.
+The manifest materializes 1,834,144 bytes with SHA-256
+`f1fdaae9571d3a36886ef764e277d09bdce1df19e7a0fca043f38a50d55057de`.
 The manifest itself is 12,129 bytes, SHA-256
-`323c55943333f93e71558fe18e7829a4a330c259c5a1f7b7eb9a7c5c52058b6a`;
+`05faefb662bf51a5683a5c41451cd6332b738324bf2a8037273057b547f49343`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -364,7 +364,7 @@ nonzero. The implementation remains under construction; Epsilon source
 acceptance alone does not establish compilation of the Omega compiler closure.
 
 The emitted subset retains a nullary `u8` program entry. Free and nested
-machines may use plain unsigned `u1` through `u32`, `i32`, `u64`, `bool`, `u32 in Trapping`,
+machines may use plain unsigned `u1` through `u32`, `i32`, `i64`, `u64`, `bool`, `u32 in Trapping`,
 `u64 in Trapping`, `u64 in Wrapping`, copy records, copy sums with supported payloads,
 and Unit results. Omitted results independently mean Unit; a nested declaration
 never inherits its enclosing machine's result. Initialized and zero-established
@@ -642,8 +642,11 @@ The acyclic emission profile uses fixed addresses. The
 execute recursive aggregate locals, overlapping evaluation of by-value arguments
 and loans through calls and transitions on Alpha.
 No admitted source operation converts these private addresses to numeric values.
-An `i32` value retains its sign through local storage, parameters, and returns.
-Comparisons between `i32` and `i32`, `u8`, or `u32` use signed Alpha word order.
+Signed `i32` and `i64` values retain their sign through storage, parameters and returns.
+They compare in signed Alpha word order with either signed carrier or an unsigned
+carrier through 32 bits. Widening `i32` or an unsigned carrier through 32 bits
+to `i64` preserves its mathematical value. Signed indices require both a
+nonnegative lower bound and an upper bound within the array. [Signed word cases](../../../tests/fixtures/bootstrap/compiler_cases/signed_words)
 Comparisons between unsigned words bias both operands by the high bit first.
 The construction writer can widen any output byte with `as i32`. A narrowing
 from an unrestricted `u32` has no such proof. The core output helper
@@ -656,8 +659,8 @@ explicit supported integer suffix
 retains that carrier through storage,
 calls, domain casts, and returns. A mismatched destination rejects at the
 literal. Other valid integer carriers retain their spelling in the parser and
-remain outside executable coverage. Signed literals cover
-`-2147483648..2147483647`. The compiler accepts unsigned literals through
+remain outside executable coverage. Signed literals cover the full ranges of `i32` and `i64`. Exact arithmetic
+on an unbounded `i64` input remains outside this construction profile. The compiler accepts unsigned literals through
 18446744073709551615 for `u64` and emits both words in one Alpha immediate.
 Narrow integer predicates and index bounds require the complete magnitude to
 fit their proof representation. For plain `u32` addition, the compiler tracks which bits may be set

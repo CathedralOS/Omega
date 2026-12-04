@@ -229,7 +229,7 @@ machine OmegaScalarCompiler::index_statement_match_edges(@mutable self, body: Om
 }
 
 machine OmegaScalarCompiler::immutable_integer_cell(@mutable self, state: i32, root: i32, kind: i32) -> i32 {
-    transition (omega_unsigned_width(kind) > 0) || (kind == 33) {
+    transition (omega_unsigned_width(kind) > 0) || (omega_signed_width(kind) > 0) {
         true -> storage(self.parser.machine_states[self.local_state_row(state)])
         _ -> return 0
     }
