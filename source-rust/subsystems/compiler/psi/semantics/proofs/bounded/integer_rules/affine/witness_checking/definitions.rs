@@ -80,6 +80,11 @@ pub(super) fn apply_definition(
             left,
             right,
         }
+        | ScalarTerm::SaturatingIntegerDivide {
+            scalar_type,
+            left,
+            right,
+        }
         | ScalarTerm::ExactIntegerRemainder {
             scalar_type,
             left,
@@ -98,7 +103,11 @@ pub(super) fn apply_definition(
                 ScalarTerm::ExactIntegerDivide { .. } => {
                     CheckedIntegerEndpointStep::Divide(literal)
                 }
-                ScalarTerm::WrappingIntegerDivide { .. } => {
+                // Only signed `MIN / -1` leaves the carrier, so a literal
+                // divisor other than zero and signed `-1` makes the Wrapping
+                // and Saturating quotients the exact quotient.
+                ScalarTerm::WrappingIntegerDivide { .. }
+                | ScalarTerm::SaturatingIntegerDivide { .. } => {
                     if integer_type.carrier() != IntegerCarrier::Fixed
                         || (integer_type.sign() == IntegerSign::Signed && literal == -1)
                     {
