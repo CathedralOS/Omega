@@ -187,10 +187,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,815,338 bytes with SHA-256
-`497061a8dba066f5079ab27f422ad6fd369a5d39621a521cf98bd6a07c821472`.
+The manifest materializes 1,812,810 bytes with SHA-256
+`d96f2764e711340b7ce3b066eac19793e6bab809e58a1f2784f7e52e9de7faaf`.
 The manifest itself is 11,445 bytes, SHA-256
-`79e910295a83e7289370877cfd95248dd5e4b7d090e3c475cab03a565b15ba8b`;
+`2d0bba4be5013ed66bf898b797699da80a7e7b0c77a7331b896fd0bfb2d885ec`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -220,13 +220,13 @@ Alpha emission. When that tree fills, it retries with file-local arenas and a
 shared declaration directory. For multi-file inputs of at least 256 KiB it can
 index each file first. It keeps that result when the counted expressions or
 path members exceed the pooled table's capacity. Otherwise it uses the ordinary
-pooled parse, including its usual diagnostic order. If all files fit the
-eight retained slots, the first load assigns program-wide declaration ordinals
-to their indexed syntax. Expressions, type references and statement handles
-stay file-local. Larger source sets populate the same cache on demand for the
-first eight files. Each load sees the latest program-wide declaration headers.
-Later files and files using compacted parameter slots are parsed on demand. The compiler releases retained syntax on success and refusal. A single
-file retains its original resource diagnostic. Free machines may take or return by-value scalars, records or sums,
+pooled parse, including its usual diagnostic order. In the file-local path
+each source unit owns its indexed syntax. Its first load assigns program-wide
+declaration ordinals. Expressions, type references and statement handles stay
+file-local. Each subsequent load restores the current declaration headers.
+Requests that compact parameter slots reparse files against the active slots.
+The compiler releases retained syntax on success and refusal. A single file
+keeps its original resource diagnostic. Free machines may take or return by-value scalars, records or sums,
 and may contain nested states. A [returned shared slice](../../../tests/bootstrap/independent/returned_views.py)
 can borrow quoted image bytes or the signature’s single shared reference input.
 The call keeps the actual input borrowed while its result is in use. Terminal
@@ -253,10 +253,6 @@ parsing after the last retained semicolon. The ordinary resolver checks the
 whole file, including aliases on either side of that point. The cache holds
 up to 8,192 imports and 32,768 member spans across the request. Once it fills,
 the parser reads the remaining source on each visit.
-When syntax exceeds the pooled arena, construction retains up to eight files
-with the largest source extents. Declarations keep their original ordinals
-whether a later pass reloads retained syntax or reparses a file. Releasing the
-syntax also releases the file-to-slot mapping.
 The parser admits at most 16,384 parameters in one file. A multi-file request
 can exceed that total. Machine roots keep permanent argument slots across
 files, and nested machines reuse the remaining slots while their file is
