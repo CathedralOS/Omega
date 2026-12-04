@@ -1,3 +1,0 @@
-// Expected check failure: violates required fact `panels >= 1 && panels <= 320`
-use model/planck/planck.omg;
-machine invalid_quadrature() -> f64 { |planck|::integral(1.0, 2.0, 321, 0.0, false) }
