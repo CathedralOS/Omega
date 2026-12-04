@@ -165,6 +165,56 @@ impl ExpressionTableLowerer<'_, '_> {
                 symbol.is_valid()
                     && program.symbols.get(*symbol).kind == symbols::SymbolKind::Variant
             });
+        // structural_access.md: a case identity "must belong to the exact
+        // selected sum type; matching case spellings in another type supply
+        // no authority."
+        if let Some(case) = case {
+            use resolved::types::TypeReference;
+            // A subject that names a declared value has that declared type.
+            // Any other subject, such as a call, has the type it evaluates to.
+            let declared =
+                super::super::member_binding::declared_type(program, self.source, subject, 0);
+            let mut types = self.types_at(program, subject);
+            let inferred = match declared {
+                Some(_) => None,
+                None => types.infer(subject)?,
+            };
+            let table = &self.target_trees.type_reference_table;
+            let selected = match declared.map(|declared| crate::expressions::call_results::peel(program, declared)) {
+                Some(TypeReference::Named { symbol, .. }) => Some(*symbol),
+                Some(TypeReference::Generic(application)) => Some(application.base_symbol),
+                Some(_) => None,
+                None => inferred.and_then(|carrier| {
+                    table.type_head_symbol(table.peeled_type_reference(carrier))
+                }),
+            };
+            let owner = program.symbols.get(case).parent;
+            if selected.is_some_and(|selected| {
+                selected.is_valid()
+                    && selected != owner
+                    && program.symbols.get(selected).kind == symbols::SymbolKind::Data
+            }) {
+                // The refusal names the subject's type as the program wrote it.
+                let carrier = match (declared, inferred) {
+                    (Some(declared), _) => {
+                        let mut types = self.types_at(program, subject);
+                        match types.lower_type(types.source_owner, declared) {
+                            Ok(carrier) => self.target_trees.display_type_reference(carrier),
+                            Err(_) => declared.display_name(),
+                        }
+                    }
+                    (None, Some(carrier)) => self.target_trees.display_type_reference(carrier),
+                    (None, None) => unreachable!("a selected carrier came from one of the two"),
+                };
+                return Err(Diagnostic::error(format!(
+                    "match pattern does not select a record or case of its subject's exact \
+                     carrier: `{}::{}` is not a case of `{carrier}`",
+                    program.symbols.name(owner),
+                    program.symbols.name(case),
+                ))
+                .with_source_span(self.source.source_span(pattern.head)));
+            }
+        }
         let condition = if case.is_some() {
             let tag = self
                 .target()
