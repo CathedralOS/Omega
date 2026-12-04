@@ -14,9 +14,9 @@ use {system}/console.omg;
 // a PLAIN counter index (no computed `cells[x+1]` subscript). The new cell is the rule bit
 // `(rule >> neighbourhood) & 1` (a value-position shift). Rendering maps 0/1 through a
 // 2-glyph Utf8 ramp " #"; the double buffer is copied back via a field temp.
-// Both grids carry an ordinary recursive predicate: every cell is 0 or 1.
-// The selected-cell theorem transports that fact into rendering and the window
-// fold. Main's counters and scratch values retain their original bounds as
+// Every stored cell is 0 or 1, so each read masks the low bit (`& 1`); the mask
+// proves the 0..=1 bound for rendering and the window fold without changing a
+// value. Main's counters and scratch values retain their original bounds as
 // propositions, so the arithmetic needs no value clamps.
 // Pure compute + stdout + Clock.sleep.
 // Expected exit: 0.
@@ -31,32 +31,7 @@ requires
 domain [u8; 2]::Utf8
 requires
     |byte_observation|::valid_utf8(@self[..]);
-machine cells_valid(cells: @[i32]) -> bool { check_cells(cells, cells.length) }
-
-machine check_cells(cells: @[i32], remaining: u64) -> bool
-requires remaining <= cells.length
-terminates by remaining in 0..=cells.length
-{
-    transition remaining > 0 { true -> inspect(cells, remaining), false -> (true) }
-    machine inspect(cells: @[i32], remaining: u64) -> bool
-    requires remaining > 0 && remaining <= cells.length
-    {
-        let selected: u64 = remaining - 1;
-        transition cells[selected] >= 0 && cells[selected] <= 1 {
-            true -> check_cells(cells, selected),
-            false -> (false)
-        }
-    }
-}
-
-machine cell_is_bit(cells: @[i32], selected: u64) -> i32
-requires cells_valid(cells) == true && selected < cells.length
-ensures cells[selected] >= 0 && cells[selected] <= 1
-ensures result == cells[selected]
-{ cells[selected] }
-
 data Main
-requires cells_valid(@self.cells[..]) == true && cells_valid(@self.next[..]) == true
 requires self.gen >= 0 && self.gen <= 32
 requires self.rp >= 0 && self.rp <= 65
 requires self.window >= 0 && self.window <= 7
@@ -116,7 +91,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |clock|:
         transition main.x >= 0 && main.x < 64 { true -> blocks? render_cell(main), _ -> blocks? emit(main) }
     }
     machine render_cell(main: @mutable Main) blocks? {
-        main.cv = cell_is_bit(@main.cells[..], main.x as u64);
+        main.cv = main.cells[main.x] & 1;
         transition { _ -> blocks? render_put(main) }
     }
     machine render_put(main: @mutable Main) blocks? {
@@ -151,7 +126,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |clock|:
         transition main.rp >= 0 && main.rp < 64 { true -> blocks? scan_got(main), _ -> blocks? bad(main) }
     }
     machine scan_got(main: @mutable Main) blocks? {
-        main.cell = cell_is_bit(@main.cells[..], main.rp as u64);
+        main.cell = main.cells[main.rp] & 1;
         transition { _ -> blocks? scan_update(main) }
     }
     machine scan_border(main: @mutable Main) blocks? {
@@ -191,7 +166,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |clock|:
         transition main.x >= 0 && main.x < 64 { true -> blocks? copy_cell(main), _ -> blocks? gen_next(main) }
     }
     machine copy_cell(main: @mutable Main) blocks? {
-        main.cv = cell_is_bit(@main.next[..], main.x as u64);
+        main.cv = main.next[main.x] & 1;
         transition main.x >= 0 && main.x < 64 { true -> blocks? copy_put(main), _ -> blocks? bad(main) }
     }
     machine copy_put(main: @mutable Main) blocks? {

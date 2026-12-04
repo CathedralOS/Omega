@@ -1509,54 +1509,8 @@ impl<'a> Prover<'a> {
         result
     }
 
-    /// A guard can establish several facts together. To use one, discharge
-    /// the guard and project that conjunct from the resulting certificate.
-    fn guarded_conjunct(&mut self, goal: &Proposition) -> Option<ProofNode> {
-        let conjunctions = self
-            .implications
-            .candidates(&Proposition::Conjunction(Vec::new()));
-        for position in conjunctions {
-            let index = self.implications.positions[position].1;
-            let Proposition::Implication {
-                premise,
-                conclusion,
-            } = self.facts[index].proposition()
-            else {
-                continue;
-            };
-            let Proposition::Conjunction(parts) = conclusion.as_ref() else {
-                continue;
-            };
-            let Some(conjunct) = parts.iter().position(|part| part == goal) else {
-                continue;
-            };
-            let premise = premise.as_ref().clone();
-            let conclusion = conclusion.as_ref().clone();
-            let Ok(guard) = self.prove(&premise) else {
-                continue;
-            };
-            let conjunction = node(
-                conclusion,
-                ProofRule::ImplicationElimination {
-                    implication: Box::new(self.facts[index].proof(&self.facts)),
-                    premise: Box::new(guard),
-                },
-            );
-            return Some(node(
-                goal.clone(),
-                ProofRule::ConjunctionElimination {
-                    conjunction: conjunction.into(),
-                    conjunct,
-                },
-            ));
-        }
-        None
-    }
-
     fn prove_goal(&mut self, goal: &Proposition) -> Result<ProofNode, Unproven> {
-        let direct = self
-            .prove_direct(goal)
-            .or_else(|reason| self.guarded_conjunct(goal).ok_or(reason));
+        let direct = self.prove_direct(goal);
         // A disjunct can contain a negation. Proving it introduces a premise
         // whose alternatives may each contradict the facts on this path.
         let refutes_local_premise = matches!(goal, Proposition::Falsehood)
