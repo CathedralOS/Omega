@@ -7,6 +7,7 @@ data OmegaCheckedValueKind {
     case Call;
     case BooleanBinary;
     case LogicalNot;
+    case UnsignedComplement;
     case RepresentationCast;
     case Place;
     case Borrow;
@@ -1672,8 +1673,8 @@ machine OmegaScalarCompiler::expression_type(
             OmegaBinaryOperatorKind::BitwiseAnd -> arithmetic(row)
             OmegaBinaryOperatorKind::BitwiseOr -> arithmetic(row)
             OmegaBinaryOperatorKind::BitwiseXor -> arithmetic(row)
-            OmegaBinaryOperatorKind::ShiftLeft -> arithmetic(row)
-            OmegaBinaryOperatorKind::ShiftRight -> arithmetic(row)
+            OmegaBinaryOperatorKind::ShiftLeft -> return self.expression_type(source, owner, state_index, before, row.left)
+            OmegaBinaryOperatorKind::ShiftRight -> return self.expression_type(source, owner, state_index, before, row.left)
             OmegaBinaryOperatorKind::Add -> arithmetic(row)
             OmegaBinaryOperatorKind::Subtract -> arithmetic(row)
             OmegaBinaryOperatorKind::Multiply -> arithmetic(row)
@@ -1705,6 +1706,7 @@ machine OmegaScalarCompiler::expression_type(
     machine unary(row: OmegaUnaryExpressionSyntax) {
         transition row.operator {
             OmegaUnaryOperatorKind::LogicalNot -> return 1
+            OmegaUnaryOperatorKind::BitwiseNot -> return self.expression_type(source, owner, state_index, before, row.operand)
             OmegaUnaryOperatorKind::Dereference -> place()
             OmegaUnaryOperatorKind::Negate -> magnitude_type(self.parser.expressions[row.operand])
             _ -> return 0
@@ -2187,8 +2189,8 @@ machine OmegaScalarCompiler::check_value(
             OmegaBinaryOperatorKind::BitwiseAnd -> bitmask(row)
             OmegaBinaryOperatorKind::BitwiseOr -> unsigned_bitwise(row)
             OmegaBinaryOperatorKind::BitwiseXor -> unsigned_bitwise(row)
-            OmegaBinaryOperatorKind::ShiftLeft -> u64_shift(row)
-            OmegaBinaryOperatorKind::ShiftRight -> u64_shift(row)
+            OmegaBinaryOperatorKind::ShiftLeft -> unsigned_shift(row)
+            OmegaBinaryOperatorKind::ShiftRight -> unsigned_shift(row)
             OmegaBinaryOperatorKind::Add -> arithmetic(row)
             OmegaBinaryOperatorKind::Subtract -> arithmetic(row)
             OmegaBinaryOperatorKind::Multiply -> arithmetic(row)
@@ -2217,17 +2219,30 @@ machine OmegaScalarCompiler::check_value(
             _ -> constant()
         }
     }
-    machine u64_shift(row: OmegaBinaryExpressionSyntax) {
-        transition (expected == 64) &&
-            (self.check_value(source, owner, state_index, before, row.left, 64) == 1) &&
-            (self.check_value(source, owner, state_index, before, row.right, 64) == 1) {
-            true -> checked_shift(row)
-            _ -> constant()
+    machine unsigned_shift(row: OmegaBinaryExpressionSyntax) {
+        let width: i32 = omega_unsigned_width(expected);
+        transition width > 0 { true -> count_type(row, width, self.expression_type(source, owner, state_index, before, row.right))
+            _ -> constant() }
+    }
+    machine count_type(row: OmegaBinaryExpressionSyntax, width: i32, count: i32) {
+        transition count == 0 { true -> shift_operands(row, width, expected) _ -> typed_count(row, width, count) }
+    }
+    machine typed_count(row: OmegaBinaryExpressionSyntax, width: i32, count: i32) {
+        transition (omega_unsigned_width(count) > 0) || (count == 33) {
+            true -> shift_operands(row, width, count)
+            _ -> unsupported(row.operator_start)
         }
     }
-    machine checked_shift(row: OmegaBinaryExpressionSyntax) {
-        transition self.prove_exact_shift(source, state_index, before, row) {
-            1 -> retain(OmegaCheckedValueKind::WordOperation, expression)
+    machine shift_operands(row: OmegaBinaryExpressionSyntax, width: i32, count: i32) {
+        transition (self.check_value(source, owner, state_index, before, row.left, expected) == 1) &&
+            (self.check_value(source, owner, state_index, before, row.right, count) == 1) {
+            true -> checked_shift(row, self.exact_shift_bits(source, state_index, before, row, width))
+            _ -> return 0
+        }
+    }
+    machine checked_shift(row: OmegaBinaryExpressionSyntax, bits: i32) {
+        transition bits >= 0 {
+            true -> retain(OmegaCheckedValueKind::WordOperation, bits)
             _ -> unsupported(row.operator_start)
         }
     }
@@ -2724,9 +2739,22 @@ machine OmegaScalarCompiler::check_value(
     machine unary(row: OmegaUnaryExpressionSyntax) {
         transition row.operator {
             OmegaUnaryOperatorKind::LogicalNot -> logical_not(row)
+            OmegaUnaryOperatorKind::BitwiseNot -> complement(row)
             OmegaUnaryOperatorKind::Dereference -> return self.check_place_value(source, state_index, before, expression, expected)
             OmegaUnaryOperatorKind::Negate -> negate(row)
             _ -> constant()
+        }
+    }
+    machine complement(row: OmegaUnaryExpressionSyntax) {
+        transition omega_unsigned_width(expected) > 0 {
+            true -> complement_operand(row)
+            _ -> unsupported(row.operator_start)
+        }
+    }
+    machine complement_operand(row: OmegaUnaryExpressionSyntax) {
+        transition self.check_value(source, owner, state_index, before, row.operand, expected) {
+            1 -> retain(OmegaCheckedValueKind::UnsignedComplement, row.operand)
+            _ -> return 0
         }
     }
     machine negate(row: OmegaUnaryExpressionSyntax) {
@@ -3336,6 +3364,7 @@ machine OmegaScalarCompiler::emit_value(@mutable self, expression: i32) -> i32 {
         OmegaCheckedValueKind::SignedComparison -> return self.emit_boolean_binary(expression,
             self.parser.binary_expressions[self.value_payloads[expression]], 1)
         OmegaCheckedValueKind::LogicalNot -> logical_not()
+        OmegaCheckedValueKind::UnsignedComplement -> complement()
         OmegaCheckedValueKind::RepresentationCast -> return self.emit_value(self.value_payloads[expression])
         OmegaCheckedValueKind::Place -> return self.emit_place_value(expression)
         OmegaCheckedValueKind::Borrow -> return self.emit_place_address(self.value_payloads[expression])
@@ -3401,6 +3430,24 @@ machine OmegaScalarCompiler::emit_value(@mutable self, expression: i32) -> i32 {
             true -> return 1
             _ -> return 0
         }
+    }
+    machine complement() {
+        transition self.emit_value(self.value_payloads[expression]) {
+            1 -> complement_mask(omega_unsigned_width(self.cell_types[49152 + expression]))
+            _ -> return 0
+        }
+    }
+    // ~value is the all-ones value of this carrier minus the original value.
+    machine complement_mask(width: i32) {
+        transition width {
+            64 -> complement_from(-1, -1)
+            32 -> complement_from(-1, 0)
+            _ -> complement_from(omega_subword_ceiling(width), 0)
+        }
+    }
+    machine complement_from(low: i32, high: i32) {
+        return (self.tape.emit_imm(1, low, high) == 1) &&
+            (self.tape.emit_rr(4, 1, 0) == 1) && (self.tape.emit_rr(2, 0, 1) == 1);
     }
     machine logical_not() {
         // Checked Booleans are exactly 0 or 1, so negation is 1 - value.
@@ -8139,7 +8186,7 @@ machine OmegaScalarCompiler::check_index(
         transition true { true -> selector_loan(self.loan_count) }
     }
     machine selector_loan(first_loan: i32) {
-        transition self.retain_index_loan(expression) {
+        transition self.retain_index_loan(expression, access) {
             1 -> selector(first_loan)
             _ -> return 0
         }
@@ -8235,14 +8282,14 @@ machine OmegaScalarCompiler::check_index_bound(
     machine rejected() { self.record_reject(-1, 4, self.diagnostic_offset); return 0; }
 }
 
-machine OmegaScalarCompiler::retain_index_loan(@mutable self, expression: i32) -> i32 {
+machine OmegaScalarCompiler::retain_index_loan(@mutable self, expression: i32, access: i32) -> i32 {
     transition self.loan_count < 16384 {
         true -> retain()
         _ -> unsupported()
     }
     machine retain() {
         let plan: OmegaFixedIndexPlan = self.index_plans[expression];
-        self.loan_access[self.loan_count] = plan.access;
+        self.loan_access[self.loan_count] = access;
         self.loan_context[self.loan_count] = 1;
         self.loan_roots[self.loan_count] = plan.parent_root;
         self.loan_offsets[self.loan_count] = plan.parent_offset;

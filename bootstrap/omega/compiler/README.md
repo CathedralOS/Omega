@@ -138,10 +138,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,741,713 bytes with SHA-256
-`e089833a78be61f89451702a3d43d8c4fa4c55d18e93ee809712a68553ae7eb2`.
+The manifest materializes 1,746,485 bytes with SHA-256
+`842dbe89d41cebc82e76bd6fdb1824af0d46e953ea068184effd1f491da25135`.
 The manifest itself is 10,563 bytes, SHA-256
-`5f5bf2ad9c7ec1b74c6f4b6edd82647d09770de353616e7d2ea312c94c157c90`;
+`6a0514fcd188ea016526fe9dea14506264da42bcba4ef4ae68014a46aa7200d9`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -682,6 +682,17 @@ For an array in a retained nominal declaration, the row is 16,384 plus its
 field ID. That field retains the resolved element type and logical count after
 the compiler releases the declaring file's syntax. Layout, indexed access and
 borrowed byte ranges all consult those same two values.
+
+A fixed-array store captures the address before checking its right-hand side.
+The captured backing remains available for shared reads through the store.
+The checker refuses a conflicting mutable borrow of the same backing.
+[Indexed store controls](../../../tests/bootstrap/independent/indexed_guard_values.py)
+
+Exact shifts check the original count against the shifted value's width.
+For a left shift the checker also bounds the significant bits of the result.
+These bounds can discharge a later exact narrowing. Unsigned complement uses
+the operand's own width, including for non-power-of-two carriers.
+[Word operation controls](../../../tests/bootstrap/independent/exact_word_operations.py)
 
 Records retain declaration identity, field qualification and copy/affine
 multiplicity. In the private Alpha layout, a scalar cell occupies one

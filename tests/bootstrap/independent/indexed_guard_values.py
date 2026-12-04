@@ -28,6 +28,14 @@ def increment(addend, decl):
 
 
 PROGRAMS = [
+    ("byte-update", """machine set(bytes:@mutable [u8;4],index:u32,mask:u8) requires index<4 {
+        bytes[index] = bytes[index] | mask;
+    } machine main()->u8 {
+        let mutable bytes:[u8;4]; bytes[1]=40; set(@mutable bytes,1,2); bytes[1]
+    }""", 42),
+    ("copy-before-indexed-write", """machine main()->u8 {
+        let mutable bytes:[u8;2]; bytes[1]=42; bytes[0]=bytes[1]; bytes[0]
+    }""", 42),
     ("same-index-read", lookup("table.map[i]<3", "table.map[i]"), 42),
     ("same-literal-index", lookup("table.map[1]<3", "table.map[1]"), 42),
     ("named-high-word", """machine plus(x:u64)->u64 requires x<4 {
@@ -37,6 +45,8 @@ PROGRAMS = [
     ("immutable-addend", increment("one", "let first:u32=1;let one:u32=first;"), 42),
 ]
 REFUSALS = [
+    ("mutable-backing-during-store", """machine change(bytes:@mutable [u8;2])->u8 { bytes[0]=7;42 }
+        machine main()->u8 { let mutable bytes:[u8;2];bytes[0]=change(@mutable bytes);bytes[0] }""", 2),
     ("intervening-write", """data Table {map:[u32;4];values:[u8;3];}
         machine change(table:@mutable Table)->u8 {table.map[0]=3;0}
         machine f(table:@mutable Table)->bool {
