@@ -552,7 +552,7 @@ struct Returned<'a, 'known> {
     returned: Option<(ValueId, &'a ScalarTerm)>,
     /// What each input observation of the `requires` clauses holds at this
     /// return (`input_observations`).
-    observed: &'a [(ValueId, ScalarTerm)],
+    observed: &'a [(ScalarTerm, ScalarTerm)],
     known: &'a crate::known::Known<'known>,
     context: &'a semantic_vocabulary::PropositionContext,
     denotation: crate::known::TransportInputs,
@@ -577,14 +577,14 @@ impl<'a, 'known> Returned<'a, 'known> {
 }
 
 /// The observations of structural inputs that the machine's `requires`
-/// clauses state, each with the value a guarantee would read for it at the
+/// clauses state, each with the term a guarantee would read for it at the
 /// return over `edge`. A summary may relate `result` to these and to nothing
 /// else in storage: the contract already names them, and the caller binds
 /// them at the call exactly as it does for a written `ensures`.
 fn input_observations(
     lowered: &TerminalMachine,
     returned: &mut dyn Bindings<Error = Unbound>,
-) -> Vec<(ValueId, ScalarTerm)> {
+) -> Vec<(ScalarTerm, ScalarTerm)> {
     let mut terms = Vec::new();
     for clause in &lowered.contract.requires {
         clause.visit_scalar_terms(|term| {
@@ -602,8 +602,13 @@ fn input_observations(
     terms
         .into_iter()
         .filter_map(|term| match crate::bound(&term, &mut *returned) {
-            Ok(ScalarTerm::Value { id, scalar_type }) if scalar_type == term.scalar_type() => {
-                Some((id, term))
+            // A cell selected by another input, such as `c.row.cells[c.idx]`,
+            // is held at the return as the read of that cell over the input
+            // as it arrived, not as one value of the body.
+            Ok(held @ (ScalarTerm::Value { .. } | ScalarTerm::StructuralRead { .. }))
+                if held.scalar_type() == term.scalar_type() =>
+            {
+                Some((held, term))
             }
             _ => None,
         })
@@ -651,7 +656,7 @@ impl Bindings for Returned<'_, '_> {
             if name.scalar_type() == scalar_type
                 && self.known.same_denotation(
                     self.context,
-                    ScalarTerm::value(*held, scalar_type),
+                    held.clone(),
                     read.clone(),
                     &mut self.denotation,
                 )
@@ -678,6 +683,20 @@ impl Bindings for Returned<'_, '_> {
         path: &[semantic_vocabulary::ScalarReadProjection],
         scalar_type: ScalarType,
     ) -> Result<ScalarTerm, Unbound> {
+        // The read of a cell a `requires` clause selects by another input,
+        // such as `c.row.cells[c.idx]`, is that observation.
+        let read = ScalarTerm::StructuralRead {
+            root,
+            path: path.to_vec(),
+            scalar_type,
+        };
+        if let Some((_, name)) = self
+            .observed
+            .iter()
+            .find(|(held, name)| *held == read || *name == read)
+        {
+            return Ok(name.clone());
+        }
         let is_borrowed_readable_formal = path.last()
             == Some(&semantic_vocabulary::ScalarReadProjection::Alignment)
             && self.lowered.structural_parameters.iter().any(|formal| {
@@ -1454,7 +1473,12 @@ fn summarize<'module>(
         let returned = value.scalar().zip(result.as_ref().map(|(_, term)| term));
         seed_values.truncate(param_len);
         seed_values.extend(returned.map(|(id, _)| id));
-        seed_values.extend(observed.iter().map(|(held, _)| *held));
+        for (held, _) in observed {
+            held.visit_value_ids(|id| {
+                seed_values.push(id);
+                true
+            });
+        }
         let known = entry_inputs::known_at_indexed(
             &scratch,
             &prepared.graph,
@@ -1678,15 +1702,17 @@ fn summarize<'module>(
 }
 
 /// The input observations of one return, read back as the values they hold
-/// there (`input_observations`). Every other name stands for itself.
-struct ObservedAtReturn<'a>(&'a [(ValueId, ScalarTerm)]);
+/// there (`input_observations`). A cell such as `c.row.cells[c.idx]` may
+/// arrive with its selector already read back, so it matches by either form.
+/// Every other name stands for itself.
+struct ObservedAtReturn<'a>(&'a [(ScalarTerm, ScalarTerm)]);
 
 impl ObservedAtReturn<'_> {
     fn held(&self, name: &ScalarTerm) -> Result<ScalarTerm, Unbound> {
         self.0
             .iter()
-            .find(|(_, observed)| observed == name)
-            .map(|(held, _)| ScalarTerm::value(*held, name.scalar_type()))
+            .find(|(held, observed)| observed == name || held == name)
+            .map(|(held, _)| held.clone())
             .ok_or(Unbound::Unproved(
                 "a summary names storage that no required observation holds at this return",
             ))
