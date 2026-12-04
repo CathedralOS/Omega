@@ -387,8 +387,19 @@ impl Program<'_> {
                 })?,
         };
         self.collection_range_selection(machine, target, backing)?;
+        let exclusive_element_view = matches!(
+            self.data_type(machine, backing)?.shape,
+            StorageShape::ElementView {
+                access: Some(StructuralAccess::MutableBorrow),
+                ..
+            }
+        );
         let crossed = self.reference_place_access(machine, slots, &base, written_access)?;
-        if !byte_view && !crossed && written_access == ReferenceAccess::Mutable {
+        if !byte_view
+            && !exclusive_element_view
+            && !crossed
+            && written_access == ReferenceAccess::Mutable
+        {
             // References already cap access; direct array locals must also be
             // mutable here.
             let slot = crate::read::storage_path::root_slot(machine, &base, &self.captures)?

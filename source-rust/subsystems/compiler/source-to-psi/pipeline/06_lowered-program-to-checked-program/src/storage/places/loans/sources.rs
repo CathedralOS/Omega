@@ -416,6 +416,7 @@ impl<'a> super::super::Storage<'a> {
                         at.1 as usize,
                         concerns,
                     )?
+                    .with_window_projection(projection.clone())
                 }
                 DescriptorSourceOrigin::OwnerBacking(_)
                 | DescriptorSourceOrigin::IncomingSlot(_)
@@ -423,12 +424,22 @@ impl<'a> super::super::Storage<'a> {
                     if matches!(origin, DescriptorSourceOrigin::OwnerBacking(_)) {
                         exact = false;
                     }
-                    if let DescriptorSourceOrigin::IncomingContents { query, projection } = &origin
-                    {
-                        exact &= query.exact_location().is_some()
-                            && projection.captured_storage_path().is_some();
+                    let window_projection = match &origin {
+                        DescriptorSourceOrigin::IncomingContents { query, projection } => {
+                            exact &= query.exact_location().is_some()
+                                && projection.captured_storage_path().is_some();
+                            Some(projection.clone())
+                        }
+                        DescriptorSourceOrigin::IncomingSlot(_) => {
+                            Some(terminal_semantics::borrowed_storage::Projection::new(&[]))
+                        }
+                        _ => None,
+                    };
+                    let backing = Backing::direct(self.incoming_view_backing(&origin, concerns)?);
+                    match window_projection {
+                        Some(projection) => backing.with_window_projection(projection),
+                        None => backing,
                     }
-                    Backing::direct(self.incoming_view_backing(&origin, concerns)?)
                 }
                 DescriptorSourceOrigin::Backing(
                     DescriptorCallOrigin::Literal { .. } | DescriptorCallOrigin::Empty,
@@ -1088,7 +1099,7 @@ impl<'a> super::super::Storage<'a> {
         let formation::Formation {
             captured,
             access,
-            lineage,
+            mut lineage,
             expected_lender,
             parent,
             from,
@@ -1125,6 +1136,17 @@ impl<'a> super::super::Storage<'a> {
                 concerns,
                 "persistent loan crosses its own formation without a fresh occurrence",
             ));
+        }
+
+        if matches!(
+            operation.kind,
+            OperationKind::EstablishElementView { .. }
+                | OperationKind::EstablishMutableElementView { .. }
+        ) && let Some((start, end, sub_pos)) =
+            self.immediate_exclusive_subslice(result.place, at, flow)?
+            && let LoanRegion::Storage(backing) = &mut lineage
+        {
+            backing.narrow_window(start, end, (at.0, sub_pos));
         }
 
         formed.push(Formed {
