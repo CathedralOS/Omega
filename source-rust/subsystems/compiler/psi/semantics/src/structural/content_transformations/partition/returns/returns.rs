@@ -19,6 +19,10 @@ use terminal_psi::{
 
 type Checked<T> = Result<T, &'static str>;
 
+/// A tracked record that does not descend from the law's inputs.
+pub(super) static OUTSIDE_CUSTODY: &str =
+    "content law opens a record that does not descend from its inputs";
+
 #[derive(Clone)]
 struct Rows<Id, T>(arena::IdTable<Id, Option<T>>);
 
@@ -258,8 +262,11 @@ impl Flow {
     /// Opening a held record ends its wrapper and leaves its content to the
     /// records this body builds.
     fn open(&mut self, record: Record) -> Checked<()> {
-        if !record.key().is_some_and(|key| self.held.remove(&key)) {
-            return Err("content partition opens a record outside its custody");
+        let Some(key) = record.key() else {
+            return Err("content partition opens a record it does not track");
+        };
+        if !self.held.remove(&key) {
+            return Err(OUTSIDE_CUSTODY);
         }
         self.consumed.push(record);
         Ok(())
