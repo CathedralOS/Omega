@@ -68,8 +68,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **LOWERED-CHECKER-SECTOR-UNREACHED-REFUSALS.** The reader, the checker and shared semantics hold 2,433 "not supported" refusal sites in non-test code: 2,008 in stage 05 (1,854 in `read/`, mostly `Unserved::<Family>("…")`), 300 in stage 06 (213 in `storage/`) and 120 in `psi/semantics`. No sample reaches 2,316 of them. For each module, either write a valid sample that reaches the construct and make the checker judge it, or delete the site because the construct can no longer arrive there. Start with stage 06 `storage/` (208 unreached) and stage 05 `read/typing/` and `read/invocations/`.
 
-- **LOWERED-CHECKER-SECTOR-APP-PROGRAMS.** Three application projects outside `facts/`, `probes/` and `scientific/` still need work.
-  - [print_number](samples/cli/basics/print_number): "cannot prove the value of this cast is in the domain it adds" for a `[u8; N]` cast into `Utf8` (and `Ascii`).
+- **LOWERED-CHECKER-SECTOR-APP-PROGRAMS.** The following application projects still need checker work.
   - [cellular_automaton](samples/cli/simulation/cellular_automaton): "this call has no visible declaration in its source scope" for the record application of `Main` (35 sites), then "contract recursive clause call without decreasing concrete operands" in `cell_is_bit`.
   - [Hollow](samples/gui/dungeon_crawler): the gate's report cut its diagnostic off after the unreachable-branch warnings; rerun it with `mbx xtask sample-gate --source-only --filter samples/gui/dungeon_crawler` and read the error.
 

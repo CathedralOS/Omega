@@ -1,17 +1,9 @@
 # Print number
 
-From the repository root, compile and execute on the host:
+The program sums `[10, 20, 30, 40, 50]`, converts the result into three decimal digits, and writes them to the console. The [expected output](expected_stdout.txt) pins the computed line separately from the success banner, which also mentions 150. The program exits 0 after Enter or EOF.
 
-```text
-mbx run -p omega -- run samples/cli/basics/print_number/main.omg
+From the repository root, run the native executable and the Psi interpreter against the same expected output:
+
+```sh
+mbx xtask sample-gate --exact --filter samples/programs/basics/print_number
 ```
-
-Use Cargo when `mbx` is unavailable. Prepare and review a fresh project through
-the ordinary [package commands](../../../../omega-rust/omega/application/README.md#command-surface).
-
-The program sums `[10, 20, 30, 40, 50]`, converts the result into decimal bytes,
-and must print a standalone `150` line and exit 0. The closing banner also
-contains `150`; that banner alone does not verify the computation. Press Enter
-at the final prompt, or supply EOF for a noninteractive run.
-
-Compare the compiled program with its interpreted result using `mbx xtask sample-gate --filter samples/cli/basics/print_number`.
