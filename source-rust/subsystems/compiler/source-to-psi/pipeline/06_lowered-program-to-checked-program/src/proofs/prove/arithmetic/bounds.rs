@@ -1003,6 +1003,15 @@ impl<'a> Prover<'a> {
             })();
             merge(&mut best, bitwise);
         }
+        // A mask or an or with an operand that premises fix to a literal.
+        if matches!(
+            expression,
+            ScalarTerm::IntegerBitwiseAnd { .. } | ScalarTerm::IntegerBitwiseOr { .. }
+        ) {
+            let fixed =
+                self.bitwise_with_fixed_operand(index, subject, integer, expression, direction);
+            merge(&mut best, fixed);
+        }
         // An unsigned remainder is also below its divisor.
         if direction == Direction::Upper {
             let below = self
