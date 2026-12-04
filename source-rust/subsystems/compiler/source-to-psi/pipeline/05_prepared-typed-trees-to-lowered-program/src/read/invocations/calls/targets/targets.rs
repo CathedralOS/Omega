@@ -650,12 +650,25 @@ impl<'t> Program<'t> {
                             == Some(selected)
                 })
         };
+        // A call through a static evidence binder (`Encode::try_from`) is
+        // selected by the binder's child, and calls the requirement that
+        // child stands for (`TryFrom::try_from`); the binding names which
+        // record supplies it.
+        let through_binder = |selected: SymbolHandle| {
+            self.typed
+                .evidence_requirement_declaration(selected)
+                .ok()
+                .flatten()
+                .is_some_and(|required| required.symbol == target)
+        };
         if let Some(occurrence) = selection {
             let Some(selected) = self.typed.authored_declaration_selections().get(occurrence)
             else {
                 return unserved("authored selection missing from its ledger");
             };
             match selected.target() {
+                AuthoredDeclarationSelectionTarget::Resolved(resolved)
+                    if through_binder(resolved.selected_symbol()) => {}
                 // The selection names the callee's machine or its one
                 // entry state, and so does the call; a call of the machine
                 // being read records the two differently.
@@ -691,6 +704,13 @@ impl<'t> Program<'t> {
             Some(binding)
                 if self.instantiates_callable(target, binding.selected)
                     && self.instantiates_callable(binding.selected, binding.original) =>
+            {
+                Ok(())
+            }
+            // The binding resolves the binder's child to the requirement it
+            // stands for, the call's own target.
+            Some(binding)
+                if names_target(binding.selected) && through_binder(binding.original) =>
             {
                 Ok(())
             }
