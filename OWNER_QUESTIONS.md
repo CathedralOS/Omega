@@ -77,3 +77,27 @@ it instantiates. A reviewer verifies those citations before the framing.
   2. **Write the window explicitly:** `@a[i] as @T` stays refused, but with a user-facing diagnostic instead of an internal error. Authors write `@a[i..i + 2] as @Pair`, and the checker gains ranges over owned arrays. The family and the probe are rewritten to that form.
   3. **Element recasts only to same-size targets:** a single element may be recast only to a type of the element's own size, and wider views must start from a whole array or slice borrow (`@a as @[u8]` first).
 - **Status:** Raised from the `reference_recast_backing_footprint` sample failures and the `descriptor_walk` probe (2026-12-04); awaiting Zac + Jarod ruling.
+
+<a id="sample-engine-exclusion"></a>
+
+### 2. May a sample that one engine cannot run declare that engine disabled, the way a registered test can?
+
+- **Customer:** The repository sample gate (`mbx xtask sample-gate`), which runs every program sample natively and under Psi and passes it only on native/Psi agreement. 52 samples on the Linux gate of 2026-12-04 cannot reach agreement by construction, and each has a correct native result:
+  - 39 bind foreign symbols from fixture libraries that only the native build links (`zero_leaf_make`, `arraydiv`, `nesteddiv`, `darwin_stat`);
+  - 10 read `code_layout::<Machine>()`, which has no regions under interpretation;
+  - 3 call ALSA `snd_pcm_open`, for which the interpreter has no trusted host adapter.
+
+  The interpreter once ran such imports through a native sponsor; #7171 ("psi: enforce standalone Psi directory grants without host fallback") removed that fallback from standalone runs to keep them contained.
+- **Contracts checked:**
+  - [Testing, engine policy](wiki/spec/build/testing.md) lets a registered test write `TestGroup::engine(group, target, TestEngine::Psi, TestEnginePolicy::Disabled)`. It also says "Missing host adapters or engines are never a pass", and that "Every enabled test must run on at least one engine".
+  - [Standalone interpretation](wiki/spec/build/embedding.md#standalone-interpretation) says "`code_layout::<Machine>()` cannot describe native regions for a purely interpreted body because none exist", and that `--target` "still runs the interpreter".
+  - The sample gate's `agreement()` (`tools/xtask/src/samples/application.rs`) has no engine policy: a sample's Psi run that stops for a missing adapter fails the sample.
+- **Ambiguity:** The engine policy is defined for registered `build.omg` tests, not for repository samples. Nothing says whether a sample may carry the same declaration, or whether every sample must run on both engines.
+- **Current sentence (testing.md):** "Every enabled test must run on at least one engine, and every scheduled run must pass."
+- **Proposed text:** "A repository sample may disable one engine for one target with the same `TestEnginePolicy::Disabled` declaration a registered test uses, naming the reason (a foreign library only the native build links, a native-only observation such as `code_layout`, or a host service without an interpreter adapter). The sample gate reports such a sample as run on one engine, never as agreement, and a sample with every engine disabled fails."
+- **Reason:** It keeps the spec's existing engine-policy mechanism as the only way to exclude an engine, so the gate never has to guess and never counts a missing engine as a pass. It also keeps #7171's containment: no fallback to native code from a standalone Psi run.
+- **Options:**
+  1. **Samples use the test engine policy (recommended):** as in the proposed text.
+  2. **Every sample runs on both engines:** these 52 samples stay failing until the interpreter gains adapters for fixture libraries and ALSA, and the `code_layout` samples move out of the sample corpus.
+  3. **Restore a native sponsor for gate runs only:** the gate's Psi run may call native imports, which #7171 removed from standalone runs.
+- **Status:** Raised from the Linux sample-gate failure grouping (2026-12-04); awaiting Zac + Jarod ruling.
