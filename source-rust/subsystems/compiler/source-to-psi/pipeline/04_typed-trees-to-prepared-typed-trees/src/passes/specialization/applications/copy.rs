@@ -24,8 +24,9 @@ use crate::source_state::{
 use super::callable_binder;
 use super::requirements::selections;
 use super::substitution::{
-    copied_record_receivers, select_requirements, settle_const_expressions, substitute_arguments,
-    substitute_record_receivers, substitute_values, substitute_widths,
+    copied_record_receivers, select_closed_overloads, select_requirements,
+    settle_const_expressions, substitute_arguments, substitute_record_receivers, substitute_values,
+    substitute_widths,
 };
 use super::{Generated, symbol_order};
 
@@ -888,6 +889,7 @@ fn copy_declarations_with_region_binders(
     substitute_record_receivers(program, &record_receivers)?;
     substitute_widths(program, type_start, operands)?;
     substitute_values(program, expression_start, operands)?;
+    select_closed_overloads(program, expression_start, template_symbol, machine_symbol)?;
     settle_const_expressions(program, type_start, operands)?;
     // Prepare substituted data views for copied type references before later
     // stages query their fields or identities; open child applications stay open.

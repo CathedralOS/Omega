@@ -223,8 +223,127 @@ impl Program<'_> {
         arguments: &[crate::source_state::expression::ExpressionHandle],
         call: &TableCallExpression,
     ) -> Checked<UnfoldedCall> {
-        let machine = self.selected_clause_machine(id, Some(source), call)?;
+        let machine = if call.target_symbol.is_valid() {
+            self.selected_clause_machine(id, Some(source), call)?
+        } else {
+            self.scoped_overload(id, scope, source, arguments, call)?
+        };
         self.unfold_machine(id, scope, source, arguments, call, machine)
+    }
+
+    /// A generic machine read at one type alternative (`T = f32`) may hold a
+    /// call typing could not select because its operand had the type `T`:
+    /// `to_bits(result)` in `infinity<T>`. Here that type is closed, so the
+    /// call names the one non-generic member of its visible family whose
+    /// formals have exactly the operands' types. Only operands whose types
+    /// the clause owner's header states are read: its formals and its
+    /// reserved `result`. Anything else stays unselected and is refused.
+    fn scoped_overload(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        source: source_text::SourceSpan,
+        arguments: &[crate::source_state::expression::ExpressionHandle],
+        call: &TableCallExpression,
+    ) -> Checked<SymbolHandle> {
+        let unselected = || {
+            refuse_at(
+                id,
+                Unserved::Contract("call in a clause without a resolved target"),
+            )
+        };
+        if call.receiver.is_valid()
+            || call.runtime_call.is_some()
+            || !call.machine_arguments.is_empty()
+            || !call.evidence_arguments.is_empty()
+            || call.target.as_str().contains("::")
+        {
+            return Err(unselected());
+        }
+        let typed = self.typed;
+        let table = &typed.expression_table;
+        let owner_state = typed
+            .state_by_symbol(scope.owner)
+            .ok_or_else(unselected)?
+            .clone();
+        let formals = typed
+            .state_parameters(&owner_state)
+            .iter()
+            .map(|formal| (formal.symbol, formal.type_reference))
+            .collect::<Vec<_>>();
+        let mut actuals = Vec::with_capacity(arguments.len());
+        for argument in arguments {
+            let crate::source_state::expression::ExpressionNode::Name(path) =
+                table.expression(*argument)
+            else {
+                return Err(unselected());
+            };
+            if table.name_path_members(path.members).len() != 1
+                || path.static_application.is_valid()
+            {
+                return Err(unselected());
+            }
+            let declared = if path.reserved_result_of.is_valid() {
+                owner_state.return_type
+            } else {
+                formals
+                    .iter()
+                    .find(|(symbol, _)| *symbol == path.symbol)
+                    .map(|(_, declared)| *declared)
+                    .ok_or_else(unselected)?
+            };
+            actuals.push(self.value_type(id, declared)?);
+        }
+        let owner_machine = typed.symbols.get(scope.owner).parent;
+        let kinds = [SymbolKind::Machine];
+        let mut candidates = typed.symbols.lexical_declaration_candidates(
+            owner_machine,
+            call.target.as_str(),
+            &kinds,
+        );
+        if candidates.is_empty() {
+            candidates = typed.symbols.top_level_candidates_from_source(
+                call.target.as_str(),
+                &kinds,
+                source,
+            );
+        }
+        let mut selected = None;
+        for candidate in candidates {
+            let Some(machine) = typed.machine_by_symbol(candidate) else {
+                continue;
+            };
+            if !typed.machine_type_parameters(machine).is_empty()
+                || machine.has_data_owner()
+                || typed.symbols.get(candidate).declaration_owner.is_valid()
+            {
+                continue;
+            }
+            let Some(state) = typed.machine_states(machine).first() else {
+                continue;
+            };
+            let parameters = typed
+                .state_parameters(state)
+                .iter()
+                .map(|formal| formal.type_reference)
+                .collect::<Vec<_>>();
+            if parameters.len() != actuals.len() {
+                continue;
+            }
+            let mut matches = true;
+            for (formal, actual) in parameters.iter().zip(&actuals) {
+                matches &= self.value_type(id, *formal)? == *actual;
+            }
+            if !matches {
+                continue;
+            }
+            if selected.replace(candidate).is_some() {
+                return Err(unselected());
+            }
+        }
+        let selected = selected.ok_or_else(unselected)?;
+        self.visible_to(id, selected)?;
+        Ok(selected)
     }
 
     /// Unfold `call` as a call of `machine`, which the caller has already
@@ -936,12 +1055,14 @@ impl Program<'_> {
         let mut type_scope = Vec::new();
         let mut type_sources = Vec::new();
         if call.machine_arguments.is_empty() {
-            self.applies_nothing(
-                id,
-                call.target_symbol,
-                call.authored_machine_application,
-                &[],
-            )?;
+            // A call the template left open was selected by its operands'
+            // closed types; that selection is the callee.
+            let target = if call.target_symbol.is_valid() {
+                call.target_symbol
+            } else {
+                machine
+            };
+            self.applies_nothing(id, target, call.authored_machine_application, &[])?;
             return Ok(StaticClauseBindings {
                 bound,
                 type_scope,

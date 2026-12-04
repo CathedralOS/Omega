@@ -262,6 +262,9 @@ pub fn ensures(meaning: NumericIntrinsic) -> Result<Vec<Proposition>, &'static s
         )?;
         return Ok(vec![Proposition::DeclarationIdentity(clause)]);
     }
+    if let Some(clauses) = float_class_ensures(meaning)? {
+        return Ok(clauses);
+    }
     let comparison = Comparison::from_meaning(meaning)?;
     let input = |raw| {
         ScalarTerm::value(
@@ -289,6 +292,83 @@ pub fn ensures(meaning: NumericIntrinsic) -> Result<Vec<Proposition>, &'static s
             conclusion: Box::new(result),
         },
     ])
+}
+
+/// `is_nan`, `is_finite` and `is_infinite` decide a class of their operand.
+/// The class is stated through IEEE comparisons, which decide it exactly:
+/// only a NaN compares unequal to itself, and only an infinity compares
+/// equal to the infinity of its sign. The result is tied to that predicate
+/// in both directions, as for a comparison.
+fn float_class_ensures(
+    meaning: NumericIntrinsic,
+) -> Result<Option<Vec<Proposition>>, &'static str> {
+    use language_core::BuiltinFunction;
+    use semantic_vocabulary::{IeeeFloatFormat, IeeeFloatValue};
+    let NumericIntrinsic::Builtin { function, format } = meaning else {
+        return Ok(None);
+    };
+    if !matches!(
+        function,
+        BuiltinFunction::FloatIsNan
+            | BuiltinFunction::FloatIsFinite
+            | BuiltinFunction::FloatIsInfinite
+    ) {
+        return Ok(None);
+    }
+    let (format, positive, negative) = match format {
+        numeric_literals::FloatFormat::F32 => (
+            IeeeFloatFormat::Binary32,
+            IeeeFloatValue::Binary32(0x7f80_0000),
+            IeeeFloatValue::Binary32(0xff80_0000),
+        ),
+        numeric_literals::FloatFormat::F64 => (
+            IeeeFloatFormat::Binary64,
+            IeeeFloatValue::Binary64(0x7ff0_0000_0000_0000),
+            IeeeFloatValue::Binary64(0xfff0_0000_0000_0000),
+        ),
+    };
+    let (formals, result) = scalar_formals(meaning)?;
+    let [value] = formals.as_slice() else {
+        return Err("float class predicate has a different argument roster");
+    };
+    if value.scalar_type() != ScalarType::IeeeFloat(format)
+        || result.scalar_type() != ScalarType::Boolean
+    {
+        return Err("float class predicate changes its declared format");
+    }
+    let compare = |kind, right: ScalarTerm| {
+        Comparison {
+            kind,
+            format,
+            reverse_operands: false,
+        }
+        .predicate(value.clone(), right)
+    };
+    let positive = ScalarTerm::IeeeFloatLiteral(positive);
+    let negative = ScalarTerm::IeeeFloatLiteral(negative);
+    let predicate = match function {
+        BuiltinFunction::FloatIsNan => compare(IeeeFloatComparisonKind::NotEqual, value.clone())?,
+        BuiltinFunction::FloatIsInfinite => Proposition::Disjunction(vec![
+            compare(IeeeFloatComparisonKind::Equal, positive)?,
+            compare(IeeeFloatComparisonKind::Equal, negative)?,
+        ]),
+        _ => Proposition::Conjunction(vec![
+            compare(IeeeFloatComparisonKind::Equal, value.clone())?,
+            compare(IeeeFloatComparisonKind::NotEqual, positive)?,
+            compare(IeeeFloatComparisonKind::NotEqual, negative)?,
+        ]),
+    };
+    let holds = Proposition::Equal(result, ScalarTerm::Boolean(true));
+    Ok(Some(vec![
+        Proposition::Implication {
+            premise: Box::new(holds.clone()),
+            conclusion: Box::new(predicate.clone()),
+        },
+        Proposition::Implication {
+            premise: Box::new(predicate),
+            conclusion: Box::new(holds),
+        },
+    ]))
 }
 
 fn scalar_formals(
@@ -835,6 +915,76 @@ mod tests {
                 assert_eq!(
                     declaration_path(meaning).unwrap(),
                     format!("{}::{name}", format.name().to_ascii_uppercase())
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn float_class_contracts_tie_the_result_to_ieee_comparisons_both_ways() {
+        use language_core::BuiltinFunction;
+        use semantic_vocabulary::IeeeFloatValue;
+        for (format, carrier, positive, negative) in [
+            (
+                FloatFormat::F32,
+                IeeeFloatFormat::Binary32,
+                IeeeFloatValue::Binary32(0x7f80_0000),
+                IeeeFloatValue::Binary32(0xff80_0000),
+            ),
+            (
+                FloatFormat::F64,
+                IeeeFloatFormat::Binary64,
+                IeeeFloatValue::Binary64(0x7ff0_0000_0000_0000),
+                IeeeFloatValue::Binary64(0xfff0_0000_0000_0000),
+            ),
+        ] {
+            let value = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::IeeeFloat(carrier));
+            let result = ScalarTerm::value(ValueId::new(2).unwrap(), ScalarType::Boolean);
+            let compare = |kind, right| {
+                Comparison {
+                    kind,
+                    format: carrier,
+                    reverse_operands: false,
+                }
+                .predicate(value.clone(), right)
+                .unwrap()
+            };
+            let infinity = ScalarTerm::IeeeFloatLiteral(positive);
+            let negative_infinity = ScalarTerm::IeeeFloatLiteral(negative);
+            for (function, predicate) in [
+                (
+                    BuiltinFunction::FloatIsNan,
+                    compare(IeeeFloatComparisonKind::NotEqual, value.clone()),
+                ),
+                (
+                    BuiltinFunction::FloatIsInfinite,
+                    Proposition::Disjunction(vec![
+                        compare(IeeeFloatComparisonKind::Equal, infinity.clone()),
+                        compare(IeeeFloatComparisonKind::Equal, negative_infinity.clone()),
+                    ]),
+                ),
+                (
+                    BuiltinFunction::FloatIsFinite,
+                    Proposition::Conjunction(vec![
+                        compare(IeeeFloatComparisonKind::Equal, value.clone()),
+                        compare(IeeeFloatComparisonKind::NotEqual, infinity.clone()),
+                        compare(IeeeFloatComparisonKind::NotEqual, negative_infinity.clone()),
+                    ]),
+                ),
+            ] {
+                let holds = Proposition::Equal(result.clone(), ScalarTerm::Boolean(true));
+                assert_eq!(
+                    ensures(NumericIntrinsic::Builtin { function, format }).unwrap(),
+                    [
+                        Proposition::Implication {
+                            premise: Box::new(holds.clone()),
+                            conclusion: Box::new(predicate.clone()),
+                        },
+                        Proposition::Implication {
+                            premise: Box::new(predicate),
+                            conclusion: Box::new(holds),
+                        },
+                    ]
                 );
             }
         }
