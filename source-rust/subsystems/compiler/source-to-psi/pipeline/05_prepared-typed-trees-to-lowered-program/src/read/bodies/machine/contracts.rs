@@ -32,6 +32,13 @@ impl<'t> Program<'t> {
         let outer_calls = self.reading_clause_calls.replace(Vec::new());
         let outer_phase = std::mem::replace(&mut self.clause_at_completion, false);
         let outer_premises = std::mem::take(&mut self.enclosing_requires);
+        // An implementation member's contract is its requirement's; only a
+        // machine outside implementations publishes the calls it names as
+        // their applications.
+        let denoting = self
+            .entered_machine(owner)
+            .is_some_and(|machine| typed.owned_conformance_realization(machine).is_none());
+        let outer_denoting = std::mem::replace(&mut self.denoting, denoting);
         let read = self.contract_parts(
             id,
             owner,
@@ -42,6 +49,7 @@ impl<'t> Program<'t> {
             binders,
             bound,
         );
+        self.denoting = outer_denoting;
         self.enclosing_requires = outer_premises;
         self.clause_at_completion = outer_phase;
         let calls = std::mem::replace(&mut self.reading_clause_calls, outer_calls)
@@ -261,11 +269,60 @@ impl<'t> Program<'t> {
                                 }
                                 continue;
                             }
-                            if let Some((clause, text)) =
-                                self.contract_clause(id, &exit, fact, false)?
+                            let before = self.unfolded_operands;
+                            let unfolded = self.contract_clause(id, &exit, fact, false)?;
+                            let unfolds = self.unfolded_operands != before;
+                            let unfolded = unfolded.map(|(clause, text)| {
+                                let position = ensures
+                                    .iter()
+                                    .position(|known| *known == clause)
+                                    .unwrap_or(ensures.len());
+                                if position == ensures.len() {
+                                    ensures.push(clause);
+                                    ensures_text.push(text);
+                                }
+                                position
+                            });
+                            // A clause over a closed member's call is also
+                            // stated as written, with the call kept as its
+                            // application, so a caller relates it to its own
+                            // call of that member (contracts.md, "Repeated
+                            // admitted pure calls to the same operation with
+                            // identical unchanged arguments"). This applies to
+                            // a selected call's header and to the contract of
+                            // a machine outside implementations. The owner
+                            // proves the unfolded clause; the two agree because
+                            // a total, pure call denotes its body (domains.md,
+                            // "Total, pure machines may appear as denotational
+                            // terms inside propositions").
+                            if let Some(unfolded) = unfolded
+                                && unfolds
+                                && (self.selected_header || self.denoting)
                             {
-                                ensures.push(clause);
-                                ensures_text.push(text);
+                                let outer = std::mem::replace(&mut self.denoting_application, true);
+                                let written = self.contract_clause(id, &exit, fact, false);
+                                self.denoting_application = outer;
+                                if let Ok(Some((clause, text))) = written
+                                    && !ensures.contains(&clause)
+                                {
+                                    if self.denoting && !self.selected_header {
+                                        let position = |index: usize| {
+                                            u32::try_from(index).map_err(|_| {
+                                                refuse_at(
+                                                    id,
+                                                    Unserved::Contract("too many ensures clauses"),
+                                                )
+                                            })
+                                        };
+                                        self.restated_ensures.push((
+                                            id,
+                                            position(ensures.len())?,
+                                            position(unfolded)?,
+                                        ));
+                                    }
+                                    ensures.push(clause);
+                                    ensures_text.push(text);
+                                }
                             }
                         }
                         Ok(())
