@@ -63,18 +63,21 @@ pub(crate) fn judge(
             )
         },
     )?;
-    let verdicts = obligations.into_iter().zip(answered).map(|((index, id), held)| {
-        let result = if held {
-            Ok(Discharged::RetainedMembership)
-        } else {
-            Err(refusal(
-                RefusalReason::Unproved(terminal_check_tables::UnprovedCause::NoDerivation),
-                machine,
-                Construct::Obligation(id),
-                "the tested operand has no retained issuance on at least one incoming path",
-            ))
-        };
-        (index, result)
-    });
+    let verdicts = obligations
+        .into_iter()
+        .zip(answered)
+        .map(|((index, id), held)| {
+            let result = if held {
+                Ok(Discharged::RetainedMembership)
+            } else {
+                Err(refusal(
+                    RefusalReason::Unproved(terminal_check_tables::UnprovedCause::NoDerivation),
+                    machine,
+                    Construct::Obligation(id),
+                    "the tested operand has no retained issuance on at least one incoming path",
+                ))
+            };
+            (index, result)
+        });
     Ok(verdicts.collect())
 }

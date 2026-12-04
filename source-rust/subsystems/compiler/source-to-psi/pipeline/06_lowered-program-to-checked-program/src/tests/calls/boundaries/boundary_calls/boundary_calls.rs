@@ -3312,6 +3312,8 @@ machine entry() -> u64 reaches none {{
                             matches!(
                                 obligation.kind,
                                 terminal_check_tables::obligations::ObligationKind::RecordIndexCompatibility { .. }
+                            ) && obligation.reject_diagnostic().refusal_kind == Some(
+                                diagnostics::CheckingRefusalKind::UnprovedRecordIndexCompatibility.into(),
                             )
                         })
                 )),
