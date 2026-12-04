@@ -144,6 +144,12 @@ The Epsilon constructor from `eab706ce666` returned Incomplete at byte
 these instruction effects as compiler-known core declarations. Authored
 packages cannot introduce them. [Mathematical bindings](../../../wiki/spec/proofs/mathematical_bindings.md#scope)
 
+After the parser retained all three signatures as instruction effects, the same
+257-unit request reached byte 1,448,629 in `core/blake3/blake3.omg:153`.
+The parser stopped at the comma in `clear_loop(block, 0u64)` because it read
+the parameter name `block` as a call acknowledgement. The run took 373 CPU
+seconds and produced no tape.
+
 A separate diagnostic followed the file imports from the same construction
 entry. Its 22 source units produced a 324,332-byte request with SHA-256
 `99039e53fce110db7a595b48993967d0f4247c919e691e57261b41f00542b5e9`.
@@ -201,6 +207,8 @@ and proof verification. Every entry returns 42 only when its checks succeed.
 | `kernel-certificate` | 637,972 | 1,685,133 | `95a57a848f5ce31010b769dc76791b55e0aaf73ec5ec63432953735bf2b67d6e` | 1,092 |
 | `kernel-source-proof` | 637,653 | 1,685,488 | `bc2916e0458e5b3b306c87756900e1c10947b6b0e4b5f8275cbc42dcfba9c4f6` | 975 |
 | `kernel-self-test` | 678,258 | 1,804,411 | `4ae74af77b8fab6718984a3252efb1c52cc074b01bba5a5430c78037a74137db` | 1,030 |
+
+The Linux seed and independent Alpha interpreter each ran all three tapes to exit 42 with empty output.
 
 The Linux constructor used the bounded live-pair Gamma backend. Its peak RSS
 ranged from 1.12 to 1.28 GiB across the three builds. To replay one with that

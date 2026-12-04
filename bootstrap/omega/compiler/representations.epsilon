@@ -261,6 +261,7 @@ data OmegaSourceUnit {
     end: i32;
     path: OmegaRelativeSpan;
     is_root_file: i32;
+    is_core_assembly_model: i32;
 }
 
 data OmegaSourceSet {
@@ -293,6 +294,7 @@ data OmegaRootKind {
     case BoundaryMachine;
     case Trait;
     case Const;
+    case InstructionEffect;
 }
 
 data OmegaRootSyntax {
@@ -1442,6 +1444,7 @@ data OmegaParser {
     consts: [OmegaConstSyntax; 4096];
     const_count: i32;
     parsing_const: i32;
+    parsing_instruction_effect: i32;
     domains: [OmegaDomainSyntax; 4096];
     domain_count: i32;
     // Each trait is one root. Each requirement name consumes a path member.
