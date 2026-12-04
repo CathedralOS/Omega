@@ -12,7 +12,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected output contains: error=input:
 
 data Main { reader: |input|::InputReader; }
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? crashes? Trap terminates? {
     main.reader.remaining = 512 as + |numeric_policy|::Wrapping;
     main.reader.exhausted = false;
     let ready: bool = |baseline_window|::baseline_ready();
@@ -20,7 +20,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         true -> blocks? parse(main),
         _ -> window_failed(main)
     }
-    machine parse(main: @mutable Main) blocks? {
+    machine parse(main: @mutable Main) blocks? crashes? Trap terminates? {
         let mutable chromatogram: |model|::Chromatogram;
         let valid: bool = blocks? |input|::read_input(@mutable main.reader, @mutable chromatogram);
         transition valid {
@@ -28,7 +28,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             _ -> invalid(main)
         }
     }
-    machine fit(main: @mutable Main, chromatogram: @|model|::Chromatogram) {
+    machine fit(main: @mutable Main, chromatogram: @|model|::Chromatogram) crashes? Trap terminates? {
         let mutable result: |model|::Fit;
         let valid: bool = |fit|::fit_components(chromatogram, @mutable result);
         transition valid {
@@ -36,26 +36,26 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             _ -> invalid_profile(main)
         }
     }
-    machine output(main: @mutable Main, result: @|model|::Fit) {
+    machine output(main: @mutable Main, result: @|model|::Fit) crashes? Trap terminates? {
         |report|::report(result);
         |process_exit|::ProcessExit::exit_process(0);
     }
-    machine invalid(main: @mutable Main) {
+    machine invalid(main: @mutable Main) terminates? {
         |console|::Console::write_line("error=input: require exactly 15 signed integer tokens, magnitude <=1000, nonnegative profiles, <=512 bytes");
         |process_exit|::ProcessExit::exit_process(2);
     }
-    machine invalid_profile(main: @mutable Main) {
+    machine invalid_profile(main: @mutable Main) terminates? {
         |console|::Console::write_line("error=profile: each supplied component must have nonzero norm");
         |process_exit|::ProcessExit::exit_process(3);
     }
-    machine window_failed(main: @mutable Main) {
+    machine window_failed(main: @mutable Main) terminates? {
         |console|::Console::write_line("error=window: baseline and peak windows must both have length 2");
         |process_exit|::ProcessExit::exit_process(5);
     }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? crashes? Trap terminates? {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

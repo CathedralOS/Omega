@@ -1,3 +1,4 @@
+// Expected exit: 0.
 use {one}/main.omg as one;
 use {two}/main.omg as two;
 
@@ -5,4 +6,13 @@ machine entry() -> i32 {
     let a: i32 = |one|::value();
     let b: i32 = |two|::other();
     a + b
+}
+
+public machine main() crashes? Trap {
+    transition entry() == 16 {
+        true -> done(),
+        false -> wrong_result()
+    }
+    machine done() {}
+    machine wrong_result() crashes? Trap { crash Trap; }
 }
