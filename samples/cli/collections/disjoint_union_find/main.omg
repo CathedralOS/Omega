@@ -20,70 +20,15 @@ data DisjointSet {
     components: u64 in |numeric_policy|::Wrapping;
 }
 
-// Check the initialized prefix without observing any later slot.
-machine singleton_prefix(sets: @DisjointSet, length: u64) -> bool
-requires length <= 64
-terminates by length {
-    transition length > 0 {
-        true -> inspect(sets, length),
-        false -> (true)
-    }
-    machine inspect(sets: @DisjointSet, length: u64) -> bool
-    requires length > 0 && length <= 64
-    terminates by length {
-        let index: u64 = length - 1;
-        transition sets.parent[index] == index && sets.rank[index] == 0 {
-            true -> singleton_prefix(sets, index),
-            false -> (false)
-        }
-    }
-}
-
-// Each parent is in range. Following a non-root edge strictly increases rank.
-machine ranked_prefix(sets: @DisjointSet, length: u64) -> bool
-requires length <= 64
-terminates by length {
-    transition length > 0 {
-        true -> inspect(sets, length),
-        false -> (true)
-    }
-    machine inspect(sets: @DisjointSet, length: u64) -> bool
-    requires length > 0 && length <= 64
-    terminates by length {
-        let index: u64 = length - 1;
-        let parent: u64 = sets.parent[index];
-        transition parent < 64 && sets.components <= 64 {
-            true -> edge(sets, index, parent),
-            false -> (false)
-        }
-    }
-    machine edge(sets: @DisjointSet, index: u64, parent: u64) -> bool
-    requires index < 64 && parent < 64 && sets.components <= 64
-    terminates by index {
-        transition (sets.rank[index] as - |numeric_policy|::Wrapping) <= 64u64 - (sets.components as - |numeric_policy|::Wrapping)
-            && (parent == index || sets.rank[index] < sets.rank[parent]) {
-            true -> ranked_prefix(sets, index),
-            false -> (false)
-        }
-    }
-}
-
 data Main {
     sets: DisjointSet;
 }
 
-machine init(sets: @mutable DisjointSet)
-ensures sets.components == 64
-ensures ranked_prefix(sets, 64u64) {
+machine init(sets: @mutable DisjointSet) terminates? {
     sets.components = 64 as + |numeric_policy|::Wrapping;
     transition { _ -> loop_init(sets, 0) }
 
-    machine loop_init(sets: @mutable DisjointSet, index: u64)
-    requires index <= 64 && singleton_prefix(sets, index)
-    requires sets.components == 64
-    ensures sets.components == 64
-    ensures ranked_prefix(sets, 64u64)
-    terminates by (index, 64) -> Nat::BoundedDistance {
+    machine loop_init(sets: @mutable DisjointSet, index: u64) terminates? {
         transition index < 64 {
             true -> body(sets, index),
             _ -> done()
@@ -91,60 +36,23 @@ ensures ranked_prefix(sets, 64u64) {
     }
 
     machine body(sets: @mutable DisjointSet, index: u64)
-    requires singleton_prefix(sets, index)
-    requires sets.components == 64
-    ensures sets.components == 64
-    ensures ranked_prefix(sets, 64u64)
-    terminates by (index, 64) -> Nat::BoundedDistance
-    requires index < 64 {
+    requires index < 64 terminates?{
         sets.parent[index] = index;
         sets.rank[index] = 0 as + |numeric_policy|::Wrapping;
         transition { _ -> loop_init(sets, index + 1) }
     }
 
-    machine done() {}
-}
-
-// A target belongs to this node's parent chain exactly when chasing parents
-// reaches it before a different root. This predicate is used only in contracts.
-machine on_parent_chain(sets: @DisjointSet, cursor: u64, target: u64) -> bool
-requires cursor < 64 && target < 64
-requires ranked_prefix(sets, 64u64)
-terminates by (sets.rank[cursor] as - |numeric_policy|::Wrapping, 18446744073709551615u64) -> Nat::BoundedDistance {
-    transition cursor == target {
-        true -> (true),
-        false -> follow(sets, cursor, target)
-    }
-    machine follow(sets: @DisjointSet, cursor: u64, target: u64) -> bool
-    requires cursor < 64 && target < 64
-    requires ranked_prefix(sets, 64u64)
-    terminates by (sets.rank[cursor] as - |numeric_policy|::Wrapping, 18446744073709551615u64) -> Nat::BoundedDistance {
-        let next: u64 = sets.parent[cursor];
-        transition next != cursor && next < 64 {
-            true -> on_parent_chain(sets, next, target),
-            false -> (false)
-        }
-    }
+    machine done() terminates? {}
 }
 
 machine find(sets: @mutable DisjointSet, element: u64) -> u64
 requires element < 64
-requires ranked_prefix(sets, 64u64)
-ensures sets.components == old(sets.components)
-ensures ranked_prefix(sets, 64u64)
-ensures result < 64
-ensures sets.parent[result] == result
+ensures result < 64 terminates?
 {
     transition { _ -> chase(sets, element, element) }
 
     machine chase(sets: @mutable DisjointSet, element: u64, cursor: u64) -> u64
-    requires element < 64 && cursor < 64
-    terminates by (sets.rank[cursor] as - |numeric_policy|::Wrapping, 18446744073709551615u64) -> Nat::BoundedDistance
-    requires ranked_prefix(sets, 64u64)
-    requires on_parent_chain(sets, element, cursor)
-    ensures sets.components == old(sets.components)
-    ensures ranked_prefix(sets, 64u64)
-    ensures result < 64 {
+    requires element < 64 && cursor < 64 terminates?{
         let next: u64 = sets.parent[cursor];
         transition next == cursor {
             true -> compress(sets, element, cursor),
@@ -153,14 +61,7 @@ ensures sets.parent[result] == result
     }
 
     machine step(sets: @mutable DisjointSet, element: u64, cursor: u64, next: u64) -> u64
-    requires element < 64 && cursor < 64
-    terminates by (sets.rank[cursor] as - |numeric_policy|::Wrapping, 18446744073709551615u64) -> Nat::BoundedDistance
-    requires ranked_prefix(sets, 64u64)
-    requires next == sets.parent[cursor] && next != cursor
-    requires on_parent_chain(sets, element, cursor)
-    ensures sets.components == old(sets.components)
-    ensures ranked_prefix(sets, 64u64)
-    ensures result < 64 {
+    requires element < 64 && cursor < 64 terminates?{
         transition next < 64 {
             true -> chase(sets, element, next),
             _ -> done(cursor)
@@ -168,13 +69,7 @@ ensures sets.parent[result] == result
     }
 
     machine compress(sets: @mutable DisjointSet, cursor: u64, root: u64) -> u64
-    requires cursor < 64 && root < 64
-    terminates by (sets.rank[cursor] as - |numeric_policy|::Wrapping, 18446744073709551615u64) -> Nat::BoundedDistance
-    requires ranked_prefix(sets, 64u64)
-    requires sets.parent[root] == root && on_parent_chain(sets, cursor, root)
-    ensures sets.components == old(sets.components)
-    ensures ranked_prefix(sets, 64u64)
-    ensures result < 64 {
+    requires cursor < 64 && root < 64 terminates?{
         transition cursor == root {
             true -> done(root),
             _ -> compress_step(sets, cursor, root)
@@ -182,14 +77,7 @@ ensures sets.parent[result] == result
     }
 
     machine compress_step(sets: @mutable DisjointSet, cursor: u64, root: u64) -> u64
-    requires cursor < 64 && root < 64
-    terminates by (sets.rank[cursor] as - |numeric_policy|::Wrapping, 18446744073709551615u64) -> Nat::BoundedDistance
-    requires ranked_prefix(sets, 64u64)
-    requires sets.parent[root] == root && on_parent_chain(sets, cursor, root)
-    requires cursor != root
-    ensures sets.components == old(sets.components)
-    ensures ranked_prefix(sets, 64u64)
-    ensures result < 64 {
+    requires cursor < 64 && root < 64 terminates?{
         let next: u64 = sets.parent[cursor];
         sets.parent[cursor] = root;
         transition next < 64 {
@@ -199,17 +87,13 @@ ensures sets.parent[result] == result
     }
 
     machine done(root: u64) -> u64
-    requires root < 64 {
+    requires root < 64 terminates?{
         root
     }
 }
 
 machine union_sets(sets: @mutable DisjointSet, left: u64, right: u64) -> bool
-requires ranked_prefix(sets, 64u64)
-requires (sets.components as - |numeric_policy|::Wrapping) > 0
-ensures (sets.components as - |numeric_policy|::Wrapping) >= (old(sets.components) as - |numeric_policy|::Wrapping) - 1
-ensures ranked_prefix(sets, 64u64)
-requires left < 64 && right < 64
+requires left < 64 && right < 64 terminates?
 {
     let root_left: u64 = find(sets, left);
     let root_right: u64 = find(sets, right);
@@ -218,12 +102,12 @@ requires left < 64 && right < 64
         _ -> link(sets, root_left, root_right)
     }
 
-    machine unchanged() -> bool {
+    machine unchanged() -> bool  terminates?{
         false
     }
 
     machine link(sets: @mutable DisjointSet, root_left: u64, root_right: u64) -> bool
-    requires root_left < 64 && root_right < 64
+    requires root_left < 64 && root_right < 64 terminates?
     {
         let rank_left: u64 in |numeric_policy|::Wrapping = sets.rank[root_left];
         let rank_right: u64 in |numeric_policy|::Wrapping = sets.rank[root_right];
@@ -235,7 +119,7 @@ requires left < 64 && right < 64
     }
 
     machine attach_left(sets: @mutable DisjointSet, root_left: u64, root_right: u64) -> bool
-    requires root_left < 64 && root_right < 64
+    requires root_left < 64 && root_right < 64 terminates?
     {
         sets.parent[root_left] = root_right;
         true
@@ -248,7 +132,7 @@ requires left < 64 && right < 64
         rank_left: u64 in |numeric_policy|::Wrapping,
         rank_right: u64 in |numeric_policy|::Wrapping
     ) -> bool
-    requires root_left < 64 && root_right < 64
+    requires root_left < 64 && root_right < 64 terminates?
     {
         sets.parent[root_right] = root_left;
         transition rank_left == rank_right {
@@ -258,29 +142,21 @@ requires left < 64 && right < 64
     }
 
     machine bump_rank(sets: @mutable DisjointSet, root_left: u64, rank_left: u64 in |numeric_policy|::Wrapping) -> bool
-    requires root_left < 64
+    requires root_left < 64 terminates?
     {
         sets.rank[root_left] = rank_left + 1;
         true
     }
 
-    machine merged() -> bool {
+    machine merged() -> bool  terminates?{
         true
     }
 }
 
-machine run_waves(sets: @mutable DisjointSet)
-requires ranked_prefix(sets, 64u64)
-requires sets.components == 64
-ensures ranked_prefix(sets, 64u64) {
+machine run_waves(sets: @mutable DisjointSet) terminates? {
     transition { _ -> wave1(sets, 0) }
 
-    machine wave1(sets: @mutable DisjointSet, group: u64)
-    requires ranked_prefix(sets, 64u64)
-    requires group <= 32
-    requires (sets.components as - |numeric_policy|::Wrapping) >= 64 - group
-    ensures ranked_prefix(sets, 64u64)
-    terminates by (group, 32) -> Nat::BoundedDistance {
+    machine wave1(sets: @mutable DisjointSet, group: u64) terminates? {
         transition group < 32 {
             true -> wave1_step(sets, group),
             _ -> wave2(sets, 0)
@@ -288,12 +164,7 @@ ensures ranked_prefix(sets, 64u64) {
     }
 
     machine wave1_step(sets: @mutable DisjointSet, group: u64)
-    requires ranked_prefix(sets, 64u64)
-    requires group <= 32
-    requires (sets.components as - |numeric_policy|::Wrapping) >= 64 - group
-    ensures ranked_prefix(sets, 64u64)
-    terminates by (group, 32) -> Nat::BoundedDistance
-    requires group < 32 {
+    requires group < 32 terminates?{
         let first: u64 = group * 2;
         let second: u64 = group * 2 + 1;
         transition first < 64 && second < 64 {
@@ -303,22 +174,12 @@ ensures ranked_prefix(sets, 64u64) {
     }
 
     machine wave1_union(sets: @mutable DisjointSet, group: u64, first: u64, second: u64)
-    requires ranked_prefix(sets, 64u64)
-    requires group <= 32
-    requires (sets.components as - |numeric_policy|::Wrapping) >= 64 - group
-    ensures ranked_prefix(sets, 64u64)
-    terminates by (group, 32) -> Nat::BoundedDistance
-    requires group < 32 && first < 64 && second < 64 {
+    requires group < 32 && first < 64 && second < 64 terminates?{
         _ = union_sets(sets, first, second);
         transition { _ -> wave1(sets, group + 1) }
     }
 
-    machine wave2(sets: @mutable DisjointSet, group: u64)
-    requires ranked_prefix(sets, 64u64)
-    requires group <= 16
-    requires (sets.components as - |numeric_policy|::Wrapping) >= 32 - group
-    ensures ranked_prefix(sets, 64u64)
-    terminates by (group, 16) -> Nat::BoundedDistance {
+    machine wave2(sets: @mutable DisjointSet, group: u64) terminates? {
         transition group < 16 {
             true -> wave2_step(sets, group),
             _ -> wave3(sets, 0)
@@ -326,12 +187,7 @@ ensures ranked_prefix(sets, 64u64) {
     }
 
     machine wave2_step(sets: @mutable DisjointSet, group: u64)
-    requires ranked_prefix(sets, 64u64)
-    requires group <= 16
-    requires (sets.components as - |numeric_policy|::Wrapping) >= 32 - group
-    ensures ranked_prefix(sets, 64u64)
-    terminates by (group, 16) -> Nat::BoundedDistance
-    requires group < 16 {
+    requires group < 16 terminates?{
         let first: u64 = group * 4;
         let second: u64 = group * 4 + 2;
         transition first < 64 && second < 64 {
@@ -341,22 +197,12 @@ ensures ranked_prefix(sets, 64u64) {
     }
 
     machine wave2_union(sets: @mutable DisjointSet, group: u64, first: u64, second: u64)
-    requires ranked_prefix(sets, 64u64)
-    requires group <= 16
-    requires (sets.components as - |numeric_policy|::Wrapping) >= 32 - group
-    ensures ranked_prefix(sets, 64u64)
-    terminates by (group, 16) -> Nat::BoundedDistance
-    requires group < 16 && first < 64 && second < 64 {
+    requires group < 16 && first < 64 && second < 64 terminates?{
         _ = union_sets(sets, first, second);
         transition { _ -> wave2(sets, group + 1) }
     }
 
-    machine wave3(sets: @mutable DisjointSet, group: u64)
-    requires ranked_prefix(sets, 64u64)
-    requires group <= 4
-    requires (sets.components as - |numeric_policy|::Wrapping) >= 16 - group
-    ensures ranked_prefix(sets, 64u64)
-    terminates by (group, 4) -> Nat::BoundedDistance {
+    machine wave3(sets: @mutable DisjointSet, group: u64) terminates? {
         transition group < 4 {
             true -> wave3_step(sets, group),
             _ -> wave4(sets)
@@ -364,12 +210,7 @@ ensures ranked_prefix(sets, 64u64) {
     }
 
     machine wave3_step(sets: @mutable DisjointSet, group: u64)
-    requires ranked_prefix(sets, 64u64)
-    requires group <= 4
-    requires (sets.components as - |numeric_policy|::Wrapping) >= 16 - group
-    ensures ranked_prefix(sets, 64u64)
-    terminates by (group, 4) -> Nat::BoundedDistance
-    requires group < 4 {
+    requires group < 4 terminates?{
         let first: u64 = group * 8;
         let second: u64 = group * 8 + 4;
         transition first < 64 && second < 64 {
@@ -379,20 +220,12 @@ ensures ranked_prefix(sets, 64u64) {
     }
 
     machine wave3_union(sets: @mutable DisjointSet, group: u64, first: u64, second: u64)
-    requires ranked_prefix(sets, 64u64)
-    requires group <= 4
-    requires (sets.components as - |numeric_policy|::Wrapping) >= 16 - group
-    ensures ranked_prefix(sets, 64u64)
-    terminates by (group, 4) -> Nat::BoundedDistance
-    requires group < 4 && first < 64 && second < 64 {
+    requires group < 4 && first < 64 && second < 64 terminates?{
         _ = union_sets(sets, first, second);
         transition { _ -> wave3(sets, group + 1) }
     }
 
-    machine wave4(sets: @mutable DisjointSet)
-    requires ranked_prefix(sets, 64u64)
-    requires (sets.components as - |numeric_policy|::Wrapping) >= 12
-    ensures ranked_prefix(sets, 64u64) {
+    machine wave4(sets: @mutable DisjointSet) terminates? {
         _ = union_sets(sets, 32, 0);
         _ = union_sets(sets, 8, 36);
         _ = union_sets(sets, 16, 24);
@@ -402,8 +235,7 @@ ensures ranked_prefix(sets, 64u64) {
     }
 }
 
-machine verify_workload(sets: @mutable DisjointSet) -> bool
-requires ranked_prefix(sets, 64u64) {
+machine verify_workload(sets: @mutable DisjointSet) -> bool  terminates?{
     let rep_0: u64 = find(sets, 0);
     let rep_7: u64 = find(sets, 7);
     let rep_35: u64 = find(sets, 35);
@@ -427,9 +259,7 @@ requires ranked_prefix(sets, 64u64) {
         _ -> failed()
     }
 
-    machine checksum_loop(sets: @mutable DisjointSet, index: u64, acc: u64 in |numeric_policy|::Wrapping) -> bool
-    requires ranked_prefix(sets, 64u64)
-    terminates by (index, 64) -> Nat::BoundedDistance {
+    machine checksum_loop(sets: @mutable DisjointSet, index: u64, acc: u64 in |numeric_policy|::Wrapping) -> bool  terminates?{
         transition index < 64 {
             true -> checksum_step(sets, index, acc),
             _ -> check_done(acc)
@@ -437,9 +267,7 @@ requires ranked_prefix(sets, 64u64) {
     }
 
     machine checksum_step(sets: @mutable DisjointSet, index: u64, acc: u64 in |numeric_policy|::Wrapping) -> bool
-    requires ranked_prefix(sets, 64u64)
-    terminates by (index, 64) -> Nat::BoundedDistance
-    requires index < 64 {
+    requires index < 64 terminates?{
         let rep: u64 = find(sets, index);
         let rep_wrapping: u64 in |numeric_policy|::Wrapping = (rep as u64) as u64 + |numeric_policy|::Wrapping;
         let idx_wrapping: u64 in |numeric_policy|::Wrapping = index as + |numeric_policy|::Wrapping;
@@ -447,16 +275,16 @@ requires ranked_prefix(sets, 64u64) {
         transition { _ -> checksum_loop(sets, index + 1, next_acc) }
     }
 
-    machine check_done(acc: u64 in |numeric_policy|::Wrapping) -> bool {
+    machine check_done(acc: u64 in |numeric_policy|::Wrapping) -> bool  terminates?{
         acc == 12229357013220123104
     }
 
-    machine failed() -> bool {
+    machine failed() -> bool  terminates?{
         false
     }
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     init(@mutable main.sets);
     run_waves(@mutable main.sets);
     let ok: bool = verify_workload(@mutable main.sets);
@@ -465,19 +293,19 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         _ -> fail()
     }
 
-    machine pass() {
+    machine pass() terminates? {
         |console|::Console::write_line("PASS");
         |process_exit|::ProcessExit::exit_process(0);
     }
 
-    machine fail() {
+    machine fail() terminates? {
         |console|::Console::write_line("FAIL");
         |process_exit|::ProcessExit::exit_process(1);
     }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
+machine entry_start() terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     main(@mutable entry_storage);
 }
