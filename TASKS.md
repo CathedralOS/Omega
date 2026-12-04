@@ -120,7 +120,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - `representation_agreement`: at least three separate gaps (main 5cdd2ec4). `use_agreement`/`require_round_trip` forward binders typed by the alias trait `ValueConversion = TryFrom { machine * reaches none; }` and hit this refusal; binding the concrete `WriteFirst` to a `ValueConversion` binder also fails ("a static record operand has another declared schema"). With those machines removed, the program stops at "named operation call has contradictory selection custody", and then at "Identity operand has no term at its written carrier" in `pair_rebuilt`.
   - 1 sample: "call may block and requires a … or … acknowledgement". Families: `captured_map_result` 1.
   - 18 samples: "not supported yet: a byte result has no admitted predicate source". Families: `saved_byte_predicate` 18.
-  - `saved_byte_predicate` (main 6422f866): the saved `ascii_only(view)` is over `@mutable bytes[0..1]`; `storage/places/views/byte_predicates.rs` admits byte predicates only over immutable shared views, so predicates over an exclusive view need version tracking of its bytes.
+  - `saved_byte_predicate` (main 6422f866; a session claimed this row on 2026-12-04): the saved `ascii_only(view)` is over `@mutable bytes[0..1]`; `storage/places/views/byte_predicates.rs` admits byte predicates only over immutable shared views, so predicates over an exclusive view need version tracking of its bytes.
 
 - **SAMPLE-SECTOR-SINGLE-FAMILY-B.** 225 failing samples. A session claimed this sector (single-family rows 33-45) on 2026-12-04.
   - 18 samples: "not supported yet: call qualified or receiver call". Families: `resource_representation` 18.
