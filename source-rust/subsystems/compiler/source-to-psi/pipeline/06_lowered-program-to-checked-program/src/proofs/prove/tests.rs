@@ -3823,6 +3823,54 @@ fn deep_nested_cast_chain_prewarms_on_two_mib_stack() {
     handle.join().unwrap();
 }
 
+#[test]
+fn deep_compound_relation_chain_prewarms_on_two_mib_stack() {
+    // A 250-step chain of `v_k + 1 <= v_{k+1}` relations ending at
+    // `v_250 <= 1000` bounds each value through `compound_bound_from_fact`,
+    // whose subject sits inside the compound side. `prewarm_deep_bounds` must
+    // see each relation's limit as a dependency so settling `v_0` never
+    // recurses 250 levels on a 2 MiB worker stack.
+    let handle = std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            let depth: u32 = 250;
+            let ty = IntegerType::new(IntegerSign::Signed, 32).unwrap();
+            let scalar_type = ScalarType::Integer(ty);
+            let values = IdTable::from_rows((0..=depth).map(|position| {
+                (
+                    ValueId::new(u64::from(position) + 1).unwrap(),
+                    ValueRow {
+                        scalar_type,
+                        origin: ValueOrigin::MachineParameter { position },
+                        rigid: None,
+                    },
+                )
+            }))
+            .unwrap();
+            let context = PropositionContext::from_value_types(
+                values.iter().map(|(id, row)| (id, row.scalar_type)),
+            )
+            .unwrap();
+            let vid = |index: u32| ValueId::new(u64::from(index) + 1).unwrap();
+            let scalar = |index: u32| ScalarTerm::value(vid(index), scalar_type);
+            let lit = |value: i128| ScalarTerm::integer(ty, IntegerValue::Signed(value)).unwrap();
+            let mut assumptions = Vec::with_capacity(depth as usize + 1);
+            assumptions.push(Proposition::LessOrEqual(scalar(depth), lit(1000)));
+            for step in 0..depth {
+                let next = ScalarTerm::exact_integer_add(ty, scalar(step), lit(1)).unwrap();
+                assumptions.push(Proposition::LessOrEqual(next, scalar(step + 1)));
+            }
+            let mut activity = ProofSearchActivity::default();
+            let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
+            assert_eq!(
+                prover.bound_literal(vid(0), Direction::Upper),
+                Some(IntegerValue::Signed(1000 - i128::from(depth)))
+            );
+        })
+        .unwrap();
+    handle.join().unwrap();
+}
+
 /// `result == input & mask` or `result == input | mask`, with `input` in
 /// `low..=high` and `mask` fixed either by the literal in the result equation
 /// or by the premise `mask == literal`.

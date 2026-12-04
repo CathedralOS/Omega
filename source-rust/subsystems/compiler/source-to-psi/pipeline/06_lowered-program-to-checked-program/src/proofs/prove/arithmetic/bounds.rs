@@ -498,6 +498,19 @@ impl<'a> Prover<'a> {
                         } else if !is_bare_scalar(near) {
                             push_expression_deps(out, value, direction, near);
                         }
+                    } else {
+                        // `compound_bound_from_fact` bounds a subject inside a
+                        // compound side, such as `index + step < limit`, by
+                        // settling the limit and proving the other operands'
+                        // signs, which settles their own bounds in turn.
+                        let wanted = match direction {
+                            Direction::Upper => near,
+                            Direction::Lower => far,
+                        };
+                        if !is_bare_scalar(wanted) && term_mentions(wanted, &subject) {
+                            push_expression_deps(out, value, direction, near);
+                            push_expression_deps(out, value, direction, far);
+                        }
                     }
                 }
                 Proposition::Equal(left, right)
@@ -514,6 +527,17 @@ impl<'a> Prover<'a> {
                     {
                         push_unique(out, value, (*id, direction));
                     }
+                }
+                // A non-axiom equality with the subject inside a compound side
+                // reaches `compound_bound_from_fact` the same way.
+                Proposition::Equal(left, right)
+                    if axiom.is_none()
+                        && left != right
+                        && (!is_bare_scalar(left) || !is_bare_scalar(right))
+                        && (term_mentions(left, &subject) || term_mentions(right, &subject)) =>
+                {
+                    push_expression_deps(out, value, direction, left);
+                    push_expression_deps(out, value, direction, right);
                 }
                 _ => {}
             }
