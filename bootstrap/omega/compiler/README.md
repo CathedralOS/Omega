@@ -873,12 +873,19 @@ Exclusive locals and results still need backing-lifetime support. Effectful
 or inclusive endpoints and bounds relating arbitrary dynamic subrange
 lengths also remain outside this profile.
 
-`tests/bootstrap/independent/shared_subranges.py CONSTRUCTOR NEW_DIRECTORY`
-runs normal closed-set requests, then executes accepted tapes on Alpha. It
-covers endpoint order, backing identity, empty/open ranges, argument staging,
-tail reuse and refusal twins. `--product-helpers` additionally requires all
-three unchanged Build-path helper callers to execute; this remains a separate
-acceptance while later guard/call coverage is unfinished.
+The [shared subrange cases](../../../tests/fixtures/bootstrap/compiler_cases/shared_subranges/)
+cover endpoint order, backing identity, empty and open ranges, argument staging
+and tail reuse. Run the suite through the constructor and execute the accepted
+tapes on Alpha. The second command separately exercises the live Build-path
+helpers on a valid path, a traversal and an empty path component.
+
+```sh
+python3 tests/bootstrap/independent/compiler_cases.py \
+  tests/fixtures/bootstrap/compiler_cases/shared_subranges "$constructor" "$output"
+python3 tests/bootstrap/independent/directory_names.py "$constructor" \
+  --case quoted-image-original-valid-path --case quoted-image-original-traversal \
+  --case quoted-image-original-empty-component
+```
 
 The storage test runs the production `path_length` on two nonzero `SourceRange`
 elements of the production `SourceSet`. It checks a copy taken before a write,
