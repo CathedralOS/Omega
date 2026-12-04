@@ -28,7 +28,8 @@ machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |pro
     transition { _ -> carry(main, chosen) }
     machine carry(main: @mutable Main, values: [f64; 3]) {
         main.stage.values = values;
-        transition { _ -> report(main, main.stage.values) }
+        let stored: [f64; 3] = main.stage.values;
+        transition { _ -> report(main, stored) }
     }
     machine report(main: @mutable Main, values: [f64; 3]) {
         let total: f64 = sum(values);
