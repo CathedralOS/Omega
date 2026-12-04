@@ -83,8 +83,12 @@ impl PreparedTerminalPublication {
         self,
         timings: &mut artifacts::compile_timings::CompileTimings,
     ) -> Result<crate::ProducedTerminalProgram, Vec<Diagnostic>> {
-        let (program, evidence) =
-            timings.record_result(artifacts::compile_timings::source::PUBLISH, || {
+        let lowered_instructions = timings
+            .is_enabled()
+            .then(|| self.module.lowered_instruction_count());
+        let (program, evidence) = timings.record_result_counted(
+            artifacts::compile_timings::source::PUBLISH,
+            || {
                 let published = match self.kind {
                     terminal_codec::TerminalPublication::Portable => {
                         self.module.publish().map(|publication| {
@@ -118,7 +122,23 @@ impl PreparedTerminalPublication {
                         ),
                     ]
                 })
-            })?;
+            },
+            |result| {
+                let input = lowered_instructions.unwrap_or(0);
+                match result {
+                    Ok((program, _)) => artifacts::compile_timings::BoundaryCounts::new(
+                        input,
+                        "lowered_instructions",
+                        program.semantic_byte_count() as u64,
+                        "psi_bytes",
+                    ),
+                    Err(_) => artifacts::compile_timings::BoundaryCounts::input(
+                        input,
+                        "lowered_instructions",
+                    ),
+                }
+            },
+        )?;
         let source_selections = crate::TerminalSourceSelections::new(
             program.view(),
             self.selections.questions,

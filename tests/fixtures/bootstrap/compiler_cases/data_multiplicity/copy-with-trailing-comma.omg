@@ -1,0 +1,1 @@
+data Message [copy,]{byte:u8;} machine main()->u8{42}

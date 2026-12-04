@@ -1,0 +1,22 @@
+predicate-product-shape-same	exit	42
+predicate-product-shape-changed-kind	exit	43
+predicate-product-shape-changed-access	exit	43
+predicate-product-shape-changed-count	exit	43
+predicate-choice-0	exit	42
+predicate-choice-1	exit	43
+predicate-choice-2	exit	44
+predicate-true-coverage	exit	42
+predicate-first-wildcard	exit	42
+predicate-first-true	exit	42
+predicate-effects-ordered	exit	2
+predicate-evaluated-once	exit	42
+predicate-short-circuit	exit	0
+predicate-nonboolean	refuse	1	0	1
+predicate-unselected-result-type	refuse	1	0	false
+predicate-unselected-guard-type	refuse	1	0	1
+predicate-unselected-target	refuse	1	0	missing
+predicate-missing-comma	refuse	1	0	_
+predicate-unproved-coverage	refuse	2	0	->42
+predicate-checked-arrival	exit	42
+predicate-failed-guard-kills-entry-fact	refuse	2	0	machine choose
+boolean-subject-short-circuit	exit	42

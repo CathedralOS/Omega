@@ -13,7 +13,7 @@
           (if (if (lt index 0) 1
                 (if (lt index (epsilon_integer_literal_value lengthValue)) 0 1))
             (EpsilonEvaluatorTrap 6 output)
-            (epsilon_evaluator_project_value baseValue basePlace
+            (epsilon_evaluator_project_after_index baseValue basePlace
               (EpsilonRuntimeIndex index) element store output)))
         ((EpsilonI32Type start end) (EpsilonEvaluatorInternal start))
         ((EpsilonU8Type start end) (EpsilonEvaluatorInternal start))
@@ -21,3 +21,18 @@
         ((EpsilonNamedType start end name) (EpsilonEvaluatorInternal start))
         ; A view descriptor is handled above; an aggregate view is malformed.
         ((EpsilonViewType start end element) (EpsilonEvaluatorInternal start))))))
+
+; Evaluating the index may have changed the base. A place observes that
+; write, whereas a by-value base remains its original snapshot.
+(def epsilon_evaluator_project_after_index ((value EpsilonRuntimeValue)
+  (place EpsilonRuntimeOptionalPlace) (projection EpsilonRuntimeProjection)
+  (typeValue EpsilonType) (store EpsilonRuntimeStore) (output Bytes)) EpsilonEvaluatorOutcome
+  (match place
+    (NoEpsilonRuntimePlace
+      (epsilon_evaluator_project_value value place projection typeValue store output))
+    ((SomeEpsilonRuntimePlace basePlace)
+      (let target EpsilonRuntimePlace (epsilon_runtime_project_place basePlace projection typeValue)
+        (match (epsilon_runtime_read target store)
+          (NoEpsilonRuntimeValue (EpsilonEvaluatorInternal 0))
+          ((SomeEpsilonRuntimeValue projected)
+            (EpsilonEvaluatorValue projected (SomeEpsilonRuntimePlace target) store output)))))))

@@ -1,0 +1,7 @@
+data State{flag:bool; value:u8;}
+        machine toggle(st:@mutable State)->bool {st.flag = !st.flag;st.flag}
+        machine main()->u8 {
+            let mutable st:State;
+            match toggle(@mutable st) {true->{st.value=42;}, _->{st.value=1;}};
+            match st.flag {true->st.value, _->2}
+        }

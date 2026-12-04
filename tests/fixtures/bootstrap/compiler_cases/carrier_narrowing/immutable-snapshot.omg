@@ -1,0 +1,1 @@
+machine main()->u8{let n:u64=4294967295u64;let result:u32=n as u32;match result==4294967295u32 {true->42,_->7}}

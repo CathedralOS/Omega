@@ -1,0 +1,16 @@
+cross-file-ceiling	exit	42
+three-formals	exit	42
+product-and-sum	exit	42
+same-or-weaker	exit	42
+reversed-guard	exit	42
+weaker-bound	exit	42
+constant-grounded	exit	42
+guard-false	exit	7
+cross-file-wrong-cell	refuse	2
+wrong-cell	refuse	2
+wrong-operation	refuse	2
+strict-at-end	refuse	2
+incorrect-ground	refuse	2
+overflow-ground	refuse	2
+stale-cell	refuse	2
+wrapping-guard	refuse	2

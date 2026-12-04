@@ -455,10 +455,15 @@ fn compatible_nested_capture(
     if !has_child_directory {
         return true;
     }
+    // The child's own capture leaves out its root control file and build
+    // output; the parent still holds them as ordinary entries under the
+    // mount, which belong to the parent and not to the child.
     let mut child_entries = child.entries();
     for (path, node) in parent.entries().filter_map(|(path, node)| {
         let member = path.strip_prefix(relative).ok()?;
-        (!member.as_os_str().is_empty()).then_some((member, node))
+        let first = member.components().next()?;
+        (!source_acquisition::capture::local_package_root_excludes(first.as_os_str()))
+            .then_some((member, node))
     }) {
         let Some((child_path, child_node)) = child_entries.next() else {
             return false;
@@ -545,8 +550,26 @@ mod tests {
         ]));
         assert!(permits(&[
             ("members", directory.clone()),
-            ("members/dep", directory),
-            ("members/dep/api.omg", file)
+            ("members/dep", directory.clone()),
+            ("members/dep/api.omg", file.clone())
+        ]));
+        // A nested package built on its own leaves its lock and build output
+        // beside its sources; its own capture omits them, the parent's holds
+        // them as parent files.
+        assert!(permits(&[
+            ("members", directory.clone()),
+            ("members/dep", directory.clone()),
+            ("members/dep/api.omg", file.clone()),
+            ("members/dep/build", directory.clone()),
+            ("members/dep/build/out.bin", file.clone()),
+            ("members/dep/omega.lock", file.clone())
+        ]));
+        // Only the child's root control entries are set aside.
+        assert!(!permits(&[
+            ("members", directory.clone()),
+            ("members/dep", directory.clone()),
+            ("members/dep/api.omg", file.clone()),
+            ("members/dep/extra.omg", file)
         ]));
     }
 

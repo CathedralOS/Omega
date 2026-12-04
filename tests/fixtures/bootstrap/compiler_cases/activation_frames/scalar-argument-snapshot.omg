@@ -1,0 +1,16 @@
+data Counter { value: u8; }
+
+machine replace(counter: @mutable Counter, value: u8) -> u8 {
+    counter.value = value;
+    counter.value
+}
+
+machine check(before: u8, after: u8) -> u8 {
+    match before == 7u8 && after == 42u8 { true -> 42, _ -> 1 }
+}
+
+machine main() -> u8 terminates? {
+    let mutable counter: Counter;
+    counter.value = 7u8;
+    check(counter.value, replace(@mutable counter, 42u8))
+}

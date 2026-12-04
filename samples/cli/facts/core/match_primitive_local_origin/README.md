@@ -140,8 +140,12 @@ primitive-local origin recorded on a match join and read by a consumer.
 The `target_body` place and its twin carry no source target prefix.
 Build-owned target selection replaces the prefixed family with ordinary named
 implementations (`X86...` and `Arm...`) of a boundary-trait requirement, selected
-by explicit target-keyed Build rows. The operation, inputs, contracts and exit
-oracle are unchanged. The entry wrapper and each implementation check a tag
+by explicit target-keyed Build rows. The operation, inputs and exit oracle are
+unchanged. The requirement and both implementations state
+`requires chosen == 17`: an implementation of a declared requirement must
+accept every input its contract admits
+([private entry inference](../../../../../wiki/spec/language/state_contracts.md#private-entry-inference)),
+so it cannot rely on what one caller happens to pass. The entry wrapper and each implementation check a tag
 (17 for x86-64, 29 for AArch64), so a wrong Build row traps. Observed evidence is
 Linux x86-64 native and Terminal Psi agreement for the positive and source
 rejection for the twin; the other hosted targets keep their authored rows,

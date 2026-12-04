@@ -1,17 +1,22 @@
 // Quotient data declaration: `data EquivalenceClass =
 // Representative % equivalent requires equivalent satisfies
-// Equivalence<Representative, equivalent> as
-// RepresentativeEquivalence` — the carrier, proposition, named
-// conformance, and quotient type all spelled in user code.
+// MereEquivalence<Representative, equivalent> as
+// RepresentativeEquivalence`. The carrier, relation, named conformance
+// and quotient type are all spelled in user code.
 //
-//   * `Trait::member = machine` roster inside the satisfies block.
-//   * `(a as EquivalenceClass)` cast-to-quotient in ensures.
+//   * `equivalent` is a mathematical relation, written with `Identity`;
+//     `==` would ask for an executable comparison the carrier lacks.
+//   * The conformance proves reflexivity, symmetry, transitivity and
+//     that any two proofs of the relation agree.
+//   * `a as EquivalenceClass` is the only way into the quotient, and
+//     related representatives have identical classes.
 //   * `hits` records the reached arm.
 //
 // Compile-checked only: declaration surface, no standard-library
 // dependency, no ProcessExit provider.
 
 use {omega}/language/core/relation.omg;
+use {omega}/language/core/foundation.omg as proof;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 data Representative {
@@ -19,17 +24,17 @@ data Representative {
     case Next(previous: Representative);
 }
 
-proposition equivalent(a: Representative, b: Representative) = a == b;
+proposition equivalent(a: Representative, b: Representative) = |proof|::Identity::<Representative>(a, b);
 
 machine equivalent_reflexive(a: Representative)
-ensures a == a
+ensures |proof|::Identity::<Representative>(a, a)
 {
 }
 
 machine equivalent_symmetric(a: Representative, b: Representative)
 requires
-    a == b
-ensures b == a
+    |proof|::Identity::<Representative>(a, b)
+ensures |proof|::Identity::<Representative>(b, a)
 {
 }
 
@@ -39,26 +44,27 @@ machine equivalent_transitive(
     c: Representative
 )
 requires
-    a == b,
-    b == c
-ensures a == c
+    |proof|::Identity::<Representative>(a, b),
+    |proof|::Identity::<Representative>(b, c)
+ensures |proof|::Identity::<Representative>(a, c)
 {
 }
 
-RepresentativeEquivalence satisfies |relation|::Equivalence<Representative, equivalent> {
+RepresentativeEquivalence satisfies |relation|::MereEquivalence<Representative, equivalent> {
     machine reflexive(value: Representative) ensures equivalent(value, value) { equivalent_reflexive(value) }
     machine symmetric(left: Representative, right: Representative) requires equivalent(left, right) ensures equivalent(right, left) { equivalent_symmetric(left, right) }
     machine transitive(left: Representative, middle: Representative, right: Representative) requires equivalent(left, middle), equivalent(middle, right) ensures equivalent(left, right) { equivalent_transitive(left, middle, right) }
+    machine proofs_agree(a: Representative, b: Representative) ensures |relation|::IsMere(equivalent(a, b)) { }
 }
 
 data EquivalenceClass = Representative % equivalent
 requires equivalent satisfies
-    |relation|::Equivalence<Representative, equivalent>
+    |relation|::MereEquivalence<Representative, equivalent>
     as RepresentativeEquivalence;
 
 machine quotient_congruence(a: Representative, b: Representative)
-requires a == b
-ensures (a as EquivalenceClass) == (b as EquivalenceClass)
+requires equivalent(a, b)
+ensures |proof|::Identity::<EquivalenceClass>(a as EquivalenceClass, b as EquivalenceClass)
 {
 }
 

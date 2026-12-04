@@ -9,8 +9,8 @@ standard-library dependency.
 - `transition main.player { Player::Alive -> ... }` — arms test domain
   membership in order; `_` closes the dispatch.
 - `domain i32::Ten` bounds a scalar by interval (`0 <= v && v <= 10`);
-  `level: i32 in Ten` is a record field whose literal construction
-  proves the range (`Gauge { level: 7 }`; 11 is the refused negative).
+  `level: i32 in Ten` is a record field whose `as +Ten` cast
+  proves the range (`Gauge { level: 7 as +Ten }`; 11 is the refused negative).
 
 Compile-checked only (no ProcessExit provider):
 

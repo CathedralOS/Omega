@@ -79,3 +79,7 @@ It does not establish a new numeric-width, argument-count or ownership mechanism
 renew unrelated historical row claims, or close the target/native migration
 parent tasks. Windows/Linux native execution and native trap controls remain
 unverified here; wrong-selection controls execute in Terminal Psi.
+
+## Where the root comes from
+
+Every content-bearing domain is authority, so no cast can introduce its content ([external roots and issuance](../../../../../wiki/spec/resources/authority.md#external-roots-and-issuance)). Each program therefore takes its root from `RegionRoots::grant`, a boundary requirement the domain names as its only issuer, and its Build accepts and selects the provider `TestRegionRoots` on every bound target. A cast that tries to form the root directly is refused with "fresh content needs an authorized introduction".

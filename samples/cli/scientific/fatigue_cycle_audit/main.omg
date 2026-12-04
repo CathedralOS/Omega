@@ -12,27 +12,27 @@ data Main {
     audit: |cycles|::Audit;
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
     blocks? |input|::read(@mutable main.input);
     |input|::validate(@mutable main.input);
     transition main.input.valid {
         true -> calculate(main),
         false -> invalid(main)
     }
-    machine calculate(main: @mutable Main) {
+    machine calculate(main: @mutable Main) terminates? {
         |cycles|::prepare(@mutable main.audit, @main.input);
         |cycles|::count(@mutable main.audit);
         |report|::write(@mutable main.audit);
         |process_exit|::ProcessExit::exit_process(0);
     }
-    machine invalid(main: @mutable Main) {
+    machine invalid(main: @mutable Main) terminates? {
         |console|::Console::write_line("ERROR: expected exponent(1|2) C(1..1000) count(2..16) and count loads(0..9), at most 256 bytes");
         |process_exit|::ProcessExit::exit_process(64);
     }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

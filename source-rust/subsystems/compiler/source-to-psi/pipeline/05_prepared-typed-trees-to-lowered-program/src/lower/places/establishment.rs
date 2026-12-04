@@ -164,7 +164,10 @@ impl<'a> Lowering<'a> {
     ) -> Evaluation<(PlaceId, ExactPlaceId)> {
         let declared = self.record_type(record)?.fields();
         let operands = continuing!(self.literal_operands(declared, fields));
-        if self.record_type(record)?.authored_layout && mutable_omission.is_none() {
+        if self.record_type(record)?.authored_layout
+            == Some(crate::body::AuthoredLayout::SeparateFields)
+            && mutable_omission.is_none()
+        {
             if !package_witnesses.is_empty() {
                 return Err(
                     self.internal("package construction requires an ordinary record layout")

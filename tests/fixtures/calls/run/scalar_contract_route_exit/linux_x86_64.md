@@ -8,17 +8,15 @@ From this directory, publish the selected Build with the bundled library.
 omega --emit-psi /tmp/linux_x86_64.psi --target linux_x86_64 --build-input build.omg --build-input main.omg build.omg
 ```
 
-The compiler built from `work/psi-activation-storage-plans-1` (parent `929b79dcd`) read 49 source files and published this fixture under semantic format marker 320 and proof-system marker 10. Two independent compilations produced identical bytes. The compiler executable SHA-256 was `bcb3554ec635981df8a6840e0ddaa724b3de2a265b7af99b68eee496ab97cea7`. `OMEGA_LIBRARY_ROOT` selected `source/library`, tree `4fc4a9865f3071c6a429dabcf485a964fdd70f65`.
+The compiler published this fixture under `blake3-structural-commitments` (57 source files, BLAKE3 structural commitments). Two independent compilations produced identical bytes. `OMEGA_LIBRARY_ROOT` selected `source/library`.
 
-Format 320 adds `storage` (`Fixed` / `Split`) to `TaskRuntime` activation origins and `may_suspend` to `TerminalTaskFrame` rows in task-activation demand records.
-
-| Input or receipt | Digest |
+| Input or receipt | Digest (BLAKE3) |
 | --- | --- |
-| Canonical artifact manifest | `760b92d741e58fcc110b088f278908d4fc8489aea59d9fa02d74135fdfccc0bc` |
-| Saved file SHA-256, 226617 bytes | `ad9ded79b12d0f3f805821794586227b754263e049cffcdb388e3c4cfbc3e2ac` |
-| main.omg SHA-256 | `073768333496caabb3c28a753482d2888a9a527b0765f7f12941332eba6c8e58` |
-| build.omg SHA-256 | `95e9fe2fa4d640385511dfecef410202674234e1fd9181a02caaea77cc862e54` |
-| `source/library/system/targets/linux_x86_64/entry.omg` SHA-256 | `06a1323c0e9b52df06c2b9aceda1820575984d31dae07d73ec0ea48450072e79` |
+| Canonical artifact manifest | `919a3f1cf7c4b961a9cecae7a6bf8203e4dc0d68e0c69bf470d08ff3d741c16f` |
+| Saved file BLAKE3, 192634 bytes | `142b2a910814fddd4ae08c9bd8404f3aeb3ddde395f3c10d1d68d69aed504e24` |
+| main.omg BLAKE3 | `ea3cf2a2f58e6c0f3d0d9d77732a3f66b283ed5bb309d01d7dad66ee9a858dec` |
+| build.omg BLAKE3 | `c6671a79100921271f350cf5f8ff886fc6a4f5d11b0bec872fdb7c2575fd5b1e` |
+| `source/library/system/targets/linux_x86_64/entry.omg` BLAKE3 | `6f10bdcab6d7ce278ed22d49bc07a123deb170bc7f730f2d332da77664148fdb` |
 
 ## Historical wire specimen
 

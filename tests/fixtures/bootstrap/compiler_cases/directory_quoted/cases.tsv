@@ -1,0 +1,12 @@
+quoted-image-ascii	exit	46
+quoted-image-empty	exit	0
+quoted-image-nul	exit	0
+quoted-image-tab	exit	9
+quoted-image-hex	exit	255
+quoted-image-utf8	exit	195
+quoted-image-escaped-quote	exit	34
+quoted-image-backslash	exit	92
+quoted-image-carriage-return	exit	13
+quoted-image-newline	exit	10
+returned-image-distinct	exit	42
+returned-image-transfer	exit	42

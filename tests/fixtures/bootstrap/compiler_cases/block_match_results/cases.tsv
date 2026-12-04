@@ -1,0 +1,8 @@
+cli-success	exit	42
+cli-failure	exit	42
+two-blocks	exit	42
+before-nested-state	exit	42
+nested-statement	exit	42
+missing-result	refuse	1
+other-arm-breaks-contract	refuse	1
+local-scope-ended	refuse	1

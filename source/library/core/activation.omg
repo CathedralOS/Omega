@@ -1,17 +1,18 @@
-// Bounded activation-local backing (resources/activation_storage.md).
+// Bounded activation-local stack storage and owned cooperative activations
+// (resources/activation_storage.md).
 //
-// These declarations name compiler-owned establishment, access and retirement.
-// They are not allocation-provider requests. An admitted establishment belongs
-// to the calling activation; the static Bound charges that activation's closed
-// demand even when the runtime request rejects. The opaque linear carrier
-// cannot be reconstructed from addresses, lengths, or ordinary record fields.
+// `Activation::try_claim` reserves stack-local bytes directly from the
+// calling activation rather than from an allocator provider. The compile-time
+// `Bound` counts against the activation's stack budget even if the runtime
+// request is rejected. `ActivationClaim` is opaque and linear, so user code
+// cannot forge one from raw addresses or lengths.
 use {omega}/language/core/task.omg;
 use {omega}/language/core/reply.omg;
 
 public data Activation {}
 
-// Only an issued request identifies a publication. A bare slot borrow
-// carries neither that publication's role nor its reply contract.
+// Suspends the current activation on an issued reply request and returns
+// the `Reply` supplied when resumed.
 public boundary machine park<'slot, Reply>(
     request: |reply|::Publication<'slot> in |reply|::Issued<|reply|::RequestRole, Reply>
 ) -> Reply
@@ -24,26 +25,23 @@ public data ActivationClaimAttempt {
     case Rejected;
 }
 
-// Over-bound requests return Rejected without establishing a live claim.
-// Within-bound requests establish exactly committed bytes, without clamping.
-// Establishment initializes that prefix to zero before exposing the readable
-// byte loan. Initialization and the activation-storage grant are separate
-// obligations; zeroed bytes alone never establish the claim.
+// Claims `committed` zero-initialized bytes from the current activation's
+// stack budget (up to `Bound`). Requests above `Bound` return `Rejected`
+// without clamping.
 public boundary machine Activation::try_claim<const Bound: u64>(committed: u64)
     -> ActivationClaimAttempt;
 
-// The returned ordinary exclusive loan has the established committed length.
-// It cannot survive release of the exact claim that supplied its backing.
+// Borrows the claimed bytes as a mutable slice of the committed length.
+// The borrow must end before `claim` is released.
 public boundary machine ActivationClaim::bytes(claim: @mutable ActivationClaim)
     -> @mutable [u8];
 
-// Only the newest live claim in this activation may release, and every loan
-// over its backing must have ended. No provider receives freed backing.
+// Releases the most recently acquired live `ActivationClaim` in this
+// activation (LIFO order) once all borrows of its bytes have ended.
 public boundary machine ActivationClaim::release(claim: ActivationClaim);
 
-// One established claim divides into two children that cover it exactly.
-// Covered returns those children. Rejected returns the same claim. Neither
-// outcome moves the establishment-site backing or asks a provider for storage.
+// Result of splitting an `ActivationClaim` into two non-overlapping child
+// claims in place (`Covered`), or returning the original claim (`Rejected`).
 public data ActivationClaimSplit {
     case Covered(lower: ActivationClaim, upper: ActivationClaim);
     case Rejected(claim: ActivationClaim);
@@ -51,9 +49,8 @@ public data ActivationClaimSplit {
 
 public boundary machine ActivationClaim::split<const BoundAt: u64>(claim: ActivationClaim, committed_at: u64) -> ActivationClaimSplit;
 
-// The two newest children of one split merge back into that claim. Covered
-// returns the parent claim over the same backing. Rejected returns both
-// children when they are not that split.
+// Result of merging the two children of a previous split back into their
+// parent claim (`Covered`), or returning both unchanged (`Rejected`).
 public data ActivationClaimMerge {
     case Covered(claim: ActivationClaim);
     case Rejected(lower: ActivationClaim, upper: ActivationClaim);
@@ -61,9 +58,9 @@ public data ActivationClaimMerge {
 
 public boundary machine ActivationClaim::merge(lower: ActivationClaim, upper: ActivationClaim) -> ActivationClaimMerge;
 
-// Moving a ready producer moves its execution claim, not its retained stack.
-// Its type keeps the selected code, storage policy and argument type: an
-// unfinished producer must not outlive a loan held in its arguments.
+// Linear handle for a prepared, runnable activation. Moving it transfers
+// control of the activation without moving its backing slice, and its type
+// ties it to `'storage` and `Arguments` so it cannot outlive borrowed inputs.
 public boundary data ReadyActivation<'storage, Arguments, R,
     const Entry: |task|::TaskWorker<Arguments, R>,
     const Plan: |task|::ActivationStorage> [linear];
@@ -73,8 +70,9 @@ public data ActivationPreparation<'storage, Arguments, ReadyOwner> {
     case Rejected(arguments: Arguments, retained: @'storage mutable [u8]);
 }
 
-// Preparation does not execute Entry. Rejection returns the same arguments
-// and exclusive backing; success retains them until the producer settles.
+// Prepares an activation for `Entry` on `retained` without running any
+// worker code. Returns `Ready` on success, or returns `arguments` and
+// `retained` unchanged on `Rejected`.
 public boundary machine prepare<'storage, Arguments, R,
     const Entry: |task|::TaskWorker<Arguments, R>,
     const Plan: |task|::ActivationStorage>(
@@ -82,8 +80,7 @@ public boundary machine prepare<'storage, Arguments, R,
 ) -> ActivationPreparation<'storage, Arguments, ReadyActivation<'storage, Arguments, R, Entry, Plan>>
 reaches none;
 
-// Only a successful step may produce this claim. It represents the stopped
-// producer, not the item: the consumer receives that on its typed endpoint.
+// Linear handle for an activation currently paused at a `park` point.
 public boundary data SuspendedActivation<'storage, Arguments, R,
     const Entry: |task|::TaskWorker<Arguments, R>,
     const Plan: |task|::ActivationStorage> [linear];
@@ -99,8 +96,8 @@ public data SplitActivationStep<'storage, R, ReadyOwner, ParkedOwner> {
     case Rejected(owner: ReadyOwner);
 }
 
-// A Fixed step uses only the retained stack. It runs the child's admitted
-// effects until return or park; parking the child does not park the caller.
+// Runs a `Fixed`-stack activation on its retained slice until it returns or
+// parks. Parking the child returns `Parked` without suspending the caller.
 public boundary machine step_fixed<'storage, Arguments, R,
     const Entry: |task|::TaskWorker<Arguments, R>>(
     owner: ReadyActivation<'storage, Arguments, R, Entry, |task|::ActivationStorage::Fixed>
@@ -108,9 +105,8 @@ public boundary machine step_fixed<'storage, Arguments, R,
     SuspendedActivation<'storage, Arguments, R, Entry, |task|::ActivationStorage::Fixed>>
 blocks? crashes? Trap crashes? Abort terminates?;
 
-// A Fixed step over a worker whose per-step progress is proved: every path
-// from entry or from resuming any park reaches return, a covered crash, or a
-// park in finite steps, so the step itself guarantees termination.
+// Runs a `Fixed`-stack activation whose worker is proved to reach return, a
+// crash, or a park in finitely many steps, so each step terminates.
 public boundary machine step_fixed_progress<'storage, Arguments, R,
     const Entry: |task|::TaskWorker<Arguments, R>>(
     owner: ReadyActivation<'storage, Arguments, R, Entry, |task|::ActivationStorage::Fixed>
@@ -118,10 +114,10 @@ public boundary machine step_fixed_progress<'storage, Arguments, R,
     SuspendedActivation<'storage, Arguments, R, Entry, |task|::ActivationStorage::Fixed>>
 blocks? crashes? Trap crashes? Abort;
 
-// A Split step borrows caller-supplied execution backing for non-parking call
-// chains. If the execution slice is smaller than the plan's execution demand,
-// no worker code runs and Rejected returns the ready owner intact. Otherwise
-// execution backing is released when the step returns or parks.
+// Runs a `Split`-stack activation using caller-provided `execution` scratch
+// memory for non-parking calls. If `execution` is too small, returns
+// `Rejected` with `owner` untouched; otherwise releases `execution` on return
+// or park.
 public boundary machine step_split<'storage, 'execution, Arguments, R,
     const Entry: |task|::TaskWorker<Arguments, R>>(
     owner: ReadyActivation<'storage, Arguments, R, Entry, |task|::ActivationStorage::Split>,
@@ -131,7 +127,8 @@ public boundary machine step_split<'storage, 'execution, Arguments, R,
     SuspendedActivation<'storage, Arguments, R, Entry, |task|::ActivationStorage::Split>>
 blocks? crashes? Trap crashes? Abort terminates?;
 
-// A Split step over a worker whose per-step progress is proved.
+// Terminating counterpart of `step_split` for workers with proved per-step
+// progress.
 public boundary machine step_split_progress<'storage, 'execution, Arguments, R,
     const Entry: |task|::TaskWorker<Arguments, R>>(
     owner: ReadyActivation<'storage, Arguments, R, Entry, |task|::ActivationStorage::Split>,
@@ -148,8 +145,9 @@ public data ResumeAttempt<'slot, Reply, ReadyOwner, ParkedOwner> {
         value: Reply);
 }
 
-// Answering does not execute any child code. Both return paths account for
-// the exact permit and value; a mismatch leaves the same producer parked.
+// Supplies `value` to resume a parked activation without running worker code.
+// Returns `Ready` if `permit` matches the park site, or `Mismatch` returning
+// `owner`, `permit`, and `value` unchanged.
 public boundary machine resume<'storage, 'slot, Arguments, R, Reply,
     const Entry: |task|::TaskWorker<Arguments, R>, const Plan: |task|::ActivationStorage>(
     owner: SuspendedActivation<'storage, Arguments, R, Entry, Plan>,
@@ -159,26 +157,26 @@ public boundary machine resume<'storage, 'slot, Arguments, R, Reply,
     SuspendedActivation<'storage, Arguments, R, Entry, Plan>>
 reaches none;
 
-// Lend a shared reference into paused local storage for the duration of this
-// park. The borrow ends when the consumer acknowledges the lease and resumes
-// this activation.
+// Suspends the current activation while lending a shared reference `@Payload`
+// into its paused frame until the caller resumes it via `resume_lease`.
 public boundary machine park_shared<'slot, 'payload, Payload, Reply>(
     request: |reply|::Publication<'slot> in |reply|::Issued<|reply|::LeaseRequestRole<|reply|::SharedLease, Payload>, Reply>,
     payload: @'payload Payload
 ) -> Reply
     reaches none suspends?;
 
-// Lend an exclusive reference into paused local storage for the duration of
-// this park. Only the published payload is exposed while paused; custody
-// returns to the producer on resume.
+// Suspends the current activation while lending a mutable reference
+// `@mutable Payload` into its paused frame until the caller resumes it via
+// `resume_lease`.
 public boundary machine park_mutable<'slot, 'payload, Payload, Reply>(
     request: |reply|::Publication<'slot> in |reply|::Issued<|reply|::LeaseRequestRole<|reply|::MutableLease, Payload>, Reply>,
     payload: @'payload mutable Payload
 ) -> Reply
     reaches none suspends?;
 
-// Linear custody over a paused activation and its matched lent-payload permit.
-// Reborrows from `get` or `get_mutable` block `resume` until every reborrow ends.
+// Linear handle owning a paused activation together with its matched payload
+// lease. All borrows from `lease_get` or `lease_get_mutable` must end before
+// calling `resume_lease`.
 public boundary data SuspensionLease<'storage, 'slot, Arguments, R, Mode, Payload, Reply,
     const Entry: |task|::TaskWorker<Arguments, R>,
     const Plan: |task|::ActivationStorage> [linear];
@@ -191,8 +189,8 @@ public data LeaseAttempt<'slot, Mode, Payload, Reply, LeaseOwner, ParkedOwner> {
     );
 }
 
-// Match a parked lent publication against its typed answer permit. A mismatch
-// leaves both the suspended activation and the permit unchanged.
+// Matches a parked lease request against its answer permit. Returns `Leased`
+// on success, or `Mismatch` with both `owner` and `permit` unchanged.
 public boundary machine open_lease<'storage, 'slot, Arguments, R, Mode, Payload, Reply,
     const Entry: |task|::TaskWorker<Arguments, R>,
     const Plan: |task|::ActivationStorage>(
@@ -203,8 +201,8 @@ public boundary machine open_lease<'storage, 'slot, Arguments, R, Mode, Payload,
     SuspendedActivation<'storage, Arguments, R, Entry, Plan>>
 reaches none;
 
-// Borrow the published payload from an active suspension lease. Any live
-// reborrow prevents acknowledging the lease via `resume_lease`.
+// Borrows the shared payload from an active `SuspensionLease`. The borrow
+// must end before calling `resume_lease`.
 public boundary machine lease_get<'lease, 'storage, 'slot, Arguments, R, Mode, Payload, Reply,
     const Entry: |task|::TaskWorker<Arguments, R>,
     const Plan: |task|::ActivationStorage>(
@@ -212,7 +210,7 @@ public boundary machine lease_get<'lease, 'storage, 'slot, Arguments, R, Mode, P
 ) -> @'lease Payload
 reaches none;
 
-// Exclusively borrow the published payload from a mutable suspension lease.
+// Borrows the mutable payload from an active mutable `SuspensionLease`.
 public boundary machine lease_get_mutable<'lease, 'storage, 'slot, Arguments, R, Payload, Reply,
     const Entry: |task|::TaskWorker<Arguments, R>,
     const Plan: |task|::ActivationStorage>(
@@ -220,8 +218,8 @@ public boundary machine lease_get_mutable<'lease, 'storage, 'slot, Arguments, R,
 ) -> @'lease mutable Payload
 reaches none;
 
-// Acknowledge a matched suspension lease, ending consumer access to paused
-// local storage and returning the ready activation.
+// Ends a `SuspensionLease`, delivers `value` as the park's reply, and
+// returns the `ReadyActivation`.
 public boundary machine resume_lease<'storage, 'slot, Arguments, R, Mode, Payload, Reply,
     const Entry: |task|::TaskWorker<Arguments, R>,
     const Plan: |task|::ActivationStorage>(

@@ -244,10 +244,12 @@ impl CompletedProduct {
             {
                 product.runtime_provisions.as_mut()
             }
-            _ => return Err(
-                "component files require an admitted ELF, Mach-O, or Windows PE process publication contract"
-                    .into(),
-            ),
+            _ => {
+                return Err(
+                    "component files require an ELF, Mach-O, or Windows PE executable output"
+                        .into(),
+                );
+            }
         }
         .ok_or("component publication lost its exact runtime product roster")?;
         runtime
@@ -289,7 +291,7 @@ impl CompletedProduct {
         }
         if self.checked_native_executable_path() != Some(executable) {
             return Err(
-                "component process root differs from its exact native publication receipt".into(),
+                "internal compiler error: component process root does not match its native build record".into(),
             );
         }
         self.runtime_provisions()
@@ -412,7 +414,7 @@ impl CompletedProduct {
             && !Self::package_is_consistent(&product.application, &receipt, package)
         {
             return Err(
-                "macOS package publication receipt disagrees with the retained application identity or published executable"
+                "internal compiler error: macOS package build manifest disagrees with the application identity or built executable"
                     .into(),
             );
         }
@@ -441,7 +443,7 @@ impl CompletedProduct {
     fn record_terminal_publication(mut self) -> Result<Self, String> {
         if self.output_kind() != CompileOutputKind::TerminalArtifact || self.wrote_output {
             return Err(
-                "terminal publication requires exactly one retained terminal artifact".into(),
+                "internal compiler error: final build output requires exactly one compiled artifact".into(),
             );
         }
         self.wrote_output = true;
@@ -518,7 +520,7 @@ impl CompletedProduct {
             CompileOutputKind::RetainedNativeArtifact => self.publish_native(build_dir),
             CompileOutputKind::TerminalArtifact => {
                 let artifact = self.artifact().ok_or_else(|| {
-                    "terminal publication requires exactly one retained terminal artifact"
+                    "internal compiler error: final build output requires exactly one compiled artifact"
                         .to_owned()
                 })?;
                 crate::publish_psi(root, artifact, build_dir)?;

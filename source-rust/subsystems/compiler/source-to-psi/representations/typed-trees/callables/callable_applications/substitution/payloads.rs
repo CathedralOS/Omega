@@ -657,11 +657,13 @@ impl CallableApplication {
                                     ) => self.type_reference(program, *type_reference)?,
                                     _ => types::TypeReferenceHandle::invalid(),
                                 };
+                                let owner = if self.owned_signature.is_valid() {
+                                    self.owned_signature
+                                } else {
+                                    self.region_scope
+                                };
                                 let replacement = Self::selected_value_expression(
-                                    program,
-                                    argument,
-                                    carrier,
-                                    self.region_scope,
+                                    program, argument, carrier, owner,
                                 )?;
                                 Some(program.expression_table.expression(replacement).clone())
                             }
@@ -754,6 +756,23 @@ impl CallableApplication {
                     )?;
                     if let Some(target) = call_target {
                         self.apply_call_target(program, &mut call, target)?;
+                    }
+                    // A relation parameter applied inside a larger statement
+                    // (`IsMere(R(a, b))`) names the proposition supplied for
+                    // it, as the head of a proposition fact does.
+                    if call.target_symbol.is_valid()
+                        && program.symbols.get(call.target_symbol).kind
+                            == symbols::SymbolKind::PropositionParameter
+                        && let Some((_, replacement)) = self
+                            .types
+                            .iter()
+                            .rev()
+                            .find(|(symbol, _)| *symbol == call.target_symbol)
+                        && let types::TypeReferenceNode::Named { symbol, name } =
+                            program.type_reference_table.type_reference(*replacement)
+                    {
+                        call.target_symbol = *symbol;
+                        call.target = name.clone();
                     }
                     Some(expression::ExpressionNode::Call(call))
                 }

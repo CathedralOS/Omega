@@ -103,7 +103,7 @@ where
             O::EstablishZeroedStructural { result, .. } => {
                 for slot in self
                     .slot_kind
-                    .inventory(self.types, result.place, result.structural_type)?
+                    .inventory_indexed(self.type_index, result.place, result.structural_type)?
                     .slots
                 {
                     self.graph
@@ -735,8 +735,14 @@ where
             } => {
                 payload_writes.push(self.payload_query(*destination, path, *field));
             }
-            O::ByteSequenceWrite { destination, .. } | O::ByteSequenceStore { destination, .. } => {
-                step.byte_write = Some(*destination);
+            O::ByteSequenceWrite { destination, .. } => {
+                step.byte_write = self.payload_query(destination.place, &destination.path, None);
+                payload_writes.push(None);
+            }
+            O::ByteSequenceStore { destination, .. } => {
+                step.byte_write = Some(kernel::DescriptorContentsQuery::from_location(
+                    &DescriptorLocation::whole(*destination),
+                ));
                 payload_writes.push(None);
             }
             O::ElementViewWrite {
@@ -770,7 +776,11 @@ where
                     );
                     let mutation = selected
                         .map(|selected| {
-                            terminal_semantics::shared_mutation(self.types.iter(), selected.id, &[])
+                            terminal_semantics::shared_mutation_indexed(
+                                self.type_index,
+                                selected.id,
+                                &[],
+                            )
                         })
                         .unwrap_or(terminal_semantics::SharedMutation::Unbounded);
                     if mutation == terminal_semantics::SharedMutation::Unbounded {
@@ -1076,18 +1086,13 @@ where
                 .iter()
                 .find(|row| row.id == result.structural_type)?
                 .shape;
-            let cases = match shape {
-                StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. } => {
-                    cases
-                }
-                _ => return None,
-            };
+            let cases = shape.sum_cases()?;
             if !cases.iter().any(|case| case.id == *result_case) {
                 return None;
             }
             for slot in self
                 .slot_kind
-                .inventory(self.types, result.place, result.structural_type)?
+                .inventory_indexed(self.type_index, result.place, result.structural_type)?
                 .slots
             {
                 if matches!(

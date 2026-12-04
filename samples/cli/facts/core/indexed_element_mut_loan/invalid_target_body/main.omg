@@ -55,6 +55,7 @@ ArmApply satisfies SelectedApply {
 
 
 machine exercise(from_index: u64) -> bool
+crashes? Trap
 requires from_index < 2
 {
     let mutable rooms: [Room; 2] = [Room { exit_count: 0u32 as + |numeric_policy|::Wrapping }, Room { exit_count: 10u32 as + |numeric_policy|::Wrapping }];

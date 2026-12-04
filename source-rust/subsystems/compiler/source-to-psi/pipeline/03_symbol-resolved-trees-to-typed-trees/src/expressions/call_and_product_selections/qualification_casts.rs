@@ -110,7 +110,7 @@ pub(crate) fn normalize_qualification_casts_in_cohort(
             .collect::<Vec<_>>();
         let [authored_occurrence] = matching_occurrences.as_slice() else {
             return Err(Diagnostic::error(format!(
-                "semantic qualification cast retains {} authored domain-selection occurrences; expected exactly one",
+                "internal compiler error: qualification cast recorded {} domain selections; expected 1",
                 matching_occurrences.len(),
             ))
             .with_refusal_kind(diagnostics::TypingRefusalKind::DomainMembershipInvalid));
@@ -121,7 +121,7 @@ pub(crate) fn normalize_qualification_casts_in_cohort(
             .get(authored_occurrence)
         else {
             return Err(Diagnostic::error(
-                "semantic qualification cast retains an unknown authored domain-selection occurrence",
+                "internal compiler error: qualification cast references an unknown domain selection",
             )
             .with_refusal_kind(diagnostics::TypingRefusalKind::DomainMembershipInvalid));
         };
@@ -211,7 +211,7 @@ pub(crate) fn normalize_qualification_casts_in_cohort(
         {
             if resolved.selected_symbol() != *domain {
                 return Err(Diagnostic::error(
-                    "copied qualification cast changes its authored domain declaration",
+                    "internal compiler error: copied qualification cast changed its domain declaration",
                 )
                 .with_refusal_kind(diagnostics::TypingRefusalKind::DomainMembershipInvalid));
             }

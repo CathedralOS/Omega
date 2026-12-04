@@ -508,8 +508,8 @@ pub enum TargetIntegerExpression {
     ByteSequenceRead {
         psi_operation: OperationId,
         source_value: ValueId,
-        source: PlaceId,
-        view: Box<TargetByteView>,
+        source: terminal_psi::StructuralArgument,
+        indices: Vec<crate::TargetStructuralRuntimeIndex>,
         index: Box<TargetIntegerExpression>,
         length: ValueId,
         obligation: semantic_vocabulary::ObligationId,

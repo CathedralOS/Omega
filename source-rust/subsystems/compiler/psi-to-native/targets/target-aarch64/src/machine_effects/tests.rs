@@ -200,44 +200,46 @@ fn every_saturating_carrier_binds_its_shape_key_size_and_flags() {
                 );
                 for corruption in 0..3 {
                     let mut changed = catalog.clone();
-                    let alternative = &mut changed
+                    changed
                         .declaration_by_semantic_mut(semantic)
                         .unwrap()
-                        .alternatives[0];
-                    match corruption {
-                        0 => alternative.encoded.external_operand_writes.clear(),
-                        1 => alternative.size = MachineSizeKnowledge::ExactBytes(size + 4),
-                        _ => {
-                            let sibling = match carrier {
-                                SaturatingCarrier::I8 => SaturatingCarrier::U8,
-                                SaturatingCarrier::I16 => SaturatingCarrier::U16,
-                                SaturatingCarrier::I32 => SaturatingCarrier::U32,
-                                SaturatingCarrier::I64 => SaturatingCarrier::U64,
-                                SaturatingCarrier::U8 => SaturatingCarrier::I8,
-                                SaturatingCarrier::U16 => SaturatingCarrier::I16,
-                                SaturatingCarrier::U32 => SaturatingCarrier::I32,
-                                SaturatingCarrier::U64 => SaturatingCarrier::I64,
+                        .edit_alternatives(|alts| {
+                            let alternative = &mut alts[0];
+                            match corruption {
+                                0 => alternative.encoded.external_operand_writes.clear(),
+                                1 => alternative.size = MachineSizeKnowledge::ExactBytes(size + 4),
+                                _ => {
+                                    let sibling = match carrier {
+                                        SaturatingCarrier::I8 => SaturatingCarrier::U8,
+                                        SaturatingCarrier::I16 => SaturatingCarrier::U16,
+                                        SaturatingCarrier::I32 => SaturatingCarrier::U32,
+                                        SaturatingCarrier::I64 => SaturatingCarrier::U64,
+                                        SaturatingCarrier::U8 => SaturatingCarrier::I8,
+                                        SaturatingCarrier::U16 => SaturatingCarrier::I16,
+                                        SaturatingCarrier::U32 => SaturatingCarrier::I32,
+                                        SaturatingCarrier::U64 => SaturatingCarrier::I64,
+                                    };
+                                    alternative.key.family = match operation {
+                                        SaturatingOperation::Add => {
+                                            MachineSemanticKind::SaturatingAdd(sibling)
+                                        }
+                                        SaturatingOperation::Subtract => {
+                                            MachineSemanticKind::SaturatingSubtract(sibling)
+                                        }
+                                        SaturatingOperation::Divide => {
+                                            MachineSemanticKind::SaturatingDivide(sibling)
+                                        }
+                                        SaturatingOperation::Remainder => {
+                                            MachineSemanticKind::SaturatingRemainder(sibling)
+                                        }
+                                        SaturatingOperation::Multiply => {
+                                            MachineSemanticKind::SaturatingMultiply(sibling)
+                                        }
+                                    }
+                                    .into();
+                                }
                             };
-                            alternative.key.family = match operation {
-                                SaturatingOperation::Add => {
-                                    MachineSemanticKind::SaturatingAdd(sibling)
-                                }
-                                SaturatingOperation::Subtract => {
-                                    MachineSemanticKind::SaturatingSubtract(sibling)
-                                }
-                                SaturatingOperation::Divide => {
-                                    MachineSemanticKind::SaturatingDivide(sibling)
-                                }
-                                SaturatingOperation::Remainder => {
-                                    MachineSemanticKind::SaturatingRemainder(sibling)
-                                }
-                                SaturatingOperation::Multiply => {
-                                    MachineSemanticKind::SaturatingMultiply(sibling)
-                                }
-                            }
-                            .into();
-                        }
-                    };
+                        });
                     assert!(
                         validate_aarch64_machine_effect_catalog(target, &constraints, changed)
                             .is_err(),
@@ -265,15 +267,17 @@ fn wrapping_remainder_catalog_preserves_inputs_and_flags() {
         );
         for corruption in 0..3 {
             let mut changed = catalog.clone();
-            let alternative = &mut changed
+            changed
                 .declaration_by_semantic_mut(MachineSemanticKind::WrappingRemainderI64)
                 .unwrap()
-                .alternatives[0];
-            match corruption {
-                0 => alternative.encoded.external_operand_reads.truncate(1),
-                1 => alternative.size = MachineSizeKnowledge::ExactBytes(4),
-                _ => alternative.key.family = MachineSemanticKind::ExactDivideU64.into(),
-            };
+                .edit_alternatives(|alts| {
+                    let alternative = &mut alts[0];
+                    match corruption {
+                        0 => alternative.encoded.external_operand_reads.truncate(1),
+                        1 => alternative.size = MachineSizeKnowledge::ExactBytes(4),
+                        _ => alternative.key.family = MachineSemanticKind::ExactDivideU64.into(),
+                    };
+                });
             assert!(
                 validate_aarch64_machine_effect_catalog(target, &constraints, changed).is_err()
             );
@@ -297,15 +301,17 @@ fn bitwise_xor_catalog_binds_family_size_and_pure_effects() {
         eq!(alternative.encoded => MachineEncodedEffects::fallthrough_v1(vec![0, 1], vec![2]));
         for corruption in 0..3 {
             let mut changed = catalog.clone();
-            let alternative = &mut changed
+            changed
                 .declaration_by_semantic_mut(MachineSemanticKind::BitwiseXorI64)
                 .unwrap()
-                .alternatives[0];
-            match corruption {
-                0 => alternative.key.family = MachineSemanticKind::BitwiseAndI64.into(),
-                1 => alternative.encoded.external_operand_reads.truncate(1),
-                _ => alternative.size = MachineSizeKnowledge::ExactBytes(8),
-            }
+                .edit_alternatives(|alts| {
+                    let alternative = &mut alts[0];
+                    match corruption {
+                        0 => alternative.key.family = MachineSemanticKind::BitwiseAndI64.into(),
+                        1 => alternative.encoded.external_operand_reads.truncate(1),
+                        _ => alternative.size = MachineSizeKnowledge::ExactBytes(8),
+                    }
+                });
             assert!(
                 validate_aarch64_machine_effect_catalog(target, &constraints, changed).is_err()
             );
@@ -335,11 +341,11 @@ fn integer_normalization_catalog_binds_identity_size_and_effects() {
             for corruption in 0..3 {
                 let mut changed = catalog.clone();
                 let row = changed.declaration_by_semantic_mut(semantic).unwrap();
-                match corruption {
-                    0 => row.alternatives[0].key.family = MachineSemanticKind::CopyI64.into(),
-                    1 => row.alternatives[0].size = MachineSizeKnowledge::ExactBytes(1),
-                    _ => row.alternatives[0].encoded.external_operand_reads.clear(),
-                }
+                row.edit_alternatives(|alts| match corruption {
+                    0 => alts[0].key.family = MachineSemanticKind::CopyI64.into(),
+                    1 => alts[0].size = MachineSizeKnowledge::ExactBytes(1),
+                    _ => alts[0].encoded.external_operand_reads.clear(),
+                });
                 assert!(
                     validate_aarch64_machine_effect_catalog(target, &constraints, changed).is_err()
                 );
@@ -443,11 +449,12 @@ fn semantic_validator_rejects_invented_alias_or_size_semantics() {
     let subtract = wrong
         .declaration_by_semantic_mut(MachineSemanticKind::ExactSubtractI64)
         .unwrap();
-    subtract.alternatives[0].applicability =
-        MachineAlternativeApplicability::ResultAliasesOperand {
+    subtract.edit_alternatives(|alts| {
+        alts[0].applicability = MachineAlternativeApplicability::ResultAliasesOperand {
             result: 2,
             operand: 0,
         };
+    });
     assert_eq!(
         validate_aarch64_machine_effect_catalog(target, &constraints, wrong),
         Err(Aarch64MachineEffectCatalogValidationError::TargetSemanticMismatch)
@@ -457,8 +464,9 @@ fn semantic_validator_rejects_invented_alias_or_size_semantics() {
     wrong
         .declaration_by_semantic_mut(MachineSemanticKind::MaterializeI64)
         .unwrap()
-        .alternatives[0]
-        .size = MachineSizeKnowledge::ExactBytes(4);
+        .edit_alternatives(|alts| {
+            alts[0].size = MachineSizeKnowledge::ExactBytes(4);
+        });
     assert_eq!(
         validate_aarch64_machine_effect_catalog(target, &constraints, wrong),
         Err(Aarch64MachineEffectCatalogValidationError::TargetSemanticMismatch)

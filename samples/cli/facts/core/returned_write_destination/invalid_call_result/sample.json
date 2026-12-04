@@ -2,7 +2,6 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "write-only",
-    "never observation"
+    "cannot read stored contents through write-only access"
   ]
 }

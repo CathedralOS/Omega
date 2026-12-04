@@ -159,7 +159,7 @@ pub fn emit_elf_dynamic_executable(
         }
     };
 
-    let output = match emit_dynamic_bytes(&image, &plan, resolved) {
+    let output = match emit_dynamic_bytes(&mut image, &plan, resolved) {
         Ok(output) => output,
         Err(diagnostic) => {
             return Err(Box::new(ElfDynamicExecutableEmissionError::ByteEmission {
@@ -170,13 +170,11 @@ pub fn emit_elf_dynamic_executable(
         }
     };
 
-    image.memory.text = output.final_text_bytes.clone();
-    image.memory.data = output.final_data_bytes.clone();
     Ok(ValidatedElfDynamicExecutable { image, output })
 }
 
 fn emit_dynamic_bytes(
-    image: &FinalImage,
+    image: &mut FinalImage,
     plan: &DynamicLayoutPlan,
     resolved: ResolvedDynamicRelocations,
 ) -> Result<ExecutableImageOutput, Diagnostic> {
@@ -236,13 +234,13 @@ fn emit_dynamic_bytes(
     }
     write_fragment(&mut bytes, &mut fragments, 0, &header_prefix)?;
 
-    write_fragment(
+    let text = write_fragment(
         &mut bytes,
         &mut fragments,
         plan.text_file_offset,
         &resolved.text_bytes,
     )?;
-    write_fragment(
+    let data = write_fragment(
         &mut bytes,
         &mut fragments,
         plan.data_file_offset,
@@ -297,10 +295,14 @@ fn emit_dynamic_bytes(
     )?;
     require_disjoint_fragments(&mut fragments)?;
 
+    // Keep the relocated image for replay and borrow the published sections from the container.
+    let bytes = image::ImageBytes::from(bytes);
+    image.memory.text = resolved.text_bytes;
+    image.memory.data = resolved.data_bytes;
     Ok(ExecutableImageOutput {
         final_image_layout: plan.image_layout,
-        final_text_bytes: resolved.text_bytes,
-        final_data_bytes: resolved.data_bytes,
+        final_text_bytes: bytes.slice(text),
+        final_data_bytes: bytes.slice(data),
         final_import_data_bytes: resolved.got_plt_bytes,
         bytes,
         file_name: "omega-program".to_owned(),
@@ -324,7 +326,7 @@ fn write_fragment(
     fragments: &mut Vec<std::ops::Range<usize>>,
     file_offset: u64,
     bytes: &[u8],
-) -> Result<(), Diagnostic> {
+) -> Result<std::ops::Range<usize>, Diagnostic> {
     let start = usize::try_from(file_offset).map_err(|_| {
         Diagnostic::error("dynamic ELF file offset exceeds usize")
             .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
@@ -342,7 +344,7 @@ fn write_fragment(
     if start < end {
         fragments.push(start..end);
     }
-    Ok(())
+    Ok(start..end)
 }
 
 /// Refuse the file when two written fragments share a byte. After sorting by

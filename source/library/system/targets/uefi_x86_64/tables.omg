@@ -1,16 +1,12 @@
-// uefi_x86_64 Loaded Image protocol geometry, authored once as a checked Omega
-// schema plus its evaluated layout policy. `EfiLoadedImage` is the semantic
-// carrier record; `EfiLoadedImageLayout::plan` is the evaluated layout policy
-// that owns the firmware ABI's byte positions. The compiler replays this
-// policy and validates its plan, so the firmware layout lives in exactly one
-// authored definition -- the Rust side binds to the evaluated report through
-// recorded commitments rather than keeping a second field catalog.
+// UEFI x86-64 firmware table layouts.
+// `EfiLoadedImage` defines the fields of `EFI_LOADED_IMAGE_PROTOCOL` and
+// `EfiLoadedImageLayout::plan` specifies their exact ABI byte offsets. The
+// compiler evaluates and checks this layout directly so the firmware struct
+// offsets are defined in only one place.
 //
-// EFI_LOADED_IMAGE_PROTOCOL: handle and pointer members are u64 address
-// carriers (schema materialization has no `address` carrier; member kind stays in
-// the Rust field vocabulary), and `unload` is a function-pointer carrier. The
-// implicit four-byte pads after `revision` and `load_options_size` are ABI
-// alignment the report encodes as gaps between declared members.
+// Handle, pointer, and `unload` function-pointer fields are stored as `u64`.
+// The 4-byte alignment padding after `revision` and `load_options_size`
+// appears as gaps between the explicit field offsets.
 use {omega}/language/core/layout.omg;
 use {omega}/language/core/c_layout.omg;
 

@@ -2,104 +2,99 @@
 
 [Ground terms](GROUND.md) | [Inner format](FORMAT.md#comparison-and-finite-execution) | [Calculus](README.md)
 
-This component compares the syntax of validated ground terms. It does not
-interpret definitions, substitute templates, check proof rows, or accept a
-certificate. Structurally different terms may still be provably equal under the
-formed theory: `identity(zero)` and `zero` are different syntax here.
+This module compares the syntax of validated ground terms. It does not evaluate
+definitions, substitute templates, check proof rows, or accept certificates.
+Syntactically different terms may still be provably equal in the formed theory:
+`identity(zero)` and `zero` are not structurally equal here.
 
 ## Source-owned comparison session
 
-`comparison_start(grounded)` creates one private session retaining the exact
-Grounded payload, zero consumed steps, and an empty completed-comparison memo.
+`comparison_start(grounded)` creates a private session holding the Grounded
+payload, zero consumed steps, and an empty completed-comparison memo.
 `compare_ground_terms(session, left, right, left_coordinate, right_coordinate)`
-compares two global term identities in that session's owner-plus-witness tables.
-Coordinates are supplied by the source-owned caller for its checked request
-fields; they do not authorize reads or change term identity.
+compares two global term IDs in that session's owner-plus-witness tables. The
+caller supplies byte offsets for its request fields; those offsets only label
+errors and never authorize reads or alter term identity.
 
-The caller initializes once per checked request and threads each returned session
-into the next call. Gamma's immutable pairs do not enforce linear use: reusing
-an old session or starting another would repeat allocations without retaining
-the cumulative counter. The [proof coordinator](CHECKING.md) enforces this
-invariant. Neither sessions nor their internal fields are certificate data.
-After a rejected or incomplete result, abandon the request; there is no returned
-continuation to resume as though the failed comparison succeeded.
+The caller initializes one session per request and threads each returned session
+into the next call. Because Gamma's immutable pairs do not enforce linear use,
+reusing an old session or creating a second one would repeat allocations without
+preserving the step counter; the [proof coordinator](CHECKING.md) enforces
+single-session threading. Sessions and their fields are internal, never
+certificate data. After any rejected or incomplete result, stop processing the
+request; no continuation exists to resume past a failed comparison.
 
-Validate the left identity and then the right identity with checked global
-lookup before any identity shortcut, memo lookup, or charged transition. An
-invalid identity selects tag 1, code 9 `comparison_reference`, the corresponding
-supplied coordinate, and zero limit/requested. This validation also precedes
-step exhaustion. Equal invalid integers, including zero, are not reflexivity.
+Check the left ID and then the right ID via global lookup before any identity
+shortcut, memo lookup, or charged step. An invalid ID fails with tag 1, code 9
+`comparison_reference`, the matching caller offset, and zero for limit and
+requested. ID validation runs even if the step budget is already exhausted. Two
+equal invalid integers (including zero) do not trigger reflexivity.
 
 ## Comparison and completed memo
 
-For a valid pair, compare identical scalar identities first, then look for a
-completed memo entry. Otherwise compare application tag, then symbol identity.
-A differing tag or symbol establishes structural difference immediately. Equal
-heads have the same arity and sorts under the already checked signatures.
-Compare all children in argument order. No definition-order restriction is
-imposed on ground applications, and no function is silently evaluated.
+For valid IDs, check equal scalar IDs first, then check the completed memo.
+Otherwise compare application tag, then symbol ID. A mismatch in tag or symbol
+returns false immediately. Matching heads already have identical arity and sorts
+from validated signatures. Compare children in argument order without applying
+definition-order restrictions or evaluating functions.
 
-Use explicit depth-first pending frames. A frame retains the parent comparison
-identity, the next child cursors, remaining children, and the preceding stack.
-Visits and resumptions are tail calls; logical tree depth never becomes native
-call depth. On a differing child, discard the pending stack and return false.
-Already completed child entries may remain in the session, but no unfinished
-ancestor is added. No in-progress or interrupted operation can mean equal.
+Traversal uses explicit depth-first pending frames storing parent IDs, next
+child cursors, remaining child count, and the previous stack. Visits and
+resumptions are tail calls, so logical term depth never uses native stack depth.
+When a child differs, discard the pending stack and return false. Completed
+child entries may stay in the memo, but never record an unfinished ancestor. An
+in-progress or interrupted call never counts as equal.
 
-Let `N` be the session's complete ground count. A memo key encodes both ordered
-identities as `(left-1)*N+(right-1)`. Ground admission ensures
-`1 <= N < 8,519,680` (< 2^24), so this encoding is injective and lies in
-`0..N*N-1`, below 2^47. Reversing a pair is a different key; this is not a hash
-or a pair address.
-Use a sparse immutable tagged tree over `[0,N*N)`, splitting the known range
-in half. Empty and true leaves are shared tagged pairs. Insert true only after
-all children agree (or immediately for equal nullary heads). Identical identity
-and memo shortcuts do not insert again. Tree descent is bounded by 47 edges;
-updates may use bounded native recursion without recursive term expansion.
+Let `N` be the total ground-term count. A memo key encodes an ordered pair as
+`(left-1)*N+(right-1)`. Ground validation guarantees `1 <= N < 8,519,680`
+(< 2^24), so keys are injective in `0..N*N-1` (below 2^47). Reversing the pair
+produces a different key; keys are never hashes or pair addresses. Store the
+memo as a sparse immutable tagged tree over `[0,N*N)` that halves the range at
+each level, with shared tagged pairs for empty and true leaves. Insert true only
+after all children match (or immediately for equal nullary heads); skip
+insertion on identity or memo hits. Descent takes at most 47 edges, so updates
+use bounded native recursion without expanding terms.
 
-Backward ground references strictly decrease both child identities. They rule
-out pending comparison cycles, while completed memoization preserves sharing
-even for separately encoded DAGs. False entries are not needed for soundness;
-repeated failed comparisons still consume the shared work budget.
+Strictly backward ground references prevent comparison cycles, and the completed
+memo preserves sharing across separately encoded DAGs. Storing false entries is
+not needed for soundness; repeated failed comparisons still pay the work budget.
 
 ## Work and allocation provision
 
-Each `visit` and `resume` transition checks and increments the session's consumed
-steps before performing its work. This includes the terminal resume of an empty
-stack. A same-identity or completed-memo comparison therefore consumes two steps.
-A head mismatch consumes one. Every child comparison follows the same rules;
-completion of a pending parent is a charged resume, not an unchecked insertion.
+Every `visit` and `resume` step checks and increments the session's step counter
+before doing work, including the final resume of an empty stack. A same-ID or
+memo-hit comparison therefore costs two steps, and a head mismatch costs one.
+Every child comparison follows the same rules, and completing a pending parent
+is a charged resume rather than a free memo insert.
 
-The private limit is 67,108,864 cumulative transitions per session.
-Attempting another transition when that count is exhausted selects tag 2,
-resource 4 `checking_work`, the current call's original left coordinate,
-limit 67,108,864, and requested 67,108,865. No Boolean result or session escapes on
-exhaustion, including exhaustion between a successful visit and terminal resume.
-This is an adjustable implementation provision, not a calculus restriction.
-Measure the complete Beta certificate before claiming that this profile fits it.
+The private budget is 67,108,864 cumulative steps per session. Exceeding it
+returns tag 2, resource 4 `checking_work`, the call's original left offset,
+limit 67,108,864, and requested 67,108,865. No Boolean or session escapes on
+exhaustion, including exhaustion between a successful visit and its final
+resume. This cap is an adjustable implementation choice, not a calculus rule;
+measure the complete Beta certificate before claiming this budget fits it.
 
-A memo update copies at most 47 internal nodes at two pairs each; helpers must
-not allocate an extra carrier per tree level. The cumulative bound is amortized,
-not the maximum allocation of one transition: 50 pairs per consumed work unit
-plus 128 once-per-request pairs. Combined with formation and ground admission,
-`31,850,522 + 67,108,864*50 + 128 = 3,387,293,850` pairs is the selected arena
-provision. This counts unreachable allocations, not just live storage.
+A memo update copies at most 47 internal nodes (two pairs each); helpers must
+not allocate extra wrappers per level. The cumulative pair bound is amortized
+across charged work: 50 pairs per work unit plus 128 fixed pairs per request.
+With formation and ground validation,
+`31,850,522 + 67,108,864*50 + 128 = 3,387,293,850` pairs matches the Gamma arena
+budget. Unreachable pairs count toward this total.
 
-The current implementation uses seven setup pairs: three for the shared context,
-two shared memo constants, and two for the initial session. A charged transition
-allocates either a memo path of at most 94 pairs, a four-pair pending frame, or a
-four-pair terminal result including its replacement session; those branches do
-not allocate together within one transition. ID checks and all other helpers
-are scalar-only. Terminal failure uses four reserved pairs. A completed-parent
-insertion and the subsequent resume are separately charged transitions.
+The implementation uses seven setup pairs: three for the shared context, two for
+shared memo constants, and two for the initial session. Each charged transition
+allocates at most one of: a memo path (up to 94 pairs), a four-pair pending
+frame, or a four-pair final result with its updated session. ID checks and all
+other helpers allocate nothing. Terminal failure uses four reserved pairs.
+Parent memo insertion and the following resume are separately charged steps.
 
 ### Amortized allocation argument
 
-The expensive insertion cannot repeat independently of the traversal that
-prepares it. Count every allocated pair, including abandoned frames and local
-memos. Define accounting credit as `50*consumed_units - allocated_pairs`, excluding
-once-per-request setup/failure carriers. This is a proof quantity, not runtime
-state. The following bounds also include substitution's reservation carriers:
+Expensive memo inserts cannot happen without the traversal steps that build up
+to them. Counting every allocated pair (including dropped frames and local
+memos), define credit as `50*consumed_units - allocated_pairs`, excluding fixed
+setup and failure pairs. This is a proof invariant, not runtime state. The table
+below includes substitution's reservation pairs:
 
 | Transition branch | Ground pairs | Template pairs |
 | --- | ---: | ---: |
@@ -108,56 +103,52 @@ state. The following bounds also include substitution's reservation carriers:
 | Identity/completed-memo shortcut | 0 | 4 |
 | Head mismatch or terminal successful resume | 4 | 8 |
 
-At entry to a visit at pending depth `d`, credit is at least `42*d`; at entry
-to a resume it is at least `42*(d-1)`. A child-entry transition earns at least
-42 credits before increasing depth. Leaf insertion spends at most 44 before
-resuming at the same depth. Parent completion spends at most 44 before resuming
-one level lower. Advancing to another child earns at least 42 before visiting at
-the same depth. Shortcuts earn at least 46; a terminal resume earns at least 42
-and returns with nonnegative credit. Mismatch also terminates with nonnegative
-credit. These cases cover arbitrary arity, repeated DAG visits, and immutable
-frame replacement, not just unary or successful inputs.
+At entry to a visit at pending depth `d`, credit is at least `42*d`; at entry to
+a resume it is at least `42*(d-1)`. Entering children earns at least 42 credits
+before raising depth. Leaf insertion spends at most 44 before resuming at the
+same depth, and parent completion spends at most 44 before resuming one level
+lower. Advancing to the next child earns at least 42 at the same depth.
+Shortcuts earn at least 46, and a terminal resume earns at least 42 and returns
+with nonnegative credit. Mismatches also end with nonnegative credit. This holds
+for arbitrary arity, shared DAG visits, and immutable frame updates, not only
+unary or matching terms.
 
 A substituted variable suspends its visit after allocating four reservation
-pairs, retaining 46 credits. Ground comparison starts at its own depth zero;
-any interrupted prefix has deficit at most 44, covered by those 46. A completed
-ground call returns nonnegative credit; the subsequent at-most-88-pair local
-insertion then leaves at most 38 of the permitted template-visit deficit.
-Ground never
-calls substitution, so there is no unbounded nesting of suspended deficits.
-Dropping a local memo does not refund allocation or reset credit.
+pairs, keeping 46 credits. Ground comparison starts at depth zero, so any
+interrupted prefix has deficit at most 44, covered by those 46 credits. A
+completed ground call returns nonnegative credit, and the local memo insert
+(at most 88 pairs) leaves at most 38 of the allowed template-visit deficit.
+Because ground comparison never calls substitution, suspended deficits cannot
+nest arbitrarily. Dropping a local memo never refunds pairs or resets credit.
 
-Thus any charged traversal prefix has deficit at most 44, and every completed
-call has nonnegative credit. Positive bulk reservations, proof indexes, rows,
-and premises allocate at most eight pairs per unit under their separate source
-ledgers, so do not introduce deficits. The fixed 128 pairs cover the single
-unfinished-prefix deficit, seven session-setup pairs, and terminal outcome and
-boundary carriers, including an uncharged refusal. Failure stops checking;
-there is no per-call or per-row renewal of this allowance. A future allocation
-or control-flow change must reestablish these inequalities before using this bound.
+Every charged prefix therefore has deficit at most 44, and every completed call
+has nonnegative credit. Bulk reservations, proof indexes, rows, and premises
+allocate at most eight pairs per unit under their own budgets, creating no
+deficit. The fixed 128 pairs cover one unfinished-prefix deficit, seven setup
+pairs, and final result or refusal pairs. Checking stops on failure, so this
+allowance is never renewed per call or row. Any future allocation or control-flow
+change must re-prove these inequalities.
 
-Live pending depth and completed memo entries are each bounded by consumed
-steps; a comparison pair has at most the admitted ground depth. There is no
-additional logical-depth cutoff or unbounded lookup in a linked memo list.
-Host watchdogs and outer evaluator failures are not owned comparison outcomes.
-[Checked substitution](SUBSTITUTION.md) shares this counter and adds positive
-bulk reservations for clause scans and template indexes; a bulk refusal reports
-the exact `used+amount`, which may exceed the limit by more than one.
-Its local memo is separate from the ground memo. [Proof processing](CHECKING.md)
-also charges its index, rows, and ordered congruence premises to this counter.
+Live stack depth and completed memo entries are bounded by consumed steps, and
+comparison pairs stay within ground term depth. There is no extra depth cutoff
+or linear scan of a memo list. Host watchdogs and evaluator crashes are not
+comparison results. [Checked substitution](SUBSTITUTION.md) shares this counter
+and adds bulk reservations for clause scans and template indexes; a bulk refusal
+reports exact `used+amount`, which may exceed the limit by more than one. Its
+local memo stays separate from the ground memo. [Proof processing](CHECKING.md)
+also charges its index, rows, and congruence premises to this counter.
 
 ## Private results and diagnostics
 
-Success is tag 6 `Compared`, with payload `(pair equal session)`. `equal` is
-scalar 0 or 1, not a proof judgment. `comparison_equal(payload)` and
-`comparison_session(payload)` own those projections; `comparison_steps(session)`
-returns the consumed step count. A false result still returns the current session
-so source-owned coordination can continue without resetting work or memo state.
+Success returns tag 6 `Compared` with payload `(pair equal session)`, where
+`equal` is scalar 0 or 1 (not a proof verdict). `comparison_equal(payload)` and
+`comparison_session(payload)` read those fields, and `comparison_steps(session)`
+reads the step count. A false result still returns the updated session so the
+caller can keep going without resetting work or memo state.
 
-Diagnostic entries first call `check_derivation_ground()` and forward failures
-unchanged. After successful admission they select explicit source-owned comparison
-calls. Each Compared observation is tag 6 plus Boolean and consumed steps as two
-little-endian u64 words (17 bytes); failures are tag 1/2 plus the existing four
-u64 fields (33 bytes). A diagnostic may publish a documented sequence of these
-observations, but process status zero only attests that diagnostic publication.
-No proof-accepting production `main` is supplied.
+Diagnostic entries call `check_derivation_ground()` first, passing failures
+through unchanged, then run explicit comparison calls. Each Compared result
+writes tag 6 plus Boolean and consumed steps as two little-endian u64 words (17
+bytes); failures write tag 1 or 2 plus four u64 words (33 bytes). A diagnostic
+may emit several results in order, and exit status zero means only that those
+diagnostics were written. No proof-accepting production `main` exists here.

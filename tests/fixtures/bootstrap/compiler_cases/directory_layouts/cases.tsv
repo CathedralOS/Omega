@@ -1,0 +1,6 @@
+shared-array-forward	exit	42
+shared-array-wrong-extent	refuse	1	0	@x
+directory-import	exit	42
+renamed-and-reordered	exit	42
+same-directory	exit	42
+nested-directory	exit	42

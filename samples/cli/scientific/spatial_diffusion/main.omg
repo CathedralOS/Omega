@@ -13,35 +13,35 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // is not a fallback.
 // SCI04: bounded 2D finite-volume diffusion/Poisson with explicit CSR and CG.
 
-machine field(value:f64) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput invokes |console|::Console {
+machine field(value:f64) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput invokes |console|::Console terminates? {
  let scaled:f64=value*1000000000000.0;
  transition scaled == scaled { true -> lower(scaled), false -> failure() }
- machine lower(scaled:f64) requires scaled == scaled {
+ machine lower(scaled:f64) requires scaled == scaled terminates? {
   transition scaled >= -900000000000000000.0 { true -> upper(scaled), false -> failure() }
  }
- machine upper(scaled:f64) requires scaled == scaled && scaled >= -900000000000000000.0 {
+ machine upper(scaled:f64) requires scaled == scaled && scaled >= -900000000000000000.0 terminates? {
   transition scaled <= 900000000000000000.0 { true -> emit(scaled), false -> failure() }
  }
- machine emit(scaled:f64) requires scaled == scaled && scaled >= -900000000000000000.0 && scaled <= 900000000000000000.0 {
+ machine emit(scaled:f64) requires scaled == scaled && scaled >= -900000000000000000.0 && scaled <= 900000000000000000.0 terminates? {
   let integer:i64=|float_operations|::I64::from_f64(scaled);
   |decimal|::number(integer as + |numeric_policy|::Wrapping);
  }
  machine failure() { |console|::Console::write_line("REJECT numeric output"); |process_exit|::ProcessExit::exit_process(70); }
 }
-machine count(value:u64 in |numeric_policy|::Saturating) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput invokes |console|::Console {
+machine count(value:u64 in |numeric_policy|::Saturating) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput invokes |console|::Console terminates? {
  transition value <= 1000 { true -> bounded(value), false -> failure() }
- machine bounded(value:u64 in |numeric_policy|::Saturating) requires value <= 1000 { |decimal|::number(value as - |numeric_policy|::Saturating as i64 + |numeric_policy|::Wrapping); }
+ machine bounded(value:u64 in |numeric_policy|::Saturating) requires value <= 1000 terminates? { |decimal|::number(value as - |numeric_policy|::Saturating as i64 + |numeric_policy|::Wrapping); }
  machine failure() { |console|::Console::write_line("REJECT report count"); |process_exit|::ProcessExit::exit_process(70); }
 }
 data Main { }
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput invokes |console|::Console {
+machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput invokes |console|::Console terminates? blocks? {
  let request:|console|::ByteRead=blocks? |console|::Console::read_byte();
  transition request { |console|::ByteRead::Byte { value } -> blocks? ending(value), _ -> input_error() }
- machine ending(value:i32) {
+ machine ending(value:i32) terminates? blocks? {
   let tail:|console|::ByteRead=blocks? |console|::Console::read_byte();
   transition tail { |console|::ByteRead::Eof -> setup(value), _ -> input_error() }
  }
- machine setup(value:i32) {
+ machine setup(value:i32) terminates? {
   let zero:f64=0.0;
   let one:f64=1.0;
   let mutable grid:|grid|::Grid;
@@ -73,42 +73,42 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
    _ -> input_error()
   }
  }
- machine eight(grid:@mutable |grid|::Grid) { grid.n=8u64 as + |numeric_policy|::Saturating; transition { _ -> check(grid) } }
- machine twelve(grid:@mutable |grid|::Grid) { grid.n=12u64 as + |numeric_policy|::Saturating; transition { _ -> check(grid) } }
- machine mixed(grid:@mutable |grid|::Grid) { grid.n=8u64 as + |numeric_policy|::Saturating; grid.linear=true; grid.kind[1]=1; grid.kind[2]=1; grid.kind[3]=1; transition { _ -> check(grid) } }
- machine reaction(grid:@mutable |grid|::Grid) { grid.n=8u64 as + |numeric_policy|::Saturating; grid.diffusion=2.0; grid.reaction=3.0; transition { _ -> check(grid) } }
- machine coefficient(grid:@mutable |grid|::Grid,value:f64) { grid.diffusion=value; transition { _ -> check(grid) } }
- machine malformed(grid:@mutable |grid|::Grid) { grid.kind[2]=9; transition { _ -> check(grid) } }
- machine singular(grid:@mutable |grid|::Grid) { grid.kind[0]=1; grid.kind[1]=1; grid.kind[2]=1; grid.kind[3]=1; transition { _ -> check(grid) } }
- machine limited(grid:@mutable |grid|::Grid,maximum:u64 in |numeric_policy|::Saturating) { grid.maximum=maximum; transition { _ -> check(grid) } }
- machine negative_reaction(grid:@mutable |grid|::Grid) { grid.reaction=-1.0; transition { _ -> check(grid) } }
- machine missing(grid:@mutable |grid|::Grid) { grid.boundary_count=3; transition { _ -> check(grid) } }
- machine bad_tolerance(grid:@mutable |grid|::Grid) { grid.tolerance=0.0; transition { _ -> check(grid) } }
- machine check(grid:@mutable |grid|::Grid) {
+ machine eight(grid:@mutable |grid|::Grid) terminates? { grid.n=8u64 as + |numeric_policy|::Saturating; transition { _ -> check(grid) } }
+ machine twelve(grid:@mutable |grid|::Grid) terminates? { grid.n=12u64 as + |numeric_policy|::Saturating; transition { _ -> check(grid) } }
+ machine mixed(grid:@mutable |grid|::Grid) terminates? { grid.n=8u64 as + |numeric_policy|::Saturating; grid.linear=true; grid.kind[1]=1; grid.kind[2]=1; grid.kind[3]=1; transition { _ -> check(grid) } }
+ machine reaction(grid:@mutable |grid|::Grid) terminates? { grid.n=8u64 as + |numeric_policy|::Saturating; grid.diffusion=2.0; grid.reaction=3.0; transition { _ -> check(grid) } }
+ machine coefficient(grid:@mutable |grid|::Grid,value:f64) terminates? { grid.diffusion=value; transition { _ -> check(grid) } }
+ machine malformed(grid:@mutable |grid|::Grid) terminates? { grid.kind[2]=9; transition { _ -> check(grid) } }
+ machine singular(grid:@mutable |grid|::Grid) terminates? { grid.kind[0]=1; grid.kind[1]=1; grid.kind[2]=1; grid.kind[3]=1; transition { _ -> check(grid) } }
+ machine limited(grid:@mutable |grid|::Grid,maximum:u64 in |numeric_policy|::Saturating) terminates? { grid.maximum=maximum; transition { _ -> check(grid) } }
+ machine negative_reaction(grid:@mutable |grid|::Grid) terminates? { grid.reaction=-1.0; transition { _ -> check(grid) } }
+ machine missing(grid:@mutable |grid|::Grid) terminates? { grid.boundary_count=3; transition { _ -> check(grid) } }
+ machine bad_tolerance(grid:@mutable |grid|::Grid) terminates? { grid.tolerance=0.0; transition { _ -> check(grid) } }
+ machine check(grid:@mutable |grid|::Grid) terminates? {
   transition |grid|::valid(grid) { true -> execute(grid), false -> invalid() }
  }
- machine execute(grid:@mutable |grid|::Grid) {
+ machine execute(grid:@mutable |grid|::Grid) terminates? {
   let status:i32=|solver|::solve(grid);
   |console|::Console::write("GRID "); count(grid.n); count(grid.count); count(grid.nonzeros); |console|::Console::write_line("");
   |console|::Console::write("CG "); |decimal|::number(status as i64 + |numeric_policy|::Wrapping); count(grid.iterations); field(grid.norm); field(grid.threshold); field(grid.error); |console|::Console::write_line("");
   transition { _ -> report(grid,status,0u64 as + |numeric_policy|::Saturating) }
  }
- machine report(grid:@|grid|::Grid,status:i32,index:u64 in |numeric_policy|::Saturating) {
+ machine report(grid:@|grid|::Grid,status:i32,index:u64 in |numeric_policy|::Saturating) terminates? {
   transition index < grid.count { true -> cell(grid,status,index), false -> finish(status) }
  }
- machine cell(grid:@|grid|::Grid,status:i32,index:u64 in |numeric_policy|::Saturating) {
+ machine cell(grid:@|grid|::Grid,status:i32,index:u64 in |numeric_policy|::Saturating) terminates? {
   |console|::Console::write("CELL "); count(index); field(grid.solution[(index%144) as - |numeric_policy|::Saturating]); |console|::Console::write_line("");
   transition { _ -> report(grid,status,index+1) }
  }
- machine finish(status:i32) { transition status { 0 -> success(), _ -> nonconvergence() } }
- machine success() { |console|::Console::write_line("CONVERGED"); |process_exit|::ProcessExit::exit_process(0); }
- machine nonconvergence() { |console|::Console::write_line("NOT_CONVERGED"); |process_exit|::ProcessExit::exit_process(2); }
- machine invalid() { |console|::Console::write_line("REJECT grid: positive finite diffusion, nonnegative reaction, four valid anchored boundaries, bounded mesh and controls required"); |process_exit|::ProcessExit::exit_process(65); }
- machine input_error() { |console|::Console::write_line("REJECT input: expected exactly one byte 0..9 or a..f"); |process_exit|::ProcessExit::exit_process(64); }
+ machine finish(status:i32) terminates? { transition status { 0 -> success(), _ -> nonconvergence() } }
+ machine success() terminates? { |console|::Console::write_line("CONVERGED"); |process_exit|::ProcessExit::exit_process(0); }
+ machine nonconvergence() terminates? { |console|::Console::write_line("NOT_CONVERGED"); |process_exit|::ProcessExit::exit_process(2); }
+ machine invalid() terminates? { |console|::Console::write_line("REJECT grid: positive finite diffusion, nonnegative reaction, four valid anchored boundaries, bounded mesh and controls required"); |process_exit|::ProcessExit::exit_process(65); }
+ machine input_error() terminates? { |console|::Console::write_line("REJECT input: expected exactly one byte 0..9 or a..f"); |process_exit|::ProcessExit::exit_process(64); }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput invokes |console|::Console {
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput invokes |console|::Console terminates? blocks? {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

@@ -1,1 +1,2 @@
-cannot prove requires contract for call receive from observe
+this value's type carries no domain and the parameter it is passed for declares `InternetAddress::Classified`
+while reading the body of `observe`

@@ -1,0 +1,1 @@
+public data Pair [copy] { value:u8; } public machine score()->u8{let p:Pair=Pair {value:42};p.value}

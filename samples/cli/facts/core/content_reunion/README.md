@@ -166,3 +166,7 @@ oracle are unchanged. The entry wrapper and each implementation check a tag
 Linux x86-64 native and Terminal Psi agreement for the positive and source
 rejection for the twin; the other hosted targets keep their authored rows,
 unexecuted here.
+
+## Where the root comes from
+
+Every content-bearing domain is authority, so no cast can introduce its content ([external roots and issuance](../../../../../wiki/spec/resources/authority.md#external-roots-and-issuance)). Each program therefore takes its root from `RegionRoots::grant`, a boundary requirement the domain names as its only issuer, and its Build accepts and selects the provider `TestRegionRoots` on every bound target. A cast that tries to form the root directly is refused with "fresh content needs an authorized introduction".

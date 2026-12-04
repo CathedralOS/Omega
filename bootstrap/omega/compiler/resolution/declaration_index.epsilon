@@ -1,0 +1,102 @@
+// A node is the one-based declaration row within its kind. The program owns
+// these headers across file-local parser resets. Build checking has its own
+// source inventory and uses the ordinary scan while this index is inactive.
+data OmegaDeclarationIndex {
+    active: i32;
+    heads: [i32; 1280];
+    links: [i32; 20480];
+    used: [i32; 1280];
+    used_count: i32;
+}
+
+machine omega_indexed_declaration_group(kind: OmegaDeclarationKind) -> i32 {
+    transition kind {
+        OmegaDeclarationKind::Machine -> return 0
+        OmegaDeclarationKind::Data -> return 1
+        OmegaDeclarationKind::Service -> return 2
+        OmegaDeclarationKind::Const -> return 3
+        OmegaDeclarationKind::Alias -> return 4
+        _ -> return -1
+    }
+}
+
+// Candidate selection is cheap even for long identifiers. The full name and
+// source file are compared before a candidate can resolve a reference.
+machine omega_declaration_bucket(source: @[u8], unit: i32, start: i32, end: i32, group: i32) -> i32 {
+    let size: i32 = end - start;
+    let key: i32 = unit + (size & 255) * 19 + source[start] * 3 +
+        source[end - 1] * 5 + source[start + size / 2] * 7;
+    return group * 256 + (key & 255);
+}
+
+machine OmegaScalarCompiler::index_product_declarations(@mutable self, source: @[u8]) {
+    self.names.active = 0;
+    transition true { true -> clear(0) }
+    machine clear(index: i32) {
+        transition index < self.names.used_count {
+            true -> clear_bucket(index)
+            _ -> begin()
+        }
+    }
+    machine clear_bucket(index: i32) {
+        self.names.heads[self.names.used[index]] = 0;
+        transition true { true -> clear(index + 1) }
+    }
+    machine begin() {
+        self.names.used_count = 0;
+        transition true { true -> group(0) }
+    }
+    machine group(number: i32) {
+        transition number {
+            0 -> rows(number, OmegaDeclarationKind::Machine, self.parser.machine_count)
+            1 -> rows(number, OmegaDeclarationKind::Data, self.parser.data_count)
+            2 -> rows(number, OmegaDeclarationKind::Service, self.parser.boundary_trait_count)
+            3 -> rows(number, OmegaDeclarationKind::Const, self.parser.const_count)
+            4 -> rows(number, OmegaDeclarationKind::Alias, self.parser.type_alias_count)
+            _ -> ready()
+        }
+    }
+    machine rows(number: i32, kind: OmegaDeclarationKind, count: i32) {
+        transition (count >= 0) && (count <= 4096) {
+            true -> row(number, kind, count)
+            _ -> return
+        }
+    }
+    machine row(number: i32, kind: OmegaDeclarationKind, node: i32) {
+        transition node > 0 {
+            true -> named(number, kind, node, self.declaration_name(kind, node - 1))
+            _ -> group(number + 1)
+        }
+    }
+    machine named(number: i32, kind: OmegaDeclarationKind, node: i32, name: OmegaRelativeSpan) {
+        transition (name.start >= 0) && (name.end > name.start) && (name.end <= source.len) {
+            true -> file(number, kind, node, name, self.parser.sources.unit_at(name.start))
+            _ -> return
+        }
+    }
+    machine file(number: i32, kind: OmegaDeclarationKind, node: i32, name: OmegaRelativeSpan, unit: i32) {
+        transition unit >= 0 {
+            true -> bucket(number, kind, node, omega_declaration_bucket(source, unit, name.start, name.end, number))
+            _ -> return
+        }
+    }
+    machine bucket(number: i32, kind: OmegaDeclarationKind, node: i32, id: i32) {
+        transition self.names.heads[id] {
+            0 -> remember(number, kind, node, id)
+            _ -> insert(number, kind, node, id)
+        }
+    }
+    machine remember(number: i32, kind: OmegaDeclarationKind, node: i32, id: i32) {
+        self.names.used[self.names.used_count] = id;
+        self.names.used_count = self.names.used_count + 1;
+        transition true { true -> insert(number, kind, node, id) }
+    }
+    machine insert(number: i32, kind: OmegaDeclarationKind, node: i32, id: i32) {
+        self.names.links[number * 4096 + node - 1] = self.names.heads[id];
+        self.names.heads[id] = node;
+        transition true { true -> row(number, kind, node - 1) }
+    }
+    machine ready() {
+        self.names.active = 1;
+    }
+}

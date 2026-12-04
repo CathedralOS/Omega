@@ -44,7 +44,7 @@ Each twin keeps the operation, the record and the construction shape identical a
 | const_name | [invalid_const_name/main.omg](invalid_const_name/main.omg) | `cannot prove requires contract for call echo from check_result: SCALE <= 5` |
 | other_state | [invalid_other_state/main.omg](invalid_other_state/main.omg) | `cannot prove requires contract for call hold from carry: scale <= 5` |
 | other_machine | [invalid_other_machine/main.omg](invalid_other_machine/main.omg) | `cannot prove requires contract for call consume from check_result: produce() <= 5` |
-| target_body | [invalid_target_body/main.omg](invalid_target_body/main.omg) | `cannot prove requires clause 1 of the called machine` and `main.omg:64:18` |
+| target_body | [invalid_target_body/main.omg](invalid_target_body/main.omg) | `cannot prove requires clause 1 of the called machine` and `main.omg:65:18` |
 
 Check a twin with `omega --check samples/cli/facts/call_result_bound_discharge/invalid_<place>/main.omg`.
 

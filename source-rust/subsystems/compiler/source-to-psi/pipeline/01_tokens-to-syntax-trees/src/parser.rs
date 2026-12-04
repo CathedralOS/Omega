@@ -14,14 +14,41 @@ use source_text::{SourceId, SourcePosition};
 use syntax_trees::{ParsedRootItems, ParsedSource, SyntaxTrees, item::Item};
 use tokens::TokenStream;
 
+// A nested grammar entry takes its own empty stack while the outer entry
+// owns the active one. Completed entries leave storage for the next entry
+// in this file; an error drops the unfinished frames with their local state.
+#[derive(Default)]
+pub(crate) struct FileContext<'tokens, 'source> {
+    qualifiers: token_input::file_qualifiers::FileQualifiers<'tokens>,
+    expression: std::cell::Cell<expressions::parse::Machine<'tokens, 'source>>,
+    types: std::cell::Cell<Vec<types::references::TypeFrame<'tokens, 'source>>>,
+    /// Whether the toolchain ships this file, when the caller knows. A
+    /// file known to be authored may not declare even a compiler-known
+    /// formula-less `proposition` (`propositions.rs`).
+    pub(crate) toolchain: Option<bool>,
+}
+
 pub fn parse_into(
     syntax_trees: &mut SyntaxTrees,
     source_id: SourceId,
     tokens: &TokenStream<'_>,
 ) -> Result<ParsedRootItems, ParseError> {
-    let qualifiers = token_input::file_qualifiers::FileQualifiers::default();
+    parse_file_items(syntax_trees, source_id, tokens, None)
+}
+
+fn parse_file_items(
+    syntax_trees: &mut SyntaxTrees,
+    source_id: SourceId,
+    tokens: &TokenStream<'_>,
+    toolchain: Option<bool>,
+) -> Result<ParsedRootItems, ParseError> {
+    let file = FileContext {
+        toolchain,
+        ..FileContext::default()
+    };
+    let qualifiers = &file.qualifiers;
     let mut input = Input::new(source_id, tokens, syntax_trees);
-    input.file_qualifiers = Some(&qualifiers);
+    input.file = Some(&file);
     let mut roots = ParsedRootItems::default();
     while !input.tokens.is_empty() {
         let (declaration, rest) = parse_item(syntax_trees, input)?;
@@ -54,7 +81,7 @@ pub fn parse_into(
         crate::declarations::imports::import_packed_contracts(syntax_trees, &mut roots, site);
     }
     crate::declarations::imports::check_file_aliases(syntax_trees, &roots, tokens.source_text())?;
-    crate::declarations::imports::mark_product_operand_imports(syntax_trees, &roots, &qualifiers);
+    crate::declarations::imports::mark_product_operand_imports(syntax_trees, &roots, qualifiers);
     Ok(roots)
 }
 
@@ -65,15 +92,24 @@ pub fn parse_file(
     lexed_source: &mut tokens::LexedSource,
 ) -> Result<ParsedSource, ParseError> {
     let path = std::mem::take(&mut lexed_source.path);
-    let root_items = parse_into(syntax_trees, lexed_source.source_id, &lexed_source.tokens)
-        .map_err(|mut error| {
-            let position = SourcePosition::of(
-                lexed_source.tokens.source_text(),
-                error.source_span.span.start,
-            );
-            error.location = Some((path.clone(), position));
-            error
-        })?;
+    // Every origin but the default, `User`, is a file the toolchain ships.
+    let toolchain = lexed_source
+        .origin
+        .map(|origin| origin != Default::default());
+    let root_items = parse_file_items(
+        syntax_trees,
+        lexed_source.source_id,
+        &lexed_source.tokens,
+        toolchain,
+    )
+    .map_err(|mut error| {
+        let position = SourcePosition::of(
+            lexed_source.tokens.source_text(),
+            error.source_span.span.start,
+        );
+        error.location = Some((path.clone(), position));
+        error
+    })?;
     Ok(ParsedSource {
         source_id: lexed_source.source_id,
         path,

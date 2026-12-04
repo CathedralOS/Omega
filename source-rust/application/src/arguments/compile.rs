@@ -29,6 +29,7 @@ pub(crate) struct CompileArguments {
     pub(crate) max_psi_output_bytes: Option<u64>,
     pub(crate) offline: bool,
     pub(crate) timings: bool,
+    pub(crate) timings_tsv: bool,
     pub(crate) report_file: Option<PathBuf>,
     pub(crate) installation_assumptions:
         Vec<installation_conditions::InstallationEnvironmentAssumption>,
@@ -39,14 +40,14 @@ pub(crate) struct CompileArguments {
 }
 
 pub(super) const USAGE: &str = concat!(
-    "usage: omega --check [--floor-only] [<root.omg>]\n       omega [--check] [--floor-only] [--verify] [--offline] [--timings] [--report-file <path>] [--bootstrap-assumptions <review-record>] [--interrupt-delivery-assumptions <review-record>] [--build-dir <dir>] [--build-input <path>]... [--optional-build-input <path>]... [--target <name>]... [--disable-optimization <ExactName>]... [--validator <ExactName>]... [--every-validator] <root.omg>\n       ",
+    "usage: omega --check [--floor-only] [<root.omg>]\n       omega [--check] [--floor-only] [--verify] [--offline] [--timings] [--timings-tsv] [--report-file <path>] [--bootstrap-assumptions <review-record>] [--interrupt-delivery-assumptions <review-record>] [--build-dir <dir>] [--build-input <path>]... [--optional-build-input <path>]... [--target <name>]... [--disable-optimization <ExactName>]... [--validator <ExactName>]... [--every-validator] <root.omg>\n       ",
     "omega build [--build-directories-readonly <host::/guest>]... [--build-directories-readwrite <host::/guest>]... [--allow Network] [--network-peer <ip:port> [--network-max-datagram <bytes>]] [--allow ProgramLaunch] [--program <logical-path> <executable> [--program-read <path>]... [--program-write <path>]... [--program-timeout <ms>]]... [--compare-tests] <root.omg>\n       omega --emit-psi <program.psi> [--max-psi-output-bytes <bytes>] [--target <name>]... <root.omg>\n       omega --trusted-artifact <manifest-id> [--max-psi-input-bytes <bytes>] [--target <name>] [--build-dir <dir>] <program.psi>\n       ",
     super::run::run_help!(synopsis),
     "\n       omega psi inspect --machine <qualified> [--target <name>] [--output <file>] <root.omg>\n       omega psi inspect --artifact <file> [--max-psi-input-bytes <bytes>] [--emit-observation-profile <new-file> | --verify-observation-profile <file>]\n       omega source parse [--] <file>\n       omega source rewrite <ExactRule>... [--check] <root.omg>\n       omega packages audit --kind <local|git> <locator> [--rev <rev>]\n       omega packages audit [--project <dir>] [--target <name>]... [--details] [--offline] [--build-input <path>]... [--optional-build-input <path>]...\n       omega packages install <source> [--rev <revision>] [--package <declared-name>] [--as <alias>] [--target <name>]... [--project <dir>] [--offline] [--build-input <path>]... [--optional-build-input <path>]...\n       omega packages update [package-or-alias...] [--to <revision>] [--target <name>]... [--project <dir>] [--offline] [--build-input <path>]... [--optional-build-input <path>]...\n       omega packages <install|update> --resume [--project <dir>] [--offline]\n       omega packages <install|update> --discard-review [--project <dir>] [--offline]\n       omega --version\n--compare-tests compares interpreted registered tests with their compiled executables.\nomega build <root.omg> evaluates the staged Build with the invocation's grants.\nThe version 4 compilation route, omega <root.omg>, consumes adjacent lock decisions when present.\n--floor-only requires --check. It restricts automatic proof discharge to the required automatic floor.\n--verify requires --check. Source checking re-verifies the captured package sources under their locked pins.\n--offline disables package source network acquisition for this invocation.\nrun and psi inspect do not support --offline.\nFor omega run, --target selects the target environment for interpretation.\n",
     super::run::run_help!(work_budget),
     "\n",
     super::run::run_help!(host_packages),
-    "\nsource rewrite is specified and not implemented by this compiler.\n--entry-ram initializes a borrowed scalar-record argument declared by the installed entry contract. Hosted ProgramEntry declares no such argument.\n--build-input and --optional-build-input select the exact root source inventory shared by Build and Product, relative to the source root.\nDirectories include their subtrees; required source files must be included explicitly.\n--bootstrap-assumptions and --interrupt-delivery-assumptions supply distinct exact-entry platform assumptions; neither proves physical truth.\n--report-file writes the produced compile report as a plain-text observation file at the named path.\n--validator runs one named stage-output check inside this compilation; repeat it for more. SelectedInstructionRewriteReplay checks producer repeatability, not independent rewrite correctness. --every-validator runs every applicable registered validator and reports the rest as inapplicable. Default compilation runs none.\n--verbose, with any command, lists every error a failure reports; by default each cause of errors prints once with how many more share it.",
+    "\nsource rewrite is specified and not implemented by this compiler.\n--entry-ram initializes a borrowed scalar-record argument declared by the installed entry contract. Hosted ProgramEntry declares no such argument.\n--build-input and --optional-build-input select the exact root source inventory shared by Build and Product, relative to the source root.\nDirectories include their subtrees; required source files must be included explicitly.\n--bootstrap-assumptions and --interrupt-delivery-assumptions supply distinct exact-entry platform assumptions; neither proves physical truth.\n--report-file writes the produced compile report as a plain-text observation file at the named path.\n--validator runs one named stage-output check inside this compilation; repeat it for more. SelectedInstructionRewriteReplay checks producer repeatability, not independent rewrite correctness. --every-validator runs every applicable registered validator and reports the rest as inapplicable. Default compilation runs none.\n--verbose lists every diagnostic in full. By default, long messages are shortened and each cause prints once with the number of other errors that share it.",
 );
 
 pub(super) fn parse_arguments(
@@ -67,6 +68,7 @@ pub(super) fn parse_arguments(
     let mut help = false;
     let mut offline = false;
     let mut timings = false;
+    let mut timings_tsv = false;
     let mut verify = false;
     let mut report_file = None;
     let mut bootstrap_assumptions = None;
@@ -113,6 +115,11 @@ pub(super) fn parse_arguments(
 
         if argument == "--timings" {
             super::set_flag(&mut timings, "--timings")?;
+            continue;
+        }
+
+        if argument == "--timings-tsv" {
+            super::set_flag(&mut timings_tsv, "--timings-tsv")?;
             continue;
         }
 
@@ -307,6 +314,7 @@ pub(super) fn parse_arguments(
             || verify
             || offline
             || timings
+            || timings_tsv
             || report_file.is_some()
             || build_inputs.is_some()
             || !build_directories.is_empty()
@@ -348,6 +356,7 @@ pub(super) fn parse_arguments(
         compare_tests,
         offline,
         timings,
+        timings_tsv,
         report_file,
         installation_assumptions: bootstrap_assumptions
             .unwrap_or_default()
@@ -437,5 +446,45 @@ mod tests {
                 "{invocation:?}: {error}"
             );
         }
+    }
+
+    #[test]
+    fn timings_tsv_parses_rejects_duplicates_and_rejects_saved_psi() {
+        let mut valid = Arguments::new(
+            ["--check", "--timings-tsv", "main.omg"]
+                .into_iter()
+                .map(OsString::from),
+        );
+        let parsed = parse_arguments(&mut valid).unwrap().unwrap();
+        assert!(parsed.timings_tsv);
+        assert!(!parsed.timings);
+
+        let mut duplicate = Arguments::new(
+            ["--timings-tsv", "--timings-tsv", "main.omg"]
+                .into_iter()
+                .map(OsString::from),
+        );
+        assert_eq!(
+            parse_arguments(&mut duplicate).err().as_deref(),
+            Some("duplicate --timings-tsv")
+        );
+
+        let manifest = "a".repeat(64);
+        let mut saved = Arguments::new(
+            [
+                "--trusted-artifact",
+                manifest.as_str(),
+                "--timings-tsv",
+                "product.psi",
+            ]
+            .into_iter()
+            .map(OsString::from),
+        );
+        assert!(
+            parse_arguments(&mut saved)
+                .err()
+                .unwrap()
+                .contains("saved Psi compilation accepts")
+        );
     }
 }

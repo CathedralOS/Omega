@@ -1,0 +1,7 @@
+machine copy_value(dst: @mutable u32, src: @u32) { $dst = $src; }
+machine main() -> u8 {
+    let mutable dst: u32 = 7;
+    let src: u32 = 42;
+    copy_value(@mutable dst, @dst);
+    match dst == 42u32 { true -> 42, _ -> 7 }
+}

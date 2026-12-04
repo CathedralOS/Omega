@@ -37,7 +37,7 @@ machine windows_evaluate(cell: Cell) -> bool crashes? Trap {
 
 machine posix_forward(cell: Cell) -> bool { posix_evaluate(cell) }
 
-machine windows_forward(cell: Cell) -> bool { windows_evaluate(cell) }
+machine windows_forward(cell: Cell) -> bool crashes? Trap { windows_evaluate(cell) }
 
 machine posix_main() crashes? Trap { demand(posix_forward(Cell { prefix: 1650614882, word: WORD, suffix: 1684300900 })); }
 

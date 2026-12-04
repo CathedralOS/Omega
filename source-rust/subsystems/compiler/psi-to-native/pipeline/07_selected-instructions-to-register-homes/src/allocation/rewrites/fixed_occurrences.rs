@@ -57,113 +57,127 @@ pub fn materialize_selected_fixed_occurrences(
     let row = environment
         .constraint(environment.selected_keys().copy_i64)
         .ok_or(FixedOccurrencesError::ConstraintMismatch)?;
-    let mut transformed = source.selected_plan().clone();
-    let function_count = transformed.functions.len();
-    for function_index in 0..function_count {
-        let function = &transformed.functions[function_index];
-        let operand_count = function
-            .blocks
-            .total_operand_count()
-            .ok_or(FixedOccurrencesError::IdentityOverflow)?;
-        let transport_count =
-            super::function_transports(function).ok_or(FixedOccurrencesError::IdentityOverflow)?;
-        let mut constrained_operand_bound = 0usize;
-        let mut tie_steps = 0usize;
-        for instruction in function.instructions().chain(
-            function
+    let base_plan = source.selected_plan();
+    let function_count = base_plan.functions.len();
+    let process_function =
+        |function_index: usize| -> Result<Option<Arc<SelectedFunction>>, FixedOccurrencesError> {
+            let function = &base_plan.functions[function_index];
+            let operand_count = function
                 .blocks
-                .iter()
-                .map(|block| selected_instructions::terminator_instruction(&block.terminator)),
-        ) {
-            let arity = instruction.operands.len();
-            if instruction
-                .operands
-                .iter()
-                .any(|operand| operand.fixed_view.is_some())
-            {
-                constrained_operand_bound = constrained_operand_bound
-                    .checked_add(arity)
+                .total_operand_count()
+                .ok_or(FixedOccurrencesError::IdentityOverflow)?;
+            let transport_count = super::function_transports(function)
+                .ok_or(FixedOccurrencesError::IdentityOverflow)?;
+            let mut constrained_operand_bound = 0usize;
+            let mut tie_steps = 0usize;
+            for instruction in function.instructions().chain(
+                function
+                    .blocks
+                    .iter()
+                    .map(|block| selected_instructions::terminator_instruction(&block.terminator)),
+            ) {
+                let arity = instruction.operands.len();
+                if instruction
+                    .operands
+                    .iter()
+                    .any(|operand| operand.fixed_view.is_some())
+                {
+                    constrained_operand_bound = constrained_operand_bound
+                        .checked_add(arity)
+                        .ok_or(FixedOccurrencesError::IdentityOverflow)?;
+                }
+                let ties = instruction
+                    .operands
+                    .iter()
+                    .filter(|operand| operand.tied_to.is_some())
+                    .count();
+                let step = arity
+                    .checked_mul(2)
+                    .and_then(|base| {
+                        base.checked_add(
+                            ties.checked_mul(arity)?
+                                .checked_mul(arity.checked_add(1)?)?
+                                .checked_mul(2)?,
+                        )
+                    })
+                    .ok_or(FixedOccurrencesError::IdentityOverflow)?;
+                tie_steps = tie_steps
+                    .checked_add(step)
                     .ok_or(FixedOccurrencesError::IdentityOverflow)?;
             }
-            let ties = instruction
-                .operands
-                .iter()
-                .filter(|operand| operand.tied_to.is_some())
-                .count();
-            let step = arity
-                .checked_mul(2)
-                .and_then(|base| {
-                    base.checked_add(
-                        ties.checked_mul(arity)?
-                            .checked_mul(arity.checked_add(1)?)?
-                            .checked_mul(2)?,
+            let register_depth =
+                usize::BITS as usize - constrained_operand_bound.max(1).leading_zeros() as usize;
+            let settlement_steps = function
+                .blocks
+                .len()
+                .checked_mul(function.boundary_settlements.len())
+                .ok_or(FixedOccurrencesError::IdentityOverflow)?;
+            let steps = super::function_scan(function)
+                .and_then(|scan| scan.checked_mul(10))
+                .and_then(|steps| {
+                    steps.checked_add(operand_count.checked_mul(register_depth.checked_add(16)?)?)
+                })
+                .and_then(|steps| {
+                    steps.checked_add(
+                        transport_count
+                            .checked_mul(register_depth.checked_mul(2)?.checked_add(4)?)?,
                     )
                 })
+                .and_then(|steps| {
+                    steps.checked_add(
+                        function
+                            .virtual_registers
+                            .len()
+                            .checked_mul(register_depth.checked_add(4)?)?,
+                    )
+                })
+                .and_then(|steps| {
+                    steps.checked_add(
+                        constrained_operand_bound
+                            .checked_mul(register_depth.checked_mul(4)?.checked_add(12)?)?,
+                    )
+                })
+                .and_then(|steps| steps.checked_add(tie_steps))
+                .and_then(|steps| steps.checked_add(settlement_steps))
+                .and_then(|steps| steps.checked_add(function_count))
                 .ok_or(FixedOccurrencesError::IdentityOverflow)?;
-            tie_steps = tie_steps
-                .checked_add(step)
+            let required_budget = super::required_rewrite_budget(base_plan, function, budget)
                 .ok_or(FixedOccurrencesError::IdentityOverflow)?;
+            let registers_len = function.virtual_registers.len();
+            super::charge_steps(
+                steps,
+                required_budget,
+                || FixedOccurrencesError::IdentityOverflow,
+                || FixedOccurrencesError::WorkBudgetExceeded {
+                    function: function_index,
+                    required: steps,
+                    limit: required_budget.validation_steps(),
+                    registers: registers_len,
+                    operands: operand_count,
+                    transports: transport_count,
+                    tie_steps,
+                    settlement_steps,
+                },
+            )?;
+            rewrite_function(function, row, constrained_operand_bound)
+        };
+    let updates: Vec<Result<Option<Arc<SelectedFunction>>, FixedOccurrencesError>> =
+        if function_count > 1 && worker_budget::current_workers() > 1 {
+            use rayon::prelude::*;
+            (0..function_count)
+                .into_par_iter()
+                .map(process_function)
+                .collect()
+        } else {
+            (0..function_count).map(process_function).collect()
+        };
+    let mut transformed = base_plan.clone();
+    for (function_index, update) in updates.into_iter().enumerate() {
+        if let Some(updated) = update? {
+            transformed
+                .functions
+                .replace_shared(function_index, updated);
         }
-        let register_depth =
-            usize::BITS as usize - constrained_operand_bound.max(1).leading_zeros() as usize;
-        let settlement_steps = function
-            .blocks
-            .len()
-            .checked_mul(function.boundary_settlements.len())
-            .ok_or(FixedOccurrencesError::IdentityOverflow)?;
-        let steps = super::function_scan(function)
-            .and_then(|scan| scan.checked_mul(10))
-            .and_then(|steps| {
-                steps.checked_add(operand_count.checked_mul(register_depth.checked_add(16)?)?)
-            })
-            .and_then(|steps| {
-                steps.checked_add(
-                    transport_count.checked_mul(register_depth.checked_mul(2)?.checked_add(4)?)?,
-                )
-            })
-            .and_then(|steps| {
-                steps.checked_add(
-                    function
-                        .virtual_registers
-                        .len()
-                        .checked_mul(register_depth.checked_add(4)?)?,
-                )
-            })
-            .and_then(|steps| {
-                steps.checked_add(
-                    constrained_operand_bound
-                        .checked_mul(register_depth.checked_mul(4)?.checked_add(12)?)?,
-                )
-            })
-            .and_then(|steps| steps.checked_add(tie_steps))
-            .and_then(|steps| steps.checked_add(settlement_steps))
-            .and_then(|steps| steps.checked_add(function_count))
-            .ok_or(FixedOccurrencesError::IdentityOverflow)?;
-        let required_budget =
-            super::required_rewrite_budget(source.selected_plan(), function, budget)
-                .ok_or(FixedOccurrencesError::IdentityOverflow)?;
-        let registers_len = function.virtual_registers.len();
-        super::charge_steps(
-            steps,
-            required_budget,
-            || FixedOccurrencesError::IdentityOverflow,
-            || FixedOccurrencesError::WorkBudgetExceeded {
-                function: function_index,
-                required: steps,
-                limit: required_budget.validation_steps(),
-                registers: registers_len,
-                operands: operand_count,
-                transports: transport_count,
-                tie_steps,
-                settlement_steps,
-            },
-        )?;
-        rewrite_function(
-            &mut transformed.functions,
-            function_index,
-            row,
-            constrained_operand_bound,
-        )?;
     }
     Ok(super::sealed!(
         ValidatedFixedOccurrences,
@@ -190,12 +204,10 @@ fn bounded_settlements(function: &SelectedFunction) -> Result<(), FixedOccurrenc
 }
 
 fn rewrite_function(
-    functions: &mut selected_instructions::SelectedFunctions,
-    function_index: usize,
+    function: &SelectedFunction,
     row: &RegisterInstructionConstraint,
     constrained_operand_bound: usize,
-) -> Result<(), FixedOccurrencesError> {
-    let function = &functions[function_index];
+) -> Result<Option<Arc<SelectedFunction>>, FixedOccurrencesError> {
     let mut next_register = super::runtime_spill::next_register_id(function)
         .ok_or(FixedOccurrencesError::IdentityOverflow)?;
     let mut next_instruction = super::runtime_spill::next_instruction_id(function)
@@ -218,7 +230,8 @@ fn rewrite_function(
                 }
             }
         }
-        return bounded_settlements(function);
+        bounded_settlements(function)?;
+        return Ok(None);
     }
     let occurrences = local_occurrence_registers(function)?;
     if occurrences
@@ -226,7 +239,8 @@ fn rewrite_function(
         .iter()
         .all(|register| register.instruction_local)
     {
-        return bounded_settlements(function);
+        bounded_settlements(function)?;
+        return Ok(None);
     }
     let mut prepared_instructions = occurrences.instructions.iter();
     let mut registers: Option<Vec<VirtualRegister>> = None;
@@ -353,22 +367,21 @@ fn rewrite_function(
         return Err(FixedOccurrencesError::SourceMismatch);
     }
     if !block_updates.is_empty() || !settlement_updates.is_empty() {
-        let function = functions
-            .get_mut(function_index)
-            .ok_or(FixedOccurrencesError::SourceMismatch)?;
+        let mut updated = function.clone();
         if let Some(regs) = registers {
-            function.virtual_registers = regs;
+            updated.virtual_registers = regs;
         }
         for (settlement_idx, new_pos) in settlement_updates {
-            function.boundary_settlements[settlement_idx].instruction_index = new_pos;
+            updated.boundary_settlements[settlement_idx].instruction_index = new_pos;
         }
         for (block_index, new_instructions, new_terminator) in block_updates {
-            function
+            updated
                 .blocks
                 .replace_block_contents(block_index, new_instructions, new_terminator);
         }
+        return Ok(Some(Arc::new(updated)));
     }
-    Ok(())
+    Ok(None)
 }
 
 fn materialize(
@@ -769,10 +782,12 @@ fn copy(
         row,
         input,
         output,
-        selected_instructions::SelectedInstructionProvenance {
-            operations: operations.to_vec(),
-            ..Default::default()
-        },
+        selected_instructions::SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                operations: operations.to_vec(),
+                ..Default::default()
+            },
+        ),
     );
     match register.origin {
         VirtualRegisterOrigin::InstructionResult { source_value, .. }

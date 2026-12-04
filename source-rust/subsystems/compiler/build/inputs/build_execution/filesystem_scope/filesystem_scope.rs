@@ -157,7 +157,7 @@ impl BuildMachineFilesystemScope {
                 bound_directory::BoundDirectory::bind(&self.source_root).map_err(|error| {
                     vec![
                         Diagnostic::error(format!(
-                            "could not bind admitted live Build Source: {error}"
+                            "could not bind Build source directory: {error}"
                         ))
                         .with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid),
                     ]
@@ -249,7 +249,7 @@ impl BuildMachineFilesystemScope {
         if let Some(existing) = &self.canonical_source_metadata {
             if existing != input.canonical_source_metadata() {
                 return Err(vec![Diagnostic::error(
-                    "captured build source input's canonical Source metadata does not match the binding's validated index",
+                    "internal compiler error: captured build source metadata does not match the validated index",
                 ).with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid)]);
             }
         } else {
@@ -294,7 +294,7 @@ impl BuildMachineFilesystemScope {
             if roster.len() >= REQUIRED_BUILD_OUTPUT_LIMIT {
                 return Err(
                     vec![Diagnostic::error(format!(
-                    "required build outputs exceed the {REQUIRED_BUILD_OUTPUT_LIMIT}-entry ceiling"
+                    "required build outputs exceed the limit of {REQUIRED_BUILD_OUTPUT_LIMIT} entries"
                 )).with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid)],
                 );
             }
@@ -302,7 +302,7 @@ impl BuildMachineFilesystemScope {
             {
                 return Err(vec![
                     Diagnostic::error(format!(
-                        "required build output name is not a canonical relative path: {name:?}"
+                        "required build output name must be a normalized relative path: {name:?}"
                     ))
                     .with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid),
                 ]);
@@ -352,8 +352,8 @@ impl BuildMachineFilesystemScope {
         self.delegated_filesystem.as_ref()
     }
 
-    /// Before Build entry, resolve the program's file grants against the same
-    /// Source and private Output that will serve the call at execution.
+    /// Checks a program's file grants against the Source and private Output
+    /// roots before the Build runs.
     pub fn admit_program_files(&self, read: &[Vec<u8>], write: &[Vec<u8>]) -> Result<(), String> {
         if read.is_empty() && write.is_empty() {
             return Ok(());
@@ -369,7 +369,7 @@ impl BuildMachineFilesystemScope {
             };
             if !present {
                 return Err(format!(
-                    "readable file `{}` is outside the activation's admitted Source",
+                    "file `{}` is outside the allowed Build source directory",
                     String::from_utf8_lossy(path)
                 ));
             }
@@ -453,7 +453,7 @@ impl BuildMachineFilesystemScope {
         let write_root = std::fs::canonicalize(&self.build_dir).map_err(|error| {
             vec![
                 Diagnostic::error(format!(
-                    "failed to re-resolve the admitted build write root `{}`: {error}",
+                    "failed to resolve build output directory `{}`: {error}",
                     self.build_dir.display()
                 ))
                 .with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid),
@@ -461,7 +461,7 @@ impl BuildMachineFilesystemScope {
         })?;
         if resolved_write_fence(&self.source_root).starts_with(&write_root) {
             return Err(vec![Diagnostic::error(format!(
-                "admitted build write root `{}` resolved onto the source root `{}` after admission — a racing alias replaced an ancestor",
+                "build output directory `{}` resolved to source root `{}` after setup; a parent directory changed",
                 self.build_dir.display(),
                 self.source_root.display()
             )).with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid)]);
@@ -583,7 +583,7 @@ impl BuildMachineFilesystemScope {
     pub(crate) fn ensure_canonical_source_metadata(&self) -> Result<(), Vec<Diagnostic>> {
         if self.canonical_source_metadata_required && self.canonical_source_metadata.is_none() {
             return Err(vec![Diagnostic::error(
-                "package-aware build filesystem access requires compiler-validated canonical Source metadata",
+                "internal compiler error: package-aware build filesystem access is missing validated source metadata",
             ).with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid)]);
         }
         Ok(())
@@ -596,12 +596,13 @@ impl BuildMachineFilesystemScope {
     ) -> Result<(), Vec<Diagnostic>> {
         for name in &self.required_outputs {
             if !completed.iter().any(|file| file.relative_path() == name) {
-                return Err(
-                    vec![Diagnostic::error(format!(
-                    "required build output `{}` of `{machine_name}` has no completed obligation",
-                    String::from_utf8_lossy(name)
-                )).with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid)],
-                );
+                return Err(vec![
+                    Diagnostic::error(format!(
+                        "required build output `{}` of `{machine_name}` was not produced",
+                        String::from_utf8_lossy(name)
+                    ))
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid),
+                ]);
             }
         }
         Ok(())
@@ -625,7 +626,7 @@ impl BuildMachineFilesystemScope {
     ) -> Vec<Diagnostic> {
         vec![
             Diagnostic::error(format!(
-                "build machine staging sponsor rejected `{}`: {error}",
+                "build staging rejected `{}`: {error}",
                 self.build_dir.display()
             ))
             .with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid),

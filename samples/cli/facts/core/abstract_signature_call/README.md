@@ -17,9 +17,12 @@ places.
 
 Every place copies that sentence and the same operation. The abstract signature
 `apply<machine Observe>(kept: bool) -> bool` carries the premise call
-`requires premise(kept);` beside its own callable contract; instantiating
-`apply<witness>` records that call's result and specializes the body to the
-selected `witness` body. The entry machine reads the record through
+`requires premise(kept);` beside its own callable contract. `witness`
+publishes `ensures result == true`, and `apply` authors
+`ensures Observe::ensures(kept, result)`, so instantiating `apply<witness>`
+substitutes the selected callback's published relation
+([callback result relations](../../../../../wiki/spec/language/effects.md#callback-result-relations)).
+The caller learns nothing from the selected body itself. The entry machine reads the record through
 `hold(direct)` (`requires direct == true`) and reaches `done()` (exit 0). The
 reject twin changes only `premise`'s own body from `true` to `false`, so the
 signature's premise is structurally false and the same call is refused. Only the

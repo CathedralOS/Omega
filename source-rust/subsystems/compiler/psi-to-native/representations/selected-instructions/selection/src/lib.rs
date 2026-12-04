@@ -48,6 +48,10 @@ impl SelectedInstructionBody {
         &self.parts.body
     }
 
+    pub fn instruction_count(&self) -> u64 {
+        self.parts.program.plan.instruction_count()
+    }
+
     pub fn into_parts(self) -> SelectedInstructionParts {
         self.parts
     }

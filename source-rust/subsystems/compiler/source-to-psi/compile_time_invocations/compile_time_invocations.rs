@@ -37,6 +37,7 @@ pub(crate) use calls::invocation_error;
 use crate::source_state::{TypedTrees, references::ComputationDependencyRows};
 use demanded_values::{DemandedValues, settle_in_demand_order};
 use diagnostics::{Diagnostic, DriverRefusalKind};
+use symbols::SymbolHandle;
 
 /// Evaluates everything `demand` asks of `program`.
 #[cfg(test)]
@@ -46,6 +47,67 @@ pub(crate) fn evaluate_demanded_values(
     accounting: &mut SourceCompletionAccounting,
 ) -> Result<EvaluatedValues, Vec<Diagnostic>> {
     evaluate_demanded_values_with_timings(program, demand, accounting, &mut Default::default())
+}
+
+/// A closed call can introduce a storage type that did not exist when its
+/// template's constants were evaluated. Settle only missing target layouts,
+/// using the same declaration closure, policy execution and accounting as the
+/// original demands. Give stage 04 the layout tables alone.
+pub(crate) fn evaluate_specialized_layouts(
+    program: &TypedTrees,
+    demand: &ValueDemand<'_>,
+    entries: &[(prepared_source::EntryApplication, SymbolHandle)],
+    accounting: &mut SourceCompletionAccounting,
+) -> Result<Option<crate::source_state::layout_storage::EvaluatedLayoutTables>, Vec<Diagnostic>> {
+    let mut scopes = demand.layout_scopes.to_vec();
+    for (application, closed) in entries {
+        let handle = application.in_source(program).ok_or_else(|| {
+            vec![
+                Diagnostic::error("specialized layout entry belongs to another source")
+                    .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
+            ]
+        })?;
+        let template = program
+            .expression_table
+            .static_machine_application(handle)
+            .registration_operation;
+        for scope in &mut scopes {
+            if scope.entry_declarations.contains(&template)
+                && !scope.entry_declarations.contains(closed)
+            {
+                scope.entry_declarations.push(*closed);
+            }
+        }
+    }
+    if !fixed_layouts::has_missing_closed_storage(program, &scopes) {
+        return Ok(None);
+    }
+    let dependencies = ComputationDependencyRows::of(program);
+    let checked = demanded_declarations(program, demand.compilation, &scopes, &dependencies)
+        .map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
+            ]
+        })?;
+    let mut layouts = fixed_layouts::Layouts::inventory(program, &scopes, &checked, &dependencies)?;
+    layouts.retain_missing_targets(program);
+    if layouts.len() == 0 {
+        return Ok(None);
+    }
+    let mut evaluated = program.clone();
+    settle_in_demand_order(
+        &mut evaluated,
+        demand,
+        &mut [&mut layouts],
+        dependencies,
+        None,
+        accounting,
+        &mut Default::default(),
+    )?;
+    Ok(Some(
+        crate::source_state::layout_storage::EvaluatedLayoutTables::from_evaluated(evaluated),
+    ))
 }
 
 pub(crate) fn evaluate_demanded_values_with_timings(

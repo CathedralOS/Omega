@@ -1,0 +1,5 @@
+machine positive(index:i32)->i32 requires index>0 {index}
+        machine check(index:i32,cutoff:i32)->i32 {
+            transition index>0 {true->positive(index),_->0}
+        }
+        machine main()->u8 {match check(42,0)==42 {true->42,_->7}}

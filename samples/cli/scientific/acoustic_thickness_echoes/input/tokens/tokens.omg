@@ -8,35 +8,35 @@ public machine read_token() -> |records|::Token
 reaches |process_authority|::StandardInput
 invokes |console|::Console
 blocks?
-crashes? Trap
+crashes? Trap terminates?
 {
-    transition { _ -> blocks? scan(0, 0) }
-    machine scan(value: i64 in |numeric_policy|::Saturating, digits: u64 in |numeric_policy|::Saturating) -> |records|::Token blocks? {
+    transition { _ -> blocks? scan(0 as + |numeric_policy|::Saturating, 0 as + |numeric_policy|::Saturating) }
+    machine scan(value: i64 in |numeric_policy|::Saturating, digits: u64 in |numeric_policy|::Saturating) -> |records|::Token blocks? terminates? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
-            |console|::ByteRead::Error -> (|records|::Token { value: 0, valid: false }),
+            |console|::ByteRead::Error -> (|records|::Token { value: 0 as + |numeric_policy|::Saturating, valid: false }),
             |console|::ByteRead::Eof -> finish(value, digits),
             |console|::ByteRead::Byte { value as byte } -> blocks? classify(value, digits, byte)
         }
     }
-    machine classify(value: i64 in |numeric_policy|::Saturating, digits: u64 in |numeric_policy|::Saturating, byte: i32) -> |records|::Token blocks? {
+    machine classify(value: i64 in |numeric_policy|::Saturating, digits: u64 in |numeric_policy|::Saturating, byte: i32) -> |records|::Token blocks? terminates? {
         transition {
             byte == 32 || byte == 10 || byte == 13 || byte == 9 -> blocks? space(value, digits),
             byte >= 48 && byte <= 57 && digits < 9 -> blocks? append(value, digits, byte),
-            _ -> (|records|::Token { value: 0, valid: false })
+            _ -> (|records|::Token { value: 0 as + |numeric_policy|::Saturating, valid: false })
         }
     }
-    machine space(value: i64 in |numeric_policy|::Saturating, digits: u64 in |numeric_policy|::Saturating) -> |records|::Token blocks? {
+    machine space(value: i64 in |numeric_policy|::Saturating, digits: u64 in |numeric_policy|::Saturating) -> |records|::Token blocks? terminates? {
         transition digits > 0 {
             true -> (|records|::Token { value: value, valid: true }),
             false -> blocks? scan(value, digits)
         }
     }
-    machine append(value: i64 in |numeric_policy|::Saturating, digits: u64 in |numeric_policy|::Saturating, byte: i32) -> |records|::Token blocks? {
+    machine append(value: i64 in |numeric_policy|::Saturating, digits: u64 in |numeric_policy|::Saturating, byte: i32) -> |records|::Token blocks? terminates? {
         let digit: i64 in |numeric_policy|::Saturating = (byte as i64 + |numeric_policy|::Saturating) - 48;
         transition { _ -> blocks? scan(value * 10 + digit, digits + 1) }
     }
-    machine finish(value: i64 in |numeric_policy|::Saturating, digits: u64 in |numeric_policy|::Saturating) -> |records|::Token {
+    machine finish(value: i64 in |numeric_policy|::Saturating, digits: u64 in |numeric_policy|::Saturating) -> |records|::Token terminates? {
         |records|::Token { value: value, valid: digits > 0 }
     }
 }
@@ -46,10 +46,10 @@ public machine at_end() -> bool
 reaches |process_authority|::StandardInput
 invokes |console|::Console
 blocks?
-crashes? Trap
+crashes? Trap terminates?
 {
     transition { _ -> blocks? scan() }
-    machine scan() -> bool blocks? {
+    machine scan() -> bool blocks? terminates? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Error -> false,
@@ -57,7 +57,7 @@ crashes? Trap
             |console|::ByteRead::Byte { value } -> blocks? whitespace(value)
         }
     }
-    machine whitespace(value: i32) -> bool blocks? {
+    machine whitespace(value: i32) -> bool blocks? terminates? {
         transition value == 32 || value == 10 || value == 13 || value == 9 {
             true -> blocks? scan(),
             false -> (false)

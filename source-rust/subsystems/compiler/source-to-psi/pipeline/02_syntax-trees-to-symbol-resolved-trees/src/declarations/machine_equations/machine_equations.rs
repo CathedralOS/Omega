@@ -506,13 +506,12 @@ pub(crate) fn complete(
     for &root in &completed_type_roots {
         super::generic_data::collect_type_positions(syntax, root, &mut positions, false);
     }
-    super::generic_data::materialize_type_roots(syntax, selection, &completed_type_roots)?;
-    if positions.iter().any(|reference| {
-        matches!(
-            syntax.type_references.type_reference(*reference),
-            TypeReferenceNode::Generic { .. }
-        )
-    }) {
+    // A completed argument follows the authored rule: only an application of
+    // a template with type equations becomes an instance. Materializing
+    // `Token<SEVEN>` here while the caller's own `Token<SEVEN>` stays an
+    // application would give one type two record identities.
+    super::generic_data::materialize_equation_applications(syntax, selection, positions.clone())?;
+    if !super::generic_data::equation_applications(syntax, selection, positions).is_empty() {
         return Err(vec![
             Diagnostic::error(
                 "machine equation type argument retains an unnormalized data application",

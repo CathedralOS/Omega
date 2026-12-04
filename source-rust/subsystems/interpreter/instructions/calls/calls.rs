@@ -11,6 +11,7 @@ pub(crate) mod boundary_calls;
 pub(crate) mod component_calls;
 pub(crate) mod component_contents;
 pub(crate) mod component_empty_arguments;
+mod component_references;
 pub(crate) mod component_scalar_arguments;
 pub(crate) mod frames;
 #[cfg(test)]
@@ -358,12 +359,8 @@ impl<'artifact> TerminalExecution<'artifact> {
                     )?;
                     let (binding, supplied) =
                         self.lifecycle_profile(plan, 0, &storage, &profile)?;
-                    let image = crate::storage::provider_storage::value_image::prepare(
-                        self,
-                        plan,
-                        value,
-                        layout_plans::ByteOrder::LittleEndian,
-                    )?;
+                    let image =
+                        crate::storage::provider_storage::value_image::prepare(self, plan, value)?;
                     let mut prepared = self.provider_storage.prepare_initial_image(
                         binding,
                         supplied,

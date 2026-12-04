@@ -1,0 +1,12 @@
+packed-level	exit	42
+forward	exit	42
+length	exit	7
+maximum	exit	7
+byte-index	exit	42
+inclusive-element	refuse	2
+wrong-index	refuse	2
+false-branch	refuse	2
+unjustified-successor	refuse	2
+signed-index	refuse	2
+narrowed-index	refuse	2
+different-slice	refuse	2

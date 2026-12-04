@@ -1,85 +1,81 @@
 # Build staging, dependency scopes, and capabilities
 
-Named decision: `staged-build-capability-attenuation`, settled 2026-10-28.
-
-This contract defines ordinary Omega build evaluation's checked stages,
-dependency scopes, delegated execution capabilities and product handoff. It does not
-introduce a second build language.
-API role names and schematic examples below do not establish wire compatibility.
+This page defines checked stages, dependency scopes, delegated execution
+capabilities, and product handoff for ordinary Omega Builds without adding a
+second build language. API role names and schematic examples here do not fix
+wire formats.
 
 ## Contract summary
 
 | Question | Required behavior |
 | --- | --- |
-| One builder or two? | One `Build`; scope and authority are enforced at individual operations. |
-| Build-only code? | The caller supplies Build libraries before entry. The running Build selects libraries for its product. |
-| Reference target code from a host build? | Existing designated product operands plus qualified, non-callable product descriptions; no general host import of target code. |
-| Filesystem? | Ordinary filesystem contracts with explicitly supplied backing; parents may delegate read-only, subtree, snapshot or copy-on-write views. |
-| Extra host access? | Actual invocation grants and independently accepted authority, never a build-only input registry or an import side effect. |
-| Build failure? | Checked local errors, linear required outputs, sticky explicit failure, and no final result set after interruption or failed checks. |
-| Artifact-only application? | One interpreted Build request, at least one completed artifact, and no executable root/provider selections. |
-| May a Build use code it wrote for the Product? | The next compilation can import that file. The current activation cannot execute it or inspect its unfinished executable. |
-
-Detailed rules below define these requirements. The comparison section
-explains why the compiler owns the boundaries but not application-specific work.
+| One builder or two? | One `Build`; individual operations enforce scope and authority. |
+| Build-only code? | The caller supplies Build libraries before entry; the running Build registers libraries for its product. |
+| Reference target code from a host build? | Designated product operands plus qualified non-callable product descriptions; no general host import of target code. |
+| Filesystem? | Ordinary filesystem contracts with explicit backing; parents may delegate read-only, subtree, snapshot, or copy-on-write views. |
+| Extra host access? | Explicit invocation grants and independently accepted authority—never a build-only input registry or import side effect. |
+| Build failure? | Checked local errors, linear required outputs, sticky explicit failure, and no new result set after interruption or failed checks. |
+| Artifact-only application? | One interpreted Build request, at least one completed artifact, and no executable root or provider selections. |
+| May a Build use code it wrote for the Product? | The next compilation may import that file; the current activation cannot execute it or inspect its unfinished executable. |
 
 ## Problem and scope
 
-A build should be able to import a third-party helper
-without granting application source access to that package, requiring it to run
-on the application's target, or giving it ambient access to the developer's
-machine. The helper should read explicit inputs, compute using ordinary Omega,
-and return data or write private staged artifacts.
+A Build should import a third-party helper without exposing that package to
+application source, compiling it for the application's target, or giving it
+ambient host access. The helper reads explicit inputs, computes in ordinary
+Omega, and returns data or writes private staged artifacts.
 
-Runtime reachability is not a substitute for a checked dependency boundary.
-A build-only library must not become product-nameable merely because acquisition
-loaded its source. A scoped real-host filesystem is not an isolated virtual input
-snapshot; transitional implementations must distinguish those modes.
+Runtime reachability never replaces a checked dependency boundary: a build-only
+library must not become product-nameable just because acquisition fetched it. A
+scoped real-host filesystem is not an isolated virtual snapshot; implementations
+must distinguish the two.
 
-Use one ordinary Build activation with:
+One ordinary Build activation combines four mechanisms:
 
-1. Separate library inputs for the Build program and dependency requests for its product.
-2. Caller-installed filesystem and other services under ordinary static or dynamic
-  selection. Being a root grants no authority; the invocation supplies backing.
-3. Explicit product-description selection without executing target code.
-4. Generic required output publication, including artifact-only builds, without
-   compiler knowledge of a package's artifact format or policy algorithms.
+1. Separate library inputs for the Build program and dependency requests for its
+   product.
+2. Caller-installed filesystem and service providers under ordinary static or
+   dynamic selection—being root grants no authority; the invocation supplies
+   backing.
+3. Explicit product-description selection without running target code.
+4. Generic required-output publication (including artifact-only builds) with no
+   compiler knowledge of package artifact formats or policy algorithms.
 
-A generator can write a file into its supplied filesystem for the next stage
-to import. Build helpers may use reflection when their own algorithms need it.
+Generators write files into their supplied filesystem for the next stage to
+import, and Build helpers may use reflection when their algorithms need it.
 
 ## Existing owners
 
-Extend these contracts rather than introduce parallel acquisition, evaluation,
-or evidence systems:
+Extend these existing contracts rather than adding parallel acquisition,
+evaluation, or evidence systems:
 
-- [Build declarations](declarations.md): root description, package identity,
-  product dependency requests and supplied Build libraries.
-- [Build execution](execution.md): admission before effects,
-  frozen Product source views, dependency build outputs, and observation custody.
+- [Build declarations](declarations.md): root role, package ID, product
+  dependency requests, and supplied Build libraries.
+- [Build execution](execution.md): admission before effects, frozen Product
+  source views, dependency build outputs, and observation custody.
 - [Modules](../language/modules.md) and
-  [package boundaries](../packages/boundaries.md): authored name selection,
-  public visibility, and carrying foreign types.
-- [Configuration](configuration.md): exact-target evaluation and
-  result identity.
+  [package boundaries](../packages/boundaries.md): authored names, public
+  visibility, and carrying foreign types.
+- [Configuration](configuration.md): exact-target evaluation and result ID.
 - [Package acceptance](../packages/acceptance.md): independently accepted
   policy, immutable dependencies, and separation from resolver authority.
-- [Component publication](component_publication.md): complete
-  component interfaces and installation requirements.
+- [Component publication](component_publication.md): complete component
+  interfaces and installation rules.
 
 ## Dependency declarations and binding
 
-The [staged package input contract](../packages/staged_inputs.md#from-source-to-the-next-stage)
-describes how a project's preparing stage supplies libraries to a successor
-Build and how an ordinary product registration differs. Stages use the same
-fixed-import and filesystem rules as other compilations.
+The
+[staged package input contract](../packages/staged_inputs.md#from-source-to-the-next-stage)
+explains how a preparing stage supplies libraries to a successor Build and how
+product registration differs. Stages obey the same fixed-import and filesystem
+rules as other compilations.
 
-The invoker supplies the external package bindings for the root Build. A parent
-supplies the bindings for each child Build when configuring the child's request.
-Each child gets its own scope. Supplying a library grants no host access and
-adds no library to the child's product. Local files use ordinary package-relative
-imports. External files use the package alias supplied for that Build. Given the
-binding `layout`, a helper can call the supplied library as soon as its Build starts.
+The invoker supplies external package bindings for the root Build, and each
+parent supplies bindings for its child Builds when configuring their requests.
+Every child gets its own scope: supplying a library grants no host access and
+adds nothing to the child's product. Local files use package-relative imports;
+external files use the alias supplied for that Build. Given alias `layout`, a
+helper can call that library immediately:
 
 ```omega
 use {layout}/api.omg as layout;
@@ -89,137 +85,119 @@ machine configure(builder: @mutable BuildPlan) {
 }
 ```
 
-Passing the builder to this helper delegates access to its plan. A generator
-that only reads a template and writes a file can receive those inputs and its
-output writer instead.
+Passing `builder` delegates plan access; a generator that only reads a template
+and writes a file can take just those inputs and its writer.
 
-`Build::dependency` registers a configured library for the product. The
-running Build may choose it conditionally. Registration fixes the source,
-alias and delegated context before the coordinator may schedule work. Its
-`DependencyRegistration` is a copyable immutable handle to that exact request
-in the current activation. A helper may borrow the handle for
-[validation](validation_subjects.md#buildvalidate). A copy identifies the same
-request and expires with the activation. Creating a description or copying its
-receipt grants no acquisition, host access or execution authority. Duplicate
-aliases within one purpose scope reject.
+`Build::dependency` registers a product library and may be called conditionally.
+Registration fixes source, alias, and delegated context before scheduling. Its
+`DependencyRegistration` is a copyable immutable handle to that request in this
+activation, borrowable for [validation](validation_subjects.md#buildvalidate),
+expiring with the activation. Creating a description or copying its receipt
+grants no acquisition, host access, or execution authority. Duplicate aliases in
+one purpose scope reject.
 
 ## Checked Build stages
 
-The compiler resolves a file-scoped `use` when it needs the alias to check
-the selected stage. It checks the entry, the helpers it calls, and their
-types and contracts against that stage's frozen inputs. A missing file or
-package binding needed by any of them is an error before the Build runs,
-even for a call behind a runtime condition. Selecting a successor schedules
-a separate compilation with its own inputs. The same rule applies to Build
-and Product checking, regardless of execution engine.
+The compiler resolves a file-scoped `use` when needed to check the selected
+stage, checking the entry, called helpers, and their types and contracts against
+that stage's frozen inputs. Any missing file or package binding fails before the
+Build runs—even inside a conditional branch. Selecting a successor schedules a
+separate compilation with its own inputs. Build and Product checking follow the
+same rule on every engine.
 
-For example, a shared source file can declare `use parser.omg as parser;`.
-If only the successor calls `|parser|::parse`, the preparing Build can run
-with `parser.omg` absent and generate it. At handoff the driver freezes the
-successor's source view. The successor resolves the alias there, including
-when it compiles the same shared file again. Calling `|parser|::parse` from
-the preparing Build would require the file before that Build's first write.
-For the end-of-build warning, see [module imports](../language/modules.md#names-and-imports).
+For example, if a shared file writes `use parser.omg as parser;` and only the
+successor calls `|parser|::parse`, the preparing Build can run while
+`parser.omg` is absent and generate it. At handoff, the driver freezes the
+successor's source view, where the successor resolves the alias even when
+recompiling the shared file. Calling `|parser|::parse` in the preparing Build
+would require `parser.omg` before any write. For the end-of-build warning, see
+[module imports](../language/modules.md#names-and-imports).
 
-A checked Build can suspend for ordinary work. Resuming preserves its program,
-live values, storage, borrows and pending obligations and runs each initializer
-once. A wake-up cannot add imports or trigger compilation of the remainder of
-the Build body. At return the driver joins outstanding product requests. A
-failure prevents successful publication. Earlier authorized external effects
-have no automatic rollback.
+A checked Build may suspend for ordinary work: resuming keeps its program, live
+values, storage, borrows, and pending obligations and runs each initializer
+once. Wake-up never adds imports or compiles more Build code. On return, the
+driver joins outstanding product requests; failure blocks publication, while
+earlier authorized external effects have no automatic rollback.
 
-Live replacement, where authorized, routes calls through an already declared
-[component requirement](component_publication.md#provider-slots-and-era-entry).
-It does not introduce an import or extend a Build's execution authority.
+Authorized live replacement routes through an existing
+[component requirement](component_publication.md#provider-slots-and-era-entry)
+without adding imports or widening Build authority.
 
-The build can be split across ordinary imported source files. Only the selected
-root declares its role and product dependencies; imported helpers do not become build
-roots or acquire declaration authority. Importing another package's build entry
-remains forbidden. Share ordinary public library code, not another activation's
-root or builder state.
+Builds may span multiple local source files, but only the selected root owns its
+role and product dependencies—imported helpers neither become build roots nor
+gain declaration authority. Importing another package's build entry stays
+forbidden; share ordinary public library code, not another activation's root or
+builder state.
 
 ## Two checked contexts
 
 | Occurrence | Selectable dependency code | Execution context |
 | --- | --- | --- |
-| Build entry and transitive helpers | Its package-local Build sources, core, and libraries supplied for this invocation | Admitted build evaluator on the host |
-| Product source and its generated source | Its package-local product sources, core, and its ordinary dependencies | Selected product target |
+| Build entry and transitive helpers | Package-local Build sources, core, and libraries supplied for this invocation | Admitted build evaluator on the host |
+| Product source and its generated source | Package-local product sources, core, and ordinary dependencies | Selected product target |
 
-Core's exact toolchain vocabulary is directly available. System is an ordinary
-package: a build-only system use requires a build dependency, a product use an
-ordinary dependency, and both uses require both edges. Import spelling does not
-grant an exception or host authority. A build dependency's ordinary dependencies
-are its library implementation dependencies in the host/build graph, not edges
-exported into the consuming product graph. Its own build dependencies belong to
-its separate build activation. Detect cycles across these role-specific build
-and artifact prerequisites; splitting scopes must not hide a scheduling cycle.
+Core's toolchain vocabulary is always available. System is an ordinary package:
+build-only use needs a build dependency, product use needs an ordinary
+dependency, and both need both edges—import spelling grants no exception or host
+authority. A build dependency's ordinary dependencies enter the host/build graph
+rather than the consuming product graph, while its own build dependencies belong
+to its separate build activation. Cycle detection spans all role-specific build
+and artifact prerequisites so splitting scopes cannot hide scheduling cycles.
 
-Source bytes may be acquired once, but checked instances, aliases, target
-selection, provider choices, generated bundles, and evaluation results cannot
-be shared merely because the bytes match. Reuse/admission keys bind package
-instance, purpose (build or product), host/evaluator and selected target facts,
-dependencies, inputs, and policy. Never reuse host-generated configuration or
-provider plans as target evidence. A helper may receive the intended product
-target as explicit data without being executed as target-native code.
+Source bytes may be fetched once, but checked instances, aliases, target
+choices, provider selections, generated bundles, and evaluation results never
+share identity just because bytes match. Reuse and admission keys bind package
+instance, purpose (build or product), host/evaluator and target facts,
+dependencies, inputs, and policy—never reusing host configuration or provider
+plans as target evidence. Helpers may receive the intended product target as
+data without running as target-native code.
 
-Here host means the admitted build execution profile, not a value
-inferred from the compiler process's OS. The product's targets are the
-compilation's realization set; the Build observes none of them
-([multi-target compilation](configuration.md#multi-target-compilation)). Build helper code and
-its own ordinary dependencies are checked for the execution profile. If a build
-helper needs its own build invocation, that invocation produces the helper for
-this execution profile; it does not receive the consuming application's target
-unless passed explicitly as input. Thus a macOS code generator for a Windows
-application must not select Windows filesystem implementations for itself.
+Here host means the admitted build execution profile, not the compiler process's
+OS. Product targets form the compilation's realization set, none of which the
+Build observes ([multi-target compilation](configuration.md#multi-target-compilation)).
+Build helpers and their ordinary dependencies check against the execution
+profile, and any build invocation a helper requires targets that profile rather
+than the consuming application's target unless passed explicitly—so a macOS
+generator for a Windows app never picks Windows filesystem implementations for
+itself.
 
-Model scheduling nodes as `(package instance, purpose, execution profile,
-requested product target, delegated execution context)`, omitting only
-coordinates that do not apply. The context includes exact selected provider
-implementations, granted backing/views, admitted source and filesystem
-observations, configuration and grant policy. Mutable object addresses and
-alias spellings are not durable context identities. Distinct delegated contexts
-may execute the same package separately; they do not have to agree on a global
-input map or share the union of their grants. A
-product node waits for its build output and product dependencies; a build node
-waits for its host helper libraries and captured input artifacts. A helper library
-uses its ordinary dependency edges in that host context, not its own build-only
-edges as public library imports. Reject cycles in the known prerequisite graph
-before running an affected node. Because requests are ordinary execution
-effects, package coordination may observe a new edge after an activation starts;
-it must reject any newly closed cycle before installing a binding and again at
-the mandatory final join. Build code cannot resolve a cycle through a static
-alias lookup, an implicit compiler call, or the current product's unfinished
-output.
+Model scheduling nodes as `(package instance, purpose, execution profile, requested product target, delegated execution context)`,
+omitting inapplicable coordinates. The context includes selected providers,
+granted backing/views, admitted source and filesystem observations,
+configuration, and grant policy—never mutable object addresses or alias
+spellings. Distinct delegated contexts may run the same package separately
+without sharing a global input map or unioning grants. Product nodes wait for
+their build output and product dependencies; build nodes wait for host helpers
+and captured inputs. Helper libraries use their ordinary dependencies in the
+host context rather than exposing build-only edges. Reject cycles in the known
+prerequisite graph before running affected nodes, and because requests are
+runtime effects, reject any newly closed cycle before installing a binding and
+again at the final join. Build code cannot break a cycle via static alias
+lookups, implicit compiler calls, or the current product's unfinished output.
 
-A local file imported in both contexts is checked separately against each
-context's dependencies and authority. This is not filename-based trust: naming
-a file `build_support.omg` grants nothing. A shared file importing a build-only
-alias rejects in the product context. Compiler-issued Build vocabulary must be
-nameable by authorized build helpers without leaking build authority into product
-code or confusing an application-owned type with the same name.
+Local files imported in both contexts check separately against each context's
+dependencies and authority—filenames like `build_support.omg` grant no trust,
+and a shared file importing a build-only alias fails in the product context.
+Compiler-issued Build types stay nameable by authorized build helpers without
+leaking build authority into product code or colliding with application types.
 
-Build-only packages remain part of build provenance and reproducibility. They
-do not automatically become runtime code, product-source imports, or runtime
-providers. Exporting generated source that refers to one still requires an
-ordinary product dependency. If generated bytes depend on a build library,
-their origin remains recorded even when the resulting program has no runtime
-dependency on that library.
+Build-only packages enter build provenance and reproducibility without becoming
+runtime code, product imports, or runtime providers. Generated source referring
+to one still needs an ordinary product dependency, and generated bytes keep
+their build-library origin even when the final program drops that runtime
+dependency.
 
-The invoker supplies Build libraries and the Build declares product libraries. A lock without
-dependency purposes must be regenerated from the current declarations. Separate
-build and product edges may use the same alias. Acquisitions can be reused
-after exact identity validation. A missing edge identifies the requesting
-occurrence, the scope and the declaration that would supply it.
+Invokers supply Build libraries and Builds declare product libraries; locks
+missing dependency purposes must be regenerated. Build and product edges may
+reuse aliases, and acquisitions reuse only after exact identity checks. Missing
+edges report the requesting site, scope, and supplying declaration.
 
 ## Selecting product declarations without executing them
 
-Build code must bind product entrypoints and providers, even though product-only
-code is not a host library. This requires direct compiler support at a small,
-explicit boundary. Ordinary imports, calls, and generic applications in build
-helpers always resolve in the build context. They never fall back to product
-names when lookup fails.
-
-Toolchain operations have designated product operands:
+Build code must bind product entries and providers even though product-only code
+is not a host library. Ordinary imports, calls, and generics in build helpers
+always resolve in the build context and never fall back to product names.
+Instead, a small set of toolchain ops take designated product operands:
 
 ```omega
 // Imports for the designated product operands in this example.
@@ -229,566 +207,492 @@ use main.omg as app;
 Build::bind(builder, |abi|::ProgramEntry, |app|::start);
 Build::bind_native::<WindowsAudioPlaybackIo::c_play_sound>(builder, windows_x86_64, native_locator);
 Build::select_provider::<|abi|::Console, TestConsole>(builder);
+Build::select_representation::<OpaqueHandle, LocalHandle>(builder);
+let allowed: [BoundaryServiceReference; 1] = [Build::service::<|abi|::Console>(builder)];
+Build::exclude_service::<|abi|::Network>(builder);
+Build::audit_service::<|abi|::Console>(builder);
 _ = builder.tests.group::<Tests::memory>();
 ```
 
-Only those declaration-reference operands are resolved in the product context,
-using the occurrence's package authority, exact target, and complete expected
-slot/requirement signature. The `bind_native` and `select_provider` operations themselves run
-as admitted Build operations. No product receiver, function body, initializer,
-or provider is executed. A user-defined same-named method or generic helper gets
-no special resolution. This extends the existing "selection is not invocation"
-rule, not general syntax quotation or an exception to ordinary call checking.
+Only those declaration-reference operands resolve in the product context, using
+the site's package authority, exact target, and expected slot/requirement
+signature. `bind_native`, `select_provider`, `select_representation`,
+`service`, `exclude_service`, and `audit_service` run as admitted Build ops
+without running any product receiver, body, initializer, or provider. In
+particular, `Build::service::<S>(builder)` carries the service declaration
+reference unresolved until the product's dependencies are admitted, so a single
+Build can register a dependency and list that dependency's own boundary service
+in its `max_reach` ceiling without a separate preparing stage. User-defined
+same-named helpers get no special resolution. This extends the
+"selection is not invocation" rule rather than adding syntax quotation or call
+exceptions.
 
-The requirement argument of `Build::bind_native` is an exact designated
-product reference; its target and locator are ordinary checked Build data.
-It records package-local intent for resolution against the completed checked
-product, not an ordinary import or a call into product source. Literal locator
-byte lengths are inferred. Product binding never installs a provider in the
-running Build activation. This accepted form replaces source `via` and
-per-symbol forwarding declarations under
-[foreign bindings](foreign_bindings.md#build-owned-native-binding).
+`Build::bind_native`'s requirement argument is a designated product reference,
+while its target and locator are ordinary Build data with inferred byte lengths.
+It records package-local intent against the finished checked product without
+importing or running product code or installing a Build-host provider
+([foreign bindings](foreign_bindings.md#build-owned-native-binding)).
 
-[Test-group registration](testing.md#registration-and-discovery) selects one exact
-product requirement. A test product selects providers for its requirements through
-ordinary `Build::select_provider`. The runner discovers checked local satisfiers,
-admits their separate execution authority, and invokes them.
-This adds no general private-symbol enumeration API to build helpers.
+[Test-group registration](testing.md#registration-and-discovery) selects one
+exact product requirement; test products choose providers via
+`Build::select_provider`, and the runner discovers checked local satisfiers,
+admits their execution authority, and invokes them—adding no private-symbol
+enumeration API to build helpers.
 
-For reusable build helpers, expose owned typed descriptions through the existing
-Build facet: `ProductEntryRef`, `ProductProviderRef`, and `ProductTypeSchema` are
-API vocabulary for distinct roles, not a single untyped compiler handle. A
-fallible query such as `builder.declarations.entry(path, slot)` resolves a logical
-product declaration path under the query author's visibility and product
-dependency scope. It binds one exact declaration/application and target or
-reports missing, inaccessible, ambiguous, or incompatible selection. Strings are
-locators, not authority or overload identity; signature checking selects or
-rejects rather than taking the first matching name. Reading a description does
-not run the selected declaration. Helpers should receive already selected
-descriptions, not the owner's entire selection capability.
+For reusable helpers, the Build facet exposes typed owned descriptions—
+`ProductEntryRef`, `ProductProviderRef`, and `ProductTypeSchema`—rather than one
+untyped handle. Fallible queries like `builder.declarations.entry(path, slot)`
+resolve a logical product path under the query author's visibility and product
+dependency scope, binding one exact declaration/application and target or
+reporting missing, inaccessible, ambiguous, or incompatible results. Strings are
+locators, not authority or overload IDs; signature checking selects or rejects
+rather than picking the first matching name. Reading a description runs nothing,
+and callers should pass already selected descriptions instead of their whole
+selection capability.
 
-Descriptions retain exact semantic identities and allowed operations, not raw
-compiler indices or native pointers. They cannot be invoked, converted into host
-types, used to fabricate a service grant, or supplied as ordinary static machine
-arguments. Product schemas may be inspected as data, but a host reflection query
-over a type does not become target-layout evaluation by accident. Geometry is
-available only from an already validated target layout; if layout depends on the
-build's unfinished selection, the query rejects as a phase dependency. Product
-identity and host type identity are not interchangeable even when names match.
+Descriptions hold exact semantic IDs and allowed ops—never raw compiler indices
+or native pointers—and cannot be called, converted to host types, used to forge
+service grants, or passed as static machine arguments. Product schemas can be
+inspected as data without turning host reflection into accidental target-layout
+evaluation: geometry requires an already validated target layout, rejecting as a
+phase dependency if it depends on this build's unfinished choices. Matching
+names never make product and host type IDs interchangeable.
 
-The query authority is lexical, as with semantic reflection. Passing Build to
-a foreign helper grants operational capabilities but not visibility into the
-caller's private declarations. An owner can select its own private entry and
-pass the resulting restricted reference for binding, just as it can pass a
-checked callable; the helper cannot enumerate sibling private declarations.
-Product-reference provenance binds author, purpose, admitted source checkpoint,
-target, and role. Final root/provider admission rechecks compatibility against
-the completed product without rediscovering a different declaration by name.
+Query authority is lexical, like reflection: passing Build to a foreign helper
+delegates operational methods, not visibility into the caller's private items.
+An owner can select its private entry and pass that restricted reference for
+binding without letting helpers enumerate sibling privates. Provenance binds
+author, purpose, source checkpoint, target, and role; final root/provider
+admission rechecks compatibility against the completed product without
+rediscovering by name.
 
-Use ordinary description data with compiler-established qualifications and
-declared role-specific operations, following the existing authority model.
-The spellings above are not three new language type categories. No qualifier
-can be established merely by deserializing fields or copying a semantic key.
-An owned description may be retained as descriptive data, but using it for a
-selection requires the matching live Build occurrence and target. The durable
-result stores exact selected identities, not an escaping build capability.
+These descriptions use ordinary data with compiler-established qualifications
+and role ops, not three new language type kinds. Deserializing fields or copying
+keys never mints a qualifier. Owned descriptions can be stored as data, while
+applying them requires the matching live Build occurrence and target; durable
+results keep selected IDs, never an escaping build capability.
 
-In a designated static product operand, resolve the written file import's
-root and logical filename in the product context. Selecting a host declaration
-through the same spelling elsewhere gives no access to its product counterpart. A helper package can select only product owners within its own
-authorized dependency scope and present in the supplied product frontier. It
-cannot use the consumer's aliases or private namespace merely by borrowing
-Build. Unbound helpers instead receive the owner's selected reference. This
-keeps cross-stage resolution explicit even when an alias denotes different
-packages in the build and product graphs.
+Designated static product operands resolve file-import roots and logical names
+in the product context—selecting a host item with the same spelling grants no
+product access. Helper packages can select only product owners in their own
+authorized dependency scope and the supplied product frontier; borrowing Build
+never grants access to the consumer's aliases or private items (unbound helpers
+receive the owner's selected reference instead). This keeps cross-stage lookup
+explicit even when one alias names different host and product packages.
 
-Only the frozen authored product frontier and already admitted dependency
-artifacts may be described during the build. Names introduced by this invocation's
-generated files cannot supply new code or declaration descriptions to the
-running Build. In the later compilation, a handwritten Product entry may
-import and call a generated machine from the frozen source view.
-Checking a signature needed by a query cannot depend on the query's own build
-result. Reject that cycle with the participating phases, not an empty schema.
-Final authority closure and executable admission still occur after generation;
-an early declaration description never claims the final component is complete.
+Queries see only the frozen authored product frontier and admitted dependency
+artifacts—files generated by this activation cannot supply new code or
+descriptions to the running Build, though handwritten Product files may import
+them in the next compilation. Reject any query whose signature depends on its
+own build result with the participating phases rather than an empty schema.
+Final authority closure and admission still run post-generation, so early
+descriptions never certify a complete component.
 
-This boundary is intentionally narrower than compiling all product code as a
-second host library, introducing `product::` as a general language namespace,
-or giving libraries access to a mutable compiler world. The compiler must own
-cross-stage identity and scope enforcement; libraries own algorithms over the
-returned data. Reflection and plugin frameworks cannot supply that identity
-without the compiler establishing it somewhere.
+This boundary stays narrower than compiling all product code as a second host
+library, adding a global `product::` namespace, or exposing mutable compiler
+state. The compiler owns cross-stage identity and scope enforcement; libraries
+own algorithms over returned data.
 
 ## Inputs and default filesystem
 
-The CLI or embedding application starts each Build with a selected filesystem
-implementation and a view for that activation. By default the view contains the
-exact read-only package snapshot and private, bounded writable storage. A
-parent can supply a different view when it registers a child. The child calls
-its ordinary filesystem library through the installed provider. Its entry takes
-only the mutable Build plan. Helpers can still take explicit views, readers or
-writers when they need narrower access.
+The CLI or embedding host starts each Build with a selected filesystem provider
+and view—by default, the exact read-only package snapshot plus private bounded
+writable storage. Parents may pass a different view when registering a child.
+Children call their ordinary filesystem library through the installed provider,
+and their Build entry takes only the mutable Build plan; helpers may still take
+narrower views, readers, or writers.
 
-The host binds the provider to that activation's backing before entry. Two
-concurrent Builds can call the same operation and read different bytes at the
-same path. A real host directory requires an actual grant from the caller.
-Neither a copied path nor an accepted package request opens the host filesystem.
+The host binds backing before entry, so concurrent Builds calling the same op
+can read different bytes at the same path. Real host directories require an
+explicit caller grant—neither copied paths nor accepted package requests open
+the host filesystem.
 
-The public library surface covers file reads/writes and streaming operations,
-directory listing/metadata and namespace operations; restricted subtrees,
-read-only views and snapshots; private or copy-on-write overlays and explicit
-mounts; and change inspection plus checked application/export of changes.
-The selected filesystem contract fixes supported behavior. An unavailable
-operation reports Unsupported rather than falling back to another provider.
-These are ordinary library responsibilities, not compiler-injected input and
-output object categories or another filesystem instruction language.
+The public library covers reads/writes, streaming, directory listing/metadata,
+namespace ops, restricted subtrees, read-only views/snapshots, private or
+copy-on-write overlays, mounts, change inspection, and checked apply/export.
+The selected contract fixes supported ops; unsupported ops return Unsupported
+rather than falling back. These are library features, not compiler-injected I/O
+object kinds or a second filesystem instruction language.
 
-The parent attenuates and supplies backing before the child's execution is
-admitted. A restricted provider may retain the same declared theoretical reach
-as a real one; that declaration does not create physical backing or host
-authority. Admission covers the entire executable closure, so a child cannot
-escape by importing another filesystem package, selecting an unprovided raw
-host implementation, fabricating a handle or obtaining the parent's builder.
-Live networking follows the same containment rule under the [Build network grant](#live-networking-in-a-build).
+Parents attenuate and attach backing before child admission. A restricted
+provider may declare the same abstract reach as a real one without gaining real
+backing or host authority. Admission covers the full executable closure, so
+children cannot escape by importing another filesystem package, picking an
+unprovided raw host provider, forging handles, or grabbing the parent's builder.
+Live networking obeys the same rule under
+[Build network grants](#live-networking-in-a-build).
 
-"Virtual filesystem" specifies observable isolation, not mandatory RAM storage.
-The implementation may use an in-memory tree or confined disk backing, provided
-paths, metadata, reads, writes, and failure behavior have the same contract.
-Unsupported access returns a checked error; a no-op filesystem must not report
-successful writes or fabricate empty files. Path traversal, implicit symlink following,
-host-handle fabrication, and concurrent host-path substitution must not escape
-the delegated views. Disk backing needs a race-safe implementation or an
-explicitly adequate isolation premise, not canonicalization alone.
+"Virtual filesystem" defines observable isolation, not mandatory RAM storage:
+implementations may use memory or confined disk as long as paths, metadata, I/O,
+and errors match the contract. Unsupported ops return checked errors—no-op
+filesystems must never report successful writes or invent empty files. Path
+traversal, implicit symlink following, and forged handles must never escape
+delegated views, and disk-backed providers must stay inside their grant even if
+host pathnames change mid-operation (with host isolation where needed).
 
-Package input membership comes from the exact captured source inventory; no
-implicit reads of parent directories or mutable host files are permitted. A
-secret included in that inventory is readable input, not protected by its name.
-Extra files are captured by the caller/sponsor before being exposed as immutable
-inputs. Bind their exact bytes and admitted metadata for this activation;
-reopening a changed host pathname cannot supply the same immutable input.
+Package inputs come from the captured source inventory with no implicit reads of
+parent folders or live host files; secrets included in that inventory are
+readable input, not hidden by name. Extra files are captured beforehand with
+pinned bytes and metadata—reopening a modified host path cannot supply the same
+immutable input.
 
-Code generators normally consume explicit bytes/views or a filesystem and a
-narrow writer through ordinary function arguments. They do not configure their
-package's Build activation through a consumer-specific hidden input registry.
-Compiler support retains dependency admission, source ownership, checked
-stages, resource accounting and publication; filesystem algorithms and
-attenuation/composition belong to ordinary libraries.
+Code generators take explicit bytes, views, or narrow writers as ordinary
+arguments rather than configuring Build via a hidden input registry. The
+compiler owns dependency admission, source ownership, checked stages, resource
+accounting, and publication; libraries own filesystem logic and attenuation.
 
-Copy-on-write overlays expose ordinary read-your-own-writes filesystem behavior
-without changing their base. A changeset names additions, modifications and
-deletions relative to its exact base/view. Applying it is a separate operation
-under the destination's authority, with path containment, permissions and
-explicit base/conflict checks; it is not an implicit host commit. Selecting
-the next stage's source view, publishing an artifact and exporting a file
-are separate actions. Failure can discard an unpublished overlay. Host effects
-already performed remain visible.
+Copy-on-write overlays provide read-your-own-writes without mutating their base.
+Changesets record additions, edits, and deletions relative to an exact base;
+applying them is a separate destination-authorized op checking containment,
+permissions, and conflicts, never an implicit host commit. Choosing the next
+stage's source view, publishing artifacts, and exporting files are separate
+actions; failure discards unpublished overlays while already-performed host
+effects remain visible.
 
-The following protocol is the deterministic snapshot/staging library profile,
-not a requirement that every filesystem impersonate that profile or expose
-Build-specific handles. Other selected backings report their actual supported
-contract and observations.
+The profile below defines deterministic snapshot/staging libraries—other
+backings need not mimic it and instead report their actual contract and
+observations.
 
 ### Snapshot and staging protocol
 
-Use exact logical UTF-8 relative paths with `/` separators, case-sensitive byte
-comparison, and no Unicode normalization. Empty interior components, `.`, `..`,
-absolute paths, backslashes, NUL, and drive-qualified spellings reject. The root
-is selected by a capability, not embedded in a string. Names that the host cannot
-capture losslessly reject capture; never silently rename or case-fold them. A
-disk-backed implementation must preserve logical distinctions independently of
-host path rules, or report inability to provide the requested snapshot before
-execution. Host checkout location and directory iteration order are unobservable.
+Paths are exact UTF-8 relative paths with `/` separators, case-sensitive byte
+comparison, and no Unicode normalization; empty interior segments, `.`, `..`,
+absolute paths, backslashes, NULs, and drive prefixes reject. Capabilities pick
+roots rather than path strings. Names that cannot be captured losslessly fail
+capture instead of silently renaming or case-folding; disk-backed snapshots must
+preserve logical distinctions regardless of host rules or refuse before
+execution. Host checkout paths and directory iteration order are unobservable.
 
 | Operation | Snapshot behavior | Private staging behavior |
 | --- | --- | --- |
 | `lookup` | Return exact entry kind or `NotFound`, without following a final symlink. | Same over the current private tree. |
-| `list` | Immediate children sorted by unsigned UTF-8 name bytes, with kinds; no implicit recursive walk. | A stable listing of the tree at that operation. |
-| `open` / read at byte offset | Regular files only; exact bytes, EOF at length, `InvalidRange` beyond length or on overflow. | Sealed files can be read through immutable views. |
-| `metadata` | Kind and byte length for regular files; link-target byte length for links. No timestamp, inode, uid, ACL, host mode, or device identity. | Same logical metadata; no host clock or allocator address. |
-| `read_link` | Exact captured target bytes, inert data. | Link creation is unsupported in the first staging protocol. |
-| `create` / write / seal | `Denied`; no source mutation. | Exclusive fresh file, one writer, bounded append, then immutable bytes. Existing paths and open-reader/writer conflicts reject. |
-| `mkdir` | `Denied`. | Explicit directory creation; an existing directory is an idempotent success, a file collision is an error. |
+| `list` | Immediate children sorted by unsigned UTF-8 name bytes, with kinds; no recursive walk. | Stable listing of the tree at that call. |
+| `open` / read at byte offset | Regular files only; exact bytes, EOF at length, `InvalidRange` past length or on overflow. | Sealed files open as immutable views. |
+| `metadata` | Kind and byte length for files; target byte length for links. No timestamps, inodes, uids, ACLs, host modes, or device IDs. | Same logical metadata; no host clock or allocator address. |
+| `read_link` | Exact captured target bytes as inert data. | Link creation unsupported in default staging. |
+| `create` / write / seal | `Denied`; no source mutation. | Exclusive fresh file, single writer, bounded append, then immutable bytes; existing paths and open-handle conflicts reject. |
+| `mkdir` | `Denied`. | Explicit directory creation; existing directories succeed idempotently, file collisions error. |
 
-File reads take an unsigned offset and requested length. They return exactly
-`min(requested, file_length - offset)` bytes; offset equal to length returns EOF,
-offset beyond length returns `InvalidRange`, and zero requested length returns
-empty bytes only for an otherwise valid offset. No host short-read or timestamp
-observation changes this result. Directory metadata has only its kind; child
-count comes from a complete bounded listing, not a fabricated byte length.
-Staging paths are visible as files during writing but cannot be opened for reading
-until sealing; such an attempt returns `InvalidState`, not `NotFound`.
+Reads take unsigned offset and length, returning `min(requested, file_length - offset)`
+bytes: offset at length yields EOF, past length yields `InvalidRange`, and zero
+length yields empty bytes only at valid offsets—unaffected by host short reads
+or timestamps. Directory metadata carries only kind; child counts come from
+bounded listings, never fabricated byte lengths. Unsealed staging files appear
+as files but reject `open` with `InvalidState`, not `NotFound`.
 
-No operation traverses a symlink implicitly, including an intermediate path
-component. A package helper may resolve a relative link target as data and request
-another operation under the same capability; an outside target still cannot
-escape. Hard links in captured source have independent immutable file views;
-there is no observable host inode alias. Sockets, devices, FIFOs, and other live
-special files cannot be captured as readable source files. No cwd, environment,
-locale, wall clock, random host seed, file locks, mmap, process launch, or network
-operation is in this default protocol. An adapter must report unsupported
-operations rather than supply fake timestamps or successful no-op I/O.
+No operation traverses symlinks implicitly (including intermediate components);
+helpers may inspect relative targets as data and issue new calls under the same
+capability without escaping. Captured hard links appear as independent immutable
+files with no shared host inode. Live special files (sockets, devices, FIFOs)
+cannot be captured as readable source. This default protocol excludes cwd, env,
+locale, wall clocks, host RNG seeds, file locks, mmap, process launch, and
+networking—adapters must report unsupported ops rather than faking timestamps or
+no-op I/O.
 
-Core errors are explicit `InvalidPath`, `NotFound`, `WrongKind`, `AlreadyExists`,
-`Denied`, `SymlinkTraversal`, `InvalidRange`, `InvalidState`, and `Unsupported` outcomes with the
-operation and logical path. These are required semantic cases, not assigned wire
-numbers. Resource exhaustion interrupts the activation unsuccessfully; code
-cannot catch it and manufacture a different successful artifact based on host
-storage pressure. Unexpected backing-store failure is an executor failure, not
-`NotFound`, EOF, or a cacheable successful observation. Reads of a denied path
-need not reveal whether a host object exists outside the capability.
+Core errors are `InvalidPath`, `NotFound`, `WrongKind`, `AlreadyExists`,
+`Denied`, `SymlinkTraversal`, `InvalidRange`, `InvalidState`, and `Unsupported`
+with operation and logical path (semantic cases, not wire numbers). Resource
+exhaustion aborts the activation unsuccessfully so code cannot catch it and vary
+outputs by host memory pressure. Backing-store failures are executor failures,
+never `NotFound`, EOF, or cacheable observations. Denied reads need not reveal
+whether outside host objects exist.
 
-Limits cover input/output bytes, file count, path bytes, traversal work, diagnostics,
-temporary storage, and computation; immutable read repetition does not replenish
-the sponsor's work budget. Checked append overflow refuses before mutation. Sealing
-requires consuming the sole writer and retaining its exact bytes. Sealed files
-cannot be reopened for writing, renamed, removed, or replaced in that occurrence.
-There are no hard-link or overwrite operations in the initial staging protocol.
-A helper may abandon scratch by releasing its custody, but a completed output
-retains the immutable blob independently until result disposition. Parallel helper
-work requires disjoint writer custody and deterministic publication; no general
-concurrent filesystem is required for this first protocol.
+Limits cap input/output bytes, file count, path bytes, traversal work,
+diagnostics, temp storage, and computation (re-reading immutable files still
+spends sponsor work budget). Append overflow rejects before writing. Sealing
+consumes the sole writer and freezes its bytes—sealed files cannot reopen for
+write, rename, delete, or overwrite, and default staging has no hard links or
+overwrites. Helpers can drop scratch custody, while completed outputs keep their
+immutable blobs independently until disposition. Parallel helpers need disjoint
+writer custody and deterministic publication.
 
-Source capture happens before authored build execution. The resolver's immutable
-package inventory supplies dependency inputs. A local root's capture uses an
-explicit invocation inventory of files/subtrees; it does not implicitly expose
-the entire working directory. Source inventory retains the
-[project-control exclusions](../packages/locks.md#source-and-control-state);
-acceptance state is loaded independently, not obtained by a build's source read.
-A user-selected subtree includes its admitted contents,
-including any secrets there: ignore conventions are not a security boundary.
-Already-required source files must be included. Other assets are listed by exact
-path or explicit subtree, not by running a dependency's scanner with host authority.
-Directory membership, missing declared inputs, and link bytes are committed as
-well as file content. A required capture entry that is absent fails capture;
-an explicitly optional entry records absence in the inventory. Capture must
-return a coherent immutable tree or fail; files changing while being copied
-cannot produce a falsely attributed snapshot. Tools may construct a capture
-request under user authority, but downloaded build code cannot widen it.
+Source capture runs before authored Build code: immutable resolver inventories
+feed dependencies, while local roots use an explicit invocation inventory
+instead of exposing the whole working directory. Inventories keep
+[project-control exclusions](../packages/locks.md#source-and-control-state), and
+acceptance state loads separately. Selected subtrees include every admitted file
+(including secrets—ignore files are not security boundaries). Required source
+files must be included; extra assets list exact paths or subtrees rather than
+running dependency scanners with host authority. Inventories commit directory
+membership, missing declared inputs, link bytes, and file bytes: absent required
+entries fail capture, optional entries record absence, and concurrent file edits
+fail capture rather than producing a misattributed snapshot. Tools may assemble
+capture requests under user authority, while downloaded build code cannot widen
+them.
 
 ### Delegated files and configuration
 
-Extra files or configuration are passed as ordinary values or explicit
-filesystem capabilities from an authorized caller. They do not require a second
-public BuildInputs/BuildSource registry. Capture and exact inventory retention
-remain internal owners of reproducible filesystem observations, not authoring
-APIs that turn strings into host access. A missing file or denied operation has
-the selected filesystem's checked result; no fallback grants a broader root.
+Pass extra files or configuration as ordinary values or explicit filesystem
+capabilities—no public BuildInputs/BuildSource registry is needed. Capture and
+exact inventory retention stay internal to reproducible observations rather than
+string-to-host-access APIs. Missing files and denied calls return the selected
+filesystem's checked error with no broader fallback.
 
 ### Supplying a filesystem to a child Build
 
-To give one child a filesystem, the parent configures its dependency
-description with `|dependency|::with_filesystem`, then passes the description
-to `Build::dependency`. The registration retains the selected implementation
-and its backing. The driver installs that pair for the child before entering its
-[Build machine](declarations.md#project-role). A missing or incompatible
-required binding prevents entry. This preserves the ownership and isolation
-of the `per-child-filesystem-grant` decision.
+A parent attaches a child filesystem with `|dependency|::with_filesystem` before
+calling `Build::dependency`. The registration stores the implementation and
+backing, which the driver installs before entering the child's
+[Build machine](declarations.md#project-role); missing or incompatible bindings
+block entry.
 
-A child that uses the filesystem gets the [default view](#inputs-and-default-filesystem)
-when the parent supplies no override. An explicit view replaces that default
-in full, including its writable mounts. The parent
-chooses which files and mounts it exposes and which operations it permits.
-Siblings retain their own views. The compiler can still read the child's
-package to compile its source. Editing the child's mutable Build plan cannot
-change the filesystem grant under which that Build runs.
+Without an override, children get the [default view](#inputs-and-default-filesystem);
+an explicit view replaces that default completely, including writable mounts,
+leaving siblings with their own views. The compiler can still read the child's
+package source, and editing the child's mutable Build plan never changes its
+filesystem grant.
 
-The parent can move an owned view into the registration. The registration then
-owns it for the child's use, even after the registering helper returns.
-A view may borrow backing when the checker can prove that backing outlives
-every use by the child. The [ordinary borrow rules](../language/ownership.md#borrows-and-aliases)
-apply for the duration of the loan. This applies to a view over a live host directory as well as one
-over memory. All uses must still fit the parent's grant.
-
-A child may still be running when its parent's Build entry returns. The driver
-joins outstanding dependency work at that point. Returning from the helper
-alone cannot end a child's borrow. A helper can transfer a memory filesystem
-it created locally. The checker rejects lending that local to a child that
-can outlive the helper.
+Parents can move an owned view into registration so the child keeps it after the
+registering helper returns, or borrow backing (live host directory or memory)
+when the checker proves it outlives every child use under
+[ordinary borrow rules](../language/ownership.md#borrows-and-aliases) and the
+parent's grant. Because children may still run when the parent's Build entry
+returns (where the driver joins pending work), returning from a helper cannot
+end a child's borrow: helpers may move locally created memory filesystems, while
+lending a local that the child can outlive rejects.
 
 ### Build sandbox bindings
 
-The stock Build sandbox is an execution environment. The toolchain package
-`omega::build` supplies its Build operations. A library used in both checked
-contexts can import the shared stream contracts from
-`{omega}/language/core/sandbox/streams.omg`. The interpreted activation alone
-supplies the sandbox stream backing. For example, a
-filesystem provider can forward a read to the sandbox file service, and a
-console provider can forward output to the activation's bounded diagnostic
-sink. The host may also bind the exact required service directly. The host interface can be used independently of the optional system library.
+The stock Build sandbox is an execution environment backed by `omega::build` for
+Build ops and `{omega}/language/core/sandbox/streams.omg` for shared stream
+contracts usable in both contexts. Only the interpreted activation backs sandbox
+streams (for example, forwarding filesystem reads to the sandbox file service
+and console writes to the bounded diagnostic sink), or hosts may bind required
+services directly without the optional system library.
 
-The provider's package selects its sandbox adapter through ordinary Build
-provider selection when that package is built for this environment. The
-caller supplies the backing when the selected code runs.
+Each provider package selects its sandbox adapter via ordinary Build provider
+selection when built for this environment, and the caller supplies backing at
+run time.
 
-Before entry, the driver installs each required host binding with its admitted
-backing and limits for this activation. Psi dispatches by the exact selected
-requirement and contract. A package with a matching operation name acquires
-no binding. A missing adapter or grant rejects the demand before execution.
-The Build sandbox can run on any supported host through these adapters.
-Explicitly OS-targeted programs retain their [selected ABI](embedding.md#target-environments-and-execution-engines).
-A Build's own `Build::select_provider` configures its product. Editing that
-plan cannot install a host service into the running Build.
+Before entry, the driver installs required host bindings with admitted backing
+and limits. Psi dispatches by exact requirement and contract—matching operation
+names grant no binding, and missing adapters or grants reject before execution.
+These adapters let the Build sandbox run on any supported host, while
+OS-targeted programs keep their
+[selected ABI](embedding.md#target-environments-and-execution-engines). A
+Build's `Build::select_provider` configures its product and never installs a
+host service into the running Build.
 
 ### Providers for an interpreted successor
 
-When a plan selects a [successor Build entry](declarations.md#project-role),
-`Build::select_provider::<R, Impl>(build, interpreter)` selects the
-implementation of the exact requirement in that successor. Both designated
-operands resolve against the successor's product declarations and registered
-packages. Ordinary calls and imports used to execute the preparing Build
-must already resolve in its own checked context.
+When a plan picks a [successor Build entry](declarations.md#project-role),
+`Build::select_provider::<R, Impl>(build, interpreter)` chooses the successor's
+implementation of `R`, resolving both operands in the successor's product
+declarations and registered packages (the preparing Build's own calls and
+imports must already resolve in its own context).
 
-All calls to the same static requirement in one program use its resolved
-provider, including calls through generated files and imported helpers.
-Selection applies to the immediate product and target. Forwarding a package
-to a further stage preserves the package identity. That stage's product
-resolves its own provider from explicit selections or admitted target defaults.
-To carry a particular override onward, select it again for that product.
-The [ordinary supply rules](provider_selection.md) govern conflicts.
+Every call to that static requirement in one program uses the resolved provider,
+including calls in generated files and imported helpers. Selections apply to the
+immediate product and target: forwarding a package to a later stage preserves
+package identity, while that later product resolves its own providers unless the
+override is selected again. [Ordinary supply rules](provider_selection.md)
+govern conflicts.
 
-The first entry obeys the same admission rule. The CLI or embedding host
-supplies its invocation inputs. An admitted package can supply an
-interpreter-target default. A program that uses the optional console package
-therefore needs a complete compatible provider and admitted backing for its
-reachable operations. A host need only supply the bounded diagnostic sink
-for a program that reaches output alone. Selecting an adapter grants no host
-authority. Report the stage, requirement and missing provider, backing or
-grant before any code in that stage runs.
-
-Acceptance uses one generated `announce` helper calling `Console::write_line`.
-Check the helper in an interpreted configuration stage and again in the native
-editor. Observe the first message in the stage's diagnostic sink and the
-second on the editor's standard output. In separate negative cases remove
-all interpreter provider supply, or retain the adapter and withhold its
-required sink or grant. Each fails before the configuration entry executes.
-[Complete example](../../language_guide/packages.md#using-the-same-console-in-a-build-and-an-application)
+The first entry obeys the same admission rule: the CLI or embedding host
+supplies inputs, and admitted packages may provide interpreter-target defaults.
+Using the optional console package therefore requires a compatible provider and
+admitted backing for reachable ops (only the bounded diagnostic sink is needed
+for output-only code); picking an adapter grants no host authority. Report
+stage, requirement, and missing provider, backing, or grant before running any
+code in that stage. See
+[the language guide](../../language_guide/packages.md#using-the-same-console-in-a-build-and-an-application)
+for a complete example sharing `Console::write_line` across an interpreted
+configuration stage and a native application.
 
 ### Live networking in a Build
 
-`omega build` starts with live networking disabled. The caller can raise the
-root Build's ceiling with `omega build --allow Network root/build.omg`. An
-embedding host can set the same ceiling. The host must still supply a compatible
-live provider within that ceiling, and downloaded code's restricted requests
-must pass [project acceptance](../packages/acceptance.md#restricted-build-acceptance).
-Resolver credentials and product runtime permissions belong to their own
-contexts.
+`omega build` disables live networking by default. Callers raise the root
+Build's ceiling with `omega build --allow Network root/build.omg` (or via an
+embedding host), while the host must still supply a live provider within that
+ceiling and downloaded code must pass
+[project acceptance](../packages/acceptance.md#restricted-build-acceptance).
+Resolver credentials and product runtime permissions stay separate.
 
-The compiler checks the ordinary [network reach atoms](platform_services.md#network-reach).
-Networking libraries implement transports and protocols. A recorded provider
-can satisfy the same typed operation offline. Its logical reach remains
-visible, while admission checks its selected implementation and actual backing
-for live effects. The Build entry follows ordinary [reach inference and explicit
-ceilings](../language/effects.md#declarations). Each boundary requirement
-declares its contract.
+The compiler checks ordinary [network reach atoms](platform_services.md#network-reach)
+under [reach inference and ceilings](../language/effects.md#declarations).
+Networking libraries implement transports and protocols; recorded providers can
+satisfy the same typed ops offline (keeping logical reach visible while
+admission inspects actual backing for live effects).
 
-Dependency registration defaults to offline. `Build::dependency(build, source)`
-registers it with that default. `Build::dependency(build, source,
-Networking::Inherit)` gives just that child access to the parent's network
-grant, with the same backing and limits. Both forms also accept a configured
-dependency description so the parent can supply a filesystem view in the same
-registration. Inheriting from an offline parent leaves the child offline.
-Delegating the grant contributes no network reach to the parent. Package
-retrieval still uses the resolver’s separate authority. Ordinary helper calls run in the
-current activation. A grandchild requires another explicit delegation.
+Dependency registration defaults to offline (`Build::dependency(build, source)`).
+`Build::dependency(build, source, Networking::Inherit)` delegates the parent's
+network grant (same backing and limits) to that child alone, and both forms
+accept configured dependency descriptions to supply filesystem views too.
+Inheriting from an offline parent leaves the child offline, delegating adds no
+network reach to the parent, resolver authority stays separate, ordinary helpers
+run in the current activation, and grandchildren need fresh delegation.
 
-If the selected code requires live networking and the backing, grant or
-acceptance is missing, the driver refuses that activation before entry and
-identifies the requesting dependency and call path. The caller can audit that
-request or fetch the needed bytes in an authorized earlier stage and give the
-offline child a file. The staged handoff needs no live socket.
+If selected code demands live networking without backing, grant, or acceptance,
+the driver refuses entry and reports the requesting dependency and call path.
+Callers can audit that request or fetch bytes in an earlier authorized stage and
+hand the offline child a file without live sockets.
 
 ## Execution contexts and reuse
 
-Two consumers can prepare the same source package under different backing,
-provider selections or configuration. They receive distinct execution contexts;
-neither must adopt the other's input map, and coordination never unions their
-authority. Source acquisition and compiled code may be shared only where their
-actual checked identities permit it. Build results, generated code and effects
-are not shared merely because package bytes or aliases match. Joining produced
-variants still requires compatible exact product identities; separate execution
-does not authorize merging contradictory generated declarations. Build
-execution results are not persisted or recovered through compiler caches under
-[compiler storage](compiler_storage.md); requested outputs remain governed by
-their ordinary publication and later-input rules.
+Two consumers may prepare one package under different backing, providers, or
+configuration in distinct execution contexts—never sharing an input map or
+unioning grants. Source acquisition and compiled code share only where checked
+identities match; build results, generated code, and effects never share just
+because package bytes or aliases match. Joining variants still requires
+compatible exact product IDs (separate runs cannot merge conflicting generated
+declarations). Build execution results are not cached across runs under
+[compiler storage](compiler_storage.md); outputs follow ordinary publication and
+later-input rules.
 
-Before reusing an execution result, prove applicability to the exact code,
-purpose, execution profile, configuration, selected providers, actual backing
-grants, source inventory, filesystem observations and accepted policy. The
-conservative implementation commits the complete delegated immutable view and
-logical metadata profile, including negative lookups and directory membership.
-Content-identical immutable snapshots may share bytes without sharing grants,
-writer custody or live activation identities. A library-supplied changeset or
-hash alone is not an authority or replay receipt. Product reuse is not evidence
-that the Build ran again and cannot silently omit required observable effects.
-Materializing reused files or applying retained changes still requires the
-destination's actual authority and the selected conflict/failure contract.
+Before reusing an execution result, verify exact match on code, purpose,
+execution profile, configuration, providers, backing grants, source inventory,
+filesystem observations, and accepted policy. Conservatively commit the complete
+delegated immutable view and logical metadata, including negative lookups and
+directory membership. Content-identical immutable snapshots may share bytes
+without sharing grants, writer custody, or activation IDs. Library changesets or
+hashes are neither authority nor replay receipts; reuse never proves the Build
+reran or allows skipping required observable effects, and materializing reused
+files still demands destination authority and conflict checks.
 
-Mutable/live backing is not an immutable reuse input. Capture an adequate
-immutable observation closure under its actual authority, or decline result
-reuse when applicability cannot be established. Resource or host failures
-cannot be relabeled as stable NotFound/EOF observations. No scratch file becomes
-implicitly readable. Different contexts are ordinary supported
-occurrences, not a conflict that must always be detected before the package's
-first-ever activation. The driver admits each Build before its first effect. Earlier authorized execution has no rollback.
+Mutable/live backing is not an immutable reuse input: capture an adequate
+immutable observation closure under its authority or decline reuse. Resource or
+host errors never become NotFound/EOF observations, and scratch files never
+become implicitly readable. Distinct contexts are normal, not an upfront
+conflict; the driver admits each Build before its first effect, and earlier
+authorized effects have no rollback.
 
-The invoker grants real-host access to the root. In source Builds, a
-parent's explicit delegation approves that child to use the restricted
-resource within the delegated bounds. A downloaded dependency cannot grant
-itself authority. Version 4 install/update review records accepted requests
-in the consuming project's lock.
-[Restricted-build acceptance](../packages/acceptance.md#restricted-build-acceptance)
+The invoker grants real-host access to the root; in source Builds, a parent's
+explicit delegation approves a child within those bounds, while downloaded
+dependencies cannot self-authorize. Version 4 install/update review records
+accepted requests in the project lock
+([restricted-build acceptance](../packages/acceptance.md#restricted-build-acceptance)).
 
-Specify operation, root/object scope, lifetime, and bounds;
-do not use an undifferentiated "trust this package" flag. A host
-grant does not propagate automatically to dependency Builds. A parent may
-[delegate live networking](#live-networking-in-a-build) to a specific child.
-A subprocess requires its own [program binding and grant](program_launch.md#grant-and-delegation). Resolver credentials and
-package retrieval remain outside build code's authority.
+Grants specify operation, root/object scope, lifetime, and bounds—never a
+blanket "trust this package" flag. Host grants never auto-propagate to child
+Builds: [live networking](#live-networking-in-a-build) and
+[program launches](program_launch.md#grant-and-delegation) each need explicit
+delegation, and resolver credentials stay outside build code's authority.
 
-The default portable profile prefers captured read-only views. Separately
-admitted live backing uses the same ordinary service abstraction while retaining
-its real observations, external effects and actual scoped authority. It must not
-claim snapshot isolation or enter snapshot-result reuse by a mode flag. Library
-provider selection cannot approve its own host grant. Network and process APIs
-remain separately specified capabilities, not consequences of filesystem access.
+The default portable profile favors captured read-only views. Admitted live
+backing uses the same service traits while recording real observations, effects,
+and scoped authority, never claiming snapshot isolation or snapshot reuse via a
+flag. Provider selection never approves its own host grant, and network/process
+APIs stay separate from filesystem access.
 
-Calling a library within the root build does not create a new sandbox. It can
-use capabilities passed by its caller. Passing the root builder may permit all
-of that builder's operations; use narrower values when that is not intended.
-Reading permitted secrets and writing them to permitted logs/artifacts is still
-possible. This contract provides confinement and explicit delegation, not
-information-flow security or protection after an intentionally broad grant.
+Calling a library inside the root build creates no new sandbox—it can use any
+capability passed to it, so pass narrower values instead of the root builder
+when limiting scope. Permitted reads can still flow to permitted logs or
+artifacts: this contract provides confinement and explicit delegation, not
+information-flow control after an intentionally broad grant.
 
 ## Staged products and failure
 
 The plan supplies the [frozen source view](execution.md#generated-source-boundary)
-for the next compilation. Handwritten and generated files follow the same
-Product checking rules. The dependency handoff retains the producing
-package, purpose and target.
+for the next compilation, where handwritten and generated files obey identical
+Product checking rules and handoff records producing package, purpose, and
+target.
 
-Add a compiler-issued linear `RequiredOutput` under the owning Build authority.
-`Build::require_artifact(builder, name)` reserves one logical output name and returns its
-activation-bound obligation, or a checked error. Duplicate names and file/directory
-prefix collisions reject; no last writer wins. Names use the same logical path
-rules as staging. Registration may depend on admitted build computation, as may
-atomic dependency requests. A caller needing a fixed output roster supplies
-that roster as an invocation requirement: never infer that a conditional branch
-which omitted `require` nevertheless checked the intended artifact.
+`Build::require_artifact(builder, name)` reserves a logical output name (using
+staging path rules) under Build authority and returns a compiler-issued linear
+`RequiredOutput` obligation or checked error. Duplicate names and file/directory
+prefix collisions reject—no last writer wins. Registration may depend on build
+computation like atomic dependency requests, so callers requiring a fixed output
+roster must supply it as an invocation requirement rather than assuming a
+branch that skipped `require` checked an artifact.
 
-Use ordinary ownership for delegation, with one narrow executor-owned completion
-record that cannot be forged, reset, or satisfied by dropping the source value:
+Delegation uses ordinary ownership backed by one executor-owned completion
+record that cannot be forged, reset, or dropped:
 
 | Transition | Result and custody |
 | --- | --- |
 | `require(name)` | Record `Pending` and return its unique obligation. |
-| `complete(obligation, sealed_file)` | Consume the obligation, bind the exact immutable file from this staging occurrence, record `Completed`, return an output receipt. |
-| Completion error | Return the obligation and file custody; state remains `Pending`, so an explicit retry is possible. |
-| `fail(obligation, diagnostic)` | Consume the obligation, record `Failed`; the activation cannot publish a successful product set. |
-| Undischarged obligation | Ordinary linear checking rejects source-level discard. If interruption prevents disposition or finalization finds it pending, the activation fails; no implicit cancellation or new general linear-drop rule. |
-| Build return | Succeed only if all registered and invocation-required outputs are completed and no sticky build failure exists. |
-| Trap, cancellation, exhaustion, or executor failure | Abort the occurrence and its new product set; do not synthesize completion receipts. |
+| `complete(obligation, sealed_file)` | Consume the obligation, bind the exact immutable file from this staging run, record `Completed`, and return an output receipt. |
+| Completion error | Return both obligation and file custody in state `Pending` so the caller may retry. |
+| `fail(obligation, diagnostic)` | Consume the obligation and record `Failed`, blocking publication of a successful product set. |
+| Undischarged obligation | Linear checking rejects source discard; interruption or pending state at finalization fails the activation with no implicit cancellation or drop rule. |
+| Build return | Succeed only when all registered and invocation-required outputs are `Completed` with no sticky build failure. |
+| Trap, cancellation, exhaustion, or executor failure | Abort the occurrence and its new product set without synthesizing receipts. |
 
-`complete` cannot accept an open writer, a mutable host path, a file from another
-activation, or a previous run's receipt. Ordinary filesystem operations supply
-immutable captured bytes; publication does not require the retired BuildOutput
-writer category. A retained immutable blob may back a new staged file, but
-requires a new completion under the current obligation. Completion
-cannot trigger loading of artifact-defined code. Required outputs are files in
-this first slice; packages can serialize manifests/archives for variable-sized
-trees rather than demand another directory-product lifecycle.
+`complete` rejects open writers, mutable host paths, files from other
+activations, and prior-run receipts. Ordinary filesystem ops supply immutable
+captured bytes; reusing a retained immutable blob requires a fresh completion
+under the current obligation. Completion never loads artifact-defined code. Each
+required output is a single file (packages serialize manifests or archives for
+variable trees).
 
-Names belong to the output set, separately from scratch paths. Completion binds
-the sealed bytes to the reserved output name; it does not rename or move a host
-file. A completion receipt is provisional occurrence evidence until the final
-result-set commit, not permission for an external consumer to observe early output.
-No host/export executable bit is inferred from content, filename, or such a receipt;
-executable admission remains a separate product/installation operation.
+Output names stay separate from scratch paths: `complete` binds sealed bytes to
+the reserved name rather than moving host files. Completion receipts are
+provisional until final result-set commit and never let external readers observe
+early output. No executable bit is inferred from content, name, or receipt—
+executable admission is a separate operation.
 
-Use checked errors for recoverable helper/I/O failures. A root can retry or supply
-an alternate valid result before completion. Once it chooses `fail`, that failure
-is sticky. An ordinary log message is not failure and an ignored error cannot
-complete an outstanding output. This uses compiler support because the evaluator
-owns interruption, activation identity, and the publication boundary; a library
-Boolean or destructor alone cannot enforce it. There is no arbitrary compiler
-validation-plugin registry or new general effect mechanism.
+Recoverable helper/I/O failures use checked errors so the root can retry or pick
+an alternative before completion. Calling `fail` is sticky; logging is not
+failure, and ignored errors cannot satisfy pending outputs. Compiler support is
+necessary because the evaluator owns interruption, activation ID, and
+publication—a library Boolean or destructor cannot enforce this, and there is no
+validation-plugin registry or new effect kind.
 
-Ordinary package code computes and serializes its artifacts. Completing an output
-binds exact bytes and declared dependencies; it does not cause the compiler to
-understand or approve a package's semantic claim. A library's checked-result type
-can gate its normal serializer, but an independent consumer must still check the
-artifact's meaning and assumptions. A malicious writer can produce arbitrary
-bytes, not a valid proof by marking an output complete.
+Package code computes and serializes artifacts: completing an output binds exact
+bytes and declared dependencies without making the compiler approve semantic
+claims. Checked-result types can guard normal serializers, while consumers must
+still verify artifact meaning and assumptions—a malicious writer can output
+arbitrary bytes, never a valid proof, by marking completion.
 
-On unsuccessful evaluation or incomplete obligations, publish no new successful
-product set. Retain prior successful outputs separately; diagnostics are not
-success artifacts. Internal scratch writes may occur before failure. Explicitly
-granted live-host effects need their own failure contract and are not magically
-rolled back by discarding staged products.
+On failure or incomplete obligations, publish no new successful product set and
+keep prior outputs separate (diagnostics are not success artifacts). Scratch
+writes may occur before failure, and live-host effects follow their own failure
+contracts without magical rollback.
 
-Publish a complete immutable output-set manifest only after build execution
-and all requested checks on the complete Product inputs succeed. Final
-publication is one committed result identity, not a promise of an atomic rename
-across arbitrary host paths. A failed export into a user-selected directory cannot
-make a partial copy an admitted result; materialization reports its own failure.
-Consumers read the committed manifest and bound blobs, not whatever files happen
-to exist in a previous output folder. Per-target children retain independent
-outcomes; failure of one child is not hidden by another child's successful set.
+Publish an immutable output-set manifest only after Build execution and all
+requested checks on complete Product inputs succeed. Publication commits one
+result identity—not an atomic rename across arbitrary host paths—and failed
+exports into user directories report their own error rather than admitting
+partial copies. Consumers read the committed manifest and bound blobs rather
+than leftover folder contents. Per-target children report independent outcomes
+so one child's success never hides another's failure.
 
-An application build may publish companion artifacts. Select
-`Build::artifact_only(builder)` once during Build execution. It is valid
-for an application and invalid for a workspace/package. No fourth project role
-is added. Executable is the application default. Artifact-only mode rejects
-executable root/provider selections rather than silently ignoring them and must
-complete at least one required artifact. Ordinary packages can publish companion
-files without this application-mode declaration.
+Applications may publish companion artifacts only by calling
+`Build::artifact_only(builder)` once (valid for applications, invalid for
+workspaces/packages; executable stays the default, with no fourth project role).
+Artifact-only mode rejects executable root/provider selections rather than
+ignoring them and must complete at least one required artifact; ordinary
+packages may already publish companion files without this call.
 
-Artifact-only builds retain an explicit target/evaluation context from their
-invocation; the mode does not imply cross-target equivalence or a new target
-profile. A generator cannot inspect a selected realization target: generated
-source contains ordinary named implementations for the supplied targets, and
-the evaluated Build records target-keyed provider rows. It emits neither
-target-prefixed declarations nor a different file selected per realized target.
-This first slice does not automatically merge outputs from different target
-children. Executable builds still require the target's ProgramEntry and other
-mandatory roots even when they also publish artifacts.
+Artifact-only builds keep an explicit invocation target/evaluation context
+without implying cross-target equivalence or a new target profile. Generators
+cannot inspect the realization target: generated source defines ordinary named
+implementations for supplied targets while Build records target-keyed provider
+rows, emitting neither target-prefixed declarations nor target-varying files.
+Builds do not merge outputs across target children, and executable builds still
+need `ProgramEntry` and mandatory roots even when also publishing artifacts.
 
-Artifact formats, codecs, graph policies, policy evidence, and installers belong
-to packages. Build records the admitted execution, exact inputs, dependencies,
-and outputs through its generic provenance machinery. Publishing bytes is not
-evidence of a file's semantic validity. A separately selected installer receives
-its own explicit runtime authority and validates package-defined artifacts before activation.
+Formats, codecs, graph policies, evidence, and installers belong to packages;
+Build records execution, inputs, dependencies, and outputs generically.
+Publishing bytes proves no semantic validity, and separate installers receive
+their own runtime authority to check artifacts before activation.
 
 ## Target inspection and reflection
 
-Build execution may inspect explicitly supplied
+Builds may inspect supplied
 [verified component descriptions](component_publication.md#verified-component-descriptions)
-without executing those components. Use the existing component and
-Terminal evidence owners to expose closed imports/exports, authority completeness,
-and exact semantic identity as owned descriptions. Reading raw artifact metadata
-does not make it verified. Missing completeness or unaccepted assumptions remain
-failure to establish the required claim, not an empty interface.
+without running them, using existing component and Terminal evidence owners to
+expose closed imports/exports, authority completeness, and semantic identity as
+owned data. Reading raw metadata never verifies it; missing completeness or
+unaccepted assumptions fail to establish the claim rather than producing an
+empty interface.
 
-The accepted assumption inputs come from the consuming side's existing
-acceptance policy, not from the component or dependency Build that published
-the description. Ordinary checked Build policy may optionally narrow the
-consumer-approved ceiling for the selected product; omission inherits it,
-explicit empty permits none in the restricted category, and widening rejects.
-Check the full per-target selected closure, including initialization, callbacks,
-cleanup, helpers, and retained providers. A restriction cannot erase a possible
-runtime path or rewrite the verified description's inventory. The same rules
-govern assumptions separately from checked reach and actual authority, under
+Accepted assumptions come from the consumer's acceptance policy, never from the
+publishing component or dependency Build. Build policy may narrow the
+consumer-approved ceiling (omission inherits, explicit empty forbids all in that
+category, widening rejects) across the complete per-target closure including
+init, callbacks, cleanup, helpers, and providers—never erasing runtime paths or
+rewriting the verified inventory. Assumptions follow these same rules separately
+from checked reach and authority under
 [component acceptance](component_publication.md#consumer-acceptance-and-build-attenuation).
-The retired `Build::accept_component_assumption` call grants no consumer approval.
 
-Type reflection may help construct schemas for explicitly authorized types, but
-does not reveal arbitrary binaries, private code, installed endpoint identities,
-or complete executable authority. A build-only alias does not authorize reflection
-over all product dependencies. Start with explicit component descriptors rather
-than a new privileged "reflect the whole application" API. Any missing generic
-verified-description consumer must be scoped in its existing owner with positive
-and mutation tests.
+Type reflection helps build schemas for authorized types without revealing
+arbitrary binaries, private code, installed endpoints, or full executable
+authority; build-only aliases never authorize reflecting over all product
+dependencies. Use explicit component descriptors rather than a privileged
+whole-application reflection API.
 
-The exact sequencing is:
+The exact sequence is:
 
 ```text
 resolve imports needed to check this Build against supplied bindings, check and admit the Build
@@ -798,120 +702,9 @@ resolve imports needed to check this Build against supplied bindings, check and 
   -> required-output completion check and committed result set
 ```
 
-Previously completed independent components may feed this sequence as explicit
-immutable input artifacts. Inspecting this invocation's final component during
-its own build is a cycle. A project that packages independently built products
-receives their published artifacts from the
+Already-built independent components can feed this sequence as immutable inputs,
+while inspecting this invocation's own final component is a cycle. Projects
+packaging independent products receive their artifacts from the
 [release program coordinating the builds](declarations.md#releases-with-independent-products).
-A build cannot rewrite its own dependency or input frontier by serializing
-a new manifest as output.
-
-## Implementation acceptance
-
-| Case | Required result |
-| --- | --- |
-| A supplied helper is used on the first line of a Build | Resolve it before entry and call it through an ordinary import. |
-| A Build imports a missing helper and would write a file before using it | Refuse before the write, including when the use is conditional. |
-| A Build conditionally registers a product library | Include it in the product when registration executes. The Build's own imports remain fixed. |
-| A Build suspends with a live borrow | Resume the same program and storage. Preserve the borrow and pending obligations under ordinary suspension rules. |
-| A Build tries to supply an import it needs to execute or mutate a registered alias | Reject. The caller supplies Build libraries before entry. |
-| Local multi-file build helper | Checked in the build context with exact Build vocabulary and normal visibility. |
-| Product-only entry/provider selected from a build with no host import of that implementation | Exact designated product operand resolves; no target code executes on the host. |
-| Same alias names different host and product packages | Ordinary calls select only the host package; product operands select only the product package. No fallback. |
-| User-defined lookalike of a product-selection operation | Ordinary build resolution; no special product authority. |
-| Helper queries a caller-private product member or uses a description as a host callable | Reject; an explicitly delegated restricted entry reference may only be used for its permitted binding. |
-| Build queries its own generated entry or final component | Reject the phase cycle; use a separately staged build. |
-| Checking application or generated source requires a build-only dependency | Reject, even if build evaluation already loaded its source. |
-| One source package used for host tools and a different product target | Shared acquisition permitted; checked contexts and outputs remain distinct. |
-| Changed build-tool revision or input | Build provenance and affected results change; no stale output reuse. |
-| A parent gives one child a read-only schema directory and registers a sibling with defaults | Only the first child can read the supplied directory. Neither child can change that grant by editing its plan. |
-| A helper creates a memory filesystem and returns while the child still needs it | Moving the owned view succeeds. Borrowing the helper's local backing rejects. |
-| A child borrows backing held through its completion | The child can use the view. Conflicting parent access is refused while the loan is live. |
-| A generator writes `parser.omg` into the selected Product view | A handwritten Product file can `use parser.omg;`. The generator needs only its delegated filesystem access. |
-| A generator writes `parser.omg` only to scratch or an export directory outside the selected view | The Product import cannot resolve that file. |
-| Same snapshot with different host file order, mtime, uid, or checkout location | Same logical observations; unsupported metadata is not fabricated. |
-| Missing input, negative lookup, or changed directory membership | Accounted in the input commitment; no stale watch-list-based reuse. |
-| Reads home/consumer secrets, follows an escaping link, fabricates a handle | Explicit refusal before unauthorized host access. |
-| Helper is deliberately given a wider input | May read that input; no false confidentiality claim. |
-| Alternative filesystem/network provider selected for a build helper | Actual backing and complete closure admission remain required; no host escape or automatic grant. |
-| Two consumers prepare the same package with different backing views | Distinct execution contexts; no grant union or reuse of an inapplicable result. |
-| Cow overlay changed files inspected or exported | Preserve exact base/view and destination authority; no implicit commit to parent or host. |
-| Partial output, ignored error, unfinished required output | No new successful product publication. |
-| Failed completion followed by explicit successful retry | Custody is returned on the failed attempt; one valid completion may succeed. |
-| Duplicate completion, consumed obligation reuse, or previous activation's receipt | Reject; cannot substitute equal bytes for activation custody. |
-| One output complete and another failed; or later generated source is invalid | No new committed successful product set. |
-| Conditional branch never registers an invocation-required output | Final result rejects the missing requested member. |
-| Artifact-only build versus executable missing an entry | Only the explicit artifact-only intent may omit executable roots. |
-| Validly published file contains a forged installation claim | Package verifier/installer rejects; publication is not semantic approval. |
-| Sealed or completed output has a surviving attempted writer | Reject the mutation; the completion receipt keeps the same immutable bytes. |
-
-Run actual acquisition, multi-file build execution, and generated-source checks,
-not just dependency-parser tests. Exercise snapshot/staging isolation and failure
-paths on Windows and macOS; source inspection is not a host execution pass.
-Compare two packages using the same input and output names to detect cross-build
-leakage, and test same-package dual-purpose reuse with different targets.
-
-## Migration and retirement
-
-There is no permanent legacy mode or parallel filesystem API.
-
-The retired surface includes old dependency names and post-registration alias
-mutation, self-registration of Build libraries, rechecking the running Build
-after dependency preparation, BuildInputs,
-BuildSource and BuildOutput filesystem operations, named per-dependency input
-maps including with_dependency_inputs, and the
-global incoming-map agreement rule. Compiler-private source capture, exact
-provider installation, linear artifact publication, accounting and authority
-checks remain where required; changing names must not remove those guarantees.
-
-The invoker supplies Build libraries, the compiler checks imports, and the
-admitted Build registers product libraries. Generators use ordinary filesystem
-capabilities and hand a frozen source view to the next compilation.
-Library helper signatures and protocol encoding must preserve that journey.
-Change retained schema and review identities where context or stage meaning
-changes; reject or explicitly migrate old records rather than reinterpret their bytes.
-
-Demonstrate a generator reading a template through a narrowed snapshot and
-completing a required file, a multi-file helper taking a restricted product entry
-reference, and a packaging build receiving prebuilt components.
-Measure retained input/output state and compare the added compiler mechanisms
-with a separate build-tool-package route. These examples validate usability and
-enforcement. They may expose a new design choice; raise any semantic or trust
-amendment in [owner questions](../../../OWNER_QUESTIONS.md) before relying on it.
-
-Live-host grant extension, symbolic generated-root
-binding, concurrent filesystem operations, dependency inference from imports,
-and native plugin execution are deferred.
-
-## Comparison and mechanism choice
-
-| Existing idea | Useful lesson | Omega-specific decision |
-| --- | --- | --- |
-| [Cargo build dependencies](https://doc.rust-lang.org/cargo/reference/specifying-dependencies.html#build-dependencies) | Build and product dependency sets are separate; build dependencies follow the host. | Retain the purpose split, but enforce it through exact checked contexts and admitted execution. |
-| [Cargo build scripts](https://doc.rust-lang.org/cargo/reference/build-scripts.html) | Host configuration differs from target configuration; scripts generate files before product compilation. `OUT_DIR` may persist and change detection can use declared watched paths. | Keep the realization targets distinct from execution profile and out of the Build, use fresh private staging and conservative input commitments, and do not treat an output-directory convention as a sandbox. |
-| [Bazel rules/actions](https://bazel.build/extending/rules) and [execution platforms](https://bazel.build/extending/platforms) | Tools and targets can use distinct configurations; explicit inputs/outputs and dependency DAGs make scheduling checkable. | Use typed dependency-purpose edges and explicit output custody without adding a second rule language or arbitrary action/plugin graph to the first slice. |
-| [Nix derivations](https://nix.dev/manual/nix/stable/store/derivation/) and [sandboxing](https://nix.dev/manual/nix/stable/command-ref/conf-file.html#conf-sandbox) | Builders consume explicit input closures and produce named outputs; isolation prevents accidental host dependencies. Sandbox settings and platform behavior matter. | Specify logical snapshot observations and fail closed if the executor cannot provide them. No implicit sandbox fallback or fixed-output network exception is authorized here. |
-
-These comparisons describe the cited mechanisms, not equivalent security claims
-or performance results. Cargo's dependency split alone supplies no confinement;
-Nix store identity alone supplies no Omega proof; a Bazel provider is not an Omega
-authority receipt. Reuse the architectural separation, not another system's
-trusted assumptions.
-
-Direct compiler support is justified for dependency scope, product-reference
-identity, root capability issuance, observation enforcement, interrupted-build
-failure, and result publication. The compiler/executor already owns those
-boundaries, and an ordinary library cannot enforce them against itself. Use
-ordinary qualified values, loans, checked results, and bounded storage around
-that boundary. File transforms, graph policies, codecs, and artifact semantic
-verification remain package code. Generic mechanisms should remove duplicated
-ownership, not hide a small compiler operation behind an unneeded plugin system.
-
-One Build argument with scoped operations is the baseline: two arguments do not
-by themselves enforce dependency or authority separation. A separate build-tool
-package per project remains an alternative if it reduces context complexity, at
-the cost of another entry/configuration and explicit product-input handoff.
-Pure byte-input/byte-output generators are a narrower viable first customer;
-they need not wait for every virtual filesystem operation. No-op I/O and relying
-on linker stripping to enforce build-only access are rejected alternatives.
-Unsupported behavior must not silently weaken this contract.
+Builds cannot alter their own dependency or input frontier by writing a new
+manifest.

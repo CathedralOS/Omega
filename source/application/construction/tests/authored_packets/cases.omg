@@ -1,0 +1,199 @@
+use packet.omg;
+use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/process_exit.omg as exit;
+
+public data Fixture [copy] {
+    case Unknown;
+    case ValidAuthoredBuild;
+    case ValidCoreDefaultFallback;
+    case ValidV1NoBuildSources;
+    case RejectForeignBuildOwner;
+    case RejectNestedBuildPathSelection;
+    case RejectNonBuildFilenameSelection;
+    case RejectDefaultWhenLocalBuildExists;
+    case RejectDefaultFromNonCore;
+    case RejectDefaultWithDuplicateCore;
+    case RejectDuplicateBuildFilePath;
+    case RejectParentTraversalBuildPath;
+    case RejectLeadingSlashBuildPath;
+    case RejectBackslashBuildPath;
+    case RejectOutOfOrderRequester;
+    case RejectTrailingBytes;
+    case RejectOverCapacityBuffer;
+}
+
+public machine named(name: @[u8]) -> Fixture terminates? {
+    transition {
+        equal(name, "valid_authored_build") -> Fixture::ValidAuthoredBuild,
+        equal(name, "valid_core_default_fallback") -> Fixture::ValidCoreDefaultFallback,
+        equal(name, "valid_v1_no_build_sources") -> Fixture::ValidV1NoBuildSources,
+        equal(name, "reject_foreign_build_owner") -> Fixture::RejectForeignBuildOwner,
+        equal(name, "reject_nested_build_path_selection") -> Fixture::RejectNestedBuildPathSelection,
+        equal(name, "reject_non_build_filename_selection") -> Fixture::RejectNonBuildFilenameSelection,
+        equal(name, "reject_default_when_local_build_exists") -> Fixture::RejectDefaultWhenLocalBuildExists,
+        equal(name, "reject_default_from_non_core") -> Fixture::RejectDefaultFromNonCore,
+        equal(name, "reject_default_with_duplicate_core") -> Fixture::RejectDefaultWithDuplicateCore,
+        equal(name, "reject_duplicate_build_file_path") -> Fixture::RejectDuplicateBuildFilePath,
+        equal(name, "reject_parent_traversal_build_path") -> Fixture::RejectParentTraversalBuildPath,
+        equal(name, "reject_leading_slash_build_path") -> Fixture::RejectLeadingSlashBuildPath,
+        equal(name, "reject_backslash_build_path") -> Fixture::RejectBackslashBuildPath,
+        equal(name, "reject_out_of_order_requester") -> Fixture::RejectOutOfOrderRequester,
+        equal(name, "reject_trailing_bytes") -> Fixture::RejectTrailingBytes,
+        equal(name, "reject_over_capacity_buffer") -> Fixture::RejectOverCapacityBuffer,
+        _ -> Fixture::Unknown
+    }
+}
+
+machine equal(left: @[u8], right: @[u8]) -> bool terminates? {
+    transition {
+        left.length != right.length -> false,
+        left.length > 0 && right.length > 0 -> bytes(left[0], right[0], left[1..], right[1..]),
+        _ -> true
+    }
+    machine bytes(a: u8, b: u8, left: @[u8], right: @[u8]) -> bool terminates? {
+        transition a == b { true -> equal(left, right), false -> false }
+    }
+}
+
+public machine declare(writer: @mutable |packet|::Writer, fixture: Fixture, entry_name: @[u8])
+reaches |process|::StandardOutput + |exit|::ProcessExit {
+    |packet|::text(writer, entry_name);
+    transition fixture {
+        Fixture::ValidAuthoredBuild -> valid_authored_build(writer),
+        Fixture::ValidCoreDefaultFallback -> valid_core_default_fallback(writer),
+        Fixture::ValidV1NoBuildSources -> valid_v1_no_build_sources(writer),
+        Fixture::RejectForeignBuildOwner -> reject_foreign_build_owner(writer),
+        Fixture::RejectNestedBuildPathSelection -> single_build(writer, "sub/build.omg"),
+        Fixture::RejectNonBuildFilenameSelection -> single_build(writer, "helper.omg"),
+        Fixture::RejectDefaultWhenLocalBuildExists -> reject_default_when_local_build_exists(writer),
+        Fixture::RejectDefaultFromNonCore -> reject_default_from_non_core(writer),
+        Fixture::RejectDefaultWithDuplicateCore -> reject_default_with_duplicate_core(writer),
+        Fixture::RejectDuplicateBuildFilePath -> reject_duplicate_build_file_path(writer),
+        Fixture::RejectParentTraversalBuildPath -> extra_file(writer, "../escape.omg"),
+        Fixture::RejectLeadingSlashBuildPath -> extra_file(writer, "/abs.omg"),
+        Fixture::RejectBackslashBuildPath -> extra_file(writer, "sub\\helper.omg"),
+        Fixture::RejectOutOfOrderRequester -> reject_out_of_order_requester(writer),
+        Fixture::RejectTrailingBytes -> valid_authored_build(writer),
+        Fixture::RejectOverCapacityBuffer -> single_build(writer, "build.omg"),
+        Fixture::Unknown -> |exit|::ProcessExit::exit_process(2)
+    }
+}
+
+machine app(writer: @mutable |packet|::Writer) reaches |process|::StandardOutput + |exit|::ProcessExit {
+    |packet|::package(writer, "app", 0);
+}
+machine entry_unit(writer: @mutable |packet|::Writer) reaches |process|::StandardOutput + |exit|::ProcessExit {
+    |packet|::unit(writer, 0, "main.omg", "machine entry() {}");
+}
+machine build_file(writer: @mutable |packet|::Writer, owner: u64, path: @[u8]) reaches |process|::StandardOutput + |exit|::ProcessExit {
+    |packet|::file(writer, owner, path, "machine build() {}");
+}
+machine single_build(writer: @mutable |packet|::Writer, path: @[u8]) reaches |process|::StandardOutput + |exit|::ProcessExit {
+    app(writer);
+    entry_unit(writer);
+    |packet|::selected(writer, 0, 0);
+    build_file(writer, 0, path);
+}
+machine extra_file(writer: @mutable |packet|::Writer, path: @[u8]) reaches |process|::StandardOutput + |exit|::ProcessExit {
+    single_build(writer, "build.omg");
+    |packet|::file(writer, 0, path, "machine f() {}");
+}
+
+machine valid_authored_build(writer: @mutable |packet|::Writer)
+reaches |process|::StandardOutput + |exit|::ProcessExit {
+    app(writer);
+    |packet|::package(writer, "lib", 0);
+    |packet|::edge(writer, 0, 1, "lib");
+    entry_unit(writer);
+    |packet|::unit(writer, 1, "lib.omg", "public machine f() {}");
+    |packet|::selected(writer, 0, 0);
+    |packet|::selected(writer, 1, 2);
+    build_file(writer, 0, "build.omg");
+    |packet|::file(writer, 0, "tools/gen.omg", "public machine gen() {}");
+    build_file(writer, 1, "build.omg");
+}
+
+machine valid_core_default_fallback(writer: @mutable |packet|::Writer)
+reaches |process|::StandardOutput + |exit|::ProcessExit {
+    app(writer);
+    |packet|::package(writer, "core", 1);
+    entry_unit(writer);
+    |packet|::selected(writer, 0, 1);
+    |packet|::selected(writer, 1, 0);
+    build_file(writer, 1, "build.omg");
+    build_file(writer, 1, "defaults/build.omg");
+}
+
+machine valid_v1_no_build_sources(writer: @mutable |packet|::Writer)
+reaches |process|::StandardOutput + |exit|::ProcessExit {
+    app(writer);
+    entry_unit(writer);
+}
+
+machine reject_foreign_build_owner(writer: @mutable |packet|::Writer)
+reaches |process|::StandardOutput + |exit|::ProcessExit {
+    app(writer);
+    |packet|::package(writer, "other", 0);
+    entry_unit(writer);
+    |packet|::selected(writer, 0, 1);
+    |packet|::selected(writer, 1, 1);
+    build_file(writer, 0, "build.omg");
+    build_file(writer, 1, "build.omg");
+}
+
+machine reject_default_when_local_build_exists(writer: @mutable |packet|::Writer)
+reaches |process|::StandardOutput + |exit|::ProcessExit {
+    app(writer);
+    |packet|::package(writer, "core", 1);
+    entry_unit(writer);
+    |packet|::selected(writer, 0, 2);
+    |packet|::selected(writer, 1, 1);
+    build_file(writer, 0, "build.omg");
+    build_file(writer, 1, "build.omg");
+    build_file(writer, 1, "defaults/build.omg");
+}
+
+machine reject_default_from_non_core(writer: @mutable |packet|::Writer)
+reaches |process|::StandardOutput + |exit|::ProcessExit {
+    app(writer);
+    |packet|::package(writer, "helper", 0);
+    entry_unit(writer);
+    |packet|::selected(writer, 0, 1);
+    |packet|::selected(writer, 1, 0);
+    build_file(writer, 1, "build.omg");
+    build_file(writer, 1, "defaults/build.omg");
+}
+
+machine reject_default_with_duplicate_core(writer: @mutable |packet|::Writer)
+reaches |process|::StandardOutput + |exit|::ProcessExit {
+    app(writer);
+    |packet|::package(writer, "core_a", 1);
+    |packet|::package(writer, "core_b", 1);
+    entry_unit(writer);
+    |packet|::selected(writer, 0, 1);
+    |packet|::selected(writer, 1, 0);
+    |packet|::selected(writer, 2, 2);
+    build_file(writer, 1, "build.omg");
+    build_file(writer, 1, "defaults/build.omg");
+    build_file(writer, 2, "build.omg");
+}
+
+machine reject_duplicate_build_file_path(writer: @mutable |packet|::Writer)
+reaches |process|::StandardOutput + |exit|::ProcessExit {
+    app(writer);
+    entry_unit(writer);
+    |packet|::selected(writer, 0, 0);
+    build_file(writer, 0, "build.omg");
+    build_file(writer, 0, "build.omg");
+}
+
+machine reject_out_of_order_requester(writer: @mutable |packet|::Writer)
+reaches |process|::StandardOutput + |exit|::ProcessExit {
+    app(writer);
+    |packet|::package(writer, "lib", 0);
+    entry_unit(writer);
+    |packet|::selected(writer, 1, 1);
+    |packet|::selected(writer, 0, 0);
+    build_file(writer, 0, "build.omg");
+    build_file(writer, 1, "build.omg");
+}

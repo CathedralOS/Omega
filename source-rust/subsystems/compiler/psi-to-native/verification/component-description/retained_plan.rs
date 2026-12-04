@@ -12,7 +12,7 @@ use service_surface::{
     ServiceDomainMembership, ServiceMembershipProjection, ServiceSynchronousInvocation,
 };
 
-const PROVIDER_PLAN_DOMAIN: &[u8] = b"omega.provider-plan.sha256.v8\0";
+const PROVIDER_PLAN_DOMAIN: &[u8] = b"omega.provider-plan.blake3.v8\0";
 
 // Matches `MAX_COMPONENT_DESCRIPTION_BYTES` and `terminal-wire`'s 64 MiB load budget.
 const MAX_BYTES: usize = 64 * 1024 * 1024;

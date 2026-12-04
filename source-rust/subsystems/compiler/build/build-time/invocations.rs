@@ -66,7 +66,7 @@ impl InvocationReceipt {
             || !Arc::ptr_eq(&self.inputs, inputs)
             || !self.same_account(account)
         {
-            return Err("invocation receipt changed its bound arguments, inputs or account".into());
+            return Err("internal compiler error: invocation record changed its bound arguments, inputs, or accounting".into());
         }
         Ok(())
     }
@@ -90,7 +90,10 @@ impl InvocationReceipt {
     ) -> Result<(), String> {
         admission.require_invocation(code, self.target.as_deref(), self.entry)?;
         if self.code != code.custody_identity() || self.requester != admission.requester() {
-            return Err("invocation receipt changed its admitted caller or code".into());
+            return Err(
+                "internal compiler error: invocation record changed its allowed caller or code"
+                    .into(),
+            );
         }
         Ok(())
     }
@@ -190,7 +193,10 @@ impl<'input> ArtifactInvocation<'input> {
         if !entry.scalar_parameters.is_empty()
             || entry.structural_parameters.len() != self.input.inputs.len()
         {
-            return Err("source invocation retained unmatched host input parameters".into());
+            return Err(
+                "internal compiler error: source invocation has unmatched host input parameters"
+                    .into(),
+            );
         }
         let inputs = entry
             .structural_parameters

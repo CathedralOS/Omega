@@ -107,14 +107,15 @@ def gamma_backend_source(target):
     """Read the complete Gamma compiler source for the requested target."""
     root = ROOT / "bootstrap/gamma/compiler"
     if target == "alpha":
-        backend = "alpha/alpha_backend.gamma"
-    elif target == "linux":
-        backend = "linux_x86_64/native.gamma"
+        backend = ["alpha/alpha_backend.gamma"]
+    elif target in ("linux", "linux-live"):
+        policy = "live" if target == "linux-live" else "cumulative"
+        backend = ["linux_x86_64/native.gamma", f"linux_x86_64/pairs/{policy}.gamma"]
     elif target == "windows":
-        backend = "windows_x86_64/native.gamma"
+        backend = ["windows_x86_64/native.gamma"]
     else:
         raise ValueError(f"unknown Gamma target {target!r}")
-    return b"\n".join((root / name).read_bytes() for name in ("compiler.gamma", "frontend.gamma", backend))
+    return b"\n".join((root / name).read_bytes() for name in ["compiler.gamma", "frontend.gamma", *backend])
 
 
 def produce(compiler, source, artifact, seconds):

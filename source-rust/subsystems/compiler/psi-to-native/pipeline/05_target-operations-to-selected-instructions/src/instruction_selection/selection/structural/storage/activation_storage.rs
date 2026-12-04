@@ -160,7 +160,12 @@ fn emit_division(
         } => (result, lower, layout),
         _ => return Err(invalid()),
     };
-    if layout.cases.len() != 2 || layout.cases[0].fields.is_empty() {
+    // Activation's builtin writes the fixed two-case result ABI.
+    if layout.tag_shape.byte_size != 4
+        || !layout.has_ordinal_case_tags()
+        || layout.cases.len() != 2
+        || layout.cases[0].fields.is_empty()
+    {
         return Err(invalid());
     }
     let total = layout.shape.byte_size;

@@ -696,8 +696,10 @@ impl Program<'_> {
             }
             if spelling == OperatorSpelling::Index
                 && let [Some(collection), Some(index)] = operands
-                && crate::source_state::operator::operator_operand_is_qualified(typed, *index)
-                    == Some(true)
+                && [*collection, *index].into_iter().any(|operand| {
+                    crate::source_state::operator::operator_operand_is_qualified(typed, operand)
+                        == Some(true)
+                })
                 && !crate::source_state::operator::has_scoped_operator_meaning(
                     typed, owner, spelling, operands,
                 )
@@ -706,7 +708,7 @@ impl Program<'_> {
                     machine,
                     crate::SourceOrigin::of(typed.expression_table.source_span(expression)),
                     format!(
-                        "no `[]` declaration accepts collection `{}` and index `{}`; a qualified index requires an exactly matching parameter or an explicit domain cast",
+                        "no `[]` declaration accepts collection `{}` and index `{}`; a qualified collection or index requires an exactly matching parameter or an explicit domain cast",
                         typed.display_type_reference_with_constraints(*collection),
                         typed.display_type_reference_with_constraints(*index),
                     ),

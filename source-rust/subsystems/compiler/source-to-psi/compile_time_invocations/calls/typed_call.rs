@@ -57,7 +57,8 @@ pub(super) fn prepare_into(
             || program.expression_table.call_node(request_expression) != Some(request)
         {
             return Err(
-                "source invocation call differs from its retained source occurrence".into(),
+                "internal compiler error: invocation call does not match its saved source location"
+                    .into(),
             );
         }
         program.expression_table.try_source_span(request_expression)
@@ -103,7 +104,10 @@ pub(super) fn prepare_into(
         .insert(ExpressionNode::Call(call.clone()));
     let selected_signature = if let Some((selection, selection_owner)) = selected {
         if request_expression.is_valid() || request.receiver.is_valid() {
-            return Err("a selected invocation cannot replace an authored receiver".into());
+            return Err(
+                "internal compiler error: selected invocation cannot replace a declared receiver"
+                    .into(),
+            );
         }
         if !program.symbols.symbols().nodes().is_valid(selection_owner) {
             return Err("selected invocation lost its supplying declaration".into());
@@ -122,18 +126,22 @@ pub(super) fn prepare_into(
         } else {
             probe.static_operand_type_reference_in_scope(&selection, selection_owner)?
         };
+        selection.type_reference = application;
+        let supplier = probe.static_operand_region_supplier(&selection, selection_owner)?;
         call.requirement_application = application;
         let mut path = arguments::name_path(probe, selection.symbol, name);
         path.static_application = probe.expression_table.insert_static_member(selection);
         call.receiver = probe.expression_table.insert(ExpressionNode::Name(path));
         *probe.expression_table.expression_mut(concrete) = ExpressionNode::Call(call);
+        // The retained selection and its applied signature keep the original
+        // supplier. The call application's owner is the generated machine.
         probe.retain_call_static_argument_context(concrete, caller.symbol)?;
         call = probe
             .expression_table
             .call_node(concrete)
             .cloned()
             .ok_or("selected invocation lost its retained source call")?;
-        probe.prepare_applied_callable_signatures_for_application(caller.symbol, application)?;
+        probe.prepare_applied_callable_signatures_for_application(supplier, application)?;
         Some(
             probe
                 .named_conformance_call_member(&call)?
@@ -171,7 +179,7 @@ pub(super) fn prepare_into(
                 != parameters.len()
         {
             return Err(
-                "a declaration query retains its authored operand, not a runtime argument".into(),
+                "internal compiler error: declaration query requires its source operand, not a runtime argument".into(),
             );
         }
     } else if parameters.len() != arguments.len() {
@@ -183,14 +191,14 @@ pub(super) fn prepare_into(
         && request.machine_arguments.as_ref() != supplied.as_slice()
     {
         return Err(
-            "source invocation static arguments differ from their retained application".into(),
+            "internal compiler error: invocation static arguments do not match their saved application".into(),
         );
     }
     if type_parameters
         .iter()
         .any(|parameter| !matches!(parameter.kind, TypeParameterKind::Type))
     {
-        return Err("source invocation non-type static arguments are not materialized".into());
+        return Err("internal compiler error: non-type static arguments are not evaluated".into());
     }
     if type_parameters.len() != supplied.len() {
         return Err("source invocation lost its complete static argument list".into());
@@ -256,6 +264,7 @@ pub(super) fn prepare_into(
             original.machine_arguments = supplied.clone().into_boxed_slice();
         }
     }
+    let first_type = probe.type_reference_table.type_reference_count();
     let (input_types, result_type) = probe.instantiate_invocation_signature(
         &parameters
             .iter()
@@ -266,7 +275,15 @@ pub(super) fn prepare_into(
         declaration,
         &mut body.machine,
     )?;
+    typed_trees::data_applications::prepare_from(probe, first_type)?;
+    // The caller returns the request's instantiated result. An applied
+    // generic data result is read through its application row even when
+    // signature instantiation reused an existing handle.
+    if result_type.is_valid() && probe.data_application_definition(result_type).is_none() {
+        typed_trees::data_applications::prepare(probe, result_type)?;
+    }
     body.state.return_type = result_type;
+    let materialize_types = probe.type_reference_table.type_reference_count();
     let actuals = arguments::materialize(
         probe,
         &mut body.state,
@@ -276,6 +293,7 @@ pub(super) fn prepare_into(
         layout_schema,
         shared_schema,
     )?;
+    typed_trees::data_applications::prepare_from(probe, materialize_types)?;
     if materialized && !call.machine_arguments.is_empty() {
         call.machine_arguments = supplied.into_boxed_slice();
     }

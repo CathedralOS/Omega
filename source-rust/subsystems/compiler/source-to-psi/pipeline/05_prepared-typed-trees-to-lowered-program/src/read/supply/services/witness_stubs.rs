@@ -326,7 +326,7 @@ impl Program<'_> {
                     .iter()
                     .any(|field| self.value_has_borrowed_leaf(field.value_type))
             }),
-            StorageShape::AtomicCell(_) | StorageShape::PrimitiveScalar { .. } => false,
+            StorageShape::AtomicCell(..) | StorageShape::PrimitiveScalar { .. } => false,
         }
     }
 
@@ -371,7 +371,7 @@ impl Program<'_> {
                     .iter()
                     .all(|field| self.value_borrowed_leaves_are_shared_byte_views(field.value_type))
             }),
-            StorageShape::AtomicCell(_) | StorageShape::PrimitiveScalar { .. } => true,
+            StorageShape::AtomicCell(..) | StorageShape::PrimitiveScalar { .. } => true,
         }
     }
 }

@@ -1,9 +1,11 @@
 use rejected.omg;
 use {omega}/build/dependency.omg;
+use {omega}/language/core/process_exit.omg;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "range_only_localization_invalid" };
-    let system_registration: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Bundled { name: "system" }));
+    let system_reach: [BoundaryServiceReference; 1] = [Build::service::<|process_exit|::ProcessExit>(builder)];
+    let system_registration: DependencyRegistration = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @system_reach[..]);
     Build::bind(builder, linux_x86_64::ProgramEntry, |rejected|::entry_start);
     Build::bind(builder, windows_x86_64::ProgramEntry, |rejected|::entry_start);
     Build::bind(builder, macos_arm64::ProgramEntry, |rejected|::entry_start);

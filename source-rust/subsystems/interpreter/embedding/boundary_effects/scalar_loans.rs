@@ -469,11 +469,7 @@ impl TerminalExecution<'_> {
             if case.structural_type != declaration.id {
                 return Err(malformed());
             }
-            let (StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. }) =
-                &declaration.shape
-            else {
-                return Err(malformed());
-            };
+            let cases = declaration.shape.sum_cases().ok_or(malformed())?;
             &terminal_psi::find_structural_case(cases, case.case)
                 .ok_or(malformed())?
                 .fields
@@ -542,6 +538,7 @@ pub(crate) fn scalar_qualification_owner(
         }
         PrimitiveStorageEndpoint::OwnedArrayElement { .. }
         | PrimitiveStorageEndpoint::RepresentationByte(_)
+        | PrimitiveStorageEndpoint::CaseTagByte { .. }
         | PrimitiveStorageEndpoint::ViewByte { .. } => None,
     }
 }

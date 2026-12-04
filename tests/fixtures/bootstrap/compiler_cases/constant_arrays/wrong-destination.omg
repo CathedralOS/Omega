@@ -1,0 +1,5 @@
+const TABLE: [u8; 2] = [7u8, 42u8];
+machine main() -> u8 {
+    let values: [u16; 2] = TABLE;
+    42
+}

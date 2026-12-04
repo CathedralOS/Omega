@@ -261,36 +261,15 @@ fn contains_claim(
         return true;
     }
     visiting.push(ty);
-    let fields = |fields: &[terminal_psi::StructuralFieldDeclaration], visiting: &mut Vec<_>| {
-        fields.iter().any(|field| {
-            field
-                .field_type
-                .as_structural()
-                .is_some_and(|ty| contains_claim(types, ty, claim_types, visiting))
-        })
-    };
     let result = row
         .quotient_carrier
         .is_some_and(|carrier| contains_claim(types, carrier, claim_types, visiting))
-        || match &row.shape {
-            StructuralTypeShape::Record {
-                fields: members, ..
-            } => fields(members, visiting),
-            StructuralTypeShape::Sum { cases } => {
-                cases.iter().any(|case| fields(&case.fields, visiting))
-            }
-            StructuralTypeShape::Mixed {
-                fields: members,
-                cases,
-            } => {
-                fields(members, visiting) || cases.iter().any(|case| fields(&case.fields, visiting))
-            }
-            StructuralTypeShape::FixedArray { element, length } => {
-                *length != terminal_psi::ArrayExtent::Literal(0)
-                    && contains_claim(types, *element, claim_types, visiting)
-            }
-            _ => false,
-        };
+        || row
+            .shape
+            .fields()
+            .filter_map(|field| field.field_type.as_structural())
+            .any(|ty| contains_claim(types, ty, claim_types, visiting))
+        || matches!(&row.shape, StructuralTypeShape::FixedArray {element, length} if *length != terminal_psi::ArrayExtent::Literal(0) && contains_claim(types, *element, claim_types, visiting));
     visiting.pop();
     result
 }
@@ -301,20 +280,7 @@ fn field_segment(
 ) -> Result<P, &'static str> {
     let mut identity = None;
     for ty in types {
-        let (common, cases): (
-            &[terminal_psi::StructuralFieldDeclaration],
-            &[terminal_psi::StructuralCaseDeclaration],
-        ) = match &ty.shape {
-            StructuralTypeShape::Record { fields, .. } => (fields, &[]),
-            StructuralTypeShape::Sum { cases } => (&[], cases),
-            StructuralTypeShape::Mixed { fields, cases } => (fields, cases),
-            _ => continue,
-        };
-        for field in common
-            .iter()
-            .chain(cases.iter().flat_map(|case| &case.fields))
-            .filter(|field| field.id == id)
-        {
+        for field in ty.shape.fields().filter(|field| field.id == id) {
             if identity.is_some_and(|found| found != field.identity) {
                 return Err("activation field identity is ambiguous");
             }

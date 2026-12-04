@@ -1,0 +1,1 @@
+machine f(a:u16,b:u8)->u16 {a ^ b} machine main()->u8 {42}

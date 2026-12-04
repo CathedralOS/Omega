@@ -1,0 +1,17 @@
+bounded-recursor-index	exit	42
+zero-operand-at-full-width	exit	42
+sum-interval	exit	42
+product-interval	exit	42
+zero-product	exit	42
+recursor-minor-position	exit	42
+four-counters	exit	42
+wide-counters	exit	42
+copied-sum	exit	42
+top-bit-carry	exit	42
+unbounded-prefix	refuse	2
+unbounded-tail	refuse	2
+mutated-bounded-copy	refuse	2
+sum-exceeds-eight-bits	refuse	2
+product-exceeds-fifteen-bits	refuse	2
+overflow-in-third-addend	refuse	2
+unknown-high-operand	refuse	2

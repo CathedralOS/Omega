@@ -1,0 +1,5 @@
+machine select(bytes: @[u8], index: u64) -> u8 {
+    match index < bytes.length || bytes[index] == 42 { true -> 42, _ -> 7 }
+}
+
+machine main() -> u8 { select("", 1) }

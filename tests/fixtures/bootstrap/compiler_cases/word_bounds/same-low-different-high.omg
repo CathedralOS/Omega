@@ -1,0 +1,2 @@
+machine read(v:u64)->u64 requires v<4294967296 {v}
+        machine main()->u8 {let unused:u64=read(8589934591);42}

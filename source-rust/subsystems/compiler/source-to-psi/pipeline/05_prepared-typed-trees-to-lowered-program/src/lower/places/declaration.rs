@@ -1,25 +1,21 @@
 use super::*;
 
-/// The module's record types as lowering needs them: the reader's table and,
-/// beside it, the interned identity Terminal Psi's declarations and
-/// structural paths name each field by.
+/// Record types and interned field identities needed during lowering.
 pub(crate) struct Records<'a> {
     pub(crate) field_openings: crate::read::field_openings::FieldOpenings,
     pub(super) types: &'a IdTable<StructuralTypeId, RecordType>,
     pub(super) zero_eligibility: IdTable<StructuralTypeId, Result<(), ZeroEligibilityError>>,
     pub(crate) inhabitation: terminal_semantics::inhabitation::Inhabitation,
-    /// Scalar homes retain their exact type identity and qualification. An
-    /// array element of the same scalar width need not be the same home type.
+    /// Scalar storage types keep their exact type identity and qualification;
+    /// array elements of the same width may have different storage types.
     pub(super) primitives: Vec<(ValueType, String, StructuralTypeId)>,
-    /// The primitive storage for each scalar slot captured by a loan or
-    /// assigned across control flow, in the body's slot order.
+    /// Primitive storage type for each borrowed or control-flow-assigned scalar
+    /// slot, in body slot order.
     pub(super) slot_homes: IdTable<MachineId, Vec<Option<StructuralTypeId>>>,
-    /// `field_identities[record][position]`: the field's index in the
-    /// module's identity table. It is written into `StructuralLeafCopy`
-    /// paths, which is the form Terminal Psi gives them; nothing compares it.
+    /// `field_identities[record][position]`: interned field ID written into
+    /// `StructuralLeafCopy` paths.
     pub(in crate::lower) field_identities: IdTable<StructuralTypeId, Vec<TerminalIdentityIndex>>,
-    /// `payload_identities[sum][case][position]`: the same for a payload
-    /// field.
+    /// `payload_identities[sum][case][position]`: interned payload field IDs.
     pub(super) payload_identities: IdTable<StructuralTypeId, Vec<Vec<TerminalIdentityIndex>>>,
 }
 
@@ -29,9 +25,8 @@ pub(super) enum ZeroEligibilityError {
     Callable,
 }
 
-/// A declaration-only property shared by every zero construction in this
-/// immutable owner. Unsupported types are recorded, not eagerly refused:
-/// only an actual zero operation asks for its carrier's decision.
+/// Computes whether each declared type allows zero initialization. Records
+/// unsupported types lazily so only actual zero operations fail.
 pub(super) fn zero_eligibility(
     types: &IdTable<StructuralTypeId, RecordType>,
 ) -> IdTable<StructuralTypeId, Result<(), ZeroEligibilityError>> {
@@ -54,7 +49,7 @@ pub(super) fn zero_eligibility(
                     "opaque initialization requires boundary-supplied contents",
                 ));
             }
-            StorageShape::AtomicCell(_) => return Ok(Vec::new()),
+            StorageShape::AtomicCell(..) => return Ok(Vec::new()),
             StorageShape::PrimitiveScalar {
                 scalar_type: ScalarType::Callable(_),
                 ..
@@ -193,9 +188,8 @@ pub(super) fn zero_eligibility(
     results.map(|_, result| result.expect("every declared carrier was visited"))
 }
 
-/// What a module with these record types must declare: Terminal Psi's
-/// structural type table, the identity table its rows index, and the native
-/// layout catalog, which the decoder requires to list every record.
+/// Module-level structural type table, interned identities, structural domains,
+/// and native layout catalog (required by the decoder for every record).
 pub(crate) struct Declared<'a> {
     pub records: Records<'a>,
     pub identities: TerminalIdentityTable,
@@ -204,21 +198,14 @@ pub(crate) struct Declared<'a> {
     pub native_layouts: NativeLayoutCatalog,
 }
 
-/// The Terminal Psi declarations of the record types, in identity order.
+/// Builds Terminal Psi declarations for all record types in ID order.
 ///
-/// Copy permission follows the declaration; affine plain data is never
-/// promoted to copyable because its fields happen to be scalars.
-/// `no_code_affine_cleanup`
-/// because its "represented owned contents require no executable disposal"
-/// and `descriptor_cleanup` because it is "a closed value containing only
-/// owned storage and reference descriptors, with no nominal cleanup hook or
-/// conserved claim" (`wiki/spec/terminal-psi/structural_access.md`); it owns
-/// no linear claim and authors no layout.
+/// Copy permission follows the declaration; affine data is never promoted to
+/// copyable just because its fields are scalars. `no_code_affine_cleanup` and
+/// `descriptor_cleanup` follow `wiki/spec/terminal-psi/structural_access.md`.
 ///
-/// A scalar local declared without an initializer is homed in a place of
-/// primitive structural type, so each scalar type such a local has is
-/// declared too, after the records, as the current pipeline declares it:
-/// copyable, with no cleanup and no claim.
+/// Scalar locals without initializers use primitive structural storage types,
+/// declared after the records as copyable with no cleanup or linear claim.
 pub(crate) fn declare<'a, 'b>(
     entry: MachineId,
     types: &'a IdTable<StructuralTypeId, RecordType>,
@@ -230,8 +217,8 @@ pub(crate) fn declare<'a, 'b>(
 ) -> Checked<Declared<'a>> {
     let mut field_identities = IdTable::default();
     let mut structural_types: Vec<StructuralTypeDeclaration> = Vec::with_capacity(types.len());
-    // Scratch for this dependency-ordered construction only. The published
-    // flag describes an intrinsic root, while this summary follows children.
+    // Tracks transitive linear claims across children; the published flag only
+    // marks an intrinsic root claim.
     let mut potential_claims: Vec<bool> = Vec::with_capacity(types.len());
     let mut native_layouts = NativeLayoutCatalog::default();
     let mut payload_identities = IdTable::default();
@@ -244,7 +231,7 @@ pub(crate) fn declare<'a, 'b>(
                 indexes.push(identity);
                 let mut inline_carrier = None;
                 let field_type = match field.value_type {
-                    // The reader refuses a data type with such a field.
+                    // The reader rejects data types with rigid fields.
                     ValueType::Rigid(_) => {
                         return Err(refuse(
                             entry,
@@ -254,8 +241,7 @@ pub(crate) fn declare<'a, 'b>(
                     }
                     ValueType::Scalar(scalar_type, _) => StructuralFieldType::Scalar(scalar_type),
                     ValueType::Record(nested, _, _) => {
-                        // A data type holds only types declared before it,
-                        // so the table is acyclic and in dependency order.
+                        // Data types may only reference earlier types (acyclic dependency order).
                         if nested.get() >= id.get() {
                             return Err(refuse(
                                 entry,
@@ -263,24 +249,19 @@ pub(crate) fn declare<'a, 'b>(
                                 Unserved::Type("record field of a later record type"),
                             ));
                         }
-                        // Shared byte views use the inline byte-field vocabulary.
-                        // An exclusive view instead transports its affine permission
-                        // as an ordinary structural descriptor, like a typed view.
+                        // Shared byte views use inline byte fields; mutable views
+                        // use structural descriptors to preserve affine ownership.
                         match types.get(nested).map(|row| &row.shape) {
-                            Some(crate::StorageShape::AtomicCell(cell)) => {
+                            Some(crate::StorageShape::AtomicCell(cell, _)) => {
                                 inline_carrier = Some(nested);
                                 StructuralFieldType::from(*cell)
                             }
                             Some(crate::StorageShape::ByteSequence(carrier))
                                 if is_stored_view(*carrier) =>
                             {
-                                // The view type the field was read as stays
-                                // the carrier a copy of the descriptor has:
-                                // it names the region the view is valid for.
+                                // Keep the view type so copies retain its valid region.
                                 inline_carrier = Some(nested);
-                                // A view in a domain keeps its primitive
-                                // predicates on the field's type, where every
-                                // store into it is judged against them.
+                                // Keep domain predicates on the field type to check stores.
                                 if field.byte_predicates.is_empty() {
                                     StructuralFieldType::ByteSequence(*carrier)
                                 } else {
@@ -320,11 +301,8 @@ pub(crate) fn declare<'a, 'b>(
                     storage: None,
                 });
             }
-            // Each erased field keeps its row, in authored order among the
-            // relevant ones, with its exact type identity and nothing else:
-            // "Structural field rows retain authored relevance and exact
-            // normalized type identity" (contracts.md). It has no storage,
-            // and `indexes` names only the relevant fields the places use.
+            // Keep erased fields in source order with their normalized type ID
+            // (contracts.md). They have no storage and are omitted from `indexes`.
             for erased in record.erased.iter().filter(|erased| erased.case == case) {
                 let row = StructuralFieldDeclaration {
                     declaration_identity: Default::default(),
@@ -355,7 +333,7 @@ pub(crate) fn declare<'a, 'b>(
         field_identities.push(indexes);
         payload_identities.push(case_indexes);
         let shape = match &record.shape {
-            crate::StorageShape::AtomicCell(cell) => StructuralTypeShape::AtomicCell(*cell),
+            crate::StorageShape::AtomicCell(cell, _) => StructuralTypeShape::AtomicCell(*cell),
             crate::StorageShape::Opaque => StructuralTypeShape::Opaque,
             crate::StorageShape::BorrowingOpaque { lifetime_count } => {
                 StructuralTypeShape::BorrowingOpaque {
@@ -364,12 +342,9 @@ pub(crate) fn declare<'a, 'b>(
             }
             crate::StorageShape::TypeParameter(_) => StructuralTypeShape::TypeParameter,
             crate::StorageShape::Record(_) => {
-                // The natural layout row of a record with no authored layout:
-                // no policy and no realization. Its nominal native identities
-                // are left absent, as the current pipeline leaves any it cannot
-                // supply; they serve the native layout review, which this route
-                // does not reach. The decoder asks for a row per record and for
-                // none per sum.
+                // Default layout entry for a record without an authored layout.
+                // Native identities stay absent here; the decoder requires one
+                // entry per record and none for sums.
                 native_layouts.insert(
                     id,
                     TerminalIdentityIndex::ABSENT,
@@ -468,8 +443,8 @@ pub(crate) fn declare<'a, 'b>(
         {
             children.push(*element);
         }
-        // A bound describes the carrier's permitted uses, not whether its
-        // unknown contents own claims or need executable cleanup.
+        // A type parameter bound limits uses but does not guarantee its
+        // unknown contents lack linear claims or executable cleanup.
         let parameter = matches!(shape, StructuralTypeShape::TypeParameter);
         let mut contains_claim = parameter && !record.is_copyable();
         let mut no_code = !parameter
@@ -495,9 +470,8 @@ pub(crate) fn declare<'a, 'b>(
             no_code &= child.no_code_affine_cleanup;
             descriptor_cleanup &= child.descriptor_cleanup;
         }
-        // Transparent compositions keep each member claim. A declared linear
-        // leaf may establish its own logical obligation; generated arrays and
-        // borrowed descriptors never manufacture one from their shape.
+        // Keep member claims for composites; only declared linear leaves create
+        // new intrinsic claims (never generated arrays or borrowed descriptors).
         let owns_linear_claim = terminal_semantics::owned_structure::intrinsic_claim_required(
             record.multiplicity,
             &shape,
@@ -534,9 +508,9 @@ pub(crate) fn declare<'a, 'b>(
             scalar_restriction: None,
         });
     }
-    // Declare each scalar storage type once. Locals can need storage for
-    // zero initialization, a loan, or an assignment on one incoming edge.
-    // A borrowed formal already refers to its caller's storage.
+    // Declare each scalar storage type once. Locals need storage for zero
+    // initialization, borrows, or control-flow assignments; borrowed parameters
+    // refer to caller storage.
     let mut homes: Vec<ScalarHomeDemand<'_>> = Vec::new();
     for signature in signatures {
         for borrowed in &signature.borrowed {
@@ -753,8 +727,7 @@ pub(crate) fn declare<'a, 'b>(
         .map_err(|_| unavailable("byte domain lost its exact selected subject application"))?;
         structural_domains.push(StructuralDomainDeclaration {
             subject_identity: identities.intern(&subject_identity),
-            // The shared access-plan publisher binds saved rules after the
-            // exact callable declarations and their commitments exist.
+            // The access-plan publisher binds saved rules after callable declarations exist.
             access_policy: None,
             required_memberships: Some(Vec::new()),
             complete_predicate_theory: true,
@@ -779,10 +752,8 @@ pub(crate) fn declare<'a, 'b>(
         });
         domain_bindings.push((source.source, source.carrier, id));
     }
-    // Scalar fields name a primitive contract, not a nominal storage row.
-    // Nominate the canonical existing plain declaration for that contract
-    // once, so a reference captures declared field storage rather than
-    // manufacturing a carrier from its receiving type.
+    // Pick one canonical plain primitive type per scalar so references to
+    // scalar fields capture existing field storage instead of creating new types.
     let mut primitive_carriers = std::collections::BTreeMap::new();
     for declaration in &structural_types {
         if let StructuralTypeShape::PrimitiveScalar(scalar) = declaration.shape
@@ -863,7 +834,7 @@ pub(crate) fn byte_domain_identity(
         .text(carrier)
         .filter(|text| !text.is_empty())
         .ok_or("byte domain has no carrier identity")?;
-    // Lengths keep embedded separators in source or region names unambiguous.
+    // Length prefixes keep separators in source or region names unambiguous.
     let text = StructuralDomainDeclaration::carrier_qualified_identity(
         &format!("{}:{family}", family.len()),
         &format!("{}:{carrier_text}", carrier_text.len()),
@@ -877,7 +848,7 @@ pub(crate) fn byte_domain_identity(
     }
 }
 
-/// The view represented by an inline byte field: a shared borrowed view.
+/// Returns true for shared borrowed byte views stored inline as fields.
 pub(super) fn is_stored_view(carrier: terminal_psi::ByteSequenceCarrier) -> bool {
     carrier
         == terminal_psi::ByteSequenceCarrier::BorrowedView {
@@ -885,9 +856,8 @@ pub(super) fn is_stored_view(carrier: terminal_psi::ByteSequenceCarrier) -> bool
         }
 }
 
-// Calling storage and scalar homes name the same primitive structural type.
-// Publish it here once; a matching identity with another shape is a broken
-// correspondence, never permission to relabel that existing declaration.
+// Publishes a primitive scalar storage type once. Rejects any existing type
+// with the same identity but a different shape.
 pub(crate) fn declare_scalar_type(
     types: &mut Vec<StructuralTypeDeclaration>,
     identity: TerminalIdentityIndex,
@@ -980,7 +950,7 @@ fn statement_homes<'b>(
         Statement::GlobalDescriptorTable { operand, .. } => {
             expression_homes(operand, slots, homes);
         }
-        // A scalar local declared without an initializer is its own home.
+        // An uninitialized scalar local allocates its own storage.
         Statement::AssemblyAdjacent { .. } | Statement::AssemblyRegister { .. } => {}
         Statement::AssemblyGraph { blocks, .. } => {
             for block in blocks {
@@ -1176,7 +1146,7 @@ fn expression_homes<'b>(
     }
 }
 
-/// Keep the source loan's authority on the structural place it lends.
+/// Maps source borrow access to structural access on the borrowed place.
 pub(crate) fn borrowed_access(access: language_core::ReferenceAccess) -> StructuralAccess {
     match access {
         language_core::ReferenceAccess::Shared => StructuralAccess::SharedBorrow,
@@ -1186,12 +1156,10 @@ pub(crate) fn borrowed_access(access: language_core::ReferenceAccess) -> Structu
 }
 
 impl Records<'_> {
-    /// The memberships every value of `record` carries. Each domain belongs
-    /// to the exact storage its qualification describes.
-    /// `wiki/spec/language/dependent_values.md`: "A data declaration's field
-    /// qualifications and `requires` clauses define its default domain", so
-    /// a field's domains are a property of every place of its owner, and the
-    /// lowered form states them there rather than on the field.
+    /// Collects all domain memberships carried by `record` and its fields.
+    /// Per `wiki/spec/language/dependent_values.md` ("A data declaration's field
+    /// qualifications and `requires` clauses define its default domain"), field
+    /// domains attach to every place of the owning record.
     pub(super) fn value_memberships(
         &self,
         record: StructuralTypeId,
@@ -1222,8 +1190,7 @@ impl Records<'_> {
         machine: MachineId,
         memberships: &mut Memberships,
     ) -> Checked<()> {
-        // A data type cannot contain itself by value, so the walk is bounded
-        // by its nesting; the bound only refuses a malformed table.
+        // Guard against malformed cyclic type tables.
         if prefix.len() > 2 * self.types.len() + 2 {
             return Err(refuse(
                 machine,
@@ -1231,7 +1198,7 @@ impl Records<'_> {
                 Unserved::Type("data type contains itself by value"),
             ));
         }
-        // Scalar homes live in their own roster and have no record fields.
+        // Primitive scalar storage types live in `self.primitives` and have no fields.
         if self.types.get(record).is_none() && self.is_primitive_home(record) {
             let domains = qualifications.structural(machine, record, qualification)?;
             if prefix.is_empty() {
@@ -1248,17 +1215,14 @@ impl Records<'_> {
         }
         let declaration =
             terminal_check_tables::row(self.types, record, machine, Construct::Machine)?;
-        // Byte descriptors retain their exact domain memberships too. Their
-        // primitive predicates are established separately by the byte judgment;
-        // this transport path neither erases membership nor proves its bytes.
-        // A reference's source qualification belongs to its referent. The
-        // same path also carries the referent's field qualifications.
+        // Reference qualifications apply to the referent path (along with any
+        // field qualifications on the referent). Byte descriptors keep their
+        // domain memberships here while byte predicates are checked separately.
         if let StorageShape::Reference { referent, .. } = declaration.shape {
             if let Some((value_type, _)) = self.primitive_types().find(|(_, id)| *id == referent)
                 && !value_type.qualification().is_none()
             {
-                // A primitive row that already bakes scalar qualifications into
-                // its catalog entry must match the reference's qualification.
+                // Qualified primitive storage must match the reference qualification.
                 if value_type.qualification() != qualification {
                     return Err(refuse(
                         machine,
@@ -1420,7 +1384,7 @@ impl Records<'_> {
         Ok(homes)
     }
 
-    /// Resolve the exact scalar home already published for this source type.
+    /// Looks up the published primitive storage type for this scalar source type.
     pub(in crate::lower) fn primitive(
         &self,
         value_type: ValueType,

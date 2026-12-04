@@ -1,0 +1,4 @@
+
+data Pair [copy] { left: u8; right: u8; }
+machine pair() -> Pair { Pair { left: 2, right: 40 } }
+machine main() -> u8 { let { left as low, .., } = pair(); low }

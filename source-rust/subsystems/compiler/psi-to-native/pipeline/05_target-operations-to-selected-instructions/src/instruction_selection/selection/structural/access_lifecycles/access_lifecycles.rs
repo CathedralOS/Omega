@@ -10,7 +10,7 @@ use crate::instruction_selection::selection::construction::scalar_graph::structu
     SelectedInstructionKind, VirtualRegisterId, fragmented_scalar, record,
 };
 use crate::instruction_selection::structural_inputs::structural_reference_input;
-use layout_plans::{IntegerInterpretation, LayoutPlacementReport};
+use layout_plans::LayoutPlacementReport;
 use operation_operands::access_lifecycles::AccessLifecycleOperands;
 use semantic_vocabulary::{
     AuthoredBitFragment, AuthoredBitFragments, AuthoredFieldStorage, StructuralTypeId,
@@ -580,11 +580,7 @@ fn decode_scalar(
 }
 
 enum ScalarImageCodec {
-    Bytes {
-        byte_offset: u32,
-        width: u32,
-        signed: bool,
-    },
+    Bytes { byte_offset: u32, width: u32 },
     Fragments(AuthoredBitFragments),
 }
 
@@ -604,15 +600,9 @@ impl ScalarImageCodec {
                 "resident owned scalar exceeds its register carrier",
             ));
         }
-        let signed = matches!(
-            field.storage.as_ref().and_then(AuthoredFieldStorage::stored_scalar),
-            Some(semantic_vocabulary::ScalarType::Integer(integer))
-                if integer.sign() == semantic_vocabulary::IntegerSign::Signed
-        );
         Ok(Self::Bytes {
             byte_offset: region.byte_offset,
             width,
-            signed,
         })
     }
 
@@ -629,27 +619,7 @@ impl ScalarImageCodec {
             [LayoutPlacementReport::At { offset }] => Ok(Self::Bytes {
                 byte_offset: coordinate(*offset)?,
                 width,
-                signed: false,
             }),
-            [
-                LayoutPlacementReport::IntegerAt {
-                    offset,
-                    stored_width,
-                    interpretation,
-                },
-            ] => {
-                if *stored_width == 0
-                    || *stored_width > u64::from(width) * 8
-                    || !stored_width.is_multiple_of(8)
-                {
-                    return Err(failure("resident integer has an invalid stored width"));
-                }
-                Ok(Self::Bytes {
-                    byte_offset: coordinate(*offset)?,
-                    width: coordinate(*stored_width / 8)?,
-                    signed: *interpretation == IntegerInterpretation::Signed,
-                })
-            }
             fragments if !fragments.is_empty() => {
                 let fragments = fragments
                     .iter()
@@ -716,46 +686,15 @@ impl ScalarImageCodec {
                     home.storage,
                 )
             }
-            Self::Bytes {
-                byte_offset,
-                width,
-                signed,
-            } => {
-                let value = fragmented_scalar::load_container(
-                    builder,
-                    row,
-                    home.place,
-                    home.pointer,
-                    offset(home.byte_offset, u64::from(*byte_offset))?,
-                    *width,
-                    home.storage,
-                )?;
-                if !signed || *width == 8 {
-                    return Ok(value);
-                }
-                let sign = fragmented_scalar::constant(
-                    builder,
-                    row,
-                    home.place,
-                    1_u64 << (*width * 8 - 1),
-                )?;
-                let biased = fragmented_scalar::binary(
-                    builder,
-                    row,
-                    home.place,
-                    SelectedInstructionKind::BitwiseXorI64,
-                    value,
-                    sign,
-                )?;
-                fragmented_scalar::binary(
-                    builder,
-                    row,
-                    home.place,
-                    SelectedInstructionKind::WrappingSubtractI64,
-                    biased,
-                    sign,
-                )
-            }
+            Self::Bytes { byte_offset, width } => fragmented_scalar::load_container(
+                builder,
+                row,
+                home.place,
+                home.pointer,
+                offset(home.byte_offset, u64::from(*byte_offset))?,
+                *width,
+                home.storage,
+            ),
         }
     }
 
@@ -767,9 +706,7 @@ impl ScalarImageCodec {
         bits: VirtualRegisterId,
     ) -> Result<(), SelectedInstructionError> {
         match self {
-            Self::Bytes {
-                byte_offset, width, ..
-            } => fragmented_scalar::store_container(
+            Self::Bytes { byte_offset, width } => fragmented_scalar::store_container(
                 builder,
                 row,
                 home.place,

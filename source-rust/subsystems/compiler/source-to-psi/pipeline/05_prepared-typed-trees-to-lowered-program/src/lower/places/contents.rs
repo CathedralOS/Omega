@@ -71,6 +71,19 @@ impl Observation {
     /// Collect every scalar leaf demanded by the declaration. This inventory
     /// needs neither substitutions nor evidence about the current owner.
     fn in_clause(clause: &Proposition) -> Vec<Self> {
+        Self::in_call_clause(clause, &[])
+    }
+
+    /// The leaves a callee's clause demands at one call. `row.cells[index]`
+    /// names a fixed element there when the call passes a literal for
+    /// `index`: `literal_scalars` lists each scalar formal that receives one.
+    fn in_call_clause(
+        clause: &Proposition,
+        literal_scalars: &[(
+            semantic_vocabulary::ValueId,
+            semantic_vocabulary::IntegerValue,
+        )],
+    ) -> Vec<Self> {
         let mut leaves = Vec::new();
         clause.visit_scalar_terms(|term| match term {
             ScalarTerm::BooleanField { root, path, .. }
@@ -99,12 +112,17 @@ impl Observation {
                             canonical.push(CanonicalStructuralPathSegment::Referent);
                         }
                         Read::Index(index) => {
-                            let Some(i) =
-                                index.integer_value().and_then(|(_, value)| match value {
-                                    IntegerValue::Unsigned(v) => u64::try_from(v).ok(),
-                                    IntegerValue::Signed(v) => u64::try_from(v).ok(),
-                                })
-                            else {
+                            let literal = match index.as_ref() {
+                                ScalarTerm::Value { id, .. } => literal_scalars
+                                    .iter()
+                                    .find(|(formal, _)| formal == id)
+                                    .map(|(_, value)| *value),
+                                index => index.integer_value().map(|(_, value)| value),
+                            };
+                            let Some(i) = literal.and_then(|value| match value {
+                                IntegerValue::Unsigned(v) => u64::try_from(v).ok(),
+                                IntegerValue::Signed(v) => u64::try_from(v).ok(),
+                            }) else {
                                 return;
                             };
                             canonical.push(CanonicalStructuralPathSegment::FixedIndex(i));
@@ -133,7 +151,7 @@ impl Lowering<'_> {
         bindings: &[(PlaceId, ExactPlaceId)],
         result: Option<PlaceId>,
     ) -> Checked<()> {
-        self.name_call_clause_contents(clause, bindings, result, &[])
+        self.name_call_clause_contents(clause, bindings, result, &[], &[])
     }
 
     pub(in crate::lower) fn name_call_clause_contents(
@@ -142,18 +160,24 @@ impl Lowering<'_> {
         bindings: &[(PlaceId, ExactPlaceId)],
         result: Option<PlaceId>,
         argument_types: &[Option<(StructuralTypeId, StructuralTypeId)>],
+        literal_scalars: &[(
+            semantic_vocabulary::ValueId,
+            semantic_vocabulary::IntegerValue,
+        )],
     ) -> Checked<()> {
         self.name_observations(
-            &Observation::in_clause(clause),
+            &Observation::in_call_clause(clause, literal_scalars),
             bindings,
             result,
             argument_types,
         )?;
-        self.name_tested_cases(clause, bindings, result, argument_types)
+        self.name_tested_cases(clause, bindings, result, argument_types)?;
+        self.name_identity_subjects(clause, bindings, result, argument_types)
     }
 
-    /// Name any scalar leaves (including fixed-index array elements) of a
-    /// structural call result observed by the callee's postconditions.
+    /// Name any scalar leaves (including fixed-index array elements) and
+    /// tested sum cases of a structural call result observed by the callee's
+    /// postconditions.
     pub(in crate::lower) fn name_result_clause_contents(
         &mut self,
         clause: &Proposition,
@@ -165,15 +189,87 @@ impl Lowering<'_> {
             .into_iter()
             .filter(|observation| observation.root == result_place)
             .collect();
-        if observations.is_empty() {
+        if !observations.is_empty() {
+            self.name_observations(
+                &observations,
+                &[(result_place, actual)],
+                None,
+                &[result_types],
+            )?;
+        }
+        self.name_tested_cases(clause, &[(result_place, actual)], None, &[result_types])?;
+        self.name_identity_subjects(clause, &[(result_place, actual)], None, &[result_types])
+    }
+
+    /// Intern projected subjects named by typed `DeclarationIdentity` clauses
+    /// so storage whole-input tracing can name those exact call projections
+    /// through subsequent copies and identity-preserving calls.
+    fn name_identity_subjects(
+        &mut self,
+        clause: &Proposition,
+        bindings: &[(PlaceId, ExactPlaceId)],
+        result: Option<PlaceId>,
+        argument_types: &[Option<(StructuralTypeId, StructuralTypeId)>],
+    ) -> Checked<()> {
+        if self.structural_types.is_empty() {
             return Ok(());
         }
-        self.name_observations(
-            &observations,
-            &[(result_place, actual)],
-            None,
-            &[result_types],
-        )
+        let mut pending = vec![clause];
+        while let Some(clause) = pending.pop() {
+            match clause {
+                Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {
+                    pending.extend(parts.iter().rev());
+                }
+                Proposition::Implication {
+                    premise,
+                    conclusion,
+                } => {
+                    pending.push(conclusion);
+                    pending.push(premise);
+                }
+                Proposition::IsMere(inner)
+                | Proposition::Squash(inner)
+                | Proposition::Boxed(inner)
+                | Proposition::Universal { body: inner, .. } => pending.push(inner),
+                Proposition::DeclarationIdentity(identity) => {
+                    for value in &identity.values {
+                        let semantic_vocabulary::ClauseOperand::Input(subject) = &value.operand
+                        else {
+                            continue;
+                        };
+                        if Some(subject.root()) == result || subject.path().is_empty() {
+                            continue;
+                        }
+                        let Some((position, &(_, mut leaf))) = bindings
+                            .iter()
+                            .enumerate()
+                            .find(|(_, (formal, _))| *formal == subject.root())
+                        else {
+                            continue;
+                        };
+                        let mut path = subject.path().to_vec();
+                        if let Some(&Some((formal, actual))) = argument_types.get(position)
+                            && formal != actual
+                        {
+                            let Some(translated) = terminal_semantics::call_projection::translate(
+                                self.structural_types,
+                                formal,
+                                actual,
+                                &path,
+                            ) else {
+                                continue;
+                            };
+                            path = translated;
+                        }
+                        for segment in path {
+                            leaf = self.project(leaf, projection(segment))?;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     /// A clause observes the tag at its exact projected place, including when
@@ -382,6 +478,10 @@ impl Lowering<'_> {
                 StructuralTypeShape::ByteSequence(
                     terminal_psi::ByteSequenceCarrier::BoundedView { capacity, .. },
                 ) => index < capacity,
+                StructuralTypeShape::ByteSequence(
+                    terminal_psi::ByteSequenceCarrier::BorrowedView { .. },
+                )
+                | StructuralTypeShape::ElementView { .. } => true,
                 _ => false,
             };
             if !within {

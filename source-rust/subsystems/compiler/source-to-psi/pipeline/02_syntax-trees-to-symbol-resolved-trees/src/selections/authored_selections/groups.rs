@@ -49,15 +49,38 @@ pub(super) enum ExpressionOrigin {
 }
 
 /// Expressions projected from an alias reuse its original selections. The
-/// copied call has no public or private exposure of its own.
-pub(super) fn attach_projected_alias_calls(
+/// copied call or operator has no public or private exposure of its own.
+pub(super) fn attach_projected_alias_expressions(
     program: &mut SymbolResolvedTrees,
     projected: &[ExpressionHandle],
     first_signature_contract: usize,
 ) -> Result<(), Diagnostic> {
     let table = body_expressions(program);
     let mut expressions = Vec::new();
+    let mut operators = Vec::new();
     for &expression in projected {
+        if matches!(
+            table.expression(expression),
+            ExpressionNode::Binary(_) | ExpressionNode::Unary(_) | ExpressionNode::Indexed(_)
+        ) {
+            // A copied operator, such as the `+` of `[u8; Count + Bias]` at
+            // each use of `Padded<3>`, carries the alias token's one operator
+            // selection. Typing then gives every copy the meaning the
+            // author's token selected, or refuses copies that disagree.
+            let span = table.source_span(expression);
+            let partition = table.compiler_selection_partition(expression);
+            let mut selections = program
+                .authored_declaration_selections()
+                .at_source_span(span)
+                .filter(|selection| {
+                    selection.kind() == Kind::Operator
+                        && selection.compiler_partition() == partition
+                });
+            if let (Some(selection), None) = (selections.next(), selections.next()) {
+                operators.push((expression, selection.occurrence_id()));
+            }
+            continue;
+        }
         let ExpressionNode::Call(call) = table.expression(expression) else {
             continue;
         };
@@ -74,6 +97,13 @@ pub(super) fn attach_projected_alias_calls(
         {
             expressions.push((expression, source.exposure()));
         }
+    }
+    for (expression, occurrence) in operators {
+        program
+            .tables
+            .bodies
+            .expressions
+            .attach_authored_selection_occurrences(expression, [occurrence]);
     }
     if expressions.is_empty() {
         return Ok(());
@@ -155,7 +185,7 @@ pub(super) fn finalize_expression_groups(
             );
             if let Some(group) = group_index.get(&key).map(|&index| &mut groups[index]) {
                 if group.top_level_static_argument_position != top_level_static_argument_position {
-                    return Err(Diagnostic::error("compiler-derived copies of a static operand disagree on its authored call position")
+                    return Err(Diagnostic::error("internal compiler error: duplicated static operands disagree on their call position")
                         .with_source_span(candidate.source_span)
                         .with_refusal_kind(
                             diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
@@ -219,7 +249,7 @@ pub(super) fn finalize_expression_groups(
                     != group.top_level_static_argument_position
                 {
                     return Err(Diagnostic::error(
-                        "an alias expansion changed the position of an authored static operand",
+                        "internal compiler error: alias expansion changed a static operand's position",
                     )
                     .with_source_span(group.source_span)
                     .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));
@@ -254,7 +284,7 @@ pub(super) fn finalize_expression_groups(
                 .retain_top_level_static_argument_position(occurrence, position)
                 .map_err(|error| {
                     Diagnostic::error(format!(
-                        "failed to retain static operand position: {error:?}"
+                        "internal compiler error: failed to record static operand position: {error:?}"
                     ))
                     .with_source_span(group.source_span)
                     .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)

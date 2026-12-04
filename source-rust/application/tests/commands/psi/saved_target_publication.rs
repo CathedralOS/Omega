@@ -404,10 +404,7 @@ machine build(builder: @mutable BuildPlan) {{
     );
     let lock = workspace.path().join("approved.lock");
     fs::rename(producer.join("omega.lock"), &lock).unwrap();
-    let approval = {
-        use sha2::{Digest, Sha256};
-        format!("{:x}", Sha256::digest(fs::read(&lock).unwrap()))
-    };
+    let approval = { blake3::hash(&fs::read(&lock).unwrap()).to_hex().to_string() };
 
     // Remove producer source tree after the producer exits.
     fs::remove_dir_all(&producer).unwrap();
@@ -417,7 +414,7 @@ machine build(builder: @mutable BuildPlan) {{
         std::process::Command::new(env!("CARGO_BIN_EXE_omega"))
             .env("OMEGA_LIBRARY_ROOT", consumer.join("absent-sdk"))
             .env("OMEGA_HOST_PACKAGE_LOCK", &lock)
-            .env("OMEGA_HOST_PACKAGE_LOCK_SHA256", &approval)
+            .env("OMEGA_HOST_PACKAGE_LOCK_BLAKE3", &approval)
             .args(arguments)
             .current_dir(&consumer)
             .stdin(std::process::Stdio::null())

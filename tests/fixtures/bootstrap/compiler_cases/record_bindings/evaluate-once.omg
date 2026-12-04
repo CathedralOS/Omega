@@ -1,0 +1,15 @@
+
+data Pair [copy] { left: u8; right: u8; }
+machine pair() -> Pair { Pair { left: 2, right: 40 } }
+
+data Count { value: u8; }
+machine next(counter: @mutable Count) -> Pair {
+    counter.value = counter.value +% 1;
+    Pair { left: counter.value, right: 40 }
+}
+machine main() -> u8 {
+    let mutable count: Count;
+    count.value = 1;
+    let { left, right } = next(@mutable count);
+    match count.value == 2 { true -> left | right, _ -> 7 }
+}

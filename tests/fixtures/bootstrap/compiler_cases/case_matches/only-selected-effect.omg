@@ -1,0 +1,13 @@
+data Choice [copy] {case Empty;case Item(code:u8,tag:u8);}
+        data Counter {reads:u8;first:bool;second:bool;}
+        machine get(state:@mutable Counter)->Choice {state.reads=match state.reads==0 {true->1,_->2}; Choice::Empty}
+        machine take(state:@mutable Counter, x:u8)->u8 {state.first=true;x}
+        machine miss(state:@mutable Counter)->u8 {state.second=true;9}
+        machine main()->u8 {
+            let mutable count:Counter;
+            let answer:u8=match get(@mutable count) {
+                Choice::Item {code,tag as _}->take(@mutable count,code),
+                Choice::Empty->miss(@mutable count)
+            };
+            match answer==9 && count.second && !count.first && count.reads==1 {true->42,_->7}
+        }

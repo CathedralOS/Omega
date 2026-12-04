@@ -35,12 +35,12 @@
     (EpsilonBitOr EpsilonDeltaEvaluateBoth)
     (EpsilonBitXor EpsilonDeltaEvaluateBoth)
     (EpsilonBitAnd EpsilonDeltaEvaluateBoth)
-    (EpsilonEqual EpsilonDeltaEvaluateBoth)
-    (EpsilonNotEqual EpsilonDeltaEvaluateBoth)
-    (EpsilonLess EpsilonDeltaEvaluateBoth)
-    (EpsilonLessEqual EpsilonDeltaEvaluateBoth)
-    (EpsilonGreater EpsilonDeltaEvaluateBoth)
-    (EpsilonGreaterEqual EpsilonDeltaEvaluateBoth)
+    (EpsilonEqual (EpsilonDeltaCompare "eq" 0 0))
+    (EpsilonNotEqual (EpsilonDeltaCompare "eq" 0 1))
+    (EpsilonLess (EpsilonDeltaCompare "lt" 0 0))
+    (EpsilonLessEqual (EpsilonDeltaCompare "lt" 1 1))
+    (EpsilonGreater (EpsilonDeltaCompare "lt" 1 0))
+    (EpsilonGreaterEqual (EpsilonDeltaCompare "lt" 0 1))
     (EpsilonShiftLeft EpsilonDeltaEvaluateBoth)
     (EpsilonShiftRight EpsilonDeltaEvaluateBoth)
     (EpsilonAdd EpsilonDeltaEvaluateBoth)
@@ -49,6 +49,16 @@
     (EpsilonDivide EpsilonDeltaEvaluateBoth)
     (EpsilonRemainder EpsilonDeltaEvaluateBoth)
 ))
+
+; Both checked scalar operands have already run, in source order. Equality
+; and signed ordering are total on their values. Reversing names here never
+; reverses evaluation. Delta comparisons produce canonical 0 and 1.
+(def epsilon_delta_comparison_text ((predicate Bytes) (reverse Int) (invert Int)
+  (left Int) (right Int)) Bytes
+  (let first Bytes (epsilon_emit_generated "scalar" (if reverse right left))
+    (let second Bytes (epsilon_emit_generated "scalar" (if reverse left right))
+      (let comparison Bytes (epsilon_emit_call predicate (epsilon_emit_spaced first second))
+        (if invert (epsilon_emit_if comparison "0" "1") comparison)))))
 
 (def epsilon_delta_checked_binary_result ((operator EpsilonBinaryOperator)
   (left Int) (right Int)) Bytes
@@ -62,6 +72,8 @@
   (left Int) (right Int)) Bytes
   (match (epsilon_delta_binary_flow operator)
     (EpsilonDeltaEvaluateBoth (epsilon_delta_checked_binary_result operator left right))
+    ((EpsilonDeltaCompare predicate reverse invert)
+      (epsilon_emit_scalar (epsilon_delta_comparison_text predicate reverse invert left right)))
     (EpsilonDeltaShortOnTrue (epsilon_emit_guarded_boolean right))
     (EpsilonDeltaShortOnFalse (epsilon_emit_guarded_boolean right))))
 
@@ -84,6 +96,7 @@
   (coordinate Int) (rightText Bytes)) Bytes
   (match (epsilon_delta_binary_flow operator)
     (EpsilonDeltaEvaluateBoth rightText)
+    ((EpsilonDeltaCompare predicate reverse invert) rightText)
     (EpsilonDeltaShortOnTrue (epsilon_delta_logical_after_left coordinate "1" rightText))
     (EpsilonDeltaShortOnFalse (epsilon_delta_logical_after_left coordinate "0" rightText))))
 

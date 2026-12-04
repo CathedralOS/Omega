@@ -4,25 +4,23 @@ use targets/windows_x86_64/windows_filesystem_transfer_native.omg as transfer_io
 use {omega}/language/core/filesystem_authority.omg as authority;
 use {omega}/language/core/numeric_conversion.omg as numeric;
 
-// Borrowed buffers must never outlive these synchronous raw operations. An
-// external HANDLE need not have passed through our create_file flag check.
-// Duplicate first with the same access and no inheritance: the query and
-// transfer then use the same live file object even if the original is closed
-// and its numerical handle reused. Duplicates preserve the OS-managed cursor;
-// reopening, offset-zero OVERLAPPED I/O and seek/restore do not substitute.
+// Synchronous read/write helpers for Windows handles.
+// Because a caller may pass an external `HANDLE` not opened via `create_file`,
+// we duplicate it first (same access, non-inheritable) so the mode query and
+// I/O always target the same open file object even if the original handle is
+// closed and reused concurrently. Duplicating also preserves the OS file cursor.
 //
-// The private class-16 query follows Microsoft's shipped .NET 10 implementation:
-// dotnet/runtime v10.0.0 SafeFileHandle.Windows.cs, GetFileOptions, lines182-206.
-// That code queries FileModeInformation into call-local storage for externally
-// supplied handles. This is a narrow native non-retention premise, not a claim
-// that generic NtQueryInformationFile requests cannot pend. A generic pending
-// fallback may neither free output storage nor wait on an unrelated operation's
-// shared file-handle signal. Do not widen the class/length contract silently.
+// `NtQueryInformationFile(..., FileModeInformation /* 16 */)` queries the mode
+// into stack storage, matching .NET 10's `SafeFileHandle.Windows.cs`
+// (`GetFileOptions`, lines 182-206). This relies on `FileModeInformation`
+// completing synchronously without retaining the buffer; it does not apply to
+// arbitrary `NtQueryInformationFile` info classes, so do not widen the class
+// or buffer size without re-verifying.
 
-// This query-and-pin operation is the exact private issuer. No separate
-// constructor can classify a number from caller-supplied mode bits. The OS
-// meaning of FILE_SYNCHRONOUS_IO_* is a reviewed native premise, not an
-// arithmetic theorem; the qualified result is never returned by the raw API.
+// Duplicate `handle` and verify that it is a synchronous file handle before
+// tagging it as `WindowsSynchronousFileOrAbsent`. This is the sole constructor
+// for that domain; the qualified handle is kept private and never returned by
+// the raw API.
 machine windows_synchronous_duplicate(handle: u64) -> i64 in |transfer_io|::WindowsSynchronousFileOrAbsent blocks? {
     let pinned: i64 = blocks? windows_query_synchronous_duplicate(handle);
     pinned as + |transfer_io|::WindowsSynchronousFileOrAbsent
@@ -52,8 +50,8 @@ ensures result != -1 blocks? {
     ensures result != -1
     blocks?
     {
-        // FILE_SYNCHRONOUS_IO_ALERT | FILE_SYNCHRONOUS_IO_NONALERT.
-        // An unknown/unsupported zero record is not synchronous evidence.
+        // Require `FILE_SYNCHRONOUS_IO_ALERT` or `FILE_SYNCHRONOUS_IO_NONALERT`
+        // (bits 0x10 | 0x20 = 48); reject 0 or unknown modes.
         let raw_handle: i64 = |numeric|::narrow_u64_to_i64_wrapping(duplicate);
         transition (mode & 48) != 0 && raw_handle != 0 && raw_handle != -1 {
             true -> (raw_handle),

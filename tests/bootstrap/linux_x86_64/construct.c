@@ -13,6 +13,7 @@ extern const unsigned char alpha_prefix[], alpha_suffix[], beta_root[], beta_end
 
 static int repository;
 static int target_alpha;
+static int live_pairs;
 static const char *operation;
 static const char partial[] = "stage.partial";
 static unsigned char chunk[16384];
@@ -187,6 +188,11 @@ static void prepare_source(void) {
     write_all(fd, "\n", 1);
     copy_file(repository, target_alpha ? "bootstrap/gamma/compiler/alpha/alpha_backend.gamma"
                                        : "bootstrap/gamma/compiler/linux_x86_64/native.gamma", fd);
+    if (!target_alpha) {
+        write_all(fd, "\n", 1);
+        copy_file(repository, live_pairs ? "bootstrap/gamma/compiler/linux_x86_64/pairs/live.gamma"
+                                         : "bootstrap/gamma/compiler/linux_x86_64/pairs/cumulative.gamma", fd);
+    }
     close_file(fd);
 
     int src = open_input(AT_FDCWD, "compiler.gamma");
@@ -373,8 +379,9 @@ static void pack_delta(void) {
 
 int construct(long argc, const char *argv[]) {
     operation = "startup";
-    if (argc > 1 && !compare(argv[1], "--alpha")) {
-        target_alpha = 1;
+    target_alpha = argc > 1 && !compare(argv[1], "--alpha");
+    live_pairs = argc > 1 && !compare(argv[1], "--live-pairs");
+    if (target_alpha || live_pairs) {
         ++argv;
         --argc;
     }
@@ -382,8 +389,8 @@ int construct(long argc, const char *argv[]) {
     if (delta) { ++argv; --argc; }
     long with_request = delta ? 4 : 5;
     if (argc < 3 || argc > with_request)
-        fail("usage: bootstrap [--alpha] SOURCE_ROOT NEW_DIRECTORY [GAMMA_SOURCE [PRODUCER_INPUT]]"
-             " or bootstrap [--alpha] --delta SOURCE_ROOT NEW_DIRECTORY [PRODUCER_INPUT]");
+        fail("usage: bootstrap [--alpha|--live-pairs] SOURCE_ROOT NEW_DIRECTORY [GAMMA_SOURCE [PRODUCER_INPUT]]"
+             " or bootstrap [--alpha|--live-pairs] --delta SOURCE_ROOT NEW_DIRECTORY [PRODUCER_INPUT]");
     int customer = !delta && argc >= 4 ? open_input(AT_FDCWD, argv[3]) : -1;
     int request = argc == with_request ? open_input(AT_FDCWD, argv[argc-1]) : -1;
     repository = checked(kernel(__NR_openat, AT_FDCWD, argv[1],

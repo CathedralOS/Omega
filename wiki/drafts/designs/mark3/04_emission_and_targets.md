@@ -1,22 +1,22 @@
 # Chapter 4: Emission & Targets (Pass 4)
 
-**Purpose:** Define how Pass 4 turns a verified `FlatIR` (`Verdict::Ok`) into
-actual output bytes — `.psi` wire format, Alpha bootstrap tape, or native
-machine code (`x86_64` / `arm64` in ELF, Mach-O, or PE) — using flat arrays,
-linear fixup patching, and zero external linkers.
+**Purpose:** Show how Pass 4 turns verified `FlatIR` (`Verdict::Ok`) into
+output bytes — `.psi` wire format, Alpha bootstrap tape, or native machine code
+(`x86_64` / `arm64` in ELF, Mach-O, or PE) — using flat arrays, linear fixup
+patching, and no external linkers.
 
 **Status:** Draft (part of the [MARK III Architecture Plan](README.md)).
 
 ## Core Principle: Zero Checking Left
 
-Pass 4 only runs when Pass 3 returns `Verdict::Ok`. Every bounds check,
-overflow check, null/move check, and contract obligation has already been
-discharged. Pass 4's only job is **mechanical byte emission**:
+Pass 4 runs only after Pass 3 returns `Verdict::Ok`. Pass 3 has already proved
+every bounds check, overflow check, move check, and contract, so Pass 4 only
+emits bytes:
 
-- No typechecking, no loan checking, no proof search.
-- No hidden runtime overflow or bounds-check branches inserted behind the
-  programmer's back (`Add[Trap]` emits a single bare `ADD` instruction!).
-- Linear walk over `Block[1..B]` and `Inst[1..I]` → append bytes directly to
+- No typechecking, loan checking, or proof search.
+- No hidden runtime overflow or bounds-check branches (`Add[Trap]` emits one
+  bare `ADD` instruction).
+- Walk `Block[1..B]` and `Inst[1..I]` linearly and append bytes directly to
   `ProgramArena.OutputBuffer`.
 
 ## One `FlatIR` → Three Flat Emitters
@@ -70,41 +70,38 @@ Fixup (16 bytes — flat array in ScratchArena for intra-machine branches,
 ```
 
 > **Why flat `Fixup[]` beats multi-pass assembly:** While walking `Insts[]`, a
-> forward jump or call simply emits `00 00 00 00` and appends one 16-byte
-> `Fixup`. At the end of the machine (for branches) and end of all machines
-> (for calls), one tight linear loop patches every offset directly in
-> `OutputBuffer` — no external assembler, no external linker.
+> forward jump or call emits `00 00 00 00` and appends a 16-byte `Fixup`. After
+> the machine finishes (for branches) and after all machines finish (for calls),
+> one linear loop patches every offset in `OutputBuffer` — no external assembler
+> or linker.
 
 ## Primitive First, Optimize Only on Measurement (`/perfaware`)
 
 1. **Alpha Bootstrap Emitter (v1):**
-   - Assigns every `Place` and `Val` a fixed activation-frame offset relative to
-     the frame pointer.
-   - Each `Inst` loads operands into scratch registers `r1, r2`, runs 1 Alpha
-     opcode, and stores the result.
-   - Zero register allocator complexity. Keep it tiny and auditable; only add
-     register homes if profiling `omega0 -> omega` proves load/store bandwidth
-     is the binding limit.
+   - Give each `Place` and `Val` a fixed offset from the frame pointer.
+   - For each `Inst`, load operands into scratch registers `r1, r2`, run one
+     Alpha opcode, and store the result.
+   - Skip register allocation until profiling `omega0 -> omega` shows
+     load/store bandwidth is the limit.
 2. **Native Emitter (`x86_64` / `arm64`):**
-   - Straight linear-scan register assignment (or simple frame-slot fallback
-     for spilled values) following the target's calling convention (`SysV`,
-     `Win64`, `AAPCS64`).
+   - Linear-scan register assignment (with frame-slot fallback for spills)
+     following the target ABI (`SysV`, `Win64`, `AAPCS64`).
    - Direct opcode byte encoding into `OutputBuffer`.
-   - Fixed-size container header (`ELF64`, `PE32+`, or `Mach-O`) stamped at the
-     front of `OutputBuffer`, pointing directly at the emitted `.text` and
-     `.rodata` slices.
-   - **Two real whole-image sync points (from [00_mark2_audit.md](00_mark2_audit.md)):**
-     1. *Callee & dispatch-table closure:* Every reachable body and every
-        populated dynamic-dispatch table slot must be emitted and relocated.
-     2. *Bare-metal / UEFI handler stack bounds:* When emitting installed
-        interrupt/exception handlers, verify the measured `MachineSummary.frame_bytes`
-        across the handler's call closure fits its supplied stack view before
-        publishing the image.
+   - Stamp a fixed-size container header (`ELF64`, `PE32+`, or `Mach-O`) at the
+     front of `OutputBuffer`, pointing at the emitted `.text` and `.rodata`
+     slices.
+   - **Two whole-image sync points (from [00_mark2_audit.md](00_mark2_audit.md)):**
+     1. *Callee and dispatch-table closure:* emit and relocate every reachable
+        body and every dynamic-dispatch slot.
+     2. *Bare-metal / UEFI handler stack bounds:* before publishing an image
+        with interrupt or exception handlers, verify that measured
+        `MachineSummary.frame_bytes` across the handler's call closure fits its
+        supplied stack view.
 
 ## Concrete Byte Output: `add_pair(p: @Pair) -> u32` (Proved Safe!)
 
 Because Pass 3 proved `p.a + p.b <= u32::MAX`, Pass 4 emits **8 bytes** of
-branchless x86-64 machine code:
+branchless x86-64 code:
 
 ```text
 Inst[1]: Val[1] = Read(Place[2] p.a)        →  8B 07        mov eax, [rdi + 0]
@@ -113,15 +110,15 @@ Inst[3]: Val[3] = Add[Trap](Val[1], Val[2]) →  01 C8        add eax, ecx     (
 Inst[4]: Return(Val[3])                     →  C3           ret
 ```
 
-Total emitted bytes for `add_pair`: **8 bytes (`8B 07 8B 4F 04 01 C8 C3`)**.
-Then `DeclOffset[2]` records its start byte in `OutputBuffer`,
-`ScratchArena.pos = 0`, and the compiler loops straight to `Decl[3]` (`main`).
+Total output for `add_pair`: **8 bytes (`8B 07 8B 4F 04 01 C8 C3`)**. Pass 4
+records its start offset in `DeclOffset[2]`, resets `ScratchArena.pos = 0`, and
+moves straight to `Decl[3]` (`main`).
 
 ## Profiling & Testing Hook for Pass 4
 
-- **Test (Native / Psi Agreement):** Run the emitted `.psi` on the Psi
-  interpreter AND execute the emitted Alpha tape / native executable on the
-  target host; assert identical exit code, stdout, stderr, and outputs.
-- **Profile (`/perfaware`):** Repetition-test `emit_machine` over a checked
-  `FlatIR`, measuring `cycles/inst`, emitted `bytes/sec`, and inspecting the
-  disassembled native output (`The assembly is the ground truth`).
+- **Test (Native / Psi Agreement):** Run the `.psi` output on the Psi
+  interpreter and run the Alpha tape or native executable on its target host;
+  assert identical exit code, stdout, stderr, and outputs.
+- **Profile (`/perfaware`):** Repetition-test `emit_machine` on checked
+  `FlatIR`, measuring `cycles/inst` and emitted `bytes/sec`, and inspect the
+  disassembled native code (`The assembly is the ground truth`).

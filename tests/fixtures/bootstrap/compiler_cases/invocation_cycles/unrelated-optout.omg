@@ -1,0 +1,1 @@
+machine unused()->u8 terminates? {0} machine loop()->u8 {loop()} machine main()->u8 {42}

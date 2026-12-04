@@ -51,7 +51,7 @@ impl BoundDirectory {
         Ok((directory, leaf))
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     pub(crate) fn bound_parent<'a>(
         &self,
         relative: &'a [u8],
@@ -123,8 +123,46 @@ impl BoundDirectory {
     }
 
     pub fn is_directory(&self, path: &[u8]) -> io::Result<bool> {
+        if path.is_empty() {
+            return Ok(true);
+        }
         let (directory, name) = self.parent(path)?;
         Ok(directory.symlink_metadata(name)?.is_dir())
+    }
+
+    /// List direct children of this bound directory in deterministic UTF-8 order.
+    /// Rejects symlinks and non-file/non-directory entries so staged directory
+    /// walks never follow links or open device nodes.
+    pub fn list_entries(&self) -> io::Result<Vec<(String, bool)>> {
+        let mut entries = Vec::new();
+        for entry in self.0.entries()? {
+            let entry = entry?;
+            let name = entry.file_name().into_string().map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "staged directory entry name is not UTF-8",
+                )
+            })?;
+            let meta = self.0.symlink_metadata(&name)?;
+            if meta.file_type().is_symlink() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("staged directory contains symbolic link `{name}`"),
+                ));
+            }
+            if meta.is_dir() {
+                entries.push((name, true));
+            } else if meta.is_file() {
+                entries.push((name, false));
+            } else {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("staged directory entry `{name}` is not a regular file or directory"),
+                ));
+            }
+        }
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
+        Ok(entries)
     }
 
     pub fn create_dir(&self, path: &[u8]) -> io::Result<()> {

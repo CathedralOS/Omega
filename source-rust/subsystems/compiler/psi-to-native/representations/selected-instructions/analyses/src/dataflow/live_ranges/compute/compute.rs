@@ -3,6 +3,7 @@ mod constraints;
 mod copy_affinities;
 mod edge_transfers;
 mod fragments;
+mod from_flow;
 mod function;
 mod interference;
 
@@ -26,8 +27,9 @@ pub(crate) use constraints::{derive_early_clobbers, derive_tied_pairs};
 use fragments::{
     after_point, before_point, block_domain, connector, operand_point, register_fragments,
 };
+pub(crate) use from_flow::compute_function_from_flow;
 pub(crate) use function::compute_function;
-use interference::interference;
+use interference::interference_with_domains;
 
 pub(crate) fn compute_terminal_live_ranges(
     selected: &impl crate::SelectedProgramView,

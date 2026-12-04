@@ -1,0 +1,12 @@
+kernel-certificate	exit	42
+kernel-inductive	exit	42
+kernel-normalization	exit	42
+kernel-quotient	exit	42
+kernel-quotient-scheme	exit	42
+kernel-quotient-signature	exit	42
+kernel-self-test	exit	42
+kernel-signature	exit	42
+kernel-source-proof	exit	42
+kernel-substitution	exit	42
+kernel-terms	exit	42
+kernel-typing	exit	42

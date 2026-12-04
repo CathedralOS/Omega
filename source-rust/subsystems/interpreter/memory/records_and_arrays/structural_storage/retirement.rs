@@ -120,7 +120,8 @@ impl RetainedStorage {
                     self.primitive_endpoint(&fragment.storage.endpoint);
                 }
             }
-            PrimitiveStorageEndpoint::Scalar(home) => self.place(home.clone()),
+            PrimitiveStorageEndpoint::Scalar(home)
+            | PrimitiveStorageEndpoint::CaseTagByte { home, .. } => self.place(home.clone()),
             PrimitiveStorageEndpoint::ScalarField(field) => self.place(field.parent.clone()),
             PrimitiveStorageEndpoint::OwnedArrayElement { home, .. } => self.primitive_home(*home),
             PrimitiveStorageEndpoint::ArrayElement { array, .. } => self.array_storage(array),

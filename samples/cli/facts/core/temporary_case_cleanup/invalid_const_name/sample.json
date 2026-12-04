@@ -1,6 +1,6 @@
 {
   "role": "intended-invalid",
   "rejection_contains": [
-    "value call to `consume` violates required fact `value.value == 2`"
+    "cannot prove requires contract for call consume from main: NAMED.value == 2"
   ]
 }

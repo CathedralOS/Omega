@@ -326,6 +326,52 @@ pub(crate) fn validate_byte_sequence_length(
     validate_byte_descriptor_source(module, machine, source, false)
 }
 
+pub(crate) fn validate_byte_sequence_read(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    operation: &Operation,
+) -> Result<(), CodecError> {
+    let OperationKind::ByteSequenceRead { source, .. } = &operation.kind else {
+        unreachable!("dispatched validate_byte_sequence_read")
+    };
+    super::validate_unsigned_result(
+        operation,
+        8,
+        "byte-sequence read requires an unsigned 8-bit scalar result",
+    )?;
+    validate_byte_descriptor_source(module, machine, source, false)
+}
+
+pub(crate) fn validate_byte_sequence_write(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    operation: &Operation,
+) -> Result<(), CodecError> {
+    let OperationKind::ByteSequenceWrite { destination, .. } = &operation.kind else {
+        unreachable!("dispatched validate_byte_sequence_write")
+    };
+    if operation.result != OperationResult::Unit {
+        return malformed("storage or fence operation requires Unit");
+    }
+    if !matches!(
+        destination.access,
+        StructuralAccess::MutableBorrow | StructuralAccess::Owned
+    ) {
+        return malformed("byte-sequence write requires mutable access");
+    }
+    let Some(root) = structural_place_type(machine, destination.place) else {
+        return malformed("byte descriptor has no source declaration");
+    };
+    let selected = validate_structural_path(module, root, &destination.path)?;
+    if !module.structural_type(selected).is_some_and(|declaration| {
+        declaration.shape.is_borrowed_byte_carrier()
+            || declaration.shape.is_bounded_owned_byte_sequence()
+    }) {
+        return malformed("byte operation requires its exact selected byte descriptor");
+    }
+    Ok(())
+}
+
 fn validate_byte_descriptor_source(
     module: &TerminalModule,
     machine: &TerminalMachine,

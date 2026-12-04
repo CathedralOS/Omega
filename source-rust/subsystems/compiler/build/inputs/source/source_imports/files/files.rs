@@ -292,7 +292,7 @@ pub(super) fn captured_file(
     if !filesystem.has_captured_namespace(root) {
         return Err(vec![
             Diagnostic::error(format!(
-                "logical file import requires an admitted capture for {}",
+                "file import requires an allowed source for {}",
                 root.display()
             ))
             .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),

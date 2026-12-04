@@ -1,0 +1,6 @@
+machine total(a:u8,b:u8,c:u8,d:u8)->u64 {
+        (a as u64)+(b as u64)+(c as u64)+(d as u64)+1
+    }
+    machine main()->u8 {
+        match total(255,255,255,255)==1021u64 {true->42,_->7}
+    }

@@ -60,13 +60,43 @@ pub struct PreparedLocalProject {
     targets: Vec<PreparedProjectTarget>,
 }
 
+pub(crate) struct LazyProjectStorage {
+    canonical_root: PathBuf,
+    cell: std::sync::OnceLock<Result<SourceResolver, SourceResolveError>>,
+}
+
+impl LazyProjectStorage {
+    pub(crate) fn lazy(canonical_root: PathBuf) -> Self {
+        Self {
+            canonical_root,
+            cell: std::sync::OnceLock::new(),
+        }
+    }
+
+    pub(crate) fn ready(storage: SourceResolver) -> Self {
+        let cell = std::sync::OnceLock::new();
+        let _ = cell.set(Ok(storage));
+        Self {
+            canonical_root: PathBuf::new(),
+            cell,
+        }
+    }
+
+    pub(crate) fn get(&self) -> Result<&SourceResolver, String> {
+        self.cell
+            .get_or_init(|| local_project_storage(&self.canonical_root))
+            .as_ref()
+            .map_err(|error| format!("cannot open private source resolver storage: {error}"))
+    }
+}
+
 pub struct LocalProjectPreparation {
     transaction: Option<(PackageFileTransaction, ProjectFiles)>,
     accepted: Option<PackageLock>,
     targets: Vec<PreparedProjectTarget>,
     canonical_root: PathBuf,
     entry_relative: PathBuf,
-    storage: SourceResolver,
+    storage: LazyProjectStorage,
     offline: bool,
 }
 
@@ -243,7 +273,12 @@ pub fn begin_local_project_preparation(
     targets: &[TargetProfile],
     offline: bool,
 ) -> Result<LocalProjectPreparation, PrepareLocalProjectError> {
-    begin_local_project_preparation_in_storage(entry_path, targets, offline, local_project_storage)
+    begin_local_project_preparation_inner(
+        entry_path,
+        targets,
+        offline,
+        None::<fn(&Path) -> Result<SourceResolver, SourceResolveError>>,
+    )
 }
 
 fn local_project_storage(root: &Path) -> Result<SourceResolver, SourceResolveError> {
@@ -253,11 +288,21 @@ fn local_project_storage(root: &Path) -> Result<SourceResolver, SourceResolveErr
     })
 }
 
+#[cfg(test)]
 fn begin_local_project_preparation_in_storage(
     entry_path: &Path,
     targets: &[TargetProfile],
     offline: bool,
     open_storage: impl FnOnce(&Path) -> Result<SourceResolver, SourceResolveError>,
+) -> Result<LocalProjectPreparation, PrepareLocalProjectError> {
+    begin_local_project_preparation_inner(entry_path, targets, offline, Some(open_storage))
+}
+
+fn begin_local_project_preparation_inner(
+    entry_path: &Path,
+    targets: &[TargetProfile],
+    offline: bool,
+    open_storage: Option<impl FnOnce(&Path) -> Result<SourceResolver, SourceResolveError>>,
 ) -> Result<LocalProjectPreparation, PrepareLocalProjectError> {
     if targets.is_empty() {
         return Err(PrepareLocalProjectError::Locked(
@@ -361,8 +406,12 @@ fn begin_local_project_preparation_in_storage(
             message: error.to_string(),
         })
     })?;
-    let storage =
-        open_storage(&canonical_project_root).map_err(PrepareLocalProjectError::Storage)?;
+    let storage = match open_storage {
+        Some(open) => LazyProjectStorage::ready(
+            open(&canonical_project_root).map_err(PrepareLocalProjectError::Storage)?,
+        ),
+        None => LazyProjectStorage::lazy(canonical_project_root.clone()),
+    };
     Ok(LocalProjectPreparation {
         transaction,
         accepted,
@@ -428,8 +477,7 @@ impl LocalProjectPreparation {
                 "local project preparation needs at least one requested target".into(),
             ));
         }
-        let storage =
-            local_project_storage(&canonical_root).map_err(PrepareLocalProjectError::Storage)?;
+        let storage = LazyProjectStorage::lazy(canonical_root.clone());
         Ok(Self {
             transaction: None,
             accepted: None,
@@ -544,17 +592,18 @@ impl LocalProjectPreparation {
             .map(|source| GitDependencyPins::new(source, &[], acquisition))
             .transpose()
             .map_err(|error| PrepareLocalProjectError::Locked(error.to_string()))?;
-        let mut acquisitions = crate::resolution::source::BuildSourceAcquisitions::new(
-            &self.storage,
-            GitResolutionOptions {
-                pins,
-                offline: self.offline,
-            },
-            PackageRootSourceRequest::ExternalLocal {
-                requested_root: self.canonical_root.clone(),
-                source_context: ExternalSourceContext::derive(LOCAL_PROJECT_CONTEXT),
-            },
-        );
+        let mut acquisitions =
+            crate::resolution::source::BuildSourceAcquisitions::with_lazy_storage(
+                &self.storage,
+                GitResolutionOptions {
+                    pins,
+                    offline: self.offline,
+                },
+                PackageRootSourceRequest::ExternalLocal {
+                    requested_root: self.canonical_root.clone(),
+                    source_context: ExternalSourceContext::derive(LOCAL_PROJECT_CONTEXT),
+                },
+            );
         if let Some(source) = source {
             acquisitions.require_locked_activations(source);
             acquisitions.root_policies = self

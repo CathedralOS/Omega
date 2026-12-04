@@ -21,9 +21,8 @@ pub fn resolve_spelling<'program>(
     spelled_candidates(program, spelling, receiver_type, use_site).collect()
 }
 
-/// Local scratch for one immutable operator/symbol frontier: indexes visible
-/// operator rows per `(SourceId, OperatorSpelling)` so repeated operator sites
-/// in the same file do not re-run symbol visibility and import scans.
+/// Per-file cache of visible operator rows keyed by `(SourceId, OperatorSpelling)`
+/// so repeated operator sites avoid rescanning imports and visibility.
 #[derive(Default)]
 pub struct VisibleOperatorIndex {
     rows: std::collections::HashMap<
@@ -290,10 +289,9 @@ fn core_integer_carrier_operand(
     Some((bare, carrier, policy))
 }
 
-/// Read the exact carrier and single core policy, without treating ordinary
-/// domain membership as permission to use the core operator signatures.
-/// What a core integer operator returns before any enclosing cast. An
-/// anonymous numeric operand lands in a known carrier as a plain operand.
+/// Infers the result type of a core integer operator before any enclosing cast,
+/// rejecting domain-qualified operands and landing anonymous literals to the
+/// partner's type.
 pub fn core_integer_result(
     program: &TypedTrees,
     operator: BinaryOperator,
@@ -327,8 +325,8 @@ pub fn core_integer_result(
         return None;
     }
     if operator.is_shift() {
-        // The count can land an anonymous value's carrier, but the result
-        // of shifting that value still carries no count qualification.
+        // A shift count can supply the bare type for an anonymous value,
+        // without copying the count's qualification onto the result.
         return left.or_else(|| right_type.map(|(bare, _, _)| bare));
     }
     if let (Some((_, left_carrier, _)), Some((_, right_carrier, _))) = (left_type, right_type)
@@ -413,7 +411,7 @@ pub fn resolve_spelling_for_operand_types<'program>(
         .collect()
 }
 
-/// Scoped operator contracts take precedence over compiler scalar meanings.
+/// True if a trait or bound operator in scope overrides the builtin meaning.
 pub fn has_scoped_operator_meaning(
     program: &TypedTrees,
     owner_symbol: SymbolHandle,
@@ -486,9 +484,8 @@ pub fn has_builtin_spelled_expression_meaning(
         ))
         && !has_scoped_operator_meaning(program, owner_symbol, spelling, operand_types)
         && operand_types.iter().flatten().all(|reference| {
-            // Builtins require unqualified operands. Reuse the same
-            // complete identity as declaration matching, including a
-            // reference's referent and a layout's semantic carrier.
+            // Builtins require unqualified operands, checking through
+            // references and layout wrappers just like declaration matching.
             operator_operand_is_qualified(program, *reference) == Some(false)
         })
         && crate::source_state::closed_numeric::has_builtin_anonymous_operands(
@@ -566,8 +563,8 @@ pub(super) fn operand_bindings_with_indexed_collection(
     )
 }
 
-/// Direct operators and bound members use the same operand telescope. A
-/// bound member starts with the substitutions of its exact trait schema.
+/// Matches operand types against a direct operator or trait member signature
+/// (starting from the trait's type bindings when present).
 pub(super) fn operand_bindings_for_signature(
     program: &TypedTrees,
     parameters: arena::RootRows<'_, crate::source_state::signature::StateParameter>,
@@ -634,10 +631,9 @@ pub(super) fn operand_bindings_for_signature(
                 && (direct_match && !collection && left == actual && right == expected
                     || qualifications_match(program, actual, expected, &bindings, &const_bindings))
         });
-    // An anonymous shift operand lands to the typed partner's carrier
-    // (numeric_values.md, "Policy operators"). Bind an otherwise-unbound
-    // unqualified shift-operand type parameter to that carrier before
-    // checking anonymous literal landing and closing the application.
+    // Anonymous shift operands take the typed partner's bare type
+    // (`numeric_values.md`). Bind an unbound shift type parameter to that
+    // type before checking literal compatibility.
     if matches && shift_partner_landing {
         let partner = match operand_types {
             [OperandType::Reference(known), OperandType::Unknown] => Some((*known, 1usize)),
@@ -669,9 +665,8 @@ pub(super) fn operand_bindings_for_signature(
             }
         }
     }
-    // Missing numeric syntax supplies a carrier only. Check it after
-    // inference, so a formal `T` uses the known partner's substitution
-    // but a qualified formal can never manufacture a domain on a literal.
+    // Check anonymous literals after inference so a type parameter `T` uses
+    // the partner's type while a qualified parameter still rejects literals.
     let numeric_operands_match = matches
         && operand_types
             .iter()
@@ -699,8 +694,7 @@ pub(super) fn operand_bindings_for_signature(
     {
         return None;
     }
-    // The receiver already owns its trait arguments. Only bindings
-    // learned from this operand tuple belong to the call.
+    // Return only bindings learned from these operands, not the trait's own.
     Some(OperatorOperandBindings {
         types: bindings.split_off(supplied),
         constants: const_bindings,
@@ -738,8 +732,7 @@ fn plain_parameter_type(
     Some(projected)
 }
 
-/// Returns `true` iff `qualification_identity(program, reference, bindings)`
-/// is guaranteed to return `Some(vec![])` (valid and completely unqualified).
+/// True if `reference` is valid and completely unqualified under `bindings`.
 fn has_no_qualifications(
     program: &TypedTrees,
     reference: TypeReferenceHandle,
@@ -777,9 +770,8 @@ fn has_no_qualifications(
     }
 }
 
-/// Compare complete qualifications under the inferred declaration
-/// application. Predicates and policies are identities too, not merely
-/// membership facts a caller may add or remove implicitly.
+/// Checks that `actual` and `expected` have identical qualifications under the
+/// inferred bindings (domains and policies cannot be added or dropped silently).
 pub(super) fn qualifications_match(
     program: &TypedTrees,
     actual: TypeReferenceHandle,
@@ -814,8 +806,8 @@ type QualificationIdentity = Vec<(
     crate::source_state::type_identity::constraint_identity::NormalizedConstraint,
 )>;
 
-/// Exact qualification of an operator operand; an unresolved identity
-/// cannot establish either a qualified or an unqualified signature.
+/// Returns whether `reference` carries any qualification, or `None` if its
+/// type identity cannot be resolved.
 pub fn operator_operand_is_qualified(
     program: &TypedTrees,
     reference: TypeReferenceHandle,
@@ -841,7 +833,7 @@ fn qualification_identity(
     let projected = crate::source_state::static_applications::project_type_operand(
         program, reference, bindings,
     );
-    // Supplied arguments already belong to their own telescope.
+    // Substituted arguments are already resolved in their own scope.
     if projected != reference {
         return qualification_identity(program, projected, &[]);
     }
@@ -880,8 +872,8 @@ fn qualification_identity(
                 invalid_application: Some(&invalid),
                 ..Default::default()
             };
-            // Normalized argument meanings do not replace nominal
-            // declaration custody, and a diagnostic alias is no identity.
+            // Keep the nominal domain symbol alongside its normalized meaning
+            // so distinct domains with equal arguments never collide.
             result.extend(
                 nodes
                     .iter()

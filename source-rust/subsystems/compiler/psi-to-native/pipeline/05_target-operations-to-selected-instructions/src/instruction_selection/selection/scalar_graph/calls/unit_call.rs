@@ -117,18 +117,20 @@ pub(crate) fn emit(
         kind,
         key,
         &operands,
-        SelectedInstructionProvenance {
-            operations: vec![operation.operation],
-            values: call
-                .arguments
-                .iter()
-                .filter_map(|argument| argument.scalar_source())
-                .chain(call.target.selector())
-                .collect(),
-            obligations: call.requirement_obligations.clone(),
-            work: operation.work.clone(),
-            ..Default::default()
-        },
+        SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                operations: vec![operation.operation],
+                values: call
+                    .arguments
+                    .iter()
+                    .filter_map(|argument| argument.scalar_source())
+                    .chain(call.target.selector())
+                    .collect(),
+                obligations: call.requirement_obligations.clone(),
+                work: operation.work.clone(),
+                ..Default::default()
+            },
+        ),
     )?;
     if hidden.is_some() {
         return super::super::structural::indirect_results::finish_call(source, operation, builder);

@@ -293,7 +293,7 @@ impl<'a> super::super::Storage<'a> {
             let mut relevant = false;
             for &identity in child.immediate_parents() {
                 let choice = self.loan_parent(identity, formed, by_obligation, concerns)?;
-                if !any && !choice.can_govern_same_use(target) {
+                if !any && !choice.can_govern_same_use(self, target) {
                     continue;
                 }
                 relevant = true;
@@ -832,6 +832,12 @@ impl<'a> super::super::Storage<'a> {
             )
         });
         let mut flow = if returns_reference
+            || self.lowered.structural_parameters.iter().any(|parameter| {
+                terminal_psi::structural_type_has_borrowed_storage_by(
+                    |id| module.structural_type(id),
+                    parameter.structural_type,
+                )
+            })
             || self.lowered.blocks.iter().any(|block| {
                 block
                     .structural_parameters
@@ -1220,7 +1226,7 @@ impl<'a> super::super::Storage<'a> {
         {
             return Err(self.unsupported(
                 concerns,
-                "retained reference has no original arrival backing",
+                "internal compiler error: saved reference is missing its original backing storage",
             ));
         }
         if name.path.is_empty() && backing.single_place().is_none() {
@@ -1236,6 +1242,128 @@ impl<'a> super::super::Storage<'a> {
         Ok(!backing.all_roots(|root| self.incoming(root).is_none()))
     }
 
+    /// Authenticate a loan retained in caller-lent storage at a normal return:
+    /// no local stack backing or `Owner` lender may escape, the machine must
+    /// publish a complete `stored_effects` summary, and every caller-backed
+    /// destination alternative must match a non-empty published stored effect.
+    #[allow(clippy::too_many_arguments)]
+    fn verify_caller_storage_retention(
+        &self,
+        references: &mut super::super::DescriptorAnalysis<'a>,
+        loan: &Formed,
+        name: &DescriptorLocation,
+        at: (semantic_vocabulary::BlockId, u32),
+        formed: &[Formed],
+        by_obligation: &[Option<usize>],
+        stored_effects: &mut Option<
+            Option<Vec<terminal_semantics::descriptor_results::DescriptorStoredEffect>>,
+        >,
+        concerns: Construct,
+    ) -> Checked<()> {
+        use semantic_vocabulary::StructuralPlaceKind;
+        use terminal_semantics::descriptor_results::DescriptorContentsStep;
+
+        if let LoanRegion::Storage(backing) = &loan.lineage {
+            for region in backing.possible_regions() {
+                if !matches!(
+                    self.root_kind(region.root, concerns)?,
+                    StructuralPlaceKind::Parameter { .. }
+                ) {
+                    return Err(self.unsupported(
+                        concerns,
+                        "a reference retained in caller storage cannot borrow local storage",
+                    ));
+                }
+            }
+        }
+        // Walk every ancestor chain of this loan: no root lender may be
+        // activation-owned storage (other than immutable program-image bytes).
+        let mut visited = std::collections::BTreeSet::new();
+        let mut pending = vec![loan];
+        while let Some(current) = pending.pop() {
+            if !visited.insert(current.obligation) {
+                continue;
+            }
+            let mut has_parent = false;
+            for &parent_id in current.immediate_parents() {
+                has_parent = true;
+                let parent = self.loan_parent(parent_id, formed, by_obligation, concerns)?;
+                pending.push(parent);
+            }
+            if !has_parent
+                && current.lender == Lender::Owner
+                && !matches!(current.lineage, LoanRegion::ImmutableImageBytes(_))
+            {
+                return Err(self.unsupported(
+                    concerns,
+                    "a reference retained in caller storage cannot descend from local owned storage",
+                ));
+            }
+        }
+        let effects = stored_effects
+            .get_or_insert_with(|| references.stored_effects(self.machine))
+            .as_deref()
+            .ok_or_else(|| {
+                self.unsupported(
+                    concerns,
+                    "a reference retained in caller storage needs its checked output-loan correspondence",
+                )
+            })?;
+        let selected = super::super::Lineage {
+            root: name.root,
+            segments: name.path.clone(),
+        };
+        let dest_backing = self.backing(references, &selected, at.0, at.1 as usize, concerns)?;
+        let covers_path = |steps: &[DescriptorContentsStep], segments: &[DescriptorPathSegment]| {
+            steps.len() == segments.len()
+                && steps
+                    .iter()
+                    .zip(segments)
+                    .all(|(step, segment)| match step {
+                        DescriptorContentsStep::Address(expected) => expected == segment,
+                        DescriptorContentsStep::Element { .. } => matches!(
+                            segment,
+                            DescriptorPathSegment::FixedIndex(_)
+                                | DescriptorPathSegment::RuntimeIndex { .. }
+                                | DescriptorPathSegment::AnyElement
+                        ),
+                    })
+        };
+        let mut matched_caller = false;
+        for region in dest_backing.possible_regions() {
+            if self.incoming(region.root).is_none() {
+                continue;
+            }
+            matched_caller = true;
+            let Some(parameter) = terminal_psi::structural_parameter_position(
+                &self.lowered.structural_parameters,
+                region.root,
+            ) else {
+                return Err(self.unsupported(
+                    concerns,
+                    "a reference retained in caller storage needs its checked output-loan correspondence",
+                ));
+            };
+            if !effects.iter().any(|effect| {
+                effect.parameter == parameter
+                    && !effect.origins.is_empty()
+                    && covers_path(&effect.steps, &region.segments)
+            }) {
+                return Err(self.unsupported(
+                    concerns,
+                    "a reference retained in caller storage needs its checked output-loan correspondence",
+                ));
+            }
+        }
+        if !matched_caller {
+            return Err(self.unsupported(
+                concerns,
+                "a reference retained in caller storage needs its checked output-loan correspondence",
+            ));
+        }
+        Ok(())
+    }
+
     /// Returning a child keeps its incoming backing, but cannot leave an
     /// intermediate local parent or another child undisposed. Check each
     /// actual return against the existing occurrence/cohort judgment; names
@@ -1245,6 +1373,7 @@ impl<'a> super::super::Storage<'a> {
         references: &mut super::super::DescriptorAnalysis<'a>,
         module: &terminal_psi::TerminalModule,
         formed: &[Formed],
+        by_obligation: &[Option<usize>],
         flow: Option<&BTreeMap<DescriptorPosition, DescriptorFlowStep>>,
     ) -> Checked<()> {
         use terminal_semantics::ReferenceCompletionOccurrence;
@@ -1258,6 +1387,7 @@ impl<'a> super::super::Storage<'a> {
         if result.is_none() && formed.iter().all(|loan| loan.lifetime.is_none()) {
             return Ok(());
         }
+        let mut stored_effects = None;
         for block in &self.lowered.blocks {
             let (source, cleanup_actions) = match &block.terminator {
                 terminal_psi::Terminator::ReturnStructural {
@@ -1280,16 +1410,29 @@ impl<'a> super::super::Storage<'a> {
                     self.foreign(concerns, "reference completion position overflows")
                 })?,
             );
+            let mut retained_in_caller = Vec::new();
             for loan in formed {
-                if let Some(names) = loan
-                    .lifetime
-                    .as_ref()
-                    .and_then(|lifetime| lifetime.authorized.get(&at))
-                {
+                if let Some(names) = loan.lifetime.as_ref().and_then(|lifetime| {
+                    lifetime
+                        .surviving
+                        .get(&at)
+                        .or_else(|| lifetime.authorized.get(&at))
+                }) {
                     for name in names {
                         if self.retained_in_caller_storage(references, loan, name, at, concerns)? {
-                            return Err(self.unsupported(concerns,
-                                "a reference retained in caller storage needs its checked output-loan correspondence"));
+                            self.verify_caller_storage_retention(
+                                references,
+                                loan,
+                                name,
+                                at,
+                                formed,
+                                by_obligation,
+                                &mut stored_effects,
+                                concerns,
+                            )?;
+                            if !retained_in_caller.contains(&loan.obligation) {
+                                retained_in_caller.push(loan.obligation);
+                            }
                         }
                     }
                 }
@@ -1346,10 +1489,10 @@ impl<'a> super::super::Storage<'a> {
                     returned.extend(sources);
                 }
             }
-            if returned.is_empty() {
+            if returned.is_empty() && retained_in_caller.is_empty() {
                 // Incoming occurrences were authenticated above. With no
-                // local result loan or supported caller-storage output,
-                // ordinary loan and affine cleanup own the local remainder.
+                // local result loan or caller-storage output, ordinary loan
+                // and affine cleanup own the local remainder.
                 continue;
             }
             // Only a formation on a path to this return can have a descriptor
@@ -1367,7 +1510,8 @@ impl<'a> super::super::Storage<'a> {
                 .filter(|loan| arriving.contains(loan.formed_in))
                 .map(|loan| {
                     let is_returned = returned.contains(&loan.obligation);
-                    let disposed = if is_returned {
+                    let is_in_caller_storage = retained_in_caller.contains(&loan.obligation);
+                    let disposed = if is_returned || is_in_caller_storage {
                         false
                     } else if let Some(lifetime) = &loan.lifetime {
                         terminal_semantics::disposed_reference_on_return(
@@ -1387,7 +1531,7 @@ impl<'a> super::super::Storage<'a> {
                         identity: &loan.obligation,
                         parents: loan.immediate_parents().collect(),
                         returned: is_returned,
-                        in_caller_storage: false,
+                        in_caller_storage: is_in_caller_storage,
                         disposed,
                     }
                 })

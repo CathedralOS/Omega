@@ -107,7 +107,7 @@ impl TerminalBuildBindingAdapter {
             || path.split(|b| *b == b'/').any(|p| p.len() > 255)
         {
             return Err(refuse(
-                "a test fixture path must be a canonical relative file name",
+                "test fixture path must be a normalized relative file name",
             ));
         }
         let size = (path.len() as u64)

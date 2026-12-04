@@ -1,1 +1,1 @@
-cannot prove ensures contract
+neither conserves nor opens it

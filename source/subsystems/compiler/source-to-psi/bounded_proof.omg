@@ -282,8 +282,8 @@ public machine prove_float_to_int_exact(
     }
 }
 
-// IEEE-754 `-0.0 == +0.0` is true, so transporting a sign/bit-sensitive fact across `==`
-// when either operand can be `-0.0` MUST fail closed with `CHK_FLOAT_NEG_ZERO_TRANSP`.
+// IEEE-754 `-0.0 == +0.0` is true, so carrying a sign/bit-sensitive fact across `==`
+// when either operand can be `-0.0` must reject with `CHK_FLOAT_NEG_ZERO_TRANSP`.
 public machine prove_float_eq_transport(
     cs: @mutable |chk|::CheckState,
     lhs_bits: u64,
@@ -322,7 +322,7 @@ public machine prove_float_eq_transport(
     }
 }
 
-// --- 4. Leaf-Allocated `CexRangeTable` Concrete Counterexample Witness Synthesis ---
+// --- 4. Leaf-allocated `CexRangeTable` concrete counterexample search ---
 
 public data CexRangeTable {
     var_count: u8;        // 0..=16
@@ -350,8 +350,8 @@ public machine reset_cex_table(tbl: @mutable CexRangeTable) terminates? {
     }
 }
 
-// Synthesize a concrete counterexample witness inside [var_lo, var_hi] that
-// falsifies the goal. Returns true iff a genuine violating witness was found.
+// Search [var_lo, var_hi] for concrete inputs that violate the goal.
+// Returns true if a violating counterexample is found.
 public machine synthesize_counterexample(
     cs: @mutable |chk|::CheckState,
     tbl: @mutable CexRangeTable,
@@ -454,7 +454,7 @@ public machine synthesize_counterexample(
     }
 }
 
-// --- 5. Trait Default-Argument Closure (`bind_default_trait_args`) ---
+// --- 5. Trait default-argument resolution (`bind_default_trait_args`) ---
 
 public const DEF_KIND_NONE: u8  = 0; // Required parameter (no default)
 public const DEF_KIND_CONST: u8 = 1; // Default is constant type/value ID `default_val`
@@ -473,9 +473,9 @@ public data TraitBoundArgs [copy] {
     err_code: u8;
 }
 
-// Close over trait default arguments: explicit args fill 0..explicit_count,
+// Fill trait default arguments: explicit args cover 0..explicit_count;
 // omitted trailing args resolve via `DEF_KIND_CONST` or `DEF_KIND_PARAM`
-// (strictly referencing earlier params `ref < i` to forbid forward/cyclic defaults).
+// (referencing only earlier params `ref < i` to prevent forward or cyclic defaults).
 public machine bind_default_trait_args(
     spec: TraitDefaultSpec,
     explicit_count: u8,
@@ -514,7 +514,7 @@ public machine bind_default_trait_args(
         }
     }
     machine step(spec: TraitDefaultSpec, i: u64, ec: u64, pc: u64, ea: [u32; 8], out: @mutable TraitBoundArgs) -> bool
-    requires pc <= 8, i < pc terminates? {
+    requires pc <= 8, i < pc, i < 8 terminates? {
         transition i < ec {
             true -> {
                 out.args[i] = ea[i];
@@ -524,7 +524,7 @@ public machine bind_default_trait_args(
         }
     }
     machine resolve_default(spec: TraitDefaultSpec, i: u64, ec: u64, pc: u64, ea: [u32; 8], out: @mutable TraitBoundArgs) -> bool
-    requires pc <= 8, i < pc terminates? {
+    requires pc <= 8, i < pc, i < 8 terminates? {
         let dk: u8 = spec.def_kind[i];
         transition dk == DEF_KIND_CONST {
             true -> {
@@ -535,17 +535,402 @@ public machine bind_default_trait_args(
         }
     }
     machine resolve_param(spec: TraitDefaultSpec, i: u64, ec: u64, pc: u64, ea: [u32; 8], out: @mutable TraitBoundArgs, dk: u8) -> bool
-    requires pc <= 8, i < pc terminates? {
+    requires pc <= 8, i < pc, i < 8 terminates? {
         let ref_idx: u64 = spec.def_val[i] as u64;
-        // Strict ref_idx < i guarantees acyclicity and already-bound closure!
+        // Requiring ref_idx < i prevents cycles and ensures the target is bound.
         transition dk == DEF_KIND_PARAM && ref_idx < i && ref_idx < 8 {
             true -> copy_ref(spec, i, ec, pc, ea, out, ref_idx),
             _ -> false
         }
     }
     machine copy_ref(spec: TraitDefaultSpec, i: u64, ec: u64, pc: u64, ea: [u32; 8], out: @mutable TraitBoundArgs, ref_idx: u64) -> bool
-    requires pc <= 8, i < pc, ref_idx < 8 terminates? {
+    requires pc <= 8, i < pc, i < 8, ref_idx < 8 terminates? {
         out.args[i] = out.args[ref_idx];
         walk(spec, i + 1, ec, pc, ea, out)
+    }
+}
+
+// --- 6. Exact wide-integer overflow, `--floor-only`, and float literal checks ---
+// Called by `check.omg` for 1024-bit BigInt overflow checks,
+// `--floor-only` gating, and exact IEEE-754 float literal checks.
+
+public const BP_OP_ADD: u8 = 0; // [a_lo, a_hi] + [b_lo, b_hi]
+public const BP_OP_SUB: u8 = 1; // [a_lo, a_hi] - [b_lo, b_hi]
+public const BP_OP_MUL: u8 = 2; // [a_lo, a_hi] * [b_lo, b_hi]
+public const BP_OP_DIV: u8 = 3; // [a_lo, a_hi] / [b_lo, b_hi] (truncating toward zero)
+public const BP_OP_REM: u8 = 4; // [a_lo, a_hi] % [b_lo, b_hi]
+
+machine bi_min(a: |bn|::BigInt, b: |bn|::BigInt) -> |bn|::BigInt terminates? {
+    transition |bn|::bi_cmp(a, b) == |bn|::CMP_GT {
+        true -> b,
+        _ -> a
+    }
+}
+
+machine bi_max(a: |bn|::BigInt, b: |bn|::BigInt) -> |bn|::BigInt terminates? {
+    transition |bn|::bi_cmp(a, b) == |bn|::CMP_LT {
+        true -> b,
+        _ -> a
+    }
+}
+
+machine bi_range_valid(lo: |bn|::BigInt, hi: |bn|::BigInt) -> bool terminates? {
+    lo.overflow == 0 && hi.overflow == 0 && |bn|::bi_cmp(lo, hi) != |bn|::CMP_GT
+}
+
+machine bi_interval_contains_zero(lo: |bn|::BigInt, hi: |bn|::BigInt) -> bool terminates? {
+    let z: |bn|::BigInt = |bn|::bi_zero();
+    |bn|::bi_cmp(lo, z) != |bn|::CMP_GT && |bn|::bi_cmp(hi, z) != |bn|::CMP_LT
+}
+
+machine bp_check_interval_fits(
+    cs: @mutable |chk|::CheckState,
+    res_lo: |bn|::BigInt,
+    res_hi: |bn|::BigInt,
+    target_lo: |bn|::BigInt,
+    target_hi: |bn|::BigInt,
+    tier: u8
+) -> ProofVerdict terminates? {
+    transition res_lo.overflow == 0 && res_hi.overflow == 0 {
+        true -> chk_bounds(cs, res_lo, res_hi, target_lo, target_hi, tier),
+        _ -> pv_fail(|chk|::CHK_ADD_OVERFLOW, tier)
+    }
+    machine chk_bounds(
+        cs: @mutable |chk|::CheckState,
+        res_lo: |bn|::BigInt,
+        res_hi: |bn|::BigInt,
+        target_lo: |bn|::BigInt,
+        target_hi: |bn|::BigInt,
+        tier: u8
+    ) -> ProofVerdict terminates? {
+        let lo_ok: bool = |bn|::bi_cmp(res_lo, target_lo) != |bn|::CMP_LT;
+        let hi_ok: bool = |bn|::bi_cmp(res_hi, target_hi) != |bn|::CMP_GT;
+        transition lo_ok && hi_ok {
+            true -> {
+                cs.proof_tier_used = tier;
+                pv_ok(tier)
+            },
+            _ -> match !lo_ok {
+                true -> pv_fail(|chk|::CHK_SUB_UNDERFLOW, tier),
+                _ -> pv_fail(|chk|::CHK_ADD_OVERFLOW, tier)
+            }
+        }
+    }
+}
+
+// Check exact 1024-bit BigInt interval bounds:
+//   op([a_lo, a_hi], [b_lo, b_hi]) subseteq [target_lo, target_hi].
+// Rejects overflow, inverted intervals, divisor intervals containing 0,
+// unknown opcodes, or any result outside [target_lo, target_hi].
+public machine bp_verify_exact_bounds(
+    cs: @mutable |chk|::CheckState,
+    op: u8,
+    a_lo: |bn|::BigInt,
+    a_hi: |bn|::BigInt,
+    b_lo: |bn|::BigInt,
+    b_hi: |bn|::BigInt,
+    target_lo: |bn|::BigInt,
+    target_hi: |bn|::BigInt
+) -> ProofVerdict terminates? {
+    cs.m28_dirty = 1;
+    let valid: bool = bi_range_valid(a_lo, a_hi)
+        && bi_range_valid(b_lo, b_hi)
+        && bi_range_valid(target_lo, target_hi);
+    transition valid {
+        true -> dispatch(cs, op, a_lo, a_hi, b_lo, b_hi, target_lo, target_hi),
+        _ -> pv_fail(|chk|::CHK_AFFINE_UNPROVED, PROOF_TIER_AFFINE)
+    }
+    machine dispatch(
+        cs: @mutable |chk|::CheckState,
+        op: u8,
+        a_lo: |bn|::BigInt,
+        a_hi: |bn|::BigInt,
+        b_lo: |bn|::BigInt,
+        b_hi: |bn|::BigInt,
+        target_lo: |bn|::BigInt,
+        target_hi: |bn|::BigInt
+    ) -> ProofVerdict terminates? {
+        transition op {
+            0 -> do_add(cs, a_lo, a_hi, b_lo, b_hi, target_lo, target_hi),
+            1 -> do_sub(cs, a_lo, a_hi, b_lo, b_hi, target_lo, target_hi),
+            2 -> do_mul(cs, a_lo, a_hi, b_lo, b_hi, target_lo, target_hi),
+            3 -> do_div(cs, a_lo, a_hi, b_lo, b_hi, target_lo, target_hi),
+            4 -> do_rem(cs, a_lo, a_hi, b_lo, b_hi, target_lo, target_hi),
+            _ -> pv_fail(|chk|::CHK_AFFINE_UNPROVED, PROOF_TIER_AFFINE)
+        }
+    }
+    machine do_add(
+        cs: @mutable |chk|::CheckState,
+        a_lo: |bn|::BigInt, a_hi: |bn|::BigInt,
+        b_lo: |bn|::BigInt, b_hi: |bn|::BigInt,
+        t_lo: |bn|::BigInt, t_hi: |bn|::BigInt
+    ) -> ProofVerdict terminates? {
+        let r_lo: |bn|::BigInt = |bn|::bi_add(a_lo, b_lo);
+        let r_hi: |bn|::BigInt = |bn|::bi_add(a_hi, b_hi);
+        bp_check_interval_fits(cs, r_lo, r_hi, t_lo, t_hi, PROOF_TIER_AFFINE)
+    }
+    machine do_sub(
+        cs: @mutable |chk|::CheckState,
+        a_lo: |bn|::BigInt, a_hi: |bn|::BigInt,
+        b_lo: |bn|::BigInt, b_hi: |bn|::BigInt,
+        t_lo: |bn|::BigInt, t_hi: |bn|::BigInt
+    ) -> ProofVerdict terminates? {
+        let r_lo: |bn|::BigInt = |bn|::bi_sub(a_lo, b_hi);
+        let r_hi: |bn|::BigInt = |bn|::bi_sub(a_hi, b_lo);
+        bp_check_interval_fits(cs, r_lo, r_hi, t_lo, t_hi, PROOF_TIER_AFFINE)
+    }
+    machine do_mul(
+        cs: @mutable |chk|::CheckState,
+        a_lo: |bn|::BigInt, a_hi: |bn|::BigInt,
+        b_lo: |bn|::BigInt, b_hi: |bn|::BigInt,
+        t_lo: |bn|::BigInt, t_hi: |bn|::BigInt
+    ) -> ProofVerdict terminates? {
+        let p0: |bn|::BigInt = |bn|::bi_mul(a_lo, b_lo);
+        let p1: |bn|::BigInt = |bn|::bi_mul(a_lo, b_hi);
+        let p2: |bn|::BigInt = |bn|::bi_mul(a_hi, b_lo);
+        let p3: |bn|::BigInt = |bn|::bi_mul(a_hi, b_hi);
+        transition p0.overflow == 0 && p1.overflow == 0 && p2.overflow == 0 && p3.overflow == 0 {
+            true -> {
+                let r_lo: |bn|::BigInt = bi_min(bi_min(p0, p1), bi_min(p2, p3));
+                let r_hi: |bn|::BigInt = bi_max(bi_max(p0, p1), bi_max(p2, p3));
+                bp_check_interval_fits(cs, r_lo, r_hi, t_lo, t_hi, PROOF_TIER_AFFINE)
+            },
+            _ -> pv_fail(|chk|::CHK_ADD_OVERFLOW, PROOF_TIER_AFFINE)
+        }
+    }
+    machine do_div(
+        cs: @mutable |chk|::CheckState,
+        a_lo: |bn|::BigInt, a_hi: |bn|::BigInt,
+        b_lo: |bn|::BigInt, b_hi: |bn|::BigInt,
+        t_lo: |bn|::BigInt, t_hi: |bn|::BigInt
+    ) -> ProofVerdict terminates? {
+        transition bi_interval_contains_zero(b_lo, b_hi) {
+            true -> pv_fail(|chk|::CHK_DIV_ZERO, PROOF_TIER_AFFINE),
+            _ -> {
+                let q0: |bn|::BigDivRem = |bn|::bi_div_rem(a_lo, b_lo);
+                let q1: |bn|::BigDivRem = |bn|::bi_div_rem(a_lo, b_hi);
+                let q2: |bn|::BigDivRem = |bn|::bi_div_rem(a_hi, b_lo);
+                let q3: |bn|::BigDivRem = |bn|::bi_div_rem(a_hi, b_hi);
+                match q0.ok && q1.ok && q2.ok && q3.ok {
+                    true -> {
+                        let r_lo: |bn|::BigInt = bi_min(bi_min(q0.q, q1.q), bi_min(q2.q, q3.q));
+                        let r_hi: |bn|::BigInt = bi_max(bi_max(q0.q, q1.q), bi_max(q2.q, q3.q));
+                        bp_check_interval_fits(cs, r_lo, r_hi, t_lo, t_hi, PROOF_TIER_AFFINE)
+                    },
+                    _ -> pv_fail(|chk|::CHK_DIV_ZERO, PROOF_TIER_AFFINE)
+                }
+            }
+        }
+    }
+    machine do_rem(
+        cs: @mutable |chk|::CheckState,
+        a_lo: |bn|::BigInt, a_hi: |bn|::BigInt,
+        b_lo: |bn|::BigInt, b_hi: |bn|::BigInt,
+        t_lo: |bn|::BigInt, t_hi: |bn|::BigInt
+    ) -> ProofVerdict terminates? {
+        transition bi_interval_contains_zero(b_lo, b_hi) {
+            true -> pv_fail(|chk|::CHK_DIV_ZERO, PROOF_TIER_AFFINE),
+            _ -> {
+                let z: |bn|::BigInt = |bn|::bi_zero();
+                let max_b: |bn|::BigInt = bi_max(|bn|::bi_abs(b_lo), |bn|::bi_abs(b_hi));
+                let max_r: |bn|::BigInt = |bn|::bi_sub(max_b, |bn|::bi_one());
+                let a_nonneg: bool = |bn|::bi_cmp(a_lo, z) != |bn|::CMP_LT;
+                let a_nonpos: bool = |bn|::bi_cmp(a_hi, z) != |bn|::CMP_GT;
+                let r_lo: |bn|::BigInt = match a_nonneg {
+                    true -> z,
+                    _ -> |bn|::bi_negate(bi_min(|bn|::bi_abs(a_lo), max_r))
+                };
+                let r_hi: |bn|::BigInt = match a_nonpos {
+                    true -> z,
+                    _ -> bi_min(a_hi, max_r)
+                };
+                bp_check_interval_fits(cs, r_lo, r_hi, t_lo, t_hi, PROOF_TIER_AFFINE)
+            }
+        }
+    }
+}
+
+// Verify exact integer arithmetic bounds against a fixed signed or unsigned bit width
+// (1..=512 bits, e.g. u8, u64, u128, u256, i128, i256) using 1024-bit BigInt.
+public machine bp_verify_width_bounds(
+    cs: @mutable |chk|::CheckState,
+    op: u8,
+    a_lo: |bn|::BigInt,
+    a_hi: |bn|::BigInt,
+    b_lo: |bn|::BigInt,
+    b_hi: |bn|::BigInt,
+    bit_width: u16,
+    is_signed: bool
+) -> ProofVerdict terminates? {
+    cs.m28_dirty = 1;
+    let w: u64 = bit_width as u64;
+    transition w >= 1 && w <= 512 {
+        true -> run(cs, op, a_lo, a_hi, b_lo, b_hi, w, is_signed),
+        _ -> pv_fail(|chk|::CHK_WIDTH_OVER_LIMIT, PROOF_TIER_AFFINE)
+    }
+    machine run(
+        cs: @mutable |chk|::CheckState,
+        op: u8,
+        a_lo: |bn|::BigInt, a_hi: |bn|::BigInt,
+        b_lo: |bn|::BigInt, b_hi: |bn|::BigInt,
+        w: u64,
+        is_signed: bool
+    ) -> ProofVerdict
+    requires w >= 1, w <= 512 terminates? {
+        let one: |bn|::BigInt = |bn|::bi_one();
+        let t_lo: |bn|::BigInt = match is_signed {
+            true -> |bn|::bi_negate(|bn|::bi_shl_bits(one, w - 1)),
+            _ -> |bn|::bi_zero()
+        };
+        let t_hi: |bn|::BigInt = match is_signed {
+            true -> |bn|::bi_sub(|bn|::bi_shl_bits(one, w - 1), one),
+            _ -> |bn|::bi_sub(|bn|::bi_shl_bits(one, w), one)
+        };
+        bp_verify_exact_bounds(cs, op, a_lo, a_hi, b_lo, b_hi, t_lo, t_hi)
+    }
+}
+
+// `--floor-only` gated overflow/underflow check for `check.omg`.
+// If `requires_beyond_floor` is true and `cs.floor_only_mode != 0`, reject
+// immediately with `CHK_PROOF_FLOOR_ONLY`. Otherwise check non-overflow in BigInt.
+public machine bp_verify_floor_only_overflow(
+    cs: @mutable |chk|::CheckState,
+    op: u8,
+    a_lo: i64,
+    a_hi: i64,
+    b_lo: i64,
+    b_hi: i64,
+    target_lo: i64,
+    target_hi: i64,
+    requires_beyond_floor: bool
+) -> ProofVerdict terminates? {
+    cs.m28_dirty = 1;
+    transition requires_beyond_floor && cs.floor_only_mode != 0 {
+        true -> pv_fail(|chk|::CHK_PROOF_FLOOR_ONLY, PROOF_TIER_AFFINE),
+        _ -> {
+            let v: ProofVerdict = bp_verify_exact_bounds(
+                cs,
+                op,
+                |bn|::bi_from_i64(a_lo),
+                |bn|::bi_from_i64(a_hi),
+                |bn|::bi_from_i64(b_lo),
+                |bn|::bi_from_i64(b_hi),
+                |bn|::bi_from_i64(target_lo),
+                |bn|::bi_from_i64(target_hi)
+            );
+            let tier: u8 = match requires_beyond_floor {
+                true -> PROOF_TIER_AFFINE,
+                _ -> PROOF_TIER_FLOOR
+            };
+            match v.proved {
+                true -> {
+                    cs.proof_tier_used = tier;
+                    pv_ok(tier)
+                },
+                _ -> pv_fail(v.err_code, tier)
+            }
+        }
+    }
+}
+
+// Check an exact rational float literal `num / den` against IEEE-754 binary32/binary64 bits:
+//   - Reject invalid rationals (`den == 0` / overflow) with `CHK_FLOAT_EXACTNESS`.
+//   - Reject non-finite targets (NaN / Inf) with `CHK_FLOAT_NOT_FINITE`.
+//   - Check exact RNE bit-pattern match with `expected_bits`.
+//   - When `require_exact` is true, reject with `CHK_FLOAT_EXACTNESS` if rounding
+//     lost precision (decoded IEEE value != exact rational `num / den`).
+public machine bp_verify_float_exact_lit(
+    cs: @mutable |chk|::CheckState,
+    num: |bn|::BigInt,
+    den: |bn|::BigInt,
+    is_f64: bool,
+    expected_bits: u64,
+    require_exact: bool
+) -> ProofVerdict terminates? {
+    cs.m28_dirty = 1;
+    let r: |bn|::BigRational = |bn|::br_new(num, den);
+    transition r.valid == 1 {
+        true -> chk_bits(cs, r, is_f64, expected_bits, require_exact),
+        _ -> pv_fail(|chk|::CHK_FLOAT_EXACTNESS, PROOF_TIER_FLOAT)
+    }
+    machine chk_bits(
+        cs: @mutable |chk|::CheckState,
+        r: |bn|::BigRational,
+        is_f64: bool,
+        expected_bits: u64,
+        require_exact: bool
+    ) -> ProofVerdict terminates? {
+        let finite_in: bool = match is_f64 {
+            true -> |fbits|::f64_is_finite_bits(expected_bits),
+            _ -> |fbits|::f32_is_finite_bits((expected_bits & 4294967295u64) as u32)
+        };
+        transition finite_in {
+            true -> chk_round(cs, r, is_f64, expected_bits, require_exact),
+            _ -> pv_fail(|chk|::CHK_FLOAT_NOT_FINITE, PROOF_TIER_FLOAT)
+        }
+    }
+    machine chk_round(
+        cs: @mutable |chk|::CheckState,
+        r: |bn|::BigRational,
+        is_f64: bool,
+        expected_bits: u64,
+        require_exact: bool
+    ) -> ProofVerdict terminates? {
+        let got_bits: u64 = match is_f64 {
+            true -> |bn|::br_to_f64_bits(r, |bn|::IEEE_RNE),
+            _ -> (|bn|::br_to_f32_bits(r, |bn|::IEEE_RNE) as u64)
+        };
+        let want_bits: u64 = match is_f64 {
+            true -> expected_bits,
+            _ -> (expected_bits & 4294967295u64)
+        };
+        let got_finite: bool = match is_f64 {
+            true -> |fbits|::f64_is_finite_bits(got_bits),
+            _ -> |fbits|::f32_is_finite_bits((got_bits & 4294967295u64) as u32)
+        };
+        transition !got_finite {
+            true -> pv_fail(|chk|::CHK_FLOAT_NOT_FINITE, PROOF_TIER_FLOAT),
+            _ -> chk_match(cs, r, is_f64, got_bits, want_bits, require_exact)
+        }
+    }
+    machine chk_match(
+        cs: @mutable |chk|::CheckState,
+        r: |bn|::BigRational,
+        is_f64: bool,
+        got_bits: u64,
+        want_bits: u64,
+        require_exact: bool
+    ) -> ProofVerdict terminates? {
+        transition got_bits == want_bits {
+            true -> chk_exact(cs, r, is_f64, got_bits, require_exact),
+            _ -> pv_fail(|chk|::CHK_FLOAT_EXACTNESS, PROOF_TIER_FLOAT)
+        }
+    }
+    machine chk_exact(
+        cs: @mutable |chk|::CheckState,
+        r: |bn|::BigRational,
+        is_f64: bool,
+        got_bits: u64,
+        require_exact: bool
+    ) -> ProofVerdict terminates? {
+        transition !require_exact {
+            true -> {
+                cs.proof_tier_used = PROOF_TIER_FLOAT;
+                pv_ok(PROOF_TIER_FLOAT)
+            },
+            _ -> {
+                let ef: |bn|::ExactFloat = match is_f64 {
+                    true -> |bn|::ef_from_f64_bits(got_bits),
+                    _ -> |bn|::ef_from_f32_bits((got_bits & 4294967295u64) as u32)
+                };
+                match ef.kind == |bn|::EF_FINITE && |bn|::br_eq(ef.val, r) {
+                    true -> {
+                        cs.proof_tier_used = PROOF_TIER_FLOAT;
+                        pv_ok(PROOF_TIER_FLOAT)
+                    },
+                    _ -> pv_fail(|chk|::CHK_FLOAT_EXACTNESS, PROOF_TIER_FLOAT)
+                }
+            }
+        }
     }
 }

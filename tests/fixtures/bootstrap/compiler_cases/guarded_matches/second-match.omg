@@ -1,0 +1,4 @@
+machine next_root(entry:bool, root:u8, did:u8)->u8 {
+        match {!entry -> root, root == 0 -> did, _ -> 51}
+    }
+    machine main()->u8 {next_root(true, 0, 33)}

@@ -16,15 +16,15 @@ requires balance.coefficients[0] > 0 && balance.coefficients[1] > 0 {
     batch.inventory[2] = reaction.stock[2];
     batch.inventory[3] = reaction.stock[3];
     batch.overflow = false;
-    batch.limiting = 0;
-    batch.cap_limited = 0;
+    batch.limiting = 0 as + |numeric_policy|::Wrapping;
+    batch.cap_limited = 0 as + |numeric_policy|::Wrapping;
     let first: i64 in |numeric_policy|::Wrapping = reaction.stock[0] / balance.coefficients[0];
     let second: i64 in |numeric_policy|::Wrapping = reaction.stock[1] / balance.coefficients[1];
     let capacity: i64 in |numeric_policy|::Wrapping = minimum(first, second);
     batch.extent = minimum(capacity, reaction.cap);
     transition first == capacity { true -> first_limit(reaction, balance, batch, second, capacity), false -> second_limit(reaction, balance, batch, second, capacity) }
     machine first_limit(reaction: @|model|::Reaction, balance: @|model|::Balance, batch: @mutable |model|::Batch, second: i64 in |numeric_policy|::Wrapping, capacity: i64 in |numeric_policy|::Wrapping) {
-        batch.limiting = 1;
+        batch.limiting = 1 as + |numeric_policy|::Wrapping;
         transition { _ -> second_limit(reaction, balance, batch, second, capacity) }
     }
     machine second_limit(reaction: @|model|::Reaction, balance: @|model|::Balance, batch: @mutable |model|::Batch, second: i64 in |numeric_policy|::Wrapping, capacity: i64 in |numeric_policy|::Wrapping) {
@@ -38,7 +38,7 @@ requires balance.coefficients[0] > 0 && balance.coefficients[1] > 0 {
         transition reaction.cap < capacity { true -> capped(reaction, balance, batch), false -> propose(reaction, balance, batch) }
     }
     machine capped(reaction: @|model|::Reaction, balance: @|model|::Balance, batch: @mutable |model|::Batch) {
-        batch.cap_limited = 1;
+        batch.cap_limited = 1 as + |numeric_policy|::Wrapping;
         transition { _ -> propose(reaction, balance, batch) }
     }
     machine propose(reaction: @|model|::Reaction, balance: @|model|::Balance, batch: @mutable |model|::Batch) {

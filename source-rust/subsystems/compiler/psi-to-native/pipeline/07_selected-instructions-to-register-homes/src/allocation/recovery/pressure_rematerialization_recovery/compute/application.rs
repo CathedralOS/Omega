@@ -46,10 +46,12 @@ pub(crate) fn apply(
         implicit_uses: Vec::new(),
         implicit_defs: Vec::new(),
         clobbers: Vec::new(),
-        provenance: SelectedInstructionProvenance {
-            values: vec![action.source_value],
-            ..Default::default()
-        },
+        provenance: SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                values: vec![action.source_value],
+                ..Default::default()
+            },
+        ),
     };
     let contracts = std::sync::Arc::make_mut(&mut function.contracts);
     let block = function

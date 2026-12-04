@@ -1,0 +1,2 @@
+public machine calculate(x:u32,y:u32)->u64 { (x as u64) * (y as u64) }
+    machine main()->u8 {match calculate(4294967295u32, 4294967295u32) == 18446744065119617025u64 { true -> 42, _ -> 1 } }

@@ -1,0 +1,17 @@
+forward-chain	exit	42
+imported-chain	exit	42
+sum-constructor	exit	42
+record-constructor	exit	42
+nominal-record	exit	42
+integer-name-reserved	refuse	1
+property-awaits-checking	refuse	2
+cyclic	refuse	1
+duplicate	refuse	1
+nominal-collision	refuse	1
+private-target	refuse	1
+private-signature	refuse	1
+private-import	refuse	2
+array-target	refuse	2
+applied-target	refuse	2
+missing-target	refuse	1
+missing-semicolon	refuse	1

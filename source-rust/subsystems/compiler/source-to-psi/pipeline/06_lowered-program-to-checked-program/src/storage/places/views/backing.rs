@@ -735,11 +735,15 @@ impl Backing {
     /// strictly above a `Segment::Referent` in `watched`. Moving or vacating
     /// a reference carrier slot changes that slot, never the remote storage
     /// reached across `Segment::Referent`.
-    pub(in crate::storage::places) fn only_carrier_above_referent(&self, watched: &Self) -> bool {
+    pub(in crate::storage::places) fn only_carrier_above_referent(
+        &self,
+        storage: &Storage,
+        watched: &Self,
+    ) -> bool {
         let mut any_overlap = false;
         for carrier in self.possible_regions() {
             for target in watched.possible_regions() {
-                if !overlap(carrier, target) {
+                if !crate::places::overlap(&storage.field_overlaps, carrier, target) {
                     continue;
                 }
                 any_overlap = true;
@@ -1015,7 +1019,7 @@ impl<'a> Storage<'a> {
         if sum != other {
             return Ok(None);
         }
-        let StructuralTypeShape::Sum { cases } = &self.declaration(sum, concerns)?.shape else {
+        let Some(cases) = self.declaration(sum, concerns)?.shape.sum_cases() else {
             return Ok(None);
         };
         Ok(cases
@@ -1551,9 +1555,10 @@ impl<'a> Storage<'a> {
             } else if projection.stripped_reference_origin_path().is_some() {
                 (self.stored_beneath(*source, &[], &[], concerns)?, false)
             } else {
-                return Err(
-                    self.unsupported(concerns, "a captured window has no enclosing storage")
-                );
+                return Err(self.unsupported(
+                    concerns,
+                    "internal compiler error: captured borrow scope has no enclosing storage",
+                ));
             };
             let mut index_can_change_on_reentry = false;
             for (selector, (block, _)) in projection.index_captures() {
@@ -1619,7 +1624,7 @@ mod address_comparison_tests {
         )
         .unwrap();
         let whole = Backing::direct(bounds);
-        assert!(overlap(&window, &whole));
+        assert!(overlap(&Default::default(), &window, &whole));
         assert_eq!(window.place, subject);
         assert_eq!(window.single_place(), None);
         assert_eq!(window.single_window(), Some(&capture));
@@ -1662,13 +1667,13 @@ mod address_comparison_tests {
             place(root(1), vec![field(2)]),
             place(root(3), vec![field(1)]),
         ]);
-        assert!(!overlap(&left, &disjoint));
-        assert!(!overlap(&disjoint, &left));
+        assert!(!overlap(&Default::default(), &left, &disjoint));
+        assert!(!overlap(&Default::default(), &disjoint, &left));
         let descendant = family(vec![
             place(root(1), vec![field(1), field(2)]),
             place(root(3), vec![field(2)]),
         ]);
-        assert!(overlap(&left, &descendant));
+        assert!(overlap(&Default::default(), &left, &descendant));
         let runtime = family(vec![
             place(
                 root(1),
@@ -1682,13 +1687,13 @@ mod address_comparison_tests {
             place(root(1), vec![Segment::FixedIndex(0)]),
             place(root(3), vec![field(2)]),
         ]);
-        assert!(overlap(&runtime, &fixed));
+        assert!(overlap(&Default::default(), &runtime, &fixed));
         let singleton = place(root(1), vec![field(1), field(3)]);
-        assert!(overlap(&singleton, &left));
-        assert!(overlap(&left, &singleton));
+        assert!(overlap(&Default::default(), &singleton, &left));
+        assert!(overlap(&Default::default(), &left, &singleton));
         let other_root = place(root(4), vec![field(1)]);
-        assert!(!overlap(&other_root, &left));
-        assert!(!overlap(&left, &other_root));
+        assert!(!overlap(&Default::default(), &other_root, &left));
+        assert!(!overlap(&Default::default(), &left, &other_root));
     }
 
     #[test]

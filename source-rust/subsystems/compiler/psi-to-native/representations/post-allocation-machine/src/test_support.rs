@@ -34,13 +34,13 @@ pub fn placeholder_plan() -> Arc<PostAllocationMachinePlan> {
         budget_per_pass: optimization_core::OptimizationWorkBudget::new(1, 1, 1, 1, 1)
             .expect("placeholder budget is valid"),
         target: NativeTarget::linux_x64(),
-        selected: Arc::clone(&selected),
+        selected: selected_instructions::SelectedInstructionPlanHandle::of(&selected),
         selected_lowering_output: None,
         pre_allocation_output: None,
         selected_transformations: Vec::new(),
         register_environment,
         allocator_availability,
-        homes: Arc::clone(&homes),
+        homes: register_homes::RegisterHomePlanHandle::of(&homes),
         spills: PostAllocationSpillStatus::NotRequiredForValidatedHomePlan,
         frame: PostAllocationUnavailableData::Unavailable,
         emission: PostAllocationUnavailableData::Unavailable,
@@ -49,7 +49,7 @@ pub fn placeholder_plan() -> Arc<PostAllocationMachinePlan> {
     });
     Arc::new(PostAllocationMachinePlan {
         selected,
-        homes,
+        homes: register_homes::RegisterHomePlanHandle::of(&homes),
         post_allocation_manifest: manifest,
         target: NativeTarget::linux_x64(),
         register_environment,

@@ -1,0 +1,22 @@
+applied-owner-value	refuse	2	0	Missing
+applied-owner-statement	refuse	2	0	Missing
+applied-owner-nested	refuse	2	0	Missing
+may-suspend	refuse	2	0	suspends?
+must-suspend	refuse	2	0	suspends
+nested-suspension	refuse	2	0	suspends?
+opaque-type-binder	refuse	2	0	T>
+opaque-second-list	refuse	1	0	<U>
+opaque-duplicate-binder	refuse	1	0	T>
+uninstantiated-type	refuse	2	0	T>
+domain-family	refuse	2	0	domain
+duplicate-type	refuse	1	0	T>
+mixed-duplicate	refuse	1	0	T:u8
+root	refuse	2	0	Raw:
+separate-file	refuse	2	1	Raw:
+without-ordinary-parameters	refuse	2	0	V:
+nested	refuse	2	0	Limit:
+nested-ranking-witness	refuse	2	0	terminates by
+duplicate	refuse	1	0	N:u8
+retired-receiver	refuse	1	0	self
+missing-type	refuse	1	0	>
+duplicate-list	refuse	1	0	<const M

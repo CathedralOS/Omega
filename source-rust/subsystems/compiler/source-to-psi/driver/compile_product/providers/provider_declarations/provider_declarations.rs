@@ -100,7 +100,8 @@ pub(crate) fn form(
         })
     {
         ProviderSelectionSubject::BoundaryRequirement(slot)
-    } else if slot_kind == SymbolKind::Operator
+    } else if typed.boundary_token_requirement(slot.symbol).is_some()
+        || slot_kind == SymbolKind::Operator
         || typed
             .machine_token_bindings()
             .iter()
@@ -181,6 +182,29 @@ fn operator_family(
 ) -> Result<ProviderOperatorFamilySelection, Diagnostic> {
     let typed = context.typed;
     let symbols = &typed.symbols;
+    if let Some((owner, selected)) = typed.boundary_token_requirement(slot.symbol) {
+        let path = symbols.display_path(selected.symbol, "::");
+        let coordinates = typed
+            .trait_machine_signatures(owner)
+            .iter()
+            .filter(|member| member.name == selected.name && member.spelling.is_some())
+            .map(|member| ProviderOperatorFamilyCoordinate {
+                symbol: member.symbol,
+                requirement_identity: typed.trait_requirement_callable_identity_text(owner, member),
+                static_parameter_count: member.lifetime_parameters.len()
+                    + typed.state_signature_type_parameters(member).len(),
+            })
+            .collect();
+        return ProviderOperatorFamilySelection::new(
+            slot.package,
+            path,
+            slot.authored_path,
+            coordinates,
+        )
+        .map_err(|reason| {
+            Diagnostic::error(reason).with_refusal_kind(DriverRefusalKind::ProviderSelectionInvalid)
+        });
+    }
     let representative = crate::source_state::operator::declaration_by_symbol(typed, slot.symbol)
         .ok_or_else(|| {
         Diagnostic::error("selected operator has no authored declaration")

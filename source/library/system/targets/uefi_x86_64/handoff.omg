@@ -3,21 +3,18 @@ use {omega}/language/core/uefi_handoff_termination.omg as handoff_termination;
 use targets/uefi_x86_64/tables.omg;
 use uefi_x86_64_handoff.omg as handoff;
 
-// Source-owned UEFI x86-64 Boot Services map/exit protocol.
+// UEFI x86-64 Boot Services memory-map and exit helpers.
 //
-// `complete_boot_services` performs the firmware calls and returns a decision
-// while the caller retains the cycle record. It grows map storage, validates
-// descriptor geometry, preserves allocation lineage on rejected operations,
-// and retries stale keys under the target-authored bound. `run` applies the
-// decision through the invocation's physical return or nonreturning transfer.
-// Physical arrival, surviving stack and sealed executable-entry custody belong
-// to that adapter; this record and a successful status cannot manufacture them.
+// `uefi_os_handoff_cycle_complete_boot_services` runs the firmware calls and
+// returns a disposition while the caller still owns the cycle state. It grows
+// the map buffer as needed, checks descriptor geometry, keeps existing buffers
+// live on error, and retries stale map keys up to the configured limit.
+// `uefi_os_handoff_cycle_run` then either returns to firmware or jumps to the
+// OS entry point; firmware startup, the surviving stack, and the target OS
+// entry point belong to the calling adapter.
 
-// Refresh the retained snapshot and key: seed `map_size` with the retained
-// capacity, then GetMemoryMap writes the freshest `map_size`/`key`/
-// `descriptor_size`/`descriptor_version` evidence or the required size. The
-// checked helper calls the firmware requirement and stores its scalar result
-// on `status` for the enclosing cycle's dispatch.
+// Call `GetMemoryMap` using the current buffer capacity, updating `map_size`,
+// `key`, `descriptor_size`, `descriptor_version`, and `status`.
 machine uefi_os_handoff_legs_acquire(uefi_os_handoff_legs: @mutable |handoff|::UefiOsHandoffLegs)
     reaches |handoff|::UefiBootServices
 {
@@ -35,8 +32,8 @@ machine uefi_os_handoff_legs_acquire(uefi_os_handoff_legs: @mutable |handoff|::U
     uefi_os_handoff_legs.status = status_out;
 }
 
-// Allocate the staged replacement buffer. A rejected grow leaves the retained
-// `map`/`map_pages` storage live and untouched.
+// Allocate a larger replacement buffer into `next_map`. If allocation fails,
+// the existing `map`/`map_pages` buffer stays intact.
 machine uefi_os_handoff_legs_grow(uefi_os_handoff_legs: @mutable |handoff|::UefiOsHandoffLegs)
     reaches |handoff|::UefiBootServices
 {
@@ -52,7 +49,7 @@ machine uefi_os_handoff_legs_grow(uefi_os_handoff_legs: @mutable |handoff|::Uefi
     uefi_os_handoff_legs.status = status_out;
 }
 
-// Release the superseded map storage before the grown buffer is adopted.
+// Free the old memory-map buffer before switching `map` to `next_map`.
 machine uefi_os_handoff_legs_free_map(uefi_os_handoff_legs: @mutable |handoff|::UefiOsHandoffLegs)
     reaches |handoff|::UefiBootServices
 {
@@ -63,8 +60,8 @@ machine uefi_os_handoff_legs_free_map(uefi_os_handoff_legs: @mutable |handoff|::
     uefi_os_handoff_legs.status = status_out;
 }
 
-// The successful leg transfers custody out of Boot Services entirely; a
-// rejected exit leaves the retained evidence live for the cycle's retry.
+// Call `ExitBootServices`. On success, Boot Services are terminated; on
+// failure, the buffer and status stay intact so the cycle can retry or fail.
 machine uefi_os_handoff_legs_attempt_exit(uefi_os_handoff_legs: @mutable |handoff|::UefiOsHandoffLegs)
     reaches |handoff|::UefiBootServices
 {

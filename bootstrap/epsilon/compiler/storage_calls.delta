@@ -98,6 +98,36 @@
       ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
       ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
       ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))
+    (let argument EpsilonExpression (epsilon_call_head_core expression)
+      (match (epsilon_delta_local_access context argument)
+        ((EpsilonDeltaDirectValue value)
+          (epsilon_delta_forward_argument context target parameters expression rest values store output value))
+        ((EpsilonDeltaStoredPlace place)
+          (epsilon_delta_evaluated_argument context target parameters expression rest values store output))))))
+
+; An immutable parameter is already an EpsilonRuntimeValue. A lifted state
+; that retains views also refers to the argument by its source coordinate.
+(def epsilon_delta_forward_argument ((context EpsilonDeltaContext)
+  (target EpsilonDeltaStoredCallTarget) (parameters EpsilonParameterList)
+  (expression EpsilonExpression) (rest EpsilonExpressionList) (values Bytes)
+  (store Bytes) (output Bytes) (value Bytes)) EpsilonDeltaCompilation
+  (if (epsilon_delta_stored_target_retains_views target)
+    (let name Bytes (epsilon_emit_generated "value" (epsilon_expression_start expression))
+      (match (epsilon_delta_stored_arguments context target parameters rest
+        (epsilon_emit_spaced values name) store output)
+        ((EpsilonDeltaCompiled next)
+          (EpsilonDeltaCompiled (epsilon_emit_call "let" (epsilon_emit_spaced
+            (epsilon_emit_spaced name "EpsilonRuntimeValue") (epsilon_emit_spaced value next)))))
+        ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
+        ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
+        ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))
+    (epsilon_delta_stored_arguments context target parameters rest
+      (epsilon_emit_spaced values value) store output)))
+
+(def epsilon_delta_evaluated_argument ((context EpsilonDeltaContext)
+  (target EpsilonDeltaStoredCallTarget) (parameters EpsilonParameterList)
+  (expression EpsilonExpression) (rest EpsilonExpressionList) (values Bytes)
+  (store Bytes) (output Bytes)) EpsilonDeltaCompilation
     (let coordinate Int (epsilon_expression_start expression)
       (match (epsilon_delta_stored_expression context expression store output)
         ((EpsilonDeltaCompiled text)
@@ -111,7 +141,7 @@
             ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))
         ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
         ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
-        ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))))
+        ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))))
 
 ; A checked parameter with no assignable place is an immutable view. Stored
 ; aggregates cannot contain views, including those passed by value.
@@ -137,14 +167,14 @@
   (state EpsilonState) (arguments EpsilonExpressionList)
   (store Bytes) (output Bytes)) EpsilonDeltaCompilation
   (match context
-    ((EpsilonDeltaContextAt source catalog references declaration)
+    ((EpsilonDeltaContextAt source catalog references declaration writes)
       (match declaration
         ((EpsilonMachineDeclaration start end name inputs returnType body)
           (let machineParameters EpsilonParameterList (epsilon_machine_input_parameters inputs)
             (match state
               ((EpsilonStateSyntax stateStart stateEnd stateName parameters stateBody)
                 (let captures Bytes (epsilon_emit_spaced "ep_floor"
-                  (epsilon_delta_stored_parameter_names source machineParameters 1))
+                  (epsilon_delta_stored_capture_values source (epsilon_delta_parameter_captures writes machineParameters NoEpsilonDeltaCaptures)))
                   (epsilon_delta_stored_arguments context
                     (EpsilonDeltaStoredStateCall (epsilon_delta_state_name source state)
                       captures (if (epsilon_delta_state_takes_view parameters)
@@ -243,7 +273,7 @@
                       (epsilon_emit_generated "output" argStart))
                       ((EpsilonDeltaCompiled continuation)
                         (match context
-                          ((EpsilonDeltaContextAt source catalog references declaration)
+                          ((EpsilonDeltaContextAt source catalog references declaration writes)
                             (EpsilonDeltaCompiled (epsilon_emit_stored_checked_value_then
                               (epsilon_delta_type_descriptor source catalog paramType)
                               argStart text continuation)))))
@@ -260,7 +290,7 @@
   (arguments EpsilonExpressionList) (coordinate Int)
   (store Bytes) (output Bytes)) EpsilonDeltaCompilation
   (match context
-    ((EpsilonDeltaContextAt source catalog references declaration)
+    ((EpsilonDeltaContextAt source catalog references declaration writes)
       (match member
         ((EpsilonFieldMember start end name fieldType) (EpsilonDeltaInternal coordinate))
         ((EpsilonCaseMember start end name payload)
@@ -276,7 +306,7 @@
   (expression EpsilonExpression) (base EpsilonExpression) (arguments EpsilonExpressionList)
   (store Bytes) (output Bytes)) EpsilonDeltaCompilation
   (match context
-    ((EpsilonDeltaContextAt source catalog references declaration)
+    ((EpsilonDeltaContextAt source catalog references declaration writes)
       (match (epsilon_runtime_find_callable_reference_normalized expression references)
         (NoEpsilonResolvedCallableReference (EpsilonDeltaInternal (epsilon_expression_start expression)))
         ((OneEpsilonResolvedCallableReference callable)
@@ -300,7 +330,7 @@
   (expression EpsilonExpression) (base EpsilonExpression) (arguments EpsilonExpressionList)
   (store Bytes) (output Bytes)) EpsilonDeltaCompilation
   (match context
-    ((EpsilonDeltaContextAt source catalog references declaration)
+    ((EpsilonDeltaContextAt source catalog references declaration writes)
       (match (epsilon_runtime_find_state_application expression references)
         (NoEpsilonStateApplicationReference
           (epsilon_delta_stored_resolved_call context expression base arguments store output))

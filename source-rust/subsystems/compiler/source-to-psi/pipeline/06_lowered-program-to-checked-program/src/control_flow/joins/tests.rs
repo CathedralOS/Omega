@@ -421,3 +421,89 @@ fn connective_flattens_nested_connectives_and_bounds_chained_joins() {
         Proposition::Truth
     );
 }
+
+#[test]
+fn conjunction_guard_keeps_each_decided_callee_guarantee_across_its_result_join() {
+    fn judged(text: &str) -> Vec<crate::RouteVerdict> {
+        let mut sources = crate::source_inputs::SourceMap::default();
+        let source = sources
+            .add_checked_instance(
+                "package/main.omg".into(),
+                text.to_owned(),
+                "package".into(),
+                None,
+                source_admission::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+        let tokens = crate::frontend_fixture::Lexer::new(text)
+            .tokenize()
+            .unwrap();
+        let syntax = crate::frontend_fixture::parse_syntax_trees_with_id(source, &tokens).unwrap();
+        let mut request = crate::resolution::ResolutionRequest::new(syntax);
+        request.sources = Some(std::sync::Arc::new(sources));
+        let resolved = crate::resolution::test_support::resolve_complete(request).unwrap();
+        let typed =
+            crate::prepare_fixture(crate::typing::lower_symbol_resolved_trees(&resolved).unwrap());
+        let prepared = crate::lowering::prepare_compilation(
+            &typed,
+            crate::lowering::Compilation {
+                calling: None,
+                providers: None,
+                declaration_metadata: &[],
+                entries: &[],
+                subjects: &[None],
+                purpose: source_provenance::DependencyScope::Product,
+                selected: &[],
+                bindings: &[],
+                supplies: &[],
+            },
+            terminal_codec::TerminalPublication::Invocation,
+        )
+        .expect("fixture must lower to checker input");
+        crate::judge_compilation(prepared.program)
+            .into_iter()
+            .map(Result::unwrap)
+            .collect()
+    }
+    // Each test is a call whose Boolean result cannot cross the join that
+    // collects the chain's result; only what the result implies can.
+    let source = r#"
+            public machine positive(x: u64) -> bool
+            ensures result == (x >= 1u64) { x >= 1u64 }
+            public machine low(x: u64) -> bool
+            ensures result == (x >= 10u64) { x >= 10u64 }
+            public machine high(x: u64) -> bool
+            ensures result == (x < 100u64) { x < 100u64 }
+            public machine within(x: u64) -> u64
+            requires x >= 10u64 && x < 100u64 { x }
+            public machine main(x: u64) -> u64 {
+                transition positive(x) && low(x) && high(x) {
+                    true -> within(x),
+                    false -> zero()
+                }
+                machine zero() -> u64 { 0u64 }
+            }
+        "#;
+    let positive = judged(source);
+    assert!(
+        positive
+            .iter()
+            .all(|verdict| matches!(verdict, crate::RouteVerdict::Accepted(_))),
+        "{positive:?}"
+    );
+    let weak = source.replace("positive(x) && low(x) && high(x)", "positive(x) && high(x)");
+    assert_ne!(source, weak);
+    let negative = judged(&weak);
+    assert!(
+        negative.iter().any(|verdict| matches!(
+            verdict,
+            crate::RouteVerdict::Rejected { unproved, .. }
+                if unproved
+                    .iter()
+                    .any(|failure| matches!(failure.kind, ObligationKind::CallRequirement { .. }))
+        )),
+        "a guard without the lower bound must not prove the callee's requirement: {negative:?}"
+    );
+}

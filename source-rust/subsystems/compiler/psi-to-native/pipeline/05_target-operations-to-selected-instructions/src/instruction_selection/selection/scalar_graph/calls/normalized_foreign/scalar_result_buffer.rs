@@ -35,11 +35,13 @@ fn address(
             operation: operation.operation,
         }),
         address,
-        SelectedInstructionProvenance {
-            operations: vec![operation.operation],
-            values: vec![result.value],
-            ..Default::default()
-        },
+        SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                operations: vec![operation.operation],
+                values: vec![result.value],
+                ..Default::default()
+            },
+        ),
     )?;
     Ok(address)
 }
@@ -92,11 +94,13 @@ pub(crate) fn load(
         kind,
         key.ok_or_else(SelectedInstructionError::custody)?,
         &[pointer, output],
-        SelectedInstructionProvenance {
-            operations: vec![operation.operation],
-            values: vec![result.value],
-            ..Default::default()
-        },
+        SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                operations: vec![operation.operation],
+                values: vec![result.value],
+                ..Default::default()
+            },
+        ),
     )?;
     Ok(output)
 }

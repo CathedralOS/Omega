@@ -12,22 +12,53 @@
 (def epsilon_runtime_array_leaf_valid ((lower Int) (upper Int) (index Int)) Int
   (if (lt index lower) 0 (lt index upper)))
 
+; The stored interval must be a strict descendant in the same midpoint tree.
+; A window represents the empty siblings on that path without allocating them.
+(def epsilon_runtime_array_descendant ((lower Int) (upper Int) (lo Int) (hi Int)) Int
+  (if (lt lo lower) 0 (if (lt upper hi) 0 (if (lt lo hi)
+    (if (eq lower lo) (if (eq upper hi) 0 (epsilon_runtime_array_descend lower upper lo hi))
+      (epsilon_runtime_array_descend lower upper lo hi)) 0))))
+
+(def epsilon_runtime_array_descend ((lower Int) (upper Int) (lo Int) (hi Int)) Int
+  (let split Int (epsilon_runtime_array_midpoint lower upper)
+    (if (lt lo split)
+      (if (lt split hi) 0
+        (if (eq lo lower) (if (eq hi split) 1 (epsilon_runtime_array_descend lower split lo hi))
+          (epsilon_runtime_array_descend lower split lo hi)))
+      (if (eq lo split) (if (eq hi upper) 1 (epsilon_runtime_array_descend split upper lo hi))
+        (epsilon_runtime_array_descend split upper lo hi)))))
+
+(def epsilon_runtime_array_window_valid ((lower Int) (upper Int) (lo Int) (hi Int)
+  (inner EpsilonRuntimeArrayTree)) Int
+  (if (epsilon_runtime_array_descendant lower upper lo hi)
+    (match inner
+      ((BranchEpsilonRuntimeArrayTree split left right) (epsilon_runtime_array_split_valid lo hi split))
+      (EmptyEpsilonRuntimeArrayTree 0)
+      ((LeafEpsilonRuntimeArrayTree index value) 0)
+      ((WindowEpsilonRuntimeArrayTree start end child) 0)) 0))
+
 ; A compressed leaf can represent one live element in a wider sparse interval.
 ; A different in-range index is absent; an out-of-range retained leaf is corrupt.
 (def epsilon_runtime_array_lookup ((index Int) (lower Int) (upper Int)
-  (tree EpsilonRuntimeArrayTree) (defaultValue EpsilonRuntimeValue))
+  (tree EpsilonRuntimeArrayTree) (element EpsilonType))
   EpsilonRuntimeValueLookup
   (match tree
-    (EmptyEpsilonRuntimeArrayTree (SomeEpsilonRuntimeValue defaultValue))
+    (EmptyEpsilonRuntimeArrayTree (SomeEpsilonRuntimeValue (epsilon_runtime_zero_value element)))
     ((LeafEpsilonRuntimeArrayTree storedIndex value)
       (if (epsilon_runtime_array_leaf_valid lower upper storedIndex)
         (if (eq index storedIndex)
           (SomeEpsilonRuntimeValue value)
-          (SomeEpsilonRuntimeValue defaultValue))
+          (SomeEpsilonRuntimeValue (epsilon_runtime_zero_value element)))
         NoEpsilonRuntimeValue))
     ((BranchEpsilonRuntimeArrayTree split left right)
       (if (epsilon_runtime_array_split_valid lower upper split)
         (if (lt index split)
-          (epsilon_runtime_array_lookup index lower split left defaultValue)
-          (epsilon_runtime_array_lookup index split upper right defaultValue))
+          (epsilon_runtime_array_lookup index lower split left element)
+          (epsilon_runtime_array_lookup index split upper right element))
+        NoEpsilonRuntimeValue))
+    ((WindowEpsilonRuntimeArrayTree lo hi inner)
+      (if (epsilon_runtime_array_window_valid lower upper lo hi inner)
+        (if (epsilon_runtime_array_leaf_valid lo hi index)
+          (epsilon_runtime_array_lookup index lo hi inner element)
+          (SomeEpsilonRuntimeValue (epsilon_runtime_zero_value element)))
         NoEpsilonRuntimeValue))))

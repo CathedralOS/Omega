@@ -13,10 +13,13 @@ mod contract_tests;
 
 mod field_codec;
 
-mod stored_integer_writes;
+mod fragment_writes;
 
 use layout_plans::MaterializationDiagnostic;
 
+use fragment_writes::{
+    apply_fragment, container_range, low_mask, read_container, scalar_fragment, validate_fragment,
+};
 use layout_plans::field_identities::{
     index_supplied_fields, materialization_field_key, planned_entries_by_key,
     validate_materialization_field_identities, validate_supplied_field_coverage,
@@ -26,11 +29,7 @@ use layout_plans::field_values::{
     ScalarFieldValue,
 };
 use layout_plans::{ByteOrder, LayoutFieldEntryReport};
-use layout_plans::{IntegerInterpretation, LayoutPlacementReport, LayoutPlanReport};
-use stored_integer_writes::{
-    apply_fragment, byte_sized_width, container_range, low_mask, read_container, scalar_fragment,
-    validate_fragment, validate_stored_integer_value,
-};
+use layout_plans::{LayoutPlacementReport, LayoutPlanReport};
 
 fn checked_buffer_len(
     layout: &LayoutPlanReport,
@@ -147,12 +146,9 @@ pub fn stage_aggregate_layout<Bytes: AsRef<[u8]>>(
         let entries = planned
             .get_mut(field_key)
             .expect("complete aggregate plan set validated above");
-        let has_scalar_placement = entries.iter().any(|entry| {
-            matches!(
-                entry.placement,
-                LayoutPlacementReport::IntegerAt { .. } | LayoutPlacementReport::Bits { .. }
-            )
-        });
+        let has_scalar_placement = entries
+            .iter()
+            .any(|entry| matches!(entry.placement, LayoutPlacementReport::Bits { .. }));
         if has_scalar_placement
             && entries
                 .iter()
@@ -185,44 +181,7 @@ pub fn stage_aggregate_layout<Bytes: AsRef<[u8]>>(
                     .expect("the eight-byte carrier bound keeps the extent inside u16"),
                 value: read_container(bytes, byte_order),
             };
-            for entry in entries.iter() {
-                match entry.placement {
-                    LayoutPlacementReport::IntegerAt { .. } => {
-                        let fragment = scalar_fragment(entry, scalar.width_bits)?;
-                        let start =
-                            usize::try_from(fragment.container_byte_offset).map_err(|_| {
-                                MaterializationDiagnostic(format!(
-                                    "aggregate field `{field_name}` stored-integer offset cannot be represented on this compiler host"
-                                ))
-                            })?;
-                        let end = start
-                            .checked_add(usize::from(fragment.container_width_bits / 8))
-                            .ok_or_else(|| {
-                                MaterializationDiagnostic(format!(
-                                    "aggregate field `{field_name}` stored-integer range overflows"
-                                ))
-                            })?;
-                        if end > byte_len {
-                            return Err(MaterializationDiagnostic(format!(
-                                "aggregate field `{field_name}` writes through byte {end}, past the {byte_len}-byte layout"
-                            )));
-                        }
-                        if occupied[start..end].iter().any(|claimed| *claimed) {
-                            return Err(MaterializationDiagnostic(format!(
-                                "aggregate field `{field_name}` stored-integer placement overlaps an earlier placement"
-                            )));
-                        }
-                        apply_scalar_entry(staged, byte_order, entry, &scalar)?;
-                        occupied[start..end].fill(true);
-                    }
-                    LayoutPlacementReport::Bits { .. } => {
-                        deferred_fragments.push((*entry, scalar.clone()));
-                    }
-                    LayoutPlacementReport::At { .. } => {
-                        unreachable!("mixed `At` and scalar placements rejected above")
-                    }
-                }
-            }
+            deferred_fragments.extend(entries.iter().map(|entry| (*entry, scalar.clone())));
             continue;
         }
         let (bytes, expected_size) = checked_aggregate_bytes(field_name, schema, value)?;
@@ -411,46 +370,6 @@ pub fn decode_scalar_layout(
             fragment.source_lsb,
             fragment.width,
         )?;
-        if let LayoutPlacementReport::IntegerAt {
-            stored_width,
-            interpretation,
-            ..
-        } = entry.placement
-        {
-            let stored_width = u16::try_from(stored_width).map_err(|_| {
-                MaterializationDiagnostic(format!(
-                    "scalar field `{}` has an invalid stored-integer width",
-                    entry.field
-                ))
-            })?;
-            if !byte_sized_width(stored_width) || width_bits < stored_width {
-                return Err(MaterializationDiagnostic(format!(
-                    "scalar field `{}` cannot decode {stored_width}-bit stored-integer storage into its {}-bit semantic carrier",
-                    entry.field, width_bits
-                )));
-            }
-            if *covered != 0 {
-                return Err(MaterializationDiagnostic(format!(
-                    "scalar field `{}` has more than one stored-integer decode entry",
-                    entry.field
-                )));
-            }
-            let range = container_range(
-                fragment.container_byte_offset,
-                fragment.container_width_bits,
-                "stored-integer",
-            )?;
-            let stored = read_container(&source[range], byte_order) & low_mask(stored_width);
-            *value = match interpretation {
-                IntegerInterpretation::Unsigned => stored,
-                IntegerInterpretation::Signed if stored & (1_u64 << (stored_width - 1)) != 0 => {
-                    stored | (low_mask(width_bits) & !low_mask(stored_width))
-                }
-                IntegerInterpretation::Signed => stored,
-            };
-            *covered = low_mask(width_bits);
-            continue;
-        }
         let source_mask = low_mask(fragment.width) << fragment.source_lsb;
         if *covered & source_mask != 0 {
             return Err(MaterializationDiagnostic(format!(
@@ -495,7 +414,6 @@ pub(crate) fn apply_scalar_entry(
     entry: &LayoutFieldEntryReport,
     value: &ScalarFieldValue,
 ) -> Result<(), MaterializationDiagnostic> {
-    validate_stored_integer_value(entry, value)?;
     let fragment = scalar_fragment(entry, value.width_bits)?;
     validate_fragment(
         bytes.len(),

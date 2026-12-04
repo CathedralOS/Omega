@@ -3,7 +3,7 @@
 // Expected rejection: exact arithmetic in machine `main` state `compute` local `res` may overflow `u64`.
 
 machine main() crashes? Trap {
-    transition 399 >= 399 && 399 <= 399 && 2 >= 2 && 2 <= 2 {
+    transition 399u64 >= 399u64 && 399u64 <= 399u64 && 2u64 >= 2u64 && 2u64 <= 2u64 {
         true -> compute(399, 2),
         _ -> bad()
     }

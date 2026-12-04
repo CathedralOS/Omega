@@ -37,7 +37,7 @@ data Main { counter: Counter; hits: i32 in |numeric_policy|::Wrapping; }
 
 machine exercise(main: @mutable Main) {
     main.hits = 0i32 as + |numeric_policy|::Wrapping;
-    main.counter.value = 0;
+    main.counter.value = (0) as + |numeric_policy|::Wrapping;
     step::<Counter, counter_increment>(@mutable main.counter);
     transition main.counter.value == 1 {
         true -> pass(main),

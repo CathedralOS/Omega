@@ -28,12 +28,16 @@ pub(crate) fn validate_paired_calling_plans(
     let methods = &storage.schema().declaration.methods;
     let semantic_method = selected_method(methods, slot.semantic_arrival_requirement)?;
     let physical_method = selected_method(methods, physical_requirement)?;
+    let is_direct_physical = slot.schema == target::ProgramEntrySchema::UefiPhysicalImage;
     if Some(
         storage
             .schema()
             .identity_text(semantic_method.requirement_identity),
     ) != storage.identities().text(storage.requirement_identity())
-        || semantic_method.requirement_identity == physical_method.requirement_identity
+        || (!is_direct_physical
+            && semantic_method.requirement_identity == physical_method.requirement_identity)
+        || (is_direct_physical
+            && semantic_method.requirement_identity != physical_method.requirement_identity)
     {
         return Err("selected ProgramEntry lost its distinct exact arrival requirements".into());
     }
@@ -79,6 +83,21 @@ pub(crate) fn validate_paired_calling_plans(
                         .iter()
                         .map(|parameter| parameter.value_shape())
                         .collect::<Vec<_>>()
+                && !semantic_method.has_result
+                && !semantic_method.result_type_identity.is_valid()
+                && semantic_plan.plan().call.result.is_none()
+        }
+        target::ProgramEntrySchema::UefiPhysicalImage => {
+            source.declared_type_signature()? == physical_method.declared_type_signature
+                && semantic_shapes
+                    == source
+                        .visible_parameters()
+                        .iter()
+                        .map(|parameter| parameter.value_shape())
+                        .collect::<Vec<_>>()
+                && physical_method.has_result
+                && physical_method.result_type_identity.is_valid()
+                && physical_plan.plan().call.result.is_some()
         }
         target::ProgramEntrySchema::HostedApplication => {
             let expected_extent_shape = if semantic_plan.plan().call.policy
@@ -97,13 +116,12 @@ pub(crate) fn validate_paired_calling_plans(
                     .all(|identity| identity == &semantic_method.parameter_type_identities[0])
                 && semantic_shapes == [expected_extent_shape; 2]
                 && has_internal_storage_signature(&semantic.signature)
+                && !semantic_method.has_result
+                && !semantic_method.result_type_identity.is_valid()
+                && semantic_plan.plan().call.result.is_none()
         }
     };
-    if !semantic_source_pairing
-        || semantic_method.has_result
-        || semantic_method.result_type_identity.is_valid()
-        || semantic_plan.plan().call.result.is_some()
-    {
+    if !semantic_source_pairing {
         return Err(
             "selected ProgramEntry semantic plan is not paired with its source signature".into(),
         );

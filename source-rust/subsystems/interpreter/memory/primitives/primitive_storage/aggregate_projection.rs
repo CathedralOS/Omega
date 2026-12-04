@@ -49,6 +49,12 @@ impl TerminalExecution<'_> {
             referent.structural_type,
             observed.byte_offset,
             byte_length,
+            &mut |owner, path| {
+                let mut home = StructuralRuntimePlace::from(referent);
+                home.path.extend_from_slice(path);
+                let selected = self.case_at(&home)?;
+                (selected.structural_type == owner).then_some(selected.case)
+            },
         )
         .ok_or(TerminalInterpretError::UnsupportedSemanticVariant(
             "aggregate scalar window contains padding or noncontiguous storage",
@@ -56,15 +62,33 @@ impl TerminalExecution<'_> {
         let mut fragments = Vec::with_capacity(geometry.len());
         let mut shared = false;
         for fragment in geometry {
-            let canonical = backing_scalar_path(&types, referent.structural_type, &fragment.path)
-                .ok_or(malformed())?;
-            let (storage, actual, shared_view) = self.original_view_primitive_access(
-                referent,
-                home,
-                &canonical,
-                fragment.scalar.logical_scalar,
-                writing,
-            )?;
+            let (storage, actual, shared_view) = if let Some((owner, index)) = fragment.tag_byte {
+                if writing {
+                    return Err(malformed());
+                }
+                let mut home = StructuralRuntimePlace::from(referent);
+                home.path.extend_from_slice(&fragment.path);
+                (
+                    PrimitiveStorage::canonical(PrimitiveStorageEndpoint::CaseTagByte {
+                        home,
+                        owner,
+                        index,
+                    }),
+                    fragment.scalar.logical_scalar,
+                    true,
+                )
+            } else {
+                let canonical =
+                    backing_scalar_path(&types, referent.structural_type, &fragment.path)
+                        .ok_or(malformed())?;
+                self.original_view_primitive_access(
+                    referent,
+                    home,
+                    &canonical,
+                    fragment.scalar.logical_scalar,
+                    writing,
+                )?
+            };
             if actual != fragment.scalar.logical_scalar {
                 return Err(malformed());
             }

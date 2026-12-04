@@ -24,7 +24,7 @@ machine is_finite_f64(value: f64) -> bool {
 
 public machine try_dot_f64(left: @[f64], right: @[f64], output: @mutable f64) -> bool {
     transition left.length == right.length {
-        true -> step(left, right, output, 0, 0.0),
+        true -> step(left, right, output, 0 as + |numeric_policy|::Wrapping, 0.0),
         _ -> (false)
     }
     machine step(left: @[f64], right: @[f64], output: @mutable f64,
@@ -56,7 +56,7 @@ public machine try_dot_f64(left: @[f64], right: @[f64], output: @mutable f64) ->
 // the ratio is at most one, so representable large/small norms survive.
 // The final scale * sqrt(ssq) can still overflow; that is a try failure.
 public machine try_scaled_norm_f64(values: @[f64], output: @mutable f64) -> bool {
-    transition { _ -> step(values, output, 0, 0.0, 1.0) }
+    transition { _ -> step(values, output, 0 as + |numeric_policy|::Wrapping, 0.0, 1.0) }
     machine step(values: @[f64], output: @mutable f64, index: u64 in |numeric_policy|::Wrapping,
         scale: f64, squares: f64) -> bool {
         transition index < values.length {
@@ -114,14 +114,14 @@ public machine try_scaled_norm_f64(values: @[f64], output: @mutable f64) -> bool
 public machine try_axpy_f64(alpha: f64, input: @[f64], output: @mutable [f64]) -> bool {
     let valid: bool = is_finite_f64(alpha) && input.length == output.length;
     transition valid {
-        true -> validate(alpha, input, output, 0),
+        true -> validate(alpha, input, output, 0 as + |numeric_policy|::Wrapping),
         _ -> (false)
     }
     machine validate(alpha: f64, input: @[f64], output: @mutable [f64],
         index: u64 in |numeric_policy|::Wrapping) -> bool {
         transition index < input.length && index < output.length {
             true -> inspect(alpha, input, output, index),
-            _ -> write(alpha, input, output, 0)
+            _ -> write(alpha, input, output, 0 as + |numeric_policy|::Wrapping)
         }
     }
     machine inspect(alpha: f64, input: @[f64], output: @mutable [f64],
@@ -158,13 +158,13 @@ public machine try_axpy_f64(alpha: f64, input: @[f64], output: @mutable [f64]) -
 public machine try_axpy_self_f64(alpha: f64, values: @mutable [f64]) -> bool {
     let valid: bool = is_finite_f64(alpha);
     transition valid {
-        true -> validate(alpha, values, 0),
+        true -> validate(alpha, values, 0 as + |numeric_policy|::Wrapping),
         _ -> (false)
     }
     machine validate(alpha: f64, values: @mutable [f64], index: u64 in |numeric_policy|::Wrapping) -> bool {
         transition index < values.length {
             true -> inspect(alpha, values, index),
-            _ -> write(alpha, values, 0)
+            _ -> write(alpha, values, 0 as + |numeric_policy|::Wrapping)
         }
     }
     machine inspect(alpha: f64, values: @mutable [f64], index: u64 in |numeric_policy|::Wrapping) -> bool

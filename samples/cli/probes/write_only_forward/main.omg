@@ -19,10 +19,10 @@ machine replace(destination: @write i32, value: i32) {
 }
 
 machine forward(destination: @write i32, value: i32) {
-    transition { _ -> write_value(@write destination, value) }
+    transition { _ -> write_value(destination, value) }
 
     machine write_value(destination: @write i32, value: i32) {
-        replace(@write destination, value);
+        replace(destination, value);
     }
 }
 

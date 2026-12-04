@@ -13,7 +13,7 @@ const FAIL: &str =
     include_str!("../../../../tests/fixtures/erased_field/fail/runtime_read/main.omg");
 
 /// The fixture judged as the Build's entry: `accepted`, or the refusal.
-fn verdict(fixture: &str) -> String {
+pub(super) fn verdict(fixture: &str) -> String {
     let source = fixture.replace("machine main()", "machine build_entry()");
     match judge_build(&source) {
         Err(crate::CompilationRefusal::Elaboration(refusal))
@@ -146,5 +146,101 @@ machine main() {
     assert!(
         result.starts_with("unproved:"),
         "wrong copied erased field must be unproved, got: {result}"
+    );
+}
+
+/// An erased field of data whose type has exactly one constructor, taking
+/// no fields, needs no term: contracts.md, "Construction supplies the erased
+/// term unless a visible accessible nullary constructor determines it
+/// structurally". The literal may also name that constructor, and a
+/// pattern waives the field.
+#[test]
+fn an_erased_field_of_data_is_supplied_by_its_only_nullary_constructor() {
+    let certified = "data Evidence { case Only; }
+data Certified { case Pending; case Proven(value: i32, proof [erased]: Evidence); }
+machine value_of(certified: Certified) -> i32 {
+    match certified {
+        Certified::Proven { value, proof as _ } -> value,
+        Certified::Pending -> 0
+    }
+}\n";
+    assert_eq!(
+        verdict(&format!(
+            "{certified}machine main() {{ _ = value_of(Certified::Proven {{ value: 5 }}); }}"
+        )),
+        "accepted"
+    );
+    assert_eq!(
+        verdict(&format!(
+            "{certified}machine main() {{
+    _ = value_of(Certified::Proven {{ value: 5, proof: Evidence::Only }});
+}}"
+        )),
+        "accepted"
+    );
+    let sealed = "data Evidence { case Only; }
+data Sealed [copy] { value: u64; proof [erased]: Evidence; }
+machine read(sealed: Sealed) -> u64 { sealed.value }\n";
+    for literal in [
+        "Sealed { value: 3 }",
+        "Sealed { value: 3, .. }",
+        "Sealed { .. }",
+    ] {
+        assert_eq!(
+            verdict(&format!(
+                "{sealed}machine main() {{ let sealed: Sealed = {literal}; _ = read(sealed); }}"
+            )),
+            "accepted",
+            "{literal}"
+        );
+    }
+    // Zeroed storage is not a literal: it still supplies no erased term.
+    assert_eq!(
+        verdict(&format!("{sealed}machine main() {{ let sealed: Sealed; }}")),
+        "statement zero value of data with an erased field while reading the local binding of \
+         `build_entry::entry::sealed` while reading the body of `build_entry`"
+    );
+}
+
+/// The twins differ in the evidence type alone. Two constructors determine
+/// no term, a constructor with a field is no nullary one, and a literal
+/// cannot pass another type's case as the term.
+#[test]
+fn an_erased_field_of_data_without_one_nullary_constructor_needs_its_term() {
+    let holder = "data Sealed [copy] { value: u64; proof [erased]: Evidence; }\n";
+    let omitted = "this literal omits an erased field: a literal supplies every field, no zero \
+                   value stands in for an erased term, and only a type with exactly one \
+                   constructor, taking no fields, supplies its own";
+    for evidence in [
+        "data Evidence { case Left; case Right; }",
+        "data Evidence { case Only(weight: u64); }",
+        "data Evidence [copy] { weight: u64; }",
+    ] {
+        let refused = verdict(&format!(
+            "{evidence}\n{holder}machine main() {{ let sealed: Sealed = Sealed {{ value: 3 }}; }}"
+        ));
+        assert!(
+            refused.starts_with(&format!("violation: {omitted}")),
+            "{evidence}: {refused}"
+        );
+    }
+    assert_eq!(
+        verdict(&format!(
+            "data Evidence {{ case Left; case Right; }}\n{holder}machine main() {{
+    let sealed: Sealed = Sealed {{ value: 3, proof: Evidence::Right }};
+}}"
+        )),
+        "accepted"
+    );
+    let foreign = verdict(&format!(
+        "data Evidence {{ case Only; }}\ndata Other {{ case Only; }}\n{holder}machine main() {{
+    let sealed: Sealed = Sealed {{ value: 3, proof: Other::Only }};
+}}"
+    ));
+    assert!(
+        foreign.starts_with(
+            "violation: this erased field's term is a case of another type than the field's"
+        ),
+        "{foreign}"
     );
 }

@@ -3,6 +3,8 @@
 pub(crate) struct RunArguments {
     pub(crate) build_directories: platform_custody::directory_mappings::DirectoryMappings,
     pub(crate) run_directories: platform_custody::directory_mappings::DirectoryMappings,
+    pub(crate) run_programs: super::build_grants::RunProgramLaunchConfig,
+    pub(crate) guest_arguments: Vec<String>,
     pub(crate) build_inputs: Option<package_compilation::BuildSourceCaptureRequest>,
     pub(crate) psi_work_budget: Option<std::num::NonZeroU64>,
     pub(crate) private_entry_ram: Vec<psi_entry_memory::PrivateEntryRamInitialization>,
@@ -18,10 +20,10 @@ pub(crate) struct RunArguments {
 
 macro_rules! run_help {
     (synopsis) => {
-        "omega run [--build-directories-readonly <host::/guest>]... [--build-directories-readwrite <host::/guest>]... [--run-directories-readonly <host::/guest>]... [--run-directories-readwrite <host::/guest>]... [--psi-work-budget <positive-u64>] [--keep] [--build-input <path>]... [--optional-build-input <path>]... [--entry-ram <position>=<hex-bytes>]... [--target <name>] [--inputs <dir> | --input <file>...] [--outputs <dir>] [--trusted-artifact <manifest-id>] [--max-psi-input-bytes <bytes>] <root.omg|program.psi>"
+        "omega run [--build-directories-readonly <host::/guest>]... [--build-directories-readwrite <host::/guest>]... [--run-directories-readonly <host::/guest>]... [--run-directories-readwrite <host::/guest>]... [--run-allow ProgramLaunch] [--run-program <logical-path> <executable> [--run-program-read <path>]... [--run-program-write <path>]... [--run-program-timeout <ms>]]... [--psi-work-budget <positive-u64>] [--keep] [--build-input <path>]... [--optional-build-input <path>]... [--entry-ram <position>=<hex-bytes>]... [--target <name>] [--inputs <dir> | --input <file>...] [--outputs <dir>] [--trusted-artifact <manifest-id>] [--max-psi-input-bytes <bytes>] <root.omg|program.psi> [-- <guest-arg>...]"
     };
     (host_packages) => {
-        "For saved Psi, OMEGA_HOST_PACKAGE_LOCK selects an absolute path to the host's reviewed omega.lock. Set OMEGA_HOST_PACKAGE_LOCK_SHA256 to its approved SHA-256 digest."
+        "For saved Psi, OMEGA_HOST_PACKAGE_LOCK selects an absolute path to the host's reviewed omega.lock. Set OMEGA_HOST_PACKAGE_LOCK_BLAKE3 to its approved BLAKE3 digest."
     };
     (work_budget) => {
         "--psi-work-budget sets the work limit for interpreted execution."
@@ -36,7 +38,7 @@ pub(super) const USAGE: &str = concat!(
     run_help!(work_budget),
     "\n",
     run_help!(host_packages),
-    "\nomega run lowers Omega source to Psi and interprets it, or interprets a saved Psi program. Both forms mount the working directory read/write at / unless --run-directories-* mappings replace it, with no host filesystem fallback or native provider. Without --trusted-artifact, saved Psi also runs under contained resource, output and wait limits.\nFor a single run, --outputs <new-dir> writes raw stdout, stderr and termination.tsv. The command succeeds when it records a completed execution, including a guest crash or nonzero exit.\n--target selects the target environment for interpretation.",
+    "\nomega run lowers Omega source to Psi and interprets it, or interprets a saved Psi program. Both forms mount the working directory read/write at / unless --run-directories-* mappings replace it, with no host filesystem fallback or native provider. Without --trusted-artifact, saved Psi also runs under contained resource, output and wait limits.\n--run-allow ProgramLaunch and --run-program* grant program launch exclusively to the runtime Product, never to build.omg.\nArguments after `--` are passed to the guest program's command line.\nFor a single run, --outputs <new-dir> writes raw stdout, stderr and termination.tsv. The command succeeds when it records a completed execution, including a guest crash or nonzero exit.\n--target selects the target environment for interpretation.",
 );
 
 pub(super) fn parse_arguments(
@@ -45,6 +47,8 @@ pub(super) fn parse_arguments(
     let mut build_inputs = Vec::new();
     let mut build_directories = Default::default();
     let mut run_directories = Default::default();
+    let mut run_programs = super::build_grants::ProgramGrantArguments::default();
+    let mut guest_arguments = Vec::new();
     let mut psi_work_budget = None;
     let mut private_entry_ram = Vec::new();
     let mut help = false;
@@ -57,6 +61,21 @@ pub(super) fn parse_arguments(
     let mut trusted_artifact = None;
     let mut max_psi_input_bytes = None;
     while let Some(argument) = arguments.next_argument() {
+        if argument == "--" {
+            while let Some(raw) = arguments.next_value() {
+                let text = raw
+                    .into_string()
+                    .map_err(|_| "guest arguments after `--` must be UTF-8")?;
+                if text.contains('\0') {
+                    return Err("guest arguments after `--` cannot contain NUL".into());
+                }
+                guest_arguments.push(text);
+            }
+            break;
+        }
+        if run_programs.take_run(&argument, arguments)? {
+            continue;
+        }
         match argument.to_str() {
             Some(flag @ ("--build-directories-readonly" | "--build-directories-readwrite")) => {
                 super::parse_directory(arguments, flag, &mut build_directories)?;
@@ -95,7 +114,7 @@ pub(super) fn parse_arguments(
                     |_| "--entry-ram position must be an unsigned source parameter position",
                 )?;
                 if position.to_string() != position_text {
-                    return Err("--entry-ram position must be canonical unsigned decimal".into());
+                    return Err("--entry-ram position must be an unsigned decimal integer".into());
                 }
                 if encoded.is_empty() || encoded.len() % 2 != 0 || encoded.len() > 131072 {
                     return Err(
@@ -114,10 +133,9 @@ pub(super) fn parse_arguments(
                             _ => None,
                         };
                         Ok(
-                            digit(pair[0]).ok_or("--entry-ram hex must be canonical lowercase")?
-                                * 16
+                            digit(pair[0]).ok_or("--entry-ram hex value must be lowercase")? * 16
                                 + digit(pair[1])
-                                    .ok_or("--entry-ram hex must be canonical lowercase")?,
+                                    .ok_or("--entry-ram hex value must be lowercase")?,
                         )
                     })
                     .collect::<Result<Vec<_>, String>>()?;
@@ -176,6 +194,7 @@ pub(super) fn parse_arguments(
     if cases && outputs.is_none() {
         return Err("--inputs or --input is used together with --outputs".into());
     }
+    let run_programs = run_programs.finish_run()?;
     let main_path = main_path.ok_or_else(|| "missing root Omega source path".to_owned())?;
     let build_inputs = if build_inputs.is_empty() {
         None
@@ -205,6 +224,8 @@ pub(super) fn parse_arguments(
         build_inputs,
         build_directories,
         run_directories,
+        run_programs,
+        guest_arguments,
         private_entry_ram,
         psi_work_budget,
         keep,
@@ -389,5 +410,158 @@ mod tests {
             let error = parse(&[flag, "main.omg", "product.psi"]).err().unwrap();
             assert_eq!(error, "Build source inputs require a source Build");
         }
+    }
+
+    #[test]
+    fn runtime_program_launch_flags_validate_paths_limits_and_ceiling() {
+        for (flags, diagnostic) in [
+            (
+                &["--run-program", "/tools/probe", "./probe", "main.omg"][..],
+                "--run-allow ProgramLaunch",
+            ),
+            (
+                &["--run-allow", "Network", "main.omg"],
+                "unsupported runtime Product service",
+            ),
+            (
+                &[
+                    "--run-allow",
+                    "ProgramLaunch",
+                    "--run-allow",
+                    "ProgramLaunch",
+                    "main.omg",
+                ],
+                "duplicate",
+            ),
+            (
+                &[
+                    "--run-allow",
+                    "ProgramLaunch",
+                    "--run-program",
+                    "probe",
+                    "./probe",
+                    "main.omg",
+                ],
+                "normalized absolute path",
+            ),
+            (
+                &[
+                    "--run-allow",
+                    "ProgramLaunch",
+                    "--run-program",
+                    "/tools/../probe",
+                    "./probe",
+                    "main.omg",
+                ],
+                "normalized absolute path",
+            ),
+            (
+                &[
+                    "--run-allow",
+                    "ProgramLaunch",
+                    "--run-program",
+                    "/tools/probe",
+                    "./a",
+                    "--run-program",
+                    "/tools/probe",
+                    "./b",
+                    "main.omg",
+                ],
+                "duplicate program grant",
+            ),
+            (
+                &[
+                    "--run-allow",
+                    "ProgramLaunch",
+                    "--run-program-read",
+                    "in.txt",
+                    "main.omg",
+                ],
+                "must follow",
+            ),
+            (
+                &[
+                    "--run-allow",
+                    "ProgramLaunch",
+                    "--run-program",
+                    "/tools/probe",
+                    "./probe",
+                    "--run-program-timeout",
+                    "0",
+                    "main.omg",
+                ],
+                "positive millisecond",
+            ),
+            (
+                &[
+                    "--run-allow",
+                    "ProgramLaunch",
+                    "--run-program",
+                    "/tools/probe",
+                    "./probe",
+                    "--run-program-timeout",
+                    "50",
+                    "--run-program-timeout",
+                    "100",
+                    "main.omg",
+                ],
+                "duplicate timeout",
+            ),
+        ] {
+            let error = parse(flags).err().expect("invalid flags must reject");
+            assert!(
+                error.contains(diagnostic),
+                "{flags:?}: expected `{diagnostic}` in `{error}`"
+            );
+        }
+
+        let parsed = parse(&[
+            "--run-allow",
+            "ProgramLaunch",
+            "--run-program",
+            "/tools/probe",
+            "./probe.exe",
+            "--run-program-read",
+            "in.txt",
+            "--run-program-write",
+            "out.txt",
+            "--run-program-timeout",
+            "5000",
+            "main.omg",
+            "--",
+            "run",
+            "--only",
+            "fib",
+            "--verbose",
+            "-h",
+        ])
+        .unwrap();
+        assert!(parsed.run_programs.allow);
+        assert_eq!(parsed.run_programs.bindings.len(), 1);
+        assert_eq!(parsed.run_programs.bindings[0].logical_path, "/tools/probe");
+        assert_eq!(parsed.run_programs.bindings[0].read, [b"in.txt".to_vec()]);
+        assert_eq!(parsed.run_programs.bindings[0].write, [b"out.txt".to_vec()]);
+        assert_eq!(
+            parsed.run_programs.bindings[0].timeout,
+            Some(std::time::Duration::from_millis(5000))
+        );
+        assert_eq!(
+            parsed.guest_arguments,
+            vec!["run", "--only", "fib", "--verbose", "-h"]
+        );
+
+        let saved = parse(&[
+            "--run-allow",
+            "ProgramLaunch",
+            "--run-program",
+            "/tools/probe",
+            "./probe.exe",
+            "app.psi",
+            "--",
+            "diff",
+        ])
+        .unwrap();
+        assert!(saved.run_programs.allow);
+        assert_eq!(saved.guest_arguments, vec!["diff"]);
     }
 }

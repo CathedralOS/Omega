@@ -1,0 +1,170 @@
+// A requirement can be checked before a Build selects its provider. This
+// validates the declaration only; it creates no host operation or call target.
+machine OmegaScalarCompiler::check_abstract_service(@mutable self, source: @[u8], service: OmegaBoundaryTraitSyntax) -> i32 {
+    transition true { true -> next(0) }
+    machine next(index: i32) {
+        transition index < service.requirement_count {
+            true -> member(index, self.parser.callable_signatures[service.first_requirement + index])
+            _ -> return 1
+        }
+    }
+    machine member(index: i32, req: OmegaCallableSignatureSyntax) {
+        transition self.check_abstract_requirement(source, req, service.is_public) {
+            1 -> previous(index, req.name, 0)
+            _ -> return 0
+        }
+    }
+    machine previous(index: i32, name: OmegaRelativeSpan, prior: i32) {
+        transition prior < index {
+            true -> compare(index, name, prior, self.parser.callable_signatures[service.first_requirement + prior].name)
+            _ -> next(index + 1)
+        }
+    }
+    machine compare(index: i32, name: OmegaRelativeSpan, prior: i32, other: OmegaRelativeSpan) {
+        // Overload selection needs full callable identity before this can be invoked.
+        transition self.parser.sources.equal_name(source, name, other) {
+            1 -> unsupported(name.start)
+            _ -> previous(index, name, prior + 1)
+        }
+    }
+    machine unsupported(site: i32) { self.record_incomplete(4, site); return 0; }
+}
+
+machine OmegaScalarCompiler::check_abstract_requirement(@mutable self, source: @[u8], req: OmegaCallableSignatureSyntax, exposed: i32) -> i32 {
+    transition (req.static_parameter_count == 0) && (req.callback_count == 0) { true -> parameter(0) _ -> unsupported(req.name.start) }
+    machine parameter(index: i32) {
+        transition index < req.parameter_count {
+            true -> binding(index, self.parser.machine_parameters[req.first_parameter + index])
+            _ -> result()
+        }
+    }
+    machine binding(index: i32, row: OmegaMachineParameterSyntax) {
+        transition (row.is_const == 0) && (row.is_mutable == 0) && (self.abstract_service_type(source, row.type_reference, exposed) == 1) {
+            true -> prior(index, row.name, 0)
+            _ -> unsupported(row.name.start)
+        }
+    }
+    machine prior(index: i32, name: OmegaRelativeSpan, cursor: i32) {
+        transition cursor < index {
+            true -> compare(index, name, cursor, self.parser.machine_parameters[req.first_parameter + cursor].name)
+            _ -> parameter(index + 1)
+        }
+    }
+    machine compare(index: i32, name: OmegaRelativeSpan, cursor: i32, previous: OmegaRelativeSpan) {
+        transition self.parser.sources.equal_name(source, name, previous) {
+            1 -> rejected(name.start)
+            _ -> prior(index, name, cursor + 1)
+        }
+    }
+    machine result() {
+        transition (req.has_return_type == 0) || (self.abstract_service_type(source, req.return_type, exposed) == 1) {
+            true -> clause(0, 0)
+            _ -> unsupported(req.name.start)
+        }
+    }
+    machine clause(index: i32, flags: i32) {
+        transition index < req.clause_count {
+            true -> effect(index, flags, self.parser.machine_clauses[req.first_clause + index])
+            _ -> contract(flags)
+        }
+    }
+    machine effect(index: i32, flags: i32, row: OmegaMachineClauseSyntax) {
+        transition row.kind {
+            OmegaMachineClauseKind::Reaches -> reach(index, flags)
+            OmegaMachineClauseKind::Blocks -> block(index, flags, row.start)
+            OmegaMachineClauseKind::BlocksFalse -> block(index, flags, row.start)
+            _ -> unsupported(row.start)
+        }
+    }
+    machine reach(index: i32, flags: i32) {
+        transition self.check_reach_clause(source, -1, exposed, req.first_clause + index) {
+            1 -> clause(index + 1, flags | 1)
+            _ -> return 0
+        }
+    }
+    machine block(index: i32, flags: i32, site: i32) {
+        transition (flags & 2) == 0 { true -> clause(index + 1, flags | 2) _ -> rejected(site) }
+    }
+    machine contract(flags: i32) {
+        transition (flags & 1) != 0 { true -> predicate(0) _ -> rejected(req.name.start) }
+    }
+    machine predicate(index: i32) {
+        transition index < req.predicate_count {
+            true -> direction(index, self.parser.requirements[req.first_predicate + index])
+            _ -> return 1
+        }
+    }
+    machine direction(index: i32, row: OmegaRequirementSyntax) {
+        transition row.direction { OmegaPredicateDirection::Exit -> postcondition(index, row) _ -> unsupported(row.start) }
+    }
+    machine postcondition(index: i32, row: OmegaRequirementSyntax) {
+        transition (req.has_return_type == 1) && (self.abstract_result_test(source, self.signature_type(source, req.return_type), row.expression) == 1) {
+            true -> predicate(index + 1) _ -> unsupported(row.start)
+        }
+    }
+    machine unsupported(site: i32) { self.record_incomplete(4, site); return 0; }
+    machine rejected(site: i32) { self.record_reject(-1, 4, site); return 0; }
+}
+
+// Restrict the callable surface to primitive scalars and shared slices of
+// primitive scalars until the full provider type and lifetime contract is checked.
+machine OmegaScalarCompiler::abstract_service_type(@mutable self, source: @[u8], index: i32, exposed: i32) -> i32 {
+    let kind: i32 = self.signature_type(source, index);
+    transition (omega_plain_zero_scalar(kind) == 1) || (omega_plain_zero_scalar(omega_shared_slice_element(kind)) == 1) {
+        true -> visibility()
+        _ -> return 0
+    }
+    machine visibility() {
+        transition exposed { 1 -> public_type() _ -> return 1 }
+    }
+    machine public_type() {
+        transition self.public_type(source, index) { OmegaTypeVisibility::Public -> return 1 _ -> return 0 }
+    }
+}
+
+// A bodyless operation promises this relation; only a selected provider can
+// discharge it. Check the result binding and literal at the declared width.
+machine OmegaScalarCompiler::abstract_result_test(@mutable self, source: @[u8], kind: i32, expression: i32) -> i32 {
+    let row: OmegaExpressionSyntax = self.parser.expressions[expression];
+    transition row.kind { OmegaExpressionKind::Binary -> binary(self.parser.binary_expressions[row.payload0]) _ -> return 0 }
+    machine binary(op: OmegaBinaryExpressionSyntax) {
+        transition op.operator {
+            OmegaBinaryOperatorKind::And -> return (self.abstract_result_test(source, kind, op.left) == 1) &&
+                (self.abstract_result_test(source, kind, op.right) == 1)
+            OmegaBinaryOperatorKind::Less -> relation(op)
+            OmegaBinaryOperatorKind::LessEqual -> relation(op)
+            OmegaBinaryOperatorKind::Equal -> relation(op)
+            OmegaBinaryOperatorKind::Greater -> relation(op)
+            OmegaBinaryOperatorKind::GreaterEqual -> relation(op)
+            _ -> return 0
+        }
+    }
+    machine relation(op: OmegaBinaryExpressionSyntax) {
+        transition (kind == 33) || (omega_unsigned_width(kind) > 0) {
+            true -> result(op)
+            _ -> return 0
+        }
+    }
+    machine result(op: OmegaBinaryExpressionSyntax) {
+        transition self.is_result_binding(source, op.left) {
+            1 -> literal(op.right, self.parser.expressions[op.right])
+            _ -> return 0
+        }
+    }
+    machine literal(value: i32, right: OmegaExpressionSyntax) {
+        transition right.kind {
+            OmegaExpressionKind::Integer -> return self.eval_const_expr(source, value, kind)
+            OmegaExpressionKind::Unary -> negated(value, self.parser.unary_expressions[right.payload0])
+            _ -> return 0
+        }
+    }
+    machine negated(value: i32, unary: OmegaUnaryExpressionSyntax) {
+        transition unary.operator {
+            OmegaUnaryOperatorKind::Negate -> magnitude(value, self.parser.expressions[unary.operand])
+            _ -> return 0
+        }
+    }
+    machine magnitude(value: i32, operand: OmegaExpressionSyntax) {
+        transition operand.kind { OmegaExpressionKind::Integer -> return self.eval_const_expr(source, value, kind) _ -> return 0 }
+    }
+}

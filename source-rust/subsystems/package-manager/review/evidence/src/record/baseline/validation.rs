@@ -151,7 +151,9 @@ impl PackagePolicyBaseline {
                     .realized()
                     .is_some_and(|realized| !realized.contains(&slack.service))
             {
-                return Err("authority slack differs from its retained ceiling and realized reach");
+                return Err(
+                    "internal compiler error: authority slack does not match the recorded limit and actual reach",
+                );
             }
             if !self.dangerous_capabilities.iter().any(|authority| {
                 authority.class == slack.class && authority.service == slack.service
@@ -287,7 +289,7 @@ impl PackagePolicyBaseline {
                     })
                 {
                     return Err(
-                        "symbolic demand producer binder is not an exact retained type parameter",
+                        "internal compiler error: producer binder is not an exact saved type parameter",
                     );
                 }
             }

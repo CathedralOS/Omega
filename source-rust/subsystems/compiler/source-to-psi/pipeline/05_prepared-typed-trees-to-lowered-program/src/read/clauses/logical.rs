@@ -1,9 +1,7 @@
-//! Reads the source-owned inputs of a logical invocation witness. Scalar leaves
-//! here are mathematical snapshots, including fields of linear data, never an
-//! executable representation of that data. Establishment-restricted domains
-//! keep their nominal premise; every domain keeps its complete declared theory.
-//! Unread theory refuses the witness before proof search, so failure under an
-//! approximation cannot reject source.
+//! Reads source inputs for logical invocation proofs. Scalar leaves are
+//! mathematical snapshots (even for fields of linear data), never executable
+//! storage. Restricted domains keep their nominal premises and full predicates;
+//! unreadable domain rules reject the proof before search.
 use crate::read::refuse_at;
 
 use crate::qualifications::explain_policy_refusal;
@@ -50,9 +48,7 @@ fn identity(machine: MachineId, detail: &str) -> Refusal {
     }
 }
 
-// Only a local prepared slice's ordering, as in crate::source_state::references.
-// The rows retain exact generational handles; coordinates never replace their
-// identities, become a map key, or cross the proof/source boundary.
+// Local slice ordering only (matching `crate::source_state::references`).
 fn symbol_order(left: SymbolHandle, right: SymbolHandle) -> std::cmp::Ordering {
     (left.arena_index(), left.generation()).cmp(&(right.arena_index(), right.generation()))
 }
@@ -67,8 +63,7 @@ fn field_order(left: &[SymbolHandle], right: &[SymbolHandle]) -> std::cmp::Order
         )
 }
 
-// These spans belong to this witness's explicit member arena, not to the
-// borrowed SymbolTable. Every stored span is produced by insert_many below.
+// Spans in `path.members` index this proof's local member arena, not `SymbolTable`.
 fn symbol_members(arena: &Arena<SymbolHandle>, path: SymbolPath) -> &[SymbolHandle] {
     arena
         .span(path.members)
@@ -88,8 +83,7 @@ struct Leaf {
     path: SymbolPath,
     scalar: ScalarType,
     origin: usize,
-    /// The first reference crossed by this source path. Retain its complete
-    /// access/referee type instead of treating its contents as an owned value.
+    /// First reference crossed along `path`, kept so contents are not treated as owned.
     reference: Option<TypeReferenceHandle>,
 }
 
@@ -135,8 +129,8 @@ struct Inputs {
     origins: Vec<CallableInputOrigin>,
 }
 
-/// Ordinary contracts retain the program address carrier. Binding projections
-/// require their supplied model and refuse when it is missing or malformed.
+/// Address representation context: ordinary contracts use the program address
+/// type; binding projections require their supplied model.
 #[derive(Clone, Copy)]
 pub(in crate::read) enum MathematicalAddressContext<'a> {
     Ordinary,
@@ -171,8 +165,19 @@ impl<'a> MathematicalAddressContext<'a> {
     }
 }
 
+/// The ordinary value carrier a mathematical type binder stands for: either a
+/// concrete scalar type at an instantiation, or an uninstantiated type
+/// parameter while checking the generic definition under its own formals.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::read) enum MathematicalCarrier {
+    Scalar(ScalarType),
+    Abstract(SymbolHandle),
+}
+
 pub(in crate::read) struct MathematicalInputs {
     type_arguments: Vec<(SymbolHandle, terminal_psi::MathematicalPredicateBody)>,
+    carrier_arguments: Vec<(SymbolHandle, MathematicalCarrier)>,
+    abstract_values: Vec<(SymbolHandle, SymbolHandle)>,
     inputs: Inputs,
     members: Arena<SymbolHandle>,
 }
@@ -188,11 +193,10 @@ impl MathematicalInputs {
         Self::with_binders(typed, machine, &[], parameters, address)
     }
 
-    /// The inputs of a definition with value binders
-    /// (`let below<Limit: u64>(value: u64)`): each binder is a leading
-    /// scalar input, before the ordinary formals, as a call supplies it from
-    /// its static arguments (mathematical_bindings.md, "Generic arguments are
-    /// resolved first under their own binder rules").
+    /// Builds mathematical inputs for a definition with value/type binders
+    /// (`let below<Limit: u64>(value: u64)`): binders come before ordinary
+    /// parameters (mathematical_bindings.md, "Generic arguments are resolved
+    /// first under their own binder rules").
     pub(in crate::read) fn with_binders(
         typed: &TypedTrees,
         machine: MachineId,
@@ -203,6 +207,8 @@ impl MathematicalInputs {
         let mut inputs = Inputs::default();
         let member_arena = Arena::new();
         let mut type_arguments = Vec::new();
+        let mut carrier_arguments = Vec::new();
+        let mut abstract_values = Vec::new();
         let mut level_binders = Vec::new();
         let mut next_ordinal = 0usize;
         for binder in binders {
@@ -229,6 +235,7 @@ impl MathematicalInputs {
                         symbol,
                         terminal_psi::MathematicalPredicateBody::TypeParameter(slot),
                     ));
+                    carrier_arguments.push((symbol, MathematicalCarrier::Abstract(symbol)));
                     next_ordinal += 1;
                 }
             }
@@ -274,6 +281,18 @@ impl MathematicalInputs {
                     Unserved::Contract("higher-order mathematical premise input"),
                 ));
             };
+            if typed
+                .type_reference_table
+                .contains_type_reference(*reference)
+                && let TypeReferenceNode::Named { symbol, .. } =
+                    typed.type_reference_table.type_reference(*reference)
+                && let Some((_, MathematicalCarrier::Abstract(type_binder))) = carrier_arguments
+                    .iter()
+                    .find(|(formal, _)| *formal == *symbol)
+            {
+                abstract_values.push((parameter.symbol, *type_binder));
+                continue;
+            }
             inputs.leaves.push(Leaf {
                 path: SymbolPath {
                     root: parameter.symbol,
@@ -300,7 +319,17 @@ impl MathematicalInputs {
                     .iter()
                     .any(|(other, _)| other == symbol)
                     || inputs.leaves.iter().any(|leaf| leaf.path.root == *symbol)
+                    || abstract_values.iter().any(|(other, _)| other == symbol)
             })
+            || abstract_values
+                .iter()
+                .enumerate()
+                .any(|(index, (symbol, _))| {
+                    abstract_values[..index]
+                        .iter()
+                        .any(|(other, _)| other == symbol)
+                        || inputs.leaves.iter().any(|leaf| leaf.path.root == *symbol)
+                })
             || inputs.lookup.windows(2).any(|pair| {
                 path_order(
                     &member_arena,
@@ -317,6 +346,8 @@ impl MathematicalInputs {
         }
         Ok(Self {
             type_arguments,
+            carrier_arguments,
+            abstract_values,
             inputs,
             members: member_arena,
         })
@@ -328,6 +359,32 @@ impl MathematicalInputs {
         body: terminal_psi::MathematicalPredicateBody,
     ) {
         self.type_arguments.push((symbol, body));
+    }
+
+    pub(in crate::read) fn bind_carrier(
+        &mut self,
+        symbol: SymbolHandle,
+        carrier: MathematicalCarrier,
+    ) {
+        self.carrier_arguments.push((symbol, carrier));
+    }
+
+    pub(in crate::read) fn carrier_argument(
+        &self,
+        symbol: SymbolHandle,
+    ) -> Option<MathematicalCarrier> {
+        self.carrier_arguments
+            .iter()
+            .find(|(formal, _)| *formal == symbol)
+            .map(|(_, carrier)| *carrier)
+    }
+
+    pub(in crate::read) fn bind_abstract_value(
+        &mut self,
+        symbol: SymbolHandle,
+        type_binder: SymbolHandle,
+    ) {
+        self.abstract_values.push((symbol, type_binder));
     }
 
     pub(in crate::read) fn type_parameter_ordinals(&self) -> Vec<u32> {
@@ -343,6 +400,8 @@ impl MathematicalInputs {
     pub(in crate::read) fn empty() -> Self {
         Self {
             type_arguments: Vec::new(),
+            carrier_arguments: Vec::new(),
+            abstract_values: Vec::new(),
             inputs: Inputs::default(),
             members: Arena::new(),
         }
@@ -356,6 +415,8 @@ impl MathematicalInputs {
     ) -> LogicalScope<'a> {
         LogicalScope {
             type_arguments: &self.type_arguments,
+            carrier_arguments: &self.carrier_arguments,
+            abstract_values: &self.abstract_values,
             inputs: &self.inputs,
             members: &self.members,
             subject: None,
@@ -413,6 +474,8 @@ impl MathematicalInputs {
 #[derive(Clone, Copy)]
 pub(in crate::read) struct LogicalScope<'a> {
     type_arguments: &'a [(SymbolHandle, terminal_psi::MathematicalPredicateBody)],
+    carrier_arguments: &'a [(SymbolHandle, MathematicalCarrier)],
+    abstract_values: &'a [(SymbolHandle, SymbolHandle)],
     inputs: &'a Inputs,
     members: &'a Arena<SymbolHandle>,
     subject: Option<(SymbolHandle, &'a SymbolPath)>,
@@ -423,7 +486,7 @@ pub(in crate::read) struct LogicalScope<'a> {
     atoms: &'a [NominalKey],
 }
 
-// The scratch is a query over an AST occurrence, never a retained place key.
+// Temporary AST field-path lookup; not a retained place key.
 fn source_fields(
     typed: &TypedTrees,
     expression: ExpressionHandle,
@@ -460,6 +523,58 @@ impl<'a> LogicalScope<'a> {
             .map(|(_, body)| body)
     }
 
+    pub(in crate::read) fn carrier_argument(
+        self,
+        symbol: SymbolHandle,
+    ) -> Option<MathematicalCarrier> {
+        self.carrier_arguments
+            .iter()
+            .find(|(formal, _)| *formal == symbol)
+            .map(|(_, carrier)| *carrier)
+    }
+
+    pub(in crate::read) fn abstract_value(self, symbol: SymbolHandle) -> Option<SymbolHandle> {
+        self.abstract_values
+            .iter()
+            .find(|(formal, _)| *formal == symbol)
+            .map(|(_, type_binder)| *type_binder)
+    }
+
+    /// Resolves a bare formal symbol (such as a forwarded `const` binder) to
+    /// its logical input value ID and scalar type.
+    pub(in crate::read) fn symbol_input(
+        &self,
+        symbol: SymbolHandle,
+    ) -> Checked<Option<(ValueId, ScalarType)>> {
+        let root = self.subject_root(symbol);
+        let prefix = span(
+            |span| self.members.span(span),
+            root.members,
+            self.machine,
+            "logical source subject members",
+        )?;
+        let Ok(found) = self.inputs.lookup.binary_search_by(|position| {
+            let stored = self.inputs.leaves[*position].path;
+            symbol_order(stored.root, root.root).then_with(|| {
+                symbol_members(self.members, stored)
+                    .iter()
+                    .map(|s| (s.arena_index(), s.generation()))
+                    .cmp(prefix.iter().map(|s| (s.arena_index(), s.generation())))
+            })
+        }) else {
+            return Ok(None);
+        };
+        let position = self.inputs.lookup[found];
+        let leaf = &self.inputs.leaves[position];
+        let value = ValueId::new(position as u64 + 1).ok_or_else(|| {
+            refuse_at(
+                self.machine,
+                Unserved::Contract("logical value identity overflow"),
+            )
+        })?;
+        Ok(Some((value, leaf.scalar)))
+    }
+
     pub(in crate::read) fn normal_return(self) -> Self {
         Self {
             observation: ContentPlaceVersion::Current,
@@ -487,8 +602,7 @@ impl<'a> LogicalScope<'a> {
         )
     }
 
-    /// The logical input `expression` names, as its value identity and
-    /// carrier: what such a name denotes in a clause of this scope.
+    /// Resolves `expression` to its logical input value ID and scalar type.
     pub(in crate::read) fn input(
         &self,
         typed: &TypedTrees,
@@ -499,7 +613,7 @@ impl<'a> LogicalScope<'a> {
             return Ok(None);
         };
         if self.inputs.leaves[position].reference.is_some() {
-            // A reference needs a separate receipt for the selected observation.
+            // Reference poststate and `old` reads require separate observation formation.
             let reason = if explicit_old {
                 Some("logical old needs ordinary reference observation formation")
             } else if self.observation == ContentPlaceVersion::Current {
@@ -566,8 +680,7 @@ impl<'a> LogicalScope<'a> {
         let atoms = logical.atoms;
         let inputs = logical.inputs;
         let machine = logical.machine;
-        // Validate every retained span at the proof boundary. Content-based
-        // comparisons never treat equal span coordinates as semantic identity.
+        // Validate all stored member spans before reading clauses.
         for path in inputs
             .leaves
             .iter()
@@ -664,7 +777,7 @@ impl<'a> LogicalScope<'a> {
                         Unserved::Contract("outcome-specific logical guarantee"),
                     ));
                 }
-                // Operational admission is retained by the executable closure.
+                // Operational crash checks belong to the executable closure.
                 SignatureContractKind::Crashes { .. } => continue,
             };
             if contract.binding.is_some() {
@@ -717,9 +830,7 @@ impl<'a> LogicalScope<'a> {
         };
         Ok((
             Signature {
-                // These are mathematical subjects, never executable storage.
-                // Reference poststate reads refuse at their source occurrence;
-                // the executable closure retains operational admission.
+                // Pure mathematical signature; operational checks stay on the executable closure.
                 operational: crate::body::OperationalCeilings::default(),
                 parameters: inputs
                     .leaves
@@ -976,9 +1087,8 @@ impl Inputs {
                             return Err(explain_policy_refusal(policy, refusal));
                         }
                     };
-                    // Pure predicate domains have no additional nominal fact.
-                    // Extra classification, operator or cleanup theory cannot
-                    // be silently approximated by their predicate clauses.
+                    // Reject unrestricted domains with extra classification,
+                    // role, cleanup, or operator rules that predicates alone cannot capture.
                     if !nominal
                         && (definition.classification.is_some()
                             || !definition.semantic_roles.is_empty()
@@ -1135,6 +1245,24 @@ impl Inputs {
                 });
                 observed_through
             }
+            TypeReferenceNode::Generic { .. }
+                if typed.layout_storage_arguments(reference).is_some() =>
+            {
+                let storage = typed
+                    .layout_storage_arguments(reference)
+                    .expect("layout storage arguments checked above");
+                self.input_type(
+                    typed,
+                    machine,
+                    storage.semantic_type,
+                    subject,
+                    origin,
+                    observed_through,
+                    model,
+                    member_arena,
+                    expanding,
+                )?
+            }
             _ => {
                 return Err(refuse_at(machine, Unserved::Type("logical input shape")));
             }
@@ -1142,10 +1270,8 @@ impl Inputs {
         Ok(observed_through)
     }
 
-    /// Membership facts emitted from parameter qualification retain the same
-    /// exact input occurrence and semantic domain as the input type. Rejoin
-    /// that source qualification rather than treating the membership spelling
-    /// as an independent premise or dropping the generated contract clause.
+    /// Resolves a parameter-qualification membership fact back to the matching
+    /// input domain instead of treating it as an independent premise.
     fn membership_clause(
         &self,
         program: &mut Program<'_>,
@@ -1207,8 +1333,7 @@ impl Inputs {
             ));
         }
         let path = membership.subject;
-        // Only legacy unindexed facts may omit their semantic coordinate.
-        // Every family use rejoins its complete retained application.
+        // Indexed domain uses must match their exact semantic domain ID.
         if membership.domain.semantic_id != fact_identity {
             return Err(identity(
                 machine,
@@ -1330,17 +1455,20 @@ pub(crate) fn projected_arrival(
         ));
     }
     let mut program = Program::with_captures(typed, false, purpose, captures);
-    if program.result_type(entry, required.return_type)?.is_some()
-        || program.result_type(callee, state.return_type)?.is_some()
+    let required_result = program.result_type(entry, required.return_type)?;
+    let actual_result = program.result_type(callee, state.return_type)?;
+    if required_result != actual_result
+        || (required_result.is_some()
+            && typed.normalized_type_identity(required.return_type)
+                != typed.normalized_type_identity(state.return_type))
     {
         return Err(refuse_at(
             entry,
             Unserved::Contract("projected refinement needs its complete result correspondence"),
         ));
     }
-    // A declared conformer has one routed entry, even when its body writes a
-    // different precondition. Use the ordinary caller-facing interface owner;
-    // the executable closure still owes its independent member refinement.
+    // Use the caller-facing requirement contract for a conformer; the
+    // executable closure checks member refinement separately.
     let interface = program.conformer_requirement(callee, machine)?;
     let (parameters, supplied_contracts, supplied_owner, callee_requirement) = match interface {
         Some((_, signature)) => {
@@ -1364,9 +1492,11 @@ pub(crate) fn projected_arrival(
                     Unserved::Contract("logical interface needs its complete invocation telescope"),
                 ));
             }
-            if program
-                .result_type(callee, signature.return_type)?
-                .is_some()
+            let interface_result = program.result_type(callee, signature.return_type)?;
+            if interface_result != required_result
+                || (interface_result.is_some()
+                    && typed.normalized_type_identity(signature.return_type)
+                        != typed.normalized_type_identity(required.return_type))
             {
                 return Err(refuse_at(
                     callee,
@@ -1375,8 +1505,8 @@ pub(crate) fn projected_arrival(
                     ),
                 ));
             }
-            // The closed header owns this call's substituted contract. Its
-            // requirement template owns the authored declaration coordinate.
+            // The closed header holds the substituted contract; its template
+            // holds the authored declaration symbol.
             let declaration = typed
                 .closed_requirement_application(signature.symbol)
                 .map_or(signature.symbol, |closed| closed.template);
@@ -1466,6 +1596,8 @@ pub(crate) fn projected_arrival(
     let required_contracts: Vec<_> = typed.state_signature_contracts(required).iter().collect();
     let (entry_signature, mut entry_names) = LogicalScope {
         type_arguments: &[],
+        carrier_arguments: &[],
+        abstract_values: &[],
         inputs: &required_inputs,
         members: &member_arena,
         subject: None,
@@ -1478,6 +1610,8 @@ pub(crate) fn projected_arrival(
     .signature(&mut program, required.symbol, &required_contracts)?;
     let (callee_signature, mut callee_names) = LogicalScope {
         type_arguments: &[],
+        carrier_arguments: &[],
+        abstract_values: &[],
         inputs: &supplied_inputs,
         members: &member_arena,
         subject: None,
@@ -1534,9 +1668,7 @@ pub(crate) fn projected_arrival(
             call_context: None,
             kind: ExpressionKind::Call {
                 callee: callee.into(),
-                // This abstract callee already carries the authenticated public
-                // requirement. There is no source call or selected member whose
-                // separate contract must be substituted into this proof call.
+                // The abstract callee already carries the public requirement contract.
                 required_contract: None,
                 static_reach_binding: None,
                 static_reach_arguments: Vec::new(),
@@ -1563,8 +1695,7 @@ pub(crate) fn projected_arrival(
     let (schema, _) = typed
         .trait_machine_signature(required.symbol)
         .ok_or_else(|| identity(entry, "logical requirement lost its exact declaring schema"))?;
-    // The proof calls the exact instance above. The executable closure checks
-    // its static bindings. Only the authored declaration has a source anchor.
+    // Walk specializations back to the authored declaration for source anchoring.
     let mut declaration = supplied;
     let mut copies = Vec::new();
     while let Some(template) = typed

@@ -12,7 +12,7 @@ machine select(envelope: Envelope) -> bool {
     transition { _ -> finish(envelope) }
     machine finish(envelope: Envelope) -> bool {
         match envelope {
-            Envelope::Active { message as active } -> store(@mutable active.body, 41),
+            Envelope::Active { message as active } -> store(active.body, 41),
             Envelope::Empty -> false
         }
     }

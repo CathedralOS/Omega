@@ -130,10 +130,10 @@ fn emitted_output(
         place_executable_regions(&image, layout()).expect("executable regions place");
     let data_regions = place_data_regions(&image, layout()).expect("data regions place");
     let output = emitted_direct_executable_output(ExecutableImageOutput {
-        bytes: b"container".to_vec(),
+        bytes: image::ImageBytes::from_static(b"container"),
         final_image_layout: layout(),
-        final_text_bytes: image.memory.text.clone(),
-        final_data_bytes: image.memory.data.clone(),
+        final_text_bytes: image.memory.text.clone().into(),
+        final_data_bytes: image.memory.data.clone().into(),
         final_import_data_bytes: Vec::new(),
         file_name: "omega-program".into(),
         format: "elf".into(),
@@ -158,14 +158,14 @@ fn emitted_output_data_envelope_rejects_mutations_outside_declared_slots() {
     // Bytes inside the declared slot are exactly the mutable field: an
     // emitter-side byte there is admitted by the envelope.
     let mut inside = output.clone();
-    inside.final_data_bytes[9] ^= 0xff;
+    flip_byte(&mut inside.final_data_bytes, 9, 0xff);
     inside
         .validate_final_initialized_data_relocation_envelope(&encoded, &relocations)
         .expect("a byte inside the declared slot may differ");
 
     // A byte outside the slot is unexplained mutation.
     let mut outside = output.clone();
-    outside.final_data_bytes[0] ^= 1;
+    flip_byte(&mut outside.final_data_bytes, 0, 1);
     let error = outside
         .validate_final_initialized_data_relocation_envelope(&encoded, &relocations)
         .expect_err("a byte outside the declared slot must be rejected");
@@ -180,7 +180,9 @@ fn emitted_output_data_envelope_rejects_mutations_outside_declared_slots() {
     // The data image is exactly sized: neither truncation nor an appended
     // byte may stand in for it.
     let mut truncated = output.clone();
-    truncated.final_data_bytes.pop();
+    truncated
+        .final_data_bytes
+        .truncate(truncated.final_data_bytes.len() - 1);
     assert!(
         truncated
             .validate_final_initialized_data_relocation_envelope(&encoded, &relocations)
@@ -188,7 +190,9 @@ fn emitted_output_data_envelope_rejects_mutations_outside_declared_slots() {
         "a truncated data image must be rejected",
     );
     let mut extended = output.clone();
-    extended.final_data_bytes.push(0);
+    let mut data = extended.final_data_bytes.to_vec();
+    data.push(0);
+    extended.final_data_bytes = data.into();
     assert!(
         extended
             .validate_final_initialized_data_relocation_envelope(&encoded, &relocations)
@@ -313,14 +317,14 @@ fn placed_inventories_reject_substituted_rows_and_bytes() {
     // Byte drift in the final image invalidates every retained digest lane:
     // the data digest, the region byte digest, and the inventory join.
     let mut drifted = output.clone();
-    drifted.final_data_bytes[0] ^= 1;
+    flip_byte(&mut drifted.final_data_bytes, 0, 1);
     assert!(
         validate_placed_data_region_inventory(&drifted.data_regions, &drifted.final_data_bytes)
             .is_err(),
         "a mutated final byte must not replay against the stored inventory",
     );
     let mut drifted_text = output.clone();
-    drifted_text.final_text_bytes[0] ^= 1;
+    flip_byte(&mut drifted_text.final_text_bytes, 0, 1);
     assert!(
         validate_placed_executable_region_inventory(
             &drifted_text.executable_regions,
@@ -338,10 +342,16 @@ fn emitted_final_text_replays_through_the_text_envelope() {
 
     validate_final_text_relocation_envelope(&TEXT_BYTES, &output.final_text_bytes, &relocations)
         .expect("the emitted final text replays against its plan");
-    let mut drifted = output.final_text_bytes.clone();
+    let mut drifted = output.final_text_bytes.to_vec();
     drifted[0] ^= 1;
     assert!(
         validate_final_text_relocation_envelope(&TEXT_BYTES, &drifted, &relocations).is_err(),
         "a final text byte changed outside every relocation field is rejected",
     );
+}
+
+fn flip_byte(section: &mut image::ImageBytes, index: usize, mask: u8) {
+    let mut bytes = section.to_vec();
+    bytes[index] ^= mask;
+    *section = bytes.into();
 }

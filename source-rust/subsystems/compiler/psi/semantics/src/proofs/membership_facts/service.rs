@@ -89,7 +89,16 @@ fn service_memberships(
                     |row| row.id == *domain,
                 )
                 .ok_or("boundary membership names no unique structural domain")?;
-                (path.as_slice(), identity(domain.identity)?)
+                let carrier =
+                    crate::exactly_one::exactly_one(module.types.structural_types.iter(), |row| {
+                        row.id == domain.carrier
+                    })
+                    .ok_or("boundary membership structural domain has no unique carrier")?;
+                let domain_text = identity(domain.identity)?;
+                let carrier_text = identity(carrier.identity)?;
+                let family = strip_carrier_qualified_identity(domain_text, carrier_text)
+                    .unwrap_or(domain_text);
+                (path.as_slice(), family)
             }
         };
         let mut portable = Vec::with_capacity(path.len());
@@ -171,4 +180,61 @@ pub fn validate_boundary_memberships(
         return Err("native requirement changes its authored domain membership contract".into());
     }
     Ok(())
+}
+
+/// Unwrap a carrier-qualified structural domain identity emitted by Stage 05
+/// (`"{family_len}:{family}@{carrier_len}:{carrier}"`) back to the authored
+/// domain family identity so service-surface checks compare the same domain
+/// name for plain records, authored-layout records, and byte-view carriers.
+fn strip_carrier_qualified_identity<'a>(qualified: &'a str, carrier: &str) -> Option<&'a str> {
+    let expected_suffix = format!("@{}:{carrier}", carrier.len());
+    let prefixed_family = qualified.strip_suffix(&expected_suffix)?;
+    let (len_text, family) = prefixed_family.split_once(':')?;
+    if !family.is_empty()
+        && !len_text.starts_with('0')
+        && len_text.bytes().all(|byte| byte.is_ascii_digit())
+        && len_text.parse::<usize>().ok() == Some(family.len())
+    {
+        Some(family)
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod carrier_identity_tests {
+    use super::strip_carrier_qualified_identity;
+
+    #[test]
+    fn unwraps_canonical_carrier_qualified_domain_identities() {
+        let family = "source:hash::ProtocolFields::Initialized";
+        let carrier = "core::c_layout::CLayout<main::ProtocolFields>";
+        let qualified = format!("{}:{family}@{}:{carrier}", family.len(), carrier.len());
+        assert_eq!(
+            strip_carrier_qualified_identity(&qualified, carrier),
+            Some(family)
+        );
+        assert_eq!(
+            strip_carrier_qualified_identity(family, carrier),
+            None,
+            "plain domain identity stays unchanged"
+        );
+        assert_eq!(
+            strip_carrier_qualified_identity(&qualified, "core::c_layout::CLayout<other::Other>"),
+            None,
+            "mismatched carrier must not unwrap"
+        );
+        let leading_zero = format!("0{}:{family}@{}:{carrier}", family.len(), carrier.len());
+        assert_eq!(
+            strip_carrier_qualified_identity(&leading_zero, carrier),
+            None,
+            "non-canonical length prefix must not unwrap"
+        );
+        let wrong_len = format!("{}:{family}@{}:{carrier}", family.len() + 1, carrier.len());
+        assert_eq!(
+            strip_carrier_qualified_identity(&wrong_len, carrier),
+            None,
+            "mismatched length prefix must not unwrap"
+        );
+    }
 }

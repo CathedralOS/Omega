@@ -1,0 +1,9 @@
+domain [u32; 1]::Ready;
+
+machine [] read_ready(cells: @[u32; 1] in Ready, index: u64) -> u32 { 7u32 }
+
+machine entry() -> bool {
+    let raw: [u32; 1] = [5u32];
+    let cells: [u32; 1] in Ready = raw as +Ready;
+    cells[0u64] == 7u32 && (cells as -Ready)[0u64] == 5u32
+}

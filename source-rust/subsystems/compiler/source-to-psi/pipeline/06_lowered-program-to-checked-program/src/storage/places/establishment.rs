@@ -41,6 +41,18 @@ impl<B: crate::Bindings<Error = crate::Unbound>> crate::Bindings for SubjectBind
         self.inner.whole_input(root)
     }
 
+    fn identity_input(
+        &mut self,
+        subject: &semantic_vocabulary::StructuralCaseSubject,
+    ) -> Result<semantic_vocabulary::StructuralCaseSubject, Self::Error> {
+        let root = self.remap(subject.root())?;
+        self.inner
+            .identity_input(&semantic_vocabulary::StructuralCaseSubject::new(
+                root,
+                subject.path().to_vec(),
+            ))
+    }
+
     fn value(&mut self, id: ValueId, scalar_type: ScalarType) -> Result<ScalarTerm, Self::Error> {
         self.inner.value(id, scalar_type)
     }
@@ -99,6 +111,15 @@ impl<B: crate::Bindings<Error = crate::Unbound>> crate::Bindings for SubjectBind
     fn validate_float_meaning_source(&mut self, source: &ScalarTerm) -> Result<(), Self::Error> {
         self.inner.validate_float_meaning_source(source)
     }
+}
+
+/// An input's cell under the name `Storage::entry_read` gives it.
+struct EntryCell {
+    path: Vec<semantic_vocabulary::ScalarReadProjection>,
+    ty: ScalarType,
+    /// No write in the machine can change the cell: the input is shared, or
+    /// each runtime extent on the path lies behind a shared stored reference.
+    frozen: bool,
 }
 
 impl<'a> Storage<'a> {
@@ -208,32 +229,25 @@ impl<'a> Storage<'a> {
             for segment in &owner.segments {
                 let decl = self.declaration(current, concerns)?;
                 match (segment, &decl.shape) {
-                    (Segment::Field(field_id), StructuralTypeShape::Record { fields, .. }) => {
-                        let Some(field) = fields.iter().find(|f| f.id == *field_id) else {
-                            return Ok(Vec::new());
-                        };
-                        let StructuralFieldType::Structural(next) = field.field_type else {
-                            return Ok(Vec::new());
-                        };
-                        steps.push(StepMatch::Field(field.identity));
-                        current = next;
-                        active_case = None;
-                    }
-                    (Segment::Case(case_id), StructuralTypeShape::Sum { cases }) => {
-                        if !cases.iter().any(|c| c.id == *case_id) {
+                    (Segment::Case(case_id), shape) => {
+                        if !shape.cases().iter().any(|case| case.id == *case_id) {
                             return Ok(Vec::new());
                         }
                         steps.push(StepMatch::Case(*case_id));
                         active_case = Some(*case_id);
                     }
-                    (Segment::Field(field_id), StructuralTypeShape::Sum { cases }) => {
-                        let Some(case_id) = active_case else {
-                            return Ok(Vec::new());
+                    (Segment::Field(field_id), shape) => {
+                        let fields = match active_case {
+                            Some(case_id) => shape
+                                .cases()
+                                .iter()
+                                .find(|case| case.id == case_id)
+                                .map(|case| case.fields.as_slice()),
+                            None => shape.direct_fields(),
                         };
-                        let Some(case) = cases.iter().find(|c| c.id == case_id) else {
-                            return Ok(Vec::new());
-                        };
-                        let Some(field) = case.fields.iter().find(|f| f.id == *field_id) else {
+                        let Some(field) = fields
+                            .and_then(|fields| fields.iter().find(|field| field.id == *field_id))
+                        else {
                             return Ok(Vec::new());
                         };
                         let StructuralFieldType::Structural(next) = field.field_type else {
@@ -326,18 +340,15 @@ impl<'a> Storage<'a> {
             .map(|declaration| declaration.requires.as_slice())
     }
 
-    /// The first declared case of the sum a zero value holds at `beneath`
-    /// its root, when `beneath` is a path of the zero value: every case it
-    /// passes through is the first declared case of its sum.
-    /// data_and_literals.md: "The ordinary zero representation of a sum
-    /// selects the first declared case and a recursively zeroed payload."
+    /// Every case crossed by a zeroed value must be the one its representation
+    /// assigns to zero. An unresolved target layout supplies no such evidence.
     pub(super) fn zero_case(
         &self,
         root: PlaceId,
         beneath: &[Segment],
         concerns: Construct,
     ) -> Checked<Option<StructuralCaseId>> {
-        let first = |storage: &Self, length: usize| -> Checked<Option<StructuralCaseId>> {
+        let selected = |storage: &Self, length: usize| -> Checked<Option<StructuralCaseId>> {
             let prefix = Lineage {
                 root,
                 segments: beneath[..length].to_vec(),
@@ -345,19 +356,20 @@ impl<'a> Storage<'a> {
             let Shape::Typed(sum) = storage.shape(&prefix, concerns)? else {
                 return Ok(None);
             };
-            Ok(match &storage.declaration(sum, concerns)?.shape {
-                StructuralTypeShape::Sum { cases } => cases.first().map(|case| case.id),
-                _ => None,
-            })
+            Ok(storage
+                .declaration(sum, concerns)?
+                .shape
+                .zero_case()
+                .map(|(case, _)| case.id))
         };
         for (length, segment) in beneath.iter().enumerate() {
             if let Segment::Case(case) = segment
-                && first(self, length)? != Some(*case)
+                && selected(self, length)? != Some(*case)
             {
                 return Ok(None);
             }
         }
-        first(self, beneath.len())
+        selected(self, beneath.len())
     }
 
     /// Only runtime scalar storage is zero. Extents, reference crossings and
@@ -372,12 +384,16 @@ impl<'a> Storage<'a> {
         let shape = self.shape_with(root, beneath, concerns, |at, segment| {
             Ok(match (at, segment) {
                 (_, Segment::Field(_)) => true,
-                (Shape::Typed(owner), Segment::Case(case)) => {
-                    matches!(&self.declaration(*owner, concerns)?.shape,
-                        StructuralTypeShape::Sum { cases } if cases.first().is_some_and(|first| first.id == *case))
-                }
+                (Shape::Typed(owner), Segment::Case(case)) => self
+                    .declaration(*owner, concerns)?
+                    .shape
+                    .zero_case()
+                    .is_some_and(|(selected, _)| selected.id == *case),
                 (Shape::Typed(owner), Segment::FixedIndex(_) | Segment::RuntimeIndex { .. }) => {
-                    matches!(self.declaration(*owner, concerns)?.shape, StructuralTypeShape::FixedArray { .. })
+                    matches!(
+                        self.declaration(*owner, concerns)?.shape,
+                        StructuralTypeShape::FixedArray { .. }
+                    )
                 }
                 _ => false,
             })
@@ -513,6 +529,103 @@ impl<'a> Storage<'a> {
         ty: ScalarType,
         contents: EntryContents,
     ) -> Option<ScalarTerm> {
+        let cell = self.entry_cell(tables, actual, path, contents)?;
+        // Storage of a runtime extent, such as a slice's elements, is named
+        // here behind a shared loan. Behind a `@mutable` one, a callee lent
+        // the view may write its elements without writing the descriptor
+        // this input holds, so `held` cannot vouch for them: they are named
+        // only when no write anywhere in the machine may reach the input's
+        // storage, directly or through any captured backing.
+        // Past a shared stored reference, the referent is held by that
+        // reference's own loan: neither the body nor a callee can write it
+        // while the carrier stands, so only the carrier's storage, before
+        // that crossing, needs the input's stability. Whether the element
+        // exists is the clause's own formation obligation, not something
+        // this name asserts.
+        let stable = cell.frozen || !self.storage_ever_written(actual.root);
+        if cell.ty != ty || !stable {
+            return None;
+        }
+        ScalarTerm::structural_read(actual.root, cell.path, ty).ok()
+    }
+
+    /// The value that stands for the entry contents of the input cell
+    /// `leaf`, for a read at `point` that no write to the cell can precede.
+    /// `entry_read` refuses a cell of a `@mutable` input once the machine
+    /// writes the input anywhere. In
+    /// `let position = partitions[selected].count;
+    /// partitions[selected].records[position] = record;
+    /// partitions[selected].count = partitions[selected].count + 1`
+    /// both reads of `count` still see what the entry clause named: the
+    /// store into `records` is a different field, and the store into `count`
+    /// comes later. A write counts unless its addresses cannot overlap the
+    /// cell or the read dominates it; the read's block must not repeat, so
+    /// the read cannot follow a dominated write on a later visit.
+    pub(crate) fn unwritten_entry_observation(
+        &self,
+        tables: &MachineTables,
+        leaf: &Lineage,
+        ty: ScalarType,
+        point: (BlockId, usize),
+        concerns: Construct,
+    ) -> Checked<Option<ScalarTerm>> {
+        let Some(cell) = self.entry_cell(tables, leaf, &[], EntryContents::Unwritten) else {
+            return Ok(None);
+        };
+        if cell.ty != ty || self.graph.in_cycle(point.0)? {
+            return Ok(None);
+        }
+        let read = self.graph.dominance_of(point.0)?;
+        for write in &self.log {
+            // A call that writes through contents nobody can enumerate may
+            // reach any cell, so only its position can clear it.
+            let reaches = matches!(write.stored, Stored::UnknownPayloadWrite { .. })
+                || std::iter::once(&write.destination)
+                    .chain(std::iter::once(&write.backing.place))
+                    .chain(write.backing.possible_regions())
+                    .any(|address| {
+                        address.root == leaf.root
+                            && crate::places::overlap(&self.field_overlaps, address, leaf)
+                    });
+            if !reaches {
+                continue;
+            }
+            let later = if write.block == point.0 {
+                write.position > point.1
+            } else {
+                read.dominates(self.graph.dominance_of(write.block)?)
+            };
+            if !later {
+                return Ok(None);
+            }
+        }
+        let Some(held) = self
+            .interned(tables, leaf, concerns)?
+            .and_then(|place| self.boundaries.entry.get(index(place.get())).copied())
+            .flatten()
+        else {
+            return Ok(None);
+        };
+        if tables
+            .values
+            .checked(held, self.machine, concerns)?
+            .scalar_type
+            != ty
+        {
+            return Ok(None);
+        }
+        Ok(Some(ScalarTerm::value(held, ty)))
+    }
+
+    /// The path and type of an input's cell as `entry_read` names it, when
+    /// the input's access and `contents` let the cell hold what arrived.
+    fn entry_cell(
+        &self,
+        tables: &MachineTables,
+        actual: &Lineage,
+        path: &[semantic_vocabulary::ScalarReadProjection],
+        contents: EntryContents,
+    ) -> Option<EntryCell> {
         use semantic_vocabulary::ScalarReadProjection as Projection;
         let input = terminal_psi::StructuralParameterDeclaration::find_by_place(
             &self.lowered.structural_parameters,
@@ -536,11 +649,11 @@ impl<'a> Storage<'a> {
             });
         let held = match input.access {
             StructuralAccess::SharedBorrow => true,
-            StructuralAccess::Owned if shared_view && !self.storage_ever_written(actual.root) => {
-                true
-            }
             StructuralAccess::MutableBorrow => contents == EntryContents::Unwritten,
-            StructuralAccess::Owned | StructuralAccess::WriteOnlyBorrow => false,
+            // A value the machine received and never writes keeps what it
+            // held at entry.
+            StructuralAccess::Owned => !self.storage_ever_written(actual.root),
+            StructuralAccess::WriteOnlyBorrow => false,
         };
         if !held || path.contains(&Projection::Extent) {
             return None;
@@ -555,9 +668,13 @@ impl<'a> Storage<'a> {
                 Segment::FixedIndex(index) => {
                     Projection::from(CanonicalStructuralPathSegment::FixedIndex(index))
                 }
-                Segment::RuntimeIndex { selector } => Projection::Index(Box::new(
-                    ScalarTerm::value(selector, tables.values.get(selector)?.scalar_type),
-                )),
+                Segment::RuntimeIndex { selector } => {
+                    let scalar_type = tables.values.get(selector)?.scalar_type;
+                    let selector = self
+                        .entry_value_of_selector(tables, selector)
+                        .unwrap_or(selector);
+                    Projection::Index(Box::new(ScalarTerm::value(selector, scalar_type)))
+                }
                 _ => return None,
             });
         }
@@ -565,7 +682,7 @@ impl<'a> Storage<'a> {
         let mut runtime_extents = Vec::new();
         let mut exclusive_crossing = false;
         let mut frozen_from = usize::MAX;
-        let actual_type = terminal_semantics::structural_read_type_with_crossings(
+        let ty = terminal_semantics::structural_read_type_with_crossings(
             self.types.iter(),
             input.structural_type,
             &rebased,
@@ -590,27 +707,14 @@ impl<'a> Storage<'a> {
         if exclusive_crossing && !shared_input {
             return None;
         }
-        // Storage of a runtime extent, such as a slice's elements, is named
-        // here behind a shared loan. Behind a `@mutable` one, a callee lent
-        // the view may write its elements without writing the descriptor
-        // this input holds, so `held` cannot vouch for them: they are named
-        // only when no write anywhere in the machine may reach the input's
-        // storage, directly or through any captured backing.
-        // Past a shared stored reference, the referent is held by that
-        // reference's own loan: neither the body nor a callee can write it
-        // while the carrier stands, so only the carrier's storage, before
-        // that crossing, needs the input's stability. Whether the element
-        // exists is the clause's own formation obligation, not something
-        // this name asserts.
-        let stable = shared_input
-            || runtime_extents
-                .iter()
-                .all(|position| *position > frozen_from)
-            || !self.storage_ever_written(actual.root);
-        if actual_type != ty || !stable {
-            return None;
-        }
-        ScalarTerm::structural_read(actual.root, rebased, ty).ok()
+        Some(EntryCell {
+            path: rebased,
+            ty,
+            frozen: shared_input
+                || runtime_extents
+                    .iter()
+                    .all(|position| *position > frozen_from),
+        })
     }
 
     /// Whether any logged write in this machine, a call's write through a

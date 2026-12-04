@@ -1,0 +1,8 @@
+{
+  "role": "intended-invalid",
+  "entry": "main.omg",
+  "rejection_contains": [
+    "Exact integer cast",
+    "to `i8` is not provably representable"
+  ]
+}

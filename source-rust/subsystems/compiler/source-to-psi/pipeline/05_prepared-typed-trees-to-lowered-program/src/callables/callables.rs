@@ -237,8 +237,9 @@ impl CallableNamespace {
                 envelope
                     .as_ref()
                     .map(|envelope| {
+                        // Each machine resolves its own applied reach rows.
                         services
-                            .envelope(context, envelope)
+                            .envelope(machine, envelope)
                             .map(|envelope| TerminalMachineEnvelope { machine, envelope })
                     })
                     .transpose()

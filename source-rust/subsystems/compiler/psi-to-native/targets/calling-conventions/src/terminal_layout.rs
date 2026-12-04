@@ -371,15 +371,9 @@ impl<'a> StructuralLayoutResolver<'a> {
         structural_type: StructuralTypeId,
     ) -> Result<crate::ConventionalSumLayout, TerminalLayoutError> {
         let declaration = self.declaration(structural_type)?;
-        let (common, cases) = match &declaration.shape {
-            StructuralTypeShape::Sum { cases } => (&[][..], cases),
-            StructuralTypeShape::Mixed { fields, cases } => (fields.as_slice(), cases),
-            _ => {
-                return Err(TerminalLayoutError::UnsupportedStructuralSum(
-                    structural_type,
-                ));
-            }
-        };
+        let (common, cases) = declaration.shape.sum_members().ok_or(
+            TerminalLayoutError::UnsupportedStructuralSum(structural_type),
+        )?;
         conventional_sum_layout_from_parts(
             structural_type,
             declaration,
@@ -594,15 +588,9 @@ impl<'a> StructuralLayouts<'a> {
             .declarations
             .get(structural_type)
             .ok_or(TerminalLayoutError::UnknownStructuralType(structural_type))?;
-        let (common_fields, cases) = match &declaration.shape {
-            StructuralTypeShape::Sum { cases } => (&[][..], cases),
-            StructuralTypeShape::Mixed { fields, cases } => (fields.as_slice(), cases),
-            _ => {
-                return Err(TerminalLayoutError::UnsupportedStructuralSum(
-                    structural_type,
-                ));
-            }
-        };
+        let (common_fields, cases) = declaration.shape.sum_members().ok_or(
+            TerminalLayoutError::UnsupportedStructuralSum(structural_type),
+        )?;
         conventional_sum_layout_from_parts(
             structural_type,
             declaration,
@@ -1082,25 +1070,28 @@ fn resolve_structural_shape(
                 },
             )
             .map(|layout| layout.map(|layout| layout.shape)),
-            StructuralTypeShape::Mixed { fields, cases } => conventional_sum_layout_from_parts(
-                structural_type,
-                declaration,
-                declarations,
-                fields,
-                cases,
-                &mut |field| {
-                    resolve_structural_field_shape(
-                        field,
-                        structural_type,
-                        declarations,
-                        inputs,
-                        known,
-                        active,
-                        extent,
-                    )
-                },
-            )
-            .map(|layout| layout.map(|layout| layout.shape)),
+            StructuralTypeShape::Mixed { fields, cases }
+            | StructuralTypeShape::TargetSum { fields, cases, .. } => {
+                conventional_sum_layout_from_parts(
+                    structural_type,
+                    declaration,
+                    declarations,
+                    fields,
+                    cases,
+                    &mut |field| {
+                        resolve_structural_field_shape(
+                            field,
+                            structural_type,
+                            declarations,
+                            inputs,
+                            known,
+                            active,
+                            extent,
+                        )
+                    },
+                )
+                .map(|layout| layout.map(|layout| layout.shape))
+            }
         }
     })();
     if let Some(visiting) = active.get_mut(structural_type) {
@@ -1153,6 +1144,16 @@ fn conventional_sum_layout_from_parts(
     else {
         return Ok(None);
     };
+    if let StructuralTypeShape::TargetSum { storage, .. } = &declaration.shape {
+        let terminal_psi::StructuralSumStorage::Resolved(geometry) = storage else {
+            return Err(TerminalLayoutError::UnsupportedStructuralSum(
+                structural_type,
+            ));
+        };
+        return super::aggregate_layout::native_sum_layout(geometry, &common, &payloads)
+            .map(Some)
+            .map_err(|_| TerminalLayoutError::UnsupportedStructuralSum(structural_type));
+    }
     let use_zero_sentinel = common.is_empty()
         && payloads.len() == 2
         && payloads[0].is_empty()

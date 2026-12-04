@@ -1,0 +1,3 @@
+machine overwrite(view:@mutable [u8])->u8 requires view.length>0 {view[0]=99;42}
+machine edit(view:@mutable [u8]) requires view.length>0 {view[0]=overwrite(view);}
+machine main()->u8 {let mutable a:[u8;2];edit(@mutable a[..]);a[0]}

@@ -1,0 +1,2 @@
+machine identity(n:u8)->u8 ensures n <= 42 {n}
+        machine main()->u8 {identity(99)}

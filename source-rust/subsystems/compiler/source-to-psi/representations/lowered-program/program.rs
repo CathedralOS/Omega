@@ -1,5 +1,5 @@
-//! Complete unsealed Terminal program and its retained source correspondence.
-//! Source handles are opaque publication/diagnostic custody, never proof facts.
+//! Complete unsealed Terminal program and its source links.
+//! Source handles serve only publication and diagnostics, never proof facts.
 
 use crate::CheckTables;
 use crate::names::MachineNames;
@@ -44,7 +44,7 @@ pub enum Unpositioned {
     ArgumentRetirement,
     /// A stored reference descriptor's last-use disposition.
     ReferenceLastUse,
-    /// The one call a conformance witness makes of the implementation.
+    /// Forwarding call inside a conformance check.
     ConformanceWitness,
 }
 
@@ -89,6 +89,11 @@ pub enum EstablishedCondition {
     /// the stated condition, such as "the float value is exactly
     /// representable in f32".
     ExactRepresentation(String),
+    /// An atomic read-modify-write installs a resident that must stay in the
+    /// cell's domains for every prior value the cell can hold
+    /// (`wiki/spec/language/concurrency.md`, "Atomic operations"). Holds
+    /// the domain's stated requirement.
+    AtomicResident(String),
     /// The normalized measure must lie inside its declared interval.
     RankRange,
     /// A recursive IncreasingTo transfer must preserve the declared bound.
@@ -168,9 +173,8 @@ pub struct Unreachable {
     pub call: SourceOrigin,
 }
 
-/// One requirement a chosen provider supplies and the machine of the module
-/// that realizes it. `provider` and `requirement` are declarations of the
-/// judged source, compared by identity.
+/// Requirement supplied by a chosen provider and the machine implementing it.
+/// `provider` and `requirement` identify declarations in the checked source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SuppliedRequirement {
     pub provider: SymbolHandle,
@@ -178,11 +182,8 @@ pub struct SuppliedRequirement {
     pub machine: MachineId,
 }
 
-/// The result of elaborating everything one compilation is responsible for:
-/// its entries, what its Build selected, every declaration of its subject,
-/// and every machine those call.
-/// A source binder's declared bound remains independent of its runtime
-/// carrier. The checker rejoins every symbolic row to this retained context.
+/// Binds a source type parameter to its generic storage type and multiplicity;
+/// the checker maps symbolic rows back to this context.
 #[derive(Debug, Clone)]
 pub struct GenericStorageBinding {
     pub parameter: SymbolHandle,
@@ -192,8 +193,8 @@ pub struct GenericStorageBinding {
     pub multiplicity: terminal_psi::StructuralMultiplicity,
 }
 
-/// One exact domain application. The declaration owns the family and its
-/// routes; the semantic coordinate distinguishes its carrier and indices.
+/// Exact domain application: `declaration` owns the family and routes, while
+/// `identity` distinguishes its base type and index arguments.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DomainInstance {
     pub declaration: SymbolHandle,
@@ -219,7 +220,7 @@ pub struct DomainSource {
     pub label: String,
 }
 
-/// Source declaration and body that must justify a conservative witness call.
+/// Source declaration and body backing a conservative conformance check call.
 #[derive(Debug, Clone)]
 pub struct RootWitnessCallee {
     pub requirement: MachineId,
@@ -227,156 +228,121 @@ pub struct RootWitnessCallee {
     pub declaration: Option<terminal_psi::CheckedMachineDeclaration>,
 }
 
+/// Result of elaborating a compilation's entries, Build selections, subject
+/// declarations, and transitive callees.
 #[derive(Debug, Clone)]
 pub struct Elaboration {
-    /// A proof-only conformance root for an installation-bound requirement.
-    /// Known reach must fit now; abstract child rows are checked against the
-    /// exact selected provider at installation. Never an executable export.
+    /// Proof-only conformance root for an installation-bound requirement.
+    /// Known reach is checked now; abstract child rows are checked against the
+    /// selected provider at installation. Never exported as executable.
     pub installation_bound_refinement: Option<MachineId>,
-    /// Unsealed: no proof fields and no evidence. Its only type declarations
-    /// are the record types its machines name and the subject declares. In a
-    /// compilation's module (`elaborate`) each machine also states the
-    /// declaration identity of the typed-tree machine it lowers (`declare`).
+    /// Unsealed module (no proof fields or evidence), holding only referenced
+    /// and subject-declared record types. Under `elaborate`, each machine also
+    /// records its typed-tree declaration identity (`declare`).
     pub module: TerminalModule,
-    /// One checking-table group per machine, in the module's identity order.
+    /// Checking tables per machine, in module identity order.
     pub tables: CheckTables,
     pub sources: IdTable<MachineId, MachineSources>,
-    /// The boundary requirement each `BoundaryMachineId` of the module
-    /// lowers, as `machines` holds the machine of each `MachineId`. Empty
-    /// for raw bodies. Publication reads it to tell which boundary calls
-    /// are operations of a toolchain Build protocol.
+    /// Boundary requirement lowered by each `BoundaryMachineId` (empty for raw
+    /// bodies). Publication uses this to recognize toolchain Build protocol calls.
     pub boundaries: IdTable<semantic_vocabulary::BoundaryMachineId, SymbolHandle>,
-    /// The boundary slot trait or top-level requirement owning each
-    /// `BoundaryMachineId`. For a requirement inherited from an ordinary
-    /// parent trait into a boundary trait, this names that boundary slot
-    /// rather than the ordinary declaring trait.
+    /// Boundary slot trait or top-level requirement owning each
+    /// `BoundaryMachineId` (for inherited requirements, names the boundary slot).
     pub boundary_owners: IdTable<semantic_vocabulary::BoundaryMachineId, SymbolHandle>,
-    /// What diagnostics call each machine's constructs, read from the typed
-    /// trees (`names`). Empty for bodies lowered without typed trees
-    /// (`lower_bodies`): a message then names identities only.
+    /// Diagnostic names for each machine's constructs (empty under `lower_bodies`).
     pub names: IdTable<MachineId, MachineNames>,
-    /// The authored application which each semantic domain lowers.
+    /// Authored application lowered by each semantic domain.
     pub domain_sources: IdTable<DomainSemanticId, DomainSource>,
     /// Source span of the `Calling<Policy>` relationship for each published
     /// calling-policy request declaration.
     pub calling_relationship_spans:
         Vec<(terminal_psi::TerminalIdentityIndex, source_text::SourceSpan)>,
-    /// The typed-tree machine each `MachineId` elaborates. The first entry
-    /// is 1.
+    /// Typed-tree machine elaborated by each `MachineId` (starting at 1).
     pub machines: IdTable<MachineId, SymbolHandle>,
-    /// Private checked helpers in the complete verification subject whose
-    /// input clause was omitted. Every inferred condition must
-    /// become a requirement at every invocation before the module is judged.
-    /// Written `requires true` is complete even though it leaves no clause.
-    /// Entries, selected providers and abstract requirements never appear here.
+    /// Private checked helpers in the subject that omitted `requires`. Their
+    /// inferred preconditions become call-site requirements before checking.
+    /// Explicit `requires true`, entries, providers, and requirements are excluded.
     pub private_inputs: Vec<MachineId>,
-    /// The private subject machines whose callers in this compilation may
-    /// use what the body returns beyond its written `ensures`
-    /// (`read::Program::local_result_bodies`; state_contracts.md, "Local
-    /// call summaries"). The checker derives each summary and proves it on
-    /// every normal return before any caller reads it. Empty outside
-    /// `elaborate`.
+    /// Private subject machines whose callers may use inferred return facts
+    /// beyond written `ensures` (`read::Program::local_result_bodies`;
+    /// state_contracts.md, "Local call summaries"). Each summary is proved on
+    /// every normal return before callers use it. Empty outside `elaborate`.
     pub local_results: Vec<MachineId>,
-    /// The machines that stand for a requirement instead of a body: the
-    /// rigid machine parameters of a generic check form (`lower_generic`).
-    /// Each has its formals, result and contract and no block. Empty for
-    /// every concrete module; a module that names one is never sealed,
-    /// encoded or run (generics.md: "Generic bodies use the abstract
-    /// requirement envelope").
+    /// Bodyless requirement entries for rigid machine parameters of a generic
+    /// check form (`lower_generic`). Empty for concrete modules; modules with
+    /// any entry here are never sealed, encoded, or run (generics.md: "Generic
+    /// bodies use the abstract requirement envelope").
     pub requirements: Vec<MachineId>,
-    /// Witness requirement and concrete Product machine. A modular call may
-    /// forget the body's narrower write frame only when the same compilation
-    /// discharges that body under the same declared input contract.
+    /// Conformance requirement and concrete Product machine; modular calls may
+    /// drop the body's narrower write frame only when this compilation checks
+    /// that body under the same input contract.
     pub root_witness_callees: Vec<RootWitnessCallee>,
-    /// Authored ceilings of abstract interfaces; omission remains distinct
-    /// from an explicit empty row. Concrete modules publish full envelopes.
+    /// Authored ceilings of abstract interfaces (keeping omission distinct from
+    /// an explicit empty list). Concrete modules publish full envelopes.
     pub requirement_ceilings: IdTable<MachineId, crate::contracts::RequirementCeilings>,
-    /// Every call through an implementation parameter that a static
-    /// application closed, with the member it selects.
+    /// Calls through an implementation parameter closed by a static application.
     pub selections: Vec<Selected>,
-    /// Actual generic helper applications read in this check form. Their
-    /// bodies receive ordinary component and contract checks here; independent
-    /// forms also check each template universally. These are not bodyless
-    /// requirements and grant no unchecked guarantees.
+    /// Generic helper applications lowered in this check form. Checked normally
+    /// here while separate forms check each template universally; these grant
+    /// no unchecked guarantees.
     pub applications: Vec<MachineId>,
-    /// How many of each machine's scalar formals are value parameters
-    /// (`const Units: u64`) left rigid by a generic check form: they are the
-    /// machine's last scalar formals, in declaration order, and no caller
-    /// passes them. Zero for every machine of a concrete module, and empty
-    /// for bodies lowered without typed trees.
+    /// Count of trailing rigid value-parameter formals (`const Units: u64`) per
+    /// machine in a generic check form; callers never pass them. Zero in
+    /// concrete modules and empty without typed trees.
     pub value_parameters: IdTable<MachineId, usize>,
-    /// The actual static source binders whose telescope this check form
-    /// quantifies, including unused binders. They are not runtime formals.
-    /// Closed instances have none; a nonempty roster cannot be published.
+    /// Static source binders quantified by this check form, including unused
+    /// ones (not runtime formals). Nonempty lists cannot be published.
     pub generic_binders: Vec<SymbolHandle>,
     pub generic_storage: Vec<GenericStorageBinding>,
-    /// Complete nominal applications under each open call’s actual const inputs.
-    /// These checking rows cannot grant executable publication.
+    /// Nominal applications under open call const inputs; checking-only, never
+    /// executable.
     pub nominal_types: Vec<(MachineId, StructuralTypeId)>,
     pub nominal_calls: Vec<terminal_psi::generic_calls::NominalCallType>,
-    /// The literals a requirement's value parameters are bound to in the
-    /// machine that stands for it, in declaration order: a requirement read
-    /// at the static arguments of a call (`Step::apply::<7>(x)`), in a generic
-    /// check form or as a conformance witness. Empty for every other
-    /// machine, and for bodies lowered without typed trees.
+    /// Literal bindings for a requirement's value parameters in declaration
+    /// order (`Step::apply::<7>(x)`). Empty for other machines and without typed trees.
     pub value_arguments: IdTable<MachineId, Vec<semantic_vocabulary::ScalarTerm>>,
-    /// The subject's generic declarations, including data predicates. Each
-    /// must be judged in its own form; none is a machine of this module. A body is
-    /// checked once as written, with its parameters rigid, or once per
-    /// alternative of a finite family it lists (`elaborate_generic_forms`).
-    /// The machines stage 04 generated from them for the program's own
-    /// applications are closed machines of this module. Empty outside
+    /// Generic declarations in the subject (including data predicates) that
+    /// must be checked separately (`elaborate_generic_forms`). Stage-04
+    /// specializations appear as concrete machines in this module. Empty outside
     /// `elaborate`.
     pub generic_templates: Vec<SymbolHandle>,
-    /// The operation each implementation the subject declares selects for
-    /// each requirement of its trait. Each is a declaration the compilation
-    /// must judge, and none is a machine of this module: that the operation
-    /// refines the requirement is a statement of its own
-    /// (`elaborate_witness`). Empty outside `elaborate`.
+    /// Implementation-to-requirement bindings declared by the subject; each
+    /// requires its own refinement proof (`elaborate_witness`). Empty outside
+    /// `elaborate`.
     pub conformance_witnesses: Vec<ConformanceWitness>,
-    /// The machine of this module each chosen provider gives each
-    /// requirement of the slot it supplies (`Compilation::supplies`), in
-    /// supply order. One module holds the providers chosen for every
-    /// target, so two rows may name one requirement under different
-    /// providers; a consumer follows a requirement into the machine of the
-    /// provider it settled on, never into "the" provider of the requirement.
-    /// Empty outside `elaborate`.
+    /// Machine supplying each chosen provider requirement (`Compilation::supplies`),
+    /// in supply order. One module can hold multiple providers across targets,
+    /// so consumers look up by `(provider, requirement)`. Empty outside `elaborate`.
     pub supplied: Vec<SuppliedRequirement>,
-    /// Source-declared candidate rows awaiting the complete compilation's
-    /// body/refinement judgments. Final catalog formation moves these rows
-    /// into the module only after those obligations have been discharged.
+    /// Source-declared provider candidates waiting for body and refinement
+    /// proofs; catalog formation publishes them only after all checks pass.
     pub provider_candidate_intents: Vec<terminal_psi::ProviderCandidateConformance>,
-    /// Closed conformance witnesses for isolated boundary-requirement witness
-    /// and generic check-form modules, exposed to domain-issuance checks during
-    /// qualification replay without synthesizing nonexistent boundary rows.
+    /// Closed conformances for isolated boundary-requirement and generic
+    /// check-form modules, so domain-issuance checks work without fake rows.
     pub witness_boundary_conformances: Vec<terminal_psi::ClosedConformanceApplication>,
-    /// The machines of a compilation's module that were given no declaration
-    /// identity, each with the reason (`declare`). A module that lists one is
-    /// judged like any other and is never published. Empty outside
-    /// `elaborate`, whose forms are not programs.
+    /// Machines without a declaration identity and why (`declare`); checked
+    /// normally but never published. Empty outside `elaborate`.
     pub undeclared: Vec<(MachineId, &'static str)>,
-    /// Complete operational questions for explicitly undeclared source check
-    /// frames, ordered strictly by machine identity. These are checking inputs,
-    /// never named runtime publication or executable declaration authority.
+    /// Operational envelopes for undeclared check frames, ordered by machine
+    /// ID. Checking inputs only, never executable declarations.
     pub check_form_envelopes: Vec<terminal_psi::TerminalMachineEnvelope>,
-    /// Exact callback requirements and applications used to reconstruct each
-    /// generic body's reach. Open terms remain checking inputs, never runtime
-    /// callable envelopes or permission to publish an executable closure.
+    /// Callback requirements and applications used to reconstruct generic
+    /// reach. Checking inputs only, never executable closures.
     pub static_reach_parameters: Vec<terminal_psi::static_reach::StaticReachParameter>,
     pub static_reach_applications: Vec<terminal_psi::static_reach::StaticReachApplication>,
     pub static_reach_summaries: Vec<terminal_psi::static_reach::StaticReachSummary>,
     pub generic_callable_declarations: Vec<crate::contracts::GenericCallableDeclaration>,
-    /// Complete normalized questions formed before Terminal judgment. Their
-    /// source coordinates are opaque association/diagnostic custody only.
+    /// Normalized reach checks built before Terminal checking; source links
+    /// are for diagnostics only.
     pub reach: crate::contracts::ServiceReach,
     pub external_provider_candidates: Vec<crate::contracts::ExternalProviderCandidate>,
     pub static_schemas: Vec<crate::contracts::StaticSchemaQuestion>,
     pub static_conformances: Vec<crate::contracts::StaticConformanceQuestion>,
-    /// Diagnostic custody only. The module owns predicate bodies and formals;
-    /// these rows cannot add a definition or affect its arithmetic judgment.
+    /// Diagnostic metadata only; the module owns predicate bodies and formals,
+    /// and these rows never affect arithmetic proofs.
     pub predicate_sources: Vec<PredicateSource>,
-    /// Source applications that unfold while reading a declaration. Their
-    /// preconditions are formation questions even when the value is discarded.
+    /// Source calls unfolded while reading a declaration; their preconditions
+    /// are checked even when the result is discarded.
     pub clause_applications: Vec<ClauseApplications>,
 }
 
@@ -448,12 +414,10 @@ pub struct Selected {
     pub value_arguments: Vec<semantic_vocabulary::ScalarTerm>,
 }
 
-/// One row of an implementation: the machine it selects for a requirement of
-/// its trait. conformances.md, "Binding a machine to a requirement": the
-/// machine "refines the complete requirement: parameters, results,
-/// preconditions, guarantees", and "A matching signature is insufficient."
-/// So each row a subject declares is an obligation of its own, whether or
-/// not the program selects the implementation.
+/// Implementation row binding a machine to a trait requirement (conformances.md,
+/// "Binding a machine to a requirement": the machine "refines the complete
+/// requirement: parameters, results, preconditions, guarantees", and "A
+/// matching signature is insufficient."). Checked even if unselected.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConformanceWitness {
     pub declaring_trait: SymbolHandle,
@@ -469,6 +433,27 @@ pub fn self_place() -> Option<semantic_vocabulary::PlaceId> {
 }
 
 impl Elaboration {
+    /// Total lowered operations across all machines in this elaboration.
+    pub fn lowered_instruction_count(&self) -> u64 {
+        if !self.sources.is_empty() {
+            self.sources
+                .values()
+                .map(|machine| machine.operations.len() as u64)
+                .sum()
+        } else {
+            self.module.operation_count()
+        }
+    }
+
+    /// Total checking obligations recorded across all machines in this elaboration.
+    pub fn obligation_count(&self) -> u64 {
+        self.tables
+            .machines
+            .values()
+            .map(|machine| machine.obligations.len() as u64)
+            .sum()
+    }
+
     /// Every machine control can pass to from `roots` through the module's
     /// calls, the roots included, sorted. `None` when that set cannot be
     /// read from the calls, so the caller must take every machine.

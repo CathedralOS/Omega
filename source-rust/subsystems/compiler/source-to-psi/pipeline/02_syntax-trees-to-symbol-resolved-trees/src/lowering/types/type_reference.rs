@@ -143,7 +143,10 @@ fn lower_type_reference_handle_single(
             .alias_definition_references
             .extend_from_slice(&alias.definition_references);
     }
+    let expands_alias = usize::from(!aliases.is_empty());
+    lowerer.alias_expansion_depth += expands_alias;
     let result = lower_type_reference_contents(lowerer, syntax_trees, type_reference);
+    lowerer.alias_expansion_depth -= expands_alias;
     lowerer.alias_definition_references.truncate(frontier);
     if let Some(exposure) = prior_exposure {
         lowerer.current_authored_expression_exposure = exposure;
@@ -286,7 +289,7 @@ fn lower_type_reference_contents(
                 )
                 .map_err(|error| {
                     Diagnostic::error(format!(
-                        "failed to retain normalized builtin operator: {error:?}"
+                        "internal compiler error: failed to record normalized builtin operator: {error:?}"
                     ))
                     .with_source_span(*reference)
                     .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
@@ -300,7 +303,7 @@ fn lower_type_reference_contents(
                 )
                 .map_err(|error| {
                     Diagnostic::error(format!(
-                        "failed to finalize normalized builtin operator: {error:?}"
+                        "internal compiler error: failed to finalize normalized builtin operator: {error:?}"
                     ))
                     .with_source_span(*reference)
                     .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
@@ -565,12 +568,12 @@ fn lower_type_reference_node(
                 },
             }))
         }
-        TypeReferenceNode::ConstructorCarrier(_) | TypeReferenceNode::StaticSelection(_) => {
-            Err(Diagnostic::error(
-                "a scoped type selection must resolve to an admitted declared type before typed lowering",
-            )
-            .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidConstructorApplication))
-        }
+        TypeReferenceNode::ConstructorCarrier(_) | TypeReferenceNode::StaticSelection(_) => Err(
+            Diagnostic::error("scoped type selection must resolve to a declared type")
+                .with_refusal_kind(
+                    diagnostics::ResolutionRefusalKind::InvalidConstructorApplication,
+                ),
+        ),
         TypeReferenceNode::ConstExpression(expression) => {
             let expression = lower_expression_into_table(lowerer, syntax_trees, *expression)?;
             Ok(TypeReference::ConstExpression(

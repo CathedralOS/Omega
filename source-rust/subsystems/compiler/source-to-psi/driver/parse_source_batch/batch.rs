@@ -1,9 +1,11 @@
 //! Run stages 00 and 01 for each fresh file and place retained files in the same input order.
 use arena::Arena;
+use artifacts::compile_timings::{BoundaryCounts, CompileTimings, source as stages};
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use rayon::prelude::*;
 use source_files::LoadedSource;
 use source_files::LoadedSources;
+use std::time::Instant;
 use syntax_trees::{ParsedSource, ParsedSources, ParsedUnit, SyntaxTrees};
 
 #[derive(Clone, Copy)]
@@ -14,18 +16,33 @@ pub(super) enum Layout<'a> {
 }
 
 #[derive(Default)]
+struct PageTimings {
+    lex_us: u128,
+    lex_files: u64,
+    lex_bytes: u64,
+    lex_tokens: u64,
+    parse_us: u128,
+    parse_files: u64,
+    parse_tokens: u64,
+    parse_nodes: u64,
+}
+
+#[derive(Default)]
 struct ParsedPageSources {
     sources: Vec<ParsedSource>,
     lexical_error: Option<Diagnostic>,
     parse_error: Option<Diagnostic>,
     reuse_error: Option<Diagnostic>,
+    timings: PageTimings,
 }
 
 pub(super) fn parse(
     mut loaded: LoadedSources,
     first_page: u32,
     layout: Layout<'_>,
+    timings: &mut CompileTimings,
 ) -> Result<(Vec<SyntaxTrees>, ParsedSources), Vec<Diagnostic>> {
+    let timings_enabled = timings.is_enabled();
     let sources = loaded.sources.span_mut_or_empty(loaded.batch);
     let count = sources.len();
     let page_ends = page_ends(count, layout);
@@ -75,7 +92,7 @@ pub(super) fn parse(
             }
             return page;
         }
-        parse_page(sources, syntax)
+        parse_page(sources, syntax, timings_enabled)
     };
     let mut page_files = Vec::with_capacity(page_count);
     let mut remaining = sources;
@@ -110,6 +127,40 @@ pub(super) fn parse(
             None
         }
     });
+    if timings_enabled {
+        let mut total = PageTimings::default();
+        for page in single_page_sources.iter().chain(&pages) {
+            total.lex_us = total.lex_us.saturating_add(page.timings.lex_us);
+            total.lex_files = total.lex_files.saturating_add(page.timings.lex_files);
+            total.lex_bytes = total.lex_bytes.saturating_add(page.timings.lex_bytes);
+            total.lex_tokens = total.lex_tokens.saturating_add(page.timings.lex_tokens);
+            total.parse_us = total.parse_us.saturating_add(page.timings.parse_us);
+            total.parse_files = total.parse_files.saturating_add(page.timings.parse_files);
+            total.parse_tokens = total.parse_tokens.saturating_add(page.timings.parse_tokens);
+            total.parse_nodes = total.parse_nodes.saturating_add(page.timings.parse_nodes);
+        }
+        if total.lex_files > 0 {
+            timings.add_measurements_with_counts(
+                stages::LEX_FILES,
+                total.lex_us,
+                total.lex_files,
+                BoundaryCounts::new(total.lex_bytes, "bytes", total.lex_tokens, "tokens"),
+            );
+        }
+        if total.parse_files > 0 {
+            timings.add_measurements_with_counts(
+                stages::PARSE_FILES,
+                total.parse_us,
+                total.parse_files,
+                BoundaryCounts::new(
+                    total.parse_tokens,
+                    "tokens",
+                    total.parse_nodes,
+                    "syntax_nodes",
+                ),
+            );
+        }
+    }
     for page in single_page_sources.iter_mut().chain(&mut pages) {
         if let Some(error) = page.lexical_error.take() {
             return Err(diagnostics::DiagnosticStage::Lexing.attribute(vec![error]));
@@ -178,7 +229,11 @@ fn page_ends(count: usize, layout: Layout<'_>) -> Vec<usize> {
     ends
 }
 
-fn parse_page(sources: &mut [LoadedSource], syntax: &mut SyntaxTrees) -> ParsedPageSources {
+fn parse_page(
+    sources: &mut [LoadedSource],
+    syntax: &mut SyntaxTrees,
+    timings_enabled: bool,
+) -> ParsedPageSources {
     let mut page = ParsedPageSources {
         sources: Vec::with_capacity(sources.len()),
         ..Default::default()
@@ -187,17 +242,64 @@ fn parse_page(sources: &mut [LoadedSource], syntax: &mut SyntaxTrees) -> ParsedP
     // then recycle its token buffer for the next. After a parse error
     // we still scan later units to preserve lexical-error precedence.
     let mut scratch = tokens::TokenScratch::default();
+    if !timings_enabled {
+        for source in sources {
+            let mut file = match source_lexer::lex_file(source, &mut scratch) {
+                Ok(file) => file,
+                Err(error) => {
+                    page.lexical_error = Some(error.into_diagnostic());
+                    break;
+                }
+            };
+            if page.parse_error.is_none() {
+                match source_parser::parse_file(syntax, &mut file) {
+                    Ok(parsed) => page.sources.push(parsed),
+                    Err(error) => page.parse_error = Some(error.into_diagnostic()),
+                }
+            }
+            file.tokens.recycle(&mut scratch);
+        }
+        return page;
+    }
+
     for source in sources {
-        let mut file = match source_lexer::lex_file(source, &mut scratch) {
+        let bytes = source.source.len() as u64;
+        let lex_start = Instant::now();
+        let lexed = source_lexer::lex_file(source, &mut scratch);
+        page.timings.lex_us = page
+            .timings
+            .lex_us
+            .saturating_add(lex_start.elapsed().as_micros());
+        page.timings.lex_files = page.timings.lex_files.saturating_add(1);
+        page.timings.lex_bytes = page.timings.lex_bytes.saturating_add(bytes);
+        let mut file = match lexed {
             Ok(file) => file,
             Err(error) => {
                 page.lexical_error = Some(error.into_diagnostic());
                 break;
             }
         };
+        let token_count = file.tokens.len() as u64;
+        page.timings.lex_tokens = page.timings.lex_tokens.saturating_add(token_count);
         if page.parse_error.is_none() {
-            match source_parser::parse_file(syntax, &mut file) {
-                Ok(parsed) => page.sources.push(parsed),
+            let nodes_before = syntax.syntax_node_count() as u64;
+            let parse_start = Instant::now();
+            let parsed = source_parser::parse_file(syntax, &mut file);
+            page.timings.parse_us = page
+                .timings
+                .parse_us
+                .saturating_add(parse_start.elapsed().as_micros());
+            page.timings.parse_files = page.timings.parse_files.saturating_add(1);
+            page.timings.parse_tokens = page.timings.parse_tokens.saturating_add(token_count);
+            match parsed {
+                Ok(parsed) => {
+                    let nodes_after = syntax.syntax_node_count() as u64;
+                    page.timings.parse_nodes = page
+                        .timings
+                        .parse_nodes
+                        .saturating_add(nodes_after.saturating_sub(nodes_before));
+                    page.sources.push(parsed);
+                }
                 Err(error) => page.parse_error = Some(error.into_diagnostic()),
             }
         }
