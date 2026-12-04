@@ -94,11 +94,13 @@ def main():
         occupied = root / "existing-directory"
         occupied.mkdir()
         for name in ("direct", "stream"):
+            before = set(root.iterdir())
             refused = subprocess.run(
                 [compiler, "build", "--target", "linux_x86_64", "-o", occupied.name, name + "/build.omg"],
                 cwd=root, capture_output=True, timeout=60,
             )
             assert refused.returncode == 1 and occupied.is_dir(), refused
+            assert set(root.iterdir()) == before
             fresh = root / (name + ".partial")
             existing = root / name / "linux_x86_64"
             expected = existing.read_bytes()
