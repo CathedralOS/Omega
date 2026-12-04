@@ -403,6 +403,11 @@ impl<'t> Program<'t> {
             PackedIntegerPrimitive::MulF32x8 => crate::body::PackedIntegerOperation::FloatBinary(
                 semantic_vocabulary::PackedFloatBinaryOperation::MulF32x8,
             ),
+            PackedIntegerPrimitive::StepUpF32x64 => {
+                crate::body::PackedIntegerOperation::FloatBinary(
+                    semantic_vocabulary::PackedFloatBinaryOperation::StepUpF32x64,
+                )
+            }
             PackedIntegerPrimitive::FmaF32x8 => crate::body::PackedIntegerOperation::FloatTernary(
                 semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x8,
             ),

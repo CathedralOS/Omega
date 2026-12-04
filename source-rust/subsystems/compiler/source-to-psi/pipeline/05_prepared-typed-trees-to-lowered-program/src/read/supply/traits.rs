@@ -447,8 +447,10 @@ impl<'program> Program<'program> {
             // once in its own check form, never in this module, whose uses are
             // requirement instances at their actual arguments and regions.
             // Likewise, a trait schema requirement whose clauses depend on
-            // the trait's own const/value parameters or rigid type-parameter
-            // formals/results cannot be lowered uninstantiated here; its
+            // the trait's own const/value/implementation parameters or rigid
+            // type-parameter formals/results cannot be lowered uninstantiated
+            // here (a law calling through an evidence binder names no
+            // implementation until the trait is applied); its
             // concrete applied requirement instances carry the substituted
             // contracts. When the rigid parameter appears only inside a
             // concrete carrier's domain index (such as `Payload in
@@ -464,6 +466,9 @@ impl<'program> Program<'program> {
                     crate::source_state::data::TypeParameterKind::Const { .. }
                         | crate::source_state::data::TypeParameterKind::Value { .. }
                 )
+            });
+            let has_evidence_binders = parameters.iter().any(|parameter| {
+                parameter.kind == crate::source_state::data::TypeParameterKind::Implementation
             });
             let has_clauses = !signature.contracts.is_empty();
             let formal_or_result_is_rigid = !scope.source.rigid_parameters.is_empty()
@@ -486,7 +491,7 @@ impl<'program> Program<'program> {
                 || (!declaration.lifetime_parameters.is_empty() && !has_const_parameters)
             {
                 Some(signature.symbol)
-            } else if (has_const_parameters && has_clauses)
+            } else if ((has_const_parameters || has_evidence_binders) && has_clauses)
                 || (formal_or_result_has_rigid_carrier && has_clauses)
                 || (formal_or_result_is_rigid && has_clauses && !(owns_binders && self.rigid))
                 || !declaration.lifetime_parameters.is_empty()
@@ -560,11 +565,6 @@ impl<'program> Program<'program> {
                     envelope: complete,
                     selection: None,
                 });
-            } else if !lowered.content_ensures.is_empty() {
-                return Err(crate::read::unavailable(
-                    context,
-                    "an abstract content guarantee needs its applied declaration contract",
-                ));
             }
             if formal_or_result_is_rigid && has_clauses && owns_binders && self.rigid {
                 self.owned_schema_requirements.push(signature.symbol);
@@ -1113,9 +1113,11 @@ impl<'program> Program<'program> {
                     ));
                 }
             };
-            let conforms = AppliedTraitScope::from_conformance(typed, selected_impl)
-                .and_then(|scope| scope.declaring_scope(typed, bound_trait_symbol))
-                .is_some();
+            let conforms = AppliedTraitScope::conforms_through_refinement(
+                typed,
+                selected_impl,
+                bound_trait_symbol,
+            );
             if conforms
                 && !is_generic
                 && !application.implementation_fits_bound(typed, parameter.symbol, selected_impl)
@@ -1178,8 +1180,10 @@ impl<'program> Program<'program> {
                     Some((record, identity)),
                 )?
             } else {
-                if !selected_impl.arguments.is_empty()
-                    || !selected_impl.trait_lifetime_arguments.is_empty()
+                // A record with no binders of its own is closed even when it
+                // applies its trait (`Write satisfies TryFrom<Pair, Frame,
+                // Failure>`): its declaration is its only instance.
+                if !selected_impl.trait_lifetime_arguments.is_empty()
                     || !selected_impl.lifetime_parameters.is_empty()
                     || !typed.conformance_type_parameters(selected_impl).is_empty()
                 {

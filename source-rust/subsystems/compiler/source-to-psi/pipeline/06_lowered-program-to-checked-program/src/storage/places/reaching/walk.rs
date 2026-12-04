@@ -321,6 +321,20 @@ impl<'a> Storage<'a> {
                 return Ok(Supply::transfer(address));
             }
         }
+        // A provider permission names no caller address, so a value observed
+        // through it is fresh: no earlier write reaches it.
+        if matches!(asked, Asked::Contents(_))
+            && original.segments.contains(&Segment::Referent)
+            && let Some(at) = self.descriptor_position((block, up_to))
+            && matches!(
+                self.external_referent(references, original, at, concerns)?,
+                Some((_, _, loans::ExternalReferent::Provider))
+            )
+        {
+            let address = budget.add_equation();
+            budget.add_supply(address, Supply::Direct(Reached::Unknown));
+            return Ok(Supply::transfer(address));
+        }
         let resolved = match asked {
             // Windows follow their captured storage, even after the original
             // descriptor has expired. Looking up that name again can either

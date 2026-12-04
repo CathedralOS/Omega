@@ -209,6 +209,7 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | PackedDot1F32x8
         | PackedDot1F32x64
         | PackedDot4F32x1024x2048
+        | PackedStepUpF32x64
         | PackedStore128 { .. }
         | PackedStore256 { .. }
         | PackedStore64 { .. }

@@ -228,10 +228,11 @@ pub enum PackedIntegerPrimitive {
     FmaF32x8,
     SplatF32x8,
     HsumF32x8,
+    StepUpF32x64,
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 74] = [
+    pub const ALL: [Self; 75] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -306,6 +307,7 @@ impl PackedIntegerPrimitive {
         Self::FmaF32x8,
         Self::SplatF32x8,
         Self::HsumF32x8,
+        Self::StepUpF32x64,
     ];
 
     /// The x86-64 mnemonic that spells this instruction in `asm`; it is also
@@ -389,6 +391,7 @@ impl PackedIntegerPrimitive {
             Self::FmaF32x8 => "fma_f32x8",
             Self::SplatF32x8 => "splat_f32x8",
             Self::HsumF32x8 => "hsum_f32x8",
+            Self::StepUpF32x64 => "vstepup_f32x64",
         }
     }
 
@@ -444,7 +447,8 @@ impl PackedIntegerPrimitive {
             | Self::Dot1F32x8
             | Self::AddF32x8
             | Self::SubF32x8
-            | Self::MulF32x8 => 2,
+            | Self::MulF32x8
+            | Self::StepUpF32x64 => 2,
             Self::FmaF32x4
             | Self::FmaF32x8
             | Self::Dot1F32x64
@@ -1381,6 +1385,14 @@ const ROWS: &[SealedIntrinsicRow] = &[
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
             PackedIntegerPrimitive::HsumF32x8,
+        )),
+    ),
+    row(
+        "assembly_packed_integer.omg",
+        "vstepup_f32x64",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::StepUpF32x64,
         )),
     ),
     row(

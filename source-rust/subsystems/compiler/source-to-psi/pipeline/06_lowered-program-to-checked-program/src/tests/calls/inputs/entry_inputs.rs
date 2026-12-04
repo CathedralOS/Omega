@@ -534,6 +534,7 @@ fn a_private_call_without_normal_return_still_owes_its_inferred_input() {
         signatures.push(Signature {
             membership_requires: Vec::new(),
             membership_ensures: Vec::new(),
+            termination_premises: Vec::new(),
             content_ensures: Vec::new(),
             operational: Default::default(),
             parameters: vec![u32_type().into()],
@@ -596,6 +597,7 @@ fn a_private_helper_that_returns_nothing_receives_its_inferred_input() {
             signatures.push(Signature {
                 membership_requires: Vec::new(),
                 membership_ensures: Vec::new(),
+                termination_premises: Vec::new(),
                 content_ensures: Vec::new(),
                 operational: Default::default(),
                 parameters: vec![u32_type().into()],
@@ -1983,4 +1985,53 @@ machine read(value: i64) -> i64 requires value == 17 { value }
             .any(|row| matches!(row.kind, ObligationKind::CallRequirement { .. })),
         "{unproved:?}"
     );
+}
+
+#[test]
+fn recursive_mutable_record_loop_infers_satisfiable_entry_inputs() {
+    let program = r"
+data Main requires self.i >= 0 && self.i <= 8000 {
+    buffer: [u8; 8044];
+    i: i32;
+    byte: u8;
+}
+machine render(main: @mutable Main) terminates? {
+    main.buffer[0] = 82;
+    main.i = 0;
+    transition { _ -> fill(main) }
+
+    machine fill(main: @mutable Main) terminates? {
+        transition main.i >= 0 && main.i < 8000 { true -> sample(main), _ -> done(main) }
+    }
+    machine sample(main: @mutable Main) terminates? {
+        main.byte = match (main.i % 18) < 9 { true -> 192, _ -> 64 };
+        main.buffer[main.i + 44] = main.byte;
+        main.i = main.i + 1;
+        transition { _ -> fill(main) }
+    }
+    machine done(main: @mutable Main) {}
+}
+machine entry() terminates? {
+    let mutable state: Main;
+    render(@mutable state);
+}
+";
+    let result = judge_source_arrivals(program, &["done", "fill", "render", "sample"]);
+    let RouteVerdict::Accepted(accepted) = result else {
+        panic!("recursive mutable record loop must check: {result:?}");
+    };
+    accepted.publish_invocation().unwrap();
+
+    // Negative twin: removing the upper guard in `fill` leaves `main.buffer[main.i + 44]`
+    // and `main.i + 1` unproved and must still reject.
+    let unguarded = program.replace(
+        "transition main.i >= 0 && main.i < 8000",
+        "transition main.i >= 0 && main.i <= 8000",
+    );
+    let RouteVerdict::Rejected { unproved, .. } =
+        judge_source_arrivals(&unguarded, &["done", "fill", "render", "sample"])
+    else {
+        panic!("unguarded loop must still reject");
+    };
+    assert!(!unproved.is_empty());
 }

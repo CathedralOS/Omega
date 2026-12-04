@@ -196,6 +196,7 @@ fn lower(machines: Vec<Machine>) -> Checked<crate::lowering::Elaboration> {
         signatures.push(Signature {
             membership_requires: Vec::new(),
             membership_ensures: Vec::new(),
+            termination_premises: Vec::new(),
             content_ensures: Vec::new(),
             operational: Default::default(),
             parameters,
@@ -2025,6 +2026,7 @@ fn elaborate_over(
         signatures.push(Signature {
             membership_requires: Vec::new(),
             membership_ensures: Vec::new(),
+            termination_premises: Vec::new(),
             content_ensures: Vec::new(),
             operational: Default::default(),
             parameters: machine.parameters,
@@ -6549,6 +6551,7 @@ mod generic_bodies {
             signatures.push(Signature {
                 membership_requires: Vec::new(),
                 membership_ensures: Vec::new(),
+                termination_premises: Vec::new(),
                 content_ensures: Vec::new(),
                 operational: Default::default(),
                 parameters,
@@ -7156,6 +7159,7 @@ fn crashing_below_ten(
     signatures.push(Signature {
         membership_requires: Vec::new(),
         membership_ensures: Vec::new(),
+        termination_premises: Vec::new(),
         content_ensures: Vec::new(),
         operational: Default::default(),
         parameters: vec![u32_type().into()],
@@ -7334,6 +7338,7 @@ fn crashing_at_zero(requires: Vec<Proposition>) -> (crate::lowering::Elaboration
     signatures.push(Signature {
         membership_requires: Vec::new(),
         membership_ensures: Vec::new(),
+        termination_premises: Vec::new(),
         content_ensures: Vec::new(),
         operational: Default::default(),
         parameters: vec![u32_type().into()],
@@ -7391,6 +7396,7 @@ fn calling_a_zero_route(requires: Vec<Proposition>) -> (crate::lowering::Elabora
     signatures.push(Signature {
         membership_requires: Vec::new(),
         membership_ensures: Vec::new(),
+        termination_premises: Vec::new(),
         content_ensures: Vec::new(),
         operational: Default::default(),
         parameters: vec![u32_type().into()],
@@ -7420,6 +7426,7 @@ fn calling_a_zero_route(requires: Vec<Proposition>) -> (crate::lowering::Elabora
     signatures.push(Signature {
         membership_requires: Vec::new(),
         membership_ensures: Vec::new(),
+        termination_premises: Vec::new(),
         content_ensures: Vec::new(),
         operational: Default::default(),
         parameters: vec![u32_type().into()],
@@ -7526,6 +7533,7 @@ fn a_call_that_may_crash_is_covered_by_its_callers_route() {
         signatures.push(Signature {
             membership_requires: Vec::new(),
             membership_ensures: Vec::new(),
+            termination_premises: Vec::new(),
             content_ensures: Vec::new(),
             operational: Default::default(),
             parameters: vec![u32_type().into()],
@@ -7555,6 +7563,7 @@ fn a_call_that_may_crash_is_covered_by_its_callers_route() {
         signatures.push(Signature {
             membership_requires: Vec::new(),
             membership_ensures: Vec::new(),
+            termination_premises: Vec::new(),
             content_ensures: Vec::new(),
             operational: Default::default(),
             parameters: vec![u32_type().into()],

@@ -159,6 +159,7 @@ pub struct TargetRegisterEnvironmentConstraintKeys {
     pub packed_dot1_f32x8: Option<RegisterConstraintKey>,
     pub packed_dot1_f32x64: Option<RegisterConstraintKey>,
     pub packed_dot4_f32x1024x2048: Option<RegisterConstraintKey>,
+    pub packed_stepup_f32x64: Option<RegisterConstraintKey>,
     pub packed_abs_diff_i16x8: Option<RegisterConstraintKey>,
     pub packed_mul_i16x8: Option<RegisterConstraintKey>,
     pub packed_tbl_u8x16: Option<RegisterConstraintKey>,

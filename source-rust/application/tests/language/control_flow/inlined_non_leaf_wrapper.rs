@@ -171,3 +171,131 @@ fn non_leaf_wrappers_with_cold_calls_and_stack_args_inline_and_pass_every_valida
         "omega --every-validator failed:\n{console}"
     );
 }
+
+const STRUCTURAL_MAIN_SOURCE: &str = r#"
+data State {
+    acc: u32;
+    ticks: u32;
+}
+
+machine cold_update(s: @mutable State, n: u32) -> u32 terminates? {
+    transition n {
+        0 -> done(s),
+        _ -> step(s, n)
+    }
+    machine step(s: @mutable State, n: u32) -> u32 terminates?
+    requires n > 0u32
+    {
+        s.acc = s.acc +% n;
+        s.ticks = s.ticks +% 1u32;
+        transition { _ -> cold_update(s, n - 1u32) }
+    }
+    machine done(s: @mutable State) -> u32 {
+        s.acc
+    }
+}
+
+machine step_state(s: @mutable State, x: u32, cold_flag: u32) -> u32 terminates? {
+    transition cold_flag {
+        0 -> fast(s, x),
+        _ -> slow(s, x)
+    }
+    machine fast(s: @mutable State, x: u32) -> u32 {
+        s.acc = s.acc +% x;
+        s.ticks = s.ticks +% 1u32;
+        s.acc
+    }
+    machine slow(s: @mutable State, x: u32) -> u32 terminates? {
+        cold_update(s, x)
+    }
+}
+
+machine flag_for(i: u32) -> u32 {
+    transition i == 2u32 {
+        true -> one(),
+        _ -> zero()
+    }
+    machine one() -> u32 { 1u32 }
+    machine zero() -> u32 { 0u32 }
+}
+
+machine run_state_loop(s: @mutable State, i: u32, checksum: u32) -> u32 terminates? {
+    transition i {
+        0 -> done(s, checksum),
+        _ -> iter(s, i, checksum)
+    }
+    machine iter(s: @mutable State, i: u32, checksum: u32) -> u32 terminates?
+    requires i > 0u32
+    {
+        let flag: u32 = flag_for(i);
+        let a: u32 = step_state(s, i, flag);
+        let b: u32 = step_state(s, i, 0u32);
+        transition { _ -> run_state_loop(s, i - 1u32, checksum +% a +% b) }
+    }
+    machine done(s: @mutable State, checksum: u32) -> u32 {
+        checksum +% s.acc +% s.ticks
+    }
+}
+
+public machine start() terminates? crashes? Trap {
+    // Trace (s.acc, s.ticks, checksum):
+    // Start: (0, 0, 0)
+    // i=4 (flag=0): a -> (4, 1), b -> (8, 2), checksum += 4 + 8 = 12
+    // i=3 (flag=0): a -> (11, 3), b -> (14, 4), checksum += 11 + 14 = 37
+    // i=2 (flag=1): a = cold_update(s, 2) -> (14+2+1=17, 6), b -> (19, 7), checksum += 17 + 19 = 73
+    // i=1 (flag=0): a -> (20, 8), b -> (21, 9), checksum += 20 + 21 = 114
+    // Final: 114 + 21 + 9 = 144
+    let mutable state: State = State { acc: 0u32, ticks: 0u32 };
+    let total: u32 = run_state_loop(@mutable state, 4u32, 0u32);
+    transition total == 144u32 {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {}
+    machine fail() crashes Trap { crash Trap; }
+}
+"#;
+
+#[test]
+fn non_leaf_structural_wrapper_inlines_and_passes_every_validator() {
+    let dir = std::env::temp_dir().join(format!(
+        "omega-non-leaf-structural-inlining-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("main.omg"), STRUCTURAL_MAIN_SOURCE).unwrap();
+    std::fs::write(dir.join("build.omg"), DEFAULT_BUILD_SOURCE).unwrap();
+
+    // 1. Default PSI == Native equivalence check.
+    program::assert_fixture_silent_return(&dir);
+
+    // 2. SelectedAcyclicCallInlining PSI == Native equivalence check.
+    program::assert_selected_fixture_silent_return(&dir, &["SelectedAcyclicCallInlining"]);
+
+    // 3. Build with SelectedAcyclicCallInlining + --every-validator and verify all validators pass.
+    std::fs::write(dir.join("build.omg"), BUILD_SOURCE).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_omega"))
+        .args([
+            "--every-validator",
+            "--build-input",
+            "build.omg",
+            "--build-input",
+            "main.omg",
+            "build.omg",
+        ])
+        .current_dir(&dir)
+        .stdin(Stdio::null())
+        .output()
+        .expect("omega builds with --every-validator");
+    let console = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        output.status.success(),
+        "omega --every-validator failed:\n{console}"
+    );
+}

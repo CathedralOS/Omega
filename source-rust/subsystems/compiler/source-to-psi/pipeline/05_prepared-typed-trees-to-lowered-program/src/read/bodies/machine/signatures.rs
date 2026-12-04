@@ -380,7 +380,8 @@ impl<'t> Program<'t> {
             must_crash: signature.operational.must_crash,
         };
 
-        signature.termination = self.termination(id, machine)?;
+        signature.termination =
+            self.termination(id, machine, signature.termination_premises.len())?;
         self.with_member_conformance(machine.symbol, |program| {
             program.inherit_requirement_contract(id, machine, &mut signature, &mut names)
         })?;
