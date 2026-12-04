@@ -7,9 +7,15 @@ actual case. The result holds a lifetime tied to the supplied input. A whole
 owned carrier, its discriminator evidence, and a descriptor's pointee are
 separate subjects; neither a type nor an input loan alone selects a payload.
 
+The negative twins test whether the payload exists while the owned result is
+still live. On a path guarded by `result in BorrowedCase::Missing`, they try
+to pass `result.value` to the byte-slice reader before dispatching the result
+by value. The checker reports that the path does not establish the case
+required for payload access. Returning zero on that path restores the valid
+program.
+
 The producer returns a slice window whose extent is read from the input,
-reproducing the library blob-result failure. Direct parameter forwarding remains
-an isolation control under `local/direct_forwarding`.
+reproducing the library blob-result failure.
 
 The row carries the owned case result through local storage, a field, a parameter,
 a returned call, a match join, nested and separate machines, and a named selected
@@ -20,8 +26,7 @@ or temporary input escapes constant evaluation.
 
 Every positive binds all four hosted targets. Native and Terminal execution
 must agree at exit zero. Wrong content, lost length, a wrong selected branch or
-a wrong payload projection makes the positive trap. The independent local-loan
-escape control remains under `local/loan_escape`.
+a wrong payload projection makes the positive trap.
 
 The case source and borrowed pointee are separate: forming a descriptor from an
 already authenticated payload read retains that exact source-access occurrence,

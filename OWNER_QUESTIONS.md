@@ -65,20 +65,9 @@ it instantiates. A reviewer verifies those citations before the framing.
 
 ## Open questions
 
-### 1. May the checker certify a bound on a product of two bounded values, such as `n * n >= n` for `1 <= n`?
-
-- **Customer:** Loop and recursion invariants that relate a counter to a quadratic total: a triangular-number accumulator (`2 * acc + n * (n + 1) <= 10100` while `n` counts down), the size of packed triangular matrix storage, a pairwise-comparison budget `i * (i - 1) / 2`. The probe `samples/cli/probes/invariant_recursion` recurses as `triangle(n - 1, acc + n)` under `requires n <= 100, acc <= 5050, 2 * acc + n * (n + 1) <= 10100` and is refused. The checker already proves the third clause at the recursive call, because both sides have the same polynomial form. It cannot prove `acc + n <= 5050`: that follows from the invariant only because `n * n >= n` when `n >= 1`.
-- **Contracts checked:** [required automatic discharge, beyond the floor](wiki/spec/proofs/contracts.md#required-automatic-discharge) ("nonlinear facts beyond propagated ranges … lie outside the floor. A checker may still prove them"; "Floor discharges emit the same kernel-checked certificates from the elementary rules"), [elementary certificate rules](wiki/spec/terminal-psi/integer_certificates.md#elementary-certificate-rules) (no rule orders a product by its factors; the closed relation primitive compares ring normal forms, so it treats `n * n` and `n` as unrelated terms), [`IntegerAffineBound`](wiki/spec/terminal-psi/integer_certificates.md#integeraffinebound) (bounds a product only by literal endpoints, giving `1 <= n * n <= 10000`, which does not order it against `n`), and the [certificate rule table](wiki/spec/proofs/classicality.md), whose provisional rows (`IntegerMultipleRemainder` and others) each needed a page entry.
-- **Ambiguity:** The contracts page lets a checker prove this goal, and the certificate page leaves no rule that could carry the proof. A checker cannot add a rule the spec does not list, so the program is refused no matter how good the search is.
-- **Options:**
-  1. **Add a product-order rule (recommended):** a provisional row `IntegerMultiplyOrder`: from mathematical `0 <= a` and `b <= c`, conclude `a * b <= a * c` (and the mirrored form for the left factor). With `1 <= n` it gives `n * 1 <= n * n`, and the rest of `acc + n <= 5050` is linear order reasoning. The rule is constructive and works over mathematical integers, so carrier bounds are untouched. The probe compiles as written.
-  2. **Add a bilinear-envelope rule:** from `la <= a <= ua` and `lb <= b <= ub`, conclude the four McCormick bounds on `a * b`. This covers more products in one step, but its certificate carries four literal products and is harder to review.
-  3. **Keep nonlinear order outside certificates:** programs state the fact themselves, for example `requires n * n >= n` or a cited lemma, and the probe adds that clause.
-- **Status:** Raised from the `invariant_recursion` probe (2026-12-04). Nothing is implemented; the probe stays refused until a ruling.
-
 <a id="generic-machine-callback-instantiation"></a>
 
-### 2. May a generic machine fill a non-generic callback binder by instantiating its static parameters from the binder's signature?
+### 1. May a generic machine fill a non-generic callback binder by instantiating its static parameters from the binder's signature?
 
 - **Customer:** A helper that takes one callback for buffers of a fixed length and is handed a general machine written for any length: a checksum over `[u8; N]` passed where `machine(value: @[u8; 16]) -> u64` is expected, or a codec stage selected per frame size. The facts family `named_const_callable_family` (18 programs) passes `measure<'borrow, const Length: u64>(value: @'borrow [u8; Length]) -> u64` to `apply<const Count: u64, const Callback: CountedCallback<Count>>`, where `data CountedCallback<const Count: u64> = machine(value: @[u8; Count]) -> u64`, written `apply::<FOUR, measure>(@four)`.
 - **Contracts checked:** [generics, nested contracts and proof families](wiki/spec/language/generics.md#nested-contracts-and-proof-families) ("Parameters on the alias name are supplied when naming the type; parameters on the signature are supplied when calling the callback"; "Selected arguments must satisfy the full callable contract"), [generics, invocation-lifetime families](wiki/spec/language/generics.md#invocation-lifetime-families) (lifetime binders match by fresh instantiation; "Type-generic callable families similarly check every admitted type alternative. Consumers prove each demanded application fits the declared family rather than inferring an interface from current uses"), and stage 04 `passes/specialization/conformances/callable_binder.rs` `binder_shape`, which requires the callback and the binder to declare the same static parameters and refuses with "its static parameters do not match the binder's".
@@ -89,7 +78,9 @@ it instantiates. A reviewer verifies those citations before the framing.
   3. **Require a generic binder:** the binder declares the parameter on its signature (`machine<const Length: u64>(value: @[u8; Length]) -> u64`) and `apply` supplies it at the call (`Callback::<Count>(value)`).
 - **Status:** Raised from the `named_const_callable_family` sample failures (2026-12-04); awaiting Zac + Jarod ruling.
 
-### 5. Does a recast of one borrowed array element to a wider record borrow the bytes that record covers?
+<a id="reference-recast-backing-footprint"></a>
+
+### 2. Does a recast of one borrowed array element to a wider record borrow the bytes that record covers?
 
 - **Customer:** Code that reads a fixed-layout record sitting at an offset inside a byte buffer, such as a packet header, a descriptor ring entry or a file-format record, by viewing the bytes in place instead of copying them. The facts family `reference_recast_backing_footprint` (18 programs) writes `let view: @Pair = @bytes[1] as @Pair;` over a live `[u8; 4]`, where `Pair` is two `u8` fields, and expects the view to cover bytes 1 and 2 and to block a write to `bytes[2]` while it lives. The probe `samples/cli/probes/descriptor_walk` writes `@main.buf[off] as @Desc` over a `[u8; 48]` buffer the same way.
 - **Contracts checked:** [recasts, access authority and concurrent observation](wiki/spec/layouts/recasts.md#access-authority-and-concurrent-observation) ("Every storage operation enabled by the target view must be authorized by the source access and its established evidence. A recast cannot add read, write, or concurrent-mutation permission"), [recasts, shared and mutable views](wiki/spec/layouts/recasts.md#shared-and-mutable-views) ("A runtime byte offset needs proved alignment congruence before supporting multi-byte elements"), and the checker test `representation_views.rs` ("One borrowed byte does not grant access to its siblings"), which expects `@receiver.stat_buf[0] as @...` to be refused. Today stage 06 `storage/places/loans/formation.rs` refuses every such recast as an internal error, "reference formation changes its captured referent type".
@@ -102,7 +93,7 @@ it instantiates. A reviewer verifies those citations before the framing.
 
 <a id="samples-missing-crash-ceiling"></a>
 
-### 6. May four samples whose crashing machine omits `crashes? Trap` be corrected by adding the clause, or must the checker accept them as written?
+### 3. May four samples whose crashing machine omits `crashes? Trap` be corrected by adding the clause, or must the checker accept them as written?
 
 - **Customer:** The sample corpus that release gate `representative programs` runs. Four programs fail with "call from … to … has an uncovered Trap crash route" because a machine that can crash declares no crash clause:
   - `checked_asm_fence_contracts/match_join`: `joined` calls `marked_ordered` and `SelectedOrdered::ordered`, which both write `crashes? Trap`. In `call_result`, the matching machine `produce` writes `crashes? Trap`.
@@ -116,3 +107,29 @@ it instantiates. A reviewer verifies those citations before the framing.
   2. **Infer a ceiling for these machines:** change effects.md so that an omitted clause on a private machine or nested state publishes the crash routes its body reaches. That reverses "Omission always means … never crashes" for those machines.
   3. **Retire the four programs:** remove them from the gate as defective, and keep their siblings as the coverage.
 - **Status:** Raised from the row 40 sample failures after #8668 (2026-12-04); awaiting Zac + Jarod ruling. Evidence for option 1: with the clause added to `arrived`, `independent_copy/other_state` runs at native 0 and Psi unit on `linux_x86_64`, and its twin `invalid_other_state` still rejects with "consumed".
+
+<a id="float-results-decide-comparisons"></a>
+
+### 4. May the proof kernel decide an IEEE comparison from the value a float operation computes from constants?
+
+- **Customer:** Programs that compute a float from constants and then branch on it, such as `let nan: f32 = 0.0f32 / 0.0f32;` followed by `nan == nan`, or that read an `i32` known to hold `1065353216` through an `@f32` view and compare the result with `0.0`. Three row 40 samples fail this way: `crash_entry_nan_equality/other_state`, `crash_entry_nan_equality/parameter` and `crash_entry_ieee_view/other_state`. The checker cannot prove `nan != nan` or `observed != 0.0`, so a crash route it should rule out stays live.
+- **Contracts checked:** [numeric_values.md, meaning, comparisons and representation](wiki/spec/language/numeric_values.md) ("Under IEEE comparison, ordered comparisons on NaN are false, `==` is false, `!=` is true, and `-0.0` equals `+0.0`"), [mathematical_values.md, float equality and source identity](wiki/spec/terminal-psi/mathematical_values.md) (IEEE `==`, raw identity and `FloatMeaning` identity are three separate relations), [classicality.md](wiki/spec/proofs/classicality.md) (`FloatMeaningNormalization` "Adds no IEEE equality or raw-bit identity") and [kernel_metatheory.md](wiki/spec/proofs/kernel_metatheory.md) ("the four float rules"). The bundled library already states the link: `Float::equal` ensures `result == FloatSemantics::equal(Float::meaning32(left), Float::meaning32(right))`, and `Float::divide` ensures the meaning of its result.
+- **Ambiguity:** An IEEE comparison depends only on the payload-erased meaning of its operands (NaN payloads never change a comparison, and signed zeros compare equal), so deciding it from closed meanings is sound. But the spec keeps meaning and comparison apart, lists exactly four float kernel rules, and gives the kernel no way to evaluate a comparison from meanings or to read a float out of integer bits. Either path adds to the trusted kernel, so it needs a ruling rather than an implementation choice.
+- **Options:**
+  1. **Add a fifth float rule (recommended):** the kernel decides `x op y` when checked meaning equations give both operands closed meanings, by evaluating `FloatSemantics::op` on them, as the library's comparison `ensures` already state. `FloatMeaningNormalization` also evaluates closed `divide`. A float read through an integer view gets its meaning from the held integer when that integer is a known constant. classicality.md and kernel_metatheory.md gain the rule.
+  2. **Reason through the library contracts only:** keep the kernel as it is and have the checker cite the `Float::equal` family's `ensures` as ordinary call facts. This needs the comparison in a guard to be treated as a call to `Float::equal` rather than a built-in proposition, which changes how guards are lowered.
+  3. **Leave these facts out:** state in numeric_values.md that the checker does not evaluate float operations on constants, and correct or retire the three samples.
+- **Status:** Raised from the row 40 sample failures (2026-12-04); awaiting Zac + Jarod ruling.
+
+<a id="written-requires-byte-view-sample"></a>
+
+### 5. May `stored_exclusive_byte_view/other_state` write the byte its nested state relies on into that state's `requires`?
+
+- **Customer:** The sample corpus that release gate `representative programs` runs. In `samples/cli/facts/core/stored_exclusive_byte_view/other_state`, the nested state `inspect` writes `requires windows[0].length == 1`, omits a crash clause, and enters `bad()` (which crashes) unless `windows[0][0] == 19`. The checker refuses it with "call from `inspect` to `bad` has an uncovered Trap crash route".
+- **Contracts checked:** [state_contracts.md, private entry inference](wiki/spec/language/state_contracts.md#private-entry-inference) ("Any authored `requires` clause is complete, even on a private helper: inference never conjoins extra entry conditions to make the body pass"), [assembly.md](wiki/spec/language/assembly.md) ("written ones never silently gain conditions") and [effects.md](wiki/spec/language/effects.md) ("Omission always means no crash routes").
+- **Ambiguity:** The spec settles the language question: `inspect` may only assume its written `requires`, which says nothing about the byte, and it may not crash, so the checker must refuse it. The sample's comment ("preserves … byte 19 through owned transport") shows the author expected the caller's fact to reach `inspect`. AGENTS.md forbids changing a program to make it pass.
+- **Options:**
+  1. **Write the fact (recommended):** change the clause to `requires windows[0].length == 1 && windows[0][0] == 19`. The caller then proves the byte at the transition, which is the transport the sample means to test, and the invalid twin stays rejected for its empty window.
+  2. **Remove the written `requires`:** an omitted clause lets the checker infer both conditions from the caller.
+  3. **Retire the program** as defective.
+- **Status:** Raised from the row 40 sample failures (2026-12-04); awaiting Zac + Jarod ruling.

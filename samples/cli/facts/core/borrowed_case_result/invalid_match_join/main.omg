@@ -23,9 +23,13 @@ machine inspect(input: @[u8]) -> u64 {
         true -> forward(input),
         false -> BorrowedCase::Missing
     };
+    let missing_length: u64 = match result in BorrowedCase::Missing {
+        true -> length(result.value),
+        false -> 0u64
+    };
     transition result {
         BorrowedCase::Bytes { value } -> length(value),
-        BorrowedCase::Missing -> length(result.value)
+        BorrowedCase::Missing -> missing_length
     }
     machine length(bytes: @[u8]) -> u64 {
         transition bytes.length == 3u64 {

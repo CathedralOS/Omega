@@ -1,6 +1,7 @@
 use main.omg as app;
 use {omega}/language/core/external_binding.omg as native;
 use {omega}/language/core/reflect/reflect.omg as reflection;
+use {omega}/build/dependency.omg;
 
 machine import_binding() -> |native|::ForeignBinding<17, 5, 0> {
     |native|::ForeignBinding::DllImport {
@@ -13,7 +14,8 @@ machine import_binding() -> |native|::ForeignBinding<17, 5, 0> {
 
 machine build<'selection>(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "external_leaf_binding" };
-    Build::bind_native::<|app|::Mixed::via_syscall>(
+    let system_registration: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Bundled { name: "system" }));
+    Build::bind_native::<|app|::SyscallLeaf::via_syscall>(
         builder,
         linux_x86_64,
         |native|::ForeignBinding::Syscall { number: 1 },

@@ -135,14 +135,22 @@ Each row gives the first source refusal on the complete request.
 | Epsilon source closure `e0f056d1efc8` | 1,438,424 | `core/array.omg:27`, the semicolon after a bodyless requirement ending in a projected field |
 | Epsilon source closure `74cdcef99c11` | 1,439,755 | `core/assembly_model.omg:5`, the opaque instruction-event declaration |
 
-The bundled assembly model declares an opaque event with the legacy
-`public proposition` spelling. The language owners have an open decision about
-how checked instruction events should be declared. The bootstrap parser reports
-the declaration at its source location.
-[Owner question](../../../OWNER_QUESTIONS.md#4-do-formula-less-and-evidence-carrying-proposition-declarations-stay-in-the-language)
+At product revision `0b019b134e1`, the complete construction application
+contained 257 source units. The 2,087,381-byte v1 request had SHA-256
+`95344183531bc8d5dd131aa550f55ddd3e7e4006c3fe546d7905281f8a0d9c0e`.
+The Epsilon constructor from `eab706ce666` returned Incomplete at byte
+1,430,054, the `proposition` in `core/assembly_model.omg:4` declaring
+`port_written`. The run took 361 CPU seconds on Linux. The spec designates
+these instruction effects as compiler-known core declarations. Authored
+packages cannot introduce them. [Mathematical bindings](../../../wiki/spec/proofs/mathematical_bindings.md#scope)
 
-These runs produced zero tape bytes. A self-rebuild requires the successive
-compiler executions described below.
+A separate diagnostic followed the file imports from the same construction
+entry. Its 22 source units produced a 324,332-byte request with SHA-256
+`99039e53fce110db7a595b48993967d0f4247c919e691e57261b41f00542b5e9`.
+The first refusal there was byte 241,151 in `system/console.omg:83`, where
+`LinuxX86ConsoleIo` inherits the applied calling-policy trait.
+Both runs produced zero tape bytes. The complete package remains the
+input for the self-rebuild gate below.
 
 The same bootstrap chain already builds the production kernel typechecker,
 normalizer, substitution, term and universe-level modules together. Their
@@ -179,6 +187,30 @@ produced a 1,638,004-byte Alpha tape (SHA-256
 The Linux seed and independent Alpha interpreter both exited 42 with empty output.
 Under the same standard Gamma allocation limit, the earlier constructor exited
 252 before producing a tape.
+
+### Complete math kernel
+
+With the Epsilon constructor and production kernel from `eab706ce666`, each
+input includes one ordinary Omega entry. The first two entries check both
+acceptance and rejection. The last calls `math_kernel_test::run_all()`, which
+covers thirteen groups including inductives, quotients, declaration checking
+and proof verification. Every entry returns 42 only when its checks succeed.
+
+| Case | Input bytes | Alpha tape bytes | Tape SHA-256 | Compiler CPU seconds |
+| --- | ---: | ---: | --- | ---: |
+| `kernel-certificate` | 637,972 | 1,685,133 | `95a57a848f5ce31010b769dc76791b55e0aaf73ec5ec63432953735bf2b67d6e` | 1,092 |
+| `kernel-source-proof` | 637,653 | 1,685,488 | `bc2916e0458e5b3b306c87756900e1c10947b6b0e4b5f8275cbc42dcfba9c4f6` | 975 |
+| `kernel-self-test` | 678,258 | 1,804,411 | `4ae74af77b8fab6718984a3252efb1c52cc074b01bba5a5430c78037a74137db` | 1,030 |
+
+The Linux constructor used the bounded live-pair Gamma backend. Its peak RSS
+ranged from 1.12 to 1.28 GiB across the three builds. To replay one with that
+constructor and run the emitted tape on the Alpha seed, use this command.
+
+```sh
+python3 tests/bootstrap/independent/compiler_cases.py \
+  tests/fixtures/bootstrap/compiler_cases/math_kernel "$work/omega" "$work/kernel-self-test" \
+  --case kernel-self-test
+```
 
 ## Earlier application runs
 

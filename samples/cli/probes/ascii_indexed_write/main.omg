@@ -1,35 +1,38 @@
 // An indexed write through a qualified byte owner
-// re-discharges membership: `bytes[at] = value` on
-// `@mutable [u8; 8] in Ascii` succeeds because the
-// dominating `value < 128` guard proves the stored
-// byte preserves `ascii_only`.
+// re-discharges membership: `@mutable [u8; 8] in Ascii`
+// is indexed through a temporary `bytes as -Ascii` view
+// (a qualified collection has no builtin `[]`), and the
+// dominating `value < 128` guard proves the stored byte
+// restores `ascii_only` before the view hands back.
 //
 //   * `at < bytes.length && value < 128` — one guard
 //     covers bounds and membership.
 //   * A named state holds `-> bool` — named states
 //     declare results like machines.
-//   * `repeat` self-edge: the state re-enters itself
-//     with narrowed args.
+//   * `write` hands off to `rewrite`, which writes the
+//     same byte again under the same guard.
 //
 // Compile-checked only: no standard-library dependency, no
 // ProcessExit provider.
 
 use {omega}/language/core/byte_observation/byte_observation.omg;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
-use {omega}/language/core/nat.omg;
 domain [u8; 8]::Ascii requires |byte_observation|::ascii_only(@self[..]);
 
 machine replace(at: u64, bytes: @mutable [u8; 8] in Ascii, value: u8) -> bool {
     transition at < bytes.length && value < 128 {
-        true -> write(at, bytes, value, true),
+        true -> write(at, bytes, value),
         _ -> false
     }
-    machine write(at: u64, bytes: @mutable [u8; 8] in Ascii, value: u8, repeat: bool) -> bool terminates by (repeat as u8) -> |nat|::Nat::Descending {
-        bytes[at] = value;
-        transition repeat {
-            true -> write(at, bytes, value, false),
-            _ -> true
-        }
+    machine write(at: u64, bytes: @mutable [u8; 8] in Ascii, value: u8) -> bool {
+        let plain: @mutable [u8; 8] = bytes as -Ascii;
+        plain[at] = value;
+        transition { _ -> rewrite(at, bytes, value) }
+    }
+    machine rewrite(at: u64, bytes: @mutable [u8; 8] in Ascii, value: u8) -> bool {
+        let plain: @mutable [u8; 8] = bytes as -Ascii;
+        plain[at] = value;
+        true
     }
 }
 

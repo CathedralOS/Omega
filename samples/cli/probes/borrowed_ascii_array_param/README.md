@@ -7,8 +7,10 @@ borrow must preserve the ASCII predicate, and the
 `value < 128` guard keeps the failing arm domain-clean.
 
 `ascii_only` is a compiler-known byte predicate (same
-family as `valid_utf8`); `"ab"` folds it at compile time
-to establish `[u8; 8] in Ascii`.
+family as `valid_utf8`); the `as +Ascii` cast on the byte
+literal folds it at compile time to establish
+`[u8; 8] in Ascii`. Writes index a temporary `bytes as -Ascii`
+view, since a qualified collection has no builtin `[]`.
 
 Compile-checked only: no standard-library dependency and
 no `Main::exit` — run a check target, not native.

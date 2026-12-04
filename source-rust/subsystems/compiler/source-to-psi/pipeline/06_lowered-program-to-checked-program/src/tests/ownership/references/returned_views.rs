@@ -121,6 +121,41 @@ machine entry() -> u64 {
     );
 }
 
+/// A write through one element of a borrowed slice forms a short reborrow of
+/// that element. Its last use comes before the return, so its loan has ended
+/// when the machine returns a fresh reborrow of the same element
+/// (ownership.md: a local's loan closes after its last use). Using the
+/// earlier reborrow after the returned one is formed still conflicts.
+#[test]
+fn an_element_written_before_its_returned_reborrow_has_ended_its_loan() {
+    let source = r#"
+data Cell [copy] { bytes: [u8; 4]; }
+data Table [copy] { cells: [Cell; 2]; }
+machine choose(table: @mutable Table, index: u64) -> @mutable Cell
+requires index < 2 {
+    let cells: @mutable [Cell] = @mutable table.cells[..];
+    cells[index].bytes[1] = 67u8;
+    @mutable cells[index]
+}
+machine entry() -> u8 {
+    let mutable table: Table;
+    let cell: @mutable Cell = choose(@mutable table, 1u64);
+    cell.bytes[1]
+}
+"#;
+    assert_eq!(verdict(source), "accepted");
+    let named = source.replace(
+        "    cells[index].bytes[1] = 67u8;",
+        "    let bytes: @mutable [u8; 4] = @mutable cells[index].bytes;\n    bytes[1] = 67u8;",
+    );
+    assert_eq!(verdict(&named), "accepted");
+    let used_after = source.replace(
+        "    cells[index].bytes[1] = 67u8;\n    @mutable cells[index]",
+        "    let bytes: @mutable [u8; 4] = @mutable cells[index].bytes;\n    let picked: @mutable Cell = @mutable cells[index];\n    bytes[1] = 67u8;\n    picked",
+    );
+    assert_ne!(verdict(&used_after), "accepted");
+}
+
 #[test]
 fn a_local_collection_window_keeps_its_parent_across_observations() {
     let source = r#"

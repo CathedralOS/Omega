@@ -1,0 +1,5 @@
+machine unsafe_index(value: i64) -> u8 {
+    let bytes: [u8; 2] = [7u8, 42u8];
+    bytes[value]
+}
+machine main() -> u8 { 42 }
