@@ -204,7 +204,7 @@ machine apply_one_flag(flag: @[u8], val: @[u8], cfg: @mutable RunConfig) -> bool
     }
     machine f_runs(flag: @[u8], val: @[u8], cfg: @mutable RunConfig) -> bool terminates? {
         let stage: bool = |text|::bytes_eq(flag, "--stage-runs");
-        transition stage || |text|::bytes_eq(flag, "--runs") {
+        transition (stage && cfg.cmd == CMD_RUN) || |text|::bytes_eq(flag, "--runs") {
             true -> set_runs(val, cfg, stage),
             false -> f_target(flag, val, cfg)
         }
