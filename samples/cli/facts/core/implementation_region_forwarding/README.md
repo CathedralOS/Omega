@@ -10,6 +10,8 @@ The original `Tag`, `Choice`, `Holder`, `forward` and `observed` declarations ar
 
 The [region twin](invalid/main.omg) changes only the result's environment region to the independent storage region. The [index control](wrong_index/main.omg) changes only the forwarding selection from `N` to 8 while the executable caller supplies 7. Both keep the caller and value operation intact. Four additional controls reject unused phantom arguments with the wrong role/trait and reject implementation selections as ordinary or erased field types. Corpus mirrors retain the historical positive/region-negative names and add a wrong-const control.
 
+On 2026-12-04 every region twin rejects at the forwarding call with "this call needs `forward`'s lifetime `'storage` to be both `'storage` and `'environment`, which are distinct lifetimes". `observed` returns the value it received at `'environment` as `'storage`, and the two lifetime parameters have no written relation (lifetimes.md, caller-chosen result lifetimes).
+
 Contents classification treats a declared implementation argument as non-storage metadata while the actual fields determine the record's contents. The marker cannot resolve as an ordinary or erased field type. Complete trait/argument/region admission remains independent; machine-binder restrictions are unchanged.
 
 Optimized Rust producer `9df73bde3f84b50cd04cd77682afb95f46c18bd3` (Mac ARM64, image `ced04afa3402b39ffee569534002dfbd8b40f87df2b219cbf5b7679ad7bb4ace`) observes native/Terminal exit-zero agreement for value 42 and all six intended refusals in 37 seconds. The original declaration-only positive and the active caller already checked on the preceding producer; its native result classification failed before the contents repair.
