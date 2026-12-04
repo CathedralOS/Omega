@@ -325,12 +325,40 @@ impl Program<'_> {
                             })
                         })
                 });
+        // A machine that satisfies a requirement directly reads the closed
+        // copy of the requirement, whose clause keeps the requirement's call
+        // over the trait's binder: the copy's trait application supplies
+        // that binder's type.
+        let realized_requirement = written_type.is_none()
+            && !parameter_in_scope
+            && !supplied_type
+            && specialized_type.is_none()
+            && !copied_requirement
+            && typed
+                .closed_requirement_application(owner)
+                .is_some_and(|closed| {
+                    typed
+                        .trait_definition_by_symbol(closed.declaring_trait)
+                        .and_then(|declaration| template_binder(declaration, closed.template, true))
+                        .is_some_and(|binder| {
+                            closed
+                                .trait_scope
+                                .scope(typed)
+                                .and_then(|root| {
+                                    root.declaring_scope(typed, closed.declaring_trait)
+                                })
+                                .is_some_and(|scope| {
+                                    names_subject(scope.parameter_argument(typed, binder))
+                                })
+                        })
+                });
         if !attached_call
             || written_type.map_or(
                 !(parameter_in_scope
                     || supplied_type
                     || specialized_type.is_some()
-                    || copied_requirement),
+                    || copied_requirement
+                    || realized_requirement),
                 |row| {
                     let typed_source = row.source_span();
                     // A copied requirement's type is the implementation's
