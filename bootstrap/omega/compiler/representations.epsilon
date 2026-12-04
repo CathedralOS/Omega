@@ -313,6 +313,8 @@ data OmegaConstSyntax {
 // The carrier and predicate handles point into the ordinary type and expression
 // arenas. The domain keyword and name keep separate source coordinates.
 data OmegaDomainSyntax {
+    // The applied domain name and ordered indices, or -1 for an unindexed declaration.
+    application: i32;
     access_policy: i32;
     first_static_parameter: i32;
     static_parameter_count: i32;
