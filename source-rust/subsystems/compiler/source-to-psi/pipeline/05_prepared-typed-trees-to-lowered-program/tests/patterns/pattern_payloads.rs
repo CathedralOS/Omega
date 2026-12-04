@@ -298,3 +298,21 @@ fn a_noncopy_pattern_binding_cannot_move_from_a_borrow_even_if_restored() {
         Program::of(&allowed).judged(|_| {}).accepted();
     }
 }
+
+#[test]
+fn a_shared_pattern_inspects_and_lends_its_noncopy_field() {
+    let program = Program::of(
+        r#"
+        data Contents { first: u64; }
+        data Choice { case Present(value: Contents); case Empty; }
+        machine look(contents: @Contents) -> u64 { contents.first }
+        machine inspect(choice: @Choice) -> u64 {
+            match choice {
+                Choice::Present { value } -> value.first +% look(@value),
+                Choice::Empty -> 0
+            }
+        }
+        "#,
+    );
+    program.judged(|_| {}).accepted();
+}
