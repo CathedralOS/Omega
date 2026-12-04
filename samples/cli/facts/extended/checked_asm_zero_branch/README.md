@@ -84,3 +84,7 @@ oracle are unchanged. The entry wrapper and each implementation check a tag
 Linux x86-64 native and Terminal Psi agreement for the positive and source
 rejection for the twin; the other hosted targets keep their authored rows,
 unexecuted here.
+
+## Open owner question
+
+These programs wait on [OWNER_QUESTIONS.md question 3](../../../../../OWNER_QUESTIONS.md): how a machine ranks a loop inside its assembly block. Termination is the default, so the backward jump owes a ranked decrease, and no specification page says how a `terminates by` clause names a register.
