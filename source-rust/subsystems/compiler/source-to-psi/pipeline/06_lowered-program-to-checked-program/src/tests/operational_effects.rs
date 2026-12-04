@@ -922,15 +922,16 @@ fn an_implementation_keeps_its_own_bound_and_owes_the_requirement_bound() {
                     conflicts,
                     exceeded,
                 }) => {
-                    !violations.is_empty()
-                        && violations.iter().all(|violation| {
-                            violation.message().contains("blocks ceiling is false")
+                    !exceeded.is_empty()
+                        && exceeded.iter().all(|ceiling| {
+                            ceiling.axis == crate::ceilings::Axis::Blocking
+                                && ceiling.message().contains("blocks ceiling is false")
                         })
                         && formations.is_empty()
                         && unproved.is_empty()
                         && unestablished.is_empty()
                         && conflicts.is_empty()
-                        && exceeded.is_empty()
+                        && violations.is_empty()
                 }
                 _ => false,
             }),
