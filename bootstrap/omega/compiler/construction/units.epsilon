@@ -83,7 +83,7 @@ data OmegaConstructionDirectory {
     parameter_rows: [i32; 16384];
     parameter_states: [i32; 16384];
     // The field, payload field and parameter each own a disjoint range of 16384 rows.
-    arrays: [OmegaConstructionArray; 49152];
+    arrays: [OmegaConstructionArray; 53248];
     machines: [OmegaConstructionDeclaration; 4096];
     types: [OmegaConstructionDeclaration; 4096];
     data_empty: [i32; 4096];

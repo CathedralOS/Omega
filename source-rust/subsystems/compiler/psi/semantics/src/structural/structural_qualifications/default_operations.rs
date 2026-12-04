@@ -305,7 +305,11 @@ impl<'a> DefaultRequirements<'a> {
                     selected.pop();
                 }
                 if replaces_whole {
-                    if !stripped_view || self.carrier(owner, &selected).is_ok() {
+                    // A plain byte of a byte view, stored through its captured
+                    // element, has no clause of its own; its owners keep theirs.
+                    if !self.plain_view_byte(owner, &selected)
+                        && (!stripped_view || self.carrier(owner, &selected).is_ok())
+                    {
                         visit(Changed::Replaced {
                             displayed_root: root,
                             displayed_path: &path,

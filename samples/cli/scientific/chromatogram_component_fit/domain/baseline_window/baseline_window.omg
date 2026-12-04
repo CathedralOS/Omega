@@ -7,7 +7,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Held<'samples> { values: @'samples mutable [f64]; }
 
 public machine window<'samples>(samples: @'samples mutable [f64; 4], which: i64) -> @'samples mutable [f64]
-ensures result.length == 2
+ensures result.length == 2 terminates?
 {
     match which {
         0 -> @mutable samples[0..2],
@@ -17,26 +17,26 @@ ensures result.length == 2
 
 machine hold<'samples>(samples: @'samples mutable [f64]) -> Held<'samples>
 requires samples.length == 2
-ensures result.values.length == 2
+ensures result.values.length == 2 terminates?
 {
     Held { values: samples }
 }
 
 machine write_baseline(window: @mutable [f64])
-requires window.length >= 2 {
+requires window.length >= 2 terminates? {
     window[0] = 0.0;
     window[1] = 0.0;
 }
 
 machine scale_peak(window: @mutable [f64])
-requires window.length >= 2 {
+requires window.length >= 2 terminates? {
     window[0] = window[0] + 1.0;
     window[1] = window[1] + 1.0;
 }
 
 // The caller binds the returned record, writes through its field, and passes
 // that field onward. The peak record is the call result of the same hold.
-public machine baseline_ready() -> bool {
+public machine baseline_ready() -> bool terminates? {
     let mutable trace: [f64; 4] = [1.0, 2.0, 3.0, 4.0];
     write_baseline(hold(window(@mutable trace, 0)).values);
     let leading: Held = hold(window(@mutable trace, 0));
@@ -45,7 +45,7 @@ public machine baseline_ready() -> bool {
         true -> peak(@mutable trace),
         _ -> false
     }
-    machine peak(trace: @mutable [f64; 4]) -> bool {
+    machine peak(trace: @mutable [f64; 4]) -> bool terminates? {
         let selected: @mutable [f64] = window(trace, 1);
         let trailing: Held = hold(selected);
         scale_peak(trailing.values);

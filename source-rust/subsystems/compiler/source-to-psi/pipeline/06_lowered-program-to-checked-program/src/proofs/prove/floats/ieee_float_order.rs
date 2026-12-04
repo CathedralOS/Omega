@@ -222,9 +222,12 @@ impl Prover<'_> {
             if let Some(index) = exact.get(positive) {
                 return Some(self.facts[*index].proof(&self.facts));
             }
-            let Proposition::ScalarIeeeFloatComparison { format, .. } = positive else {
+            let Proposition::ScalarIeeeFloatComparison { kind, format, .. } = positive else {
                 return None;
             };
+            if *kind == IeeeFloatComparisonKind::Equal {
+                return self.ieee_equality(positive);
+            }
             self.ieee_order_from_graph(positive, graphs.get(format)?)
         };
         let mut attempted_cycles = BTreeSet::new();
@@ -408,12 +411,136 @@ impl Prover<'_> {
         &self,
         goal: &Proposition,
     ) -> Option<ProofNode> {
-        let Proposition::ScalarIeeeFloatComparison { format, .. } = goal else {
+        let Proposition::ScalarIeeeFloatComparison { kind, format, .. } = goal else {
             return None;
         };
+        if *kind == IeeeFloatComparisonKind::Equal {
+            return self.ieee_equality(goal);
+        }
         let desired = order(goal, *format)?;
         let graph = self.ieee_order_graph(*format, &[desired.left, desired.right])?;
         self.ieee_order_from_graph(goal, &graph)
+    }
+
+    /// `left == right` through a chain of IEEE equality premises, joined by
+    /// literal equalities the kernel decides, such as `-0.0 == 0.0`. Order
+    /// premises carry no equality on (`a <= b` and `b <= a` hold of no NaN, but
+    /// the kernel accepts an equality chain only from equalities), and a NaN
+    /// literal equals nothing, itself included.
+    fn ieee_equality(&self, goal: &Proposition) -> Option<ProofNode> {
+        let Proposition::ScalarIeeeFloatComparison {
+            kind: IeeeFloatComparisonKind::Equal,
+            format,
+            left,
+            right,
+        } = goal
+        else {
+            return None;
+        };
+        let equality = |left: &ScalarTerm, right: &ScalarTerm| {
+            let (left, right) = if left <= right {
+                (left, right)
+            } else {
+                (right, left)
+            };
+            Proposition::ScalarIeeeFloatComparison {
+                kind: IeeeFloatComparisonKind::Equal,
+                format: *format,
+                left: left.clone(),
+                right: right.clone(),
+            }
+        };
+        let mut graph: BTreeMap<&ScalarTerm, Vec<(&ScalarTerm, Step)>> = BTreeMap::new();
+        let mut literals: BTreeSet<&ScalarTerm> = [left, right]
+            .into_iter()
+            .filter(|term| matches!(term, ScalarTerm::IeeeFloatLiteral(_)))
+            .collect();
+        for (index, fact) in self.facts.iter().enumerate() {
+            if let Proposition::ScalarIeeeFloatComparison {
+                kind: IeeeFloatComparisonKind::Equal,
+                format: actual,
+                left,
+                right,
+            } = fact.proposition()
+                && actual == format
+            {
+                graph
+                    .entry(left)
+                    .or_default()
+                    .push((right, Step::Fact(index)));
+                graph
+                    .entry(right)
+                    .or_default()
+                    .push((left, Step::Fact(index)));
+                for term in [left, right] {
+                    if matches!(term, ScalarTerm::IeeeFloatLiteral(_)) {
+                        literals.insert(term);
+                    }
+                }
+            }
+        }
+        let literals: Vec<_> = literals.into_iter().collect();
+        for (position, &first) in literals.iter().enumerate() {
+            for &second in &literals[position + 1..] {
+                let bridge = equality(first, second);
+                if decide_primitive(
+                    self.context,
+                    &bridge,
+                    PrimitiveJudgment::ClosedIeeeFloatRelation,
+                )
+                .is_ok()
+                {
+                    graph
+                        .entry(first)
+                        .or_default()
+                        .push((second, Step::Closed(bridge.clone())));
+                    graph
+                        .entry(second)
+                        .or_default()
+                        .push((first, Step::Closed(bridge)));
+                }
+            }
+        }
+        // Breadth-first from `left`; each reached term keeps the step that
+        // reached it, so the chain reads from `left` to `right`.
+        let mut reached: BTreeMap<&ScalarTerm, Option<(&ScalarTerm, &Step)>> =
+            BTreeMap::from([(left, None)]);
+        let mut pending = VecDeque::from([left]);
+        while let Some(current) = pending.pop_front() {
+            if current == right && current != left {
+                break;
+            }
+            for (next, step) in graph.get(current).into_iter().flatten() {
+                if !reached.contains_key(next) {
+                    reached.insert(next, Some((current, step)));
+                    pending.push_back(next);
+                }
+            }
+        }
+        let mut steps = Vec::new();
+        let mut current = right;
+        while let Some(Some((previous, step))) = reached.get(current) {
+            steps.push(*step);
+            current = previous;
+            if current == left {
+                break;
+            }
+        }
+        if steps.is_empty() || current != left {
+            return None;
+        }
+        let premises = steps
+            .into_iter()
+            .rev()
+            .map(|step| match step {
+                Step::Fact(index) => self.facts[*index].proof(&self.facts),
+                Step::Closed(proposition) => primitive(
+                    proposition.clone(),
+                    PrimitiveJudgment::ClosedIeeeFloatRelation,
+                ),
+            })
+            .collect();
+        Some(node(goal.clone(), ProofRule::IeeeFloatOrderChain(premises)))
     }
 
     fn ieee_order_from_graph(&self, goal: &Proposition, edges: &OrderGraph) -> Option<ProofNode> {

@@ -2087,6 +2087,74 @@ fn ieee_order_search_uses_only_connected_ordered_premises() {
 }
 
 #[test]
+fn ieee_equality_chains_through_signed_zeros_and_refutes_its_complement() {
+    // `value == -0.0` and the kernel's closed `-0.0 == 0.0` chain to
+    // `value == 0.0`, which refutes the premise `value != 0.0`. An order
+    // premise pair carries no equality on, and a NaN literal equals nothing.
+    use semantic_vocabulary::{IeeeFloatComparisonKind as Kind, IeeeFloatFormat, IeeeFloatValue};
+    let mut activity = ProofSearchActivity::default();
+    let format = IeeeFloatFormat::Binary32;
+    let scalar = ScalarType::IeeeFloat(format);
+    let mut values = IdTable::default();
+    let id = values.push(ValueRow {
+        scalar_type: scalar,
+        origin: ValueOrigin::MachineParameter { position: 0 },
+        rigid: None,
+    });
+    let value = ScalarTerm::value(id, scalar);
+    let literal = |bits| ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary32(bits));
+    let relation = |kind, left, right| Proposition::ScalarIeeeFloatComparison {
+        kind,
+        format,
+        left,
+        right,
+    };
+    let context = PropositionContext::from_value_types([(id, scalar)]).unwrap();
+    let negative_zero = literal(0x8000_0000);
+    let zero = literal(0);
+    let assumptions = [relation(Kind::Equal, negative_zero.clone(), value.clone())];
+    let equal = relation(Kind::Equal, zero.clone(), value.clone());
+    let proof = Prover::new(&context, &assumptions, &[], &values, &mut activity)
+        .prove(&equal)
+        .unwrap();
+    proof_admission::accept_certificate(&context, &equal, &assumptions, &[], &proof).unwrap();
+    let refuted = Proposition::Implication {
+        premise: Box::new(relation(Kind::NotEqual, zero.clone(), value.clone())),
+        conclusion: Box::new(Proposition::Falsehood),
+    };
+    let proof = Prover::new(&context, &assumptions, &[], &values, &mut activity)
+        .prove(&refuted)
+        .unwrap();
+    proof_admission::accept_certificate(&context, &refuted, &assumptions, &[], &proof).unwrap();
+    let ordered = [
+        relation(Kind::LessOrEqual, value.clone(), zero.clone()),
+        relation(Kind::LessOrEqual, zero.clone(), value.clone()),
+    ];
+    assert!(
+        Prover::new(&context, &ordered, &[], &values, &mut activity)
+            .prove(&equal)
+            .is_err()
+    );
+    let nan = literal(0x7fc0_0000);
+    let through_nan = [relation(Kind::Equal, nan.clone(), value.clone())];
+    assert!(
+        Prover::new(&context, &through_nan, &[], &values, &mut activity)
+            .prove(&relation(Kind::Equal, nan, value))
+            .is_ok(),
+        "the premise itself"
+    );
+    assert!(
+        Prover::new(&context, &[], &[], &values, &mut activity)
+            .prove(&relation(
+                Kind::Equal,
+                literal(0x7fc0_0000),
+                literal(0x7fc0_0000)
+            ))
+            .is_err()
+    );
+}
+
+#[test]
 fn ieee_literal_and_copy_equations_reach_the_closed_kernel_judgment() {
     use semantic_vocabulary::{IeeeFloatComparisonKind, IeeeFloatFormat, IeeeFloatValue};
     let mut activity = ProofSearchActivity::default();

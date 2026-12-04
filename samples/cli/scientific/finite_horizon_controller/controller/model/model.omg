@@ -23,7 +23,7 @@ public data Plan {
     code: i32 in |numeric_policy|::Wrapping;
     cost: i32 in |numeric_policy|::Wrapping;
 }
-public machine valid_problem(problem: @Problem) -> bool {
+public machine valid_problem(problem: @Problem) -> bool terminates? {
     problem.horizon >= 1 && problem.horizon <= 5
         && problem.lower >= 0 - 4 && problem.upper <= 4 && problem.lower <= problem.upper
         && problem.initial >= problem.lower && problem.initial <= problem.upper
@@ -35,9 +35,9 @@ public machine valid_problem(problem: @Problem) -> bool {
         && problem.action_weight >= 0 && problem.action_weight <= 9
         && problem.terminal_weight >= 0 && problem.terminal_weight <= 9
 }
-public machine power_three(exponent: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
-    transition { _ -> multiply(exponent, 1) }
-    machine multiply(exponent: i32 in |numeric_policy|::Wrapping, value: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
+public machine power_three(exponent: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping terminates? {
+    transition { _ -> multiply(exponent, 1 as + |numeric_policy|::Wrapping) }
+    machine multiply(exponent: i32 in |numeric_policy|::Wrapping, value: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping terminates? {
         transition exponent > 0 {
             true -> multiply(exponent - 1, value * 3),
             _ -> (value)

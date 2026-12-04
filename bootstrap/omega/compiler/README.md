@@ -26,6 +26,14 @@ The stable artifact names and task IDs `D` and `C` in older records identify the
 bootstrap compiler and Omega compiler respectively. Implementation and remaining
 closure work are tracked in [`../../TASKS_BOOTSTRAP.md`](../../../TASKS_BOOTSTRAP.md).
 
+The [math-kernel fixture suite](../../../tests/fixtures/bootstrap/compiler_cases/math_kernel)
+builds the production modules directly. `kernel-certificate` checks a closed
+term of type Two and rejects an ill-typed term. `kernel-source-proof` checks
+the same distinction through the source-declaration verifier.
+`kernel-self-test` compiles and runs the kernel's own thirteen test groups.
+The [construction measurements and replay command](../../../tests/bootstrap/independent/WHOLE_REQUEST.md#complete-math-kernel)
+identify the inputs and emitted Alpha tapes.
+
 The [kernel regression](../../../tests/fixtures/bootstrap/compiler_cases/math_kernel/kernel-terms)
 compiles the full product term and universe-level modules. Its [Omega
 driver](../../../tests/fixtures/bootstrap/kernel_terms/pass/complete/main.omg) exercises sparse
@@ -84,6 +92,15 @@ scanner in both passes because it can introduce a raw string.
 The Rust compiler's front end also separates tokenization, parsing and name
 resolution. Its later stages produce Psi. The Epsilon compiler's executable
 product is an Alpha tape. [Rust pipeline](../../../source-rust/subsystems/compiler/source-to-psi/pipeline)
+
+A parameter can borrow a whole scalar binding. Passing `@mutable value`
+to a parameter of type `@mutable u32` lends its storage to the callee.
+Reading or assigning `$parameter` uses that storage. The caller can reuse
+the binding when the call returns. A shared reborrow grants read access.
+A write through an exclusive call invalidates earlier facts about the
+same location. Projected scalar fields and packed array elements require
+additional checks for the owner's invariants and storage width.
+[Scalar borrow cases](../../../tests/fixtures/bootstrap/compiler_cases/scalar_reference_parameters)
 
 A domain declaration retains its carrier type, its declared name and any family
 indices. For `domain<T> View<T>::Ready<T, 7>`, the parser records `View<T>`
@@ -187,10 +204,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,820,748 bytes with SHA-256
-`ac840ff5bf4d5228ae37c4cc62b50b7197c09e33aaacb02485322d43481cc229`.
-The manifest itself is 11,784 bytes, SHA-256
-`de8207e7f0641f70780f336104fc57de633acb74074261e0e4f63ecdf6a08b5d`;
+The manifest materializes 1,831,114 bytes with SHA-256
+`3016243b53df8444b5e5caa151df08dfa50ce5dcee9ca788c6c4decec0e6dde0`.
+The manifest itself is 12,129 bytes, SHA-256
+`323c55943333f93e71558fe18e7829a4a330c259c5a1f7b7eb9a7c5c52058b6a`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -612,6 +629,13 @@ Unranked same-owner terminal cycles retain their previous treatment.
 [Natural ranking](checking/natural_ranking.epsilon) ·
 [Ranked cycles](../../../tests/fixtures/bootstrap/compiler_cases/natural_rank_cycles) ·
 [Invocation tests](../../../tests/fixtures/bootstrap/compiler_cases/invocation_cycles)
+
+A fixed-array constant of plain scalar elements owns a checked, immutable
+Alpha image. Forward length and element constants use normal name resolution.
+Array aliases reuse their target's image after checking the element type and
+extent. Assigning the array to a mutable local copies its value. The lexer
+uses this form for its sixteen-byte scan tables.
+[Checking](checking/constant_arrays.epsilon) · [Array constant cases](../../../tests/fixtures/bootstrap/compiler_cases/constant_arrays)
 
 The acyclic emission profile uses fixed addresses. The
 [activation frame tests](../../../tests/fixtures/bootstrap/compiler_cases/activation_frames)

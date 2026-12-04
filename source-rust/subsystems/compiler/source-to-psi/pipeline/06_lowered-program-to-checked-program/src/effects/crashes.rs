@@ -107,7 +107,10 @@ pub(crate) fn coverage_goal<'a>(
         )?,
     };
     let coverage = crate::entry_goal(
-        &coverage(&lowered.contract.crash_routes, cause),
+        &coverage(
+            tables.crash_routes(id, &lowered.contract.crash_routes),
+            cause,
+        ),
         &mut storage.at_entry(references, tables),
     )
     .map_err(|unbound| unbound.refusal(id, concerns))?;
@@ -132,7 +135,8 @@ fn compose_goal(guard: Guard, coverage: Proposition) -> Proposition {
             }
         }
         Guard::Route(route) => match (route, coverage) {
-            (_, Proposition::Truth) => Proposition::Truth,
+            // The callee's local summary disproves every route of the cause.
+            (Proposition::Falsehood, _) | (_, Proposition::Truth) => Proposition::Truth,
             (Proposition::Truth, coverage) => coverage,
             (route, coverage) => Proposition::Implication {
                 premise: Box::new(route),
@@ -249,7 +253,25 @@ fn call_site<'a>(
         return Err(refuse());
     };
     let call = crate::call_contracts::invocation(module, lowered, tables, invocation, row)?;
-    let guard = route(call.contract.crash_routes, cause).ok_or_else(refuse)?;
+    let published = route(call.contract.crash_routes, cause).ok_or_else(refuse)?;
+    // A machine of this unit may have a narrower route proved from its body
+    // (`infer`); a call through a separate requirement contract reads that
+    // contract.
+    let guard = match (row.callee, row.required_contract) {
+        (
+            terminal_check_tables::edges::Callee::Declared(
+                semantic_vocabulary::TargetMachineCallable::Machine(callee),
+            ),
+            None,
+        ) => {
+            let routes = tables.crash_routes(callee, call.contract.crash_routes);
+            route(routes, cause).unwrap_or(Proposition::Falsehood)
+        }
+        _ => published,
+    };
+    if guard == Proposition::Falsehood {
+        return Ok(Guard::Route(guard));
+    }
     crate::at_call_actuals(
         observed,
         tables,
@@ -399,8 +421,8 @@ pub(crate) fn infer(
                 inhabitation,
                 activity,
             ) {
-                Ok(Some(routes)) => {
-                    published = Some((id, routes, incoming));
+                Ok(Some((narrowing, routes))) => {
+                    published = Some((id, narrowing, routes, incoming));
                     break;
                 }
                 Ok(None) => {}
@@ -418,11 +440,52 @@ pub(crate) fn infer(
         if let Some(error) = failed {
             return Err(error);
         }
-        if let Some((id, routes, incoming)) = published {
-            scope.publish_crash_routes(id, routes, incoming, activity)?;
+        if let Some((id, narrowing, routes, incoming)) = published {
+            scope.publish_crash_routes(id, narrowing, routes, incoming, activity)?;
         }
     }
     Ok(())
+}
+
+/// How a body's proved crash routes reach its callers.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Narrowing {
+    /// The machine omitted `crashes`: stage 05 published each cause its body
+    /// reaches as `Truth`, and the proved routes replace them in its contract.
+    Contract,
+    /// The machine wrote a ceiling, which stays its published contract. Only
+    /// its own unit calls it, so the proved routes are a local summary its
+    /// callers read in place of the ceiling ("Only a body in the same
+    /// fingerprinted verification unit may supply a local summary; otherwise
+    /// use the published ceiling", effects.md). A `must` ceiling (bare
+    /// `crashes Cause`) promises the crash and is kept.
+    Summary,
+}
+
+/// Whether `machine`'s body can narrow an unconditional crash route.
+fn narrowing(
+    elaboration: &terminal_check_tables::program::Elaboration,
+    machine: &TerminalMachine,
+) -> Option<Narrowing> {
+    if machine.blocks.is_empty()
+        || !machine
+            .contract
+            .crash_routes
+            .iter()
+            .any(|bucket| bucket.alternatives.contains(&CrashRouteGuard::Truth))
+    {
+        return None;
+    }
+    match machine.contract.declared_crash_routes {
+        None => Some(Narrowing::Contract),
+        Some(_)
+            if !machine.contract.declared_must_crash
+                && elaboration.local_results.contains(&machine.id) =>
+        {
+            Some(Narrowing::Summary)
+        }
+        Some(_) => None,
+    }
 }
 
 /// Eligible private machines in postorder (callees before callers) so a
@@ -437,14 +500,7 @@ fn callees_first_inferred(
     let mut eligible = tables.map(|_, _| false);
     let mut roots = Vec::new();
     for machine in &elaboration.module.machines {
-        if machine.contract.declared_crash_routes.is_none()
-            && !machine.contract.crash_routes.is_empty()
-            && !machine.blocks.is_empty()
-            && machine
-                .contract
-                .crash_routes
-                .iter()
-                .any(|bucket| bucket.alternatives.contains(&CrashRouteGuard::Truth))
+        if narrowing(elaboration, machine).is_some()
             && let Some(slot) = eligible.get_mut(machine.id)
         {
             *slot = true;
@@ -629,19 +685,16 @@ fn narrow_machine<'module>(
     unreached: &mut crate::Unreached,
     inhabitation: &terminal_semantics::inhabitation::Inhabitation,
     activity: &mut crate::ProofSearchActivity,
-) -> Checked<Option<Vec<CrashRouteBucket>>> {
+) -> Checked<Option<(Narrowing, Vec<CrashRouteBucket>)>> {
     use terminal_check_tables::obligations::ObligationKind;
     use terminal_psi::CrashPredicateTerm;
 
     let elaboration = scope.source();
     let module = &elaboration.module;
     let lowered = crate::terminal_machine(&module.machines, id, id)?;
-    if lowered.contract.declared_crash_routes.is_some()
-        || lowered.contract.crash_routes.is_empty()
-        || lowered.blocks.is_empty()
-    {
+    let Some(narrowing) = narrowing(elaboration, lowered) else {
         return Ok(None);
-    }
+    };
     let Ok(entry_context) = lowered.entry_proposition_context() else {
         return Ok(None);
     };
@@ -806,7 +859,7 @@ fn narrow_machine<'module>(
                     return Ok(None);
                 }
             }
-            Ok(Some(candidate_routes))
+            Ok(Some((narrowing, candidate_routes)))
         },
     )?;
     Ok(narrowed)
@@ -815,6 +868,7 @@ fn narrow_machine<'module>(
 pub(crate) fn publish(
     elaboration: &mut terminal_check_tables::program::Elaboration,
     id: MachineId,
+    narrowing: Narrowing,
     routes: Vec<CrashRouteBucket>,
     incoming: &IncomingCalls,
     activity: &mut crate::ProofSearchActivity,
@@ -825,6 +879,36 @@ pub(crate) fn publish(
     let mut proposed = lowered.contract.clone();
     proposed.crash_routes = routes.clone();
     crate::formation::contract(&elaboration.module, id, &proposed, activity)?;
+    if narrowing == Narrowing::Summary {
+        // The machine's own crash sites stay within the summary, and each
+        // caller's call sites read it; the call's crash continuations keep
+        // the published ceiling they are admitted against.
+        let mut owners = vec![id];
+        owners.extend(
+            incoming
+                .sites
+                .iter()
+                .map(|site| elaboration.module.machines[site.machine].id),
+        );
+        owners.sort_unstable();
+        owners.dedup();
+        for owner in owners {
+            elaboration
+                .tables
+                .machines
+                .get_mut(owner)
+                .ok_or_else(|| {
+                    refusal(
+                        RefusalReason::ForeignIdentity,
+                        id,
+                        Construct::Machine,
+                        "a crash summary names a caller without tables",
+                    )
+                })?
+                .summarize_crashes(id, routes.clone());
+        }
+        return Ok(());
+    }
 
     // Recompute every caller's substituted crash continuations before mutating
     // the module so any un-substitutable call leaves the module untouched.

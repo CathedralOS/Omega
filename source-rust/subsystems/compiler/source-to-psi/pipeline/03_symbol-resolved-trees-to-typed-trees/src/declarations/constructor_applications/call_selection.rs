@@ -23,10 +23,9 @@ pub(super) struct CallInput {
         crate::source_state::static_applications::StaticMachineApplicationHandle,
     pub(super) explicit: bool,
     pub(super) ordinary: bool,
-    /// The number of written static arguments when the call is otherwise
-    /// ordinary (`|float|::quiet::<f32>(value)`): no receiver value,
-    /// machine parameter, evidence or special route.
-    pub(super) explicitly_applied: Option<usize>,
+    /// A nominal call whose only non-positional operands are written type
+    /// arguments (`quiet::<f32>(value)`).
+    pub(super) explicit_nominal: bool,
     pub(super) selection: Option<crate::source_state::AuthoredDeclarationSelectionOccurrenceId>,
     pub(super) source_span: source_text::SourceSpan,
     pub(super) arguments: Vec<ExpressionHandle>,
@@ -61,12 +60,10 @@ impl CallInput {
             application: call.authored_machine_application,
             explicit: !call.machine_arguments.is_empty(),
             ordinary: call.is_ordinary_positional_call(),
-            explicitly_applied: (!call.receiver.is_valid()
+            explicit_nominal: !call.receiver.is_valid()
                 && !call.static_machine_parameter.is_valid()
                 && call.selects_only_nominal_route()
-                && call.evidence_arguments.is_empty()
-                && !call.machine_arguments.is_empty())
-            .then_some(call.machine_arguments.len()),
+                && call.evidence_arguments.is_empty(),
             selection: call.authored_call_selection,
             source_span: program.expression_table.source_span(expression),
             expected_result,
@@ -396,80 +393,52 @@ fn ordinary_call_target(
             owner.trait_default_origin.trait_source.is_empty()
                 && !owner.trait_default_origin.declaring_trait.is_valid()
         });
+    // `quiet::<f32>(value)` over a family of generic overloads: the written
+    // type arguments do not name one declaration, so the operand types do.
+    let explicit_arity = if call.application.is_valid() {
+        let application = program
+            .expression_table
+            .static_machine_application(call.application);
+        if application.registration_operation.is_valid() {
+            return Ok(None);
+        }
+        Some(
+            program
+                .expression_table
+                .static_machine_application_arguments(call.application)
+                .len(),
+        )
+    } else {
+        None
+    };
     if !call.target.is_valid()
-        && !call.application.is_valid()
         && call.binding.is_none()
-        && (call.trait_receiver.is_valid() || (call.ordinary && ordinary_scope))
+        && match explicit_arity {
+            None => call.trait_receiver.is_valid() || (call.ordinary && ordinary_scope),
+            Some(_) => call.explicit_nominal && ordinary_scope,
+        }
     {
-        return select_overload(program, call, caller, call.expected_result, mutated);
-    }
-    if let Some(written) = call.explicitly_applied
-        && !call.target.is_valid()
-        && call.binding.is_none()
-        && !call.trait_receiver.is_valid()
-        && ordinary_scope
-    {
-        return Ok(select_applied_overload(program, call, caller, written));
+        let selected = select_overload(
+            program,
+            call,
+            caller,
+            call.expected_result,
+            explicit_arity,
+            mutated,
+        )?;
+        // The written application now names its declaration, as it does
+        // when the name resolves to one machine.
+        if let Some(target) = selected
+            && explicit_arity.is_some()
+        {
+            program
+                .expression_table
+                .static_machine_application_mut(call.application)
+                .registration_operation = target;
+        }
+        return Ok(selected);
     }
     Ok(None)
-}
-
-// A call that writes its static arguments (`|float|::quiet::<f32>(value)`)
-// names a family of generic declarations whose headers differ by arity or by
-// a fixed operand type. Only a member that every other member's header rules
-// out is selected: a sibling that survives on arity, result domains or an
-// operand whose type is not yet known keeps the choice open, so the call stays
-// unbound. Specialization still binds the written arguments to the selected
-// declaration and the lowered checker judges the call.
-fn select_applied_overload(
-    program: &TypedTrees,
-    call: &CallInput,
-    caller: SymbolHandle,
-    written: usize,
-) -> Option<SymbolHandle> {
-    let candidates = source_call_candidates(program, caller, call.name.as_str(), call.source_span)?;
-    let expected_dispatch = program.normalized_result_dispatch_set(
-        call.expected_result
-            .unwrap_or_else(TypeReferenceHandle::invalid),
-    );
-    let mut operand_types = crate::types::typing_queries::DeclaredExpressionTypes::default();
-    let mut selected = None;
-    for candidate in candidates {
-        let machine = program.machine_by_symbol(candidate)?;
-        if machine.has_data_owner()
-            || program.symbols.get(candidate).declaration_owner.is_valid()
-            || !program.machine_callable_identity(machine).is_valid()
-        {
-            return None;
-        }
-        let state = program.machine_states(machine).first()?;
-        let parameters = program.state_parameters(state);
-        if program.machine_type_parameters(machine).len() < written
-            || parameters.len() != call.arguments.len()
-            || program.normalized_result_dispatch_set(state.return_type) != expected_dispatch
-        {
-            continue;
-        }
-        let excluded = parameters
-            .iter()
-            .zip(&call.arguments)
-            .any(|(formal, argument)| {
-                let Some(expected) = fixed_nominal_head(program, formal.type_reference) else {
-                    return false;
-                };
-                operand_types
-                    .get(program, caller, *argument)
-                    .and_then(|actual| fixed_nominal_head(program, actual))
-                    .is_some_and(|actual| actual != expected)
-            });
-        if excluded {
-            continue;
-        }
-        if selected.replace(candidate).is_some() {
-            return None;
-        }
-    }
-    selected
 }
 
 pub(super) fn infer_call(
@@ -678,6 +647,7 @@ fn select_overload(
     call: &CallInput,
     caller: SymbolHandle,
     expected_result: Option<TypeReferenceHandle>,
+    explicit_arity: Option<usize>,
     mutated: &mut Vec<ExpressionHandle>,
 ) -> Result<Option<SymbolHandle>, Diagnostic> {
     let candidates = if let Some(owner) = program.trait_definition_by_symbol(call.trait_receiver) {
@@ -756,6 +726,28 @@ fn select_overload(
             return Ok(None);
         }
         let parameters: Vec<_> = parameters.iter().map(|p| p.type_reference).collect();
+        if let (Some(arity), Some(machine)) = (explicit_arity, machine_owner) {
+            // Written type arguments select among the generic members of
+            // their arity. A member whose operands name its own binders
+            // needs those bindings to compare, so the family stays open.
+            let binders = program.machine_type_parameters(machine);
+            if !generic || binders.len() != arity {
+                continue;
+            }
+            let binders: Vec<_> = binders.iter().map(|binder| binder.symbol).collect();
+            if parameters.iter().any(|formal| {
+                crate::source_state::references::collect_type_symbol_dependencies(program, *formal)
+                    .iter()
+                    .any(|symbol| binders.contains(symbol))
+            }) {
+                return Ok(None);
+            }
+            headers.push((candidate, parameters));
+            continue;
+        }
+        if explicit_arity.is_some() {
+            return Ok(None);
+        }
         if generic {
             if excluded_by_operand(&parameters) {
                 continue;

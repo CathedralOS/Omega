@@ -233,14 +233,30 @@ impl<'a> super::super::Storage<'a> {
     ) -> Checked<Option<LoanConflict>> {
         let access = match touch {
             Touch::Read | Touch::AtomicChange => ReferenceAccess::Shared,
-            Touch::Change | Touch::CallUpgrade | Touch::NativeWrite => ReferenceAccess::Mutable,
+            Touch::Change | Touch::Replace | Touch::CallUpgrade | Touch::NativeWrite => {
+                ReferenceAccess::Mutable
+            }
         };
         if competing_borrows(self, loan.access, &loan.lineage, access, backing).is_none()
             || self.proved_distinct_elements(&loan.lineage, backing, at, prove_distinct)?
         {
             return Ok(None);
         }
+        if touch == Touch::Replace && self.replacing_spares_stored_payload(loan, place) {
+            return Ok(None);
+        }
+        // Releasing a view descriptor reads and vacates only its own slot,
+        // ending that descriptor's permission. A loan already taken from the
+        // lender behind it, rather than from the descriptor, is not its child
+        // and covers none of the slot's bytes.
         if matches!(touch, Touch::Read | Touch::Change)
+            && loan.lender == Lender::Incoming
+            && self.releases_view_slot(at, place)
+            && self.replacing_spares_stored_payload(loan, place)
+        {
+            return Ok(None);
+        }
+        if matches!(touch, Touch::Read | Touch::Change | Touch::Replace)
             && let Some((DescriptorPathSegment::Referent, before)) = place.segments.split_last()
             && let LoanRegion::Storage(touched) = backing
             && post_loans.formed_at(at).iter().any(|&idx| {
@@ -259,7 +275,7 @@ impl<'a> super::super::Storage<'a> {
         }
         // A use through the holder of a stored view's payload loan touches
         // that payload, not the captured element whose field holds the view.
-        if matches!(touch, Touch::Read | Touch::Change)
+        if matches!(touch, Touch::Read | Touch::Change | Touch::Replace)
             && !place.segments.contains(&DescriptorPathSegment::Referent)
             && post_loans.holding_at(at).iter().any(|&idx| {
                 let payload = &formed[idx];
@@ -283,13 +299,14 @@ impl<'a> super::super::Storage<'a> {
             // overlapping live loan conflicts with this write through it.
             Touch::NativeWrite => return Ok(Some(LoanConflict::ChangeWhileBorrowed)),
             Touch::Read => LoanConflict::ObserveWhileExclusive,
-            Touch::Change | Touch::CallUpgrade | Touch::AtomicChange => {
+            Touch::Change | Touch::Replace | Touch::CallUpgrade | Touch::AtomicChange => {
                 LoanConflict::ChangeWhileBorrowed
             }
         };
         // A shared parent may be suspended by an explicitly upgraded child.
         // Only the child's live exclusive descriptor can perform that write.
-        let exclusive_descendant = touch == Touch::Change && !loan.access.is_exclusive();
+        let exclusive_descendant =
+            matches!(touch, Touch::Change | Touch::Replace) && !loan.access.is_exclusive();
         Ok((!self.authorized_reference(
             references,
             loan,

@@ -62,6 +62,7 @@ impl NativeComponentProduct {
             entry: selection.candidate(),
             ceiling_bytes: runtime_record.stack_bytes(),
             stack_alignment: runtime_record.stack_alignment(),
+            hosted_foreign_frames: runtime_record.hosted_foreign_frames().len(),
         };
         let locator = *runtime_record.locator().identity_digest();
         let (_, description) = publish_component_description(ComponentDescriptionFacts {

@@ -18,7 +18,7 @@ data Token {
 machine next_byte(reader: @mutable InputReader) -> |console|::ByteRead reaches |process_authority|::StandardInput
 invokes |console|::Console
 blocks?
-crashes? Trap
+crashes? Trap terminates?
 {
     let byte: |console|::ByteRead = blocks? |console|::Console::read_byte();
     transition byte {
@@ -27,7 +27,7 @@ crashes? Trap
         |console|::ByteRead::Byte { value } -> capacity(reader, value)
     }
     machine capacity(reader: @mutable InputReader, value: i32) -> |console|::ByteRead
-    requires value >= 0 && value <= 255
+    requires value >= 0 && value <= 255 terminates?
     {
         transition reader.remaining > 0 {
             true -> consume(reader, value),
@@ -35,12 +35,12 @@ crashes? Trap
         }
     }
     machine consume(reader: @mutable InputReader, value: i32) -> |console|::ByteRead
-    requires value >= 0 && value <= 255
+    requires value >= 0 && value <= 255 terminates?
     {
         reader.remaining = reader.remaining - 1;
         |console|::ByteRead::Byte { value: value }
     }
-    machine limit(reader: @mutable InputReader) -> |console|::ByteRead {
+    machine limit(reader: @mutable InputReader) -> |console|::ByteRead terminates? {
         reader.exhausted = true;
         |console|::ByteRead::Eof
     }
@@ -48,10 +48,10 @@ crashes? Trap
 machine token(reader: @mutable InputReader) -> Token reaches |process_authority|::StandardInput
 invokes |console|::Console
 blocks?
-crashes? Trap
+crashes? Trap terminates?
 {
     transition { _ -> blocks? skip(reader) }
-    machine skip(reader: @mutable InputReader) -> Token blocks? {
+    machine skip(reader: @mutable InputReader) -> Token blocks? crashes? Trap terminates? {
         let byte: |console|::ByteRead = blocks? next_byte(reader);
         transition byte {
             |console|::ByteRead::Error -> Token::Invalid,
@@ -59,27 +59,27 @@ crashes? Trap
             |console|::ByteRead::Byte { value } -> blocks? first(reader, value)
         }
     }
-    machine first(reader: @mutable InputReader, byte: i32) -> Token blocks? {
+    machine first(reader: @mutable InputReader, byte: i32) -> Token blocks? crashes? Trap terminates? {
         transition byte == 32 || byte == 9 || byte == 10 || byte == 13 {
             true -> blocks? skip(reader),
             _ -> blocks? sign(reader, byte)
         }
     }
-    machine sign(reader: @mutable InputReader, byte: i32) -> Token blocks? {
+    machine sign(reader: @mutable InputReader, byte: i32) -> Token blocks? crashes? Trap terminates? {
         transition byte == 45 {
             true -> blocks? next(reader, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, true),
             _ -> blocks? digit(reader, byte, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, false)
         }
     }
     machine digit(reader: @mutable InputReader, byte: i32, magnitude: i32 in |numeric_policy|::Wrapping,
-                digits: i32 in |numeric_policy|::Wrapping, negative: bool) -> Token blocks? {
+                digits: i32 in |numeric_policy|::Wrapping, negative: bool) -> Token blocks? crashes? Trap terminates? {
         transition byte >= 48 && byte <= 57 && digits < 4 {
             true -> blocks? accumulate(reader, byte, magnitude, digits, negative),
             _ -> Token::Invalid
         }
     }
     machine accumulate(reader: @mutable InputReader, byte: i32, magnitude: i32 in |numeric_policy|::Wrapping,
-                     digits: i32 in |numeric_policy|::Wrapping, negative: bool) -> Token blocks? {
+                     digits: i32 in |numeric_policy|::Wrapping, negative: bool) -> Token blocks? crashes? Trap terminates? {
         let updated: i32 in |numeric_policy|::Wrapping = magnitude * 10 + (byte as i32 + |numeric_policy|::Wrapping) - 48;
         transition updated <= 1000 {
             true -> blocks? next(reader, updated, digits + 1, negative),
@@ -87,7 +87,7 @@ crashes? Trap
         }
     }
     machine next(reader: @mutable InputReader, magnitude: i32 in |numeric_policy|::Wrapping,
-               digits: i32 in |numeric_policy|::Wrapping, negative: bool) -> Token blocks? {
+               digits: i32 in |numeric_policy|::Wrapping, negative: bool) -> Token blocks? crashes? Trap terminates? {
         let byte: |console|::ByteRead = blocks? next_byte(reader);
         transition byte {
             |console|::ByteRead::Error -> Token::Invalid,
@@ -96,19 +96,19 @@ crashes? Trap
         }
     }
     machine delimiter(reader: @mutable InputReader, byte: i32, magnitude: i32 in |numeric_policy|::Wrapping,
-                    digits: i32 in |numeric_policy|::Wrapping, negative: bool) -> Token blocks? {
+                    digits: i32 in |numeric_policy|::Wrapping, negative: bool) -> Token blocks? crashes? Trap terminates? {
         transition byte == 32 || byte == 9 || byte == 10 || byte == 13 {
             true -> finish(magnitude, digits, negative),
             _ -> blocks? digit(reader, byte, magnitude, digits, negative)
         }
     }
-    machine finish(magnitude: i32 in |numeric_policy|::Wrapping, digits: i32 in |numeric_policy|::Wrapping, negative: bool) -> Token {
+    machine finish(magnitude: i32 in |numeric_policy|::Wrapping, digits: i32 in |numeric_policy|::Wrapping, negative: bool) -> Token terminates? {
         transition digits > 0 {
             true -> signed_value(magnitude, negative),
             _ -> Token::Invalid
         }
     }
-    machine signed_value(magnitude: i32 in |numeric_policy|::Wrapping, negative: bool) -> Token {
+    machine signed_value(magnitude: i32 in |numeric_policy|::Wrapping, negative: bool) -> Token terminates? {
         transition negative {
             true -> Token::Number { value: (0 - magnitude) as - |numeric_policy|::Wrapping },
             _ -> Token::Number { value: magnitude as - |numeric_policy|::Wrapping }
@@ -118,11 +118,11 @@ crashes? Trap
 public machine read_input(reader: @mutable InputReader, chromatogram: @mutable |model|::Chromatogram) -> bool reaches |process_authority|::StandardInput
 invokes |console|::Console
 blocks?
-crashes? Trap
+crashes? Trap terminates?
 {
     transition { _ -> blocks? scan(reader, chromatogram, 0 as + |numeric_policy|::Wrapping) }
     machine scan(reader: @mutable InputReader, chromatogram: @mutable |model|::Chromatogram,
-               position: i32 in |numeric_policy|::Wrapping) -> bool blocks? {
+               position: i32 in |numeric_policy|::Wrapping) -> bool blocks? crashes? Trap terminates? {
         let item: Token = blocks? token(reader);
         transition item {
             Token::Number { value } -> blocks? validate(reader, chromatogram, position, value),
@@ -131,46 +131,46 @@ crashes? Trap
         }
     }
     machine validate(reader: @mutable InputReader, chromatogram: @mutable |model|::Chromatogram,
-                   position: i32 in |numeric_policy|::Wrapping, value: i32) -> bool blocks? {
+                   position: i32 in |numeric_policy|::Wrapping, value: i32) -> bool blocks? crashes? Trap terminates? {
         transition position >= 0 && position < 15 && (position >= 10 || value >= 0) {
             true -> blocks? select(reader, chromatogram, position, |float_operations|::F64::from_i32(value)),
             _ -> false
         }
     }
     machine select(reader: @mutable InputReader, chromatogram: @mutable |model|::Chromatogram,
-                 position: i32 in |numeric_policy|::Wrapping, value: f64) -> bool blocks? {
+                 position: i32 in |numeric_policy|::Wrapping, value: f64) -> bool blocks? crashes? Trap terminates? {
         transition position >= 0 && position < 5 {
             true -> blocks? a(reader, chromatogram, position, value),
             _ -> blocks? select_b(reader, chromatogram, position, value, position - 5)
         }
     }
     machine a(reader: @mutable InputReader, chromatogram: @mutable |model|::Chromatogram,
-            position: i32 in |numeric_policy|::Wrapping, value: f64) -> bool blocks? {
-        chromatogram.profile_a[position] = value;
+            position: i32 in |numeric_policy|::Wrapping, value: f64) -> bool blocks? crashes? Trap terminates? {
+        chromatogram.profile_a[position as - |numeric_policy|::Wrapping] = value;
         transition { _ -> blocks? scan(reader, chromatogram, position + 1) }
     }
     machine select_b(reader: @mutable InputReader, chromatogram: @mutable |model|::Chromatogram,
-                   position: i32 in |numeric_policy|::Wrapping, value: f64, index: i32 in |numeric_policy|::Wrapping) -> bool blocks? {
+                   position: i32 in |numeric_policy|::Wrapping, value: f64, index: i32 in |numeric_policy|::Wrapping) -> bool blocks? crashes? Trap terminates? {
         transition index >= 0 && index < 5 {
             true -> blocks? b(reader, chromatogram, position, value, index),
             _ -> blocks? select_y(reader, chromatogram, position, value, position - 10)
         }
     }
     machine b(reader: @mutable InputReader, chromatogram: @mutable |model|::Chromatogram,
-            position: i32 in |numeric_policy|::Wrapping, value: f64, index: i32 in |numeric_policy|::Wrapping) -> bool blocks? {
-        chromatogram.profile_b[index] = value;
+            position: i32 in |numeric_policy|::Wrapping, value: f64, index: i32 in |numeric_policy|::Wrapping) -> bool blocks? crashes? Trap terminates? {
+        chromatogram.profile_b[index as - |numeric_policy|::Wrapping] = value;
         transition { _ -> blocks? scan(reader, chromatogram, position + 1) }
     }
     machine select_y(reader: @mutable InputReader, chromatogram: @mutable |model|::Chromatogram,
-                   position: i32 in |numeric_policy|::Wrapping, value: f64, index: i32 in |numeric_policy|::Wrapping) -> bool blocks? {
+                   position: i32 in |numeric_policy|::Wrapping, value: f64, index: i32 in |numeric_policy|::Wrapping) -> bool blocks? crashes? Trap terminates? {
         transition index >= 0 && index < 5 {
             true -> blocks? y(reader, chromatogram, position, value, index),
             _ -> false
         }
     }
     machine y(reader: @mutable InputReader, chromatogram: @mutable |model|::Chromatogram,
-            position: i32 in |numeric_policy|::Wrapping, value: f64, index: i32 in |numeric_policy|::Wrapping) -> bool blocks? {
-        chromatogram.observed[index] = value;
+            position: i32 in |numeric_policy|::Wrapping, value: f64, index: i32 in |numeric_policy|::Wrapping) -> bool blocks? crashes? Trap terminates? {
+        chromatogram.observed[index as - |numeric_policy|::Wrapping] = value;
         transition { _ -> blocks? scan(reader, chromatogram, position + 1) }
     }
 }

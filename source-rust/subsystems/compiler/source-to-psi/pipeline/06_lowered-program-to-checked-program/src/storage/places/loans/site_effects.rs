@@ -15,6 +15,8 @@ pub(super) enum Touch {
     CallUpgrade,
     Read,
     Change,
+    /// A write-only call argument replaces its storage without reading it.
+    Replace,
     /// An atomic access changes storage that a shared loan may also observe.
     AtomicChange,
 }
@@ -492,6 +494,7 @@ pub(super) fn resolve_effect<'a>(
                 super::super::CallWriteAccess::Ordinary => touch,
                 super::super::CallWriteAccess::BorrowUpgrade => Touch::CallUpgrade,
                 super::super::CallWriteAccess::SharedAtomic => Touch::AtomicChange,
+                super::super::CallWriteAccess::WriteOnly => Touch::Replace,
             };
             return Ok((place, region, touch));
         }

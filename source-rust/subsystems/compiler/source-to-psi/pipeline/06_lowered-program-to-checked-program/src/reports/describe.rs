@@ -399,6 +399,15 @@ fn established_predicate_arrival(
                 owner(names, site)
             ));
         }
+        EstablishedCondition::AtomicResident(stated) => {
+            return Some(format!(
+                "cannot prove this atomic update keeps the cell's resident in its domains for \
+                 every value the cell can hold in {}: {stated} (a read-modify-write knows only \
+                 the resident's domains of the prior value; use a checked `compare_exchange` \
+                 loop when the update can leave them)",
+                owner(names, site)
+            ));
+        }
         EstablishedCondition::DomainMembership(stated) => {
             ("the value of this cast is in the domain it adds", stated)
         }
