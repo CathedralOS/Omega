@@ -587,6 +587,7 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedDot4F32x1024x2048 => {
             MachineSemanticKind::PackedDot4F32x1024x2048
         }
+        SelectedInstructionKind::PackedStepUpF32x64 => MachineSemanticKind::PackedStepUpF32x64,
         SelectedInstructionKind::PackedAbsDiffI16x8 => MachineSemanticKind::PackedAbsDiffI16x8,
         SelectedInstructionKind::PackedMulI16x8 => MachineSemanticKind::PackedMulI16x8,
         SelectedInstructionKind::PackedTblU8x16 => MachineSemanticKind::PackedTblU8x16,

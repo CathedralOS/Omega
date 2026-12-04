@@ -575,7 +575,7 @@ pub(crate) fn emit(
                 terminal_semantics::PackedFloatRole::Result,
             )
             .ok_or_else(invalid)?;
-            let (kind, key, input_bytes) = match operation {
+            let (kind, key, (left_bytes, right_bytes)) = match operation {
                 semantic_vocabulary::PackedFloatBinaryOperation::AddF32x4 => (
                     SelectedInstructionKind::PackedAddF32x4,
                     builder
@@ -583,7 +583,7 @@ pub(crate) fn emit(
                         .keys
                         .packed_add_f32x4
                         .ok_or_else(invalid)?,
-                    16,
+                    (16, 16),
                 ),
                 semantic_vocabulary::PackedFloatBinaryOperation::SubF32x4 => (
                     SelectedInstructionKind::PackedSubF32x4,
@@ -592,7 +592,7 @@ pub(crate) fn emit(
                         .keys
                         .packed_sub_f32x4
                         .ok_or_else(invalid)?,
-                    16,
+                    (16, 16),
                 ),
                 semantic_vocabulary::PackedFloatBinaryOperation::MulF32x4 => (
                     SelectedInstructionKind::PackedMulF32x4,
@@ -601,7 +601,7 @@ pub(crate) fn emit(
                         .keys
                         .packed_mul_f32x4
                         .ok_or_else(invalid)?,
-                    16,
+                    (16, 16),
                 ),
                 semantic_vocabulary::PackedFloatBinaryOperation::Dot1F32x8 => (
                     SelectedInstructionKind::PackedDot1F32x8,
@@ -610,7 +610,16 @@ pub(crate) fn emit(
                         .keys
                         .packed_dot1_f32x8
                         .ok_or_else(invalid)?,
-                    32,
+                    (32, 32),
+                ),
+                semantic_vocabulary::PackedFloatBinaryOperation::StepUpF32x64 => (
+                    SelectedInstructionKind::PackedStepUpF32x64,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_stepup_f32x64
+                        .ok_or_else(invalid)?,
+                    (260, 8),
                 ),
                 semantic_vocabulary::PackedFloatBinaryOperation::AddF32x8
                 | semantic_vocabulary::PackedFloatBinaryOperation::SubF32x8
@@ -618,7 +627,7 @@ pub(crate) fn emit(
                     unreachable!("handled by emit_f32x8")
                 }
             };
-            (result, vec![(left, input_bytes), (right, input_bytes)], kind, key)
+            (result, vec![(left, left_bytes), (right, right_bytes)], kind, key)
         }
         LegalizedScalarInstructionKind::PackedFloatTernary {
             result,
@@ -785,6 +794,7 @@ pub(crate) fn emit(
         | SelectedInstructionKind::PackedMovemaskU8x16
         | SelectedInstructionKind::PackedDot1F32x64 => 1,
         SelectedInstructionKind::PackedDot4F32x1024x2048 => 3,
+        SelectedInstructionKind::PackedStepUpF32x64 => 4,
         _ => 0,
     };
     for _ in 0..scratch_count {

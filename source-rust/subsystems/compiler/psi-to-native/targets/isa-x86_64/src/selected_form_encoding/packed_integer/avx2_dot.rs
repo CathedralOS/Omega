@@ -161,6 +161,86 @@ fn emit_xor_r64_r64(bytes: &mut Vec<u8>, reg: u8) {
     bytes.extend([rex64(reg, 0, reg), 0x31, modrm(3, reg, reg)]);
 }
 
+fn emit_vmovups_store_ymm(bytes: &mut Vec<u8>, base: u8, disp: i32, src_ymm: u8) {
+    emit_vex3(bytes, 1, 0, false, true, 0, src_ymm, 0, base, 0x11);
+    append_base_displacement(bytes, src_ymm, base, disp);
+}
+
+fn emit_vmovups_store_ymm_sib(
+    bytes: &mut Vec<u8>,
+    base: u8,
+    index: u8,
+    disp: i32,
+    src_ymm: u8,
+) -> Result<(), Error> {
+    emit_vex3(bytes, 1, 0, false, true, 0, src_ymm, index, base, 0x11);
+    emit_mem_sib(bytes, src_ymm, base, index, disp)
+}
+
+fn emit_vmovss_store_sib(
+    bytes: &mut Vec<u8>,
+    base: u8,
+    index: u8,
+    disp: i32,
+    src_xmm: u8,
+) -> Result<(), Error> {
+    emit_vex3(bytes, 1, 2, false, false, 0, src_xmm, index, base, 0x11);
+    emit_mem_sib(bytes, src_xmm, base, index, disp)
+}
+
+fn emit_vbroadcastss_ymm_sib(
+    bytes: &mut Vec<u8>,
+    dst_ymm: u8,
+    base: u8,
+    index: u8,
+    disp: i32,
+) -> Result<(), Error> {
+    emit_vex3(bytes, 2, 1, false, true, 0, dst_ymm, index, base, 0x18);
+    emit_mem_sib(bytes, dst_ymm, base, index, disp)
+}
+
+fn emit_vpermps_ymm(bytes: &mut Vec<u8>, dst: u8, idx: u8, src: u8) {
+    emit_vex3(bytes, 2, 1, false, true, idx, dst, 0, src, 0x16);
+    bytes.push(modrm(3, dst, src));
+}
+
+fn emit_vsubps_ymm(bytes: &mut Vec<u8>, dst: u8, lhs: u8, rhs: u8) {
+    emit_vex3(bytes, 1, 0, false, true, lhs, dst, 0, rhs, 0x5c);
+    bytes.push(modrm(3, dst, rhs));
+}
+
+fn emit_vmulss(bytes: &mut Vec<u8>, dst: u8, lhs: u8, rhs: u8) {
+    emit_vex3(bytes, 1, 2, false, false, lhs, dst, 0, rhs, 0x59);
+    bytes.push(modrm(3, dst, rhs));
+}
+
+fn emit_vsubss(bytes: &mut Vec<u8>, dst: u8, lhs: u8, rhs: u8) {
+    emit_vex3(bytes, 1, 2, false, false, lhs, dst, 0, rhs, 0x5c);
+    bytes.push(modrm(3, dst, rhs));
+}
+
+fn emit_mov_m32_imm32(bytes: &mut Vec<u8>, base: u8, disp: i32, imm: u32) {
+    if base >= 8 {
+        bytes.push(0x41);
+    }
+    bytes.push(0xc7);
+    append_base_displacement(bytes, 0, base, disp);
+    bytes.extend(imm.to_le_bytes());
+}
+
+fn emit_mov_r64_imm32(bytes: &mut Vec<u8>, reg: u8, imm: i32) {
+    bytes.extend([rex64(0, 0, reg), 0xc7, modrm(3, 0, reg)]);
+    bytes.extend(imm.to_le_bytes());
+}
+
+fn emit_mov_r64_r64(bytes: &mut Vec<u8>, dst: u8, src: u8) {
+    bytes.extend([rex64(src, 0, dst), 0x89, modrm(3, src, dst)]);
+}
+
+fn emit_test_r64_r64(bytes: &mut Vec<u8>, reg: u8) {
+    bytes.extend([rex64(reg, 0, reg), 0x85, modrm(3, reg, reg)]);
+}
+
 fn patch_rel32(bytes: &mut [u8], disp_offset: usize, target: usize) -> Result<(), Error> {
     let rel = i32::try_from(target as i64 - (disp_offset as i64 + 4))
         .map_err(|_| Error::MalformedEncoding)?;
@@ -310,6 +390,136 @@ fn encode_dot4_f32_1024_2048(
     Ok(bytes)
 }
 
+fn encode_stepup_f32x64(
+    refl: u8,
+    order_ptr: u8,
+    dst: u8,
+    s0: u8,
+    s1: u8,
+    s2: u8,
+    s3: u8,
+) -> Result<Vec<u8>, Error> {
+    let mut bytes = Vec::with_capacity(560);
+    // Stage reverse-shuffle index vector [7, 6, 5, 4, 3, 2, 1, 0] in dst[0..8] -> ymm5.
+    for i in 0..8u32 {
+        emit_mov_m32_imm32(&mut bytes, dst, (i * 4) as i32, 7 - i);
+    }
+    emit_vmovups_load_ymm(&mut bytes, 5, dst, 0);
+
+    // Zero dst[0..65] and set dst[0] = 1.0f32.
+    emit_vxorps_ymm(&mut bytes, 0, 0, 0);
+    for i in 0..8i32 {
+        emit_vmovups_store_ymm(&mut bytes, dst, i * 32, 0);
+    }
+    emit_mov_m32_imm32(&mut bytes, dst, 256, 0);
+    emit_mov_m32_imm32(&mut bytes, dst, 0, 0x3f80_0000);
+
+    // s0 = min([order_ptr], 64) * 4 (order_b in 0..=256)
+    emit_mov_r64_mem(&mut bytes, s0, order_ptr, 0);
+    emit_clamp_u64_imm32(&mut bytes, s0, 64);
+    emit_shl_r64_imm8(&mut bytes, s0, 2);
+    emit_test_r64_r64(&mut bytes, s0);
+    bytes.extend([0x0f, 0x84]); // jz done
+    let jz_done = bytes.len();
+    bytes.extend([0; 4]);
+
+    // Outer loop: s1 (m_b) = 4, 8, ..., order_b
+    emit_mov_r64_imm32(&mut bytes, s1, 4);
+    let outer_loop = bytes.len();
+    emit_vbroadcastss_ymm_sib(&mut bytes, 0, refl, s1, 0)?;
+
+    // s2 (j_b) = 4, s3 (k_b_adj) = m_b - 64 (= (m - 1) * 4 - 60)
+    emit_mov_r64_imm32(&mut bytes, s2, 4);
+    emit_mov_r64_r64(&mut bytes, s3, s1);
+    emit_sub_r64_imm8(&mut bytes, s3, 64);
+
+    // AVX2 8-pair loop: while j_b <= k_b_adj (signed)
+    emit_cmp_r64_r64(&mut bytes, s2, s3);
+    bytes.extend([0x0f, 0x8f]); // jg vec_done
+    let jg_vec_done = bytes.len();
+    bytes.extend([0; 4]);
+
+    let vec_loop = bytes.len();
+    emit_vmovups_load_ymm_sib(&mut bytes, 1, dst, s2, 0)?;
+    emit_vmovups_load_ymm_sib(&mut bytes, 2, dst, s3, 32)?;
+    emit_vpermps_ymm(&mut bytes, 2, 5, 2);
+    emit_vmulps_ymm(&mut bytes, 3, 0, 2);
+    emit_vsubps_ymm(&mut bytes, 3, 1, 3);
+    emit_vmulps_ymm(&mut bytes, 4, 0, 1);
+    emit_vsubps_ymm(&mut bytes, 4, 2, 4);
+    emit_vpermps_ymm(&mut bytes, 4, 5, 4);
+    emit_vmovups_store_ymm_sib(&mut bytes, dst, s2, 0, 3)?;
+    emit_vmovups_store_ymm_sib(&mut bytes, dst, s3, 32, 4)?;
+    emit_add_r64_imm8(&mut bytes, s2, 32);
+    emit_sub_r64_imm8(&mut bytes, s3, 32);
+    emit_cmp_r64_r64(&mut bytes, s2, s3);
+    bytes.extend([0x0f, 0x8e]); // jle vec_loop
+    let jle_vec_loop = bytes.len();
+    bytes.extend([0; 4]);
+    patch_rel32(&mut bytes, jle_vec_loop, vec_loop)?;
+
+    let vec_done = bytes.len();
+    patch_rel32(&mut bytes, jg_vec_done, vec_done)?;
+
+    // Restore s3 (k_b) = k_b_adj + 60 (= (m - j) * 4)
+    emit_add_r64_imm8(&mut bytes, s3, 60);
+
+    // Scalar remainder loop: while j_b < k_b (signed)
+    emit_cmp_r64_r64(&mut bytes, s2, s3);
+    bytes.extend([0x0f, 0x8d]); // jge scalar_done
+    let jge_scalar_done = bytes.len();
+    bytes.extend([0; 4]);
+
+    let scalar_loop = bytes.len();
+    emit_vmovss_load_sib(&mut bytes, 1, dst, s2, 0)?;
+    emit_vmovss_load_sib(&mut bytes, 2, dst, s3, 0)?;
+    emit_vmulss(&mut bytes, 3, 0, 2);
+    emit_vsubss(&mut bytes, 3, 1, 3);
+    emit_vmulss(&mut bytes, 4, 0, 1);
+    emit_vsubss(&mut bytes, 4, 2, 4);
+    emit_vmovss_store_sib(&mut bytes, dst, s2, 0, 3)?;
+    emit_vmovss_store_sib(&mut bytes, dst, s3, 0, 4)?;
+    emit_add_r64_imm8(&mut bytes, s2, 4);
+    emit_sub_r64_imm8(&mut bytes, s3, 4);
+    emit_cmp_r64_r64(&mut bytes, s2, s3);
+    bytes.extend([0x0f, 0x8c]); // jl scalar_loop
+    let jl_scalar_loop = bytes.len();
+    bytes.extend([0; 4]);
+    patch_rel32(&mut bytes, jl_scalar_loop, scalar_loop)?;
+
+    let scalar_done = bytes.len();
+    patch_rel32(&mut bytes, jge_scalar_done, scalar_done)?;
+
+    // Middle element when m is even (j_b == k_b; flags already hold cmp s2, s3)
+    bytes.extend([0x0f, 0x85]); // jne skip_mid
+    let jne_skip_mid = bytes.len();
+    bytes.extend([0; 4]);
+
+    emit_vmovss_load_sib(&mut bytes, 1, dst, s2, 0)?;
+    emit_vmulss(&mut bytes, 2, 0, 1);
+    emit_vsubss(&mut bytes, 1, 1, 2);
+    emit_vmovss_store_sib(&mut bytes, dst, s2, 0, 1)?;
+
+    let skip_mid = bytes.len();
+    patch_rel32(&mut bytes, jne_skip_mid, skip_mid)?;
+
+    // dst[m] = km
+    emit_vmovss_store_sib(&mut bytes, dst, s1, 0, 0)?;
+
+    // m_b += 4; if m_b <= order_b goto outer_loop
+    emit_add_r64_imm8(&mut bytes, s1, 4);
+    emit_cmp_r64_r64(&mut bytes, s1, s0);
+    bytes.extend([0x0f, 0x8e]); // jle outer_loop
+    let jle_outer_loop = bytes.len();
+    bytes.extend([0; 4]);
+    patch_rel32(&mut bytes, jle_outer_loop, outer_loop)?;
+
+    let done = bytes.len();
+    patch_rel32(&mut bytes, jz_done, done)?;
+    emit_vzeroupper(&mut bytes);
+    Ok(bytes)
+}
+
 fn build_validated(
     physical: &ValidatedPhysicalRegisterModel,
     bytes: Vec<u8>,
@@ -398,6 +608,12 @@ pub(super) fn encode(
             )?;
             let bytes = encode_dot4_f32_1024_2048(a, b, params, dst, s0, s1, s2)?;
             build_validated(physical, bytes, operands, 4, XMM05_FLAGS, true, TERNARY_MEM)
+        }
+        Kind::PackedStepUpF32x64 => {
+            let [refl, order_ptr, dst, s0, s1, s2, s3] =
+                loop_regs::<7>(physical, alternative, Family::PackedStepUpF32x64, operands, 3)?;
+            let bytes = encode_stepup_f32x64(refl, order_ptr, dst, s0, s1, s2, s3)?;
+            build_validated(physical, bytes, operands, 3, XMM05_FLAGS, true, BINARY_MEM)
         }
         _ => Err(Error::EncodedFormMismatch),
     }
