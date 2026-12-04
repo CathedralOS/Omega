@@ -1,0 +1,16 @@
+sum-fits	exit	42
+positive-subtrahend	exit	42
+literal-equality	exit	42
+reverse-equality	exit	42
+residual-guard	exit	42
+forward-permuted	exit	42
+subtract-and-recompose	exit	42
+strict-implies-inclusive	exit	42
+different-operands-overflow	refuse	2
+subtrahend-may-be-zero	refuse	2
+excessive-sum	refuse	2
+strict-at-limit	refuse	2
+weak-is-not-equality	refuse	2
+different-addend	refuse	2
+opaque-actual	refuse	2
+mutated-limit	refuse	2

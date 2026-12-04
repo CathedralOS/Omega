@@ -1,0 +1,2 @@
+public machine calculate(x:u64)->u64 requires x >= 2 { x - 2 }
+    machine main()->u8 {match calculate(44) == 42 { true -> 42, _ -> 1 } }

@@ -1,0 +1,6 @@
+data B { bytes: [u8; 2]; }
+        machine read(source: @B) -> u8 {
+            forward(source)
+            machine forward(source: @B) -> u8 { source.bytes[0] }
+        }
+        machine main() -> u8 { let mutable b: B; b.bytes[0] = 51; read(@b) }

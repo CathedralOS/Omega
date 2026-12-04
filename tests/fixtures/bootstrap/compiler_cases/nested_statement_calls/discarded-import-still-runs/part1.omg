@@ -1,0 +1,1 @@
+public data Cell {value:u8;} public machine write(c:@mutable Cell)->u16 {c.value=42;513}

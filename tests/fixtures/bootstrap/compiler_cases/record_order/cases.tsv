@@ -1,0 +1,15 @@
+checked-guard	exit	42
+forward-successor	exit	42
+nested-field	exit	42
+reverse-index	exit	42
+second-copy	exit	42
+different-field	refuse	2
+inclusive-guard	refuse	2
+different-instance	refuse	2
+stale-after-call	refuse	2
+one-past-end	refuse	2
+different-distance	refuse	2
+reversed-subtraction	refuse	2
+changed-field	refuse	2
+changed-index	refuse	2
+snapshot-from-other-record	refuse	2

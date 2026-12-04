@@ -1,0 +1,4 @@
+machine main() -> u8 {
+        outer()
+        machine outer() -> u8 { inner() machine inner() -> u8 { 42 } }
+    }

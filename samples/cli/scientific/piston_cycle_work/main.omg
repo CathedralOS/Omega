@@ -23,6 +23,7 @@ data Application {
 data Main { }
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
 crashes? Trap
+blocks? terminates?
 {
     let mutable application: Application;
     let input: |console|::ByteRead = blocks? |console|::Console::read_byte();
@@ -30,13 +31,13 @@ crashes? Trap
         |console|::ByteRead::Byte { value } -> blocks? select(@mutable application, value),
         _ -> invalid()
     }
-    machine select(application: @mutable Application, value: i32) blocks? {
+    machine select(application: @mutable Application, value: i32) crashes? Trap blocks? terminates? {
         transition value >= 48 && value <= 57 {
             true -> blocks? delimiter(application, value),
             _ -> invalid()
         }
     }
-    machine delimiter(application: @mutable Application, value: i32) blocks? {
+    machine delimiter(application: @mutable Application, value: i32) crashes? Trap blocks? terminates? {
         let wrapped: i32 in |numeric_policy|::Wrapping = value as + |numeric_policy|::Wrapping;
         application.selection = (wrapped - 48) as - |numeric_policy|::Wrapping;
         let tail: |console|::ByteRead = blocks? |console|::Console::read_byte();
@@ -46,39 +47,39 @@ crashes? Trap
             _ -> invalid()
         }
     }
-    machine finish_input(application: @mutable Application) blocks? {
+    machine finish_input(application: @mutable Application) crashes? Trap blocks? terminates? {
         let tail: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition tail { |console|::ByteRead::Eof -> start(application), _ -> invalid() }
     }
-    machine start(application: @mutable Application) {
+    machine start(application: @mutable Application) crashes? Trap terminates? {
         |console|::Console::write_line("piston_cycle_work: kPa,L,J; work by piston");
         |console|::Console::write_line("stage,point,volume,pressure");
         transition { _ -> stage(application, 0) }
     }
-    machine stage(application: @mutable Application, index: u32) requires index <= 3 {
+    machine stage(application: @mutable Application, index: u32) crashes? Trap terminates? requires index <= 3 {
         |fixtures|::load(application.selection, index, @mutable application.stage);
         let valid: bool = |model|::evaluate(@mutable application.stage);
         transition valid { true -> boundary(application, index), _ -> invalid_stage() }
     }
-    machine boundary(application: @mutable Application, index: u32) requires index <= 3 {
+    machine boundary(application: @mutable Application, index: u32) crashes? Trap terminates? requires index <= 3 {
         transition index == 0 {
             true -> first(application, index),
             _ -> continuity(application, index)
         }
     }
-    machine first(application: @mutable Application, index: u32) requires index <= 3 {
+    machine first(application: @mutable Application, index: u32) crashes? Trap terminates? requires index <= 3 {
         application.first_volume = application.stage.volume;
         application.first_pressure = application.stage.pressure;
         transition { _ -> history(application, index) }
     }
-    machine continuity(application: @mutable Application, index: u32) requires index <= 3 {
+    machine continuity(application: @mutable Application, index: u32) crashes? Trap terminates? requires index <= 3 {
         transition |model|::near(application.previous_volume, application.stage.volume)
             && |model|::near(application.previous_pressure, application.stage.pressure) {
             true -> history(application, index),
             _ -> discontinuity()
         }
     }
-    machine history(application: @mutable Application, index: u32) requires index <= 3 {
+    machine history(application: @mutable Application, index: u32) crashes? Trap terminates? requires index <= 3 {
         row(index as i32, 0, application.stage.volume, application.stage.pressure);
         let volume: f64 = (application.stage.volume + application.stage.end_volume) / 2.0;
         transition application.stage.isochoric {
@@ -86,15 +87,15 @@ crashes? Trap
             _ -> model_middle(application, index, volume)
         }
     }
-    machine hold_middle(application: @mutable Application, index: u32, volume: f64) requires index <= 3 {
+    machine hold_middle(application: @mutable Application, index: u32, volume: f64) crashes? Trap terminates? requires index <= 3 {
         row(index as i32, 1, volume, (application.stage.pressure + application.stage.end_pressure) / 2.0);
         transition { _ -> endpoint(application, index) }
     }
-    machine model_middle(application: @mutable Application, index: u32, volume: f64) requires index <= 3 {
+    machine model_middle(application: @mutable Application, index: u32, volume: f64) crashes? Trap terminates? requires index <= 3 {
         row(index as i32, 1, volume, |model|::pressure_at(@application.stage, volume));
         transition { _ -> endpoint(application, index) }
     }
-    machine endpoint(application: @mutable Application, index: u32) requires index <= 3 {
+    machine endpoint(application: @mutable Application, index: u32) crashes? Trap terminates? requires index <= 3 {
         row(index as i32, 2, application.stage.end_volume, application.stage.end_pressure);
         |console|::Console::write("work,"); |report|::integer(index as i32); |console|::Console::write(",");
         |report|::number(application.stage.work); |console|::Console::write_line("");
@@ -106,22 +107,22 @@ crashes? Trap
             _ -> compression(application, index)
         }
     }
-    machine expansion(application: @mutable Application, index: u32) requires index <= 3 {
+    machine expansion(application: @mutable Application, index: u32) crashes? Trap terminates? requires index <= 3 {
         application.expansion = application.expansion + application.stage.work;
         transition { _ -> next(application, index) }
     }
-    machine compression(application: @mutable Application, index: u32) requires index <= 3 {
+    machine compression(application: @mutable Application, index: u32) crashes? Trap terminates? requires index <= 3 {
         application.compression = application.compression + application.stage.work;
         transition { _ -> next(application, index) }
     }
-    machine next(application: @mutable Application, index: u32) requires index <= 3 {
+    machine next(application: @mutable Application, index: u32) crashes? Trap terminates? requires index <= 3 {
         let count: u32 = |fixtures|::count(application.selection);
         transition index + 1 < count && index < 3 {
             true -> stage(application, index + 1),
             _ -> balance(application)
         }
     }
-    machine balance(application: @mutable Application) {
+    machine balance(application: @mutable Application) crashes? Trap terminates? {
         |console|::Console::write("balance,"); |report|::number(application.expansion); |console|::Console::write(",");
         |report|::number(application.compression); |console|::Console::write(","); |report|::number(application.total);
         |console|::Console::write_line("");
@@ -153,6 +154,7 @@ crashes? Trap
 
 machine row(stage: i32, point: i32, volume: f64, pressure: f64) reaches |process_authority|::StandardOutput
 crashes? Trap
+terminates?
 {
     |report|::integer(stage); |console|::Console::write(","); |report|::integer(point); |console|::Console::write(",");
     |report|::number(volume); |console|::Console::write(","); |report|::number(pressure); |console|::Console::write_line("");
@@ -161,6 +163,7 @@ crashes? Trap
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
 crashes? Trap
+blocks? terminates?
 {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);

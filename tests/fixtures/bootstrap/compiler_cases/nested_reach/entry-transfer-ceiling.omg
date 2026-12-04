@@ -1,0 +1,3 @@
+boundary trait Device {} machine main()->u8 reaches none {transition { _ -> relay() }
+    machine relay()->u8 { leaf() }
+    machine leaf()->u8 reaches Device terminates? {42}}

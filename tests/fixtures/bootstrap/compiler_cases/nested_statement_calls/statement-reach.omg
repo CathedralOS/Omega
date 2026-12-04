@@ -1,0 +1,2 @@
+boundary trait Device {} machine main()->u8 reaches none {
+        work();42 machine work() reaches Device {}}

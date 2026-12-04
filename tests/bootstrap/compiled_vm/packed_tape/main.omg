@@ -1,0 +1,74 @@
+use input.omg;
+use dictionary.omg as table_storage;
+use stream.omg;
+use {system}/stderr.omg;
+use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/process_exit.omg;
+
+machine main() blocks? terminates?
+reaches |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit {
+    let table: u64 = blocks? |input|::immediate(3);
+    blocks? |input|::skip(3u64);
+    let table_size: u64 = blocks? |input|::immediate(12);
+    blocks? |input|::skip(6u64);
+    let stream: u64 = blocks? |input|::immediate(12);
+    blocks? |input|::skip(3u64);
+    let base: u64 = blocks? |input|::immediate(1);
+    let end: u64 = blocks? |input|::immediate(2);
+    transition base == 0x28000000u64 && end > base && end <= 0x30000000u64 {
+        true -> blocks? dictionary(table, table_size, stream, end),
+        _ -> |input|::reject("expanded code outside its memory interval")
+    }
+    machine dictionary(table: u64, table_size: u64, stream: u64, end: u64) blocks? terminates? {
+        transition table >= 62u64 && table <= 16777212u64 && table_size <= 3840u64 && table_size % 16u64 == 0u64 && stream <= 16777212u64 {
+            true -> blocks? extent(table, table_size, stream, end),
+            _ -> |input|::reject("invalid dictionary or stream extent")
+        }
+    }
+    machine extent(table: u64, table_size: u64, stream: u64, end: u64) blocks? terminates?
+    requires table >= 62u64, table <= 16777212u64, table_size <= 3840u64, stream <= 16777212u64 {
+        transition table + table_size + stream <= 16777212u64 {
+            true -> blocks? body(table, table_size, stream, end),
+            _ -> |input|::reject("packed Alpha tape exceeds the seed hole")
+        }
+    }
+    machine body(table: u64, table_size: u64, stream: u64, end: u64) requires table >= 62u64 blocks? terminates? {
+        let mutable entries: |table_storage|::Dictionary;
+        let mutable report: |stream|::Report;
+        blocks? |input|::skip(table - 62u64);
+        blocks? |table_storage|::read(@mutable entries, table_size);
+        blocks? |stream|::expand(@entries, table_size / 16u64, end, stream, @mutable report);
+        blocks? |input|::expect_end();
+        transition end >= 0x28000000u64 { true -> verify(@report, end), _ -> |input|::reject("invalid code interval") }
+    }
+    machine verify(report: @|stream|::Report, end: u64) requires end >= 0x28000000u64 {
+        transition report.size == end - 0x28000000u64 { true -> summary(report), _ -> |input|::reject("instruction stream length differs") }
+    }
+    machine summary(report: @|stream|::Report) {
+        decimal(report.size);
+        |stderr|::ErrorConsole::write(" plain Alpha bytes, ");
+        decimal(report.branches);
+        |stderr|::ErrorConsole::write_line(" rebased branches and calls");
+    }
+}
+
+// Print most significant decimal digits first. Each step moves the divisor
+// down one place; the highest possible u64 decimal position is 10^19.
+machine decimal(value: u64) reaches |process|::StandardError {
+    transition { _ -> digit(value, 10000000000000000000u64, false, 20u64) }
+    machine digit(value: u64, divisor: u64, started: bool, remaining: u64) terminates by remaining {
+        transition divisor > 0u64 && remaining > 0u64 { true -> number(value, divisor, started, remaining), _ -> done() }
+    }
+    machine number(value: u64, divisor: u64, started: bool, remaining: u64) requires divisor > 0u64, remaining > 0u64 terminates by remaining {
+        let n: u64 = (value / divisor) % 10u64;
+        transition started || n > 0u64 || divisor == 1u64 {
+            true -> emit(value, divisor, n, remaining),
+            _ -> digit(value, divisor / 10u64, false, remaining - 1u64)
+        }
+    }
+    machine emit(value: u64, divisor: u64, n: u64, remaining: u64) requires n < 10u64, remaining > 0u64 terminates by remaining {
+        |stderr|::ErrorConsole::write_byte((n as i32) + 48);
+        transition { _ -> digit(value, divisor / 10u64, true, remaining - 1u64) }
+    }
+    machine done() {}
+}

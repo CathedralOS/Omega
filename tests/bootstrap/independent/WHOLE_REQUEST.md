@@ -80,7 +80,18 @@ Each [constructor fixture suite](../../fixtures/bootstrap/compiler_cases/) check
 language feature against the independent constructor. Each row of
 `cases.tsv` names an Omega file by its stem, then gives either `exit` and the
 expected program status on Alpha, or `refuse` and the expected compiler status.
-The runner packages the exact file bytes as `main.omg`.
+For a single file the runner uses its exact bytes as `main.omg`. A case spanning
+several files uses a directory with the case name. The runner packages its
+`main.omg` first, then its sibling Omega files in filename order.
+
+For cases that exercise package boundaries, `packages.json` records the ordered
+packages, their source files, dependencies (`uses`), and optional numeric package
+roles. The first file in the first package supplies the entry. Each package reads
+files from its own directory under the case, or from an explicit repository
+`root` when the test compiles maintained source. A suite can share its package
+list across cases. For example, the [math-kernel tests](../../fixtures/bootstrap/compiler_cases/math_kernel/)
+read the current kernel modules on every run. Pass `--case kernel-typing` to run
+just the typechecker test.
 
 For example, run the floating-literal controls with the native constructor
 built above and a new output directory:
@@ -124,9 +135,9 @@ compiler executions described below.
 The same bootstrap chain already builds the production kernel typechecker,
 normalizer, substitution, term and universe-level modules together. Their
 test entry exits 42 on the Linux seed and independent Alpha.
-[Kernel replay](kernel_typing.py) · [Typechecker build](https://github.com/CathedralOS/Omega/pull/8298)
+[Kernel replay](../../fixtures/bootstrap/compiler_cases/math_kernel/kernel-typing) · [Typechecker build](https://github.com/CathedralOS/Omega/pull/8298)
 
-The seven-file [inductive checker replay](kernel_inductive.py) adds the production
+The seven-file [inductive checker replay](../../fixtures/bootstrap/compiler_cases/math_kernel/kernel-inductive) adds the production
 inductive checker to those five modules. Its 471,222-byte construction request
 produced 1,315,059 bytes of Alpha tape with SHA-256
 `ea00736748a8091d65cb352fc34f62e78932dc024dc80f08cac6f63e54bbb93c`.
@@ -135,7 +146,7 @@ block to fail. That tape exited 42 on both Linux and the independent Alpha
 interpreter. The preceding constructor exhausted its allocation budget on the
 identical request before producing a tape.
 
-The eight-file [signature checker replay](kernel_signature.py) adds the production
+The eight-file [signature checker replay](../../fixtures/bootstrap/compiler_cases/math_kernel/kernel-signature) adds the production
 signature module. It checks two declarations, verifies the second depends on both
 assumptions, then checks the second declaration in isolation and requires the
 unknown-declaration error. The 489,027-byte request (SHA-256
@@ -145,7 +156,7 @@ unknown-declaration error. The 489,027-byte request (SHA-256
 844 CPU seconds. Linux and the independent Alpha interpreter both exited 42
 with empty output.
 
-The nine-file [quotient signature replay](kernel_quotient_signature.py) uses the
+The nine-file [quotient signature replay](../../fixtures/bootstrap/compiler_cases/math_kernel/kernel-quotient-signature) uses the
 production quotient declarations and signature checker in the same program.
 It checks all twenty declarations, verifies that transitivity has no assumptions,
 checks the lift computation law's assumption mask, and rejects an ill-typed

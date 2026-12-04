@@ -1,0 +1,6 @@
+
+    machine pick(n:u64)->u8 requires n<=12 {42}
+    machine route(a:u64,b:u64)->u8 requires a<=4,b<=8 {
+         let n:u64=a+b; pick(n)
+    }
+    machine main()->u8 {route(4,8)}

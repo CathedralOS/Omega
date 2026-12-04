@@ -1,0 +1,2 @@
+machine edit(left:@mutable [u8],right:@[u8],i:u64) requires i<right.length {left[i]=42;}
+machine main()->u8 {42}

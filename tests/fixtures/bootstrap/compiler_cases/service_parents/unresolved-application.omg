@@ -1,0 +1,1 @@
+boundary trait B:P<Policy> {} machine main()->u8{42}

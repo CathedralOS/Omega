@@ -1,0 +1,8 @@
+machine main()->u8 {
+        let mutable left:[u8;16] = [3,12,21,30,39,48,57,66,75,84,93,102,111,120,129,138];
+        let right:[u8;15] = [3,13,21,31,40,49,58,67,75,85,94,102,112,120,130];
+        let mutable eq:[u8;16];
+        let mutable mask:[u32;1];
+        asm { vpcmpeqb eq, left, right } asm { vpmovmskb mask, eq }
+        match true { true -> 42, _ -> 7 }
+    }

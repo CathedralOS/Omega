@@ -1,0 +1,2 @@
+machine operate(n:u32)->u32 {let unused:u32=match n>0 {true->n-1,_->0};n-1}
+        machine main()->u8 {match operate(0)==0u32 {true->42,_->7}}

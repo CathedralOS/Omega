@@ -12,6 +12,12 @@ use std::io::Write;
 use std::path::PathBuf;
 
 pub(crate) fn run(arguments: RunArguments, output: DiagnosticOutput) -> ! {
+    // Pin runtime `--run-program` executables before any Build or guest starts
+    // so replacing a file on disk cannot alter an already granted binary.
+    let program_launch = arguments.run_programs.clone().pin().unwrap_or_else(|why| {
+        eprintln!("runtime ProgramLaunch grant failed: {why}");
+        std::process::exit(200);
+    });
     let artifact = if arguments
         .main_path
         .extension()
@@ -37,12 +43,14 @@ pub(crate) fn run(arguments: RunArguments, output: DiagnosticOutput) -> ! {
     if let Some(outputs) = arguments.outputs.clone()
         && (arguments.inputs.is_some() || !arguments.input_files.is_empty())
     {
-        run_cases(arguments, outputs, artifact, output);
+        run_cases(arguments, program_launch, outputs, artifact, output);
     }
     let outcome = match run_project(
         artifact,
         RunRequest {
             run_directories: arguments.run_directories,
+            program_launch,
+            guest_arguments: arguments.guest_arguments,
             build_snapshot: crate::arguments::build_snapshot(
                 arguments.build_inputs,
                 arguments.build_directories,
@@ -130,6 +138,7 @@ fn present_terminal(outcome: TerminalOutcome) -> i32 {
 
 fn run_cases(
     arguments: RunArguments,
+    program_launch: terminal_runtime::TerminalProgramLaunchDelegation,
     outputs: PathBuf,
     artifact: Option<psi_authorization::AdmittedTerminalArtifact>,
     output: DiagnosticOutput,
@@ -165,6 +174,8 @@ fn run_cases(
         artifact,
         CaseRunRequest {
             run_directories: arguments.run_directories,
+            program_launch,
+            guest_arguments: arguments.guest_arguments,
             build_snapshot: crate::arguments::build_snapshot(
                 arguments.build_inputs,
                 arguments.build_directories,

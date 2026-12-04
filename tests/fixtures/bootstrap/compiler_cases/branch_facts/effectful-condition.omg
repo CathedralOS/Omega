@@ -1,0 +1,4 @@
+data Cell {n:u32;}
+        machine clear(c:@mutable Cell)->bool {c.n=0;true}
+        machine run(c:@mutable Cell)->u32 {match c.n>0 && clear(c) {true->c.n-1,_->0}}
+        machine main()->u8 {42}

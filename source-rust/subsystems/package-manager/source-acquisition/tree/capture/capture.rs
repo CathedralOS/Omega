@@ -26,7 +26,7 @@ pub(crate) use traversal_observations::{
 };
 
 use super::ResolvedLocalSource;
-use super::filesystem::{IoResultAt, open_canonical_source_root, require_unchanged_entry};
+use super::filesystem::{IoResultAt, open_canonical_source_root};
 use super::identity::SourceIdentityHasher;
 use crate::SourceResolveError;
 use crate::error::too_many_files;
@@ -109,7 +109,7 @@ fn capture_selected_source_from_open_root(
     let named_root = open_canonical_source_root(&root)?
         .dir_metadata()
         .at(&root)?;
-    require_unchanged_entry(&opening_root, &named_root, &root)?;
+    policy.verify_entry(&opening_root, &named_root, &root)?;
     let mut tree_observations = CapturedTreeObservations::default();
     selection::capture_members(
         &root_directory,
@@ -120,11 +120,11 @@ fn capture_selected_source_from_open_root(
         &mut source_entries,
         &mut tree_observations,
     )?;
-    verify_captured_tree(&root_directory, &root, &tree_observations)?;
+    verify_captured_tree(&root_directory, &root, &tree_observations, policy)?;
     let closing_root = open_canonical_source_root(&root)?
         .dir_metadata()
         .at(&root)?;
-    require_unchanged_entry(&opening_root, &closing_root, &root)?;
+    policy.verify_entry(&opening_root, &closing_root, &root)?;
     source_entries.sort_by(|left, right| left.relative_bytes.cmp(&right.relative_bytes));
 
     let mut identity = SourceIdentityHasher::new(source_entries.len());
@@ -195,6 +195,72 @@ mod tests {
     }
 
     #[test]
+    fn local_capture_compares_only_included_directory_members() {
+        let root = crate::test_support::temp_root("capture-included-members");
+        let child = root.join("src");
+        std::fs::create_dir_all(&child).unwrap();
+        std::fs::write(child.join("main.omg"), b"source").unwrap();
+        let directory = open_canonical_source_root(&root).unwrap();
+        let output = root.join(crate::limits::DEFAULT_BUILD_OUTPUT_DIRECTORY);
+        let limits = LocalSourceLimits::default();
+        let local = SourceTreePolicy::LocalPackage;
+        let exact = SourceTreePolicy::ExactMaterialized;
+        let capture_identity = || {
+            capture_local_source(&root, limits, local)
+                .unwrap()
+                .normalized
+        };
+        let initial = capture_identity();
+        let observe = |policy| {
+            let mut observations = CapturedTreeObservations::default();
+            selection::capture_members(
+                &directory,
+                &root,
+                limits,
+                policy,
+                &SourceCaptureRequest::entire_tree(),
+                &mut Vec::new(),
+                &mut observations,
+            )
+            .unwrap();
+            observations
+        };
+        for create in [true, false] {
+            let selected = observe(local);
+            let materialized = observe(exact);
+            if create {
+                std::fs::create_dir(&output).unwrap();
+            } else {
+                std::fs::remove_dir(&output).unwrap();
+            }
+            verify_captured_tree(&directory, &root, &selected, local).unwrap();
+            assert_eq!(capture_identity(), initial);
+            assert!(matches!(
+                verify_captured_tree(&directory, &root, &materialized, exact),
+                Err(SourceResolveError::LocalSourceChanged { .. })
+            ));
+        }
+        let opening = observe(local);
+        let new_source = root.join("another.omg");
+        std::fs::write(&new_source, b"added").unwrap();
+        assert!(matches!(
+            verify_captured_tree(&directory, &root, &opening, local),
+            Err(SourceResolveError::LocalSourceChanged { .. })
+        ));
+        std::fs::remove_file(new_source).unwrap();
+        // Keep the original alive so the replacement cannot reuse its identity.
+        std::fs::rename(&child, &output).unwrap();
+        std::fs::create_dir(&child).unwrap();
+        std::fs::write(child.join("main.omg"), b"source").unwrap();
+        assert!(matches!(
+            verify_captured_tree(&directory, &root, &opening, local),
+            Err(SourceResolveError::LocalSourceChanged { .. })
+        ));
+        drop(directory);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn parallel_capture_is_deterministic_and_closing_sweep_detects_nested_drift() {
         let root = crate::test_support::temp_root("parallel-capture-determinism");
         for dir_index in 0..8 {
@@ -235,8 +301,13 @@ mod tests {
             &mut observations,
         )
         .expect("capture members");
-        verify_captured_tree(&root_dir, &canonical, &observations)
-            .expect("clean parallel closing sweep");
+        verify_captured_tree(
+            &root_dir,
+            &canonical,
+            &observations,
+            SourceTreePolicy::LocalPackage,
+        )
+        .expect("clean parallel closing sweep");
 
         std::fs::write(
             root.join("pkg_5/sub_2/unit_4.omg"),
@@ -244,7 +315,12 @@ mod tests {
         )
         .expect("mutate nested file");
         assert!(matches!(
-            verify_captured_tree(&root_dir, &canonical, &observations),
+            verify_captured_tree(
+                &root_dir,
+                &canonical,
+                &observations,
+                SourceTreePolicy::LocalPackage
+            ),
             Err(SourceResolveError::LocalSourceChanged { .. })
         ));
         drop(root_dir);

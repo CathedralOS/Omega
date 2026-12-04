@@ -1,0 +1,2 @@
+public machine calculate()->u64 terminates? { 9223372036854775808u64 + 9223372036854775808u64 }
+    machine main()->u8 {match calculate() == 0 { true -> 42, _ -> 1 } }

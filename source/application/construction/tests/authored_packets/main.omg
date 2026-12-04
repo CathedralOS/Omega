@@ -1,0 +1,67 @@
+use cases.omg;
+use packet.omg;
+use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/process_exit.omg as exit;
+use {omega}/language/core/numeric_policy/numeric_policy.omg as policy;
+use {system}/console.omg;
+
+machine entry_start() reaches |process|::StandardInput + |process|::StandardOutput + |exit|::ProcessExit
+blocks? terminates? {
+    let mutable name: [u8; 96];
+    let read: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable name[..]);
+    transition read {
+        |console|::LineReadResult::EndOfInput { count } -> choose(@name, count),
+        |console|::LineReadResult::LineComplete { count } -> newline(@name, count),
+        _ -> |exit|::ProcessExit::exit_process(2)
+    }
+    machine newline(name: @[u8; 96], count: u64) terminates? {
+        transition count > 0 && count <= 96 {
+            true -> line_name(name, count - 1),
+            false -> |exit|::ProcessExit::exit_process(2)
+        }
+    }
+    machine line_name(name: @[u8; 96], size: u64) terminates? {
+        transition {
+            size > 0 && size <= 96 -> last(name, size, name[size - 1]),
+            _ -> |exit|::ProcessExit::exit_process(2)
+        }
+    }
+    machine last(name: @[u8; 96], size: u64, byte: u8) requires size > 0 terminates? {
+        transition byte == 13 { true -> choose(name, size - 1), false -> choose(name, size) }
+    }
+    machine choose(name: @[u8; 96], count: u64) terminates? {
+        transition count <= 96 {
+            true -> emit(|cases|::named(name[..count])),
+            false -> |exit|::ProcessExit::exit_process(2)
+        }
+    }
+}
+
+machine emit(fixture: |cases|::Fixture) reaches |process|::StandardOutput + |exit|::ProcessExit {
+    let entry_name: @[u8] = "entry";
+    let mutable plan: |packet|::Writer;
+    |cases|::declare(@mutable plan, fixture, entry_name);
+    let version: u64 = version_of(fixture);
+    let size: u64 = declared_size(fixture, plan.size as - |policy|::Saturating);
+    |packet|::header(@plan, version, size, entry_name.length);
+    let mutable rows: |packet|::Writer;
+    rows.phase = |packet|::Phase::Rows;
+    |cases|::declare(@mutable rows, fixture, entry_name);
+    let mutable bytes: |packet|::Writer;
+    bytes.phase = |packet|::Phase::Text;
+    |cases|::declare(@mutable bytes, fixture, entry_name);
+    transition fixture in |cases|::Fixture::RejectTrailingBytes {
+        true -> trailing(),
+        false -> |exit|::ProcessExit::exit_process(0)
+    }
+    machine trailing() {
+        |console|::Console::write_byte(0);
+        |exit|::ProcessExit::exit_process(0);
+    }
+}
+machine version_of(fixture: |cases|::Fixture) -> u64 {
+    transition fixture in |cases|::Fixture::ValidV1NoBuildSources { true -> 1, false -> 2 }
+}
+machine declared_size(fixture: |cases|::Fixture, actual: u64) -> u64 {
+    transition fixture in |cases|::Fixture::RejectOverCapacityBuffer { true -> 131073, false -> actual }
+}

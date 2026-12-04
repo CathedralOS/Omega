@@ -1,0 +1,4 @@
+machine main() -> u8 {
+        hidden()
+        machine owner() -> u8 { hidden() machine hidden() -> u8 { 42 } }
+    }
