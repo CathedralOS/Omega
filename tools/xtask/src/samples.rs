@@ -1107,6 +1107,7 @@ fn unjudged_refusal(line: &str) -> bool {
     message.starts_with("not supported yet")
         || message.starts_with("no product route yet")
         || message.starts_with("compiler defect:")
+        || message.starts_with("internal compiler error:")
         || line.contains("the checker does not support this construct yet")
 }
 
@@ -2548,6 +2549,18 @@ esac
         let cli = directory.join("compiler");
         for (name, diagnostic, code, expected) in [
             ("correct", "required contract: missing evidence", 1, None),
+            (
+                "internal-error",
+                "error: internal compiler error: required contract: missing evidence",
+                1,
+                Some("refused without a verdict"),
+            ),
+            (
+                "quoted-text",
+                "error: required contract: missing evidence for `compiler defect:`",
+                1,
+                None,
+            ),
             (
                 "unrelated",
                 "syntax error",
