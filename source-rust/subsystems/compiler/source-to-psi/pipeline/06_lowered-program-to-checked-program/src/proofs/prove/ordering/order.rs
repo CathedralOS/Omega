@@ -328,6 +328,105 @@ impl<'a> Prover<'a> {
         }
     }
 
+    /// Bound one addend of a capped sum by the other addend's lower bound.
+    /// For instance, `fi + needed <= 8` and `needed >= 2` give `fi <= 6`:
+    /// `fi + 2 <= fi + needed <= 8`, then translating by `-2` leaves
+    /// `fi <= 8 - 2`. Each step is an existing order rule, so the kernel
+    /// re-checks the certificate.
+    pub(in crate::proofs::prove) fn addend_capacity_order(
+        &mut self,
+        left: &ScalarTerm,
+        right: &ScalarTerm,
+    ) -> Option<ProofNode> {
+        let goal = Proposition::LessOrEqual(left.clone(), right.clone());
+        let lifted_goal = proof_admission::lift_fixed_integer_relation(&goal)?;
+        let Proposition::IntegerMathLessOrEqual(subject, limit) = &lifted_goal else {
+            return None;
+        };
+        let (subject, limit) = (subject.clone(), limit.clone());
+        for index in 0..self.facts.len() {
+            let premise = self.facts[index].proposition();
+            let Proposition::LessOrEqual(
+                ScalarTerm::ExactIntegerAdd {
+                    left: a, right: b, ..
+                },
+                _,
+            ) = premise
+            else {
+                continue;
+            };
+            let other = if a.as_ref() == left {
+                b.as_ref()
+            } else if b.as_ref() == left {
+                a.as_ref()
+            } else {
+                continue;
+            };
+            let Some(lifted) = proof_admission::lift_fixed_integer_relation(premise) else {
+                continue;
+            };
+            let Proposition::IntegerMathLessOrEqual(sum, cap) = &lifted else {
+                continue;
+            };
+            let (sum, cap) = (sum.clone(), cap.clone());
+            let Some(other) = IntegerMathTerm::embed(other.clone()) else {
+                continue;
+            };
+            let Ok(lower) = self.arithmetic_image(&other, Direction::Lower) else {
+                continue;
+            };
+            let Some((low, _)) = ends(&lower) else {
+                continue;
+            };
+            let low = low.clone();
+            // subject + low <= subject + other == sum
+            let shifted = IntegerMathTerm::Add(Box::new(subject.clone()), Box::new(low.clone()));
+            let Some(first) = self.translate_mathematical_order(
+                lower,
+                subject.clone(),
+                &Proposition::IntegerMathLessOrEqual(shifted.clone(), sum.clone()),
+            ) else {
+                continue;
+            };
+            let fact = proof_admission::restate_integer_relation(
+                lifted.clone(),
+                self.facts[index].proof(&self.facts),
+                self.assumptions.len(),
+            );
+            let Some(capped) = chain_math(first, fact) else {
+                continue;
+            };
+            // subject <= cap - low
+            let zero = IntegerMathTerm::literal(IntegerValue::Unsigned(0));
+            let negated = IntegerMathTerm::Subtract(Box::new(zero), Box::new(low.clone()));
+            let room = IntegerMathTerm::Subtract(Box::new(cap.clone()), Box::new(low));
+            let Some(bounded) = self.translate_mathematical_order(
+                capped,
+                negated,
+                &Proposition::IntegerMathLessOrEqual(subject.clone(), room.clone()),
+            ) else {
+                continue;
+            };
+            let closing = match self.closed(Proposition::IntegerMathLessOrEqual(
+                room.clone(),
+                limit.clone(),
+            )) {
+                Some(closing) => closing,
+                None => match self.arithmetic(&room, &limit) {
+                    Ok(closing) => closing,
+                    Err(_) => continue,
+                },
+            };
+            let math = chain_math(bounded, closing)?;
+            return Some(proof_admission::restate_integer_relation(
+                goal,
+                math,
+                self.assumptions.len(),
+            ));
+        }
+        None
+    }
+
     /// Preserve a symbolic bound on one addend while bounding the other.
     /// For instance, used <= count * stride and next <= stride imply
     /// used + next <= (count + 1) * stride.

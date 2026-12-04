@@ -56,6 +56,12 @@ impl<'a> Prover<'a> {
         {
             return Ok(proof);
         }
+        if !strict
+            && !self.floor_only()
+            && let Some(proof) = self.addend_capacity_order(left, right)
+        {
+            return Ok(proof);
+        }
         let left_side = self.comparison_side(left, Direction::Upper)?;
         let right_side = self.comparison_side(right, Direction::Lower)?;
         let ordered = left_side

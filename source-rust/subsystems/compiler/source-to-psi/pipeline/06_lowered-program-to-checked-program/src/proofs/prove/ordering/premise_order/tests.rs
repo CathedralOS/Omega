@@ -376,3 +376,47 @@ fn cancel_addend_proves_in_default_mode_and_refuses_under_floor_only() {
         "general linear cancellation (a + b) - b == a is beyond the required automatic floor"
     );
 }
+
+/// `fi + needed <= 8` and `needed >= 2` bound `fi <= 6`: the lower bound of
+/// one addend caps the other (the x86-64 calling convention's float pair).
+#[test]
+fn addend_lower_bound_caps_the_other_addend() {
+    let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let scalar_ty = ScalarType::Integer(u64_ty);
+    let values = IdTable::from_rows((1..=2).map(|position| {
+        (
+            ValueId::new(position).unwrap(),
+            ValueRow {
+                scalar_type: scalar_ty,
+                origin: ValueOrigin::MachineParameter {
+                    position: (position - 1) as u32,
+                },
+                rigid: None,
+            },
+        )
+    }))
+    .unwrap();
+    let context =
+        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
+            .unwrap();
+    let var = |position: u64| {
+        semantic_vocabulary::ScalarTerm::value(ValueId::new(position).unwrap(), scalar_ty)
+    };
+    let lit = |value: u128| {
+        semantic_vocabulary::ScalarTerm::integer(u64_ty, IntegerValue::Unsigned(value)).unwrap()
+    };
+    let sum = semantic_vocabulary::ScalarTerm::exact_integer_add(u64_ty, var(1), var(2)).unwrap();
+    let assumptions = [
+        Proposition::LessOrEqual(var(1), lit(8)),
+        Proposition::LessOrEqual(lit(2), var(2)),
+        Proposition::LessOrEqual(var(2), lit(2)),
+        Proposition::LessOrEqual(sum, lit(8)),
+    ];
+    let goal = Proposition::LessOrEqual(var(1), lit(6));
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
+    let proof = prover
+        .prove(&goal)
+        .expect("fi + needed <= 8 and needed >= 2 give fi <= 6");
+    proof_admission::accept_certificate(&context, &goal, &assumptions, &[], &proof).unwrap();
+}
