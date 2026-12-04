@@ -163,10 +163,12 @@ pub(crate) fn index_register(
                 kind,
                 builder.constraints.keys.copy_i64,
                 &[index_register, extended],
-                SelectedInstructionProvenance {
-                    values: vec![index.operand.value],
-                    ..provenance.clone()
-                },
+                SelectedInstructionProvenance::from_data(
+                    selected_instructions::SelectedInstructionProvenanceData {
+                        values: vec![index.operand.value],
+                        ..provenance.as_data().clone()
+                    },
+                ),
             )?;
             extended
         }
@@ -194,21 +196,25 @@ pub(crate) fn scale_at_site(
             SelectedInstructionKind::WrappingMultiplyI64,
             builder.constraints.keys.multiply_i64,
             &[index_register, stride, scaled],
-            SelectedInstructionProvenance {
-                values: vec![index.operand.value],
-                ..provenance.clone()
-            },
+            SelectedInstructionProvenance::from_data(
+                selected_instructions::SelectedInstructionProvenanceData {
+                    values: vec![index.operand.value],
+                    ..provenance.as_data().clone()
+                },
+            ),
         )?;
         let joined = transport_register(builder, place, byte_offset)?;
         builder.emit_byte_view_address(
             address,
             scaled,
             joined,
-            SelectedInstructionProvenance {
-                values: vec![index.operand.value],
-                obligations: vec![index.obligation],
-                ..provenance.clone()
-            },
+            SelectedInstructionProvenance::from_data(
+                selected_instructions::SelectedInstructionProvenanceData {
+                    values: vec![index.operand.value],
+                    obligations: vec![index.obligation],
+                    ..provenance.as_data().clone()
+                },
+            ),
         )?;
         address = joined;
     }

@@ -54,10 +54,12 @@ pub(crate) fn emit(
         referent,
         address,
         geometry.byte_offset,
-        SelectedInstructionProvenance {
-            operations: vec![row.operation],
-            ..Default::default()
-        },
+        SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                operations: vec![row.operation],
+                ..Default::default()
+            },
+        ),
     )?;
     let mut registers = vec![address];
     let values = event.operands();

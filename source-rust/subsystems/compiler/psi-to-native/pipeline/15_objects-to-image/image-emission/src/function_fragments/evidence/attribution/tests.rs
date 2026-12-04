@@ -90,10 +90,12 @@ fn fixture() -> (FunctionFragment, NativeFunctionPublication) {
             internal_machine_fixup: None,
             normalized_foreign_call_fixup: None,
             image_address_fixup: None,
-            provenance: selected_instructions::SelectedInstructionProvenance {
-                operations: operation.into_iter().collect(),
-                ..Default::default()
-            },
+            provenance: selected_instructions::SelectedInstructionProvenance::from_data(
+                selected_instructions::SelectedInstructionProvenanceData {
+                    operations: operation.into_iter().collect(),
+                    ..Default::default()
+                },
+            ),
             control: if operation.is_some() {
                 Control::None
             } else {

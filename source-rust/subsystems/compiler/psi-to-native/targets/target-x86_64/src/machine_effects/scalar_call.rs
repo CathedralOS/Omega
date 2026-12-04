@@ -153,7 +153,7 @@ pub fn x86_64_normalized_foreign_call_declaration(
             }
         },
         cleanup: MachineCleanupEffect::NoneV1,
-        alternatives: vec![MachineAlternative {
+        alternatives: std::sync::Arc::from([std::sync::Arc::new(MachineAlternative {
             key: MachineAlternativeKey {
                 family: selected_instructions::MachineAlternativeFamily::NormalizedForeignCall,
                 variant,
@@ -182,7 +182,7 @@ pub fn x86_64_normalized_foreign_call_declaration(
                 }
                 encoded
             },
-        }],
+        })]),
     })
 }
 

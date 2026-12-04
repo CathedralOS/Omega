@@ -228,14 +228,26 @@ mod tests {
         let alternative = declaration.alternatives[0].clone();
         let physical_operation = PostAllocationMachineInstruction {
             instruction: operation.id,
-            operands: Vec::new(),
+            operands: Box::new([]),
             address: None,
-            implicit_unit_uses: alternative.encoded.implicit_unit_uses.clone(),
-            implicit_unit_defs: alternative.encoded.implicit_unit_defs.clone(),
-            implicit_unit_clobbers: alternative.encoded.implicit_unit_clobbers.clone(),
-            unit_uses: alternative.encoded.implicit_unit_uses.clone(),
-            unit_defs: alternative.encoded.implicit_unit_defs.clone(),
-            unit_clobbers: alternative.encoded.implicit_unit_clobbers.clone(),
+            implicit_unit_uses: register_model::RegisterUnitList::from_slice(
+                &alternative.encoded.implicit_unit_uses,
+            ),
+            implicit_unit_defs: register_model::RegisterUnitList::from_slice(
+                &alternative.encoded.implicit_unit_defs,
+            ),
+            implicit_unit_clobbers: register_model::RegisterUnitList::from_slice(
+                &alternative.encoded.implicit_unit_clobbers,
+            ),
+            unit_uses: register_model::RegisterUnitList::from_slice(
+                &alternative.encoded.implicit_unit_uses,
+            ),
+            unit_defs: register_model::RegisterUnitList::from_slice(
+                &alternative.encoded.implicit_unit_defs,
+            ),
+            unit_clobbers: register_model::RegisterUnitList::from_slice(
+                &alternative.encoded.implicit_unit_clobbers,
+            ),
             alternative,
         };
         let selected = SelectedInstructionPlan {
@@ -512,8 +524,7 @@ mod tests {
         let (selected, mut program) = fixture();
         let admitted = program.clone();
         let machine = Arc::make_mut(&mut program.machine);
-        machine.functions[0].blocks[0].instructions[0]
-            .alternative
+        Arc::make_mut(&mut machine.functions[0].blocks[0].instructions[0].alternative)
             .key
             .variant += 1;
         program.identity = program.recomputed_identity();

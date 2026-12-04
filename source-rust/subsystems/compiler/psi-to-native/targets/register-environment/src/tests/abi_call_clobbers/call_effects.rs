@@ -181,7 +181,7 @@ fn every_selected_call_rule_binds_the_declared_abi_call_contract() {
                 );
             }
 
-            for alternative in &declaration.alternatives {
+            for alternative in declaration.alternatives.iter() {
                 assert_eq!(alternative.key.family, (*semantic).into(), "{key:?}");
                 let encoded = &alternative.encoded;
                 assert_eq!(

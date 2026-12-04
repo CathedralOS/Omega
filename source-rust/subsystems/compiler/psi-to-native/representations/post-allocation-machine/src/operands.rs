@@ -5,7 +5,8 @@
 // branch operand zero.
 
 use register_model::{
-    RegisterClassId, RegisterOperandAccess, RegisterUnitId, RegisterViewId, RegisterWriteSemantics,
+    RegisterClassId, RegisterOperandAccess, RegisterUnitId, RegisterUnitList, RegisterViewId,
+    RegisterWriteSemantics,
 };
 use selected_instructions::{SelectedInstructionId, VirtualRegisterId};
 
@@ -26,8 +27,8 @@ pub struct PhysicalOperandFootprint {
     pub class: RegisterClassId,
     pub view: RegisterViewId,
     pub access: RegisterOperandAccess,
-    pub storage_units: Vec<RegisterUnitId>,
-    pub read_units: Vec<RegisterUnitId>,
-    pub write_units: Vec<RegisterUnitId>,
+    pub storage_units: RegisterUnitList,
+    pub read_units: RegisterUnitList,
+    pub write_units: RegisterUnitList,
     pub write_semantics: Option<RegisterWriteSemantics>,
 }

@@ -144,7 +144,12 @@ pub fn aarch64_machine_effect_catalog(
                             declaration(MachineSemanticKind::ReturnScalar, &selected_keys)?;
                         returned.semantic = semantic;
                         returned.constraint = constraint;
-                        returned.alternatives[0].key.family = semantic.into();
+                        returned
+                            .map_alternatives(|alternative| {
+                                alternative.key.family = semantic.into();
+                                Ok::<(), ()>(())
+                            })
+                            .expect("infallible alternative update");
                         returned
                     } else if matches!(
                         semantic,
@@ -166,7 +171,7 @@ pub fn aarch64_machine_effect_catalog(
 
 macro_rules! form_alternative {
     ($family:expr, $size:expr, $encoded:expr) => {
-        vec![MachineAlternative {
+        std::sync::Arc::from([std::sync::Arc::new(MachineAlternative {
             key: MachineAlternativeKey {
                 family: $family,
                 variant: 0,
@@ -175,7 +180,7 @@ macro_rules! form_alternative {
             size: $size,
             latency: MachineLatencyKnowledge::StableBaselineUnavailable,
             encoded: $encoded,
-        }]
+        })])
     };
 }
 

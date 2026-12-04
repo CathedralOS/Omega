@@ -790,6 +790,7 @@ fn merge_provenance_into(
     target: &mut SelectedInstructionProvenance,
     source: SelectedInstructionProvenance,
 ) {
+    let source = source.into_data();
     let mut ops = source.operations;
     ops.extend(std::mem::take(&mut target.operations));
     target.operations = ops;
