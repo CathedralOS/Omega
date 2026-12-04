@@ -3589,6 +3589,56 @@ fn branch_refutation_offsets_assumption_index_for_restated_math_bound() {
     proof_admission::accept_certificate(&context, &goal, &assumptions, &[], &proof).unwrap();
 }
 
+/// Zeroed `[u8; N] in Utf8` storage owes the UTF-8 rules over all-zero bytes,
+/// so each multi-byte case becomes a closed implication such as
+/// `224 == 0 => 160 <= 0 && 0 <= 191`. Its premise is false, so the
+/// conclusion follows by contradiction, and the kernel must accept every step
+/// the prover takes to it (sort_visualizer, run_length_encode and
+/// substring_search declare such storage).
+#[test]
+fn zeroed_utf8_byte_cases_follow_from_their_impossible_premises() {
+    let ty = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    let values = IdTable::<ValueId, ValueRow>::default();
+    let context = PropositionContext::default();
+    let byte = |value| ScalarTerm::integer(ty, IntegerValue::Unsigned(value)).unwrap();
+    let within = |low, high| {
+        Proposition::Conjunction(vec![
+            Proposition::LessOrEqual(byte(low), byte(0)),
+            Proposition::LessOrEqual(byte(0), byte(high)),
+        ])
+    };
+    let case = |lead, conclusion| Proposition::Implication {
+        premise: Box::new(Proposition::Equal(byte(lead), byte(0))),
+        conclusion: Box::new(conclusion),
+    };
+    let continuation = |premise, conclusion| Proposition::Implication {
+        premise: Box::new(premise),
+        conclusion: Box::new(conclusion),
+    };
+    let goal = Proposition::Conjunction(vec![
+        Proposition::Disjunction(vec![
+            Proposition::LessOrEqual(byte(0), byte(191)),
+            within(194, 244),
+        ]),
+        case(224, Proposition::Falsehood),
+        case(224, within(160, 191)),
+        case(237, within(128, 159)),
+        case(240, within(144, 191)),
+        case(244, within(128, 143)),
+        continuation(within(128, 191), within(194, 244)),
+        continuation(
+            within(128, 191),
+            Proposition::Disjunction(vec![within(194, 244), within(224, 244)]),
+        ),
+        continuation(within(194, 223), within(128, 191)),
+        continuation(within(240, 244), Proposition::Falsehood),
+    ]);
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &[], &[], &values, &mut activity);
+    let proof = prover.prove(&goal).unwrap();
+    proof_admission::accept_certificate(&context, &goal, &[], &[], &proof).unwrap();
+}
+
 #[test]
 fn deep_saturating_contract_equality_chain_proves_on_two_mib_stack() {
     // A 250-step chain of non-axiom `v_{k+1} == v_k +| 1` contract equalities
