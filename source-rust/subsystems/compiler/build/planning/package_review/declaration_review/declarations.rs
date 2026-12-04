@@ -380,8 +380,8 @@ impl<'a> PolicySource<'a> {
                         let own_lifetimes = typed
                             .machine_by_symbol(app.registration_operation)
                             .is_some_and(|machine| {
-                                let bindings =
-                                    table.static_machine_application_lifetimes(selection.application);
+                                let bindings = table
+                                    .static_machine_application_lifetimes(selection.application);
                                 bindings.len() == machine.lifetime_parameters.len()
                                     && bindings.len() == definition.lifetime_parameters.len()
                                     && bindings
