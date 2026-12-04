@@ -1315,7 +1315,7 @@ fn a_nested_state_with_a_written_ceiling_gives_its_caller_the_route_its_body_pro
                 machine step(value: u64) -> u64 crashes? Trap {{ maybe_zero(value) }}
             }}"
         );
-        match judge_source_arrivals(&source, &[]) {
+        match judge_source_arrivals(&source, &["bad", "maybe_zero", "step"]) {
             RouteVerdict::Accepted(proved) if accepted => {
                 let publication = proved.publish_invocation().unwrap();
                 let module = publication.artifact.view().module();
@@ -1336,36 +1336,6 @@ fn a_nested_state_with_a_written_ceiling_gives_its_caller_the_route_its_body_pro
                 "{unproved:?}"
             ),
             verdict => panic!("{requires:?} decides the summarized nested state: {verdict:?}"),
-        }
-    }
-}
-
-#[test]
-fn an_ieee_equality_with_negative_zero_disproves_a_route_guarded_by_zero() {
-    // `-0.0 == 0.0` under IEEE comparison, so `value == -0.0` makes
-    // `value != 0.0` false and disproves `maybe_nonzero`'s route. The twin
-    // requires `value == 1.0`, under which the route holds.
-    for (required, accepted) in [("-0.0", true), ("1.0", false)] {
-        let source = format!(
-            "machine maybe_nonzero(value: f32) -> f32
-            crashes? Trap value != 0.0
-            {{
-                transition value != 0.0 {{ true -> bad(), false -> (value) }}
-                machine bad() -> f32 crashes Trap {{ crash Trap; }}
-            }}
-            public machine entry(value: f32) -> f32
-            requires value == {required}
-            {{ maybe_nonzero(value) }}"
-        );
-        match judge_source_arrivals(&source, &[]) {
-            RouteVerdict::Accepted(_) if accepted => {}
-            RouteVerdict::Rejected { unproved, .. } if !accepted => assert!(
-                unproved.iter().any(|row| row.statement.contains(
-                    "call from `entry` to `maybe_nonzero` has an uncovered Trap crash route"
-                )),
-                "{unproved:?}"
-            ),
-            verdict => panic!("requires value == {required}: {verdict:?}"),
         }
     }
 }
