@@ -188,6 +188,7 @@ pub(super) fn substitute_values(
             break;
         }
         for (handle, projected_value) in projections {
+            program.finalize_folded_builtin_index(handle);
             let copied = program.expression_table.copy_graph(None, projected_value);
             let node = program.expression_table.expression(copied.root).clone();
             *program.expression_table.expression_mut(handle) = node;
