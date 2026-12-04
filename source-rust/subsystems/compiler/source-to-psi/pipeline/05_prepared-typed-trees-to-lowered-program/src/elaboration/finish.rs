@@ -170,8 +170,7 @@ pub(super) fn finish_reading_into<'source>(
         BodyScope::All => None,
         BodyScope::UpTo { summaries, .. } => Some(&summaries.root_private_inputs),
     };
-    let private_inputs =
-        program.private_input_contracts(entry, diagnostic, root_private_inputs)?;
+    let private_inputs = program.private_input_contracts(entry, diagnostic, root_private_inputs)?;
     program.finish_operational_envelopes(&bodies, &components)?;
     program.finish_declarations(diagnostic)?;
     program.prepare_external_providers(diagnostic)?;
