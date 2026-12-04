@@ -69,7 +69,7 @@ machine input_flush(input: @mutable Input) terminates? {
   }
  }
  machine digit(input: @mutable Input, index: u64 in |numeric_policy|::Wrapping, value: f64, negative: bool, dot: bool, digits: u64 in |numeric_policy|::Wrapping, fraction: u64 in |numeric_policy|::Wrapping, byte: i32 in |numeric_policy|::Wrapping) terminates? {
-  let next: f64 = value * 10.0 + |float_operations|::F64::from_i32(byte - 48);
+  let next: f64 = value * 10.0 + |float_operations|::F64::from_i32((byte - 48) as - |numeric_policy|::Wrapping);
   transition dot {
    true -> mantissa(input, index + 1, next, negative, dot, digits + 1, fraction + 1),
    false -> mantissa(input, index + 1, next, negative, dot, digits + 1, fraction)

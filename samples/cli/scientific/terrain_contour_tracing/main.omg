@@ -26,7 +26,7 @@ machine main(context: @mutable |report|::Main) reaches |process_exit|::ProcessEx
     machine header(context: @mutable |report|::Main) terminates? {
         transition context.input[0] >= 48 && context.input[0] <= 57 && context.input[1] >= 48 && context.input[1] <= 49 {
             true -> decode_header(context),
-            false -> invalid(context)
+            _ -> invalid(context)
         }
     }
     machine decode_header(context: @mutable |report|::Main) terminates? {

@@ -18,7 +18,7 @@ public machine analyze(a: @mutable Analysis) terminates? {
   transition column < 4 { true -> mean_row(a, column, row, sum), false -> covariance(a, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0.0) }
  }
  machine mean_row(a: @mutable Analysis, column: u64 in |numeric_policy|::Wrapping, row: u64 in |numeric_policy|::Wrapping, sum: f64) terminates? {
-  let next: f64 = sum + (a.values[((row * 4 + column) % 64) as - |numeric_policy|::Wrapping] - a.values[(column % 4) as - |numeric_policy|::Wrapping]) / |float_operations|::F64::from_u64(a.rows);
+  let next: f64 = sum + (a.values[((row * 4 + column) % 64) as - |numeric_policy|::Wrapping] - a.values[(column % 4) as - |numeric_policy|::Wrapping]) / |float_operations|::F64::from_u64(a.rows as - |numeric_policy|::Wrapping);
   transition row < a.rows && row < 16 {
    true -> mean(a, column, row + 1, next),
    false -> store_mean(a, column, sum)
@@ -34,7 +34,7 @@ public machine analyze(a: @mutable Analysis) terminates? {
  machine product(a: @mutable Analysis, left: u64 in |numeric_policy|::Wrapping, right: u64 in |numeric_policy|::Wrapping, row: u64 in |numeric_policy|::Wrapping, sum: f64) terminates? {
   let x: f64 = a.values[((row * 4 + left) % 64) as - |numeric_policy|::Wrapping] - a.means[(left % 4) as - |numeric_policy|::Wrapping];
   let y: f64 = a.values[((row * 4 + right) % 64) as - |numeric_policy|::Wrapping] - a.means[(right % 4) as - |numeric_policy|::Wrapping];
-  let next: f64 = sum + x * y / (|float_operations|::F64::from_u64(a.rows) - 1.0);
+  let next: f64 = sum + x * y / (|float_operations|::F64::from_u64(a.rows as - |numeric_policy|::Wrapping) - 1.0);
   transition { _ -> covariance(a, left, right, row + 1, next) }
  }
  machine store_covariance(a: @mutable Analysis, left: u64 in |numeric_policy|::Wrapping, right: u64 in |numeric_policy|::Wrapping, sum: f64) terminates? {

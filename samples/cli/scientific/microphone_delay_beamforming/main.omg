@@ -117,6 +117,7 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
             false -> done(context)
         }
     }
+    machine invalid(context: @mutable Main) { |process_exit|::ProcessExit::exit_process(70); }
     machine done(context: @mutable Main) {
         |console|::Console::write_line("");
         |process_exit|::ProcessExit::exit_process(0);
