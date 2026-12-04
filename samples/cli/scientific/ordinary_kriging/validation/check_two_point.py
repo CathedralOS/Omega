@@ -44,10 +44,8 @@ def close(actual, expected):
             f"expected {expected}, observed {actual}")
 
 
-def check_capture(case, stdout, stderr, exit_code, expected, checker):
+def check_stdout(case, stdout, expected, checker):
     wanted_exit = 64 if case == "empty" else 0
-    require(stderr == b"", f"{case}: expected empty stderr, observed {stderr!r}")
-    require(exit_code == wanted_exit, f"{case}: unexpected exit {exit_code}")
     verified = subprocess.run([checker], input=stdout, capture_output=True, timeout=30)
     require(verified.returncode == wanted_exit and not verified.stderr,
             f"{case}: capture verifier exited {verified.returncode}: {verified.stderr!r}")
@@ -90,10 +88,12 @@ def main():
         return
     if not args.native or not args.psi:
         parser.error("provide the native executable and Psi batch output directory")
-    checker_dir = SAMPLE.parents[3] / "tests/support/kriging_two_point/build"
-    checker = args.checker or next((p for p in (checker_dir / "omega-program", checker_dir / "omega-program.exe")
-                                    if p.is_file()), None)
-    if checker is None or not checker.is_file():
+    checker = args.checker
+    if checker is None:
+        checker = SAMPLE.parents[3] / "tests/support/kriging_two_point/build/omega-program"
+        if not checker.is_file():
+            checker = checker.with_suffix(".exe")
+    if not checker.is_file():
         parser.error("build tests/support/kriging_two_point/build.omg or pass --checker <executable>")
     checker = checker.resolve()
     expected = checked_predictions()
@@ -106,9 +106,13 @@ def main():
         psi = (args.psi / f"{case}.stdout").read_bytes()
         native = subprocess.run([args.native.resolve()], input=(SAMPLE / f"data/{case}.stdin").read_bytes(),
                                 capture_output=True, timeout=30)
+        psi_stderr = (args.psi / f"{case}.stderr").read_bytes()
+        for engine, status, stderr in (("native", native.returncode, native.stderr),
+                                       ("Psi", int(row["detail"]), psi_stderr)):
+            require(status == (64 if case == "empty" else 0), f"{case}: {engine} exit {status}")
+            require(not stderr, f"{case}: {engine} stderr {stderr!r}")
         require(native.stdout == psi, f"{case}: native and Psi stdout differ")
-        check_capture(case, psi, (args.psi / f"{case}.stderr").read_bytes(), int(row["detail"]), expected, checker)
-        check_capture(case, native.stdout, native.stderr, native.returncode, expected, checker)
+        check_stdout(case, psi, expected, checker)
 
 
 if __name__ == "__main__":

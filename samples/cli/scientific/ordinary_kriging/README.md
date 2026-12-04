@@ -97,9 +97,11 @@ python3 samples/cli/scientific/ordinary_kriging/validation/check_two_point.py bu
 ```
 
 The driver compares the raw native and Psi stdout bytes and checks each exit
-and stderr. It feeds each stdout to the Omega verifier, which checks the status
-line, query and weight rows, and the inclusive decimal bound of 1e-9 on each
-reported residual. It forwards the original prediction, variance and weight
+and stderr. It feeds the shared stdout for each case to the Omega verifier,
+which checks the status line, query and weight rows, and the inclusive bound
+of 1e-9 on each reported residual. Residuals accept signed decimal notation
+with an optional decimal point and `e` or `E` exponent. Numeric rows accept
+spaces or tabs between fields and LF or CRLF between rows. The verifier forwards the original prediction, variance and weight
 tokens for the driver's 80-digit Decimal comparisons. Pass
 `--checker <executable>` if the verifier was published elsewhere.
 
