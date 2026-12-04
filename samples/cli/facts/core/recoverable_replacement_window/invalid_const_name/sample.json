@@ -2,6 +2,6 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "`holder.token` must hold a value again"
+    "the place does not hold a value again where the machine returns the borrow"
   ]
 }

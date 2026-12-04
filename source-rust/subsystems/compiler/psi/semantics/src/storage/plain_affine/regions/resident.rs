@@ -447,7 +447,13 @@ impl Analysis<'_> {
             }
         }
         for replacement in replacements {
-            self.restore_reference_leaves(state, replacement.place, &replacement.path, site)?;
+            self.restore_reference_leaves(
+                state,
+                replacement.place,
+                &replacement.path,
+                site,
+                ReferenceExit::Handed,
+            )?;
             self.argument(state, replacement, site, true)?;
         }
         let mut installed = match state.residents.0.remove(&slot) {
