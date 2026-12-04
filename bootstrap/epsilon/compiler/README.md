@@ -106,6 +106,10 @@ effects in source order, and a retained view keeps its backing alive.
 When a binary operator or a scalar transition reads an immutable parameter,
 the generated Delta code checks its integer tag and passes the current store
 and output to the continuation. Assigned parameters still read their home.
+The six integer comparisons lower directly to Delta equality and signed
+ordering. Both operands run in source order, including when the comparison
+uses reversed values to express `>` or `<=`. A trapping operand preserves
+the output produced before it. [Comparison controls](../../../tests/bootstrap/independent/epsilon/stored_binary_operands.epsilon)
 
 On the forwarding control the stored module shrank from 17,504 to 15,384
 bytes. The seed evaluator and both compiled versions preserve output produced

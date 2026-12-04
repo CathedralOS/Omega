@@ -21,6 +21,7 @@
 ; Control is a named lowering decision, not the evaluator's numeric classifier.
 (data EpsilonDeltaBinaryFlow
   (EpsilonDeltaEvaluateBoth)
+  (EpsilonDeltaCompare Bytes Int Int) ; target predicate, reversed operands, inverted result
   (EpsilonDeltaShortOnTrue)
   (EpsilonDeltaShortOnFalse))
 
