@@ -2904,7 +2904,14 @@ impl Program<'_> {
                 ClauseUse::Value(_) => {
                     let value = match body {
                         Some(body) => program.clause_term(id, callee, body, ClauseUse::Value(Some(expected)))?,
-                        None => program.dispatch_value(id, callee, callee.owner, expected)?,
+                        None => {
+                            let arm = program.decided_dispatch_value(id, callee, callee.owner)?;
+                            let arm_scope = ClauseScope { bound: &arm.bindings, ..*callee };
+                            program.unfolding_calls.last_mut().expect("dispatch unfolds its owner").reading_dispatch = true;
+                            let value = program.clause_term(id, &arm_scope, arm.value, ClauseUse::Value(Some(expected)));
+                            program.unfolding_calls.last_mut().expect("dispatch unfolds its owner").reading_dispatch = false;
+                            value?
+                        }
                     };
                     if matches!(value, ClauseTerm::Constructed(..)) || expected.qualification() != Qualification::NONE {
                         program.machine(callee.owner)?;

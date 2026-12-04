@@ -1379,16 +1379,16 @@ impl<'t> Program<'t> {
         crate::canonical::disjunction(alternatives, id)
     }
 
-    /// The value a Boolean dispatch returns when the actual arguments decide
-    /// its subject: the selected arm's returned value. A clause term has no
-    /// conditional, so a dispatch they leave open has no value here.
-    pub(in crate::read) fn dispatch_value(
+    /// The arm a Boolean dispatch returns when the actual arguments decide
+    /// its subject: that arm's value expression and the bindings it reads.
+    /// A clause term has no conditional, so a dispatch they leave open has
+    /// no value here.
+    pub(in crate::read) fn decided_dispatch_value(
         &mut self,
         id: MachineId,
         scope: &ClauseScope<'_>,
         machine: SymbolHandle,
-        expected: ValueType,
-    ) -> Checked<crate::read::clause_terms::ClauseTerm> {
+    ) -> Checked<DecidedArm> {
         use crate::source_state::statement::TransitionTargetNode;
 
         let unsupported = |reason| refuse_at(id, Unserved::Contract(reason));
@@ -1409,20 +1409,10 @@ impl<'t> Program<'t> {
         else {
             return Err(unsupported("value dispatch arm does not return a value"));
         };
-        let local_scope = ClauseScope {
-            bound: &bindings,
-            ..*scope
-        };
-        self.unfolding_calls
-            .last_mut()
-            .expect("dispatch unfolds its owner")
-            .reading_dispatch = true;
-        let value = self.clause_term(id, &local_scope, *expr, ClauseUse::Value(Some(expected)));
-        self.unfolding_calls
-            .last_mut()
-            .expect("dispatch unfolds its owner")
-            .reading_dispatch = false;
-        value
+        Ok(DecidedArm {
+            value: *expr,
+            bindings,
+        })
     }
 
     /// Read a machine body that dispatches on one Boolean subject: its two
@@ -1597,4 +1587,11 @@ struct BooleanDispatch<'t> {
     condition: semantic_vocabulary::Proposition,
     /// The subject's value when the actual arguments decide it.
     decided: Option<bool>,
+}
+
+/// The arm a decided Boolean dispatch returns (`decided_dispatch_value`).
+pub(in crate::read) struct DecidedArm {
+    pub(in crate::read) value: crate::source_state::expression::ExpressionHandle,
+    /// The caller's arguments followed by the dispatch's scalar locals.
+    pub(in crate::read) bindings: Vec<(SymbolHandle, ScalarTerm)>,
 }
