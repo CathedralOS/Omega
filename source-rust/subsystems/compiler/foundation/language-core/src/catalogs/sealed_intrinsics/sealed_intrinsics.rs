@@ -204,10 +204,16 @@ pub enum PackedIntegerPrimitive {
     Dot1F32x8,
     Dot1F32x64,
     Dot4F32x1024x2048,
+    AddF32x8,
+    SubF32x8,
+    MulF32x8,
+    FmaF32x8,
+    SplatF32x8,
+    HsumF32x8,
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 68] = [
+    pub const ALL: [Self; 74] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -276,6 +282,12 @@ impl PackedIntegerPrimitive {
         Self::Dot1F32x8,
         Self::Dot1F32x64,
         Self::Dot4F32x1024x2048,
+        Self::AddF32x8,
+        Self::SubF32x8,
+        Self::MulF32x8,
+        Self::FmaF32x8,
+        Self::SplatF32x8,
+        Self::HsumF32x8,
     ];
 
     /// The x86-64 mnemonic that spells this instruction in `asm`; it is also
@@ -353,6 +365,12 @@ impl PackedIntegerPrimitive {
             Self::Dot1F32x8 => "vdot1_f32x8",
             Self::Dot1F32x64 => "vdot1_f32x64",
             Self::Dot4F32x1024x2048 => "vdot4_f32_1024_2048",
+            Self::AddF32x8 => "add_f32x8",
+            Self::SubF32x8 => "sub_f32x8",
+            Self::MulF32x8 => "mul_f32x8",
+            Self::FmaF32x8 => "fma_f32x8",
+            Self::SplatF32x8 => "splat_f32x8",
+            Self::HsumF32x8 => "hsum_f32x8",
         }
     }
 
@@ -405,8 +423,14 @@ impl PackedIntegerPrimitive {
             | Self::UnpackHighDoublewordsU32x4
             | Self::UnpackLowQuadwordsU32x4
             | Self::UnpackHighQuadwordsU32x4
-            | Self::Dot1F32x8 => 2,
-            Self::FmaF32x4 | Self::Dot1F32x64 | Self::Dot4F32x1024x2048 => 3,
+            | Self::Dot1F32x8
+            | Self::AddF32x8
+            | Self::SubF32x8
+            | Self::MulF32x8 => 2,
+            Self::FmaF32x4
+            | Self::FmaF32x8
+            | Self::Dot1F32x64
+            | Self::Dot4F32x1024x2048 => 3,
             Self::ShiftRightI16x8
             | Self::WidenU8x8ToI16x8
             | Self::NarrowI16x8ToU8x8Saturating
@@ -429,7 +453,9 @@ impl PackedIntegerPrimitive {
             | Self::MovemaskU8x16
             | Self::ShiftLeftU32x4
             | Self::ShiftRightLogicalU32x4
-            | Self::LoadLeU32x4 => 1,
+            | Self::LoadLeU32x4
+            | Self::SplatF32x8
+            | Self::HsumF32x8 => 1,
         }
     }
 
@@ -1289,6 +1315,54 @@ const ROWS: &[SealedIntrinsicRow] = &[
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
             PackedIntegerPrimitive::Dot4F32x1024x2048,
+        )),
+    ),
+    row(
+        "assembly_packed_integer.omg",
+        "add_f32x8",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::AddF32x8,
+        )),
+    ),
+    row(
+        "assembly_packed_integer.omg",
+        "sub_f32x8",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::SubF32x8,
+        )),
+    ),
+    row(
+        "assembly_packed_integer.omg",
+        "mul_f32x8",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::MulF32x8,
+        )),
+    ),
+    row(
+        "assembly_packed_integer.omg",
+        "fma_f32x8",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::FmaF32x8,
+        )),
+    ),
+    row(
+        "assembly_packed_integer.omg",
+        "splat_f32x8",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::SplatF32x8,
+        )),
+    ),
+    row(
+        "assembly_packed_integer.omg",
+        "hsum_f32x8",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::HsumF32x8,
         )),
     ),
     row(

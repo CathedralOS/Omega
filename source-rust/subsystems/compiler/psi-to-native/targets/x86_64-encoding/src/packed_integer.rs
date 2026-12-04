@@ -422,6 +422,11 @@ pub enum Instruction {
         a_ymm: u8,
         b_ymm: u8,
     },
+    Vfmadd132psYmm {
+        destination_ymm: u8,
+        c_ymm: u8,
+        b_ymm: u8,
+    },
     Vextractf128Hi {
         destination_xmm: u8,
         source_ymm: u8,
@@ -930,6 +935,21 @@ impl Instruction {
                 mem_disp: None,
                 imm8: None,
             }),
+            Self::Vfmadd132psYmm {
+                destination_ymm,
+                c_ymm,
+                b_ymm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: c_ymm,
+                opcode: 0x98,
+                reg: destination_ymm,
+                rm: b_ymm,
+                mem_disp: None,
+                imm8: None,
+            }),
             Self::Vextractf128Hi {
                 destination_xmm,
                 source_ymm,
@@ -964,6 +984,7 @@ impl Instruction {
                 | Self::VsubpsYmm { .. }
                 | Self::VmulpsYmm { .. }
                 | Self::Vfmadd231psYmm { .. }
+                | Self::Vfmadd132psYmm { .. }
                 | Self::Vextractf128Hi { .. }
         )
     }
@@ -1105,6 +1126,14 @@ impl Instruction {
                         Self::Vfmadd231psYmm {
                             destination_ymm: reg,
                             a_ymm: vvvv,
+                            b_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (2, 1, false, 0x98) => (
+                        Self::Vfmadd132psYmm {
+                            destination_ymm: reg,
+                            c_ymm: vvvv,
                             b_ymm: rm,
                         },
                         after_modrm,

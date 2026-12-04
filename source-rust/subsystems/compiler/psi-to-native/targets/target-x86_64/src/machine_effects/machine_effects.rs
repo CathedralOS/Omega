@@ -381,8 +381,12 @@ fn encoded_effects(
             effects.implicit_unit_clobbers = crate::register_model::ymm_high_units();
             effects
         }
-        Semantic::PackedFmaF32x8Reg => plain(vec![0, 1, 2], vec![0]),
-        Semantic::PackedHsumF32x8ToF32Reg => plain(vec![0], vec![1, 2]),
+        Semantic::PackedFmaF32x8Reg => plain(vec![0, 1, 2], vec![3]),
+        Semantic::PackedHsumF32x8ToF32Reg => {
+            let mut effects = plain(vec![0], vec![1]);
+            effects.implicit_unit_clobbers = units_of(&["xmm0", "xmm1"]);
+            effects
+        }
         Semantic::FloatResultPolicy(form) => {
             crate::form_effects::float_result_policy::effects(form)
         }
@@ -762,7 +766,8 @@ fn size(semantic: Semantic) -> Size {
         Semantic::PackedTblU8x16Reg => crate::encoder_resolved(30, Some(36)),
         Semantic::PackedCopy128Reg | Semantic::PackedCopy256Reg => crate::encoder_resolved(0, Some(5)),
         Semantic::VZeroUpper => Size::ExactBytes(3),
-        Semantic::PackedSplatF32x8Reg | Semantic::PackedFmaF32x8Reg => Size::ExactBytes(5),
+        Semantic::PackedSplatF32x8Reg => Size::ExactBytes(5),
+        Semantic::PackedFmaF32x8Reg => crate::encoder_resolved(5, Some(10)),
         Semantic::PackedHsumF32x8ToF32Reg => crate::encoder_resolved(18, Some(21)),
         Semantic::PackedShuffleI16x8Reg => crate::encoder_resolved(4, Some(10)),
         Semantic::ZeroExtendU8

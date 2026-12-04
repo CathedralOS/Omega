@@ -420,6 +420,12 @@ define_abstract_operations! {
         left: StructuralArgument,
         right: StructuralArgument,
     },
+    PackedFloatUnary {
+        psi_operation: OperationId,
+        result: OperationResult,
+        operation: semantic_vocabulary::PackedFloatUnaryOperation,
+        source: StructuralArgument,
+    },
     PackedFloatBinary {
         psi_operation: OperationId,
         result: OperationResult,
@@ -835,7 +841,8 @@ macro_rules! structural_paths_of {
             | AbstractOperation::ReadSegmentSelector { .. } => vec![],
             AbstractOperation::IntegerConstant { observed: Some(source), .. }
             | AbstractOperation::GlobalDescriptorTable { source, .. }
-            | AbstractOperation::PackedIntegerUnary { source, .. } => vec![source.path.$as()],
+            | AbstractOperation::PackedIntegerUnary { source, .. }
+            | AbstractOperation::PackedFloatUnary { source, .. } => vec![source.path.$as()],
             AbstractOperation::PackedIntegerBinary { left, right, .. }
             | AbstractOperation::PackedFloatBinary { left, right, .. } => {
                 vec![left.path.$as(), right.path.$as()]
@@ -1210,6 +1217,7 @@ impl AbstractOperation {
             | Self::MoveStructuralField { result, .. }
             | Self::PackedIntegerUnary { result, .. }
             | Self::PackedIntegerBinary { result, .. }
+            | Self::PackedFloatUnary { result, .. }
             | Self::PackedFloatBinary { result, .. }
             | Self::PackedFloatTernary { result, .. }
             | Self::StructuralLeafCopy { result, .. }
@@ -1311,6 +1319,7 @@ impl AbstractOperation {
             | Self::StoreStructuralField { psi_operation, .. }
             | Self::PackedIntegerUnary { psi_operation, .. }
             | Self::PackedIntegerBinary { psi_operation, .. }
+            | Self::PackedFloatUnary { psi_operation, .. }
             | Self::PackedFloatBinary { psi_operation, .. }
             | Self::PackedFloatTernary { psi_operation, .. }
             | Self::StructuralLeafCopy { psi_operation, .. }

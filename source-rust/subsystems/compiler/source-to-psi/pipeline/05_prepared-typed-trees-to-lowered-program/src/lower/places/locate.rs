@@ -833,6 +833,15 @@ impl<'a> Lowering<'a> {
                             right,
                         }
                     }
+                    crate::body::PackedIntegerOperation::FloatUnary(primitive) => {
+                        let [source] = arguments.try_into().map_err(|_| {
+                            self.internal("packed float unary operation requires one array")
+                        })?;
+                        OperationKind::PackedFloatUnary {
+                            operation: *primitive,
+                            source,
+                        }
+                    }
                     crate::body::PackedIntegerOperation::FloatTernary(primitive) => {
                         let [a, b, c] = arguments.try_into().map_err(|_| {
                             self.internal("packed float ternary operation requires three arrays")

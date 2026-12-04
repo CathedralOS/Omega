@@ -69,7 +69,9 @@ pub(crate) fn operation_place_accesses(operation: &O) -> Vec<PlaceId> {
         O::StoreStructuralField {
             destination, value, ..
         } => vec![destination.place(), value.place],
-        O::PackedIntegerUnary { source, .. } => vec![source.place],
+        O::PackedIntegerUnary { source, .. } | O::PackedFloatUnary { source, .. } => {
+            vec![source.place]
+        }
         O::PackedIntegerBinary { left, right, .. } | O::PackedFloatBinary { left, right, .. } => {
             vec![left.place, right.place]
         }
