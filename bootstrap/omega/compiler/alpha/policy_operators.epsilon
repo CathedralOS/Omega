@@ -11,8 +11,15 @@ machine OmegaScalarCompiler::emit_wrapping_primitive(@mutable self, expression: 
             OmegaBinaryOperatorKind::Add -> result(3)
             OmegaBinaryOperatorKind::Subtract -> result(4)
             OmegaBinaryOperatorKind::Multiply -> result(5)
+            OmegaBinaryOperatorKind::ShiftLeft -> shift()
+            OmegaBinaryOperatorKind::ShiftRight -> shift()
             _ -> return self.tape.fail_internal(expression)
         }
+    }
+    machine shift() {
+        let width: i32 = self.value_payloads[expression];
+        transition (self.emit_shift_residue(width, self.cell_types[49152 + row.right]) == 1) &&
+            (self.emit_word_helper(row.operator) == 1) { true -> narrow(width) _ -> return 0 }
     }
     machine result(opcode: i32) {
         transition self.tape.emit_rr(opcode, 0, 2) {
@@ -30,5 +37,35 @@ machine OmegaScalarCompiler::emit_wrapping_primitive(@mutable self, expression: 
     machine modulo(low: i32, high: i32) {
         return (self.tape.emit_imm(2, low, high) == 1) && (self.tape.emit_rr(7, 0, 2) == 1) &&
             (self.tape.emit_rr(3, 0, 2) == 1) && (self.tape.emit_rr(7, 0, 2) == 1);
+    }
+}
+
+// Alpha's remainder treats register 2 as signed. For an unsigned 64-bit
+// count with its high bit set, its mathematical value is larger by 2^64.
+// Apply that residue before reducing to the declared width of the left word.
+machine OmegaScalarCompiler::emit_shift_residue(@mutable self, width: i32, count_kind: i32) -> i32 {
+    let limb: i32 = 65536 % width;
+    let word: i32 = (limb * limb) % width;
+    let correction: i32 = (word * word) % width;
+    transition self.tape.emit_imm(3, width, 0) {
+        1 -> high_word(correction)
+        _ -> return 0
+    }
+    machine high_word(correction: i32) {
+        transition (count_kind == 64) && (correction != 0) {
+            true -> unsigned(correction, self.tape.new_label(), self.tape.new_label())
+            _ -> reduce()
+        }
+    }
+    machine unsigned(correction: i32, negative: i32, done: i32) {
+        transition (negative >= 0) && (done >= 0) && (self.tape.emit_imm(4, 0, 0) == 1) &&
+            (self.tape.emit_rrx_label(15, 2, 4, negative) == 1) && (self.tape.emit_jump_label(12, done) == 1) &&
+            (self.tape.define_label(negative) == 1) && (self.tape.emit_rr(7, 2, 3) == 1) &&
+            (self.tape.emit_imm(4, correction, 0) == 1) && (self.tape.emit_rr(3, 2, 4) == 1) &&
+            (self.tape.define_label(done) == 1) { true -> reduce() _ -> return 0 }
+    }
+    machine reduce() {
+        return (self.tape.emit_rr(7, 2, 3) == 1) && (self.tape.emit_rr(3, 2, 3) == 1) &&
+            (self.tape.emit_rr(7, 2, 3) == 1);
     }
 }

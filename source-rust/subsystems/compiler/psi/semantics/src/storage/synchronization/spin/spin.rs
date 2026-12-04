@@ -714,27 +714,101 @@ pub fn spin_wait(module: &TerminalModule, machine: &TerminalMachine) -> Option<S
     spin_observation(module, machine).map(|(_, wait)| wait)
 }
 
+/// Returns true iff `machine`'s control-flow graph contains a directed cycle.
+/// Block IDs are not guaranteed to be topologically ordered, so a DAG edge
+/// whose target has a lower ID than its source is not a cycle.
+pub(super) fn has_control_cycle(machine: &TerminalMachine) -> bool {
+    let count = machine.blocks.len();
+    if count == 0 {
+        return false;
+    }
+    let mut by_id = Facts::default();
+    let mut dense = true;
+    for (slot, block) in machine.blocks.iter().enumerate() {
+        if block.id.get() != (slot as u64) + 1 {
+            dense = false;
+        }
+        by_id.insert(block.id, slot);
+    }
+    let slot_of = |id: BlockId| -> Option<usize> {
+        if dense {
+            let idx = usize::try_from(id.get().checked_sub(1)?).ok()?;
+            (idx < count).then_some(idx)
+        } else {
+            by_id.get(&id).copied()
+        }
+    };
+    // 0 = unvisited, 1 = active on DFS stack, 2 = finished.
+    let mut color = vec![0u8; count];
+    let mut stack: Vec<(usize, usize)> = Vec::new();
+    for start in 0..count {
+        if color[start] != 0 {
+            continue;
+        }
+        color[start] = 1;
+        stack.push((start, 0));
+        while let Some((node, next_edge)) = stack.last_mut() {
+            let edges = machine.blocks[*node].terminator.successor_edges();
+            if *next_edge < edges.len() {
+                let target = edges[*next_edge].1;
+                *next_edge += 1;
+                let Some(target_slot) = slot_of(target) else {
+                    continue;
+                };
+                match color[target_slot] {
+                    1 => return true,
+                    0 => {
+                        color[target_slot] = 1;
+                        stack.push((target_slot, 0));
+                    }
+                    _ => {}
+                }
+            } else {
+                color[*node] = 2;
+                stack.pop();
+            }
+        }
+    }
+    false
+}
+
+fn block_reaches(machine: &TerminalMachine, start: BlockId, goal: BlockId) -> bool {
+    let mut visited = Facts::<BlockId, ()>::default();
+    let mut stack = vec![start];
+    while let Some(current) = stack.pop() {
+        if current == goal {
+            return true;
+        }
+        if visited.insert(current, ()).is_some() {
+            continue;
+        }
+        let Some(block) = machine.block(&current) else {
+            continue;
+        };
+        for (_, target) in block.terminator.successor_edges() {
+            if visited.get(&target).is_none() {
+                stack.push(target);
+            }
+        }
+    }
+    false
+}
+
 /// A local atomic retry both observes a cell and traverses a control cycle.
-/// Every cycle contains an edge to an equal or lower block ID, regardless of
-/// allocation order. A backwards edge alone does not establish a wait.
 pub(super) fn may_any_machine_spin(module: &TerminalModule) -> bool {
     returned::may_any_machine_spin(module)
 }
 
 pub(super) fn may_spin(module: &TerminalModule, machine: &TerminalMachine) -> bool {
-    machine.blocks.iter().any(|block| {
-        block
-            .terminator
-            .successor_edges()
-            .iter()
-            .any(|(_, target)| *target <= block.id)
-    }) && machine.operations().any(|op| {
-        matches!(op.kind, OperationKind::AtomicAccess { event, .. }
-            if !matches!(event, AtomicAccessEvent::Store { .. }))
-            || op.declared_invocation().is_some_and(|call| {
-                !call.structural_arguments.is_empty() && returned::may_observe(module, call.callee)
-            })
-    })
+    has_control_cycle(machine)
+        && machine.operations().any(|op| {
+            matches!(op.kind, OperationKind::AtomicAccess { event, .. }
+                if !matches!(event, AtomicAccessEvent::Store { .. }))
+                || op.declared_invocation().is_some_and(|call| {
+                    !call.structural_arguments.is_empty()
+                        && returned::may_observe(module, call.callee)
+                })
+        })
 }
 
 /// Returns true when `machine` has a control cycle whose branch decision
@@ -960,7 +1034,7 @@ pub(super) fn has_atomic_dependent_same_arg_cycle(
                           arguments: &[ValueId],
                           structural_arguments: &[StructuralArgument]|
          -> bool {
-            if target > block.id {
+            if target > block.id || !block_reaches(machine, target, block.id) {
                 return false;
             }
             let Some(dest) = machine.block(&target) else {

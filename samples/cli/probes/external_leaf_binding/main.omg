@@ -1,17 +1,25 @@
-// Build-owned native leaf bindings: a boundary trait declares three
+// Build-owned native leaf bindings: boundary traits declare three
 // requirements realized in `build.omg` through `Build::bind_native` —
 // `Syscall { number: 1 }`, an evaluated typed `DllImport` locator, and a
 // `FunctionFieldBinding` citing `NativeTable::via_vtable`.
 //
-// Compile-checked only: no standard-library dependency, no
-// ProcessExit provider; core external_binding is
-// depend-free.
+// A syscall binding needs a calling policy whose entry control is
+// `SupervisorCall`, so the syscall leaf sits on its own trait with the
+// `{system}` Linux x86-64 byte-view policy; the import and table leaves
+// keep the compiler-owned call-and-return convention.
+//
+// Compile-checked only: no ProcessExit provider.
 
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {system}/calling.omg;
+use {system}/posix_byte_view_calling.omg as byte_views;
 public data NativeTable { reserved0: address; reserved1: address; via_vtable: address; }
 
+public boundary trait SyscallLeaf: |calling|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
+    machine via_syscall() reaches SyscallLeaf;
+}
+
 public boundary trait Mixed {
-    machine via_syscall() reaches Mixed;
     machine via_import() reaches Mixed;
     machine via_vtable(table: @NativeTable) reaches Mixed;
 }

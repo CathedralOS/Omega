@@ -1,1 +1,2 @@
-does not satisfy trait
+a selected static callback exceeds its authored reach bound: it reaches `Extra` but the requirement permits `Console`
+reaches `Console` but its call of `quiet` contributes `Extra`

@@ -1,0 +1,9 @@
+machine extend(value: i32) -> i64 { value as i64 }
+machine unsigned(value: u32) -> i64 { value as i64 }
+machine main() -> u8 {
+    let neg: i64 = extend(-2147483648i32);
+    let large: i64 = unsigned(4294967295u32);
+    match neg == -2147483648i64 && neg < 0u8 && large == 4294967295i64 && large > 2147483647i32 {
+        true -> 42, _ -> 7
+    }
+}

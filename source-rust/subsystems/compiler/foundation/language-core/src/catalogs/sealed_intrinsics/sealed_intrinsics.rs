@@ -42,6 +42,13 @@ pub enum SealedIntrinsic {
     LayoutTargetFacts,
     /// Control transfer handled by the execution engine rather than a foreign provider.
     OwnedActivation(ActivationOperation),
+    /// Bounded activation-local storage claim operation in `activation.omg`
+    /// (resources/activation_storage.md). Each lowers to its own Terminal
+    /// operation; none is a call.
+    ActivationClaim(ActivationClaimOperation),
+    /// Opaque linear `ActivationClaim` data in `activation.omg`: the
+    /// exclusive byte descriptor of one live claim.
+    ActivationClaimData,
     /// Releases the backing of an empty core `Run`.
     EmptyRunRelease,
     /// Core identity body that also records a private-slot placement.
@@ -129,6 +136,17 @@ pub enum ActivationOperation {
     LeaseGet,
     LeaseGetMutable,
     ResumeLease,
+}
+
+/// The bounded activation-storage operations of core `activation.omg`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ActivationClaimOperation {
+    /// `Activation::try_claim<const Bound: u64>(committed)`.
+    TryClaim,
+    /// `ActivationClaim::bytes(@mutable claim)`.
+    Bytes,
+    /// `ActivationClaim::release(claim)`.
+    Release,
 }
 
 /// The checked packed-integer instructions. Each one is the contract of one
@@ -1631,6 +1649,30 @@ const ROWS: &[SealedIntrinsicRow] = &[
         source: BundledFile::CoreStaticInterrupt,
         intrinsic: SealedIntrinsic::StaticInterrupt(StaticInterruptOperation::FinishCompletion),
     },
+    row(
+        "activation.omg",
+        "Activation::try_claim",
+        BundledFile::CoreActivation,
+        SealedIntrinsic::ActivationClaim(ActivationClaimOperation::TryClaim),
+    ),
+    row(
+        "activation.omg",
+        "ActivationClaim::bytes",
+        BundledFile::CoreActivation,
+        SealedIntrinsic::ActivationClaim(ActivationClaimOperation::Bytes),
+    ),
+    row(
+        "activation.omg",
+        "ActivationClaim::release",
+        BundledFile::CoreActivation,
+        SealedIntrinsic::ActivationClaim(ActivationClaimOperation::Release),
+    ),
+    row(
+        "activation.omg",
+        "ActivationClaim",
+        BundledFile::CoreActivation,
+        SealedIntrinsic::ActivationClaimData,
+    ),
     row(
         "activation.omg",
         "park",

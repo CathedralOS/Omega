@@ -37,10 +37,15 @@ impl<'a> DescriptorAnalysis<'a> {
                     detail: Some(detail),
                 })
         };
-        let summary = self
+        let general = self
             .replay
             .cached_invocation_summary(call)
             .ok_or_else(incomplete_step)?;
+        // Transport result descriptors from the same possible lenders that
+        // this call retained. A known Boolean can select one input record.
+        let summary = self
+            .replay
+            .result_for_arguments(machine.id, call, general, 0);
         step.may_escape |= summary.invalidates_contents;
         let mut outputs = Vec::new();
         if let EffectObservations::Incomplete {

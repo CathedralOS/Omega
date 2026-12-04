@@ -424,6 +424,9 @@ pub(super) fn promote_scalar_floats(
         }
     }
 
+    let mut rebound_defs: HashMap<(VirtualRegisterId, SelectedInstructionId), SelectedInstructionId> =
+        HashMap::new();
+
     for b_idx in rpo {
         let mut gpr_to_xmm: HashMap<(VirtualRegisterId, bool), VirtualRegisterId> =
             if incoming_edges[b_idx].len() == 1
@@ -700,6 +703,7 @@ pub(super) fn promote_scalar_floats(
                             &[dst_xmm, dst_gpr],
                             SelectedInstructionProvenance::default(),
                         ));
+                        rebound_defs.insert((dst_gpr, inst.id), conv_id);
                         invalidate_vreg(dst_gpr, &mut gpr_to_xmm, &mut pending_loads);
                         if !multi_def_vregs.contains(&dst_gpr) {
                             gpr_to_xmm.insert((dst_gpr, double), dst_xmm);
@@ -766,6 +770,7 @@ pub(super) fn promote_scalar_floats(
                             &[dst_xmm, dst_gpr],
                             SelectedInstructionProvenance::default(),
                         ));
+                        rebound_defs.insert((dst_gpr, inst.id), conv_id);
                         invalidate_vreg(dst_gpr, &mut gpr_to_xmm, &mut pending_loads);
                         if !multi_def_vregs.contains(&dst_gpr) {
                             gpr_to_xmm.insert((dst_gpr, dst_double), dst_xmm);
@@ -987,6 +992,30 @@ pub(super) fn promote_scalar_floats(
 
         function.blocks[b_idx].instructions = out;
         exit_gpr_to_xmm[b_idx] = Some(gpr_to_xmm);
+    }
+
+    if !rebound_defs.is_empty() {
+        for vreg in &mut function.virtual_registers {
+            match &mut vreg.origin {
+                VirtualRegisterOrigin::InstructionResult { instruction, .. }
+                | VirtualRegisterOrigin::StructuralObservation { instruction, .. }
+                | VirtualRegisterOrigin::AbiTransport { instruction, .. } => {
+                    if let Some(&conv_id) = rebound_defs.get(&(vreg.id, *instruction)) {
+                        *instruction = conv_id;
+                    }
+                }
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction,
+                    operand,
+                } => {
+                    if let Some(&conv_id) = rebound_defs.get(&(vreg.id, *instruction)) {
+                        *instruction = conv_id;
+                        *operand = 1;
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 
     function.virtual_registers.extend(added_vregs);

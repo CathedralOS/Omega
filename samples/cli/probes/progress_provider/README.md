@@ -19,6 +19,12 @@ handle a `grant` issues has an ordinary wire carrier
 (`SchedulerHandle { identity: u64 }`), because a zero-sized
 data type cannot cross a boundary by value.
 
+Every target now binds `notify` to a `FunctionFieldBinding`. A
+`ForeignBinding::Syscall` binding needs a calling policy with
+SupervisorCall entry control, which this mixed trait does not
+carry; [foreign_binding_forms](../foreign_binding_forms/README.md)
+keeps the syscall form on its own policed trait.
+
 ## Learnings
 
 `Build::select_provider` resolves the earlier

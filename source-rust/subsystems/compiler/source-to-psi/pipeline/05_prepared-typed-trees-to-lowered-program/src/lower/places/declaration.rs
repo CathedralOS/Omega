@@ -470,6 +470,17 @@ pub(crate) fn declare<'a, 'b>(
             no_code &= child.no_code_affine_cleanup;
             descriptor_cleanup &= child.descriptor_cleanup;
         }
+        // Bounded owned bytes are only ever an activation claim's backing,
+        // which the claim alone releases: no descriptor cleanup retires it
+        // (resources/activation_storage.md, "Custody").
+        if matches!(
+            shape,
+            StructuralTypeShape::ByteSequence(
+                terminal_psi::ByteSequenceCarrier::BoundedOwned { .. }
+            )
+        ) {
+            descriptor_cleanup = false;
+        }
         // Keep member claims for composites; only declared linear leaves create
         // new intrinsic claims (never generated arrays or borrowed descriptors).
         let owns_linear_claim = terminal_semantics::owned_structure::intrinsic_claim_required(
@@ -1055,6 +1066,10 @@ fn expression_homes<'b>(
         | ExpressionKind::Establish { operand, .. }
         | ExpressionKind::RequireValueIndices { operand, .. }
         | ExpressionKind::NativeBorrow { operand, .. }
+        | ExpressionKind::EstablishActivationClaim {
+            committed: operand, ..
+        }
+        | ExpressionKind::ReleaseActivationClaim { claim: operand }
         | ExpressionKind::EstablishAccessReference { place: operand, .. }
         | ExpressionKind::Referent(operand)
         | ExpressionKind::Field { base: operand, .. }
