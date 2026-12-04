@@ -664,7 +664,27 @@ pub(crate) fn admit(elaboration: &Elaboration) -> Checked<()> {
                 members.push(member.requirement);
                 let mut seen = Vec::new();
                 for instance in &member.instances {
-                    let key = (instance.signature, &instance.arguments);
+                    // One generic body applied at two types reads the member
+                    // once at each, so the instance's own header is part of
+                    // what makes it distinct.
+                    let header = elaboration.module.machine(instance.machine).map(|machine| {
+                        (
+                            machine
+                                .contract
+                                .parameters
+                                .iter()
+                                .map(|parameter| parameter.scalar_type)
+                                .collect::<Vec<_>>(),
+                            machine
+                                .contract
+                                .structural_parameters
+                                .iter()
+                                .map(|parameter| parameter.structural_type)
+                                .collect::<Vec<_>>(),
+                            &machine.contract.result,
+                        )
+                    });
+                    let key = (instance.signature, &instance.arguments, header);
                     if instances.contains(&instance.machine)
                         || seen.contains(&key)
                         || !instance.signature.is_valid()
