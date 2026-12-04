@@ -40,7 +40,7 @@ filesystem-authority = { path = "../evaluation/authority/filesystem" }
 semantic-vocabulary = { path = "../../foundation/semantic-records" }
 terminal-psi = { path = "../../psi" }
 diagnostics = { path = "../../../../foundation/diagnostics" }
-sha2 = "0.10.9"
+blake3 = "1.8.7"
 
 [target.'cfg(windows)'.dependencies]
 cap-primitives = "4.0.3"

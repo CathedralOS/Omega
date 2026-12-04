@@ -679,7 +679,7 @@ impl<'program> ProductRequestAuthors<'program> {
 /// Build each occurrence digest from the common path and source bytes of its file.
 pub struct NativeBindingFormations<'program> {
     typed: &'program TypedTrees,
-    source_prefix: Option<(source_text::SourceId, sha2::Sha256)>,
+    source_prefix: Option<(source_text::SourceId, blake3::Hasher)>,
 }
 
 impl<'program> NativeBindingFormations<'program> {
@@ -696,7 +696,6 @@ impl<'program> NativeBindingFormations<'program> {
         root: Option<SymbolHandle>,
         request: std::sync::Arc<crate::declaration_selection::ProductDeclarationRequest>,
     ) -> Result<crate::declaration_selection::NativeBindingFormation, String> {
-        use sha2::{Digest, Sha256};
         let typed = self.typed;
         let machine = typed
             .machine_by_symbol(author)
@@ -723,10 +722,10 @@ impl<'program> NativeBindingFormations<'program> {
                     .strip_prefix(&source.package_root)
                     .map_err(|_| "native source is outside its checked package")?
                     .to_string_lossy();
-                let mut prefix = Sha256::new();
+                let mut prefix = blake3::Hasher::new();
                 prefix.update(b"omega.native-source-occurrence.v1\0");
                 for bytes in [relative.as_bytes(), source.source.as_bytes()] {
-                    prefix.update((bytes.len() as u64).to_le_bytes());
+                    prefix.update(&(bytes.len() as u64).to_le_bytes());
                     prefix.update(bytes);
                 }
                 &mut slot.insert((span.source_id, prefix)).1
@@ -734,11 +733,11 @@ impl<'program> NativeBindingFormations<'program> {
         };
         let mut digest = prefix.clone();
         for bytes in [callable_identity.as_bytes(), operand.path.as_bytes()] {
-            digest.update((bytes.len() as u64).to_le_bytes());
+            digest.update(&(bytes.len() as u64).to_le_bytes());
             digest.update(bytes);
         }
-        digest.update((request.source_span.span.start as u64).to_le_bytes());
-        digest.update((request.source_span.span.end as u64).to_le_bytes());
+        digest.update(&(request.source_span.span.start as u64).to_le_bytes());
+        digest.update(&(request.source_span.span.end as u64).to_le_bytes());
         let root_scope = root
             .and_then(|root| typed.symbols.symbol_provenance_source_span(root))
             .is_some_and(|root| typed.symbols.same_source_package(span, root));

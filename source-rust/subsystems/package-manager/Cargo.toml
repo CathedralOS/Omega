@@ -40,7 +40,7 @@ terminal-psi = { path = "../compiler/psi" }
 tokens = { path = "../compiler/source-to-psi/representations/tokens" }
 cap-std = "4.0.3"
 cap-fs-ext = "4.0.3"
-sha2 = "0.10.9"
+blake3 = "1.8.7"
 
 
 [[test]]

@@ -19,7 +19,7 @@ use std::process::id;
 
 fn package_component_digest(bytes: &[u8]) -> PackageComponentDigest {
     PackageComponentDigest::from_digest(DomainDigestEncoder::content(
-        b"omega.published-package-component.sha256.v1\0",
+        b"omega.published-package-component.blake3.v1\0",
         bytes,
     ))
 }
@@ -31,7 +31,7 @@ fn native_package_evidence_digest(
     executable_container_digest: ExecutableContainerDigest,
     components: &[PackagePublicationComponent],
 ) -> NativePackageEvidenceDigest {
-    let mut digest = DomainDigestEncoder::new(b"omega.native-package-evidence.sha256.v1\0");
+    let mut digest = DomainDigestEncoder::new(b"omega.native-package-evidence.blake3.v1\0");
     let root = package_root.as_os_str().as_encoded_bytes();
     digest.u64(root.len() as u64);
     digest.raw(root);

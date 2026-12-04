@@ -1603,7 +1603,7 @@ directly.
 `Discharge::operation_seals` turns each discharged `OperationSafety`
 obligation into a `terminal_codec::ObligationEvidenceSeal`: the obligation's
 machine and identity, its goal, the hypotheses and the certificate, and a
-SHA-256 fingerprint over their canonical encoding. Only that kind becomes an
+BLAKE3 fingerprint over their canonical encoding. Only that kind becomes an
 accepted fact in Omega 00. The caller hands the seals to Omega 00 with
 `lower_module_with_evidence`, the only way to attach them.
 

@@ -554,7 +554,7 @@ fn derive_object_physical_evidence(
             });
     }
     if !evidence.private_functions.is_empty() {
-        let mut digest = DomainDigestEncoder::new(b"omega.native-physical-composition.sha256.v1\0");
+        let mut digest = DomainDigestEncoder::new(b"omega.native-physical-composition.blake3.v1\0");
         digest.raw(&evidence.identity);
         digest.len(evidence.private_functions.len());
         for private in &evidence.private_functions {
@@ -782,7 +782,7 @@ pub(crate) fn physical_child_identity(
     final_image_bytes_digest: [u8; 32],
     relocation: &PhysicalRelocationDisposition,
 ) -> [u8; 32] {
-    let mut digest = DomainDigestEncoder::new(b"omega.native-physical-child.sha256.v3\0");
+    let mut digest = DomainDigestEncoder::new(b"omega.native-physical-child.blake3.v3\0");
     digest.byte(parent.role_tag());
     digest.raw(&parent.identity());
     digest.raw(&projection.bytes());
@@ -864,7 +864,7 @@ fn physical_evidence_identity(
     projection: NativeOptimizationProjectionIdentity,
     children: &[NativePhysicalChild],
 ) -> [u8; 32] {
-    let mut digest = DomainDigestEncoder::new(b"omega.native-physical-evidence.sha256.v2\0");
+    let mut digest = DomainDigestEncoder::new(b"omega.native-physical-evidence.blake3.v2\0");
     digest.raw(&projection.bytes());
     digest.len(children.len());
     for child in children {

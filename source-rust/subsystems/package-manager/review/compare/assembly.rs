@@ -12,14 +12,13 @@ use crate::declarations::DependencyPurpose;
 use crate::lock::{PackageLockTarget, PackageOccurrenceRoster};
 use crate::resolution::graph::CanonicalSourceClosureSubject;
 use crate::review::CompilerIssuedPackageReview;
-use sha2::Sha256;
 
 pub(super) fn packages(
     accepted: Option<&PackageLockTarget>,
     source: &CanonicalSourceClosureSubject,
     reviews: &[&CompilerIssuedPackageReview],
     budget: &mut Budget,
-    context: &mut Sha256,
+    context: &mut blake3::Hasher,
 ) -> Result<Vec<PackagePolicyPackageChange>, PackagePolicyChangeError> {
     let old_paths = accepted
         .map(|old| paths::Paths::new(old.source(), budget))
