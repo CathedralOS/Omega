@@ -39,8 +39,8 @@ pub use proofs::{inhabitation, theorems};
 pub use references::reference_ends;
 pub use scalar_target_ranges::{
     TargetScalarRange, array_extent_literal_conditions, array_extent_literal_conditions_in,
-    layout_call_conditions, layout_call_conditions_in, target_scalar_ranges,
-    target_scalar_ranges_in,
+    layout_call_conditions, layout_call_conditions_in, layout_return_conditions,
+    layout_return_conditions_in, target_scalar_ranges, target_scalar_ranges_in,
 };
 pub use scalars::atomic_update::atomic_read_modify_write;
 pub(crate) use scalars::{bytes, scalar_target_ranges};
