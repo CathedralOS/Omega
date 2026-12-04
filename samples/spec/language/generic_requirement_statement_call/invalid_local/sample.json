@@ -2,7 +2,8 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "but the parameter it is passed for requires",
-    "there is no implicit scalar conversion"
+    "this value has type `u64`",
+    "the parameter it is passed for requires the type parameter `T`",
+    "a generic body must be valid for every `T`"
   ]
 }
