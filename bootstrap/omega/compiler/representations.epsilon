@@ -560,7 +560,29 @@ data OmegaTypeArrayFrame {
     length_end: i32;
 }
 
+// Source schema identities are u64 numbers, independent of storage offsets and
+// runtime discriminants. A zero end marks an unnumbered member (including
+// when another member explicitly has identity #0).
+data OmegaSchemaIdentity {
+    end: i32;
+    low: i32;
+    high: i32;
+}
+
+data OmegaSchemaScope {
+    case RecordFields;
+    case SumCases;
+    case PayloadFields;
+}
+
+data OmegaNaturalMagnitude {
+    case Value(low: i32, high: i32);
+    case Invalid(offset: i32);
+    case OutOfRange;
+}
+
 data OmegaDataFieldSyntax {
+    identity: OmegaSchemaIdentity;
     name: OmegaRelativeSpan;
     type_reference: i32;
     start: i32;
@@ -568,6 +590,7 @@ data OmegaDataFieldSyntax {
 }
 
 data OmegaDataCaseSyntax {
+    identity: OmegaSchemaIdentity;
     name: OmegaRelativeSpan;
     first_payload_field: i32;
     payload_field_count: i32;
@@ -1212,6 +1235,7 @@ data OmegaParseDiagnosticCode {
     case ExpectedDataProperty;
     case ExpectedDataPropertyEnd;
     case ExpectedDataMemberOrEnd;
+    case InvalidSchemaIdentity;
     case ExpectedDataCaseName;
     case ExpectedDataCaseEnd;
     case ExpectedDataPayloadFieldOrEnd;
@@ -1646,7 +1670,10 @@ data OmegaParser {
     type_required_nodes: i32;
     type_array_emit_index: i32;
     case_start: i32;
-    case_keyword_end: i32;
+    member_identity: OmegaSchemaIdentity;
+    member_start: i32;
+    case_identity: OmegaSchemaIdentity;
+    case_keyword: OmegaRelativeSpan;
     case_name_start: i32;
     case_name_end: i32;
     case_body_end: i32;
