@@ -187,7 +187,9 @@ impl<'a> Analysis<'a> {
             }
             return Ok(WindowBacking::Alternatives(targets));
         }
-        family
+        let unique = family.len() == 1;
+        let mut exact_candidate = unique;
+        let targets = family
             .into_iter()
             .filter_map(|origin| {
                 // Opaque native addresses point to external storage with no local vacancy.
@@ -196,6 +198,7 @@ impl<'a> Analysis<'a> {
                     crate::descriptor_results::DescriptorCallOrigin::NativeAddress { .. }
                         | crate::descriptor_results::DescriptorCallOrigin::AccessFormation { .. }
                 ) {
+                    exact_candidate = false;
                     return None;
                 }
                 let crate::descriptor_results::DescriptorCallOrigin::Argument {
@@ -208,20 +211,33 @@ impl<'a> Analysis<'a> {
                 // Sub-view references (e.g. `@mutable row[a..b] as @mutable [T; N]`) and
                 // `WithinRegion` results have no static lender path and cannot hold vacancies.
                 if projection.window.is_some() || projection.is_within_region_enclosing_storage() {
+                    exact_candidate = false;
                     return None;
+                }
+                if projection.is_native_enclosing_storage() || projection.is_resident_extent_view()
+                {
+                    exact_candidate = false;
                 }
                 Some(
                     projection
                         .captured_storage_path()
                         .ok_or_else(unresolved)
                         .map(|mut path| {
+                            if path.contains(&StructuralPathSegment::AllElements) {
+                                exact_candidate = false;
+                            }
                             path.extend_from_slice(trailing_path);
                             (source, path)
                         }),
                 )
             })
-            .collect::<Result<Vec<_>, _>>()
-            .map(WindowBacking::Alternatives)
+            .collect::<Result<Vec<_>, _>>()?;
+        if exact_candidate && targets.len() == 1 {
+            return Ok(WindowBacking::Exact(
+                targets.into_iter().next().ok_or_else(unresolved)?,
+            ));
+        }
+        Ok(WindowBacking::Alternatives(targets))
     }
 
     /// Resolves one exact backing place for a move or store; fails if multiple targets exist.
@@ -243,6 +259,7 @@ impl<'a> Analysis<'a> {
     pub(super) fn relation_fn<'b>(
         index_relations: &'b mut Option<IndexRelations>,
         body: Option<&'b TerminalMachine>,
+        module: Option<&'b terminal_psi::TerminalModule>,
         block: Option<BlockId>,
     ) -> impl FnMut(IndexSelector, IndexSelector) -> IndexRelation + 'b {
         move |left, right| {
@@ -259,7 +276,8 @@ impl<'a> Analysis<'a> {
             let (Some(body), Some(block)) = (body, block) else {
                 return IndexRelation::Unknown;
             };
-            let relations = index_relations.get_or_insert_with(|| IndexRelations::new(body));
+            let relations =
+                index_relations.get_or_insert_with(|| IndexRelations::with_module(body, module));
             relations.relation(block, left, right)
         }
     }
@@ -317,7 +335,7 @@ impl<'a> Analysis<'a> {
         let mut declaration = lookup_structural_type(self.types, root_type)
             .ok_or(Error::malformed("nominal projection has no root type"))?;
         let block = self.position.map(|(block, _)| block);
-        let mut rel = Self::relation_fn(&mut self.index_relations, self.body, block);
+        let mut rel = Self::relation_fn(&mut self.index_relations, self.body, self.module, block);
         while !path.is_empty() {
             if declaration.nominal_cleanup.is_some()
                 && !region.is_some_and(|region| region.mode == Mode::Components)
@@ -477,6 +495,7 @@ impl<'a> Analysis<'a> {
         let mut relation = Self::relation_fn(
             &mut self.index_relations,
             self.body,
+            self.module,
             self.position.map(|(block, _)| block),
         );
         Ok(if region.initializing_with(path, &mut relation) {
@@ -559,7 +578,8 @@ impl<'a> Analysis<'a> {
                 .handoff(argument.place, &argument.path, site)?;
             let block = self.position.map(|(block, _)| block);
             let partitioned = {
-                let mut rel = Self::relation_fn(&mut self.index_relations, self.body, block);
+                let mut rel =
+                    Self::relation_fn(&mut self.index_relations, self.body, self.module, block);
                 state.regions[index(argument.place.get())?]
                     .as_ref()
                     .is_some_and(|region| region.contains_partition_with(&path, &mut rel))
@@ -604,25 +624,50 @@ impl<'a> Analysis<'a> {
         }
     }
 
+    pub(super) fn resolve_affine_indices(&mut self, path: &[AffineSegment]) -> Vec<AffineSegment> {
+        let (Some(body), Some((block, _))) = (self.body, self.position) else {
+            return path.to_vec();
+        };
+        if !path
+            .iter()
+            .any(|segment| matches!(segment, AffineSegment::RuntimeIndex(_)))
+        {
+            return path.to_vec();
+        }
+        let relations = self
+            .index_relations
+            .get_or_insert_with(|| IndexRelations::with_module(body, self.module));
+        path.iter()
+            .map(|segment| match segment {
+                AffineSegment::RuntimeIndex(selector) => relations
+                    .fixed_value(block, *selector)
+                    .map(|index| AffineSegment::Static(Segment::FixedIndex(index)))
+                    .unwrap_or(*segment),
+                other => *other,
+            })
+            .collect()
+    }
+
     pub(super) fn vacate_contents(
         &mut self,
         state: &mut State,
         place: PlaceId,
         path: &[AffineSegment],
     ) -> Result<(), Error> {
+        let resolved = self.resolve_affine_indices(path);
         let block = self.position.map(|(block, _)| block);
-        let mut rel = Self::relation_fn(&mut self.index_relations, self.body, block);
+        let mut rel = Self::relation_fn(&mut self.index_relations, self.body, self.module, block);
         let region = state
             .regions
             .get_mut(index(place.get())?)
             .ok_or(Error::malformed("vacated contents are outside the machine"))?;
         if let Some(region) = region {
-            if region.contains_partition_with(path, &mut rel) {
+            if region.contains_partition_with(&resolved, &mut rel) {
                 return Err(Error::unsupported(
                     "a storage extraction cannot vacate an ended nominal wrapper",
                 ));
             }
-            region.set_with(path, false, &mut rel);
+            region.set_with(&resolved, false, &mut rel);
         }
         Ok(())
     }
