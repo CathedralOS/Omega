@@ -14,6 +14,9 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::TargetProbe, |app|::ArmProbe>(builder, macos_arm64);
     Build::select_provider::<|app|::TargetProbe, |app|::X86Probe>(builder, macos_x86_64);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::arm_entry);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::arm_entry);
     Build::select_provider::<|app|::BodyTag, |app|::ArmTag>(builder, linux_arm64);
+    Build::select_provider::<|app|::BodyTag, |app|::ArmTag>(builder, windows_arm64);
     Build::select_provider::<|app|::TargetProbe, |app|::ArmProbe>(builder, linux_arm64);
+    Build::select_provider::<|app|::TargetProbe, |app|::ArmProbe>(builder, windows_arm64);
 }
