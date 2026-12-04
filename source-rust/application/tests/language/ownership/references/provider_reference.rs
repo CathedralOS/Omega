@@ -184,7 +184,7 @@ fn omega_command(directory: &TemporaryDirectory, root: &std::path::Path) -> Comm
         )
         .env("TMPDIR", directory.path())
         .env_remove("OMEGA_HOST_PACKAGE_LOCK")
-        .env_remove("OMEGA_HOST_PACKAGE_LOCK_SHA256")
+        .env_remove("OMEGA_HOST_PACKAGE_LOCK_BLAKE3")
         .stdin(std::process::Stdio::null());
     command
 }
@@ -391,15 +391,16 @@ machine build<'selection>(builder: @mutable BuildPlan) {
     let lock = directory.path().join("approved.lock");
     std::fs::rename(root.join("omega.lock"), &lock).unwrap();
     let approval = {
-        use sha2::{Digest, Sha256};
-        format!("{:x}", Sha256::digest(std::fs::read(&lock).unwrap()))
+        blake3::hash(&std::fs::read(&lock).unwrap())
+            .to_hex()
+            .to_string()
     };
     let unavailable = directory.path().join("unavailable-source");
     std::fs::rename(&root, &unavailable).unwrap();
     let replay = omega_command(&directory, &consumer)
         .env("OMEGA_LIBRARY_ROOT", consumer.join("absent-sdk"))
         .env("OMEGA_HOST_PACKAGE_LOCK", &lock)
-        .env("OMEGA_HOST_PACKAGE_LOCK_SHA256", approval)
+        .env("OMEGA_HOST_PACKAGE_LOCK_BLAKE3", approval)
         .args([
             "--trusted-artifact",
             &manifest,
@@ -658,8 +659,9 @@ int main(int argc, char **argv) {
     let lock = directory.path().join("approved.lock");
     std::fs::rename(root.join("omega.lock"), &lock).unwrap();
     let approval = {
-        use sha2::{Digest, Sha256};
-        format!("{:x}", Sha256::digest(std::fs::read(&lock).unwrap()))
+        blake3::hash(&std::fs::read(&lock).unwrap())
+            .to_hex()
+            .to_string()
     };
     let unavailable = directory.path().join("unavailable-source");
     std::fs::rename(&root, &unavailable).unwrap();

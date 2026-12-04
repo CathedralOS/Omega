@@ -363,7 +363,7 @@ fn substitute_placed_data_inventory(
                 address: 0x4000,
                 byte_count: 1,
                 byte_digest: PlacedDataGapBytesDigest::from_digest(digest_bytes(
-                    b"omega.placed-data-gap-bytes.sha256.v1\0",
+                    b"omega.placed-data-gap-bytes.blake3.v1\0",
                     &final_data_bytes[0..1],
                 )),
                 byte_report_fingerprint: byte_report_fingerprint(&final_data_bytes[0..1]),

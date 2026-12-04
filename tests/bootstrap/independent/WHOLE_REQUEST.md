@@ -89,6 +89,8 @@ Each row is the first Incomplete result on the complete request.
 | `b03651b9e14` | 1,411,421 | `core/access/access.omg:201`, the binder list on `view` |
 | `b59a9441fde` | 1,411,861 | `core/access/access.omg:209`, the intersection in `Granted & Resident<P, Source>` |
 | Epsilon source closure `a8e289da6ebe` | 1,412,570 | `core/access/access.omg:222`, the member selection after `ResourceProfileSupply::<Role>` |
+| `2339828e952` | 1,417,459 | `core/activation.omg:18`, the `suspends?` clause on the bodyless boundary machine |
+| Epsilon source closure `f425e307f7f1` | 1,432,796 | `core/allocator.omg:48`, the linear structural property on a record |
 
 These runs produced zero tape bytes. A self-rebuild requires the successive
 compiler executions described below.
@@ -97,6 +99,15 @@ The same bootstrap chain already builds the production kernel typechecker,
 normalizer, substitution, term and universe-level modules together. Their
 test entry exits 42 on the Linux seed and independent Alpha.
 [Kernel replay](kernel_typing.py) · [Typechecker build](https://github.com/CathedralOS/Omega/pull/8298)
+
+The seven-file [inductive checker replay](kernel_inductive.py) adds the production
+inductive checker to those five modules. Its 471,222-byte construction request
+produced 1,315,059 bytes of Alpha tape with SHA-256
+`ea00736748a8091d65cb352fc34f62e78932dc024dc80f08cac6f63e54bbb93c`.
+The entry checks a two-constructor Nat family and requires an empty inductive
+block to fail. That tape exited 42 on both Linux and the independent Alpha
+interpreter. The preceding constructor exhausted its allocation budget on the
+identical request before producing a tape.
 
 ## Earlier application runs
 

@@ -16,10 +16,10 @@ const TEXT: ExtentKind = ExtentKind {
     whole: "text ",
     exceeds: |length| format!("exceeds .text size {length}"),
     preceding: "a preceding .text region",
-    extent_domain: b"omega.final-executable-text.sha256.v1\0",
-    region_domain: b"omega.placed-executable-region-bytes.sha256.v1\0",
-    gap_domain: b"omega.placed-executable-gap-bytes.sha256.v1\0",
-    inventory_domain: b"omega.placed-executable-region-inventory.sha256.v2\0",
+    extent_domain: b"omega.final-executable-text.blake3.v1\0",
+    region_domain: b"omega.placed-executable-region-bytes.blake3.v1\0",
+    gap_domain: b"omega.placed-executable-gap-bytes.blake3.v1\0",
+    inventory_domain: b"omega.placed-executable-region-inventory.blake3.v2\0",
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -200,7 +200,7 @@ pub fn validate_placed_executable_region_inventory(
 pub(crate) fn state_footprint_evidence_digest(
     footprint: &StateFootprintEvidence,
 ) -> StateFootprintEvidenceDigest {
-    let mut digest = DomainDigestEncoder::new(b"omega.state-footprint-evidence.sha256.v1\0");
+    let mut digest = DomainDigestEncoder::new(b"omega.state-footprint-evidence.blake3.v1\0");
     digest.u64(footprint.registers().as_slice().len() as u64);
     for register in footprint.registers().as_slice() {
         let (class, index) = register.wire_class_index();
@@ -212,7 +212,7 @@ pub(crate) fn state_footprint_evidence_digest(
 }
 
 fn state_effects_evidence_digest(effects: &calling_conventions::StateEffectsEvidence) -> [u8; 32] {
-    let mut digest = DomainDigestEncoder::new(b"omega.entry-state-effects.sha256.v1\0");
+    let mut digest = DomainDigestEncoder::new(b"omega.entry-state-effects.blake3.v1\0");
     digest.raw(state_footprint_evidence_digest(effects.footprint()).as_bytes());
     digest.u64(effects.registers_read().as_slice().len() as u64);
     for register in effects.registers_read().as_slice() {

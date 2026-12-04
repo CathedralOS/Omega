@@ -1,8 +1,10 @@
 use {omega}/language/core/process_exit.omg;
 // Complete independent control: an unguarded index into the private observation
 // table must reject. This does not depend on the application's parser.
+// `requires true` states that the helper accepts every index: without it, a
+// private helper infers `index < 3` and this caller's constant 1 satisfies it.
 
-machine unsafe_range(values: @[i32; 3], index: u64) -> i32 { values[index] }
+machine unsafe_range(values: @[i32; 3], index: u64) -> i32 requires true { values[index] }
 
 data Main { }
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit {

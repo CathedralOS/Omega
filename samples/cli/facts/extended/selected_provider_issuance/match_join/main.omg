@@ -79,18 +79,18 @@ WriterProvider satisfies Writer {
         Buffer { pointer: pointer }
     }
 }
-machine round_trip(buffer: Buffer in Buffer::Owned) -> Buffer
+machine round_trip(buffer: Buffer in Buffer::Owned) -> Buffer in Buffer::Owned
 reaches Writer
-ensures result in Buffer::Owned, result.pointer == buffer.pointer {
-    let pending: PendingWrite in PendingWrite::Retained = Writer::submit(buffer);
-    Writer::complete(pending)
+ensures result.pointer == buffer.pointer {
+    let pending: PendingWrite in PendingWrite::Retained = Writer::submit(buffer) as +PendingWrite::Retained;
+    Writer::complete(pending) as +Buffer::Owned
 }
 machine mark_initial(buffer: Buffer in Buffer::Owned, route: @mutable u64, marker: u64) -> Buffer in Buffer::Owned {
     $route = marker;
     buffer
 }
 machine choose_initial(flag: bool, route: @mutable u64) -> Buffer in Buffer::Owned reaches InitialSupply + NativeBytes crashes? Trap {
-    transition flag { true -> mark_initial(InitialSupply::acquire(), route, 17), _ -> mark_initial(InitialSupply::acquire(), route, 23) }
+    transition flag { true -> mark_initial(InitialSupply::acquire() as +Buffer::Owned, route, 17), _ -> mark_initial(InitialSupply::acquire() as +Buffer::Owned, route, 23) }
 }
 data Main {}
 machine main(context: @mutable Main) reaches InitialSupply + Writer + NativeBytes crashes? Trap {

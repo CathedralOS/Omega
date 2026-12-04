@@ -59,10 +59,9 @@ pub struct ClosedConformanceApplication {
 
 impl ClosedConformanceApplication {
     pub(crate) fn seal_encoding(&mut self, encoding: String) {
-        use sha2::{Digest, Sha256};
         let mut fingerprint = wire::fnv1a::Fnv1a::new();
         fingerprint.string_framed(&encoding);
-        let mut digest = Sha256::new();
+        let mut digest = blake3::Hasher::new();
         digest.update(b"OMEGA-TYPED-CONFORMANCE-APPLICATION\0");
         digest.update(encoding.as_bytes());
         self.report_fingerprint = fingerprint.finish();

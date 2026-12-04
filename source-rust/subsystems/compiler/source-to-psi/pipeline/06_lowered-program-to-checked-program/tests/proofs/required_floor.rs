@@ -537,6 +537,28 @@ machine main() { _ = half(2u257, 2u257); }";
 }
 
 #[test]
+fn a_wide_right_shift_uses_the_runtime_count_interval() {
+    let program = |minimum| {
+        format!(
+            "machine half(x: u257, count: u257) -> u257
+requires x <= 1361129467683753853853498429727072845824u257
+requires count >= {minimum}u257
+requires count <= 2u257
+ensures result <= 680564733841876926926749214863536422912u257
+{{ x >> count }}
+machine main() {{ _ = half(12u257, 1u257); }}"
+        )
+    };
+    Program::of(&program(1)).judged_floor_only().accepted();
+    let refusal = Program::of(&program(0)).judged_floor_only().rejected();
+    assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
+    assert!(
+        refusal.unproved[0].starts_with("NormalGuarantee"),
+        "{refusal:?}"
+    );
+}
+
+#[test]
 fn a_wide_left_shift_proves_safety_before_using_its_result() {
     let source = "machine double(x: u257, limit: u257) -> u257
 requires x <= limit

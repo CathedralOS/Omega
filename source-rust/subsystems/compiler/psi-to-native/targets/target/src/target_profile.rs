@@ -9,7 +9,6 @@ valid catalog identities while refusing native realization.
 */
 
 use diagnostics::Diagnostic;
-use sha2::{Digest, Sha256};
 
 pub const CASE_TAG_BYTE_SIZE: u64 = 4;
 pub const CASE_TAG_BYTE_ALIGNMENT: u64 = 4;
@@ -706,8 +705,8 @@ impl NativeTarget {
         })
     }
 
-    pub fn encode_identity(&self, hasher: &mut Sha256) {
-        hasher.update(self.identity_bytes());
+    pub fn encode_identity(&self, hasher: &mut blake3::Hasher) {
+        hasher.update(&self.identity_bytes());
     }
 
     pub fn host() -> Self {

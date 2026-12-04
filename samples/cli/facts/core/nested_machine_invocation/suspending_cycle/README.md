@@ -28,9 +28,10 @@ value traps.
 | Another machine | [source](other_machine/main.omg) | [missing marker](invalid_other_machine/main.omg) |
 | Target body | [source](target_body/main.omg) | [missing marker](invalid_target_body/main.omg) |
 
-Each twin removes only the `suspend` from the `fold -> sum` edge and rejects
-with ``call to `sum` has operational envelope `suspend` but acknowledges
-neither suspension nor blocking``. The field place checks canaries on both
+Each twin removes only the `suspends?` from the `fold -> sum` edge and rejects
+with ``call may suspend and requires a `suspends?` or `suspends`
+acknowledgement``. `main` and the target-body entries declare `suspends?`
+because they call `sum`, whose published envelope may suspend. The field place checks canaries on both
 sides of the round count; the target-body place selects `X86Cycle` or
 `ArmCycle` through Build, and each adds its own start tag (17 or 29).
 

@@ -41,6 +41,9 @@ The [typechecker regression](../../../tests/bootstrap/independent/kernel_typing.
 adds the complete typing module. Its [driver](../../../tests/fixtures/bootstrap/kernel_terms/pass/typing/main.omg)
 checks a constructor against its type and requires the unbound-variable error
 when inferring a variable in an empty context.
+The [inductive regression](../../../tests/bootstrap/independent/kernel_inductive.py)
+adds the complete inductive checker. Its [driver](../../../tests/fixtures/bootstrap/kernel_terms/pass/inductive/main.omg)
+checks the two-constructor Nat family and requires the empty block to fail.
 The [quotient regression](../../../tests/bootstrap/independent/kernel_quotient.py)
 constructs all twenty quotient declarations. It checks that each has a type and
 that exactly the seven axiom declarations omit a body.
@@ -135,10 +138,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,728,219 bytes with SHA-256
-`e6ced563e1cd8b37c0f210faa61aadcb17acd51c43c1db5627ca9e41d07e03e5`.
+The manifest materializes 1,740,169 bytes with SHA-256
+`b3634e627b63ebc5c5b6aaad61ba7b97973f4f5209557645f7d2b5b1c731d988`.
 The manifest itself is 10,563 bytes, SHA-256
-`13955df3a868943e9bf9d35892506d1f08ecbbba10a15003d35fc441af546e67`;
+`09d60aca1942994fc955c12b871d08aac6c7f34d293890ef75f11a72410ee7aa`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -168,11 +171,12 @@ Alpha emission. When that tree fills, it retries with file-local arenas and a
 shared declaration directory. For multi-file inputs of at least 256 KiB it can
 index each file first. It keeps that result when the counted expressions or
 path members exceed the pooled table's capacity. Otherwise it uses the ordinary
-pooled parse, including its usual diagnostic order. With file-local arenas,
-the first eight files can reuse their parsed bodies across
-checking and emission. Each load sees the current whole-program declaration
-headers. Later files and files using compacted parameter slots are parsed on
-demand. The compiler releases retained syntax on success and refusal. A single
+pooled parse, including its usual diagnostic order. If all files fit the
+eight retained slots, the first load assigns program-wide declaration ordinals
+to their indexed syntax. Expressions, type references and statement handles
+stay file-local. Larger source sets populate the same cache on demand for the
+first eight files. Each load sees the latest program-wide declaration headers.
+Later files and files using compacted parameter slots are parsed on demand. The compiler releases retained syntax on success and refusal. A single
 file retains its original resource diagnostic. Free machines may take or return by-value scalars, records or sums,
 and may contain nested states. A [returned shared slice](../../../tests/bootstrap/independent/returned_views.py)
 can borrow quoted image bytes or the signature’s single shared reference input.
@@ -1004,6 +1008,11 @@ separate the cast from the comparison. A leading lifetime list
 belongs to its named constructor. Both closers in `>>` keep their own positions
 in type syntax. Generic layout and substitution still require resolution.
 [Type syntax tests](../../../tests/bootstrap/interpreted/omega-parser/main.epsilon)
+
+Machine, state and trait signatures retain `suspends` and `suspends?` as
+distinct clauses. Scalar construction reports incomplete at an unsupported
+suspension clause. Opaque data such as `ReadyActivation` uses the ordinary
+ordered lifetime, type and const parameter list before its multiplicity.
 
 In `Supply::<Role>::profile::<Handler>(storage)`, the receiver is the
 applied type `Supply<Role>`. The call selects `profile` and owns the single

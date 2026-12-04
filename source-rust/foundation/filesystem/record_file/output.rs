@@ -4,7 +4,6 @@ use super::{
     CapabilityFile, RecordFileError, RecordFileLimits, RecordFileRoot, io_at, single_file_name,
     stage,
 };
-use sha2::{Digest, Sha256};
 use std::io::{Read, Seek};
 use std::path::Path;
 
@@ -38,7 +37,7 @@ fn file_digest(
     path: &Path,
 ) -> Result<[u8; 32], RecordFileError> {
     io_at(file.rewind(), path)?;
-    let mut hash = Sha256::new();
+    let mut hash = blake3::Hasher::new();
     let count = io_at(
         std::io::copy(&mut file.take(length.saturating_add(1)), &mut hash),
         path,

@@ -31,17 +31,15 @@ public boundary trait Writer {
     machine release(capacity: Capacity in Capacity::Available) reaches none crashes? Trap;
 }
 
-machine forward<'a>(pending: Pending<'a> in Pending::Retained) -> Pending<'a>
-ensures result in Pending::Retained { pending }
-machine relay<'a>(pending: Pending<'a> in Pending::Retained) -> Pending<'a>
-ensures result in Pending::Retained { forward(pending) }
+machine forward<'a>(pending: Pending<'a> in Pending::Retained) -> Pending<'a> in Pending::Retained { pending }
+machine relay<'a>(pending: Pending<'a> in Pending::Retained) -> Pending<'a> in Pending::Retained { forward(pending) }
 data Main {}
 machine main(main: @mutable Main) reaches Writer crashes? Trap {
     let capacity: Capacity in Capacity::Available = Writer::acquire() as +Capacity::Available;
     let mutable buffer: Buffer in Buffer::Owned = Buffer { value: 37 } as +Buffer::Owned;
     let original: u64 = buffer.value;
     let pending: Pending = Writer::register(capacity, @mutable buffer);
-    let routed: Pending in Pending::Retained = relay(pending);
+    let routed: Pending in Pending::Retained = relay(pending as +Pending::Retained);
     let mutable observed: u64 = 0;
     let returned: Capacity in Capacity::Available = Writer::complete(routed, @mutable observed) as +Capacity::Available;
     Writer::release(returned);

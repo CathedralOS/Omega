@@ -5,4 +5,4 @@ license.workspace = true
 version.workspace = true
 
 [dependencies]
-sha2 = "0.10.9"
+blake3 = "1.8.7"
