@@ -198,46 +198,60 @@ machine g1_direct_file_imports(
         && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm);
     let r_main: |psi|::PsiExecResult = |psi|::run_psi_module(@pm, 5000, @mutable st);
     let ok_main: bool = rt2_ok && r_main.outcome == |psi|::PSI_OUTCOME_RETURNED && r_main.exit_code == 0;
-
-    // Positive 2: direct execution of supplied callable (`select_read(cell, cell::Supplied)`) -> returns 9.
-    let sup: [u8; 762] = "m/value-cell.omgm/b.omgmain.omgpublic data A [copy] { value: i32; } machine read(value: A) -> i32 { value.value }use m/value-cell.omg as cell; public data B { value: |cell|::A; }use m/value-cell.omg as cell; use m/b.omg; data Read = machine(value: |cell|::A) -> i32 reaches none; data Reader [copy] { read: Read; } data cell { case Stored; case Supplied; } machine select_read(cell: Reader, kind: cell) -> Read { transition kind { cell::Stored -> |cell|::read, cell::Supplied -> cell.read } } machine supplied(value: |cell|::A) -> i32 { 9 } machine probe_supplied() -> i32 { let item: |b|::B = |b|::B { value: |cell|::A { value: 7 } }; let cell: Reader = Reader { read: supplied }; let alternate: Read = select_read(cell, cell::Supplied); alternate(item.value) }";
-    |arena|::reset_program(prog);
-    let sup_ok: bool = |index|::scan_file_append(@sup[..], 0, 16, 31, 82, ts, prog)
-        && |index|::scan_file_append(@sup[..], 16, 7, 113, 65, ts, prog)
-        && |index|::scan_file_append(@sup[..], 23, 8, 178, 584, ts, prog)
-        && compile_all_machines_to_psi(@sup[..], ts, prog, mono, ir, cs, @mutable pm);
-    let n_psup: [u8; 14] = "probe_supplied";
-    let psup_did: u64 = find_machine_lit(@sup[..], prog, 3, @n_psup[..]);
-    pm.entry_machine_id = psup_did;
-    let rt3_ok: bool = sup_ok && psup_did > 0
-        && |psi|::encode_psi_module(prog, @pm, @mutable buf)
-        && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm);
-    let r_sup: |psi|::PsiExecResult = |psi|::run_psi_module(@pm, 5000, @mutable st);
-    let ok_9: bool = rt3_ok && r_sup.outcome == |psi|::PSI_OUTCOME_RETURNED && r_sup.exit_code == 9;
-
-    // Negative 1: file-local imports — `m/b.omg` imports `m/value-cell.omg as cell`, `main.omg` does not -> MUST FAIL.
-    let neg_l: [u8; 253] = "m/value-cell.omgm/b.omgmain.omgpublic data A [copy] { value: i32; } machine read(value: A) -> i32 { value.value }use m/value-cell.omg as cell; public data B { value: |cell|::A; }use m/b.omg; machine main() -> i32 { |cell|::read(|cell|::A { value: 7 }) }";
-    |arena|::reset_program(prog);
-    let ok_neg_l: bool = |index|::scan_file_append(@neg_l[..], 0, 16, 31, 82, ts, prog)
-        && |index|::scan_file_append(@neg_l[..], 16, 7, 113, 65, ts, prog)
-        && |index|::scan_file_append(@neg_l[..], 23, 8, 178, 75, ts, prog)
-        && !compile_all_machines_to_psi(@neg_l[..], ts, prog, mono, ir, cs, @mutable pm);
-
-    // Negative 2: unqualified call to imported machine `read(...)` without `|cell|::` -> MUST FAIL.
-    let neg_u: [u8; 190] = "m/value-cell.omgmain.omgpublic data A [copy] { value: i32; } machine read(value: A) -> i32 { value.value }use m/value-cell.omg as cell; machine main() -> i32 { read(|cell|::A { value: 7 }) }";
-    |arena|::reset_program(prog);
-    let ok_neg_u: bool = |index|::scan_file_append(@neg_u[..], 0, 16, 24, 82, ts, prog)
-        && |index|::scan_file_append(@neg_u[..], 16, 8, 106, 84, ts, prog)
-        && !compile_all_machines_to_psi(@neg_u[..], ts, prog, mono, ir, cs, @mutable pm);
-
+    let b_res: u8 = g1_part_b(ts, prog, mono, ir, cs, @mutable pm, @mutable buf, @mutable st);
     transition {
         cdiag != 0 -> cdiag,
         !ok_7 -> 13,
         !ok_main -> 14,
-        !ok_9 -> 15,
-        !ok_neg_l -> 16,
-        !ok_neg_u -> 17,
-        _ -> 0
+        _ -> b_res
+    }
+    machine g1_part_b(
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena,
+        mono: @mutable |mono|::MonoTable,
+        ir: @mutable |fir|::FlatIR,
+        cs: @mutable |chk|::CheckState,
+        pm: @mutable |psi|::PsiModule,
+        buf: @mutable |psi|::PsiBuffer,
+        st: @mutable |psi|::PsiExecState
+    ) -> u8 terminates? {
+        // Positive 2: direct execution of supplied callable (`select_read(cell, cell::Supplied)`) -> returns 9.
+        let sup: [u8; 762] = "m/value-cell.omgm/b.omgmain.omgpublic data A [copy] { value: i32; } machine read(value: A) -> i32 { value.value }use m/value-cell.omg as cell; public data B { value: |cell|::A; }use m/value-cell.omg as cell; use m/b.omg; data Read = machine(value: |cell|::A) -> i32 reaches none; data Reader [copy] { read: Read; } data cell { case Stored; case Supplied; } machine select_read(cell: Reader, kind: cell) -> Read { transition kind { cell::Stored -> |cell|::read, cell::Supplied -> cell.read } } machine supplied(value: |cell|::A) -> i32 { 9 } machine probe_supplied() -> i32 { let item: |b|::B = |b|::B { value: |cell|::A { value: 7 } }; let cell: Reader = Reader { read: supplied }; let alternate: Read = select_read(cell, cell::Supplied); alternate(item.value) }";
+        |arena|::reset_program(prog);
+        let sup_ok: bool = |index|::scan_file_append(@sup[..], 0, 16, 31, 82, ts, prog)
+            && |index|::scan_file_append(@sup[..], 16, 7, 113, 65, ts, prog)
+            && |index|::scan_file_append(@sup[..], 23, 8, 178, 584, ts, prog)
+            && compile_all_machines_to_psi(@sup[..], ts, prog, mono, ir, cs, pm);
+        let n_psup: [u8; 14] = "probe_supplied";
+        let psup_did: u64 = find_machine_lit(@sup[..], prog, 3, @n_psup[..]);
+        pm.entry_machine_id = psup_did;
+        let rt3_ok: bool = sup_ok && psup_did > 0
+            && |psi|::encode_psi_module(prog, pm, buf)
+            && |psi|::decode_psi_module(buf, |psi|::PSI_MAX_BYTES, pm);
+        let r_sup: |psi|::PsiExecResult = |psi|::run_psi_module(pm, 5000, st);
+        let ok_9: bool = rt3_ok && r_sup.outcome == |psi|::PSI_OUTCOME_RETURNED && r_sup.exit_code == 9;
+
+        // Negative 1: file-local imports — `m/b.omg` imports `m/value-cell.omg as cell`, `main.omg` does not -> MUST FAIL.
+        let neg_l: [u8; 253] = "m/value-cell.omgm/b.omgmain.omgpublic data A [copy] { value: i32; } machine read(value: A) -> i32 { value.value }use m/value-cell.omg as cell; public data B { value: |cell|::A; }use m/b.omg; machine main() -> i32 { |cell|::read(|cell|::A { value: 7 }) }";
+        |arena|::reset_program(prog);
+        let ok_neg_l: bool = |index|::scan_file_append(@neg_l[..], 0, 16, 31, 82, ts, prog)
+            && |index|::scan_file_append(@neg_l[..], 16, 7, 113, 65, ts, prog)
+            && |index|::scan_file_append(@neg_l[..], 23, 8, 178, 75, ts, prog)
+            && !compile_all_machines_to_psi(@neg_l[..], ts, prog, mono, ir, cs, pm);
+
+        // Negative 2: unqualified call to imported machine `read(...)` without `|cell|::` -> MUST FAIL.
+        let neg_u: [u8; 190] = "m/value-cell.omgmain.omgpublic data A [copy] { value: i32; } machine read(value: A) -> i32 { value.value }use m/value-cell.omg as cell; machine main() -> i32 { read(|cell|::A { value: 7 }) }";
+        |arena|::reset_program(prog);
+        let ok_neg_u: bool = |index|::scan_file_append(@neg_u[..], 0, 16, 24, 82, ts, prog)
+            && |index|::scan_file_append(@neg_u[..], 16, 8, 106, 84, ts, prog)
+            && !compile_all_machines_to_psi(@neg_u[..], ts, prog, mono, ir, cs, pm);
+
+        transition {
+            !ok_9 -> 15,
+            !ok_neg_l -> 16,
+            !ok_neg_u -> 17,
+            _ -> 0
+        }
     }
 }
 
