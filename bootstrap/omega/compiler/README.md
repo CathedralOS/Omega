@@ -85,6 +85,15 @@ The Rust compiler's front end also separates tokenization, parsing and name
 resolution. Its later stages produce Psi. The Epsilon compiler's executable
 product is an Alpha tape. [Rust pipeline](../../../source-rust/subsystems/compiler/source-to-psi/pipeline)
 
+A parameter can borrow a whole scalar binding. Passing `@mutable value`
+to a parameter of type `@mutable u32` lends its storage to the callee.
+Reading or assigning `$parameter` uses that storage. The caller can reuse
+the binding when the call returns. A shared reborrow grants read access.
+A write through an exclusive call invalidates earlier facts about the
+same location. Projected scalar fields and packed array elements require
+additional checks for the owner's invariants and storage width.
+[Scalar borrow cases](../../../tests/fixtures/bootstrap/compiler_cases/scalar_reference_parameters)
+
 A domain declaration retains its carrier type, its declared name and any family
 indices. For `domain<T> View<T>::Ready<T, 7>`, the parser records `View<T>`
 as the carrier and the ordered arguments `T, 7` on `Ready`. File-qualified
@@ -187,10 +196,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,820,748 bytes with SHA-256
-`ac840ff5bf4d5228ae37c4cc62b50b7197c09e33aaacb02485322d43481cc229`.
+The manifest materializes 1,822,115 bytes with SHA-256
+`c2b7928eedc2d8c29ad729b0d244e3817a551b8018da1d20fd4d7478dc871590`.
 The manifest itself is 11,784 bytes, SHA-256
-`de8207e7f0641f70780f336104fc57de633acb74074261e0e4f63ecdf6a08b5d`;
+`48b6e1bf636eaa85c3980a6c50df45fb65e78a59dce2e986fd1a314953de401a`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.

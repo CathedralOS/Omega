@@ -1,0 +1,6 @@
+machine write(value: @u32) { $value = 42u32; }
+machine main() -> u8 {
+    let original: u32 = 7u32;
+    write(@original);
+    42
+}
