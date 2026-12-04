@@ -3,6 +3,7 @@ use crate::source_state::machine_declarations::MachinePositionIndex;
 use crate::source_state::type_parameters::TypeParameterIndex;
 use crate::source_state::{constant::ConstDeclaration, data, machine};
 use arena::{Handle, HandleSpan, OwnedIndex};
+use std::sync::{Arc, OnceLock};
 use symbols::SymbolHandle;
 
 pub(crate) mod operator_spellings {
@@ -589,12 +590,25 @@ pub(crate) mod tests {
         }
         program.roots.const_declarations = roster;
         program.seal_declaration_indexes();
+        let published = program.published_constants().unwrap();
+        assert!(published.by_symbol.get().is_none());
+        assert!(published.by_entry.get().is_none());
+        let mut edited_machine = program.clone();
+        edited_machine.tables.machines.get_mut(machine).symbol = replacement;
+        assert!(
+            edited_machine
+                .const_declaration_for_evaluation_entry(replacement)
+                .is_some()
+        );
+        assert!(published.by_entry.get().is_none());
         assert!(
             !program
                 .const_declaration_by_symbol(symbol)
                 .unwrap()
                 .is_public
         );
+        assert!(published.by_symbol.get().is_some());
+        assert!(published.by_entry.get().is_none());
         assert!(
             !program
                 .const_declaration_for_evaluation_entry(entry)
@@ -1221,37 +1235,24 @@ pub struct DomainCandidateIndex {
     pub by_relative: HashMap<Box<str>, Vec<u32>>,
 }
 
-/// Prepared when the stage publishes a frozen tree. A mutable projection can
-/// change the roster or replace its machines, so it verifies their identities.
+/// Frozen trees and their unchanged projections share each lookup table.
+/// Record the source identities at freeze and fill a table on its first read.
 struct PublishedConstantRows {
     roots: HandleSpan<ConstDeclaration>,
     declarations_revision: u64,
     machines_revision: u64,
-    by_symbol: SymbolRows<usize>,
-    by_entry: SymbolRows<usize>,
+    by_symbol: OnceLock<SymbolRows<usize>>,
+    by_entry: OnceLock<SymbolRows<usize>>,
 }
 
 impl PublishedConstantRows {
     fn from_program(program: &crate::TypedTrees) -> Self {
-        let declarations = program.const_declarations();
-        let mut symbols = Vec::with_capacity(declarations.len());
-        let mut entries = Vec::with_capacity(declarations.len());
-        for (position, declaration) in declarations.iter().enumerate() {
-            symbols.push((declaration.symbol, position));
-            if let Some(machine) = program
-                .tables
-                .machines
-                .try_get(declaration.evaluation_entry)
-            {
-                entries.push((machine.symbol, position));
-            }
-        }
         Self {
             roots: program.roots.const_declarations,
             declarations_revision: program.tables.const_declarations.revision(),
             machines_revision: program.tables.machines.revision(),
-            by_symbol: SymbolRows::new(symbols),
-            by_entry: SymbolRows::new(entries),
+            by_symbol: OnceLock::new(),
+            by_entry: OnceLock::new(),
         }
     }
 }
@@ -1259,7 +1260,7 @@ impl PublishedConstantRows {
 #[derive(Clone, Default, record_storage::Record)]
 pub struct DeclarationIndexes {
     #[record(skip)]
-    constants: Option<std::sync::Arc<PublishedConstantRows>>,
+    constants: Option<Arc<PublishedConstantRows>>,
     states: OwnedIndex<StatePositionIndex, (u64, u64, HandleSpan<machine::Machine>)>,
     pub(crate) state_declarations: OwnedIndex<StateDeclarationIndex, BindingScope>,
     data_members: OwnedIndex<DataMemberIndex, DataMemberScope>,
@@ -1295,9 +1296,8 @@ impl crate::source_state::TypedTrees {
         self.prepare_root_state_declarations();
         self.with_data_members(|_| ());
         self.with_data_definition_index(|_| ());
-        self.declaration_indexes.constants = Some(std::sync::Arc::new(
-            PublishedConstantRows::from_program(self),
-        ));
+        self.declaration_indexes.constants = (!self.roots.const_declarations.is_empty())
+            .then(|| Arc::new(PublishedConstantRows::from_program(self)));
         self.data_type_parameter_by_symbol(any_symbol);
         self.domain_position_by_symbol(any_symbol);
         self.with_call_target_index(|_| ());
@@ -1610,7 +1610,16 @@ impl crate::source_state::TypedTrees {
     pub fn const_declaration_by_symbol(&self, symbol: SymbolHandle) -> Option<&ConstDeclaration> {
         let declarations = self.const_declarations();
         if let Some(rows) = self.published_constants() {
-            return declarations.get(*rows.by_symbol.first(symbol)?);
+            let index = rows.by_symbol.get_or_init(|| {
+                SymbolRows::new(
+                    declarations
+                        .iter()
+                        .enumerate()
+                        .map(|(position, declaration)| (declaration.symbol, position))
+                        .collect(),
+                )
+            });
+            return declarations.get(*index.first(symbol)?);
         }
         declarations
             .iter()
@@ -1628,7 +1637,20 @@ impl crate::source_state::TypedTrees {
         if let Some(rows) = self.published_constants()
             && rows.machines_revision == self.tables.machines.revision()
         {
-            return declarations.get(*rows.by_entry.first(entry)?);
+            let index = rows.by_entry.get_or_init(|| {
+                SymbolRows::new(
+                    declarations
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(position, declaration)| {
+                            let machine =
+                                self.tables.machines.try_get(declaration.evaluation_entry)?;
+                            Some((machine.symbol, position))
+                        })
+                        .collect(),
+                )
+            });
+            return declarations.get(*index.first(entry)?);
         }
         declarations.iter().find(|declaration| {
             self.tables
