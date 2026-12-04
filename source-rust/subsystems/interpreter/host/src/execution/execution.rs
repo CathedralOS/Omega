@@ -24,6 +24,10 @@ pub use entry::{EstablishedEntry, establish as establish_host_entry, establish_p
 pub use host_imports::{HostContext, bind_numeric_import_slot};
 
 pub use host_imports::clock::{TerminalClockEnvironment, TerminalClockSnapshot};
+pub use host_imports::program_launch::{
+    DEFAULT_RUNTIME_PROGRAM_TIMEOUT_MS, MAX_RUNTIME_PROGRAM_TIMEOUT_MS, RuntimeProgramGrant,
+    RuntimeProgramLaunchTable, TerminalProgramLaunchDelegation,
+};
 
 #[derive(Clone, Copy, Default)]
 pub enum TerminalDomainExitDelegation {
@@ -117,6 +121,8 @@ pub struct TerminalRuntimeRequest<'program> {
     pub output_limits: Option<TerminalOutputLimits>,
     pub standard_input: Option<Box<dyn std::io::Read + Send + 'program>>, // Explicit finite replay stream; `None` supplies no stdin capability.
     pub clock: Option<TerminalClockEnvironment>,
+    pub program_launch: TerminalProgramLaunchDelegation,
+    pub guest_arguments: Vec<String>,
     /// `None` runs an artifact this host trusts; see [`TerminalRuntimeContainment`].
     pub containment: Option<TerminalRuntimeContainment<'program>>,
 }
@@ -311,6 +317,8 @@ pub(super) fn execute_installed(
         request.filesystem,
     )?
     .with_output_limits(request.output_limits)
+    .with_program_launch(request.program_launch)
+    .with_guest_arguments(request.guest_arguments)
     .with_allocation_account(request.containment.map(|containment| containment.account));
     let component_slots = component_products
         .iter()
@@ -698,6 +706,8 @@ mod containment_tests {
             output_limits: Some(LIMITS),
             standard_input: None,
             clock: None,
+            program_launch: TerminalProgramLaunchDelegation::Unprovided,
+            guest_arguments: Vec::new(),
             containment: Some(containment),
         }
     }

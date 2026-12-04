@@ -33,6 +33,7 @@ use reviewer::Reviewer;
 pub(crate) fn review_terminal_authority_closure(
     terminal_artifact_identity: [u8; 32],
     target_profile: target::TargetProfile,
+    engine: crate::ExecutionEngine,
     input: &crate::AdmissionSource<'_>,
     graph: reachability::AuthorityGraph<'_>,
     root_edges: reachability::ReachableAuthorityEdges,
@@ -47,6 +48,7 @@ pub(crate) fn review_terminal_authority_closure(
 ) -> Result<TerminalAuthorityClosureReviewReceipt, String> {
     let context = ReviewContext::new(
         target_profile,
+        engine,
         input,
         graph,
         selected,
