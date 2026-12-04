@@ -609,6 +609,13 @@ pub(crate) mod tests {
         );
         assert!(published.by_symbol.get().is_some());
         assert!(published.by_entry.get().is_none());
+        let next_generation =
+            SymbolHandle::from_parts(symbol.arena_index(), symbol.generation() + 1);
+        assert!(
+            program
+                .const_declaration_by_symbol(next_generation)
+                .is_none()
+        );
         assert!(
             !program
                 .const_declaration_for_evaluation_entry(entry)
@@ -1241,8 +1248,8 @@ struct PublishedConstantRows {
     roots: HandleSpan<ConstDeclaration>,
     declarations_revision: u64,
     machines_revision: u64,
-    by_symbol: OnceLock<SymbolRows<usize>>,
-    by_entry: OnceLock<SymbolRows<usize>>,
+    by_symbol: OnceLock<HashMap<SymbolHandle, usize>>,
+    by_entry: OnceLock<HashMap<SymbolHandle, usize>>,
 }
 
 impl PublishedConstantRows {
@@ -1254,6 +1261,17 @@ impl PublishedConstantRows {
             by_symbol: OnceLock::new(),
             by_entry: OnceLock::new(),
         }
+    }
+
+    fn first_positions(
+        rows: impl Iterator<Item = (SymbolHandle, usize)>,
+    ) -> HashMap<SymbolHandle, usize> {
+        let mut positions =
+            HashMap::with_capacity_and_hasher(rows.size_hint().0, Default::default());
+        for (symbol, position) in rows {
+            positions.entry(symbol).or_insert(position);
+        }
+        positions
     }
 }
 
@@ -1611,15 +1629,14 @@ impl crate::source_state::TypedTrees {
         let declarations = self.const_declarations();
         if let Some(rows) = self.published_constants() {
             let index = rows.by_symbol.get_or_init(|| {
-                SymbolRows::new(
+                PublishedConstantRows::first_positions(
                     declarations
                         .iter()
                         .enumerate()
-                        .map(|(position, declaration)| (declaration.symbol, position))
-                        .collect(),
+                        .map(|(position, declaration)| (declaration.symbol, position)),
                 )
             });
-            return declarations.get(*index.first(symbol)?);
+            return declarations.get(*index.get(&symbol)?);
         }
         declarations
             .iter()
@@ -1638,19 +1655,14 @@ impl crate::source_state::TypedTrees {
             && rows.machines_revision == self.tables.machines.revision()
         {
             let index = rows.by_entry.get_or_init(|| {
-                SymbolRows::new(
-                    declarations
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(position, declaration)| {
-                            let machine =
-                                self.tables.machines.try_get(declaration.evaluation_entry)?;
-                            Some((machine.symbol, position))
-                        })
-                        .collect(),
-                )
+                PublishedConstantRows::first_positions(declarations.iter().enumerate().filter_map(
+                    |(position, declaration)| {
+                        let machine = self.tables.machines.try_get(declaration.evaluation_entry)?;
+                        Some((machine.symbol, position))
+                    },
+                ))
             });
-            return declarations.get(*index.first(entry)?);
+            return declarations.get(*index.get(&entry)?);
         }
         declarations.iter().find(|declaration| {
             self.tables
