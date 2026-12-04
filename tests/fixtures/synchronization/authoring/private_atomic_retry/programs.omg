@@ -1,0 +1,124 @@
+use {omega}/language/core/process_authority.omg as process;
+use {system}/console.omg;
+
+public data Arguments [copy] { case None; case Flag; case FlagAndPrior; }
+public data Calls [copy] { case Simple; case Repeated; case ManyBorrows; case Nested; case Forwarded; }
+public data Release [copy] { case Main; case Held; case Success; case IfTrue; case IfFalse; case Resumed; }
+
+machine write(text: @[u8]) reaches |process|::StandardOutput {
+    |console|::Console::write(text);
+}
+
+machine acquire(arguments: Arguments, release: Release) reaches |process|::StandardOutput {
+    write("// This participant is the only writer. Releasing its flag allows its next acquisition to return.\n");
+    write("data Flag { held: AtomicU32; }\n\n");
+    write("machine acquire(flag: @Flag) terminates? {\n");
+    write("    let prior: u32 = flag.held.swap(1, ReceivePublish);\n");
+    write("    transition prior == 1 {\n        true -> acquire(flag),\n        _ -> acquired(");
+    match arguments {
+        Arguments::Flag -> { write("flag"); },
+        Arguments::FlagAndPrior -> { write("flag, prior"); },
+        _ -> {}
+    };
+    write(")\n    }\n    machine acquired(");
+    match arguments {
+        Arguments::Flag -> { write("flag: @Flag"); },
+        Arguments::FlagAndPrior -> { write("flag: @Flag, prior: u32"); },
+        _ -> {}
+    };
+    write(") {");
+    match release {
+        Release::Success -> { write(" flag.held.store(0, Publish); "); },
+        _ -> {}
+    };
+    write("}\n}\n\n");
+}
+
+machine call_name(levels: u64) requires levels <= 24 reaches |process|::StandardOutput terminates? {
+    transition levels {
+        0 -> write("acquire"),
+        _ -> named(levels)
+    }
+    machine named(levels: u64) requires levels > 0 && levels <= 24 terminates? {
+        write("take_");
+        let index: u64 = levels - 1;
+        match index >= 10 {
+            true -> { |console|::Console::write_byte((48 + index / 10) as i32); },
+            _ -> {}
+        };
+        |console|::Console::write_byte((48 + index % 10) as i32);
+    }
+}
+
+machine helpers(depth: u64, levels: u64, calls: Calls, release: Release)
+reaches |process|::StandardOutput terminates? {
+    transition depth < levels && depth < 24 {
+        true -> next(depth, levels, calls, release),
+        false -> {}
+    }
+    machine next(depth: u64, levels: u64, calls: Calls, release: Release)
+    requires depth < 24 terminates? {
+        write("machine ");
+        call_name(depth + 1);
+        write("(flag: @Flag) terminates? { ");
+        call_name(depth);
+        write("(flag);");
+        match {
+            release in Release::Resumed && depth == 5 -> { write(" flag.held.store(0, Publish);"); },
+            calls in Calls::Nested -> { write(" observe(flag);"); },
+            _ -> {}
+        };
+        write(" }\n");
+        transition { _ -> helpers(depth + 1, levels, calls, release) }
+    }
+}
+
+machine repeat(text: @[u8], count: u64) reaches |process|::StandardOutput terminates? {
+    transition count > 0 {
+        true -> next(text, count),
+        false -> {}
+    }
+    machine next(text: @[u8], count: u64) requires count > 0 terminates? {
+        write(text);
+        transition { _ -> repeat(text, count - 1) }
+    }
+}
+
+machine levels(calls: Calls) -> u64 ensures result <= 24 {
+    transition calls { Calls::Nested -> 11, Calls::Forwarded -> 24, _ -> 0 }
+}
+
+machine main_acquisition(count: u64) requires count <= 24 reaches |process|::StandardOutput terminates? {
+    write("    ");
+    call_name(count);
+    write("(@flag);\n");
+}
+
+public machine emit(arguments: Arguments, calls: Calls, release: Release)
+reaches |process|::StandardOutput terminates? {
+    acquire(arguments, release);
+    match calls {
+        Calls::ManyBorrows -> { write("machine observe(flag: @Flag) {}\n\n"); },
+        Calls::Nested -> { write("machine observe(flag: @Flag) {}\n"); },
+        _ -> {}
+    };
+    let depth: u64 = levels(calls);
+    helpers(0, depth, calls, release);
+    write("machine main() terminates? {\n    let mutable flag: Flag;\n");
+    match calls {
+        Calls::Repeated -> { repeat("    acquire(@flag);\n    flag.held.store(0, Publish);\n", 31); },
+        Calls::ManyBorrows -> { repeat("    observe(@flag);\n", 260); },
+        _ -> {}
+    };
+    main_acquisition(depth);
+    write("    ");
+    match release {
+        Release::Main -> { write("flag.held.store(0, Publish);"); },
+        Release::IfTrue -> { write("match true { true -> { flag.held.store(0, Publish); }, _ -> {} };"); },
+        Release::IfFalse -> { write("match false { true -> { flag.held.store(0, Publish); }, _ -> {} };"); },
+        _ -> {}
+    };
+    write("\n");
+    main_acquisition(depth);
+    write("}\n");
+}
