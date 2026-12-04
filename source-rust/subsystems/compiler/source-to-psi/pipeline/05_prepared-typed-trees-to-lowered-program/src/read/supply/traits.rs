@@ -420,7 +420,9 @@ impl<'program> Program<'program> {
             // the trait's own const/value parameters or rigid type-parameter
             // formals/results cannot be lowered uninstantiated here; its
             // concrete applied requirement instances carry the substituted
-            // contracts.
+            // contracts. The trait's own check form holds those type
+            // parameters rigid, so it reads the requirement there once and
+            // package review has the declaration to compare against.
             let has_const_parameters = parameters.iter().any(|parameter| {
                 matches!(
                     parameter.kind,
@@ -441,7 +443,8 @@ impl<'program> Program<'program> {
                 || (!declaration.lifetime_parameters.is_empty() && !has_const_parameters)
             {
                 Some(signature.symbol)
-            } else if ((has_const_parameters || formal_or_result_is_rigid) && has_clauses)
+            } else if (has_const_parameters && has_clauses)
+                || (formal_or_result_is_rigid && has_clauses && !(owns_binders && self.rigid))
                 || !declaration.lifetime_parameters.is_empty()
                 || (!owns_binders
                     && formals
@@ -518,6 +521,9 @@ impl<'program> Program<'program> {
                     context,
                     "an abstract content guarantee needs its applied declaration contract",
                 ));
+            }
+            if formal_or_result_is_rigid && has_clauses && owns_binders && self.rigid {
+                self.owned_schema_requirements.push(signature.symbol);
             }
             requirements.push(SourceSchemaRequirement {
                 instance: None,

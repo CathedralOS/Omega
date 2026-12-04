@@ -251,6 +251,7 @@ pub(in crate::planning::package_review) fn prepare(
             input.nominal(service.symbol)?,
             None,
             declarations,
+            false,
         )?;
         declared.push((rows.len(), method));
         rows.push(NativeDeclaration {
