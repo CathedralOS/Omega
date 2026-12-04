@@ -271,7 +271,7 @@ impl<'t> Program<'t> {
             must_block: source.block_modality.is_guaranteed(),
             must_crash: signature.operational.must_crash,
         };
-        signature.termination = self.requirement_termination(id, source)?;
+        signature.termination = self.requirement_termination(source);
         self.retain_signature_view(source);
         Ok(())
     }

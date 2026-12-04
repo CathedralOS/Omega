@@ -208,6 +208,16 @@ impl CallableNamespace {
                     })
                 }
             };
+            // A callable type's progress premises are its contract's
+            // (termination.md, "Opaque progress profiles").
+            let mut envelope = services.envelope(context, &contract.envelope)?;
+            progress_termination(
+                &header.parameter_order,
+                &header.structural_parameters,
+                &proof.termination_premises,
+                &mut envelope,
+            )
+            .map_err(refuse)?;
             catalog.contracts.push(TerminalCallableContract {
                 id,
                 identity: qualifications.identities.intern(&contract.identity),
@@ -227,7 +237,7 @@ impl CallableNamespace {
                 result_reference_regions: Vec::new(),
                 proof,
                 evidence_contract: Vec::new(),
-                envelope: services.envelope(context, &contract.envelope)?,
+                envelope,
             });
         }
         catalog.machine_envelopes = self
@@ -325,7 +335,22 @@ fn conditional_termination(
     let Some(contract) = module.machine(machine).map(|body| &body.contract) else {
         return Ok(());
     };
-    if contract.termination_premises.is_empty() {
+    progress_termination(
+        &contract.parameter_order,
+        &contract.structural_parameters,
+        &contract.termination_premises,
+        envelope,
+    )
+}
+
+/// Publish a contract's progress premises on its terminating envelope.
+fn progress_termination(
+    parameter_order: &[terminal_psi::BoundaryParameterKind],
+    structural_parameters: &[terminal_psi::StructuralParameterDeclaration],
+    termination_premises: &[terminal_psi::RuntimeDomainMembership],
+    envelope: &mut terminal_psi::TerminalCallableEnvelope,
+) -> Result<(), &'static str> {
+    if termination_premises.is_empty() {
         return Ok(());
     }
     let terminal_psi::TerminalCallableTermination::Terminates { premises } =
@@ -333,48 +358,10 @@ fn conditional_termination(
     else {
         return Ok(());
     };
-    premises.clear();
-    for row in &contract.termination_premises {
-        let terminal_psi::RuntimeDomainMembership::Structural {
-            root, path, domain, ..
-        } = row
-        else {
-            return Err("callable progress premise on a scalar subject");
-        };
-        let structural = contract
-            .structural_parameters
-            .iter()
-            .position(|formal| formal.place == *root)
-            .ok_or("callable progress premise names no structural formal")?;
-        let parameter = contract
-            .parameter_order
-            .iter()
-            .enumerate()
-            .filter(|(_, kind)| **kind == terminal_psi::BoundaryParameterKind::Structural)
-            .nth(structural)
-            .map(|(position, _)| position)
-            .and_then(|position| u32::try_from(position).ok())
-            .ok_or("callable progress premise lost its formal position")?;
-        let path = path
-            .iter()
-            .map(|step| match step {
-                semantic_vocabulary::CanonicalStructuralPathSegment::Referent => {
-                    Ok(terminal_psi::StructuralPathSegment::Referent)
-                }
-                semantic_vocabulary::CanonicalStructuralPathSegment::FixedIndex(index) => {
-                    Ok(terminal_psi::StructuralPathSegment::FixedIndex(*index))
-                }
-                _ => Err("callable progress premise on a projected field"),
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let premise = terminal_psi::TerminalCallableTerminationPremise {
-            parameter,
-            path,
-            domain: *domain,
-        };
-        if !premises.contains(&premise) {
-            premises.push(premise);
-        }
-    }
+    *premises = terminal_semantics::callable_envelopes::contract_progress_premises(
+        parameter_order,
+        structural_parameters,
+        termination_premises,
+    )?;
     Ok(())
 }

@@ -33,6 +33,27 @@ fn operational(envelope: &StaticCallableEnvelope) -> CallableOperationalView<'_>
         termination: &envelope.termination,
     }
 }
+/// A required termination guarantee with the progress premises its applied
+/// contract publishes.
+fn required_progress(
+    termination: &terminal_psi::TerminalCallableTermination,
+    header: &CallableHeader,
+) -> Result<terminal_psi::TerminalCallableTermination, &'static str> {
+    let terminal_psi::TerminalCallableTermination::Terminates { premises } = termination else {
+        return Ok(termination.clone());
+    };
+    let mut premises = premises.clone();
+    for premise in terminal_semantics::callable_envelopes::contract_progress_premises(
+        &header.parameter_order,
+        &header.structural_parameters,
+        &header.proof.termination_premises,
+    )? {
+        if !premises.contains(&premise) {
+            premises.push(premise);
+        }
+    }
+    Ok(terminal_psi::TerminalCallableTermination::Terminates { premises })
+}
 /// The contract view refinement compares, for a required or supplied header.
 pub(crate) fn view(header: &CallableHeader) -> CallableContractView<'_> {
     CallableContractView {
@@ -868,10 +889,21 @@ pub(crate) fn admit(elaboration: &Elaboration) -> Checked<()> {
                 )
             }
         };
-        callable_operational_refines(operational(&question.envelope), operations)
-            .map_err(|detail| Refusal::at(RefusalReason::Conflict, site, detail))?;
         let header = captured::checking_header(elaboration, question, supplied)?;
         let header = forwarded_binder_header(elaboration, question, index, header);
+        // A requirement's progress premises are its contract's
+        // `termination_premises` (termination.md, "Opaque progress
+        // profiles"); a selection may need only premises it publishes.
+        let required_termination = required_progress(&question.envelope.termination, &header)
+            .map_err(|detail| fault(site, detail))?;
+        callable_operational_refines(
+            CallableOperationalView {
+                termination: &required_termination,
+                ..operational(&question.envelope)
+            },
+            operations,
+        )
+        .map_err(|detail| Refusal::at(RefusalReason::Conflict, site, detail))?;
         let required = view(&header);
         let context =
             contract_refinement_context(required).map_err(|detail| fault(site, detail))?;
