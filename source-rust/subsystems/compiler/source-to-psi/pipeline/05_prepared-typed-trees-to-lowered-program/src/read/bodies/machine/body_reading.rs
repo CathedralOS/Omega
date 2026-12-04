@@ -40,6 +40,15 @@ impl<'t> Program<'t> {
             });
         }
         let (machine, state) = self.declaration(id, symbol)?;
+        // An admission claim has no statement to read: the signature states
+        // its `ensures` as an assumed law.
+        if self.mathematical && self.is_admission_claim(machine.symbol) {
+            return Ok(Body {
+                assembly_target_requirement: Default::default(),
+                slots: signature.parameters,
+                statements: Vec::new(),
+            });
+        }
         // A theorem over indexed data is an induction over its evidence,
         // read from its own body and not lowered (`families`).
         if self.mathematical && self.is_family_theorem(machine) {

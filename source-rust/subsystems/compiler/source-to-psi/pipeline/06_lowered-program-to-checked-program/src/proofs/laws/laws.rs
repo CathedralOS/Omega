@@ -126,6 +126,12 @@ fn judge_laws(
     let mut judged = Vec::with_capacity(laws.len());
     let mut unproved = Vec::new();
     for law in &laws {
+        // An admission claim has no proof to check. Its statement stays the
+        // kernel assumption the signature declares, and the certificate of
+        // every law that cites it carries that assumption in its closure.
+        if matches!(law.proof, LawProof::Assumed) {
+            continue;
+        }
         let proved = match &law.proof {
             LawProof::Family {
                 family,
