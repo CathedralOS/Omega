@@ -1,9 +1,9 @@
 # Package inspection
 
 `omega packages audit [--project <dir>] [--target <name>]... [--details] [--offline] [--build-input <path>]... [--optional-build-input <path>]...`
-shows the project graph, exact source pins, and the compiler's API and
-authority findings beside the lock's accepted policy.
-It does not accept changes, certify an audit or publish native artifacts.
+reports the project dependency graph, exact source pins, and compiler API and
+permission findings alongside the lock's accepted policy. It never accepts
+changes, certifies an audit, or publishes native artifacts.
 
 ```text
 inspect_packages/
@@ -15,64 +15,60 @@ inspect_packages/
     └── policy/callables.rs  callable reach, invocation, and checked behavior
 ```
 
-The [inspection transaction](inspect_packages.rs) takes the project Build session
-from its caller. The caller runs shared source Builds and requests each target's
-review in order. Each selected source Build runs once, before any target's
-review; review passes read its kept result and request no new execution or
-grants. It uses the same source resolver and review
-executor as install/update. Inspection finishes every admitted target in
-order and rechecks the original project files before returning the report. A
-failed target reports unavailable findings without hiding later targets; a
-reporting failure stops further work.
+The [inspection transaction](inspect_packages.rs) takes a project Build session
+from its caller, which runs shared source Builds and requests each target's
+review in order. Each selected source Build runs once before target reviews;
+review passes reuse that result without extra execution or grants. Inspection
+shares the source resolver and review executor with install/update, finishes
+every requested target in order, and rechecks the original project files before
+returning. A failed target reports unavailable findings without hiding later
+targets, while a reporting error stops further work.
 
-With a lock, dependency requests and content stay pinned. Git may fetch a
-missing exact accepted commit but never refreshes its branch or tag. The
-project root stays editable, as in ordinary compilation. Without a lock,
-inspection resolves the written graph and checks it as unaccepted source; it
-does not create a lock.
+With a lock, dependency requests and content stay pinned: Git may fetch a
+missing recorded commit, but never refreshes branches or tags. The project root
+stays editable, matching ordinary compilation. Without a lock, inspection
+resolves the written graph and checks it as unaccepted source without creating a
+lock.
 
-`--build-input <path>` and `--optional-build-input <path>` choose the root's
-fixed input files, with compilation's canonical relative paths and capture
-checks. A directory includes its subtree; include every
-root source file that checking reads. Repeat a flag for each entry. The set
-applies to every requested target and both binding-discovery and final
-review passes; dependencies keep their own package inputs. A missing required
-entry reports unavailable analysis, not an empty policy or a wider fallback.
-Give audit and compilation the same set. Inspection still cannot accept a
-policy change, supply restricted host grants or publish staged outputs.
+`--build-input <path>` and `--optional-build-input <path>` select the root's
+fixed input files using compilation's relative paths and capture checks. A
+directory includes its subtree; list every root source file checking reads,
+repeating flags as needed. The set applies to all requested targets and both
+discovery and review passes, while dependencies keep their own inputs. A missing
+required entry reports unavailable analysis rather than an empty policy or wider
+fallback. Pass audit and compilation the same set. Inspection cannot accept
+policy changes, grant restricted host access, or publish staged outputs.
 
-`--offline` uses cached exact accepted Git pins and allows local source work.
-Missing cached content reports fresh analysis unavailable, without network
-access or lock changes. Without a lock, any Git request needs
-an online resolution first; a cached branch name is not an accepted exact pin.
+`--offline` uses cached accepted Git pins and allows local sources. Missing
+cached content reports unavailable fresh analysis without network access or lock
+edits. Without a lock, any Git dependency requires online resolution first; a
+cached branch name is not an accepted exact pin.
 
-Without `--target`, inspection covers every accepted target, or the host
-target without a lock. A requested target that an existing lock lacks
-is rejected before acquisition; review a new target with
+Without `--target`, inspection covers all accepted lock targets, or the host
+target when no lock exists. Requesting a target absent from an existing lock
+fails before acquisition; add new targets with
 `omega packages update --target <name>`.
 
-Default output summarizes callable reach, authority and assumptions.
-`--details` adds the complete fresh normalized policy. The lock stores only
-compact risk-bearing acceptance rows, not a past API or representation
-snapshot. The comparison checks those rows against the fresh report's risk
-rows, not the whole report. Accepted policy keeps its recorded meaning even
-when source cannot be refetched or checked; such a target reports `fresh-analysis unavailable`, not
-empty capabilities. Different packages with the same name keep their
-source-qualified identities, graph edges and aliases. Fresh reports include
-root-to-package dependency paths.
+Default output summarizes callable reach, permissions, and assumptions;
+`--details` adds the full fresh normalized policy. The lock keeps only compact
+risk-bearing rows, not past API or representation snapshots, so comparison
+matches those rows against the fresh report's risk rows. Accepted policy keeps
+its recorded meaning even when source cannot be fetched or checked, reporting
+`fresh-analysis unavailable` rather than empty capabilities. Distinct packages
+with the same name keep separate source-qualified identities, edges, and
+aliases, and fresh reports show root-to-package dependency paths.
 
 Exit status:
 
-- `0`: selected targets checked; no policy decisions are required.
+- `0`: selected targets checked; no policy decisions needed.
 - `1`: inspection or fresh checking unavailable.
 - `64`: invalid command arguments.
-- `3`: checking completed, but policy changes require review through install/update.
+- `3`: checking finished, but policy changes need review via install/update.
 
-Inspection holds the project transaction lock while it loads and checks
-accepted state. An unfinished publication must be recovered by an ordinary
-package operation first; inspection never completes that write. Pending review
-proposals and editable review files are left alone. Builds still run through
-the scoped evaluator and may write throwaway diagnostics in private staging
-under `build/package-manager/`, deleted on return; inspection is not
-parse-only. The full multi-target report is capped at 64 MiB,
-and strings taken from source stay escaped data.
+Inspection holds the project transaction lock while loading and checking
+accepted state. An ordinary package command must recover any interrupted
+publication first; inspection never finishes that write and leaves pending
+proposals and review files untouched. Builds still run through the scoped
+evaluator and may write disposable diagnostics under `build/package-manager/`,
+which are deleted on return; inspection is not parse-only. Multi-target reports
+are capped at 64 MiB, with source strings kept escaped.

@@ -7,9 +7,9 @@ use representation.omg;
 // Build selects the registrar and callback slot; the compiler checks their
 // exact contracts before publishing the interrupt table.
 
-// The selected provider defines the opaque acknowledgement's bytes. The fields
-// report its exact installed occurrence and live debt; constructing this plain
-// record never constructs an InterruptAcknowledgement or grants Pending.
+// Concrete memory layout for `InterruptAcknowledgement` used by the static
+// interrupt provider. Constructing this record directly does not produce an
+// `InterruptAcknowledgement` or grant `Pending`.
 public data StaticInterruptAcknowledgementCarrier {
     installed_root: u64;
     provider_execution: u64;
@@ -20,13 +20,10 @@ public data StaticInterruptAcknowledgementCarrier {
 public StaticInterruptAcknowledgementRepresentation satisfies
     |representation|::OpaqueRepresentation<|interrupt|::InterruptAcknowledgement, StaticInterruptAcknowledgementCarrier> {}
 
-// The caller supplies an ordinary Boolean function for table policy. Its exact
-// invocation must be admitted as a logical denotation; a pure-looking signature
-// alone is insufficient. A true result establishes that exact policy
-// on the current table; publication separately checks materialization and roots.
-// Rejection returns a policy-justified false without publishing or entering Work.
-// The caller chooses whether refusal is fatal; validation permits no crash route
-// and makes no termination promise.
+// Caller-supplied predicate that `validate` proves on the interrupt table
+// before installation. Returning `true` certifies the policy on `table` before
+// the table is published; returning `false` aborts installation without
+// entering `Work`. Validation cannot crash and does not have to terminate.
 public data StaticInterruptTablePredicate<Table> = machine(accepted: bool, table: @Table) -> bool reaches none;
 
 public boundary trait StaticInterruptTableValidation<Table, const Valid: StaticInterruptTablePredicate<Table>>
@@ -37,10 +34,9 @@ public boundary trait StaticInterruptTableValidation<Table, const Valid: StaticI
     ensures Valid(result, table);
 }
 
-// Ordinary work runs inside the installation's retained backing loans.
-// Work starts with maskable interrupts disabled and may either stay masked
-// (contributing no InterruptControl reach) or explicitly enable interrupts
-// after publication when it holds controller authority for the current CPU.
+// Non-returning work routine entered after the interrupt table is installed,
+// keeping the table, stacks, and `context` alive. Starts with maskable
+// interrupts disabled and may keep them masked or enable them explicitly.
 public boundary trait StaticInterruptWork<Context> {
     machine run(context: @Context) -> |never|::Never
     reaches <= |assembly|::MachineControl + |assembly|::PortIo + |assembly|::InterruptControl
@@ -48,16 +44,16 @@ public boundary trait StaticInterruptWork<Context> {
     terminates?;
 }
 
-// A stack view includes only usable words. Guards stay outside this exclusive
-// loan. The installed scope retains both the view and its original backing.
+// Usable words of one interrupt stack (excluding guard pages), kept alive
+// for the lifetime of the installed interrupt scope.
 public data StaticInterruptStack<'stack> {
     words: @'stack mutable [u64];
     ist: u8;
 }
 
-// Physical CPU arrival is independent of the semantic acknowledgement. Every
-// present gate has one row. The x86 provider verifies the declared shape for
-// the admitted delivery profile before making any gate reachable.
+// CPU stack-frame shape pushed on interrupt entry. The x86 provider checks
+// that each declared vector matches the target's delivery profile before
+// enabling the gate.
 public data StaticInterruptFrame [copy] {
     case NoErrorCode;
     case ErrorCode;
@@ -70,10 +66,9 @@ public data StaticInterruptArrival {
     frame: StaticInterruptFrame;
 }
 
-// The runtime provider owns physical arrival failures before semantic entry.
-// Exhaustion refuses here before a new Pending occurrence is introduced. This
-// requirement supplies no second Calling policy: installation consumes the
-// exact slot's selected plan for its adapter and semantic continuation.
+// Low-level x86 interrupt entry trait. The provider checks invocation limits
+// here before minting a new `Pending` acknowledgement and entering the
+// handler.
 public boundary trait X86StaticInterruptArrival {
     machine enter() reaches <= |assembly|::MachineControl + |assembly|::PortIo crashes? Trap;
 }
@@ -81,15 +76,14 @@ public boundary trait X86StaticInterruptArrival {
 // This namespace names the x86-64 implementation, not an owned context value.
 public data X86StaticInterruptScope {}
 
-// The first two authored static operands are sealed metadata: the complete
-// registrar requirement application and the timer's exact PrivateCallbackSlot.
-// They are not executable machine parameters of this declaration. The registrar
-// application retains all callback binders, including fatal roots. Its table
-// parameter and this table argument must denote the same occurrence.
+// Validates `table`, installs the x86-64 interrupt table, and enters `Work`.
+// The compiler binds the registrar and callback slot metadata at the call
+// site, verifying they refer to the same `table`.
 //
-// False means no table was published. After successful publication, Work never
-// returns, so all backing loans remain live until shutdown. Exhausting the
-// provider's fresh invocation sequence traps before an identity could repeat.
+// Returns `false` if validation fails without installing the table. Once
+// installed, `Work` never returns, keeping all borrowed tables, stacks, and
+// `context` alive until shutdown. Exhausting invocation IDs traps before
+// wrapping.
 public boundary machine X86StaticInterruptScope::run<
     Table, Context, const Valid: StaticInterruptTablePredicate<Table>,
     const Validate: StaticInterruptTableValidation<Table, Valid>::validate,
@@ -111,20 +105,16 @@ crashes? Trap
 terminates?
 ensures result == false;
 
-// This explicit provider view borrows the context kept by the acknowledgement's
-// installation. The complete applied contract establishes its backing; lifetime
-// spelling alone does not. Installation rejects incompatible Context, root or
-// completion uses before publication. Pending plus the retained exact installed
-// occurrence establishes the live invocation; these helpers add no reachable
-// runtime failure to the semantic handler.
+// Borrows the shared `Context` installed with the active interrupt table for
+// the duration of this `Pending` acknowledgement. Installation verifies
+// `Context` compatibility up front, so this lookup cannot fail at runtime.
 public boundary machine view_static_interrupt_context<'arrival, Context>(
     acknowledgement: @'arrival |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
 ) -> @'arrival Context
 reaches none;
 
-// This private permit keeps completion tied to one active invocation across the
-// ordinary controller body. Neither it nor its opaque acknowledgement is a
-// source-level constructor for Pending.
+// Internal linear token tying `complete_installed_interrupt` to one active
+// interrupt invocation while the controller's `Completion` machine runs.
 public boundary data StaticInterruptCompletionPermit [linear];
 public data StaticInterruptCompletionPermitCarrier {
     installed_root: u64;
@@ -145,8 +135,8 @@ boundary machine finish_static_interrupt_completion(
     permit: StaticInterruptCompletionPermit
 ) reaches none;
 
-// Authenticate the selected controller operation, run it, then commit this debt
-// as complete. A failed or nonreturning controller body cannot authorize IRET.
+// Runs `Completion` for `acknowledgement` and marks the interrupt complete.
+// If `Completion` traps or does not return, the interrupt is not marked done.
 public machine complete_installed_interrupt<
     const Completion: |interrupt|::InterruptAcknowledgementCompletion::complete
 >(

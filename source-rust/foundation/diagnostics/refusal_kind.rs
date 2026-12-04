@@ -23,7 +23,7 @@ pub enum RefusalKind {
 }
 
 impl RefusalKind {
-    /// Stable machine-readable identifier for this refusal kind.
+    /// Machine-readable ID for this refusal kind.
     pub const fn identity(self) -> &'static str {
         match self {
             Self::Lex(kind) => kind.identity(),
@@ -148,7 +148,7 @@ pub enum LexRefusalKind {
 }
 
 impl LexRefusalKind {
-    /// Stable machine-readable identifier for this lexical refusal kind.
+    /// Machine-readable ID for this lexical refusal kind.
     pub const fn identity(self) -> &'static str {
         match self {
             Self::OutsideLexicalProfile => "lex:outside_lexical_profile",
@@ -169,7 +169,7 @@ pub enum ParseRefusalKind {
     UnexpectedToken,
     /// The source ended before the current construct completed.
     UnexpectedEnd,
-    /// A retired surface syntax form was used where its replacement is required.
+    /// The source used a retired syntax form instead of its replacement.
     RetiredSyntax,
     /// Two arms of a `match` or `transition` were written without `,` between them.
     MissingArmComma,
@@ -198,7 +198,7 @@ pub enum ParseRefusalKind {
 }
 
 impl ParseRefusalKind {
-    /// Stable machine-readable identifier for this parse refusal kind.
+    /// Machine-readable ID for this parse refusal kind.
     pub const fn identity(self) -> &'static str {
         match self {
             Self::UnexpectedToken => "parse:unexpected_token",
@@ -250,7 +250,7 @@ pub enum ResolutionRefusalKind {
     UnsupportedAssemblyAddressing,
     /// An assembly instruction had missing, extra, or invalid operands or incompatible target applicability.
     InvalidAssemblyOperand,
-    /// An assembly `clobbers` clause did not exactly match the realized instruction clobbers.
+    /// An assembly `clobbers` clause did not match the instruction's actual clobbers.
     InvalidAssemblyClobber,
     /// An assembly block violated control-flow, label, adjacent transition, or fallthrough `ensures` rules.
     InvalidAssemblyControlFlow,
@@ -260,7 +260,7 @@ pub enum ResolutionRefusalKind {
     PackageArgumentCountMismatch,
     /// A nested data path supplied the wrong number of type or lifetime arguments on a path member.
     NestedDataArgumentMismatch,
-    /// A domain alias or field domain qualification did not name its carrier type binder.
+    /// A domain alias or field domain qualification did not name its base type binder.
     InvalidDomainCarrier,
     /// A user operator binding over primitive operands attempted to join a core-only primitive operator family.
     PrimitiveOperatorFamilyReserved,
@@ -286,7 +286,7 @@ pub enum ResolutionRefusalKind {
     InvalidRootBinding,
     /// A computed measure lacked its single subject parameter or result type.
     InvalidComputedMeasure,
-    /// A constant initializer, constructor, or receiving generic argument conflicted with its declared or receiving carrier.
+    /// A constant initializer, constructor, or generic argument conflicted with its declared or target type.
     ConstantCarrierMismatch,
     /// A scalar, constrained, array, or nominal constant initializer failed evaluation or normalization.
     ConstantEvaluationInvalid,
@@ -294,7 +294,7 @@ pub enum ResolutionRefusalKind {
     DuplicateConstantDeclaration,
     /// A constant reference selected a private declaration in another package.
     PrivateConstantAccess,
-    /// A constant use, normalized argument, or receiving slot lost or drifted from its selected declaration or canonical value.
+    /// A constant use, normalized argument, or target slot lost or diverged from its declaration or canonical value.
     ConstantCustodyInvalid,
     /// A nominal or scoped callable type or signature binder had invalid trait, lifetime, or member arguments.
     CallableTypeInvalid,
@@ -302,9 +302,9 @@ pub enum ResolutionRefusalKind {
     AmbiguousTypePathOwner,
     /// A transparent type alias had an undeclared lifetime, missing body, arity mismatch, cycle, or unsupported operand.
     TypeAliasExpansionInvalid,
-    /// A generic data or indexed domain const argument failed carrier, kind, range, or evaluation validation.
+    /// A generic data or indexed domain const argument failed type, kind, range, or evaluation checks.
     InvalidConstGenericArgument,
-    /// An indexed domain declaration had an invalid carrier, index parameter kind or order, arity, or duplicate family.
+    /// An indexed domain declaration had an invalid base type, index parameter kind or order, arity, or duplicate family.
     InvalidIndexedDomainHeader,
     /// A width-indexed integer type application (`i<W>`, `u<W>`) had invalid width arguments.
     InvalidIntegerWidthApplication,
@@ -349,7 +349,7 @@ pub enum ResolutionRefusalKind {
 }
 
 impl ResolutionRefusalKind {
-    /// Stable machine-readable identifier for this resolution refusal kind.
+    /// Machine-readable ID for this resolution refusal kind.
     pub const fn identity(self) -> &'static str {
         match self {
             Self::DuplicateParameter => "resolution:duplicate_parameter",
@@ -466,21 +466,21 @@ pub enum TypingRefusalKind {
     InvalidMachineParameterContract,
     /// An installed static interrupt call lacked or violated its registrar/timer slot requirements.
     InvalidInstalledInterrupt,
-    /// A const generic argument violated its declared carrier, static value requirement, or custody.
+    /// A const generic argument broke its declared type, static value rule, or ownership tracking.
     InvalidConstArgument,
     /// A width-indexed integer type used a runtime value instead of a static width.
     NonStaticIntegerWidth,
-    /// A package field had a witness-dependent inline layout, unsized element, or calling convention.
+    /// A package field had a hidden-type-dependent inline layout, unsized element, or calling convention.
     PackageFieldLayoutDependent,
     /// A package field owned hidden state without declaring the package `[linear]`.
     PackageFieldRequiresLinearity,
     /// A package literal lacked its declaration, public arguments, valid field ownership, or substitution.
     PackageConstructionInvalid,
-    /// A package literal did not determine one of its hidden `some` type witnesses.
+    /// A package literal did not determine one of its hidden `some` types.
     PackageWitnessUndetermined,
-    /// A package literal selected an unsized witness type.
+    /// A package literal selected an unsized hidden type.
     PackageWitnessUnsized,
-    /// Constructor or call operands inferred conflicting generic or witness arguments.
+    /// Constructor or call operands inferred conflicting generic or hidden-type arguments.
     ConflictingGenericArguments,
     /// Constructor or borrow type inference encountered a cyclic expression or invalid lifetime/callable contract.
     ConstructorInferenceInvalid,
@@ -488,9 +488,9 @@ pub enum TypingRefusalKind {
     CallOverloadAmbiguous,
     /// Opening or projecting a package value encountered conflicting openings, invalid receiver/field, or a cycle.
     PackageOpeningInvalid,
-    /// A package witness escaped through a return type, returned value, block result, local erasure, or external assignment.
+    /// A package's hidden type escaped through a return type, returned value, block result, local erasure, or external assignment.
     PackageWitnessEscape,
-    /// A dependent package field update did not preserve the package's current witness.
+    /// A dependent package field update did not preserve the package's current hidden type.
     PackageDependentFieldMismatch,
     /// Replacing a whole package invalidated a live dependent projection.
     PackageOpeningInvalidated,
@@ -522,13 +522,13 @@ pub enum TypingRefusalKind {
     DomainAmbiguous,
     /// A domain family or alias received the wrong number of index arguments.
     DomainIndexArityMismatch,
-    /// No visible domain accepted the carrier's qualifications, or the selected domain did not qualify the carrier.
+    /// No visible domain accepted the base type's qualifications, or the selected domain did not qualify it.
     DomainCarrierIncompatible,
     /// A domain alias expanded cyclically.
     DomainAliasCycle,
-    /// A domain alias had no constituents or lost a member's carrier, application, or declaration.
+    /// A domain alias had no constituents or lost a member's base type, application, or declaration.
     DomainAliasInvalid,
-    /// A domain membership contract or expression had conflicting carrier contexts, no carrier owner, or lost its declaration or fact custody.
+    /// A domain membership contract or expression had conflicting base-type contexts, no owner, or lost its declaration or fact tracking.
     DomainMembershipInvalid,
     /// A conformance targeted a transparent trait refinement instead of a base trait.
     RefinementCannotBeImplemented,
@@ -540,7 +540,7 @@ pub enum TypingRefusalKind {
     TypeAliasApplicationInvalid,
     /// A generic data application failed its type, lifetime, or conformance argument requirements.
     DataApplicationInvalid,
-    /// A machine declaration lost its entry state, generic derivation, inherited parameter, `satisfies` custody, or invocation parameter limit.
+    /// A machine declaration lost its entry state, generic derivation, inherited parameter, `satisfies` binding, or parameter limit.
     MachineDeclarationInvalid,
     /// A progress premise did not name an identity-preserving parameter or field path, or lost its matching parameter position.
     ProgressPremiseInvalid,
@@ -566,7 +566,7 @@ pub enum TypingRefusalKind {
     LocalTypeBindingInvalid,
     /// A proof-only proposition or `F::ensures(...)` relation appeared in an executable position or lacked a valid callback binder.
     ProofOnlyInRuntimePosition,
-    /// A Build selection, Product query, or test-group application had invalid operands, boundary requirement, unsafe atom, or protocol custody.
+    /// A Build selection, Product query, or test-group call had invalid operands, boundary requirement, unsafe atom, or protocol tracking.
     BuildSelectionInvalid,
     /// Typing could not retain, verify, or finalize an authored declaration, call, member, type-reference, or static-argument selection.
     AuthoredSelectionCustodyInvalid,
@@ -578,7 +578,7 @@ pub enum TypingRefusalKind {
     NoProductRoute,
     /// An internal typing table, inventory, type-reference origin, or lowering invariant failed.
     TypingStateDefect,
-    /// A suffixed integer literal fell outside its explicit carrier type's range.
+    /// A suffixed integer literal fell outside its explicit integer type's range.
     IntegerLiteralOutOfRange,
     /// A suffixed arithmetic policy operator appeared outside executable machine code, contracts, and mathematical definitions.
     PolicyOperatorPositionUnsupported,
@@ -586,7 +586,7 @@ pub enum TypingRefusalKind {
     QuotientOperationInvalid,
     /// A `size_of`, `align_of`, `code_layout`, or `layout_plan_place_private` query had invalid operands or lost core declarations.
     LayoutQueryInvalid,
-    /// A late-selected receiver method retained an undischarged structural type equation.
+    /// A late-selected receiver method left an unsolved structural type equation.
     LateSelectedMethodEquationUnsolved,
     /// A collection projection named a member the collection does not declare.
     CollectionMemberNotFound,
@@ -602,9 +602,9 @@ pub enum TypingRefusalKind {
     DomainIndexTypeMismatch,
     /// An indexed domain const argument did not resolve to any declaration.
     DomainIndexUnresolved,
-    /// A sealed compiler primitive lacked exact declaration custody or drifted from its required signature or contract.
+    /// A sealed compiler primitive lost its exact declaration link or diverged from its required signature or contract.
     SealedCompilerPrimitiveInvalid,
-    /// A compiler-owned native binding locator vocabulary, carrier shape, or byte-width application failed validation.
+    /// A compiler-owned native binding locator, base-type shape, or byte-width application failed validation.
     NativeLocatorInvalid,
     /// A prepared service catalog or provider inventory was queried against another source snapshot or dependency scope.
     ServiceCatalogOwnerMismatch,
@@ -621,7 +621,7 @@ pub enum TypingRefusalKind {
 }
 
 impl TypingRefusalKind {
-    /// Stable machine-readable identifier for this typing refusal kind.
+    /// Machine-readable ID for this typing refusal kind.
     pub const fn identity(self) -> &'static str {
         match self {
             Self::PatternFieldNotFound => "typing:pattern_field_not_found",
@@ -743,7 +743,7 @@ pub enum PreparationRefusalKind {
     ConformanceHeaderPreparationFailed,
     /// Preparing substituted data-application views failed.
     DataApplicationPreparationFailed,
-    /// Settling applied service lineage failed.
+    /// Resolving applied service lineage failed.
     ServiceLineageSettlementFailed,
     /// Preparing a Build-selected provider failed.
     SelectedProviderPreparationFailed,
@@ -761,14 +761,14 @@ pub enum PreparationRefusalKind {
     SelectedMethodOpenArgument,
     /// Prepared value inputs belonged to a different source program identity.
     ForeignPreparedValueInputs,
-    /// A prepared static argument lost its declaration, expression, carrier, or deferred evaluation context.
+    /// A prepared static argument lost its declaration, expression, type, or deferred evaluation context.
     InvalidPreparedStaticArgument,
     /// Source preparation lost a demanded constant declaration.
     MissingDemandedConstant,
 }
 
 impl PreparationRefusalKind {
-    /// Stable machine-readable identifier for this preparation refusal kind.
+    /// Machine-readable ID for this preparation refusal kind.
     pub const fn identity(self) -> &'static str {
         match self {
             Self::IntegerFamilyPreparationFailed => "preparation:integer_family_preparation_failed",
@@ -807,7 +807,7 @@ impl PreparationRefusalKind {
 pub enum LoweringRefusalKind {
     /// Computing entry installation service reach from the lowered module failed.
     InstallationReachAnalysisFailed,
-    /// A primitive or access-lifecycle publisher lost its exact catalog declaration, hosted operation, or custody.
+    /// A primitive or access-lifecycle publisher lost its catalog declaration, hosted operation, or ownership link.
     BoundaryIntrinsicCatalogMismatch,
     /// A boundary or primitive declaration lacked its exact owning trait/requirement, machine/operator declaration, entry state, or callable identity.
     InvalidBoundaryOwner,
@@ -824,7 +824,7 @@ pub enum LoweringRefusalKind {
 }
 
 impl LoweringRefusalKind {
-    /// Stable machine-readable identifier for this lowering refusal kind.
+    /// Machine-readable ID for this lowering refusal kind.
     pub const fn identity(self) -> &'static str {
         match self {
             Self::InstallationReachAnalysisFailed => "lowering:installation_reach_analysis_failed",
@@ -855,29 +855,29 @@ pub enum CheckingRefusalKind {
     CallableFormationShapeMismatch,
     /// A bound callable implementation lacked supplied evidence for a requirement contract.
     CallableFormationUnsuppliedEvidence,
-    /// A retained domain membership obligation was not proved.
+    /// Could not prove domain membership.
     UnprovedDomainMembership,
-    /// A positive integer width obligation was not proved.
+    /// Could not prove positive integer width.
     UnprovedIntegerWidthPositive,
-    /// An operation safety obligation was not proved.
+    /// Could not prove operation safety.
     UnprovedOperationSafety,
-    /// A supplied theorem premise obligation was not proved.
+    /// Could not prove supplied theorem premise.
     UnprovedTheoremRequirement,
-    /// A callee `requires` obligation was not proved at a call site.
+    /// Could not prove callee `requires` clause at a call site.
     UnprovedCallRequirement,
-    /// A machine `ensures` guarantee obligation was not proved.
+    /// Could not prove machine `ensures` guarantee.
     UnprovedGuarantee,
-    /// A data type default-domain `requires` obligation was not proved.
+    /// Could not prove data type default-domain `requires` clause.
     UnprovedDataDomain,
-    /// A block arrival invariant obligation was not proved.
+    /// Could not prove block arrival invariant.
     UnprovedArrivalInvariant,
-    /// A crash coverage obligation was not proved.
+    /// Could not prove crash coverage.
     UnprovedCrashCoverage,
-    /// A termination well-foundedness or rank-comparison obligation was not proved.
+    /// Could not prove termination well-foundedness or rank decrease.
     UnprovedTermination,
-    /// A conserved ownership, loan, restoration-window, domain-debt, or establishment-debt obligation was not proved.
+    /// Could not prove a conserved ownership, loan, restoration-window, domain-debt, or establishment-debt check.
     UnprovedConservedObligation,
-    /// A same-family record index compatibility obligation was not proved.
+    /// Could not prove same-family record index compatibility.
     UnprovedRecordIndexCompatibility,
     /// A value was consumed while an enclosing default-domain invariant window remained unclosed.
     UnclosedInvariantWindow,
@@ -907,7 +907,7 @@ pub enum CheckingRefusalKind {
     UnsupportedConstruct,
     /// Proof search stopped at a coverage or step-budget limit without a verdict.
     IncompleteProof,
-    /// An elaboration-level obligation was not proved.
+    /// Could not prove an elaboration-level check.
     UnprovedElaborationObligation,
     /// The lowered-form checker hit an internal consistency defect and refused conservatively.
     CheckerDefect,
@@ -918,7 +918,7 @@ pub enum CheckingRefusalKind {
 }
 
 impl CheckingRefusalKind {
-    /// Stable machine-readable identifier for this checking refusal kind.
+    /// Machine-readable ID for this checking refusal kind.
     pub const fn identity(self) -> &'static str {
         match self {
             Self::CallableFormationNoEntry => "checking:callable_formation_no_entry",
@@ -967,7 +967,7 @@ impl CheckingRefusalKind {
 pub enum PublicationRefusalKind {
     /// Publishing or validating a Build companion descriptor or operand failed.
     BuildCompanionRefused,
-    /// A native binding locator had an invalid declaration, carrier, or storage shape.
+    /// A native binding locator had an invalid declaration, type, or storage shape.
     InvalidNativeLocator,
     /// Publishing an accepted Terminal program, correspondence, or service identity table failed.
     AcceptedPublicationFailed,
@@ -985,17 +985,17 @@ pub enum PublicationRefusalKind {
     PackageReviewRefused,
     /// Target provider validation refused an unplanned demand, boundary, or numeric primitive.
     TargetProviderValidationFailed,
-    /// A canonical float operation had no realization on the selected target.
+    /// A canonical float operation had no implementation on the selected target.
     UnsupportedTargetNumericOperation,
     /// Source publication or roster preparation was queried out of lifecycle order or without an accepted roster.
     PublicationLifecycleViolation,
-    /// Producing or admitting the portable Psi artifact failed.
+    /// Producing or accepting the portable Psi artifact failed.
     PortableArtifactPublicationFailed,
     /// Terminal publication requested different Psi optimizations than the Product's fixed selection.
     OptimizationSelectionMismatch,
-    /// Declaration-selection admission failed during source publication.
+    /// Checking declaration selections failed during source publication.
     DeclarationSelectionAdmissionFailed,
-    /// A selected declaration lacked retained source or package provenance.
+    /// A selected declaration lacked source or package origin info.
     DeclarationSelectionMissingProvenance,
     /// A selected local binding was referenced outside its actual lexical context.
     DeclarationSelectionOutsideLexicalContext,
@@ -1014,7 +1014,7 @@ pub enum PublicationRefusalKind {
 }
 
 impl PublicationRefusalKind {
-    /// Stable machine-readable identifier for this publication refusal kind.
+    /// Machine-readable ID for this publication refusal kind.
     pub const fn identity(self) -> &'static str {
         match self {
             Self::BuildCompanionRefused => "publication:build_companion_refused",
@@ -1062,8 +1062,8 @@ impl PublicationRefusalKind {
     }
 }
 
-/// Structured source-driver refusals produced by `source-to-psi` orchestration,
-/// Build policy admission, provider settlement, native binding custody, and registered tests.
+/// Structured source-driver refusals from `source-to-psi` orchestration,
+/// Build policy checks, provider resolution, native binding tracking, and registered tests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]
 pub enum DriverRefusalKind {
     /// A compilation stage was invoked without a root source file.
@@ -1106,7 +1106,7 @@ pub enum DriverRefusalKind {
     EntryContractInvalid,
     /// A declared or executed Build request lost or did not match its authored source occurrence.
     BuildRequestOccurrenceMissing,
-    /// An executed Build request had no authoritative completed Build activation.
+    /// An executed Build request lacked a completed Build activation.
     BuildRequestActivationMissing,
     /// A Build request had a missing, non-Build, unresolvable, or ambiguous lexical author.
     BuildRequestAuthorInvalid,
@@ -1122,7 +1122,7 @@ pub enum DriverRefusalKind {
     NativeBindingConflict,
     /// A captured native requirement changed its dependency scope or was not visible under its package and temporal scope.
     CapturedNativeScopeInvalid,
-    /// A captured native requirement lost its signature custody or changed its retained requirement identity.
+    /// A captured native requirement lost its signature link or changed its requirement identity.
     CapturedNativeIdentityMismatch,
     /// A retained declaration, source inventory, or captured application source was absent or changed.
     RetainedDeclarationMissing,
@@ -1138,7 +1138,7 @@ pub enum DriverRefusalKind {
     ProviderCoverageIncomplete,
     /// An authored `provider_defaults` machine or deferred default layout selection failed validation.
     ProviderDefaultInvalid,
-    /// A provider selection, export, operator family, or settlement roster failed validation.
+    /// A provider selection, export, operator family, or resolved roster failed validation.
     ProviderSelectionInvalid,
     /// A registered test or test adapter failed selection, rejoin, parameter, or control-flow validation.
     RegisteredTestInvalid,
@@ -1169,7 +1169,7 @@ pub enum DriverRefusalKind {
 }
 
 impl DriverRefusalKind {
-    /// Stable machine-readable identifier for this driver refusal kind.
+    /// Machine-readable ID for this driver refusal kind.
     pub const fn identity(self) -> &'static str {
         match self {
             Self::MissingRootSource => "driver:missing_root_source",
@@ -1247,15 +1247,15 @@ pub enum NativeRefusalKind {
     InstallationAssumptionInvalid,
     /// Native constant / scalar application checking failed.
     ScalarApplicationFailed,
-    /// Component supplier discovery, cycle checking, verification, binding, or settlement failed.
+    /// Component supplier discovery, cycle checking, verification, binding, or resolution failed.
     ComponentSupplyInvalid,
-    /// Native provider demand admission or portable component description failed.
+    /// Native provider demand checks or portable component description failed.
     NativeInputAdmissionFailed,
     /// A selected native optimization is not implemented for the target architecture.
     UnimplementedOptimization,
     /// A selected native optimization failed validation in the verified physical pipeline.
     SelectedOptimizationFailed,
-    /// Physical body planning, encoding, layout, or replay custody failed.
+    /// Physical body planning, encoding, layout, or replay tracking failed.
     PhysicalBodyPipelineFailed,
     /// Fragment object publication or placement failed.
     ObjectPublicationFailed,
@@ -1265,29 +1265,29 @@ pub enum NativeRefusalKind {
     CallingPolicyInvalid,
     /// A native `ProgramEntry` root contract, binding, or layout failed validation.
     ProgramEntryInvalid,
-    /// Native target provider supply, realization, or installation reach failed validation.
+    /// Native target provider supply, implementation, or installation reach failed validation.
     TargetSupplyInvalid,
     /// Native target binding, published application, or selected execution failed validation.
     TargetBindingInvalid,
     /// A behavior exclusion declaration, closure, receipt, or physical check failed.
     BehaviorExclusionInvalid,
-    /// A target numeric intrinsic admission or direct lowering check failed.
+    /// A target numeric intrinsic check or direct lowering check failed.
     NumericIntrinsicInvalid,
-    /// Published object verification or replay custody failed.
+    /// Published object verification or replay tracking failed.
     PublishedObjectInvalid,
     /// A native stage validator check failed.
     StageValidationFailed,
-    /// Target provider composition or synchronous invocation admission failed.
+    /// Target provider composition or synchronous call checks failed.
     TargetProviderInvalid,
     /// Provider correspondence, body grant, callback root, or intrinsic selection failed.
     ProviderCorrespondenceInvalid,
-    /// Native provider admission, authority, builtin binding, entry, or access lifecycle check failed.
+    /// Native provider checks, authority, builtin binding, entry, or access lifecycle failed.
     ProviderAdmissionInvalid,
     /// Target profile or explicit target set validation failed.
     TargetProfileInvalid,
     /// Target-specific instruction or hosted sequence encoding failed.
     TargetSequenceEncodingFailed,
-    /// Native realization proposal, provider demand, or verified optimization input failed validation.
+    /// Native implementation proposal, provider demand, or verified optimization input failed validation.
     NativeProposalInvalid,
     /// Physical entry planning, stack switching, encoding, or entry layout failed.
     EntryPlanningFailed,
@@ -1352,13 +1352,13 @@ impl NativeRefusalKind {
 pub enum BuildRefusalKind {
     /// Evaluating a Build program, activating its value, or decoding its result failed.
     BuildEvaluationInvalid,
-    /// Admitting a Build program, host tool, or provider execution failed.
+    /// Checking a Build program, host tool, or provider execution failed.
     BuildAdmissionInvalid,
     /// Executing a Build action or activating a Build-produced value failed.
     BuildExecutionInvalid,
     /// Preparing or validating a Build filesystem scope or authority boundary failed.
     FilesystemScopeInvalid,
-    /// Validating Build output custody, snapshot requests, or staged/captured trees failed.
+    /// Validating Build output ownership, snapshot requests, or staged/captured trees failed.
     OutputCustodyInvalid,
     /// Constructing a package input, provider default, or provider selection failed.
     PackageConstructionInvalid,

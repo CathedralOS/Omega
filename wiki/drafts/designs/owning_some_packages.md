@@ -1,83 +1,81 @@
 # Owning some packages
 
-Ratified 2026-11-08 as documentation. A `some S` package may own its hidden
-state through a uniform carrier, closing the "owning arbitrary erased state is
-separate work" deferral in
+Ratified 2026-11-08 as documentation. A `some S` package can own its hidden
+state through a fixed-layout handle, closing the "owning arbitrary erased state
+is separate work" deferral in
 [some packages](../../spec/language/some_packages.md#owned-state-through-uniform-carriers).
-No compiler support or fixture outcome is claimed here. Delete this record when
-`OWNING-SOME-PACKAGES` on [TASKS.md](../../../TASKS.md) lands and the spec
-section suffices.
+This note claims no compiler support or test results. Delete it once
+`OWNING-SOME-PACKAGES` in [TASKS.md](../../../TASKS.md) lands and the spec
+section covers everything.
 
 ## Context and gap
 
-The borrowed form admits `state: @'a mutable S` and descriptors over it. A
-reference to a helper's local cannot survive the helper through packaging, so a
-factory could not return an owned opaque object: the real owner had to live in
-a registry, in caller-supplied storage sized for a type the caller is not meant
-to know, in an enumerated sum, or in a task. The boundaries this blocks are the
-ordinary ones: a host that owns heterogeneous processors from independent
-factories, and a job queue that accepts heterogeneous jobs with linear payloads
-and later runs or cancels them. The bounded-worker pattern in
+The borrowed form accepts `state: @'a mutable S` and operations over it. Because
+a reference to a local cannot escape its helper through a package, a factory
+could not return an owned opaque object: the caller had to keep the real owner
+in a registry, in caller-supplied storage sized for a type it shouldn't know, in
+an enum, or in a task. That blocks two common patterns: a host owning mixed
+processors built by separate factories, and a job queue storing mixed jobs with
+linear payloads to run or cancel later. The bounded-worker pattern in
 [chapter 18](../../language_guide/chapter_18_concurrency.md) is that queue.
 
-`Task<T>` is already an owned erased value: hidden state, code selected while
-the state was known, accountable storage and explicit linear settlement. The
-owning package is that relationship made available to ordinary data, without
-the execution.
+`Task<T>` already works this way: it hides concrete state behind code chosen
+while the type was known, tracks storage, and requires linear cleanup. An owning
+`some` package gives ordinary data the same pattern without spawning a task.
 
 ## Decisions
 
-1. Keep `some`. No new binder, keyword or privileged type.
-2. The delta is one admitted field form: a by-value field whose type owns the
-   witness through a uniform carrier. `@mutable Owner<S>` was already admitted as a
-   reference to a sized referent.
-3. Uniformity is an inductive structural judgment. The witness may occur only
-   in custody or evidence indices or behind admitted references, never in a
-   layout position, and the judgment covers every parameter and result of every
-   stored callable. `machine() -> Owner<S>` passes where `Owner<S>` is uniform;
-   `machine() -> S` rejects, as V1 already requires.
-4. The carrier is library data over `Extent in Granted & Resident<P, S>`. The
-   qualified extent owns one complete live `S` and returns to its provider; an
-   allocator family wraps it with its return handle where one is needed. The
-   first owner family lands in `allocation` as the first customer.
-5. Packing allocates nothing. It moves an established owner into the record.
-6. Stored operations take the owner, by reference or by value, not `@mutable S`.
-   The consumer never specializes over the hidden type.
+1. Keep `some`. Do not add a new binder, keyword, or special built-in type.
+2. Add one allowed field form: a by-value field whose type owns the hidden type
+   through a fixed-layout handle. `@mutable Owner<S>` already works as a
+   reference to a sized target.
+3. Define layout uniformity inductively. The hidden type may appear only in
+   ownership or proof indices or behind allowed references — never directly in
+   the record's layout — and this rule covers every parameter and return type of
+   every stored callable. The compiler accepts `machine() -> Owner<S>` when
+   `Owner<S>` has a uniform layout, and rejects `machine() -> S`, as V1 already
+   requires.
+4. Implement the owning handle in library code over
+   `Extent in Granted & Resident<P, S>`. That qualified extent owns one complete
+   live `S` and returns it to its provider; an allocator wraps it with a return
+   handle when needed. `allocation` gets the first owner family.
+5. Packing does not allocate. It moves an existing owner into the record.
+6. Stored operations take the owner by reference or by value, not `@mutable S`.
+   The consumer never specializes on the hidden type.
 7. Each stored operation keeps its own callable contract, checked at
-   construction as for any machine value. One operation's reach or suspension
-   does not attach to another because they share a record.
-8. Linear first. Consumption is any stored operation taking the owner by value.
-   There is no universal `settle`; a package may offer several consuming
-   operations, such as `run` and `cancel`. The package stays `[linear]` even
-   when a particular hidden state would be affine.
-9. An abstract witness introduced by a valid opening may construct another
-   package within its scope under the ordinary checks. It grants no equality
-   with another package's witness and extends no contained loan.
-10. Pending or failure outcomes return the remaining ownership as a package
-    exposing only the operations still valid in that state. A half-closed
-    reader comes back as a pending-settlement package, not a reusable reader.
-11. Automatic cleanup needs no mechanism of its own. Under
-    [consumers and cleanup](../../spec/language/ownership.md#consumers-and-cleanup) the package's owner
-    selects an ordinary `dropped by` machine that takes the package by value,
-    takes it apart with a consuming pattern and calls a stored consuming
-    operation on the hidden owner.
-    Eligibility is checked from that operation's callable contract. Storing a
-    consuming operation admits no disposal by itself, and the package stays
-    `[linear]`.
+   construction like any machine value. One operation's reach or suspension does
+   not leak onto another just because they live in the same record.
+8. Start linear-only. Any stored operation that takes the owner by value
+   consumes the package. There is no universal `settle`; a package can offer
+   multiple consuming operations such as `run` and `cancel`. The package stays
+   `[linear]` even if one concrete hidden state is affine.
+9. Inside a valid opening, an abstract type witness can build another package
+   under the usual checks. It never equals another package's witness and never
+   extends a contained loan.
+10. Pending or failed operations return the remaining ownership as a package
+    exposing only the operations still valid in that state. A half-closed reader
+    returns as a pending-settlement package, not a reusable reader.
+11. Automatic cleanup needs no extra language feature. Under
+    [consumers and cleanup](../../spec/language/ownership.md#consumers-and-cleanup),
+    the owner picks an ordinary `dropped by` machine that takes the package by
+    value, unpacks it, and calls a stored consuming operation on the hidden
+    owner. The compiler checks eligibility from that operation's callable
+    contract. Storing a consuming operation does not grant disposal by itself,
+    and the package stays `[linear]`.
 
-Specify before the queue, supervisor and callback library surfaces settle.
-Implement alongside or after `RESTORE-DYNAMIC-DESCRIPTOR-AND-TABLE-CUSTODY`,
-never ahead of the borrowed machinery it builds on.
+Specify this before the queue, supervisor, and callback library APIs settle.
+Implement it alongside or after `RESTORE-DYNAMIC-DESCRIPTOR-AND-TABLE-CUSTODY`,
+never ahead of the borrowed machinery it relies on.
 
 ## Reused and new
 
 | Reused as written | New |
 | --- | --- |
-| `Extent`, `Granted`, `Resident<P, T>` custody and retirement | one admitted field form under `some` |
-| machine-value callable contracts and construction checks | the uniformity judgment stated inductively |
-| pending or failure outcomes retain the live input | opened witnesses as construction witnesses |
-| component-boundary and era rules for descriptors and state layouts | |
-| carry axes across suspension | |
+| `Extent`, `Granted`, `Resident<P, T>` ownership and retirement | one allowed field form under `some` |
+| machine-value callable contracts and construction checks | inductive uniformity rule |
+| pending or failed outcomes keep the live input | opened witnesses used to build new packages |
+| component-boundary and era rules for descriptors and layouts | |
+| suspension carry rules | |
 
 ## Sketch
 
@@ -93,27 +91,27 @@ data Job<P, R, some S> [linear] {
 }
 ```
 
-A producer establishes the resident with its allocator, selects `run` and
-`cancel` over the concrete state, and constructs the record. A consumer opens
-the job and transfers `state` to exactly one of them; that operation knows the
-concrete owner and returns the storage to its provider. An owner family that
-must name a specific provider wraps the extent with that provider's handle; the
-field stays uniform because `S` occurs only in the custody index. Inline
-`state: S` stays out because no single layout represents it.
+A producer allocates the resident value, binds `run` and `cancel` to the
+concrete state, and builds the record. A consumer opens the job and hands
+`state` to one of those operations; that operation knows the concrete owner and
+returns the storage to its provider. If an owner needs a specific provider
+handle, it wraps the extent with that handle; the field stays uniform because
+`S` appears only in the ownership index. Inline `state: S` remains forbidden
+because no single layout fits arbitrary `S`.
 
 ## Acceptance
 
-- Two factories return one external package type with different hidden states.
-- One container holds both; ownership transfers through insertion and removal.
-- A hidden zero-sized linear obligation must still be settled.
-- Two allocations of the same payload from different pools; the wrong return
-  path rejects.
-- A captured borrow prevents the package from outliving its source.
+- Two factories return one package type holding different concrete hidden states.
+- One container holds both, transferring ownership on insert and remove.
+- A hidden zero-sized linear obligation still must be settled.
+- Two allocations of the same payload from different pools reject the wrong
+  return path.
+- A captured borrow stops the package from outliving its source.
 - A thread- or suspension-restricted hidden resource blocks an incompatible
   crossing.
-- A close failure returns either a valid reusable package or a distinct
+- A failed close returns either a reusable package or a separate
   pending-settlement package.
-- A live returned view prevents premature consumption.
-- A uniform descriptor whose result is bare unknown-layout `S` rejects.
+- A live returned view blocks premature consumption.
+- A descriptor returning bare unknown-layout `S` fails to compile.
 - Repacking after failure cannot drop an obligation or restore an interface
-  whose invariant no longer holds.
+  whose invariant broke.

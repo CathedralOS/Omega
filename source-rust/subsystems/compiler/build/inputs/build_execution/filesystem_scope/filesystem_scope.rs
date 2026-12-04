@@ -352,8 +352,8 @@ impl BuildMachineFilesystemScope {
         self.delegated_filesystem.as_ref()
     }
 
-    /// Before Build entry, resolve the program's file grants against the same
-    /// Source and private Output that will serve the call at execution.
+    /// Checks a program's file grants against the Source and private Output
+    /// roots before the Build runs.
     pub fn admit_program_files(&self, read: &[Vec<u8>], write: &[Vec<u8>]) -> Result<(), String> {
         if read.is_empty() && write.is_empty() {
             return Ok(());

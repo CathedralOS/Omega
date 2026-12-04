@@ -25,14 +25,14 @@ pub use language_core::float_operations::{
     canonical_float_operation_name,
 };
 
-/// The ISA admission a target float realization requires before native emission.
+/// ISA feature required before emitting native code for a float operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum FloatIsaAdmission {
-    /// No floating-point hardware feature required (pure software realization).
+    /// No floating-point hardware required (pure software implementation).
     None,
     /// Part of the target's baseline floating-point unit.
     Baseline,
-    /// x86-64 scalar FMA: the deployment must admit AVX and FMA3.
+    /// x86-64 scalar FMA: requires AVX and FMA3 support.
     X86AvxFma3,
 }
 
@@ -46,7 +46,7 @@ impl FloatIsaAdmission {
     }
 }
 
-/// The floating-control state a realization relies on or must restore.
+/// Floating-point control state an implementation expects or restores.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum FloatControlObligation {
     /// Does not rely on or modify floating-point control state.
@@ -69,7 +69,7 @@ impl FloatControlObligation {
     }
 }
 
-/// One target's declared realization of one canonical float operation.
+/// How one target implements a canonical float operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum CanonicalFloatRealization {
     CatalogIntrinsic {
@@ -103,8 +103,8 @@ impl CanonicalFloatRealization {
         }
     }
 
-    /// Human-readable report summary naming the realization kind and its
-    /// ISA-feature and floating-control admissions.
+    /// Human-readable summary naming the implementation kind, ISA requirement,
+    /// and floating-point control state.
     pub fn report_summary(self) -> String {
         match self {
             Self::CatalogIntrinsic { isa, controls } => format!(
@@ -128,7 +128,7 @@ impl CanonicalFloatRealization {
 }
 
 impl TargetProfile {
-    /// An immutable capability observation for source closure, without ABI data.
+    /// Target capability summary for source closure, without ABI details.
     pub fn numeric_source_capabilities(
         self,
     ) -> language_core::float_operations::NumericTargetCapabilities {
@@ -159,8 +159,7 @@ impl TargetProfile {
         }
     }
 
-    /// The realization this target declares for a canonical float operation,
-    /// or `None` when `requirement` names no canonical operation.
+    /// Returns how this target implements `requirement`, or `None` if not canonical.
     pub fn canonical_float_realization(
         self,
         requirement: &str,

@@ -71,6 +71,19 @@ impl Observation {
     /// Collect every scalar leaf demanded by the declaration. This inventory
     /// needs neither substitutions nor evidence about the current owner.
     fn in_clause(clause: &Proposition) -> Vec<Self> {
+        Self::in_call_clause(clause, &[])
+    }
+
+    /// The leaves a callee's clause demands at one call. `row.cells[index]`
+    /// names a fixed element there when the call passes a literal for
+    /// `index`: `literal_scalars` lists each scalar formal that receives one.
+    fn in_call_clause(
+        clause: &Proposition,
+        literal_scalars: &[(
+            semantic_vocabulary::ValueId,
+            semantic_vocabulary::IntegerValue,
+        )],
+    ) -> Vec<Self> {
         let mut leaves = Vec::new();
         clause.visit_scalar_terms(|term| match term {
             ScalarTerm::BooleanField { root, path, .. }
@@ -99,12 +112,17 @@ impl Observation {
                             canonical.push(CanonicalStructuralPathSegment::Referent);
                         }
                         Read::Index(index) => {
-                            let Some(i) =
-                                index.integer_value().and_then(|(_, value)| match value {
-                                    IntegerValue::Unsigned(v) => u64::try_from(v).ok(),
-                                    IntegerValue::Signed(v) => u64::try_from(v).ok(),
-                                })
-                            else {
+                            let literal = match index.as_ref() {
+                                ScalarTerm::Value { id, .. } => literal_scalars
+                                    .iter()
+                                    .find(|(formal, _)| formal == id)
+                                    .map(|(_, value)| *value),
+                                index => index.integer_value().map(|(_, value)| value),
+                            };
+                            let Some(i) = literal.and_then(|value| match value {
+                                IntegerValue::Unsigned(v) => u64::try_from(v).ok(),
+                                IntegerValue::Signed(v) => u64::try_from(v).ok(),
+                            }) else {
                                 return;
                             };
                             canonical.push(CanonicalStructuralPathSegment::FixedIndex(i));
@@ -133,7 +151,7 @@ impl Lowering<'_> {
         bindings: &[(PlaceId, ExactPlaceId)],
         result: Option<PlaceId>,
     ) -> Checked<()> {
-        self.name_call_clause_contents(clause, bindings, result, &[])
+        self.name_call_clause_contents(clause, bindings, result, &[], &[])
     }
 
     pub(in crate::lower) fn name_call_clause_contents(
@@ -142,9 +160,13 @@ impl Lowering<'_> {
         bindings: &[(PlaceId, ExactPlaceId)],
         result: Option<PlaceId>,
         argument_types: &[Option<(StructuralTypeId, StructuralTypeId)>],
+        literal_scalars: &[(
+            semantic_vocabulary::ValueId,
+            semantic_vocabulary::IntegerValue,
+        )],
     ) -> Checked<()> {
         self.name_observations(
-            &Observation::in_clause(clause),
+            &Observation::in_call_clause(clause, literal_scalars),
             bindings,
             result,
             argument_types,

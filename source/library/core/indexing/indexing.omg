@@ -1,5 +1,5 @@
-// The sealed compiler supplies these operations. Their ordinary contracts
-// govern every application; descriptor construction supplies no bounds proof.
+// Compiler-supplied indexing operations governed by their preconditions;
+// callers must still prove indices are in bounds.
 public machine [] read<'backing, Element [copy]>(
     items: @'backing [Element], index: u64
 ) -> Element

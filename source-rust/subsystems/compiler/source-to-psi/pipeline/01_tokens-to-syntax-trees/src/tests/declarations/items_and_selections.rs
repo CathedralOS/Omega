@@ -933,56 +933,58 @@ fn parses_relevance_on_ordinary_numbered_fields() {
 }
 
 #[test]
-fn parses_primitive_witness_and_transparent_proposition_declarations() {
+fn parses_a_transparent_proposition_declaration() {
     let source = r#"
-        public proposition related(left: i32, right: i32);
-
-        proposition converges_together<machine Left, machine Right>(
-            left: Stream<Left>,
-            right: Stream<Right>
-        ) evidence ConvergenceEvidence<Left, Right>;
-
-        proposition reflexive(value: i32) = related(value, value);
+        public proposition reflexive(value: i32) = value == value;
     "#;
     let parsed = crate::tests::parse_source(source);
     let propositions = crate::tests::root_propositions(&parsed);
 
-    assert_eq!(propositions.len(), 3);
+    assert_eq!(propositions.len(), 1);
     assert!(propositions[0].is_public);
-    assert!(!propositions[1].is_public);
-    assert!(matches!(propositions[0].body, PropositionBody::Primitive));
     assert_eq!(
         parsed
             .items
             .state_parameters(propositions[0].parameters)
             .len(),
-        2
-    );
-    assert_eq!(
-        parsed
-            .items
-            .type_parameters(propositions[1].type_parameters)
-            .len(),
-        2
+        1
     );
     assert!(matches!(
-        propositions[1].body,
-        PropositionBody::Witness { .. }
+        propositions[0].body,
+        PropositionBody::Transparent { .. }
     ));
-    assert!(matches!(
-        propositions[2].body,
-        PropositionBody::Transparent { proposition }
-            if matches!(parsed.expressions.expression(proposition), ExpressionNode::Call(_))
-    ));
-    assert!(propositions[0].transparent_formula_source_span.is_none());
-    assert!(propositions[1].transparent_formula_source_span.is_none());
-    let formula_span = propositions[2]
+    let formula_span = propositions[0]
         .transparent_formula_source_span
         .expect("transparent proposition formula span");
     assert_eq!(
         &source[formula_span.span.start..formula_span.span.end],
-        "related(value, value)"
+        "value == value"
     );
+}
+
+/// mathematical_bindings.md#scope retires formula-less and
+/// `evidence`-carrying propositions. Only the core library's compiler-known
+/// assembly effects keep their formula-less declarations.
+#[test]
+fn rejects_formula_less_and_evidence_propositions() {
+    let core = crate::tests::parse_source("public proposition port_written(port: u16, byte: u8);");
+    assert!(matches!(
+        crate::tests::root_propositions(&core)[0].body,
+        PropositionBody::Primitive
+    ));
+    for (source, expected) in [
+        (
+            "public proposition related(left: i32, right: i32);",
+            "a formula-less `proposition` is retired",
+        ),
+        (
+            "proposition converges_together<machine Left, machine Right>(left: Stream<Left>, right: Stream<Right>) evidence ConvergenceEvidence<Left, Right>;",
+            "`proposition ... evidence ...` is retired",
+        ),
+    ] {
+        let error = crate::tests::parse_error(source);
+        crate::tests::expect_error(&error, expected);
+    }
 }
 
 #[test]
@@ -1018,7 +1020,7 @@ fn array_literal_retains_its_complete_authored_source_span() {
 #[test]
 fn parses_type_and_integer_const_proposition_arguments() {
     let source = r#"
-        proposition indexed<T, const N: i32>();
+        proposition indexed<T, const N: i32>() = true;
         proposition selected() = indexed::<i32, 7>();
     "#;
     let parsed = crate::tests::parse_source(source);

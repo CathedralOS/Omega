@@ -893,14 +893,14 @@ public data SignatureArena [copy] {
     count: u32;
     dirty: bool;
 
-    // Admitted constructor table (indexed by decl index 0..63)
+    // Accepted constructor table (indexed by decl index 0..63)
     is_ctor: [u8; 64];
     ctor_ind: [u16; 64];
     ctor_idx: [u16; 64];
     ctor_nparams: [u8; 64];
     ctor_nfields: [u8; 64];
 
-    // Admitted recursor table (indexed by decl index 0..63)
+    // Accepted recursor table (indexed by decl index 0..63)
     is_rec: [u8; 64];
     rec_ind: [u16; 64];
     rec_base: [u16; 64];

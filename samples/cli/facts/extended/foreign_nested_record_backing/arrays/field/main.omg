@@ -32,26 +32,29 @@ public boundary trait Writer {
     reaches none
     ensures result in Capacity::Available crashes? Trap;
     machine release(capacity: Capacity in Capacity::Available) reaches none crashes? Trap;
+    machine adopt(buffer: @mutable Buffer) reaches none ensures buffer in Buffer::Owned crashes? Trap;
 }
 
 data Envelope<'a> { pending: Pending<'a> in Pending::Retained; }
 data Main {}
 machine run_main(main: @mutable Main) reaches Writer crashes? Trap {
     let capacity: Capacity in Capacity::Available = Writer::acquire() as +Capacity::Available;
-    let mutable buffer: Buffer in Buffer::Owned = Buffer { marker: 91, cells: [Cell { value: 305419896 }, Cell { value: 37 }, Cell { value: 1515863100 }] } as +Buffer::Owned;
-    let original: u64 = buffer.cells[1].value;
+    let mutable fresh: Buffer = Buffer { marker: 91u64 as +MarkerValue, cells: [Cell { value: 305419896u64 as +ResidentValue }, Cell { value: 37u64 as +ResidentValue }, Cell { value: 1515863100u64 as +ResidentValue }] };
+    Writer::adopt(@mutable fresh);
+    let mutable buffer: Buffer in Buffer::Owned = fresh as +Buffer::Owned;
+    let original: u64 = buffer.cells[1].value as -ResidentValue;
     let pending: Pending = Writer::register(capacity, @mutable buffer);
-    let envelope: Envelope = Envelope { pending: pending };
+    let envelope: Envelope = Envelope { pending: pending as +Pending::Retained };
     let routed: Pending in Pending::Retained = envelope.pending;
     let mutable observed: u64 = 0;
     let returned: Capacity in Capacity::Available = Writer::complete(routed, @mutable observed) as +Capacity::Available;
     Writer::release(returned);
-    let remaining: u64 = 2147483647u64 - buffer.cells[1].value;
-    let marker_remaining: u64 = 100u64 - buffer.marker;
-    let value: u64 = buffer.cells[1].value;
-    let marker: u64 = buffer.marker;
-    let left_guard: u64 = buffer.cells[0].value;
-    let right_guard: u64 = buffer.cells[2].value;
+    let remaining: u64 = 2147483647u64 - (buffer.cells[1].value as -ResidentValue);
+    let marker_remaining: u64 = 100u64 - (buffer.marker as -MarkerValue);
+    let value: u64 = buffer.cells[1].value as -ResidentValue;
+    let marker: u64 = buffer.marker as -MarkerValue;
+    let left_guard: u64 = buffer.cells[0].value as -ResidentValue;
+    let right_guard: u64 = buffer.cells[2].value as -ResidentValue;
     |drop|::drop(buffer);
     transition remaining == 2147483574 && marker_remaining == 9 && observed == 73 && value == 73 && original == 37 && marker == 91 && left_guard == 305419896 && right_guard == 1515863100 { true -> done(), _ -> bad() }
     machine done() {}

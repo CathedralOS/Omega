@@ -1,79 +1,72 @@
 # Exploring learned optimization policy
 
-Purpose: retain possible far-future uses of the compiler's discrete optimization
-choices. The current work is only to keep candidate construction, deterministic
-selection, and independent validation separate. No model or training framework
-is planned for the Rust reference compiler. These notes authorize no
-implementation; any future investigation belongs to the Omega-written product
-compiler and needs its own concrete justification. Delete these notes when a
-measured workload justifies a concrete proposal or the product compiler takes
-the question.
+These notes sketch possible future uses for Omega's discrete optimization
+choices. For now, our only goal is keeping candidate generation, deterministic
+selection, and independent validation separate. No ML model or training
+framework is planned for the Rust compiler; any future work belongs to the
+Omega-written compiler and needs its own measured justification. Delete this
+note once a real workload justifies a proposal or the product compiler takes it
+on.
 
-Affected subject: [optimization selection and validation](../../spec/build/optimizations.md).
+Related spec: [optimization selection and validation](../../spec/build/optimizations.md).
 
 ## Motivation
 
-Deterministic heuristics may choose poorly for a particular workload. The
-question is whether learned ranking or bounded search can improve measured
-output quality enough to justify training, evaluation, and build costs without
-changing semantic admission or making the baseline depend on a model.
+Fixed heuristics can make poor choices on specific workloads. The open question
+is whether learned ranking or bounded search improves generated code enough to
+pay for training, evaluation, and compile time — without changing semantic rules
+or making the baseline compiler depend on a model.
 
 ## Possible future investigation
 
-One approach would use offline or explicitly selected build-time search over the
-existing validated candidate interface. Evaluate decisions against a versioned workload
-corpus, with source-separated training, evaluation, and regression sets. Emit a
-fixed, identity-bound decision/result, not a runtime oracle. Compare measured
-execution, size, and compilation costs against the model-free baseline rather
-than treating agreement with recorded heuristic labels as optimization quality.
+One path is offline or opt-in build-time search over the validated candidate
+interface, evaluated on a versioned corpus with separate training, evaluation,
+and regression suites. Record a fixed, identity-bound decision rather than
+calling a live oracle at runtime, and compare actual runtime speed, code size,
+and compile time against the heuristic baseline (matching heuristic labels is
+not a quality metric).
 
-A learned cost model over typed operation/state graphs could rank these
-candidates before expensive measurement. Whether such graph features improve
-prediction is an empirical question, not a benefit established by preserving
-semantics. Richer policy interfaces, graph-model inputs, and workload-specific
-specialization or multiversioning are extensions to investigate, not existing
-compiler contracts. They must retain exact candidate admission, reproducibility,
-resource bounds, and the separate component-publication contract.
+A learned cost model over typed operation/state graphs could rank candidates
+before running expensive measurements. Whether graph features actually predict
+cost better is an empirical question, not a consequence of semantic soundness.
+Richer policy APIs, graph-model inputs, and workload specialization or
+multiversioning are future ideas, not current compiler contracts; any design
+must keep exact candidate admission, reproducibility, resource bounds, and
+component publication intact.
 
 ## Alternatives and research questions
 
-Keep deterministic heuristics unless useful quality gains are measured. A future
-bounded model-free search could test the workload and measurement protocol before
-adding learned models; this avoids assuming that a uniform oracle must replace
-every pass-local decision.
+Keep deterministic heuristics unless measurements show real gains. Bounded
+model-free search can test the workload and evaluation pipeline first, without
+assuming one global oracle should replace every local pass decision.
 
-The remaining questions are which concrete workloads and cost objectives justify
-the work, the cost of candidate checking at search scale, and the useful boundary
-between high-level and target-specific features. The cost model's authority is
-not open: it ranks choices and never replaces semantic validation. Arbitrary
-model-authored rewrites are outside the accepted candidate interface.
+Open questions include which workloads and metrics justify the effort, how much
+checking candidates costs at search scale, and where to draw the line between
+high-level and target-specific features. The cost model's role is fixed: it only
+ranks valid choices and never replaces validation, and arbitrary model-invented
+rewrites are out of bounds.
 
 ## Identity of specialized variants
 
-The publication contract already answers how a workload-specialized or
-multiversioned body would interact with code identity, deduplication, and
-component replacement:
+The publication contract already defines how workload-specialized or
+multiversioned bodies handle identity, deduplication, and live replacement:
 
 - **Slot identity is unchanged.** Under
   [component publication](../../spec/build/component_publication.md), slot
-  identity is the exact closed requirement application — never an artifact
-  generation. Variant selection is a realization/binding input inside one
-  slot, not a new slot: a specialized variant satisfies the same requirement
-  application as the unspecialized body it replaces.
-- **Body identity is distinct.** A variant is a distinct generated body: it
-  carries its own content identity, its own semantic-subject identity, and
-  evidence bound to its own bytes. Receipts do not transfer — a variant
-  cannot inherit the unspecialized body's verification or admission record.
-- **Deduplication is exact.** Deduplication applies to byte-identical bodies
-  only. Merging two variants, or folding a variant into the unspecialized
-  body, would substitute a different semantic subject and is prohibited;
-  shared structure inside one variant is storage detail, not identity.
-- **Replacement is ordinary.** A variant is admitted exactly like any other
-  candidate: inside the slot's frozen replacement envelope (imports and
-  authority, compatibility/observation profile, target semantics, resource
-  ceilings, execution modalities, continuity). Specialization cannot widen
-  the envelope, and workload fit grants no extra authority.
-- **The decision is identity-bound.** Reproducibility requires the
-  specialization choice to be part of the recorded composition inputs — a
-  fixed, identity-bound decision/result — so rebuilding the same composition
-  regenerates the same variant identity and substitution is detectable.
+  identity is the exact closed requirement application, never a build
+  generation. Choosing a variant is a binding choice inside one slot, not a new
+  slot: the specialized body satisfies the same requirement as the original.
+- **Body identity is distinct.** Each variant is its own generated body with its
+  own content hash, semantic identity, and byte-bound verification evidence — it
+  cannot reuse the unspecialized body's receipts.
+- **Deduplication is exact.** Only byte-identical bodies deduplicate. Folding
+  two different variants together (or merging a variant with the unspecialized
+  body) would swap semantic subjects and is forbidden; shared storage inside one
+  variant is an implementation detail, not shared identity.
+- **Replacement is ordinary.** A variant enters like any other candidate, inside
+  the slot's frozen replacement envelope (imports, authority, compatibility and
+  observation profile, target semantics, resource caps, execution modes, and
+  continuity). Specialization never widens the envelope or grants extra rights.
+- **The decision is identity-bound.** Reproducibility requires recording the
+  specialization choice in the build inputs so rebuilding reproduces the same
+  variant identity and exposes any substitution.

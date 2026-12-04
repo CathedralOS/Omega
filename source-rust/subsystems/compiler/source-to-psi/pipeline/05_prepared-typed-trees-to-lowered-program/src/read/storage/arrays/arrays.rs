@@ -1,6 +1,5 @@
-//! Resolve an array's actual element type and closed extent once. Array
-//! elements keep the canonical indexed namespace; they never acquire invented
-//! field declarations or a nominal schema.
+//! Resolves an array's element type and length once. Array elements stay in
+//! their indexed namespace and never get synthetic fields or a nominal schema.
 use crate::read::refuse_at;
 
 mod argument_types;
@@ -22,9 +21,8 @@ use crate::{
     Expression, ExpressionKind, RecordType, SourceOrigin, StorageShape, Unserved, ValueType,
 };
 
-// Retain the same scoped type/region identity used by byte views. A bare
-// sequence is affine; an explicit shared loan is unrestricted. Neither kind
-// supplies elements or backing merely by appearing in a declaration.
+// Keeps the scoped type and region identity used by byte views. A bare
+// sequence is affine, while a shared borrow is unrestricted.
 pub(in crate::read) struct SourceSequenceView {
     pub access: Option<terminal_psi::StructuralAccess>,
     pub identity: String,
@@ -81,9 +79,8 @@ pub(in crate::read) fn source_sequence_view(
 }
 
 impl Program<'_> {
-    /// The exact element storage of a closed byte array. Whole-value domains
-    /// stay on its source expression and do not change this storage geometry;
-    /// only an explicit range forms a descriptor loan.
+    /// Returns the element storage of a plain `u8` fixed array. Domains on the
+    /// expression do not alter its storage shape.
     pub(in crate::read) fn byte_array_element(
         &self,
         actual: Option<ValueType>,
@@ -108,12 +105,9 @@ impl Program<'_> {
             .then_some(element)
     }
 
-    /// The element of fixed storage, an owned sequence, or an existing readable
-    /// view with the identical element and qualification. Reborrowing a view or
-    /// lending an owned sequence preserves its own extent and backing;
-    /// `WholeCollection` keeps fixed-array types (byte_views.md, "Collection
-    /// view establishment"); this reader admits no layout-equal substitute, so
-    /// a different element row is refused.
+    /// Returns `element` if `base` is a fixed array, owned sequence, or
+    /// readable view with that exact element type and qualification. Refuses
+    /// layout-equal substitutes (`byte_views.md`).
     fn typed_array_element(
         &self,
         base: &Expression,
@@ -149,13 +143,10 @@ impl Program<'_> {
             .then_some(element)
     }
 
-    /// Borrow a range of a closed array using the backing's shape. A `u8`
-    /// destination forms a byte descriptor; an `@[T]` destination forms the
-    /// typed element view of the same backing. Both are the one
-    /// `CollectionView` formation, which Terminal Psi establishes as a
-    /// `WholeCollection` element view whose length is the array's exact
-    /// extent. A partial range retains that backing through the descriptor's
-    /// checked subslice operation.
+    /// Borrows a range of an array or byte view as a `u8` byte descriptor or a
+    /// typed `@[T]` element view (`CollectionView`). Full ranges use the
+    /// array's exact length; partial ranges wrap the descriptor in a checked
+    /// subslice.
     pub(in crate::read) fn borrowed_array_range(
         &mut self,
         machine: MachineId,
@@ -169,11 +160,9 @@ impl Program<'_> {
         use terminal_psi::{ByteSequenceCarrier, StructuralAccess};
 
         let unavailable = |detail| refuse_at(machine, Unserved::Expression(detail));
-        // expressions.md, "Borrowed range access": "a bare range
-        // `items[start..end]` forms a shared view when received as a
-        // reference". So a bare range lends exactly what `@items[start..end]`
-        // lends. Read the actual backing once below: a fixed array forms a
-        // descriptor, while a byte view keeps its checked subslice operation.
+        // A bare range `items[start..end]` forms a shared view when received as
+        // a reference (`expressions.md`), matching `@items[start..end]`. Fixed
+        // arrays build a descriptor; byte views use a checked subslice.
         let (target, written_access) = match self.typed.expression_table.borrow_expression(argument)
         {
             Some(borrow) => (borrow.target, borrow.access),
@@ -188,8 +177,8 @@ impl Program<'_> {
         let ValueType::Record(mut view, expected_qualification, _) = expected else {
             return Ok(None);
         };
-        // Formation owns a stored descriptor with the written loan. Only the
-        // callee's direct formal carries its access separately from its shape.
+        // Range formation builds a descriptor with the written access; direct
+        // mutable parameters pass access separately from the slice type.
         if formal_access == Some(ReferenceAccess::Mutable)
             && matches!(
                 self.data_type(machine, view)?.shape,
@@ -223,8 +212,8 @@ impl Program<'_> {
             }
             view = actual;
         }
-        // A typed view names its element row; a byte view's element is the
-        // backing's own `u8` row, checked below.
+        // Typed views store their element type; byte views use `u8`, checked
+        // below.
         let (access, typed_element) = match self.data_type(machine, view)?.shape {
             StorageShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
                 access: Some(access),
@@ -253,9 +242,8 @@ impl Program<'_> {
                     "the explicit array view lends only immutable access; a mutable parameter cannot grant writable access to that backing",
                 ));
             }
-            // The formation keeps the written access and its actual source
-            // type. A call may lend this descriptor's backing for observation;
-            // the destination never changes the loan being formed here.
+            // Keep the written access and source type; a call destination
+            // cannot rewrite the borrow being created here.
             let reference = self
                 .typed
                 .expression_table
@@ -305,9 +293,8 @@ impl Program<'_> {
         self.complete_executable_range(machine, target, indexed.collection, &base)?;
         let byte_view = typed_element.is_none() && self.is_readable_byte_view(machine, backing)?;
         let partial = range.start.is_valid() || range.end.is_valid() || range.end_inclusive;
-        // A plain destination cannot erase a governed or non-byte source's
-        // requirements. Validate actual backing qualifications independently
-        // of which predicates the destination requests.
+        // Check backing domain predicates regardless of what the destination
+        // asks for, so a plain destination cannot drop source requirements.
         let source_predicates = if backing_type.qualification() != Qualification::NONE {
             if typed_element.is_some()
                 || !(byte_view || self.byte_array_element(base.result).is_some())
@@ -338,9 +325,8 @@ impl Program<'_> {
                 ));
             }
         }
-        // Establish the plain descriptor first, then prove its requested
-        // presentation through the ordinary qualification edge. A result
-        // annotation alone cannot establish predicates of the selected bytes.
+        // Build the plain descriptor first, then prove any destination domains
+        // on the qualification edge rather than trusting the annotation.
         let present = |reader: &mut Self, expression: Expression| -> Checked<Expression> {
             let Some(ValueType::Record(row, Qualification::NONE, regions)) = expression.result
             else {
@@ -371,9 +357,8 @@ impl Program<'_> {
                 source,
             })
         };
-        // A shared descriptor can snapshot its unrestricted value. A child
-        // of an exclusive descriptor instead keeps a persistent payload loan,
-        // including when that child only observes the bytes.
+        // Shared copyable byte views can be read directly; slicing an
+        // exclusive view keeps a live borrow of its backing even for reads.
         if byte_view
             && requested == StructuralAccess::SharedBorrow
             && self.observes_only(machine, base.result)?
@@ -383,12 +368,9 @@ impl Program<'_> {
             let value = self.byte_subslice(machine, slots, base, range, target, source)?;
             return present(self, value).map(Some);
         }
-        // A partial range of fixed storage is the window of the whole-array
-        // loan: the loan keeps the backing's exact extent `N`, and the
-        // window's `start <= end <= N` legs are checked against that loan's
-        // own length like any other subslice (byte_views.md, "Source
-        // correspondence"). A writable window also needs to keep its
-        // exclusive descriptor live through the subslice.
+        // Partial ranges of fixed arrays borrow the whole array first (length
+        // `N`), then subslice it so `start <= end <= N` is checked like any
+        // other subslice (`byte_views.md`).
         let element = match typed_element {
             None if byte_view => {
                 let element = self.byte_view_element_type(machine, backing)?;
@@ -407,8 +389,8 @@ impl Program<'_> {
         self.collection_range_selection(machine, target, backing)?;
         let crossed = self.reference_place_access(machine, slots, &base, written_access)?;
         if !byte_view && !crossed && written_access == ReferenceAccess::Mutable {
-            // A crossed reference already supplied its access ceiling. Only
-            // directly held array storage needs its local's mutability here.
+            // References already cap access; direct array locals must also be
+            // mutable here.
             let slot = crate::read::storage_path::root_slot(machine, &base, &self.captures)?
                 .ok_or_else(|| unavailable("array view without an existing backing place"))?;
             if slots[slot].borrowed == Some(ReferenceAccess::Shared)
@@ -433,8 +415,8 @@ impl Program<'_> {
         }
         let mut regions = self.formed_loan_regions(machine, slots, &base)?;
         if typed_element.is_some() {
-            // Reborrowing replaces the view's outer loan. Only the element
-            // regions survive from its existing descriptor.
+            // Reborrowing replaces the outer borrow, keeping only the inner
+            // element regions from the existing view.
             let elements = self.collection_element_regions(
                 machine,
                 backing,
@@ -445,9 +427,8 @@ impl Program<'_> {
             tuple.extend_from_slice(self.region_tuple(elements));
             regions = self.intern_regions(tuple);
         }
-        // Lend the actual collection before evaluating endpoints. A mutable
-        // descriptor must reborrow its payload, not move out of its caller's
-        // storage and leave a restoration debt there.
+        // Borrow the collection before evaluating range bounds so a mutable
+        // descriptor reborrows its payload instead of moving out of it.
         let result_vt = ValueType::Record(view, Qualification::NONE, regions);
         let view_contract = if !byte_view
             && matches!(
@@ -496,10 +477,8 @@ impl Program<'_> {
         present(self, formed).map(Some)
     }
 
-    /// The fixed array storage `base` lends, when it is a shared borrow of an
-    /// array place, a borrowed array formal, the referent of a held array
-    /// reference, or a reference to an array. Anything else comes back
-    /// unchanged.
+    /// Unwraps the fixed-array backing from a shared borrow, borrowed formal,
+    /// or reference; returns `Err(base)` otherwise.
     fn fixed_array_backing(
         &mut self,
         machine: MachineId,
@@ -551,11 +530,9 @@ impl Program<'_> {
         Ok(Err(base))
     }
 
-    /// `window as @[T; N]` and `@items[a..b] as @[T; N]`: a shared reference
-    /// to the whole of a view as one fixed array, which owes the view's
-    /// length equal to `N` (owner ruling on slice and fixed-array casts). A
-    /// cast whose operand is not a view, or whose target is not a shared
-    /// fixed-array reference, is not this form.
+    /// Lowers `window as @[T; N]` and `@items[a..b] as @[T; N]` into a
+    /// fixed-array reference whose view length must equal `N`. Returns `None`
+    /// for other casts.
     pub(in crate::read) fn view_fixed_array(
         &mut self,
         machine: MachineId,
@@ -581,8 +558,8 @@ impl Program<'_> {
         else {
             return Ok(None);
         };
-        // The operand is a view when it names a view binding or constructs
-        // one, such as a range.
+        // Treat the operand as a view if it names a view slot or constructs
+        // one (for example, a range).
         let named = match self.typed.expression_table.expression(cast.value) {
             ExpressionNode::Name(path) => self
                 .slot_of(machine, slots, path)
@@ -622,8 +599,8 @@ impl Program<'_> {
         ) {
             return Ok(None);
         }
-        // The reference lends exactly the view's own access: a shared view
-        // gives a shared reference and a mutable view a mutable one.
+        // The cast preserves access: shared views yield shared references and
+        // mutable views yield mutable ones.
         let same_element = match self.data_type(machine, view_row)?.shape {
             StorageShape::ElementView {
                 element,
@@ -687,9 +664,8 @@ impl Program<'_> {
         }))
     }
 
-    /// A collection recast borrows the same captured window. Its destination
-    /// supplies only presentation; geometry, total validity and count fit are
-    /// judged on the resulting representation-view operation.
+    /// Reinterprets a shared view or borrowed fixed array as another shared
+    /// view; the checker verifies layout, validity, and element count.
     pub(in crate::read) fn collection_recast(
         &mut self,
         machine: MachineId,
@@ -751,9 +727,8 @@ impl Program<'_> {
             }
         };
         let base = self.expression(machine, slots, cast.value, None)?;
-        // A borrowed fixed array presents its whole extent: the view covers
-        // all `N` elements of the same backing, and its length comes from the
-        // array type (owner ruling on slice and fixed-array casts).
+        // Casting a borrowed fixed array produces a view covering all `N`
+        // elements of the same backing.
         let base = match self.fixed_array_backing(machine, slots, base)? {
             Ok(fixed) => {
                 let backing = fixed
@@ -819,21 +794,21 @@ impl Program<'_> {
         source: SourceOrigin,
     ) -> Checked<Expression> {
         let supplied = self.typed.expression_table.expression_handles(supplied);
-        // A literal constructs the bare carrier, whatever its context
-        // expects: a qualified destination then refuses the plain value.
+        // An array literal produces a plain type; a qualified destination then
+        // rejects it unless explicitly cast.
         let (array, regions, declared, mut elements, start_index) =
             if let Some(ValueType::Record(array, _, regions)) = expected {
                 let (element, qualification, extent) = self
                     .array_element(machine, crate::read::authority::Opened::constructing(array))?;
-                // An array value holds its elements' regions (`array_type`).
+                // Array values carry their elements' regions (`array_type`).
                 let element_regions =
                     self.collection_element_regions(machine, array, regions, false)?;
                 let declared = crate::read::places::with_regions(
                     self.storage_value_type(machine, element, qualification)?,
                     element_regions,
                 );
-                // A literal's length is its element count, so a destination
-                // with another fixed length cannot receive it.
+                // Reject a literal whose element count differs from the
+                // destination's fixed length.
                 if let CollectionExtent::Fixed(extent) = extent
                     && u64::try_from(supplied.len()).ok() != Some(extent)
                 {
@@ -862,9 +837,8 @@ impl Program<'_> {
                     ));
                 };
                 let first = self.expression(machine, slots, first_handle, None)?;
-                // Without an expected type, `observed` crosses a reference
-                // field or element to its referent; keep the descriptor itself
-                // as the array's element unless the source explicitly wrote `*`/`$`.
+                // Without an expected type, `observed` auto-dereferences a
+                // reference; keep the reference itself unless source wrote `*`/`$`.
                 let first = match first.kind {
                     ExpressionKind::Referent(inner)
                         if !matches!(
@@ -992,16 +966,14 @@ impl Program<'_> {
         element_read: ElementRead,
     ) -> Checked<Expression> {
         let source = SourceOrigin::of(self.typed.expression_table.source_span(handle));
-        // A range preserves the backing region of its operand. Context can
-        // instantiate that region (including immutable literal backing), but
-        // never selects an operator or grants mutable access.
+        // A range keeps its operand's backing region; context may supply a
+        // shared byte-view hint but never grants mutable access.
         let hint = expected.filter(|value| matches!(value, ValueType::Record(row, _, _)
             if matches!(self.records.get(*row).map(|row| &row.shape), Some(StorageShape::ByteSequence(carrier)) if carrier.is_shared_readable_view())));
         let range = self.typed.expression_table.range_node(indexed.index);
         let hint = range.and(hint);
         let base = self.place(machine, slots, indexed.collection, hint, access)?;
-        // A domain cast preserves the reference descriptor. Indexing projects
-        // into its referent, including when the cast removed a domain.
+        // Dereference through a domain cast before indexing into its target.
         let base = if matches!(
             self.node(machine, indexed.collection)?,
             ExpressionNode::Cast(_)
@@ -1022,8 +994,8 @@ impl Program<'_> {
             if byte_view {
                 return self.byte_subslice(machine, slots, base, range, handle, source);
             }
-            // A shared typed view keeps its backing region. An exclusive
-            // descriptor requires a live reborrow through the whole window.
+            // Only shared typed views can subslice directly here; exclusive
+            // views must reborrow through the whole window.
             if matches!(
                 self.data_type(machine, array.record())?.shape,
                 StorageShape::ElementView {
@@ -1044,10 +1016,9 @@ impl Program<'_> {
         }
         let (element, qualification, extent) = self.array_element(machine, array)?;
         let stored_length = matches!(extent, CollectionExtent::StoredLength);
-        // Reading a whole slice element copies it out of the view, so the
-        // element type must be copyable. A field projection reads only the
-        // selected field; the lowering copies that field from the element's
-        // place and still refuses an owned extraction from borrowed storage.
+        // Reading a whole slice element copies it, so the element must be
+        // copyable. Field projections copy only the field, and lowering still
+        // rejects moving owned values out of borrowed storage.
         if stored_length
             && access == Access::Read
             && element_read == ElementRead::Whole
@@ -1230,9 +1201,8 @@ impl Program<'_> {
         })
     }
 
-    /// A source sequence keeps its exact element and type identity. This row
-    /// supplies no elements, lifetime or backing: those belong to construction
-    /// and transport through the existing canonical ElementView operations.
+    /// Registers an `ElementView` type with its element and identity; backing
+    /// and lifetimes are checked when views are created and passed.
     pub(in crate::read) fn sequence_type(
         &mut self,
         machine: MachineId,
@@ -1271,9 +1241,8 @@ impl Program<'_> {
                 &identity,
             )?);
         }
-        // A supplied descriptor already retains its exact element carrier.
-        // Borrow that type, rather than rereading a caller's binder as a new
-        // binder of the receiving machine.
+        // Reuse the underlying unborrowed slice's element type instead of
+        // re-reading a caller's type parameter as a fresh binder here.
         let (element, qualification, element_regions) = if access.is_some() {
             let value = self.value_type(machine, view.slice.slice.reference)?;
             let ValueType::Record(record, _, _) = value else {
@@ -1294,8 +1263,8 @@ impl Program<'_> {
                 ));
             };
             if formal_access && access == Some(terminal_psi::StructuralAccess::MutableBorrow) {
-                // A direct slice parameter borrows elements. Its parameter
-                // supplies the access, while the carrier supplies the element.
+                // A direct mutable slice parameter carries borrow access on
+                // the parameter itself rather than inside the slice type.
                 tuple.extend_from_slice(self.region_tuple(value.regions()));
                 return Ok(ValueType::Record(
                     record,
@@ -1470,9 +1439,8 @@ impl Program<'_> {
         Ok(ValueType::Record(id, slice_qualification, regions))
     }
 
-    /// An unborrowed sequence `[E]` sharing the exact `ElementView` storage
-    /// row of a slice literal or `Issuance::Only` route list, for a compile-time
-    /// reflection array binder `[|reflect|::CallableInfo; N]`.
+    /// Builds an unborrowed `[E]` type sharing the `ElementView` row used for
+    /// slice literals and compile-time reflection arrays (`[|reflect|::CallableInfo; N]`).
     pub(in crate::read) fn unborrowed_element_sequence_type(
         &mut self,
         machine: MachineId,
@@ -1545,8 +1513,8 @@ impl Program<'_> {
         {
             return Ok(ValueType::Record(id, Qualification::NONE, value.regions()));
         }
-        // The supplied element owns these permissions. The authored element
-        // may still name a parameter whose default bound is more restrictive.
+        // Inherit multiplicity from the resolved element type rather than an
+        // authored type parameter's default bound.
         let multiplicity = self.data_type(machine, element)?.multiplicity;
         let application = self.storage_source_application(reference);
         let identity = self.storage_identity(machine, &application)?;
@@ -1566,8 +1534,8 @@ impl Program<'_> {
         let mut source = physical_source_application(application);
         source.constant_input_owner = constant_input_owner;
         let id = self.push_record_row(record_type, source);
-        // The row is the element's carrier; the regions its elements hold
-        // belong to the array value's type, as a record's do (`regions`).
+        // The record row holds the element shape; element regions stay on the
+        // `ValueType`, just as for structs.
         Ok(ValueType::Record(id, Qualification::NONE, value.regions()))
     }
 
@@ -1602,9 +1570,8 @@ impl Program<'_> {
         reference: TypeReferenceHandle,
         value: ValueType,
     ) -> Checked<StructuralTypeId> {
-        // A scalar slot keeps its complete qualification, so an element of
-        // `[u8 in Mark; 4]` is stored, read and written as a `u8 in Mark`.
-        // A storage description lays out bytes and needs only the carrier.
+        // Keep full qualifications on scalar elements (e.g. `[u8 in Mark; 4]`),
+        // except for `StorageDescription` layout queries which drop domains.
         let (scalar_type, qualification) = match value {
             ValueType::Scalar(scalar, qualification)
                 if self.type_purpose
@@ -1643,8 +1610,8 @@ impl Program<'_> {
         {
             return Ok(id);
         }
-        // A scalar reached through a type parameter has the actual argument's
-        // identity. Keep the same substitutions for the row and its source.
+        // Keep active type-parameter substitutions so the row gets the
+        // concrete argument's identity.
         let application = self.storage_source_application(reference);
         let identity = self.storage_identity(machine, &application)?;
         let record_type = RecordType {
@@ -1715,7 +1682,7 @@ mod sequence_source_tests {
 
     #[test]
     fn a_sequence_cannot_rebind_its_source_or_element_to_equal_width_storage() {
-        // This is a typed-metadata falsifier, not source or authority admission.
+        // Tests typed-metadata rejection directly, not full source checking.
         let mut symbols = SymbolTableBuilder::default();
         let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
         let children = symbols.insert_children(root, crate::source_symbols::builtin_type_symbols());
@@ -1804,8 +1771,7 @@ mod sequence_source_tests {
     }
 }
 
-/// How a read uses the element an index selects: as a whole value, or only
-/// as the place a field projection reads from.
+/// Whether an indexed read copies the whole element or only projects a field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::read) enum ElementRead {
     Whole,

@@ -1,20 +1,19 @@
 # Checked Delta to expanded Gamma
 
-Start at [program.gamma](program.gamma). It consumes the complete checked
-program and resolved catalogs after selected-profile schema validation and
-builds every function definition in authored order. Data declarations select
-whether one shared projection definition is needed; they emit no Delta types.
-No lowering helper publishes receipt bytes. Its result is the complete
-[expanded Gamma program](../representation/README.md).
+Start at [program.gamma](program.gamma). After profile validation, it walks the
+checked program and resolved catalogs to build every function definition in
+authored order. Data declarations only decide whether to add the shared
+projection helper; Delta types are erased. No lowering code writes output. The
+result is an [expanded Gamma program](../representation/README.md).
 
-[expressions.gamma](expressions.gamma) owns the shared visit/resume machine.
-Concept-owned helpers handle bindings, applications, constructors, checked
-arithmetic, and matches. They consume completed grammar, name, arity, and type
-judgments rather than deciding those judgments again.
+[expressions.gamma](expressions.gamma) runs the shared visit/resume loop.
+Submodules handle bindings, calls, constructors, checked arithmetic, and
+matches, relying on earlier grammar, name, arity, and type checks instead of
+rechecking them.
 
 ## Continuations and binding custody
 
-The common operations are:
+The shared loop uses:
 
 ```text
 lowering_visit(node, locals, depth, frames, globals)
@@ -22,84 +21,79 @@ lowering_resume(value, depth, frames, globals)
 frame = (pair kind (pair payload previous))
 ```
 
-The resumed value is an expanded Gamma expression. Frame depth counts pending
-compiler work, not source depth or generated expression height. Resume pops
-exactly one frame before dispatch; handlers receive the decreased depth and
-previous stack. Payload owners retain completed child values and the lexical
-environment needed for the next child. Counts govern pair-spine projections.
+The resumed value is an expanded Gamma expression. `depth` counts pending
+compiler work, not source depth or generated expression height. Resume pops one
+frame before dispatch and passes the decremented depth and remaining stack to
+the handler. Frame payloads hold completed child expressions and the local
+environment for the next child. Counts govern pair-spine projections.
 
-[bindings.gamma](bindings.gamma) reuses the existing exact-name trie, storing
-original Gamma binding atoms rather than types. Immutable snapshots preserve
-lexical scopes; only parameters retain a separate declaration-order spine. A let
-initializer is lowered in its outer environment; only the body receives the
-new source binding atom. Parameter and pattern references likewise reuse their
-established atoms. Looking up that custody does not introduce a second conflict
-or type policy after checking.
+[bindings.gamma](bindings.gamma) reuses the exact-name trie to map names to
+Gamma binding atoms instead of types. Immutable snapshots keep lexical scopes
+separate; only parameters also keep a declaration-order spine. A `let`
+initializer lowers in the outer environment, while its body sees the new
+binding atom. Parameter and pattern references reuse their binding atoms.
+Lowering lookup adds no new conflict or type checks after type checking.
 
 ## Concept ownership
 
-Application arguments and constructor fields are lowered left to right before
-their enclosing Gamma expression is built. Checked arithmetic binds each
-operand once before constructing its existing overflow guard; generated marker
-and coordinate identities remain shared by the guard's references.
+Call arguments and constructor fields lower left to right before building the
+enclosing Gamma expression. Checked arithmetic binds each operand once before
+building its overflow guard, sharing generated marker and coordinate IDs across
+the guard's references.
 
-[matches.gamma](matches.gamma) coordinates the subject and arm bodies.
-[matches/arms.gamma](matches/arms.gamma) owns authored arm order, tag selection,
-and the final exhaustive fallback.
-[matches/bindings.gamma](matches/bindings.gamma) owns pattern binding and
-payload projections. The completed subject appears once under its generated
-binding; arm bodies use the common continuation machine. Constructor metadata
-supplies checked representation and tags.
+[matches.gamma](matches.gamma) lowers the subject and arm bodies.
+[matches/arms.gamma](matches/arms.gamma) keeps authored arm order, builds tag
+tests, and emits the final exhaustive fallback.
+[matches/bindings.gamma](matches/bindings.gamma) builds pattern bindings and
+payload projections. The subject is evaluated once into a generated binding;
+arm bodies run through the shared continuation loop. Constructor metadata
+supplies representation shapes and tags.
 
 ### Wide payload projections
 
-Patterns with at most 256 fields keep their existing inline projection chains;
-each individual chain then has at most 255 Gamma expression lists. Wider
-patterns call one ordinary generated Gamma function, `$dp(payload, index)`,
-which tail-recursively takes `second` until the index reaches zero. Nonfinal
-fields take `first` of that tail; the final field is the unwrapped tail itself.
-Indices are generated in `0..arity-1`, so each reached `second` has a pair
-under the already-checked product representation. The helper neither allocates
-product nodes nor changes field order, provenance, or authored trap behavior.
-Its recursive call is proper-tail, but each initializer's initial call consumes
-one ordinary runtime context; this is not a promise of unchanged exhaustion
-thresholds for arbitrary application stacks.
+Patterns with up to 256 fields keep inline `first`/`second` projection chains,
+each at most 255 Gamma expression lists deep. Wider patterns call one shared
+generated Gamma function, `$dp(payload, index)`, which tail-recursively applies
+`second` until `index` reaches 0. Nonfinal fields take `first` of that tail; the
+final field is the tail itself. Because indices run `0..arity-1` on an
+already-checked product, every `second` sees a pair. The helper allocates no
+product nodes and preserves field order, pair identity, and trap behavior. Its
+loop is tail-recursive, though each field initializer's call into `$dp` still
+uses one normal runtime call context.
 
-The checked data-before-functions order lets `program.gamma` install `$dp` once
-when the first constructor wider than 256 fields is encountered. During that
-prefix the definition count is zero or one. Later wide constructors reuse it,
-even across nominal owners; a wide declaration without a matching use retains
-the same small definition instead of requiring another usage-analysis pass.
-The helper's two parameters and height-three body are ordinary Gamma structure.
-Its reserved name cannot collide with renamed authored functions or generated
-`$hN` extraction names. It is not a new primitive, adapter, or language rung.
+Because data declarations precede functions, `program.gamma` installs `$dp`
+once when it sees the first constructor with more than 256 fields (so the
+definition count starts at 0 or 1). All later wide constructors share it across
+types; an unused wide constructor still keeps that small definition to avoid an
+extra usage pass. `$dp` has two parameters and a height-3 body, and its
+reserved name cannot collide with renamed functions or `$hN` helpers. It is
+ordinary Gamma, not a new primitive, adapter, or language level.
 
-This avoids rebuilding and printing quadratic projection chains for wide
-patterns. It does not change the product layout or make evaluation of all `k`
-fields subquadratic: the runtime still walks each requested prefix. Enclosing
-binding chains and wide constructor products still undergo normal height
-normalization. Programs whose constructors all fit 256 fields retain their
-previous plan and receipt bytes.
+Using `$dp` avoids building and printing quadratic projection chains for wide
+patterns. It does not change product layout or make projecting all `k` fields
+subquadratic at runtime, since each call still walks its prefix. Enclosing
+binding chains and wide constructor products still go through height
+normalization. Programs whose constructors all have at most 256 fields produce
+identical plans and output.
 
 Calls, lets, products, and guards are ordinary Gamma plan nodes. Their
-constructors compute expanded expression-list heights, including generated
-wrappers, and cache exact serialization extents through the serializer's
-count-only formatting helpers. The later serializer does not need Delta constructor, pattern,
-arithmetic, or lexical-environment knowledge.
+constructors compute expanded expression-list heights (including generated
+wrappers) and cache exact serialized byte counts via the serializer's
+count-only helpers, so serialization needs no knowledge of Delta constructors,
+patterns, arithmetic, or local scopes.
 
 ## Traversal and rebuild pairs
 
 This audit charges every pair lowering allocates to a retained-source
-occurrence, in the same style as the
+occurrence, matching the
 [normalization audit](../normalization/README.md#traversal-and-rebuild-pairs).
-Gamma constructors cost their fixed shapes: `gamma_node` is four pairs plus
-any payload pair and `gamma_call`/`gamma_let` add two; `gamma_word` and
-`gamma_generated` cost five, `gamma_first`/`gamma_second` twelve,
-`gamma_pair`/`gamma_eq`/`gamma_lt` thirteen, `gamma_if` fourteen, and
-`gamma_trap` twenty-one; `gamma_definition`/`gamma_program` are three and
-one. Name lookups and `lowering_bind` insertions are charged through the
-shared [name-trie audit](../checking/names/README.md#pair-accounting); the
-quantities `N`, `S`, `V`, `W_n`, `E_n`, and `Q` are defined in the
+Fixed constructor costs: `gamma_node` is 4 pairs plus any payload pair,
+`gamma_call`/`gamma_let` add 2, `gamma_word` and `gamma_generated` cost 5,
+`gamma_first`/`gamma_second` cost 12, `gamma_pair`/`gamma_eq`/`gamma_lt` cost
+13, `gamma_if` costs 14, `gamma_trap` costs 21, `gamma_definition` costs 3, and
+`gamma_program` costs 1. Lookups and `lowering_bind` inserts are charged in the
+[name-trie audit](../checking/names/README.md#pair-accounting); `N`, `S`, `V`,
+`W_n`, `E_n`, and `Q` are defined in the
 [checking audit](../checking/README.md#traversal-and-rebuild-pairs).
 
 | Site | Pairs | Charged per |
@@ -126,12 +120,12 @@ quantities `N`, `S`, `V`, `W_n`, `E_n`, and `Q` are defined in the
 | Shared `$dp` definition + its program cell | <=89 | compilation with a wide constructor |
 | Local/constructor lookups and binder inserts | name-event terms | per lookup / bound name |
 
-A call-like node with `a` lowered arguments therefore allocates `8*a + 11`
-site pairs; a constructor application `22*a + 21`; an arithmetic node 194;
-a `let` 17; a `match` at most `64 + 44*U + 41*B`; a function `9 + 6*P_f`;
-and the program `F + 2` plus at most 89 for `$dp`. With the disjoint
-occurrence classes summing to at most `S` retained nodes and `Ce <= A`
-constructor-field edges inside the `A` argument edges,
+Per-construct totals: a call-like node with `a` lowered arguments allocates
+`8*a + 11` pairs; a constructor application `22*a + 21`; an arithmetic node
+194; a `let` 17; a `match` at most `64 + 44*U + 41*B`; a function `9 + 6*P_f`;
+and the program `F + 2` plus at most 89 for `$dp`. Since disjoint node classes
+sum to at most `S` and constructor-field edges `Ce <= A` sit inside the `A`
+argument edges:
 
 ```text
 nonliteral lowering site pairs
@@ -141,75 +135,71 @@ nonliteral lowering site pairs
   <= 200*S + 91
 ```
 
-where `At`, `K`, `Ca`, `R`, `L`, `M`, `U`, `B`, `F`, and `P` count atom,
-non-constructor call, constructor-application, arithmetic, `let`, `match`,
-arm, pattern-binder, function, and parameter occurrences.
+Here `At`, `K`, `Ca`, `R`, `L`, `M`, `U`, `B`, `F`, and `P` count atom,
+non-constructor call, constructor-application, arithmetic, `let`, `match`, arm,
+pattern-binder, function, and parameter nodes.
 
 ### Plan size handed to normalization
 
-The same sites construct the `G` plan-node occurrences the
-[normalizer](../normalization/README.md#traversal-and-rebuild-pairs) charges
-against. Counting node-producing rows — atoms and shared binding atoms, call
-and let nodes, constructor products, arithmetic templates, match contexts,
-selector chains, projections and wrapper lets, parameters and the `$dp`
-definition — gives the deliberately loose bound
+These same sites build the `G` plan-node occurrences that the
+[normalizer](../normalization/README.md#traversal-and-rebuild-pairs) traverses.
+Counting all node-producing rows (atoms, binding atoms, calls, lets, products,
+arithmetic templates, match contexts, selector chains, projections, wrapper
+lets, parameters, and `$dp`) gives the deliberately loose bound:
 
 ```text
 G_base <= 40*S + 15
 ```
 
-Byte-literal expansion adds the separately charged nodes below, giving
-`G <= 40*S + 15 + 5*Decoded + 2*Literals`. The normalizer machine's
-`45*G + 7*F + 1` therefore reduces to an admitted-source
-term. That reduction does not itself bound capture merges, which the
-normalization audit closes separately through its incidence charge.
+Adding byte-literal expansion below gives
+`G <= 40*S + 15 + 5*Decoded + 2*Literals`, reducing the normalizer's
+`45*G + 7*F + 1` term to source size. Capture merges are bounded separately in
+the normalization audit.
 
 ## Remaining boundaries
 
-This phase deliberately returns the expanded, pre-normalization plan. The
-private lowering-height diagnostic observes those original heights, including
-heights above 255. Normal compilation passes the plan to
-[normalization](../normalization/README.md) before publication; that separate
-owner handles body nesting without changing Delta lowering rules.
+Lowering returns the expanded, pre-normalization plan so the private
+lowering-height diagnostic can inspect original heights (including those above
+255). Normal compilation passes the plan to
+[normalization](../normalization/README.md) before emission, keeping body-depth
+rewriting separate from Delta lowering rules.
 
-Allocated plan and continuation pairs consume the evaluator's finite immutable
-arena; the [traversal-and-rebuild accounting](#traversal-and-rebuild-pairs)
-above charges each one to a retained-source occurrence and bounds the produced
-plan size `G`. Whole-producer profile-1 arena containment — including
-byte-literal compositions — is closed by the
+Plan and continuation pairs use the evaluator's finite immutable arena. The
+[traversal-and-rebuild accounting](#traversal-and-rebuild-pairs) above charges
+each pair to a source node and bounds plan size `G`. Whole-compiler profile-1
+arena containment (including byte literals) is proved in the
 [execution-storage audit](../boundary/execution_storage.md#cumulative-pair-containment)
-(`<= 3,092,641,319 < 3,422,447,206` pairs). Generated-program
-admission bounds — function census via the payload's eight-bytes-per-declaration
-charge, body list depth, and static environments — are discharged by the
+(`<= 3,092,641,319 < 3,422,447,206` pairs). Generated-program admission limits
+(function count via the 8-byte-per-declaration payload bound, body list depth,
+and static environments) are proved in the
 [normalization audit](../normalization/README.md#remaining-resources). A
-generated program's live runtime contexts and cumulative storage remain its
-own execution's resources, not compiler outcomes. Exact checking and execution
-receipts remain explicit regression obligations.
+generated program's runtime contexts and heap remain its own execution limits,
+not compiler failures. Exact checking and execution outputs remain regression
+checks.
 
 ### Byte-literal lowering
 
-A byte literal uses existing `Bytes` constructors rather than a new Gamma node
-kind or runtime representation. Lexical admission owns quotes/escapes and the
-complete token boundary; lowering reads only that retained span. Empty literals
-lower to `bytes_empty`. Nonempty literals decode to an ordered byte spine, then
-form a balanced tree of `bytes_single` leaves and `bytes_concat` nodes. Tree
-construction returns its unconsumed spine, so no subtree rescans earlier bytes.
+Byte literals lower to existing `Bytes` constructors rather than a new Gamma
+node or runtime type. Lexing already validates quotes, escapes, and token
+boundaries; lowering reads only the retained span. Empty literals lower to
+`bytes_empty`. Nonempty literals decode into an ordered byte spine and build a
+balanced binary tree of `bytes_single` leaves and `bytes_concat` internal
+nodes. Each recursive call returns the remaining unconsumed spine, so no
+subtree rescans earlier bytes.
 
-For a literal with `p > 0` decoded bytes, decoding/reversal uses `2*p + 1`
-source-level pairs. Leaves use at most 16 pairs, internal concatenations at
-most 13, and each tree result one custody pair. A conservative additional
-charge is `34*p + 12` pairs and `5*p + 2` Gamma plan nodes per literal, on top of
-the earlier source-occurrence envelope. Thus a literal's compressed syntax atom
-does not conceal its expansion from resource accounting. With total decoded
-bytes `Decoded` and literal count `Literals`, add `33*Decoded + 12*Literals`
-(conservatively `34*Decoded + 12*Literals`) to the lowering envelope and
-`5*Decoded + 2*Literals` to its plan-node envelope; combined with normalization
-and capture, total byte-literal pairs are at most `70*N_lit`, closed with the
-rest of profile 1 in
+For a literal of `p > 0` decoded bytes, decoding and reversal take `2*p + 1`
+pairs, leaves take at most 16 pairs, internal concatenations take at most 13,
+and each tree result takes 1 wrapper pair. Conservatively charging `34*p + 12`
+pairs and `5*p + 2` plan nodes per literal keeps literal expansion visible to
+resource accounting. Across total decoded bytes `Decoded` and literal count
+`Literals`, this adds `33*Decoded + 12*Literals` (conservatively
+`34*Decoded + 12*Literals`) lowering pairs and `5*Decoded + 2*Literals` plan
+nodes; combined with normalization and capture, all byte-literal pairs total at
+most `70*N_lit`, closed for profile 1 in
 [`execution_storage.md`](../boundary/execution_storage.md#cumulative-pair-containment).
 
-All source input is limited to 4,194,304 bytes, and decoded bytes cannot exceed
-their authored span. Each non-tail tree child has at most `ceil(p/2)` bytes;
-the tree therefore adds at most 22 recursive levels. Decode and spine reversal
-are tail-recursive. The tree completes before normalization/capture sorting
-begins, so these recursive phases do not retain each other's contexts.
+Profile-1 source is at most 4,194,304 bytes, and decoded length cannot exceed
+source span. Each non-tail tree child handles at most `ceil(p/2)` bytes, adding
+at most 22 recursive levels. Decode and spine reversal are tail-recursive.
+Literal trees finish before normalization and capture sorting start, so those
+recursive phases never stack on top of each other.

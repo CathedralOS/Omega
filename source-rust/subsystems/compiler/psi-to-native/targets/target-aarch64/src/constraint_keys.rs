@@ -183,6 +183,9 @@ pub fn aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Selected
                 None
             },
             packed_add_f32x4_reg: Some(crate::AARCH64_PACKED_ADD_F32X4_REG),
+            scalar_float_binary_reg: Some(crate::AARCH64_SCALAR_FLOAT_BINARY_REG),
+            scalar_float_unary_reg: Some(crate::AARCH64_SCALAR_FLOAT_UNARY_REG),
+            scalar_float_compare_reg: Some(crate::AARCH64_SCALAR_FLOAT_COMPARE_REG),
             packed_sub_f32x4_reg: Some(crate::AARCH64_PACKED_SUB_F32X4_REG),
             packed_mul_f32x4_reg: Some(crate::AARCH64_PACKED_MUL_F32X4_REG),
             packed_fma_f32x4_reg: Some(crate::AARCH64_PACKED_FMA_F32X4_REG),

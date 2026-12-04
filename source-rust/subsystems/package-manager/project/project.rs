@@ -1,4 +1,4 @@
-//! Prepare a project by resolving its package dependencies and asking Build to execute each declaration.
+//! Resolves package dependencies and runs each declaration's Build.
 mod dependency_executions;
 mod services;
 mod stages;
@@ -28,20 +28,19 @@ use std::rc::Rc;
 use std::sync::Arc;
 use target::TargetProfile;
 
-/// The original root Build has joined its own requests to this graph. Ordinary
-/// compilation can now admit the graph against the project lock and open its Product.
+/// Root Build joined with its resolved source graph, ready to check against
+/// the project lock and open its Product.
 struct ResolvedProject {
     sources: ResolvedBuildSources,
     root: ReturnedPlanningStage,
     inputs: PackageCompilationInputs,
 }
 
-/// Settled Build executions from one package transaction. Each Product opens
-/// against the exact source graph its Build acquired, with its occurrence's
-/// target handoffs and semantic bindings.
+/// Completed Build executions from one package transaction; each Product opens
+/// against the exact source graph its Build acquired.
 pub(crate) struct PackageReviewBuilds(Vec<project_build::SettledDependency>);
 
-/// A resolved package graph and the original Build returns that produced it.
+/// Resolved package graph and the Build results that produced it.
 pub struct ResolvedPackageProject {
     pub(crate) sources: ResolvedBuildSources,
     pub(crate) builds: PackageReviewBuilds,
@@ -79,7 +78,7 @@ impl PackageReviewBuilds {
     }
 }
 
-/// Execute a package transaction's root Build and settle the dependency graph it requested.
+/// Runs the root Build and resolves its requested dependency graph.
 pub fn resolve_build_sources(
     session: &mut PackageBuildSession,
     acquired: AcquiredBuildSource,
@@ -149,8 +148,7 @@ struct ExecutedBuild {
         Vec<successor_inputs::PreparedInput>,
     )>,
     stage: ReturnedPlanningStage,
-    /// Each issued request uses a purpose-local ordinal. Alias lookup can inspect
-    /// several candidates before the Build actually selects one.
+    /// Requests use a purpose-local ordinal because alias lookup may inspect several candidates.
     requests: BTreeMap<(DependencyPurpose, usize), PreparedRequest>,
 }
 
@@ -245,8 +243,7 @@ struct SourceHost<'session, 'policy> {
     profile: TargetProfile,
     timings: bool,
     preparation: project_build::SourcePreparation,
-    // Workspace members are executed to read their names. Retain their actual returns
-    // so selection can settle those same invocations without charging for a second run.
+    // Keep workspace member Builds run during name discovery so selection can reuse them.
     observed: Vec<(AcquiredBuildSource, ExecutedBuild)>,
     active: Vec<AcquiredBuildSource>,
     settled: Vec<SettledSource>,
@@ -442,16 +439,15 @@ impl SourceHost<'_, '_> {
 
 type Deployment = Result<Rc<project_build::PlannedProduct>, Vec<Diagnostic>>;
 
-/// The Product prepared for each requested deployment target, and the
-/// Build rechecks each may still owe. Targets that share one Product share
-/// its rechecks.
+/// Planned Product per target and any pending Build rechecks (shared when
+/// targets share a Product).
 pub struct ProjectProducts(
     Vec<(TargetProfile, Deployment)>,
     Vec<(TargetProfile, Rc<RefCell<OwedRechecks>>)>,
     CompileTimings,
 );
 
-/// The rechecks one deployment owes, until they are settled once.
+/// Pending Build rechecks for one deployment, cached after first resolution.
 enum OwedRechecks {
     Running(services::DependencyRechecks),
     Settled(Result<(), Vec<Diagnostic>>),
@@ -479,9 +475,8 @@ impl ProjectProducts {
         )
     }
 
-    /// Open the one Product a root without dependencies shares across its
-    /// targets. With `alongside`, the root's own Build recheck may still be
-    /// running when this returns, as in [`open_check_subjects`].
+    /// Opens one Product shared across targets. With `alongside`, the root Build
+    /// recheck may still be running on return (see [`open_check_subjects`]).
     fn open_shared(
         profiles: &[TargetProfile],
         root: ReturnedPlanningStage,
@@ -510,11 +505,9 @@ impl ProjectProducts {
         &self.2
     }
 
-    /// Wait for the Build rechecks the Product for `target` still owes: its
-    /// own and its dependencies'. Their refusal is that Product's result,
-    /// ahead of any refusal of its own, so report nothing about the Product
-    /// before this returns. The Build work they measured is returned once,
-    /// by the first call.
+    /// Waits for `target`'s pending Build rechecks (its own and its dependencies').
+    /// Returns Build timings once on the first call; recheck errors take precedence
+    /// over Product errors, so call this before reporting Product results.
     pub fn settle_rechecks(
         &self,
         target: TargetProfile,
@@ -565,21 +558,21 @@ fn planning_timings(enabled: bool) -> CompileTimings {
     }
 }
 
-/// The root invoker's selection. The package manager resolves the source before entering the receiving Build.
+/// Initial library supplied by the root invoker and resolved before entering Build.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BuildLibraryRequest {
-    /// The invoker supplies this edge independently of any filesystem mapping.
+    /// Reach limit supplied directly by the invoker.
     pub max_reach: semantic_vocabulary::dependency_reach::DependencyReach,
     pub alias: build_declarations::ProjectName,
     pub source: build_declarations::BuildDependencySource,
 }
 
 pub enum ProjectInput<'a> {
-    /// An entry on the version 4 compilation route.
+    /// Entry file on the v4 compilation route.
     File(&'a Path),
-    /// An invocation of the source-based Build, independent of any neighboring lock.
+    /// Source-based Build ignoring any neighboring lockfile.
     Staged(&'a Path),
-    /// A source-based Build with explicitly supplied initial packages.
+    /// Source-based Build with explicit initial packages.
     WithBuildLibraries {
         file: &'a Path,
         libraries: &'a [BuildLibraryRequest],
@@ -596,8 +589,7 @@ impl ProjectInput<'_> {
     }
 }
 
-/// Prepare a project for a single deployment target on the source Build route
-/// without discovering a neighboring `omega.lock`.
+/// Prepares one target on the source Build route without reading a neighboring `omega.lock`.
 pub fn open_product(
     root: &Path,
     profile: TargetProfile,
@@ -623,20 +615,20 @@ pub fn open_product(
     .1
 }
 
-/// Whether the caller supplies a bounded diagnostic sink for Build sandbox output.
+/// Controls the diagnostic output sink passed to Build sandboxes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DiagnosticSinkGrant {
-    /// Use the package Build session's default bounded diagnostic sink.
+    /// Use the session's default bounded diagnostic sink.
     #[default]
     Default,
-    /// Supply a bounded diagnostic sink with this byte ceiling.
+    /// Supply a bounded diagnostic sink with this byte limit.
     Bounded(u64),
-    /// Withhold the diagnostic sink so any Build reaching StandardOutput fails before entry.
+    /// Withhold the sink so any Build requesting StandardOutput fails before entry.
     Withheld,
 }
 
-/// The caller supplies the root Build's snapshot, program selectors, network grant and diagnostic sink.
-/// Each dependency registration specifies which resources its child can use.
+/// Inputs for the root Build (snapshot, programs, network grant, diagnostic sink).
+/// Child dependencies declare their own resource grants.
 #[derive(Default)]
 pub struct RootBuildInputs {
     pub snapshot: Option<BuildSnapshotRequest>,
@@ -645,9 +637,8 @@ pub struct RootBuildInputs {
     pub diagnostic_sink: DiagnosticSinkGrant,
 }
 
-/// Resolve and execute the authored Build once for the entire deployment set.
-/// The returned Product keeps the same source capture, grant joins and Build return.
-/// Every dependency Build recheck has passed before it returns.
+/// Runs the root Build once for all requested targets and waits for all
+/// dependency rechecks before returning.
 pub fn open_products(
     input: ProjectInput<'_>,
     profiles: &[TargetProfile],
@@ -668,7 +659,7 @@ pub fn open_products(
     .into_product()
 }
 
-/// A catalog may produce check subjects only when the invocation requests a check.
+/// Workspace catalogs are allowed only for check invocations.
 enum OpenPurpose<'a> {
     Product,
     Check(BuildLogSink<'a>),
@@ -886,9 +877,9 @@ fn open_products_with(
         let resolved = host.join(acquired, returned)?;
         let settled = host.settled;
         let project = preparation.complete_source_resolution(resolved.sources)?;
-        // Source acquisition uses the lock's exact pins. Both ordinary checking and
-        // --check --verify start from captured source, without installing recorded trust
-        // admissions or a restricted-Build checkpoint. Runtime consent is a separate decision.
+        // Source acquisition follows the lockfile pins. Checking starts from
+        // captured source without installing recorded trust approvals; runtime
+        // consent is separate.
         let mut accepted_deployment = project.deployment_validator();
         let decisions: Vec<_> = profiles
             .iter()
@@ -939,8 +930,7 @@ fn open_products_with(
                         settled: &settled,
                         accepted,
                     };
-                    // A Build-host occurrence can carry different accepted bindings in different
-                    // deployment sections even when its target and host are the same.
+                    // The same Build host can have different accepted bindings per section.
                     let mut dependencies = sources.deployment_products(&root, target);
                     let consent = accepted
                         .map(|policy| policy.root_permissions())
@@ -1009,9 +999,7 @@ mod owed_recheck_tests {
     use std::rc::Rc;
     use target::TargetProfile;
 
-    /// A refused dependency recheck stays its deployment's result however
-    /// often it is settled, so the CLI can settle inside the check and again
-    /// before reporting, and still report that refusal first.
+    /// Repeated `settle_rechecks` calls keep returning a refused dependency recheck.
     #[test]
     fn a_settled_recheck_refusal_is_returned_every_time() {
         let refused = vec![Diagnostic::error("dependency recheck refused")];
@@ -1038,7 +1026,7 @@ mod owed_recheck_tests {
             );
             assert!(products.settle_rechecks(TargetProfile::LinuxArm64).is_ok());
         }
-        // A deployment that owes no recheck settles at once.
+        // Targets with no pending rechecks succeed immediately.
         assert!(products.settle_rechecks(TargetProfile::MacosArm64).is_ok());
     }
 }

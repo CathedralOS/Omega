@@ -649,11 +649,11 @@ impl<'a> Storage<'a> {
             });
         let held = match input.access {
             StructuralAccess::SharedBorrow => true,
-            StructuralAccess::Owned if shared_view && !self.storage_ever_written(actual.root) => {
-                true
-            }
             StructuralAccess::MutableBorrow => contents == EntryContents::Unwritten,
-            StructuralAccess::Owned | StructuralAccess::WriteOnlyBorrow => false,
+            // A value the machine received and never writes keeps what it
+            // held at entry.
+            StructuralAccess::Owned => !self.storage_ever_written(actual.root),
+            StructuralAccess::WriteOnlyBorrow => false,
         };
         if !held || path.contains(&Projection::Extent) {
             return None;
@@ -668,9 +668,13 @@ impl<'a> Storage<'a> {
                 Segment::FixedIndex(index) => {
                     Projection::from(CanonicalStructuralPathSegment::FixedIndex(index))
                 }
-                Segment::RuntimeIndex { selector } => Projection::Index(Box::new(
-                    ScalarTerm::value(selector, tables.values.get(selector)?.scalar_type),
-                )),
+                Segment::RuntimeIndex { selector } => {
+                    let scalar_type = tables.values.get(selector)?.scalar_type;
+                    let selector = self
+                        .entry_value_of_selector(tables, selector)
+                        .unwrap_or(selector);
+                    Projection::Index(Box::new(ScalarTerm::value(selector, scalar_type)))
+                }
                 _ => return None,
             });
         }

@@ -4,9 +4,9 @@ use option.omg;
 use reply.omg;
 use task.omg;
 
-// Cooperative task scheduling built purely over owned activations and typed
-// reply slots. Execution custody remains with the scheduler; workers observe
-// cancellation only at explicit yield safe points and run normal cleanup.
+// Cooperative task scheduling built on owned activations and typed reply
+// slots. The scheduler keeps execution control; workers check cancellation at
+// explicit yield points and run normal cleanup before exiting.
 public data TaskControl [copy] {
     case Continue;
     case Cancel;
@@ -72,8 +72,8 @@ public machine is_cancelled<'slot>(point: @YieldPoint<'slot>) -> bool reaches no
     point.cancel.requested.load(Receive) != 0u32
 }
 
-// Request cooperative cancellation without discarding execution custody or
-// unwinding frames. The worker observes the request at its next yield point.
+// Sets the cooperative cancel flag without unwinding frames or taking control
+// away from the scheduler. The worker sees the request at its next yield point.
 public machine request_cancel<'slot>(permit: @ResumePermit<'slot>) reaches none {
     permit.cancel.requested.store(1u32, Publish);
 }
@@ -143,8 +143,8 @@ blocks? crashes? Trap crashes? Abort {
     }
 }
 
-// Selected authority issuer for `TaskRuntime`. Requires non-zero runtime and
-// context identities before qualifying a `TaskRuntimeAuthority` as `Authorized`.
+// Default `TaskRuntimeAuthorityIssuer` that requires non-zero `runtime` and
+// `context` IDs before issuing `Authorized`.
 public CheckedTaskRuntimeAuthorityIssuer satisfies |task|::TaskRuntimeAuthorityIssuer {
     machine authorize(
         runtime: u64,
@@ -162,9 +162,9 @@ public CheckedTaskRuntimeAuthorityIssuer satisfies |task|::TaskRuntimeAuthorityI
     }
 }
 
-// Selected `TaskRuntime` provider backed by fixed-stack owned activations.
-// Requires an explicit `TaskRuntimeAuthority in Authorized` on every launch and
-// rejects `ActivationStorage::Split` rather than silently substituting `Fixed`.
+// `TaskRuntime` provider backed by fixed-stack activations. Requires an
+// `Authorized` handle on every launch and rejects `ActivationStorage::Split`
+// instead of silently falling back to `Fixed`.
 public FixedTaskRuntime satisfies |task|::TaskRuntime {
     machine start<
         T,
@@ -244,7 +244,7 @@ public FixedTaskRuntime satisfies |task|::TaskRuntime {
     }
 }
 
-// Selected `TaskLifecycle` provider matching `FixedTaskRuntime`.
+// `TaskLifecycle` provider paired with `FixedTaskRuntime`.
 public FixedTaskLifecycle satisfies |task|::TaskLifecycle {
     machine request_cancel<T>(task: @|task|::Task<T> in |task|::Task::Live<T>)
     reaches none crashes? Trap crashes? Abort {

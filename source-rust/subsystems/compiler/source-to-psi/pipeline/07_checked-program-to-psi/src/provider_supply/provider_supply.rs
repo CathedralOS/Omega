@@ -1,8 +1,8 @@
-//! Select the implementations and native bindings this program needs on one target.
+//! Selects provider implementations and native bindings needed on a target.
 //!
-//! - [`validation`]: explicit Build requirement roots, numeric requirements and unplanned checks.
-//! - [`demand`]: checked target provider demand publication.
-//! - [`package_review`]: package review numeric-requirement publication.
+//! - [`validation`]: Build requirement roots, numeric checks, and unplanned checks.
+//! - [`demand`]: target provider demand publication.
+//! - [`package_review`]: package-review numeric-requirement publication.
 
 mod demand;
 mod package_review;
@@ -27,8 +27,8 @@ use validation::{
 pub(crate) use validation::{is_direct_compiler_primitive, is_generated_accessor_boundary};
 
 impl crate::AcceptedTerminalSource {
-    /// Finish logical body discovery without invoking a calling policy or
-    /// inspecting a native plan. ABI failure cannot reopen this worklist.
+    /// Completes logical body discovery without checking calling policies or
+    /// native ABI plans.
     pub fn close_logical_provider_reach(
         &self,
         target: &str,
@@ -44,8 +44,8 @@ impl crate::AcceptedTerminalSource {
     }
 }
 
-/// An explicit checked selection outranks a target-keyed native binding;
-/// either outranks the target package's default.
+/// Precedence of supplies: Build selection > target-keyed native binding >
+/// target package default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SupplyAuthority {
     TargetDefault,
@@ -53,15 +53,15 @@ pub enum SupplyAuthority {
     Build,
 }
 
-/// One declared supply for a requirement on this target.
+/// A declared supply for a requirement on this target.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderSupply {
     pub authority: SupplyAuthority,
     pub selection: SupplySelection,
 }
 
-/// A checked implementation has a body to walk; an evaluated native binding
-/// supplies exactly one requirement and ends that demand path.
+/// A checked provider has a body to walk; a native binding satisfies one
+/// requirement directly and stops the walk there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SupplySelection {
     Checked(ProviderSelection),
@@ -76,7 +76,7 @@ impl ProviderSupply {
         }
     }
 
-    /// How a diagnostic names this supply: its provider, or the native binding's producer.
+    /// Formats this supply for diagnostics (provider path or native producer).
     pub fn description(&self) -> String {
         match &self.selection {
             SupplySelection::Checked(selection) => {
@@ -90,20 +90,18 @@ impl ProviderSupply {
     }
 }
 
-/// One boundary requirement the target's entries reach and every supply
-/// declared for it on this target, in declaration order.
+/// A reachable boundary requirement and all supplies declared for it on this
+/// target, in declaration order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DemandedRequirement {
     pub reached: ReachedBoundaryRequirement,
     pub supplies: Vec<ProviderSupply>,
-    /// The machine the module holds for the one supply settlement would
-    /// choose. `None` for a native leaf, when settlement would reject, and
-    /// when the chosen provider has not been judged as a root of the
-    /// module yet; the walk did not continue past this requirement then.
+    /// Machine implementing the chosen supply, or `None` for native leaves,
+    /// rejected selections, or providers not yet checked as module roots.
     pub realization: Option<MachineId>,
 }
 
-/// One checked Omega machine that realizes a canonical float operation on this target.
+/// A checked Omega machine implementing a canonical float operation on this target.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DemandedNumericMachine {
     pub boundary: BoundaryMachineId,
@@ -112,8 +110,8 @@ pub struct DemandedNumericMachine {
     pub realization: Option<MachineId>,
 }
 
-/// The demand of one accepted module on one target, or with no deployment
-/// selected: a targetless check has a demand only when it reaches nothing.
+/// Provider demand for an accepted module on one target (or targetless,
+/// which succeeds only when no boundary requirements are reached).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreparedTargetSupply {
     target: Option<String>,
@@ -121,7 +119,7 @@ pub struct PreparedTargetSupply {
     numeric_machines: Vec<DemandedNumericMachine>,
 }
 
-/// A product must also realize explicit Build obligations and native primitives.
+/// Product builds also resolve explicit Build requirements and native primitives.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SupplyPurpose {
     Product,
@@ -131,32 +129,29 @@ pub enum SupplyPurpose {
 pub struct TargetSupplyRequest<'a> {
     pub purpose: SupplyPurpose,
     pub source: &'a crate::source_state::TypedTrees,
-    /// The accepted module and the requirements it declares
+    /// Accepted module and its declared boundary requirements
     /// (`AcceptedTerminalSource::{module, boundary_requirements_declared}`).
     pub module: &'a TerminalModule,
     pub declared: &'a [ReachedBoundaryRequirement],
-    /// Source declarations for all boundary rows, including direct numeric
-    /// primitives realized by checked Omega machines.
+    /// Source symbols for all boundary rows, including checked float machines.
     pub boundary_symbols: Option<&'a arena::IdTable<BoundaryMachineId, symbols::SymbolHandle>>,
-    /// The machines of the module the Product enters: the walk's roots.
+    /// Entry machines the walk starts from.
     pub roots: &'a [MachineId],
-    /// The machine the module holds for each requirement of each chosen
-    /// provider it judged.
+    /// Checked provider machines already present in the module.
     pub judged: &'a [JudgedProvider],
-    /// The evaluated Build's provider selections.
+    /// Provider selections from the evaluated Build.
     pub build: &'a [ProviderSelection],
-    /// Exact native requirements and the completed Build evaluations that
-    /// produced their target-specific locators.
+    /// Native requirements and their evaluated target-specific bindings.
     pub native_bindings: &'a [NativeBuildSupply],
-    /// The defaults target packages retain.
+    /// Default providers declared by target packages.
     pub defaults: &'a [TargetProviderDefaults],
-    /// The selected deployment, or no deployment for targetless checking.
+    /// Selected deployment target, or `None` for targetless checking.
     pub target: Option<&'a str>,
     pub numeric_support: Option<&'a language_core::float_operations::NumericTargetCapabilities>,
 }
 
 impl PreparedTargetSupply {
-    /// Reach on an accepted publication uses the checked provider candidates.
+    /// Computes target supply demand on an accepted module using checked provider candidates.
     pub fn prepare(request: TargetSupplyRequest<'_>) -> Result<Self, Vec<Diagnostic>> {
         let module = request.module;
         Self::prepare_with_applications(request, |boundary, machine, identity| {
@@ -172,9 +167,8 @@ impl PreparedTargetSupply {
         })
     }
 
-    /// During discovery the selected provider bodies still owe their refinement
-    /// judgments. Follow the exact body and application that lowering submitted
-    /// for that judgment so its dependencies can enter the same source roster.
+    /// Computes demand during discovery before provider bodies are checked,
+    /// following the lowered bodies submitted for conformance checking.
     pub fn prepare_from_lowered(
         request: TargetSupplyRequest<'_>,
         questions: &[terminal_check_tables::contracts::StaticConformanceQuestion],
@@ -216,9 +210,8 @@ impl PreparedTargetSupply {
             .flatten()
             .map(|demand| refuse(scope, demand))
             .collect::<Vec<_>>();
-        // Sealed direct primitives retain their own boundary declarations,
-        // but never become provider-selection slots. Their consumer joins the
-        // explicit canonical requirement link when it realizes the operation.
+        // Direct compiler primitives keep boundary rows but are not provider
+        // selection slots; consumers link them directly.
         let provider_declarations = module
             .interfaces
             .boundary_machines
@@ -251,15 +244,14 @@ impl PreparedTargetSupply {
                 roots.push(machine.id);
             }
         }
-        // Every boundary the walk has met, demanded or refused, so each is
-        // decided once; `resolved` holds the ones the walk continues through.
+        // Track visited boundaries so each is decided once; `resolved` holds
+        // boundaries whose provider bodies the walk continues into.
         let mut met = Vec::<BoundaryMachineId>::new();
         let mut resolved = Vec::<(BoundaryMachineId, MachineId)>::new();
         let mut requirements = Vec::<DemandedRequirement>::new();
         let mut numeric_machines = Vec::<DemandedNumericMachine>::new();
-        // The module does not change while the walk runs, so its machine
-        // catalog and callable values are built once in these analyses; each
-        // round only applies the boundaries it resolved to the shared values.
+        // Build call analyses once since the module stays immutable during the
+        // walk, adding newly resolved boundary calls each round.
         let analyses =
             terminal_semantics::synchronous_calls::call_analyses(module).map_err(defect)?;
         let mut graph = analyses.calls();
@@ -360,8 +352,7 @@ impl PreparedTargetSupply {
                     ));
                     continue;
                 };
-                // No deployment is selected, so nothing says whose supply
-                // this requirement would take.
+                // Without a target, boundary requirements cannot pick a supply.
                 let Some(target) = target else {
                     refusals.push(
                         Diagnostic::error(format!(
@@ -455,7 +446,7 @@ impl PreparedTargetSupply {
         if !refusals.is_empty() {
             return Err(refusals);
         }
-        // The module's declaration order, whatever order the walk met them in.
+        // Sort into module declaration order regardless of walk order.
         requirements.sort_by_key(|requirement| requirement.reached.boundary);
         numeric_machines.sort_by_key(|row| row.boundary);
         Ok(Self {
@@ -474,14 +465,14 @@ impl PreparedTargetSupply {
     }
 }
 
-/// Why a demanded requirement has no chosen supply.
+/// Reason a demanded requirement has no single chosen supply.
 #[derive(Debug)]
 pub enum UnchosenSupply<'a> {
     Unsupplied,
     Competing(Vec<&'a ProviderSupply>),
 }
 
-/// The one supply at the highest authority that declared any.
+/// Returns the unique supply at the highest precedence level.
 pub fn choose_supply(supplies: &[ProviderSupply]) -> Result<&ProviderSupply, UnchosenSupply<'_>> {
     let authority = supplies
         .iter()
@@ -503,7 +494,7 @@ pub fn choose_supply(supplies: &[ProviderSupply]) -> Result<&ProviderSupply, Unc
 }
 
 impl DemandedRequirement {
-    /// The supply settlement would choose, when it would choose one.
+    /// Returns the supply that resolution chooses, if unique.
     pub fn chosen(&self) -> Option<&ProviderSupply> {
         choose_supply(&self.supplies).ok()
     }

@@ -1,4 +1,4 @@
-use super::super::emit::{modrm, rex64};
+use super::super::emit::{append_base_displacement, modrm, rex64};
 use super::super::request_validation::byte_loop_registers as loop_regs;
 use super::super::{
     MachineAlternativeFamily as Family, MachineAlternativeKey, MachineEncodedControlEffect,
@@ -28,27 +28,6 @@ fn emit_vex3(
     bytes.extend([0xc4, byte1, byte2, opcode]);
 }
 
-fn emit_mem_base_disp(bytes: &mut Vec<u8>, reg: u8, base: u8, disp: i32) {
-    if disp == 0 && (base & 7) != 5 {
-        bytes.push(modrm(0, reg, base));
-        if (base & 7) == 4 {
-            bytes.push(0x24);
-        }
-    } else if let Ok(disp8) = i8::try_from(disp) {
-        bytes.push(modrm(1, reg, base));
-        if (base & 7) == 4 {
-            bytes.push(0x24);
-        }
-        bytes.push(disp8 as u8);
-    } else {
-        bytes.push(modrm(2, reg, base));
-        if (base & 7) == 4 {
-            bytes.push(0x24);
-        }
-        bytes.extend(disp.to_le_bytes());
-    }
-}
-
 fn emit_mem_sib(bytes: &mut Vec<u8>, reg: u8, base: u8, index: u8, disp: i32) -> Result<(), Error> {
     if index == 4 {
         return Err(Error::EncodedFormMismatch);
@@ -67,7 +46,7 @@ fn emit_mem_sib(bytes: &mut Vec<u8>, reg: u8, base: u8, index: u8, disp: i32) ->
 
 fn emit_vmovups_load_ymm(bytes: &mut Vec<u8>, dst_ymm: u8, base: u8, disp: i32) {
     emit_vex3(bytes, 1, 0, false, true, 0, dst_ymm, 0, base, 0x10);
-    emit_mem_base_disp(bytes, dst_ymm, base, disp);
+    append_base_displacement(bytes, dst_ymm, base, disp);
 }
 
 fn emit_vmovups_load_ymm_sib(
@@ -83,7 +62,7 @@ fn emit_vmovups_load_ymm_sib(
 
 fn emit_vmovups_store_xmm(bytes: &mut Vec<u8>, base: u8, src_xmm: u8) {
     emit_vex3(bytes, 1, 0, false, false, 0, src_xmm, 0, base, 0x11);
-    emit_mem_base_disp(bytes, src_xmm, base, 0);
+    append_base_displacement(bytes, src_xmm, base, 0);
 }
 
 fn emit_vmovss_load_sib(
@@ -99,7 +78,7 @@ fn emit_vmovss_load_sib(
 
 fn emit_vmovss_store(bytes: &mut Vec<u8>, base: u8, src_xmm: u8) {
     emit_vex3(bytes, 1, 2, false, false, 0, src_xmm, 0, base, 0x11);
-    emit_mem_base_disp(bytes, src_xmm, base, 0);
+    append_base_displacement(bytes, src_xmm, base, 0);
 }
 
 fn emit_vmulps_ymm(bytes: &mut Vec<u8>, dst: u8, lhs: u8, rhs: u8) {
@@ -144,7 +123,7 @@ fn emit_vzeroupper(bytes: &mut Vec<u8>) {
 
 fn emit_mov_r64_mem(bytes: &mut Vec<u8>, dst: u8, base: u8, disp: i32) {
     bytes.extend([rex64(dst, 0, base), 0x8b]);
-    emit_mem_base_disp(bytes, dst, base, disp);
+    append_base_displacement(bytes, dst, base, disp);
 }
 
 fn emit_clamp_u64_imm32(bytes: &mut Vec<u8>, reg: u8, max_val: i32) {

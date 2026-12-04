@@ -1486,6 +1486,19 @@ fn promote_function(
 
     function.virtual_registers.extend(new_vregs);
 
+    scalar_float_promotion::promote_scalar_floats(
+        function,
+        environment,
+        keys,
+        packed_keys,
+        vec128_class,
+        &multi_def_vregs,
+        &mut next_inst_id,
+        &mut next_vreg_id,
+        &mut next_value_id,
+        &mut folded_ext_load_groups,
+    );
+
     let folded_ext_load_ids: HashSet<SelectedInstructionId> = folded_ext_load_groups
         .iter()
         .flat_map(|g| g.old_ids.into_iter().flatten())
@@ -1562,6 +1575,7 @@ mod block_promotion;
 mod block_state;
 mod cleanup;
 mod external_coalescing;
+mod scalar_float_promotion;
 mod slot_analysis;
 
 use block_promotion::is_call_like_inst;
