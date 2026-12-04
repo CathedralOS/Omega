@@ -495,6 +495,18 @@ impl SelectedConstraintKeys {
                 return self.rows.packed_pack_i32x4_pair_to_i16x8_saturating_reg;
             }
             MachineSemanticKind::PackedCopy128Reg => return self.rows.packed_copy_128_reg,
+            MachineSemanticKind::VZeroUpper => return self.rows.vzeroupper,
+            MachineSemanticKind::PackedLoad256 => return self.rows.packed_load_256,
+            MachineSemanticKind::PackedStore256 => return self.rows.packed_store_256,
+            MachineSemanticKind::PackedCopy256Reg => return self.rows.packed_copy_256_reg,
+            MachineSemanticKind::PackedSplatF32x8Reg => return self.rows.packed_splat_f32x8_reg,
+            MachineSemanticKind::PackedAddF32x8Reg => return self.rows.packed_add_f32x8_reg,
+            MachineSemanticKind::PackedSubF32x8Reg => return self.rows.packed_sub_f32x8_reg,
+            MachineSemanticKind::PackedMulF32x8Reg => return self.rows.packed_mul_f32x8_reg,
+            MachineSemanticKind::PackedFmaF32x8Reg => return self.rows.packed_fma_f32x8_reg,
+            MachineSemanticKind::PackedHsumF32x8ToF32Reg => {
+                return self.rows.packed_hsum_f32x8_to_f32_reg;
+            }
             MachineSemanticKind::PackedConcatU8x8Reg => return self.rows.packed_concat_u8x8_reg,
             MachineSemanticKind::PackedShuffleGeneralI16x8Reg => {
                 return self.rows.packed_shuffle_general_i16x8_reg;

@@ -4,7 +4,7 @@ use {omega}/language/core/linear_algebra/linear_algebra.omg;
 
 // Dynamic-range stress. Frozen before execution: relative tolerance 1e-14;
 // norm(3e200,-4e200)=5e200, norm(3e-200,4e-200)=5e-200.
-machine main() crashes? Trap {
+machine main() terminates? crashes? Trap {
     let large: [f64; 2] = [3.0e200, -4.0e200];
     let small: [f64; 2] = [3.0e-200, 4.0e-200];
     let zero: [f64; 2] = [0.0, -0.0];
@@ -34,5 +34,5 @@ machine main() crashes? Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

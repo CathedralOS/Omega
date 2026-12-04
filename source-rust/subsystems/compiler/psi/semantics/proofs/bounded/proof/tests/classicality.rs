@@ -1,6 +1,6 @@
 use super::{AcceptedProofRule, ProofRuleFoundation};
 
-const ALL: [AcceptedProofRule; 38] = [
+const ALL: [AcceptedProofRule; 39] = [
     AcceptedProofRule::IeeeFloatOrderChain,
     AcceptedProofRule::FloatMeaningNormalization,
     AcceptedProofRule::FloatIntegerConversion,
@@ -21,6 +21,7 @@ const ALL: [AcceptedProofRule; 38] = [
     AcceptedProofRule::IntegerOrderWeakening,
     AcceptedProofRule::IntegerOrderDiscreteness,
     AcceptedProofRule::IntegerMathOrderTranslation,
+    AcceptedProofRule::IntegerMultiplyOrder,
     AcceptedProofRule::IntegerOrderAntisymmetry,
     AcceptedProofRule::IntegerSubtractOrder,
     AcceptedProofRule::IntegerAddOrder,
@@ -93,7 +94,8 @@ fn only_rules_admitted_as_provisional_are_marked_so() {
             rule.is_provisional(),
             matches!(
                 rule,
-                AcceptedProofRule::IntegerRemainderWithinDividend
+                AcceptedProofRule::IntegerMultiplyOrder
+                    | AcceptedProofRule::IntegerRemainderWithinDividend
                     | AcceptedProofRule::IntegerQuotientAtMostDividend
                     | AcceptedProofRule::IntegerBitwiseLiteralWithinPrefix
                     | AcceptedProofRule::IntegerMultipleRemainder

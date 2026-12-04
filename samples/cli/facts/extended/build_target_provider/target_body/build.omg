@@ -9,9 +9,11 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::Calculation, |app|::FirstCalculationBody>(builder, linux_x86_64);
     Build::select_provider::<|app|::Calculation, |app|::SecondCalculationBody>(builder, macos_arm64);
     Build::select_provider::<|app|::Calculation, |app|::SecondCalculationBody>(builder, linux_arm64);
+    Build::select_provider::<|app|::Calculation, |app|::SecondCalculationBody>(builder, windows_arm64);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::first_entry);
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::first_entry);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::first_entry);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::second_entry);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::second_entry);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::second_entry);
 }

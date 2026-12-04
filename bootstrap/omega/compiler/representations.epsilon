@@ -688,6 +688,9 @@ data OmegaMachineClauseSyntax {
     member_count: i32;
     first_view_member: i32;
     view_member_count: i32;
+    // Arguments index the same ordered expression-handle table as source calls.
+    first_view_argument: i32;
+    view_argument_count: i32;
     by_keyword: OmegaRelativeSpan;
     arrow: OmegaRelativeSpan;
     has_external_binding: i32;
@@ -1329,6 +1332,7 @@ data OmegaCallParseContext {
     case Statement;
     case Expression;
     case PromotedExpression;
+    case RankingView;
     case TransitionTarget;
     case ArrayLiteral;
 }

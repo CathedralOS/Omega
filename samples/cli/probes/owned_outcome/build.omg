@@ -9,6 +9,7 @@ machine build(builder: @mutable BuildPlan) {
     _ = |dependency|::add(builder, system, @system_reach[..]);
     Build::accept_boundary::<|app|::Provider>(builder);
     Build::select_provider::<|app|::Issuer, |app|::Provider>(builder, linux_arm64);
+    Build::select_provider::<|app|::Issuer, |app|::Provider>(builder, windows_arm64);
     Build::select_provider::<|app|::Issuer, |app|::Provider>(builder, linux_x86_64);
     Build::select_provider::<|app|::Issuer, |app|::Provider>(builder, macos_arm64);
     Build::select_provider::<|app|::Issuer, |app|::Provider>(builder, macos_x86_64);
@@ -22,4 +23,5 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
 }
