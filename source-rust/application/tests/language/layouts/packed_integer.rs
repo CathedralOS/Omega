@@ -1541,7 +1541,6 @@ public machine main() crashes? Trap {{
     }
 }
 
-
 #[test]
 fn packed_f32x8_arithmetic_fma_splat_and_hsum_agree_across_engines_and_targets() {
     let a: [f32; 8] = [1.0, -2.0, 3.5, 4.0, -0.5, 6.0, 7.25, -8.0];
@@ -1566,7 +1565,7 @@ fn packed_f32x8_arithmetic_fma_splat_and_hsum_agree_across_engines_and_targets()
         for _ in 0..4 {
             for i in 0..8 {
                 acc[i] = cur_a[i].mul_add(b[i], acc[i]);
-                cur_a[i] = cur_a[i] + step[i];
+                cur_a[i] += step[i];
             }
         }
         let s = [
@@ -1747,7 +1746,6 @@ machine dot_loop(acc0: [f32; 8], cur_a0: [f32; 8], b: [f32; 8], step: [f32; 8]) 
     }
 }
 
-
 #[test]
 fn packed_f32x8_vec256_promotion_loop_and_chain_pass_every_validator() {
     let a: [f32; 8] = [1.0, -2.5, 3.25, 4.0, -0.5, 6.0, 7.5, -8.0];
@@ -1782,7 +1780,7 @@ fn packed_f32x8_vec256_promotion_loop_and_chain_pass_every_validator() {
             for i in 0..8 {
                 acc0[i] = cur[i].mul_add(b[i], acc0[i]);
                 acc1[i] = b[i].mul_add(step[i], acc1[i]);
-                cur[i] = cur[i] + step[i];
+                cur[i] += step[i];
             }
         }
         let mut combined = [0.0f32; 8];
