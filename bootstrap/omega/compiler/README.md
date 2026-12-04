@@ -102,6 +102,12 @@ its operands. A write ends a guard over mutable storage, and an effectful
 operand ends it before the operand runs. Guards over immutable scalar inputs
 survive later writes. [Block guard cases](../../../tests/fixtures/bootstrap/compiler_cases/transition_block_guards)
 
+In a guard such as `end > start && marker(tag)`, the true arm can use
+`end - start` when both offsets are immutable. The marker runs normally.
+It can invalidate a comparison over mutable storage. A false disjunction
+likewise establishes that both operands were false.
+[Compound guard cases](../../../tests/fixtures/bootstrap/compiler_cases/compound_guard_facts)
+
 ### Private helper arrivals
 
 A private nested helper with no authored `requires` can infer one unsigned
@@ -176,10 +182,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,815,058 bytes with SHA-256
-`79ad4526b7ae6792577cdef7d351ac165104322b4005f71e2db67094e8af8797`.
+The manifest materializes 1,817,176 bytes with SHA-256
+`1924860d9327f1e605171be81718d3cbc431cdbb9fda1687ad96624502d4b632`.
 The manifest itself is 11,099 bytes, SHA-256
-`58e92859ab4cd5417b0af0b96c981af49308ed73c60b6e8abad21bd23a6517bc`;
+`3151ec8c557b589c9918451bb2c326785718cb0deab724e88f3a7427929b123d`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.

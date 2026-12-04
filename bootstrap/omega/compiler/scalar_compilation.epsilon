@@ -283,6 +283,7 @@ data OmegaScalarCompiler {
     value_guard: OmegaBranchFact;
     operand_facts: [OmegaBranchFact; 128];
     operand_fact_count: i32;
+    first_operand_fact: i32;
     // Compound identities are canonical within this single-source adapter:
     // nominal records/sums 100000+declaration, arrays 200000+type-row, qualified arrays
     // 300000+type-row, shared/mutable record refs 400000/500000+declaration.
@@ -4215,6 +4216,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     self.transition_anchor = 0;
     self.value_guard.condition = -1;
     self.operand_fact_count = 0;
+    self.first_operand_fact = 0;
     self.pattern_scope = 0;
     self.selected_machine = -1;
     self.outcome_tag = 0;
