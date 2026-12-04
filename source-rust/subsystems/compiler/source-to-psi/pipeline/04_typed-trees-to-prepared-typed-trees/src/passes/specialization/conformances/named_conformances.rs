@@ -19,6 +19,24 @@ pub(super) fn serve(
     let Some(call) = site.call(program) else {
         return Ok(false);
     };
+    // A named implementation over static record arguments is prepared at
+    // the identity its application has now.
+    let receiver = match call {
+        StaticArgumentCall::Expression(_, written) => program
+            .expression_table
+            .name_path_node(written.receiver)
+            .map(|name| name.symbol),
+        StaticArgumentCall::Statement(statement) => Some(statement.receiver_symbol),
+    }
+    .filter(|symbol| program.conformance_by_symbol(*symbol).is_some());
+    if let Some(receiver) = receiver {
+        program
+            .prepare_static_record_implementation_signatures(Some(receiver))
+            .map_err(unserved)?;
+    }
+    let Some(call) = site.call(program) else {
+        return Ok(false);
+    };
     let is_open = if let StaticArgumentCall::Expression(_, written) = call
         && written.static_requirement_dispatch.is_none()
         && written.requirement_application.is_valid()

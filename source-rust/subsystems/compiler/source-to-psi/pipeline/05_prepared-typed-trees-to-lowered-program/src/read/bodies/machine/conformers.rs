@@ -58,7 +58,7 @@ impl<'t> Program<'t> {
                     ));
                 }
                 let requirement = public_method
-                    .or_else(|| typed.applied_callable_signature(&scope, row.requirement))
+                    .or_else(|| typed.conformance_requirement_header(&scope, row.requirement))
                     .or_else(|| {
                         (scope.substitutions.is_empty()
                             && scope.declaration.lifetime_parameters.is_empty())

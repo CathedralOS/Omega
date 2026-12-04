@@ -753,6 +753,16 @@ pub(crate) fn close_typed_cohort(
     )?;
     // Constructor and cast preparation may finish a callee's retained type.
     // Bind those values before attributing any still-unserved call request.
+    // A named implementation whose trait takes a static record argument has
+    // its application identity only once the record arguments are typed.
+    // Prepare its applied signatures before its calls are closed.
+    lowerer
+        .typed_trees
+        .prepare_static_record_implementation_signatures(None)
+        .map_err(|message| {
+            Diagnostic::error(message.to_owned())
+                .with_refusal_kind(TypingRefusalKind::TypingStateDefect)
+        })?;
     crate::types::typing_queries::defer_unbound_calls_in_cohort(
         &mut lowerer.typed_trees,
         cohort,
