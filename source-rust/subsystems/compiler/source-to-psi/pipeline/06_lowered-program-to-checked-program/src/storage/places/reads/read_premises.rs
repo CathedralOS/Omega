@@ -755,6 +755,7 @@ impl<'a> Storage<'a> {
                 | OperationKind::ElementViewRead { .. }
                 | OperationKind::ScalarStructuralField { .. }
                 | OperationKind::BooleanStructuralField { .. }
+                | OperationKind::AtomicAccess { .. }
         ) {
             return Ok(Vec::new());
         }

@@ -405,7 +405,7 @@ impl Program<'_> {
             | StorageShape::BorrowingOpaque { .. }
             | StorageShape::TypeParameter(_)
             | StorageShape::ByteSequence(_)
-            | StorageShape::AtomicCell(_)
+            | StorageShape::AtomicCell(..)
             | StorageShape::PrimitiveScalar { .. } => {}
         }
         Ok(owner)

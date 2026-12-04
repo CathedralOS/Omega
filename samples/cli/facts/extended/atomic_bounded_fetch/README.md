@@ -159,10 +159,16 @@ empty service contract, explicit provider selection and actual exit-zero
 agreements. Historical mask-control refusal is preserved as a conservative
 proof limitation; the current rejection controls test invalid establishment.
 
-## Resident bound migration
+## Resident domain
 
-These programs still put a scalar bound on an `AtomicU32` field. The resident
-bound belongs on `Atomic<u32 in AtMost<100>>`. Loads return the qualified
-value. Stores must supply one, and a fetch must preserve the bound for every
-permitted prior value. `ATOMIC-DOMAIN-RESIDENT` tracks the checker and sample
-migration. [Atomic operations](../../../../../wiki/spec/language/concurrency.md#atomic-operations)
+The owner ruled that a standing bound on an atomic cell belongs on its
+resident type, never on a `data requires` predicate over the cell
+([atomic operations](../../../../../wiki/spec/language/concurrency.md#atomic-operations)).
+`Cell` holds `Atomic<u32 in AtMost<100>>` for a declared
+`domain<const Bound: u32> u32::AtMost<Bound> requires self <= Bound`. A store
+takes a `u32 in AtMost<100>`, so its operand is cast with `+AtMost<100>`, and a
+load returns one, which `-AtMost<100>` removes while keeping `observed <= 100`
+for the subtraction. A `fetch_and` binds its prior as `u32 in AtMost<100>`; the
+checker proves that ANDing any prior in `AtMost<100>` stays in it. Each twin stores `127 as +AtMost<100>`, which cannot establish the resident domain; the later AND cannot excuse it.
+The earlier form, `data Cell requires value <= 100 { value: AtomicU32; }`,
+now rejects: a predicate cannot read an atomic cell as a scalar.

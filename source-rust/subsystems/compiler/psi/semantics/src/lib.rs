@@ -207,8 +207,8 @@ pub use scalars::scalar_array::{
     scalar_array_leaf_shape,
 };
 pub use scalars::scalar_field_requirements::{
-    scalar_field_accepts_literal, scalar_field_requirement, scalar_field_requires_evidence,
-    scalar_field_requires_initialization_evidence,
+    scalar_domain_admits_zero, scalar_field_accepts_literal, scalar_field_requirement,
+    scalar_field_requires_evidence, scalar_field_requires_initialization_evidence,
 };
 pub(crate) use scalars::scalar_field_requirements::{
     scalar_field_accepts_zero, scalar_field_entails,
