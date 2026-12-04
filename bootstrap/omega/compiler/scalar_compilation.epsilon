@@ -35,6 +35,7 @@ data OmegaCheckedValueKind {
     case SliceRange;
     case QuotedBytes;
     case ConstantArray;
+    case ConstantElement;
     case SliceSubrange;
     case SliceRead;
     case ExactSubtraction;
@@ -1986,6 +1987,12 @@ machine OmegaScalarCompiler::check_value(
         let slot: i32 = self.slice_cell(source, state_index, before, row.base);
         transition slot >= 0 {
             true -> slice_read(row, slot)
+            _ -> array_read(row, self.visible_array_constant(source, state_index, before, row.base))
+        }
+    }
+    machine array_read(row: OmegaIndexedExpressionSyntax, image: i32) {
+        transition image >= 0 {
+            true -> return self.check_constant_element(source, state_index, before, expression, row, image, expected)
             _ -> fixed_element()
         }
     }
@@ -3414,8 +3421,8 @@ machine OmegaScalarCompiler::emit_value(@mutable self, expression: i32) -> i32 {
         OmegaCheckedValueKind::IndexedRead -> return self.emit_place_value(expression)
         OmegaCheckedValueKind::ProjectedRead -> member(self.value_payloads[expression])
         OmegaCheckedValueKind::ForwardedReference -> return self.emit_value_load(self.value_payloads[expression])
-        OmegaCheckedValueKind::ConstantArray -> return self.tape.emit_imm(0, self.constant_image.address +
-            self.constant_image.offsets[self.value_payloads[expression]], 0)
+        OmegaCheckedValueKind::ConstantArray -> return self.emit_constant_address(self.value_payloads[expression])
+        OmegaCheckedValueKind::ConstantElement -> return self.emit_constant_element(expression)
         OmegaCheckedValueKind::QuotedBytes -> return self.tape.emit_imm(0, self.value_payloads[expression], 0)
         OmegaCheckedValueKind::SliceRange -> return self.emit_slice_range(expression)
         OmegaCheckedValueKind::SliceSubrange -> return self.emit_slice_subrange(expression)
@@ -7716,7 +7723,13 @@ machine OmegaScalarCompiler::index_result_type(
     let slot: i32 = self.slice_cell(source, state_index, before, row.base);
     transition slot >= 0 {
         true -> return omega_slice_element(self.view_cell_type(slot))
-        _ -> collection(row.base)
+        _ -> fixed(row.base, self.visible_array_constant(source, state_index, before, row.base))
+    }
+    machine fixed(base: i32, image: i32) {
+        transition image >= 0 {
+            true -> return self.array_element_kind(source, self.fixed_array_row(self.const_types[image]))
+            _ -> collection(base)
+        }
     }
     machine collection(base: i32) {
         let value: OmegaExpressionSyntax = self.parser.expressions[base];
@@ -8189,13 +8202,17 @@ machine OmegaScalarCompiler::emit_index_address(@mutable self, expression: i32) 
             (self.emit_value(plan.selector) == 1) &&
             (self.tape.emit_rr(2, 2, 0) == 1) &&
             (self.emit_restore_address(49152 + expression) == 1) &&
-            (self.tape.emit_imm(1, plan.stride, 0) == 1) &&
-            (self.tape.emit_rr(5, 2, 1) == 1) &&
-            (self.tape.emit_rr(3, 0, 2) == 1) {
+            (self.emit_element_address(plan.stride) == 1) {
             true -> return 1
             _ -> return 0
         }
     }
+}
+
+// Register 0 holds the checked collection address and register 2 its in-range selector.
+machine OmegaScalarCompiler::emit_element_address(@mutable self, stride: i32) -> i32 {
+    return (self.tape.emit_imm(1, stride, 0) == 1) && (self.tape.emit_rr(5, 2, 1) == 1) &&
+        (self.tape.emit_rr(3, 0, 2) == 1);
 }
 
 // Forward the incoming address and keep its referent lent while later arguments evaluate.

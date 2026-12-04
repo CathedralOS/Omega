@@ -118,6 +118,12 @@ block-word loader and check all 16 little-endian words. They also carry array
 results between files large enough to require separate parser tables. Run them
 with the same constructor and output-directory arguments.
 
+The [BLAKE3 compression tests](blake3_compression.py) run the unchanged IV,
+block loader, and all seven rounds of the production compression function.
+The two single-block cases compare all eight output words against the published
+digests for empty input and `abc`. Each produced a 22,268-byte tape that
+returned 42 on both the Linux seed and the independent Alpha interpreter.
+
 ## Construction progress
 
 The seed-built Epsilon constructor has replayed this same 256-file v1
