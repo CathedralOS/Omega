@@ -33,14 +33,21 @@ def fixture_cases(directory):
     seen = set()
     manifest = directory / "cases.tsv"
     for line_number, row in enumerate(manifest.read_text(encoding="utf-8").splitlines(), 1):
-        name, outcome, code = row.split("\t")
-        if outcome not in outcomes or name in seen or Path(name).name != name or not name:
-            raise ValueError(f"{manifest}:{line_number}: invalid or duplicate case: {row}")
+        try:
+            name, outcome, status = row.split("\t")
+            code = int(status)
+            if outcome not in outcomes or name in seen or not name or Path(name).name != name:
+                raise ValueError
+        except ValueError as error:
+            raise ValueError(f"{manifest}:{line_number}: invalid or duplicate case: {row}") from error
         seen.add(name)
         source = (directory / (name + ".omg")).read_bytes().decode("utf-8")
-        outcomes[outcome].append((name, source, int(code)))
+        outcomes[outcome].append((name, source, code))
     if not seen:
         raise ValueError(f"{manifest}: empty case suite")
+    unlisted = sorted(path.name for path in directory.glob("*.omg") if path.stem not in seen)
+    if unlisted:
+        raise ValueError(f"{manifest}: Omega sources without an expected outcome: {unlisted}")
     return outcomes["exit"], outcomes["refuse"]
 
 
