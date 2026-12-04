@@ -1,0 +1,2 @@
+machine go(block:@[u8])->u8 { match block.length >= 1 {true -> block[0], _ -> 7} }
+machine main()->u8 {go("*")}

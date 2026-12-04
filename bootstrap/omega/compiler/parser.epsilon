@@ -7311,19 +7311,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine begin_statement_path() {
         transition true { true -> call_path_prefix(0) }
     }
+    // Singular block and suspend are ordinary names, including in arguments.
     machine call_path_prefix(path_kind: i32) {
-        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "block") {
-            1 -> start_acknowledgement(path_kind, 1)
-            _ -> suspend_prefix(path_kind)
-        }
-    }
-    machine suspend_prefix(path_kind: i32) {
-        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "suspend") {
-            1 -> start_acknowledgement(path_kind, 2)
-            _ -> blocks_question_prefix(path_kind)
-        }
-    }
-    machine blocks_question_prefix(path_kind: i32) {
         transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "blocks") {
             1 -> start_question_acknowledgement(path_kind, 1)
             _ -> suspends_question_prefix(path_kind)
@@ -7341,13 +7330,6 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             2 -> retain_transition_target_name()
             _ -> begin_path_expression_unmarked()
         }
-    }
-    machine start_acknowledgement(path_kind: i32, marks: i32) {
-        self.acknowledgement_path_kind = path_kind;
-        self.acknowledgement_start = self.scan.token_start;
-        self.pending_acknowledgements = marks;
-        self.cursor = self.scan.next_cursor;
-        transition true { true -> scan_semantic(114) }
     }
     machine start_question_acknowledgement(path_kind: i32, marks: i32) {
         self.acknowledgement_path_kind = path_kind;
@@ -7393,15 +7375,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition true { true -> ordinary_path(self.acknowledgement_path_kind) }
     }
     machine acknowledgement_identifier() {
-        transition (self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "suspend") == 1) ||
-            (self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "suspends") == 1) {
-            true -> invalid_acknowledgement()
-            _ -> maybe_second_block()
-        }
-    }
-    machine maybe_second_block() {
-        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "block") {
-            1 -> second_block()
+        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "suspends") {
+            1 -> invalid_acknowledgement()
             _ -> maybe_second_question_block()
         }
     }
@@ -7430,12 +7405,6 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine second_question_block_punctuation() {
         transition self.scan.punctuation {
             OmegaPunctuationKind::Question -> consume_second_block()
-            _ -> invalid_acknowledgement()
-        }
-    }
-    machine second_block() {
-        transition self.pending_acknowledgements {
-            2 -> consume_second_block()
             _ -> invalid_acknowledgement()
         }
     }

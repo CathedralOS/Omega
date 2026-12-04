@@ -148,7 +148,10 @@ After the parser retained all three signatures as instruction effects, the same
 257-unit request reached byte 1,448,629 in `core/blake3/blake3.omg:153`.
 The parser stopped at the comma in `clear_loop(block, 0u64)` because it read
 the parameter name `block` as a call acknowledgement. The run took 373 CPU
-seconds and produced no tape.
+seconds and produced no tape. With the current call acknowledgements, the
+same request reached byte 1,448,788, the opening parenthesis of
+`Nat::IncreasingTo(64u64)` on BLAKE3 line 157. That run took 364 CPU
+seconds and returned Incomplete.
 
 A separate diagnostic followed the file imports from the same construction
 entry. Its 22 source units produced a 324,332-byte request with SHA-256
