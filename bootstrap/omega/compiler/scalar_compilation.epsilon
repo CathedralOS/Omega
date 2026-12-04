@@ -79,7 +79,7 @@ data OmegaEntryBoundKind {
     case SumCeiling;
     case TermCeiling(term: i32);
     case VariableSum(limit: i32, relation: OmegaSumRelation);
-    case SliceExtent(term: i32, relation: OmegaSumRelation);
+    case SliceExtent(term: i32, relation: OmegaSumRelation, width: i32);
 }
 
 data OmegaEntryBound {
@@ -2404,9 +2404,10 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine relational_ceiling(row: OmegaBinaryExpressionSyntax, width: i32) {
-        transition self.variable_sum_fact(state_index, OmegaSumQuery::Fits(
-            self.sum_operand(state_index, row.left), self.sum_operand(state_index, row.right), width)) {
-            1 -> retain(OmegaCheckedValueKind::WidthBoundArithmetic, width)
+        transition (self.variable_sum_fact(state_index, OmegaSumQuery::Fits(
+            self.sum_operand(state_index, row.left), self.sum_operand(state_index, row.right), width)) == 1) || (self.slice_sum_order(source, state_index, before, -1,
+            self.sum_operand(state_index, row.left), self.sum_operand(state_index, row.right), width, 0) == 1) {
+            true -> retain(OmegaCheckedValueKind::WidthBoundArithmetic, width)
             _ -> word_operands_bounded(row, width)
         }
     }

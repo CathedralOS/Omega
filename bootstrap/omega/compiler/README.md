@@ -146,10 +146,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,777,858 bytes with SHA-256
-`02fa74e2335ed7148c5c52575f8b40b11943684e9a9b00c4d64cc5597d01dd1e`.
+The manifest materializes 1,785,232 bytes with SHA-256
+`d96cff629332cae0a8a38868bc38017518e8bf4d4ca14e1d5ce25b7835715209`.
 The manifest itself is 10,563 bytes, SHA-256
-`f6cc1ac36fe18d6624fc6de0ff857f6c033ba25ce9011b968c0f97815c7c8189`;
+`2a56ec6be703811467d38c47df483815e5597913241420984f7170acb3e4ad39`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -607,6 +607,11 @@ the slice. A strict bound permits a read at that index. An inclusive bound
 permits the index to reach the end. A caller can forward either fact across
 source files when the operands and the slice match. See the
 [slice extent checks](../../../tests/bootstrap/independent/slice_extent_bounds.py).
+For `u64` slice offsets, `count <= bytes.length - start` and
+`start + count <= bytes.length` describe the same range. A caller must
+establish the bound for the slice it actually passes. Within that range,
+`index < count` proves both that `start + index` fits and that it selects
+an element. See the [remaining slice capacity cases](../../../tests/bootstrap/independent/residual_slice_extent.py).
 Qualified `u32 in Trapping` supports addition, subtraction and multiplication;
 qualified `u64 in Trapping` supports addition and subtraction. Each selected
 core operator checks overflow or underflow and realizes an abnormal Alpha Trap.
