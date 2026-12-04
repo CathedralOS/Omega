@@ -1665,6 +1665,81 @@ impl Program<'_> {
                             .ok_or_else(|| unavailable("clause constructor misses a field"))?,
                     }
                 }
+                // An ordinary machine with a body that returns data is the
+                // value its body returns at these arguments, as a scalar
+                // call already is (`unfold`): `f(a)` in `Identity::<D>(f(a),
+                // f(b))` names what `f` returns for `a`. Its body is read
+                // as this operand in the callee's scope, and every input
+                // it names is then the caller's argument for that formal.
+                (ExpressionNode::Call(call), Some(written))
+                    if !abstract_application
+                        && !substituted_sibling
+                        && !self.mathematical
+                        && !call.receiver.is_valid()
+                        && matches!(written, ValueType::Record(..))
+                        && typed.symbols.symbols().nodes().is_valid(call.target_symbol)
+                        && matches!(
+                            typed.symbols.get(call.target_symbol).kind,
+                            SymbolKind::Machine | SymbolKind::State
+                        ) =>
+                {
+                    let source = table.source_span(expression);
+                    let unfolded = self.unfold(
+                        id,
+                        scope,
+                        source,
+                        table.expression_handles(call.arguments),
+                        call,
+                    )?;
+                    let first = values.len();
+                    let position = self.within_clause_call(
+                        id,
+                        source,
+                        unfolded,
+                        false,
+                        |program, callee, body, result, actual_places| {
+                            if result != written {
+                                return Err(unavailable(
+                                    "clause application result differs from the written carrier",
+                                ));
+                            }
+                            let body = body.ok_or_else(|| {
+                                unavailable("called value machine in a clause is not one expression")
+                            })?;
+                            let position = program
+                                .clause_term(id, callee, body, ClauseUse::Operand(result, values))?
+                                .operand(id)?;
+                            // The operands the body added name the callee's
+                            // formals; the caller's table holds them at the
+                            // caller's arguments.
+                            let added = values.split_off(first);
+                            if added.iter().any(|value| {
+                                matches!(value.operand, ClauseOperand::FloatMeaning(_))
+                            }) {
+                                return Err(unavailable(
+                                    "called value machine in a clause returns data through a float meaning",
+                                ));
+                            }
+                            let rebound = Self::rebind_clause_proposition(
+                                id,
+                                &Proposition::DeclarationIdentity(
+                                    semantic_vocabulary::ClauseIdentity {
+                                        values: added,
+                                        left: 0,
+                                        right: 0,
+                                    },
+                                ),
+                                actual_places,
+                            )?;
+                            let Proposition::DeclarationIdentity(rebound) = &rebound else {
+                                return Err(unavailable("clause operand lost its Identity table"));
+                            };
+                            values.extend(rebound.values.iter().cloned());
+                            Ok(position)
+                        },
+                    )?;
+                    return Ok(ClauseTerm::Operand(position));
+                }
                 (ExpressionNode::Call(call), carrier)
                     if abstract_application || carrier.is_none_or(|ty| ty.scalar().is_none()) =>
                 {
