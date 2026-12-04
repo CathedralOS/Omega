@@ -166,7 +166,7 @@ Startup and dispatch live in `src/main.rs`; typed invocations are parsed in
 
 ```text
 omega --check [<root.omg>]
-omega [--check] [--offline] [--timings]
+omega [--check] [--offline] [--timings] [--timings-tsv]
       [--report-file <path>]
       [--build-input <path>]... [--optional-build-input <path>]...
       [--build-dir <dir>] [--target <name>]... [--disable-optimization <ExactName>]... <root.omg>
@@ -231,9 +231,12 @@ native images. Streams are forwarded afterwards, not live.
 Compilation emits requested products and diagnostics, not debug dumps.
 `--timings` prints the command timeline and total elapsed time to stderr.
 For source builds it also prints the measured Product stages with their input
-and output forms. Each phase row sums its recorded durations and gives the
-number of measurements in `[n=…]`. Nested phases and parallel workers can
-cover the same elapsed interval. Use the command timeline for wall time.
+and output forms, boundary work counts, and throughput rates. Each phase row
+sums its recorded durations and gives the number of measurements in `[n=…]`.
+`--timings-tsv` prints the same measured phases as tab-separated values to
+stderr starting with a `# omega-timings-tsv/1` header row. Nested phases and
+parallel workers can cover the same elapsed interval. Use the command timeline
+for wall time.
 `--report-file <path>` writes the compile report (product, target, summary and
 publication lines) to a plain-text file. For a native publication, it includes
 the launchable executable path, the program’s process-exit capability and the

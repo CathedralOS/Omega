@@ -181,6 +181,17 @@ impl FinishedNativeImage {
         (&self.artifact, self.runtime.as_ref())
     }
 
+    pub fn emitted_byte_count(&self) -> u64 {
+        match &self.artifact {
+            RequestedNativeArtifact::Direct(artifact) => {
+                artifact.image().output().bytes.len() as u64
+            }
+            RequestedNativeArtifact::DynamicElf(artifact) => {
+                artifact.image().output().bytes.len() as u64
+            }
+        }
+    }
+
     pub fn into_parts(
         self,
     ) -> (

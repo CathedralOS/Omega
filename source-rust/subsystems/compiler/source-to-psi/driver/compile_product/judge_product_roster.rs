@@ -230,9 +230,14 @@ pub(super) fn prepare_roster(
     } else {
         Default::default()
     };
-    let source = pass
-        .timings
-        .record_result(artifacts::compile_timings::source::PREPARE, || {
+    let typed_nodes = pass.timings.is_enabled().then(|| {
+        (typed.expression_table.expression_count()
+            + typed.statement_table.statement_count()
+            + typed.type_reference_table.type_reference_count()) as u64
+    });
+    let source = pass.timings.record_result_counted(
+        artifacts::compile_timings::source::PREPARE,
+        || {
             prepare_typed_source::SourcePreparationRequest {
                 program: typed,
                 admission: source_admission,
@@ -240,7 +245,20 @@ pub(super) fn prepare_roster(
                 accounting: pass.initial_accounting.clone(),
             }
             .prepare_with_timings(&mut details)
-        });
+        },
+        |result| {
+            let input = typed_nodes.unwrap_or(0);
+            match result {
+                Ok(source) => artifacts::compile_timings::BoundaryCounts::new(
+                    input,
+                    "typed_nodes",
+                    source.program.trees().machines().len() as u64,
+                    "prepared_bodies",
+                ),
+                Err(_) => artifacts::compile_timings::BoundaryCounts::input(input, "typed_nodes"),
+            }
+        },
+    );
     pass.timings.extend(&details);
     let prepared = match source {
         Ok(source) => {
