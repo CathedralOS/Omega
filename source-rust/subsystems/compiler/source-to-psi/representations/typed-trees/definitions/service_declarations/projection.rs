@@ -1293,14 +1293,15 @@ pub fn closed_requirement_service_reach_names(
                     StaticMachineBindingValue::Proof(_)
                     | StaticMachineBindingValue::RuntimeValue { .. } => return None,
                 };
-                reference.is_valid().then_some((binding.parameter, reference))
+                reference
+                    .is_valid()
+                    .then_some((binding.parameter, reference))
             })
             .collect::<Vec<_>>();
         let lexical_owner = program
             .static_machine_application(application.application)
             .lexical_owner;
-        let declared =
-            service_reach_names(program, Some(&receiver), template.service_reach_row)?;
+        let declared = service_reach_names(program, Some(&receiver), template.service_reach_row)?;
         let receiver = receiver
             .under_invocation(
                 program,

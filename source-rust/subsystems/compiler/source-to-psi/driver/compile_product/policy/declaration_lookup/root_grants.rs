@@ -347,7 +347,8 @@ public machine build_selection_receiver<'a>(builder: @'a mutable Build) -> @'a m
                 .is_empty()
         );
         let events = [event];
-        let grants = collect_product_root_grants(&typed, Some(author), &declared, &events, &[]).unwrap();
+        let grants =
+            collect_product_root_grants(&typed, Some(author), &declared, &events, &[]).unwrap();
         assert_eq!(grants.len(), 1);
         assert_eq!(grants[0].selecting_machine, author);
         assert_eq!(grants[0].subject_package, Some(package));
@@ -370,8 +371,8 @@ public machine build_selection_receiver<'a>(builder: @'a mutable Build) -> @'a m
                 DriverRefusalKind::BuildRequestOccurrenceMissing,
             ),
         ] {
-            let refused =
-                collect_product_root_grants(&typed, activation, requests, &events, &[]).unwrap_err();
+            let refused = collect_product_root_grants(&typed, activation, requests, &events, &[])
+                .unwrap_err();
             assert_eq!(
                 refused[0].refusal_kind,
                 Some(diagnostics::RefusalKind::Driver(expected)),

@@ -291,7 +291,11 @@ impl<'t> Program<'t> {
                     // actuals written in the declaration that called it.
                     let declaration = typed.symbols.get(*binder).parent;
                     let written = typed.type_reference_table.operand_lifetime_owner(*actual);
-                    let written = if written.is_valid() { written } else { declaration };
+                    let written = if written.is_valid() {
+                        written
+                    } else {
+                        declaration
+                    };
                     scope = scope.and_then(|scope| {
                         scope.under_invocation(
                             typed,
@@ -304,13 +308,12 @@ impl<'t> Program<'t> {
                 }
                 frame = current.parent.as_deref();
             }
-            let scope = scope
-                .ok_or_else(|| {
-                    unavailable(
-                        caller,
-                        "applied service reach lost its call's type arguments".to_owned(),
-                    )
-                })?;
+            let scope = scope.ok_or_else(|| {
+                unavailable(
+                    caller,
+                    "applied service reach lost its call's type arguments".to_owned(),
+                )
+            })?;
             let service = self.service(caller, scope)?;
             if !self
                 .applied_reach

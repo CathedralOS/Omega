@@ -2527,7 +2527,8 @@ fn generic_provider_method_review_reads_its_reach_at_the_instance_arguments() {
         .unwrap()
         .lines()
         .filter(|line| {
-            !line.contains("accept_boundary::<|app|::") || !line.contains("Forwarding>")
+            !line.contains("accept_boundary::<|app|::")
+                || !line.contains("Forwarding>")
                 || line.contains("LinuxX86Forwarding")
         })
         .collect::<Vec<_>>()
