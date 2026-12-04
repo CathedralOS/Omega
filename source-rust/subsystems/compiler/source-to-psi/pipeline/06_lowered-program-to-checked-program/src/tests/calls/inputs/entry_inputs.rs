@@ -1528,3 +1528,73 @@ public machine entry(seed: u32) -> u32 {
         "unrestored cell.value = 0 must reject at need_positive"
     );
 }
+
+#[test]
+fn guarded_range_calculations_do_not_strengthen_unrelated_private_calls() {
+    // Choosing an output slice also computes a directory span. The branches
+    // of the latter partition every possible input, even when the chosen
+    // output never uses that span.
+    let source = r#"
+public data Plan {
+    command: u8; input_count: u16; input_start: u16; output_start: u16; output_count: u16;
+    dir_count: u16; dir_start: u16; target: u8;
+}
+public machine entry(p: @Plan, buf: @[u8; 2048]) {
+    let selected: bool = p.command == 1 || p.command == 2 || p.command == 250 ||
+        p.command == 3 || p.command == 6 || p.command == 5;
+    transition {
+        !selected -> {},
+        p.input_count == 0 && p.command == 1 -> fallback(p),
+        _ -> check_input(p, buf, p.input_count as u64, p.output_start as u64, p.output_count as u64)
+    }
+}
+machine check_input(p: @Plan, buf: @[u8; 2048], count: u64, start: u64, size: u64) {
+    transition (p.input_start as u64) <= count && count <= 2048 {
+        true -> write(p, buf, start, size), _ -> {}
+    }
+}
+machine write(p: @Plan, buf: @[u8; 2048], start: u64, size: u64) {
+    let dir: u64 = p.dir_start as u64;
+    let count: u64 = p.dir_count as u64;
+    let dir_end: u64 = match dir <= 2048 && count <= 2048 - dir { true -> dir + count, _ -> 0 };
+    let end: u64 = match start <= 2048 && size <= 2048 - start { true -> start + size, _ -> 0 };
+    transition {
+        size > 0 && start <= end && end <= 2048 -> consume(p, @buf[start..end]),
+        p.dir_count > 0 -> directory(p),
+        _ -> consume(p, "omega-out.exe")
+    }
+}
+machine directory(p: @Plan) {
+    let name: @[u8] = match p.target == 0 || p.target == 1 || p.target == 2 {
+        true -> "omega-out.exe", _ -> "omega-out"
+    };
+    let count: u64 = length(name);
+    let mutable buf: [u8; 20];
+    transition count <= 20 { true -> consume(p, @buf[0..count]), _ -> {} }
+}
+machine length(x: @[u8]) -> u64 { x.length }
+machine fallback(p: @Plan) { consume(p, "omega-out.exe"); }
+machine consume(p: @Plan, x: @[u8]) {}
+"#;
+    let helpers = [
+        "check_input",
+        "consume",
+        "directory",
+        "fallback",
+        "length",
+        "write",
+    ];
+    let RouteVerdict::Accepted(accepted) = judge_source_arrivals(source, &helpers) else {
+        panic!("each arrival must prove the output helper's inferred requirements");
+    };
+    accepted.publish_invocation().unwrap();
+    let invalid = source.replace("x: @[u8]) {}", "x: @[u8]) { let byte: u8 = x[20]; }");
+    let RouteVerdict::Rejected { unproved, .. } = judge_source_arrivals(&invalid, &helpers) else {
+        panic!("a shorter output slice does not support index 20");
+    };
+    assert!(
+        unproved
+            .iter()
+            .any(|row| row.statement.contains("index is within length"))
+    );
+}
