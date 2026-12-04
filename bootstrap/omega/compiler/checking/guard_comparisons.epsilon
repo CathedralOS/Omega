@@ -4,7 +4,7 @@ data OmegaGuardGoal {
     case Interval(root: i32, offset: i32, minimum: i32, maximum: i32);
     case IndexedCeiling(expression: i32, maximum: i32);
     case WordCeiling(root: i32, offset: i32, low: i32, high: i32);
-    case SumCeiling(left: i32, right: i32, maximum: i32);
+    case SumCeiling(left: i32, right: i32, low: i32, high: i32);
     case TermCeiling(state: i32, term: i32, bindings: OmegaEquationBindings, maximum: i32);
     case SliceTerm(state: i32, term: i32, slice: i32, bindings: OmegaEquationBindings, width: i32, strength: i32);
     case VariableSum(state: i32, a: i32, b: i32, limit: i32, reverse: i32, strength: i32);
@@ -122,8 +122,8 @@ machine OmegaScalarCompiler::comparison_implies(@mutable self, goal: OmegaGuardG
             return (self.same_index_read(expression, subject) == 1) && (self.literal_below_ceiling(other, maximum, 0, strict) == 1)
         OmegaGuardGoal::WordCeiling{root, offset, low, high} ->
             return (self.guard_place(subject, root, offset) == 1) && (self.literal_below_ceiling(other, low, high, strict) == 1)
-        OmegaGuardGoal::SumCeiling{left, right, maximum} ->
-            return self.guard_sum_ceiling(left, right, maximum, subject, other, strict)
+        OmegaGuardGoal::SumCeiling{left, right, low, high} ->
+            return self.guard_sum_ceiling(left, right, low, high, subject, other, strict)
         OmegaGuardGoal::TermCeiling{state, term, bindings, maximum} ->
             return (self.literal_below_ceiling(other, maximum, 0, strict) == 1) &&
                 (self.match_equation_term(state, term, OmegaEquationValue::Checked(subject), bindings) == 1)

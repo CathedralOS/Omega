@@ -1,0 +1,11 @@
+data Span { start:u32; count:u32; }
+machine combine(span:@mutable Span) -> u32 {
+    transition span.start as u64 + span.count as u64 <= 4294967295 {
+        true -> {
+            span.start = 4294967295;
+            (span.start as u64 + span.count as u64) as u32
+        },
+        _ -> 0
+    }
+}
+machine main() -> u8 { let mutable span:Span; span.count = 1; match combine(@mutable span) == 0 { true -> 42, _ -> 1 } }
