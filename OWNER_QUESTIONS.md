@@ -99,3 +99,20 @@ it instantiates. A reviewer verifies those citations before the framing.
   2. **Write the window explicitly:** `@a[i] as @T` stays refused, but with a user-facing diagnostic instead of an internal error. Authors write `@a[i..i + 2] as @Pair`, and the checker gains ranges over owned arrays. The family and the probe are rewritten to that form.
   3. **Element recasts only to same-size targets:** a single element may be recast only to a type of the element's own size, and wider views must start from a whole array or slice borrow (`@a as @[u8]` first).
 - **Status:** Raised from the `reference_recast_backing_footprint` sample failures and the `descriptor_walk` probe (2026-12-04); awaiting Zac + Jarod ruling.
+
+<a id="samples-missing-crash-ceiling"></a>
+
+### 6. May four samples whose crashing machine omits `crashes? Trap` be corrected by adding the clause, or must the checker accept them as written?
+
+- **Customer:** The sample corpus that release gate `representative programs` runs. Four programs fail with "call from … to … has an uncovered Trap crash route" because a machine that can crash declares no crash clause:
+  - `checked_asm_fence_contracts/match_join`: `joined` calls `marked_ordered` and `SelectedOrdered::ordered`, which both write `crashes? Trap`. In `call_result`, the matching machine `produce` writes `crashes? Trap`.
+  - `opaque_closed_carrier_exchange/independent_copy/other_state`: the nested state `arrived` enters `failed()` when the opaque `receive(first)` returns false. Every sibling place makes that transition in `main`, which writes `crashes? Trap`.
+  - `target_layout_derived_constant/invalid_other_state`: `verify` enters `bad()` on a runtime comparison. Its positive twin `other_state` writes `verify(...) crashes? Trap`. Without the clause, the checker reports the crash route instead of the pinned rejection "constant checking: scalar range condition", so the twin differs from its positive in two inputs.
+  - `probes/trapping_probe`: `exercise` performs a Trapping `i32` addition that always overflows. That trap is the feature under test, and the README expects the interpreter to report the crash.
+- **Contracts checked:** [effects.md](wiki/spec/language/effects.md) ("Omission always means never suspends, never blocks, never crashes, and terminates"; "omitted means never suspends, never blocks, never crashes"), [guarded crashes](wiki/spec/language/effects.md#guarded-crashes) ("For every derived site guard `D`, same-cause published guards `C_i` must prove `D implies OR_i(C_i)`"; "Only a body in the same fingerprinted verification unit may supply a local summary"), [numeric_values.md, overflow policies](wiki/spec/language/numeric_values.md) (a Trapping operation is its own `Trap` site), and AGENTS.md "The sample loop" ("Do not make a test pass by changing the program"). Since #8668, the checker gives callers the route a nested state's body proves, and none of these four bodies can rule its crash out.
+- **Ambiguity:** The spec settles the language question: each of these machines can crash and publishes no route, so the checker must refuse it. What is open is which side is wrong. AGENTS.md forbids changing a program to make it pass, but these programs contradict the spec they claim to exercise, and their sibling places already write the clause.
+- **Options:**
+  1. **Add the clause (recommended):** add `crashes? Trap` to `joined`, `arrived`, the negative twin's `verify` and `exercise`, matching the sibling places. The positives then pass, and the negative twin reaches its pinned constant error. The fact each sample tests does not change.
+  2. **Infer a ceiling for these machines:** change effects.md so that an omitted clause on a private machine or nested state publishes the crash routes its body reaches. That reverses "Omission always means … never crashes" for those machines.
+  3. **Retire the four programs:** remove them from the gate as defective, and keep their siblings as the coverage.
+- **Status:** Raised from the row 40 sample failures after #8668 (2026-12-04); awaiting Zac + Jarod ruling.
