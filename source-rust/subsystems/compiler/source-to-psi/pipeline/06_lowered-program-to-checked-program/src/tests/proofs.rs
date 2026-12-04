@@ -18,6 +18,8 @@ pub(super) mod named_mathematical_definitions;
 pub(super) mod nat_semiring;
 #[path = "proofs/algebra/polynomial_expansion.rs"]
 pub(super) mod polynomial_expansion;
+#[path = "proofs/algebra/product_order.rs"]
+pub(super) mod product_order;
 #[path = "proofs/search/proof_costs.rs"]
 pub(super) mod proof_costs;
 pub(super) mod proof_scope;
@@ -27,8 +29,6 @@ pub(super) mod quantified_laws;
 pub(super) mod reach;
 #[path = "proofs/laws/record_law.rs"]
 pub(super) mod record_law;
-#[path = "proofs/algebra/product_order.rs"]
-pub(super) mod product_order;
 #[path = "proofs/algebra/ring_law.rs"]
 pub(super) mod ring_law;
 #[path = "proofs/algebra/ring_law_publication.rs"]
