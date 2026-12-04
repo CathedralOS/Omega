@@ -11,7 +11,7 @@ are `Value<bool>`. The match reads only `Boolean` because `T == bool` refutes
 
 | Place | Positive | Reject twin |
 | --- | --- | --- |
-| root | [main.omg](main.omg) | [invalid](invalid/main.omg) |
+| root control | [main.omg](main.omg) | — |
 | local | [local/main.omg](local/main.omg) | [invalid](invalid_local/main.omg) |
 | field | [field/main.omg](field/main.omg) | [invalid](invalid_field/main.omg) |
 | parameter | [parameter/main.omg](parameter/main.omg) | [invalid](invalid_parameter/main.omg) |
