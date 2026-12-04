@@ -1,0 +1,8 @@
+data Cursor [copy] { pos:u32; }
+machine reset(cursor:@mutable Cursor) -> bool { cursor.pos = 0; true }
+machine use(x:u32) -> u8 { 42 }
+machine take(cursor:@mutable Cursor) -> u8 {
+    let ready:bool = cursor.pos > 0;
+    transition ready && reset(cursor) { true -> use(cursor.pos - 1), _ -> 0 }
+}
+machine main() -> u8 { let mutable cursor:Cursor = Cursor { pos: 1 }; take(@mutable cursor) }

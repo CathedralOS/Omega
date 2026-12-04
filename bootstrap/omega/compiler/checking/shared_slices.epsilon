@@ -512,7 +512,7 @@ machine OmegaScalarCompiler::parameter_order(
     }
     machine guarded() {
         transition (guard >= 0) && (self.pure_value(guard) == 1) &&
-            (self.guard_parameter_order(source, state_index, before, left, right, offset, guard, truth, strict) == 1) {
+            (self.guard_implies(OmegaGuardGoal::OrderedCells(left, right, offset, strict), guard, truth) == 1) {
             true -> return 1
             _ -> entry_operands()
         }
@@ -551,52 +551,6 @@ machine OmegaScalarCompiler::parameter_order(
 
 // Normalize the selected truth of each comparison before matching places. A
 // true conjunction supplies either conjunct; a true disjunction supplies neither.
-machine OmegaScalarCompiler::guard_parameter_order(
-    @mutable self, source: @[u8], state_index: i32, before: i32,
-    left: i32, right: i32, offset: i32, guard: i32, truth: i32, strict: i32
-) -> i32 {
-    let row: OmegaExpressionSyntax = self.parser.expressions[guard];
-    transition row.kind {
-        OmegaExpressionKind::Binary -> operator(self.parser.binary_expressions[row.payload0])
-        _ -> return 0
-    }
-    machine operator(row: OmegaBinaryExpressionSyntax) {
-        transition row.operator {
-            OmegaBinaryOperatorKind::Less -> relation(row.left, row.right, 1)
-            OmegaBinaryOperatorKind::Greater -> relation(row.right, row.left, 1)
-            OmegaBinaryOperatorKind::LessEqual -> relation(row.left, row.right, 0)
-            OmegaBinaryOperatorKind::GreaterEqual -> relation(row.right, row.left, 0)
-            OmegaBinaryOperatorKind::And -> conjunction(row)
-            _ -> return 0
-        }
-    }
-    machine conjunction(row: OmegaBinaryExpressionSyntax) {
-        transition truth { 1 -> parts(row) _ -> return 0 }
-    }
-    machine parts(row: OmegaBinaryExpressionSyntax) {
-        return (self.guard_parameter_order(source, state_index, before, left, right, offset, row.left, truth, strict) == 1) ||
-            (self.guard_parameter_order(source, state_index, before, left, right, offset, row.right, truth, strict) == 1);
-    }
-    machine relation(a: i32, b: i32, evidence: i32) {
-        transition truth {
-            1 -> operands(a, b, evidence)
-            _ -> operands(b, a, 1 - evidence)
-        }
-    }
-    machine operands(a: i32, b: i32, evidence: i32) {
-        transition evidence >= strict { true -> projection(a, b) _ -> return 0 }
-    }
-    machine projection(a: i32, b: i32) {
-        transition offset {
-            0 -> return (self.ordered_scalar_cell(source, state_index, before, a, 1, 1) == left) &&
-                (self.ordered_scalar_cell(source, state_index, before, b, 1, 1) == right)
-            8 -> return (self.ordered_scalar_cell(source, state_index, before, a, 0, 1) == left) &&
-                (self.slice_length_cell(source, state_index, before, b) == right)
-            _ -> return 0
-        }
-    }
-}
-
 // An unsigned value strictly below another value of its own type, including
 // the u64 length of a slice, can increase by one without exceeding that type.
 // The entry promise survives only while both places retain their values.
