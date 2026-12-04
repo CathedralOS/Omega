@@ -251,12 +251,109 @@ def epsilon_request(closure, source, stdin):
             + hashlib.sha256(closure).digest() + source + stdin)
 
 
+_BLAKE3_IV = (
+    0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A,
+    0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19,
+)
+_BLAKE3_PERM = (2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8)
+_BLAKE3_CHUNK_START = 1
+_BLAKE3_CHUNK_END = 2
+_BLAKE3_PARENT = 4
+_BLAKE3_ROOT = 8
+
+
+def _blake3_rotr(x, n):
+    return ((x >> n) | ((x << (32 - n)) & 0xFFFFFFFF)) & 0xFFFFFFFF
+
+
+def _blake3_g(s, a, b, c, d, mx, my):
+    s[a] = (s[a] + s[b] + mx) & 0xFFFFFFFF
+    s[d] = _blake3_rotr(s[d] ^ s[a], 16)
+    s[c] = (s[c] + s[d]) & 0xFFFFFFFF
+    s[b] = _blake3_rotr(s[b] ^ s[c], 12)
+    s[a] = (s[a] + s[b] + my) & 0xFFFFFFFF
+    s[d] = _blake3_rotr(s[d] ^ s[a], 8)
+    s[c] = (s[c] + s[d]) & 0xFFFFFFFF
+    s[b] = _blake3_rotr(s[b] ^ s[c], 7)
+
+
+def _blake3_compress(cv, block_words, counter, block_len, flags):
+    s = list(cv) + list(_BLAKE3_IV[:4]) + [
+        counter & 0xFFFFFFFF,
+        (counter >> 32) & 0xFFFFFFFF,
+        block_len,
+        flags,
+    ]
+    m = list(block_words)
+    for r in range(7):
+        _blake3_g(s, 0, 4, 8, 12, m[0], m[1])
+        _blake3_g(s, 1, 5, 9, 13, m[2], m[3])
+        _blake3_g(s, 2, 6, 10, 14, m[4], m[5])
+        _blake3_g(s, 3, 7, 11, 15, m[6], m[7])
+        _blake3_g(s, 0, 5, 10, 15, m[8], m[9])
+        _blake3_g(s, 1, 6, 11, 12, m[10], m[11])
+        _blake3_g(s, 2, 7, 8, 13, m[12], m[13])
+        _blake3_g(s, 3, 4, 9, 14, m[14], m[15])
+        if r < 6:
+            m = [m[i] for i in _BLAKE3_PERM]
+    return [(s[i] ^ s[i + 8]) & 0xFFFFFFFF for i in range(8)]
+
+
+def blake3_digest(data: bytes) -> bytes:
+    """Reference pure-Python 256-bit BLAKE3 digest."""
+    stack = []
+    chunk_counter = 0
+    pos = 0
+    total = len(data)
+    while True:
+        chunk_end = min(pos + 1024, total)
+        chunk = data[pos:chunk_end]
+        is_last = chunk_end == total
+        cv = list(_BLAKE3_IV)
+        if not chunk:
+            words = (0,) * 16
+            flags = _BLAKE3_CHUNK_START | _BLAKE3_CHUNK_END
+            if is_last and not stack:
+                root = _blake3_compress(cv, words, chunk_counter, 0, flags | _BLAKE3_ROOT)
+                return struct.pack("<8I", *root)
+            cv = _blake3_compress(cv, words, chunk_counter, 0, flags)
+        else:
+            blocks = [chunk[i:i + 64] for i in range(0, len(chunk), 64)]
+            for idx, blk in enumerate(blocks):
+                padded = blk + b"\x00" * (64 - len(blk))
+                words = struct.unpack("<16I", padded)
+                flags = 0
+                if idx == 0:
+                    flags |= _BLAKE3_CHUNK_START
+                if idx == len(blocks) - 1:
+                    flags |= _BLAKE3_CHUNK_END
+                    if is_last and not stack:
+                        root = _blake3_compress(cv, words, chunk_counter, len(blk), flags | _BLAKE3_ROOT)
+                        return struct.pack("<8I", *root)
+                cv = _blake3_compress(cv, words, chunk_counter, len(blk), flags)
+        if is_last:
+            while len(stack) > 1:
+                left = stack.pop()
+                cv = _blake3_compress(_BLAKE3_IV, left + cv, 0, 64, _BLAKE3_PARENT)
+            left = stack.pop()
+            root = _blake3_compress(_BLAKE3_IV, left + cv, 0, 64, _BLAKE3_PARENT | _BLAKE3_ROOT)
+            return struct.pack("<8I", *root)
+        chunk_counter += 1
+        rem = chunk_counter
+        while (rem & 1) == 0:
+            left = stack.pop()
+            cv = _blake3_compress(_BLAKE3_IV, left + cv, 0, 64, _BLAKE3_PARENT)
+            rem >>= 1
+        stack.append(cv)
+        pos = chunk_end
+
+
 def ocreq_request(source, path, *, lineage_field=None):
     """Frame the OCREQ V1 structure fixture for this gate's single-source
     program: one application package whose snapshot is exactly `path` as a
     non-executable regular file, an empty edge table, and an invocation
     selecting the alpha_bootstrap_tape product on the alpha_bootstrap
-    target profile with the bound SHA-256 subject commitment."""
+    target profile with the bound BLAKE3 subject commitment."""
     def u32(value):
         return struct.pack("<I", value)
 
@@ -264,7 +361,7 @@ def ocreq_request(source, path, *, lineage_field=None):
         return u32(len(payload)) + payload
 
     if lineage_field is None:
-        workspace = hashlib.sha256(b"OCREQ test workspace").digest()
+        workspace = blake3_digest(b"OCREQ test workspace")
         lineage_field = field(b"\x03" + workspace + field(b"program"))
     snapshot_row = u32(2) + field(path) + u32(0) + field(source)
     package_row = (
@@ -278,8 +375,7 @@ def ocreq_request(source, path, *, lineage_field=None):
         + u32(1) + snapshot_row  # snapshot table
     )
     subject = u32(1) + package_row + u32(0) + u32(0) + u32(2)
-    commitment = hashlib.sha256(
-        b"omega.ocreq.subject.sha256.v1\x00" + subject).digest()
+    commitment = blake3_digest(b"omega.ocreq.subject.blake3.v1\x00" + subject)
     invocation = u32(4) + field(b"alpha_bootstrap") + u32(0) + commitment
     return (b"OCREQ\x01\x00\x00" + u32(len(subject)) + u32(len(invocation))
             + subject + invocation)
