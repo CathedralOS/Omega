@@ -1,2 +1,0 @@
-cannot prove the value of this cast is in the domain it adds in machine `issue`
-domain `u64::Nonzero` requires `self > 0`

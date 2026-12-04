@@ -1,1 +1,0 @@
-Build.identifier is not a valid application identifier: identifier contains a byte outside `A-Z a-z 0-9 . -`

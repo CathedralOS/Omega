@@ -1,0 +1,14 @@
+// Expected exit: 0
+// Fact: A value proved to satisfy a domain predicate may be cast into that domain.
+domain u32::Positive requires self > 0;
+machine use_positive(x: u32 in u32::Positive) -> u32 {
+    (x as - u32::Positive) - 1
+}
+machine main() crashes? Trap {
+    let raw: u32 = 10;
+    let pos: u32 in u32::Positive = raw as + u32::Positive;
+    let v: u32 = use_positive(pos);
+    transition v == 9 { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}

@@ -490,11 +490,11 @@ machine [] pick(v: u8 in Km, i: u8) -> u8 { i }";
     for (body, refused) in [
         (
             "machine zero_minus(v: u8 in Km) -> u8 in Km { 0 - v }",
-            "builtin operator `-` takes unqualified operands only, but `v` has type `u8 in Km`",
+            "builtin operator `-` requires unqualified operands, but `v` has type `u8 in Km`",
         ),
         (
             "machine other(m: u8 in Metres) -> u8 in Metres { -m }",
-            "builtin operator `-` takes unqualified operands only, but `m` has type `u8 in Metres`",
+            "builtin operator `-` requires unqualified operands, but `m` has type `u8 in Metres`",
         ),
         (
             "machine wide(v: u8 in Km, k: u16) -> u8 { v[k] }",
@@ -629,7 +629,7 @@ machine sum(a: i32 in Km & Offset, b: i32 in Km & Offset) -> i32 in Km & Offset 
     assert!(
         missing_combined
             .message
-            .contains("unqualified operands only"),
+            .contains("requires unqualified operands"),
         "{missing_combined:?}"
     );
 
@@ -645,7 +645,9 @@ machine check(a: i32 in Km & Small) -> bool { a > 0 }",
     .err()
     .expect("missing exact combined comparison must reject");
     assert!(
-        missing_cmp.message.contains("unqualified operands only"),
+        missing_cmp
+            .message
+            .contains("requires unqualified operands"),
         "{missing_cmp:?}"
     );
 
@@ -1012,7 +1014,7 @@ machine sum_f64(a: f64 in Seconds, b: f64 in Seconds) -> f64 in Seconds { a + b 
     .err()
     .expect("f64 in Seconds without declared + must reject");
     assert!(
-        missing_f64.message.contains("no operator `+` is declared"),
+        missing_f64.message.contains("with no declared `+`"),
         "{missing_f64:?}"
     );
 
@@ -1025,7 +1027,7 @@ machine sum_i32(a: i32 in Delta, b: i32 in Delta) -> i32 in Delta { a + b }",
     .err()
     .expect("i32 in Delta without declared + must reject");
     assert!(
-        missing_i32.message.contains("no operator `+` is declared"),
+        missing_i32.message.contains("with no declared `+`"),
         "{missing_i32:?}"
     );
 }

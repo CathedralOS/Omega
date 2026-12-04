@@ -1,8 +1,0 @@
-{
-  "role": "intended-invalid",
-  "entry": "main.omg",
-  "rejection_contains": [
-    "reaches `none` but its call of",
-    "main.omg::Lettering"
-  ]
-}

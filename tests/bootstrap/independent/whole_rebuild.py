@@ -101,22 +101,28 @@ def main():
     parser.add_argument("output", type=Path, help="fresh directory for tapes and evidence")
     parser.add_argument("--reuse-tape", type=Path,
                         help="reuse a previous --epsilon-compiler output and its matching input.result.json")
+    parser.add_argument("--deployment-revision", metavar="COMMIT",
+                        help="check a v2 packet against this immutable production source revision")
     args = parser.parse_args()
     packet = args.input.read_bytes()
-    # Re-read the matching checkout once to rule out a substitute customer.
+    # Reconstruct the selected source tree once to rule out a substitute customer.
     # Every actual compiler invocation below receives the frozen packet.
     if packet.startswith(struct.pack("<II", 0, 2)):
-        canonical, manifest = constructor["compiler_input"](with_build_sources=True)
+        canonical, manifest = constructor["compiler_input"](with_build_sources=True, revision=args.deployment_revision)
     else:
+        if args.deployment_revision:
+            parser.error("--deployment-revision requires a v2 deployment")
         canonical, manifest = constructor["compiler_input"]()
     if canonical != packet:
-        raise ValueError("input differs from the full product closure in this checkout")
+        raise ValueError("input differs from the full product closure in the selected source tree")
     producer = args.epsilon_compiler.resolve(strict=True)
     producer_hash = digest(producer.read_bytes())
     directory = args.output.resolve()
     directory.mkdir(parents=True)
     report = {"input_sha256": digest(packet), "units": len(manifest["units"]),
               "epsilon_compiler_sha256": producer_hash, "stages": [], "verified": False}
+    if args.deployment_revision:
+        report["source_revision"] = args.deployment_revision
     report["closed_set_version"] = manifest.get("closed_set_version", 1)
     report["build_units"] = len(manifest.get("build_units", []))
     run = partial(observe, directory, report)

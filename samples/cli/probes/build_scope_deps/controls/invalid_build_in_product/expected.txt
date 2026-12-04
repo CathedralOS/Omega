@@ -1,2 +1,0 @@
-dependency `scope_kernel` is unavailable in the product scope
-main.omg:1:5

@@ -1,3 +1,0 @@
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "descriptor_payload_exclusive_loan_through_const_name_invalid" };
-}

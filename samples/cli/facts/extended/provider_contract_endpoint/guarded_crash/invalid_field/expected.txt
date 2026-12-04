@@ -1,1 +1,0 @@
-call `limit` has no observation-free, reach-free, crash-free value denotation

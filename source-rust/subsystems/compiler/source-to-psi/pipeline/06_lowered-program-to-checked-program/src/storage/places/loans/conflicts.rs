@@ -512,7 +512,37 @@ impl<'a> super::super::Storage<'a> {
                 return Ok(true);
             }
         }
-        Ok(false)
+        // When a cleanup subject holds a joined reference (e.g. a match result
+        // carrying a mutable reference from one of several arms), no single
+        // arm's loan is MUST-authorized on every incoming edge. Mirror
+        // `authorized_reference`: if every surviving loan carrying `descriptor`
+        // that can govern `loan`'s use is `loan` or descends from it (with at
+        // least one), then on every path where `loan` is live this cleanup
+        // accesses through it.
+        let mut relevant = false;
+        let mut all_governed = true;
+        for entry in entries {
+            if !entry.cohort.surviving.contains(&descriptor) {
+                continue;
+            }
+            let candidate = self.loan_parent(
+                entry.obligation,
+                formed,
+                by_obligation,
+                Construct::Edge(edge),
+            )?;
+            if !candidate.can_govern_same_use(self, loan) {
+                continue;
+            }
+            relevant = true;
+            if candidate.obligation != loan.obligation
+                && !self.descends(candidate, loan, formed, by_obligation)?
+            {
+                all_governed = false;
+                break;
+            }
+        }
+        Ok(relevant && all_governed)
     }
 
     pub(super) fn cleanup_reference_accesses(

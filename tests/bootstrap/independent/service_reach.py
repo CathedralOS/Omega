@@ -130,6 +130,12 @@ def provider_cases():
     binding = slot + b' = ' + target + b';'
     selected_map = header + b'\n' + binding + b'\n}'
     yield trial('named-provider', wrapper=selected_map)
+    yield trial('public-inline-member', wrapper=provider.replace(b'    machine exit_process(', b'    public machine exit_process('))
+    # A generic implementation needs an explicit specialization even if its body
+    # never refers to the binder and its target service is concrete.
+    yield trial('unapplied-provider-family', wrapper=selected_map.replace(
+        b'NativeProcessExit satisfies', b'NativeProcessExit<T> satisfies'),
+        outcome=(2, 4, b'NativeProcessExit<T>'))
     # A large file can still fit in the pooled syntax tables. The selected
     # provider and a syntax error after it must keep their usual behavior.
     padded = selected_map + b' ' * 262144

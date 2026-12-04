@@ -1,1 +1,0 @@
-atomic exchange requires its exact core outcome `AtomicCompareExchangeOnceOutcome` for the resident

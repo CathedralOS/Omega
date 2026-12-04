@@ -325,6 +325,16 @@ pub(crate) fn project(
             left: left.clone(),
             right: right.clone(),
         },
+        Operation::PackedFloatUnary {
+            result_home,
+            operation,
+            source,
+            ..
+        } => Kind::PackedFloatUnary {
+            result: result(result_home)?,
+            operation: *operation,
+            source: source.clone(),
+        },
         Operation::PackedFloatBinary {
             result_home,
             operation,

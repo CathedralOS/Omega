@@ -142,3 +142,61 @@ machine OmegaScalarCompiler::evaluate_constant_array(@mutable self, source: @[u8
         return 0;
     }
 }
+
+// Only named constants own image storage. A pattern or local value shadows
+// the declaration, and takes the normal place/loan path even for a read.
+machine OmegaScalarCompiler::visible_array_constant(@mutable self, source: @[u8],
+    state: i32, before: i32, expression: i32) -> i32 {
+    let row: OmegaExpressionSyntax = self.parser.expressions[expression];
+    transition row.kind {
+        OmegaExpressionKind::Path -> path(row)
+        _ -> return -1
+    }
+    machine path(row: OmegaExpressionSyntax) {
+        transition row.payload3 > 1 {
+            true -> array(self.resolve_attached_const(source, row))
+            _ -> single(row)
+        }
+    }
+    machine single(row: OmegaExpressionSyntax) {
+        transition (row.payload1 == 1) && (row.payload2 == 0) && (row.payload3 == 1) {
+            true -> visible(self.parser.members[row.payload0])
+            _ -> return -1
+        }
+    }
+    machine visible(name: OmegaRelativeSpan) {
+        transition (self.pattern_binding(source, name) < 0) && (self.value_cell(source, state, before, name.start, name.end) < 0) {
+            true -> array(self.resolve_const_path(source, expression))
+            _ -> return -1
+        }
+    }
+    machine array(index: i32) {
+        transition (index >= 0) && (self.fixed_array_row(self.const_types[index]) >= 0) { true -> return index _ -> return -1 }
+    }
+}
+
+machine OmegaScalarCompiler::check_constant_element(@mutable self, source: @[u8], state: i32, before: i32,
+    expression: i32, row: OmegaIndexedExpressionSyntax, image: i32, expected: i32) -> i32 {
+    let array: i32 = self.fixed_array_row(self.const_types[image]);
+    transition self.array_element_kind(source, array) == expected {
+        true -> check_bound(array)
+        _ -> rejected()
+    }
+    machine check_bound(array: i32) {
+        self.index_plans[expression].owner_state = state;
+        self.index_plans[expression].before = before;
+        self.index_plans[expression].selector = row.index;
+        self.index_plans[expression].element_type = expected;
+        self.index_plans[expression].stride = self.array_element_stride(source, expected);
+        self.index_plans[expression].extent = self.array_count(source, array);
+        self.index_plans[expression].bound_kind = OmegaIndexBoundKind::Unproved;
+        transition (self.check_integer_index(source, state, before, row.index) == 1) &&
+            (self.check_index_bound(source, expression, row.index) == 1) { true -> retain() _ -> return 0 }
+    }
+    machine retain() {
+        self.value_kinds[expression] = OmegaCheckedValueKind::ConstantElement;
+        self.value_payloads[expression] = image;
+        return 1;
+    }
+    machine rejected() { self.record_reject(-1, 4, row.start); return 0; }
+}

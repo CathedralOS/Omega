@@ -266,8 +266,20 @@ impl FlowAdapter<'_> {
             use terminal_psi::StructuralStorageUse;
             let (root, selected) = match used {
                 StructuralStorageUse::Place(root) => (root, Some(DescriptorLocation::whole(root))),
-                StructuralStorageUse::Projection(projection)
-                | StructuralStorageUse::Element {
+                StructuralStorageUse::Projection(projection) => (
+                    projection.root,
+                    self.location(projection.root, projection.path, projection.field)
+                        .or_else(|| {
+                            // No location names the element a runtime index
+                            // selects; the containing array covers every
+                            // element that index may select.
+                            let at = projection.path.iter().position(|segment| {
+                                matches!(segment, StructuralPathSegment::RuntimeIndex { .. })
+                            })?;
+                            self.location(projection.root, &projection.path[..at], None)
+                        }),
+                ),
+                StructuralStorageUse::Element {
                     descriptor: projection,
                     ..
                 } => (

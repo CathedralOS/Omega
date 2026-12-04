@@ -1,3 +1,0 @@
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "saved_observation_snapshot_through_match_join_invalid" };
-}

@@ -162,6 +162,24 @@ impl TerminalExecution<'_> {
         let mut claims = self.live_claims.clone();
         let mut frontier = self.live_affine_frontier.clone();
         let mut storage = ConstructorStorage::new(self.account.as_ref());
+        // A runtime-indexed transfer names no element's claim. Its completion
+        // retires every claim of the local array field it selects from; the
+        // displaced value takes the published fresh names, and the completion
+        // applied after the transfer re-issues the field's claims.
+        let completions = self.loan_completions_for_operation(operation.id)?;
+        let reissued = local_owner.is_some_and(|owner| {
+            completions.iter().any(|completion| {
+                completion.place == owner && local_path.starts_with(&completion.path)
+            })
+        });
+        if reissued {
+            claims.retain(|_, claim| {
+                !completions.iter().any(|completion| {
+                    claim.place == Some(completion.place)
+                        && claim.path.starts_with(&completion.path)
+                })
+            });
+        }
         let mut consumed = Vec::new();
 
         // Stage the displaced value and its replacement against the same
@@ -178,6 +196,7 @@ impl TerminalExecution<'_> {
             )?;
             if let Some(place) = local_owner
                 && kind != TerminalAccessorKind::Read
+                && !reissued
             {
                 claims = self.stage_window_move_custody(
                     place,
@@ -255,7 +274,7 @@ impl TerminalExecution<'_> {
         if let Some((place, value)) = returned {
             self.structural_values.insert(place, value)?;
         }
-        self.complete_loan_custody(&self.loan_completions_for_operation(operation.id)?)?;
+        self.complete_loan_custody(&completions)?;
         Ok(())
     }
 }

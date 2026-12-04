@@ -31,12 +31,14 @@ Every positive returns its authored exit 0 in Terminal Psi and Windows x86-64
 native execution. Every twin changes only the nested helper's result from its
 supplied `T` to `bool` and rejects at that result.
 
-Each twin pins the template line, ``machine `keep` state `entry` terminal
-expression expects `T`, got `bool` ``: the helper's final value judged against
-the enclosing binder with no specialization in play. The specialized copy adds
-its own line, ``... expects `u64`, got `bool` ``. Only the template line shows
-that the helper retained `T`; the specialized line alone would also reject a
-helper that merely resolved `T` to `u64`.
+Each twin instantiates `T` at `u64`, so the specialized copy rejects first:
+``this value has scalar carrier `bool` but the machine's result requires `u64` ``.
+The generic template is judged on its own as well. With `T` instantiated at
+`bool` instead, no specialization fails, and the template rejects with
+``this value has type `bool` but the machine's result requires the type
+parameter `T` `` (stage 06 unit test
+`a_concrete_value_is_rejected_where_the_template_requires_its_parameter`), so a
+helper that only works for the requested instance still does not compile.
 
 Commit 8f8078662 (PR 942, 2026-10-30) parsed a final value as an unconditional
 value arm, and the shape gate that produces both lines ran only for the old

@@ -324,7 +324,7 @@ impl<'a> Prover<'a> {
     /// cycle semantics for cyclic relations.
     #[inline(never)]
     fn prewarm_deep_bounds(&mut self, root: ValueId, root_direction: Direction) {
-        const PREWARM_DEPTH_THRESHOLD: usize = 16;
+        const PREWARM_DEPTH_THRESHOLD: usize = 8;
 
         let mut root_deps = Vec::new();
         self.direct_bound_dependencies(root, root_direction, &mut root_deps);
@@ -461,56 +461,21 @@ impl<'a> Prover<'a> {
             }
         }
 
+        // `bound_from_definition_fact` and `landed_expression_bound` can query
+        // `landed_literal` (both `Lower` and `Upper`) for every `ValueId`
+        // appearing anywhere inside a compound expression, including nested
+        // operands of casts, widens, adds, and subtracts.
         fn push_expression_deps(
             out: &mut Vec<(ValueId, Direction)>,
             value: ValueId,
             direction: Direction,
             expression: &ScalarTerm,
         ) {
-            match expression {
-                ScalarTerm::ExactIntegerAdd { left, right, .. } => {
-                    if let ScalarTerm::Value { id, .. } = left.as_ref() {
-                        push_unique(out, value, (*id, direction));
-                    }
-                    if let ScalarTerm::Value { id, .. } = right.as_ref() {
-                        push_unique(out, value, (*id, direction));
-                    }
-                }
-                ScalarTerm::ExactIntegerSubtract { left, right, .. } => {
-                    if let ScalarTerm::Value { id, .. } = left.as_ref() {
-                        push_unique(out, value, (*id, direction));
-                    }
-                    if let ScalarTerm::Value { id, .. } = right.as_ref() {
-                        push_unique(out, value, (*id, direction.opposite()));
-                    }
-                }
-                ScalarTerm::IntegerWiden { operand: inner, .. }
-                | ScalarTerm::IntegerExactCast { operand: inner, .. } => {
-                    if let ScalarTerm::Value { id, .. } = inner.as_ref() {
-                        push_unique(out, value, (*id, direction));
-                    }
-                }
-                ScalarTerm::ExactIntegerShiftLeft {
-                    value: inner,
-                    count,
-                    ..
-                } => {
-                    if let ScalarTerm::Value { id, .. } = inner.as_ref() {
-                        push_unique(out, value, (*id, direction));
-                    }
-                    if let ScalarTerm::Value { id, .. } = count.as_ref() {
-                        push_unique(out, value, (*id, Direction::Upper));
-                        push_unique(out, value, (*id, Direction::Lower));
-                    }
-                }
-                _ => {
-                    expression.visit_value_ids(|id| {
-                        push_unique(out, value, (id, direction));
-                        push_unique(out, value, (id, direction.opposite()));
-                        true
-                    });
-                }
-            }
+            expression.visit_value_ids(|id| {
+                push_unique(out, value, (id, direction));
+                push_unique(out, value, (id, direction.opposite()));
+                true
+            });
         }
 
         let mut cursor = BoundFactCursor::default();

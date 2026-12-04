@@ -23,7 +23,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         transition index < 7 { true -> field(main, index), false -> validate(main) }
     }
     machine field(main: @mutable Main, index: u64) requires index < 7 {
-        let input: RadiometryInput = RadiometryInput { values: @main.protocol.fields };
+        let input: RadiometryInput = RadiometryInput { values: @main.protocol.fields[..] };
         let valid: bool = finite_input(input, index);
         transition valid { true -> finite(main, index + 1), false -> invalid(main) }
     }

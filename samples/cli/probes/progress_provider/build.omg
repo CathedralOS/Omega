@@ -4,11 +4,11 @@ use {omega}/language/core/reflect/reflect.omg as reflection;
 
 machine build<'selection>(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "progress_provider" };
-    Build::bind_native::<|app|::Scheduler::notify>(
-        builder,
-        linux_x86_64,
-        |native|::ForeignBinding::Syscall { number: 1 },
-    );
+    let notify_linux_x86_64: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflection|::parameter(|app|::Scheduler::notify::provider),
+        field: |reflection|::field(|app|::SchedulerProvider::notify),
+    };
+    Build::bind_native::<|app|::Scheduler::notify>(builder, linux_x86_64, notify_linux_x86_64);
     let notify_linux_arm64: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
         table: |reflection|::parameter(|app|::Scheduler::notify::provider),
         field: |reflection|::field(|app|::SchedulerProvider::notify),

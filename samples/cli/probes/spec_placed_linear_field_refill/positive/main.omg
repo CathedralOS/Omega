@@ -1,0 +1,16 @@
+// Expected exit: 0
+// Fact: Taking a linear field from a mutable record and refilling it before reuse preserves both linear resources.
+data Token { id: u32; }
+data Holder { slot: Token; }
+machine consume(t: Token) -> u32 { t.id }
+machine main() crashes? Trap {
+    let mutable holder: Holder = Holder { slot: Token { id: 10 } };
+    let first: Token = holder.slot;
+    holder.slot = Token { id: 32 };
+    let a: u32 = consume(first);
+    let second: Token = holder.slot;
+    let b: u32 = consume(second);
+    transition a == 10 && b == 32 { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}

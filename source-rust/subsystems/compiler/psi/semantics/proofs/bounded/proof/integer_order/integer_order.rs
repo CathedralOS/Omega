@@ -281,6 +281,64 @@ pub(super) fn check_integer_math_order_translation(
     Ok(())
 }
 
+pub(crate) fn multiply_order(
+    nonnegative: &Proposition,
+    relation: &Proposition,
+    conclusion: &Proposition,
+) -> Result<(), ProofError> {
+    let Proposition::IntegerMathLessOrEqual(zero, factor) = nonnegative else {
+        return Err(ProofError::RulePremiseMismatch(
+            "mathematical integer multiply order",
+        ));
+    };
+    let IntegerMathTerm::IntegerLiteral(literal) = zero else {
+        return Err(ProofError::RulePremiseMismatch(
+            "mathematical integer multiply order",
+        ));
+    };
+    if literal.negative() || literal.magnitude() != 0 {
+        return Err(ProofError::RulePremiseMismatch(
+            "mathematical integer multiply order",
+        ));
+    }
+    let Proposition::IntegerMathLessOrEqual(left, right) = relation else {
+        return Err(ProofError::RulePremiseMismatch(
+            "mathematical integer multiply order",
+        ));
+    };
+    let Proposition::IntegerMathLessOrEqual(
+        IntegerMathTerm::Multiply(cl_left, cl_right),
+        IntegerMathTerm::Multiply(cr_left, cr_right),
+    ) = conclusion
+    else {
+        return Err(ProofError::IntegerOrderConclusionMismatch);
+    };
+    let left_multiplied = cl_left.as_ref() == factor
+        && cl_right.as_ref() == left
+        && cr_left.as_ref() == factor
+        && cr_right.as_ref() == right;
+    let right_multiplied = cl_left.as_ref() == left
+        && cl_right.as_ref() == factor
+        && cr_left.as_ref() == right
+        && cr_right.as_ref() == factor;
+    (left_multiplied || right_multiplied)
+        .then_some(())
+        .ok_or(ProofError::IntegerOrderConclusionMismatch)
+}
+
+pub(super) fn check_integer_multiply_order(
+    proof: &ProofNode,
+    acceptance: &mut AcceptanceBuilder,
+) -> Result<(), ProofError> {
+    dispatched_rule!(proof, acceptance, ProofRule::IntegerMultiplyOrder { nonnegative, relation } => IntegerMultiplyOrder);
+    multiply_order(
+        &nonnegative.conclusion,
+        &relation.conclusion,
+        &proof.conclusion,
+    )?;
+    Ok(())
+}
+
 pub(crate) fn order_antisymmetry(
     forward: &Proposition,
     backward: &Proposition,

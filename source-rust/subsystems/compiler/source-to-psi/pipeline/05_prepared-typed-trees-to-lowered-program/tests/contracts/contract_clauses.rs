@@ -288,8 +288,11 @@ fn a_boolean_equality_compares_its_short_circuit_operands() {
     let wrong = Program::of(&theorem.replace("(y && x)", "(y || x)"))
         .judged(|_| {})
         .rejected();
+    // The checker refutes the false equality outright: `x` true and `y`
+    // false makes the left side false and the right side true.
     assert!(
-        matches!(wrong.unproved.as_slice(), [detail] if detail.contains("cannot prove ensures contract") && detail.contains("and_comm")),
+        matches!((wrong.unproved.as_slice(), wrong.unproved_details.as_slice()),
+            ([kind], [detail]) if kind.starts_with("NormalGuarantee") && detail == "the goal is false"),
         "{wrong:?}"
     );
 }
@@ -301,7 +304,8 @@ fn repeated_disjuncts_preserve_the_boolean_equality() {
     let false_equality = source.replace("== (x || y)", "== y");
     let failure = Program::of(&false_equality).judged(|_| {}).rejected();
     assert!(
-        matches!(failure.unproved.as_slice(), [detail] if detail.contains("cannot prove ensures contract") && detail.contains("or_self")),
+        matches!((failure.unproved.as_slice(), failure.unproved_details.as_slice()),
+            ([kind], [detail]) if kind.starts_with("NormalGuarantee") && detail == "the goal is false"),
         "{failure:?}"
     );
 }
@@ -310,14 +314,13 @@ fn repeated_disjuncts_preserve_the_boolean_equality() {
 fn merging_disjuncts_still_checks_the_later_call_precondition() {
     let source = "machine positive(x: @i32) -> bool requires $x > 0i32 { $x > 0i32 }
         machine check(x: @i32) ensures ($x > 0i32 || positive(x)) == ($x > 0i32) {}";
-    let Err(refusal) = Program::try_of(&[("product/main.omg", source)]) else {
-        panic!("the first alternative cannot establish a call precondition in the second");
-    };
+    // Each clause call's precondition is checked from the premises before it
+    // in source order, when the checker forms the clause applications.
+    let refused = Program::of(source).judged(|_| {}).rejected();
     assert!(
-        refusal
-            .message
-            .contains("called machine in a clause has an unproved precondition"),
-        "{refusal:?}"
+        refused.violations.iter().any(|violation| violation
+            .contains("called machine in a clause has an unproved precondition")),
+        "the first alternative cannot establish a call precondition in the second: {refused:?}"
     );
 }
 
@@ -327,14 +330,11 @@ fn comparing_a_conjunction_still_checks_a_guarded_call_in_source_order() {
         machine same(x: @i32) ensures ($x > 0i32 && big(x)) == ($x > 0i32 && big(x)) {}";
     Program::of(guarded).judged(|_| {}).accepted();
     let swapped = guarded.replacen("($x > 0i32 && big(x))", "(big(x) && $x > 0i32)", 1);
-    let Err(refusal) = Program::try_of(&[("product/main.omg", &swapped)]) else {
-        panic!("the right conjunct cannot justify the call on its left");
-    };
+    let refused = Program::of(&swapped).judged(|_| {}).rejected();
     assert!(
-        refusal
-            .message
-            .contains("called machine in a clause has an unproved precondition"),
-        "{refusal:?}"
+        refused.violations.iter().any(|violation| violation
+            .contains("called machine in a clause has an unproved precondition")),
+        "the right conjunct cannot justify the call on its left: {refused:?}"
     );
 }
 

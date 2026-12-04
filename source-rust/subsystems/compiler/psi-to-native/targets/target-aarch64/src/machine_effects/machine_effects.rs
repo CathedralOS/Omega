@@ -1215,7 +1215,17 @@ fn encoded_effects(
         | S::CodeSegmentReload
         | S::DataSegmentReload
         | S::SegmentSelectorRead
-        | S::PortWrite => {
+        | S::PortWrite
+        | S::VZeroUpper
+        | S::PackedLoad256
+        | S::PackedStore256
+        | S::PackedCopy256Reg
+        | S::PackedSplatF32x8Reg
+        | S::PackedAddF32x8Reg
+        | S::PackedSubF32x8Reg
+        | S::PackedMulF32x8Reg
+        | S::PackedFmaF32x8Reg
+        | S::PackedHsumF32x8ToF32Reg => {
             return Err(Aarch64MachineEffectCatalogValidationError::TargetSemanticMismatch);
         }
     })

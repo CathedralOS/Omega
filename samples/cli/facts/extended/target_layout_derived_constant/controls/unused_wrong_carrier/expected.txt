@@ -1,1 +1,2 @@
-constant expression differs from its destination carrier
+constant `BAD` evaluation
+this value has scalar carrier `u64` but the machine's result requires `u8`

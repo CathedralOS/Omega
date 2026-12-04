@@ -221,6 +221,7 @@ impl<'a> Analysis<'a> {
         source: PlaceId,
         path: &[StructuralPathSegment],
         site: Site,
+        exit: ReferenceExit,
     ) -> Result<(), Error> {
         if self.references.is_none() {
             return Ok(());
@@ -229,7 +230,19 @@ impl<'a> Analysis<'a> {
         referent.push(StructuralPathSegment::Referent);
         let backings = self.backings(state, source, &referent, site, Some(path))?;
         for (root, captured) in backings.targets() {
-            if self.root(*root)?.is_none() {
+            let Some(lender) = self.root(*root)? else {
+                continue;
+            };
+            // A reference that dies here hands its loan back to this
+            // activation. A hole in a lent parameter's storage stays owed by
+            // that parameter, whose returning edges require it filled
+            // (terminal-psi/ownership.md#borrowed-storage-restoration).
+            if exit == ReferenceExit::Ended
+                && lender.parameter
+                && lender.exclusive
+                && !lender.owned
+                && lender.affine
+            {
                 continue;
             }
             let (captured, inline) = self.observed(*root, captured)?;
@@ -292,7 +305,13 @@ impl<'a> Analysis<'a> {
                     "last-use reference disposition needs an established active case",
                 ));
             }
-            self.restore_reference_leaves(state, argument.place, &argument.path, site)?;
+            self.restore_reference_leaves(
+                state,
+                argument.place,
+                &argument.path,
+                site,
+                ReferenceExit::Ended,
+            )?;
             self.vacate(state, argument.place, &affine)?;
             self.reference_ends.push(ReferenceEnd {
                 at,
@@ -309,6 +328,7 @@ impl<'a> Analysis<'a> {
         source: PlaceId,
         path: &[StructuralPathSegment],
         site: Site,
+        exit: ReferenceExit,
     ) -> Result<(), Error> {
         if self.references.is_none() {
             return Ok(());
@@ -379,7 +399,7 @@ impl<'a> Analysis<'a> {
             }
             let mut exact = path.to_vec();
             exact.extend(leaf.path);
-            self.restore_reference(state, source, &exact, site)?;
+            self.restore_reference(state, source, &exact, site, exit)?;
         }
         Ok(())
     }
@@ -575,7 +595,13 @@ impl<'a> Analysis<'a> {
             } => {
                 for argument in structural_arguments {
                     self.resident_call_argument(&mut state, argument, site)?;
-                    self.restore_reference_leaves(&state, argument.place, &argument.path, site)?;
+                    self.restore_reference_leaves(
+                        &state,
+                        argument.place,
+                        &argument.path,
+                        site,
+                        ReferenceExit::Handed,
+                    )?;
                     self.argument(&mut state, argument, site, true)?;
                 }
             }
@@ -870,6 +896,7 @@ impl<'a> Analysis<'a> {
                                     action.place(),
                                     action.path(),
                                     Site::Edge(edge),
+                                    ReferenceExit::Ended,
                                 )?;
                             }
                             residual_budget = residual_budget.checked_sub(discards.len()).ok_or(
@@ -904,6 +931,7 @@ impl<'a> Analysis<'a> {
                                     action.place(),
                                     action.path(),
                                     Site::Edge(edge),
+                                    ReferenceExit::Ended,
                                 )?;
                             }
                         }

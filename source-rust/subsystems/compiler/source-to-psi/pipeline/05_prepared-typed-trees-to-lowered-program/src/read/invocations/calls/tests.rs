@@ -369,13 +369,13 @@ fn lent_storage_is_judged_by_field_path_and_access() {
         },
         source,
     };
-    let check_with_copy = |arguments: &[Expression], shared: bool, copyable: bool| {
+    let check_with_copy = |arguments: &[Expression], shared: bool, owned: bool| {
         lent_storage_is_untouched(
             id,
             arguments,
             &[],
             |_| false,
-            |argument| copyable && argument.result == Some(record),
+            |argument| owned && argument.result == Some(record),
             |_| shared,
             |_, field| StructuralFieldId::new(u64::try_from(field).ok()? + 1),
         )
@@ -407,6 +407,11 @@ fn lent_storage_is_judged_by_field_path_and_access() {
     );
     // `f(fs, @mutable fs.buffer)`: the whole root contains the loan.
     assert!(check(&[root(), mutable()], true).is_err());
+    // `f(fs, @mutable fs.buffer)` with `fs` an owned record: the move into
+    // its own home finishes first, so the checker judges the later loan of
+    // the vacated place. The loan before the move still overlaps it.
+    assert!(check_with_copy(&[root(), mutable()], false, true).is_ok());
+    assert!(check_with_copy(&[mutable(), root()], false, true).is_err());
     // `f(fs.buffer.length, @fs.buffer)`: reading beside a shared loan.
     assert!(check(&[inner, shared()], false).is_ok());
     // `f(fs, @fs.buffer)`: a shared reference passed whole only reads;

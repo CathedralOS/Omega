@@ -1,4 +1,0 @@
-use {kit}/build.omg as plan;
-machine entry() -> i32 {
-    |plan|::build()
-}

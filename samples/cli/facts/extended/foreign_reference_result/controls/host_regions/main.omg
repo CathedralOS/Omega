@@ -5,6 +5,15 @@ public data Cell { value: u64; before: u64; after: u64; }
 public boundary trait Memory {
  machine fill<'source>(value: @'source mutable Cell, other: @mutable Cell, byte: i32, count: u64) -> @'source mutable Cell reaches none requires count == 8;
 }
+// A Build row that binds an entry needs a provider for every boundary
+// requirement the entry reaches. This checked stand-in fills the first input,
+// as the SDK host does, and returns that input's region.
+HostFill satisfies Memory {
+ machine fill<'source>(value: @'source mutable Cell, other: @mutable Cell, byte: i32, count: u64) -> @'source mutable Cell reaches none requires count == 8 {
+  value.value = 2676586395008836901;
+  value
+ }
+}
 machine apply(cell: @mutable Cell) -> bool {
  let filled: bool = cell.value == 2676586395008836901;
  cell.value = 41;
