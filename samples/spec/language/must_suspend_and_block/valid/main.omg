@@ -1,0 +1,9 @@
+// Expected exit: 0
+// Fact: suspends? and blocks? conservatively acknowledge a May callee.
+machine maybe_wait(x: u32) -> u32 requires x < 100 suspends? blocks? { x + 1 }
+machine main() crashes? Trap suspends? blocks? {
+    let v: u32 = suspends? blocks? maybe_wait(41);
+    transition v == 42 { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}

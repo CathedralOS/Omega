@@ -1,0 +1,6 @@
+// Expected rejection: positive 1 does not fit in signed 1-bit carrier i1 (-1..=0).
+machine consume(v: i1) -> i1 { v }
+machine main() {
+    let bad: i1 = 1i1;
+    _ = consume(bad);
+}
