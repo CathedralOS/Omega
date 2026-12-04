@@ -367,6 +367,7 @@ data OmegaTraitSyntax {
 data OmegaStaticParameterOwner {
     case Signature;
     case Trait;
+    case Implementation;
     case Machine;
     case Domain;
     case Data;
@@ -415,6 +416,8 @@ data OmegaMemberRealization {
 }
 
 data OmegaImplementationSyntax {
+    first_static_parameter: i32;
+    static_parameter_count: i32;
     name: OmegaRelativeSpan;
     trait_type: i32;
     first_member: i32;
@@ -1485,6 +1488,8 @@ data OmegaParser {
     implementation_count: i32;
     in_implementation: i32;
     pending_implementation_name: OmegaRelativeSpan;
+    implementation_first_parameter: i32;
+    implementation_is_public: i32;
     pending_boundary_keyword: OmegaRelativeSpan;
     members: [OmegaRelativeSpan; 16384];
     uses: [OmegaUseSyntax; 4096];
