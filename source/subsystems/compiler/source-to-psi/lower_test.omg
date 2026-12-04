@@ -29,7 +29,7 @@ machine test_lower_add_consts(ts: @mutable |lex|::TokenStream, prog: @mutable |a
 
 machine test_lower_params_locals_assign(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
     // End-to-end Pass 1 -> Pass 2 with params, mutable local, reassignment, and + / -.
-    let src: [u8; 75] = "machine calc(a: u32, b: u32) -> u32 { mutable x: u32 = a + b; x = x - 1; x}";
+    let src: [u8; 87] = "machine calc(mutable: u32, b: u32) -> u32 { mutable x: u32 = mutable + b; x = x - 1; x}";
     let ok1: bool = |index|::scan_file(@src[..], ts, prog);
     let ok2: bool = ok1 && lower_plain(@src[..], prog, mono, 1, ts, ir);
     // Places: [1]=a, [2]=b, [3]=x (mutable)

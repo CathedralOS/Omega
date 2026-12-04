@@ -571,9 +571,20 @@ machine find_data_field(src: @[u8], prog: @|arena|::ProgramArena, data_decl_id: 
 // --- Token cursor helpers (offsets relative to body_start) ---
 
 machine tok_kind(ts: @|lex|::TokenStream, i: u64) -> u16 terminates? {
-    match i <= ts.count && i < 4096 {
-        true -> ts.tokens[i].kind,
-        _ -> |lex|::TOK_EOF
+    transition i <= ts.count && i < 4096 {
+        true -> contextual_kind(ts, i, ts.tokens[i].kind),
+        _ -> (|lex|::TOK_EOF)
+    }
+    // A borrow access or writable declaration keeps its modifier token.
+    // In value position the same spelling is an ordinary name.
+    machine contextual_kind(ts: @|lex|::TokenStream, i: u64, kind: u16) -> u16
+    requires i < 4096 terminates? {
+        transition {
+            kind != |lex|::TOK_MUTABLE -> (kind),
+            i > 0 && (ts.tokens[i - 1].kind == |lex|::TOK_AT || ts.tokens[i - 1].kind == |lex|::TOK_TICK_IDENT) -> (kind),
+            i < ts.count && i < 4095 && local_name_token(ts.tokens[i + 1].kind) -> (kind),
+            _ -> (|lex|::TOK_IDENT)
+        }
     }
 }
 
