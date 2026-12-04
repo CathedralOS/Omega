@@ -117,10 +117,6 @@ fn emit_vhaddps_xmm(bytes: &mut Vec<u8>, dst: u8, lhs: u8, rhs: u8) {
     bytes.push(modrm(3, dst, rhs));
 }
 
-fn emit_vzeroupper(bytes: &mut Vec<u8>) {
-    bytes.extend([0xc5, 0xf8, 0x77]);
-}
-
 fn emit_mov_r64_mem(bytes: &mut Vec<u8>, dst: u8, base: u8, disp: i32) {
     bytes.extend([rex64(dst, 0, base), 0x8b]);
     append_base_displacement(bytes, dst, base, disp);
@@ -314,7 +310,6 @@ fn encode_dot1_f32x8(a: u8, b: u8, dst: u8) -> Vec<u8> {
     emit_vhaddps_xmm(&mut bytes, 0, 0, 0);
     emit_vhaddps_xmm(&mut bytes, 0, 0, 0);
     emit_vmovss_store(&mut bytes, dst, 0);
-    emit_vzeroupper(&mut bytes);
     bytes
 }
 
@@ -350,7 +345,6 @@ fn encode_dot1_f32x64(a: u8, b: u8, off: u8, dst: u8, s0: u8) -> Vec<u8> {
     emit_vhaddps_xmm(&mut bytes, 0, 0, 0);
     emit_vhaddps_xmm(&mut bytes, 0, 0, 0);
     emit_vmovss_store(&mut bytes, dst, 0);
-    emit_vzeroupper(&mut bytes);
     bytes
 }
 
@@ -442,7 +436,6 @@ fn encode_dot4_f32_1024_2048(
     emit_vhaddps_xmm(&mut bytes, 2, 2, 3);
     emit_vhaddps_xmm(&mut bytes, 0, 0, 2);
     emit_vmovups_store_xmm(&mut bytes, dst, 0);
-    emit_vzeroupper(&mut bytes);
     Ok(bytes)
 }
 
@@ -572,7 +565,6 @@ fn encode_stepup_f32x64(
 
     let done = bytes.len();
     patch_rel32(&mut bytes, jz_done, done)?;
-    emit_vzeroupper(&mut bytes);
     Ok(bytes)
 }
 
@@ -623,7 +615,6 @@ fn encode_sincdot2_f32x8(
 
     emit_vmovss_store_disp(&mut bytes, dst, 0, 1);
     emit_vmovss_store_disp(&mut bytes, dst, 4, 2);
-    emit_vzeroupper(&mut bytes);
     bytes
 }
 
