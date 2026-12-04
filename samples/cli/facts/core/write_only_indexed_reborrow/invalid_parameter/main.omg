@@ -16,11 +16,11 @@ machine verify(storage: @Storage) crashes? Trap {
     }
 }
 machine exercise(cells: @write [Cell; 2], position: @mutable u64) requires $position == 1 {
-    let child: @write [Cell; 2] = @write cells;
-    replace(@write child[position], 7);
-    replace(@write child[position], 9);
+    let child: @write [Cell; 2] = cells;
+    replace(@write child[$position], 7);
+    replace(@write child[$position], 9);
     $position = 0;
-    replace(@write child[position], -43);
+    replace(@write child[$position], -43);
 }
 machine main() crashes? Trap {
     let mutable storage: Storage;
@@ -30,6 +30,6 @@ machine main() crashes? Trap {
     storage.cells[1].value = 29;
     storage.position = 1;
     let parent: @write [Cell; 2] = @write storage.cells;
-    exercise(@write parent, @mutable storage.position);
+    exercise(parent, @mutable storage.position);
     verify(@storage);
 }

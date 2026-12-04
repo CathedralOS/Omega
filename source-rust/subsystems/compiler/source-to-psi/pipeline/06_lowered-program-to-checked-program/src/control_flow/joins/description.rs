@@ -187,13 +187,29 @@ pub(super) fn describe(
     binding_scope: Option<&Graph>,
     arguments: &[ValueId],
     snapshot_bindings: Vec<Proposition>,
+    entry_reads: &[ValueId],
     bounds: Vec<Proposition>,
 ) -> Checked<Proposition> {
     let entry = ProgramPoint::BlockEntry(join.id);
-    let in_binding_scope =
-        |proposition: &Proposition| in_scope(lowered, tables, binding_scope, join.id, proposition);
+    let in_binding_scope = |proposition: &Proposition| {
+        in_scope(
+            lowered,
+            tables,
+            binding_scope,
+            join.id,
+            entry_reads,
+            proposition,
+        )
+    };
     let in_scope = |proposition: &Proposition| {
-        in_scope(lowered, tables, dominating_bindings, join.id, proposition)
+        in_scope(
+            lowered,
+            tables,
+            dominating_bindings,
+            join.id,
+            entry_reads,
+            proposition,
+        )
     };
     dom_index.dominating_rows(graph, at_edge, entry, dominating_rows)?;
     let mut available = Vec::with_capacity(dominating_rows.len());
@@ -513,11 +529,13 @@ pub(super) fn describe(
             in_scope(atom).then(|| atom.clone())
         }));
     }
-    // Every fact above holds on this edge, and projecting one only weakens
-    // it. One that still denotes a contradiction, such as the `false` arm of
-    // `match true`, shows that control never takes the edge, so the edge adds
-    // no alternative to the join. Its arrival obligation must still prove the
-    // joined predicate, which it can do only from that same contradiction.
+    // A part outside the scope is left out: that weakens the disjunct, never
+    // strengthens it. A fact of this edge that denotes `Falsehood` says the
+    // arrival is impossible (state_contracts.md, "Unreachable branches"), so
+    // the join describes the other arrivals alone: after
+    // `false && bump(@mutable counter)` it is the arrival that skipped `bump`.
+    // This edge's own arrival obligation must then prove that description
+    // from the same contradiction, or the whole predicate is discarded.
     if parts.contains(&Proposition::Falsehood) {
         return Ok(Proposition::Falsehood);
     }

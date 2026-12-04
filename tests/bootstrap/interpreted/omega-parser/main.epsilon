@@ -48,6 +48,8 @@ machine Main::main(@mutable self) {
     self.parser.parse_view("machine f()->f32{1.0u32}");
     self.check_syntax_refused(17, 23);
     self.check_boundary_binders("public boundary machine view<'life, T, const Count:u64>(source:@'life T)->@'life T reaches none; machine ordinary()->u8{42}");
+    self.check_bodyless_contracts("boundary trait Index { machine at<T>(x:T, i:u32)->u8 requires i < x.length; } public machine bounded<const N:u64>() -> u8 requires N < 32u64; machine proves(x:u8)->u8 ensures result == x; machine main()->u8 {42}");
+    self.check_applied_boundary_reach("boundary trait Port<T> { machine send<U>(value:U) reaches Port<T>, |other|::Port<Wrap<U>>; } boundary trait Plain {}");
     self.check_operation_binders("boundary trait Print { machine first<'a,T,const Count:u64>(bytes:@'a [T;Count]) reaches none; machine second<T>(limit:T) reaches none; }");
     self.check_type_aliases("public data Outer<'a> [copy] = Box<Inner<'a>>; data Byte=u8; data Record { byte:Byte; }");
     self.parser.parse_view("data Outer<'a> { x: [Box<Inner<'a>>; 2]; }");
@@ -1078,7 +1080,7 @@ machine Main::check_header_rows(@mutable self, termination: i32, reached: i32, t
     assert self.parser.machine_clauses[termination].member_count == 1;
     assert self.parser.machine_clauses[termination].view_member_count == 2;
     assert self.parser.machine_clauses[termination].end == termination_end;
-    assert self.parser.machine_clauses[reached].member_count == 1;
+    assert self.parser.machine_clauses[reached].reach_operand_count == 1;
     assert self.parser.machine_clauses[reached].end == reaches_end;
     transition self.parser.machine_clauses[termination].kind {
         OmegaMachineClauseKind::Terminates -> service(reached)
@@ -2903,5 +2905,54 @@ machine Main::check_record_binding_rows(@mutable self, source: @[u8]) {
     machine handles(first: i32, root: i32, index: i32) {
         assert root == 0;
         assert index == first;
+    }
+}
+
+machine Main::check_applied_boundary_reach(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.boundary_traits[0].first_static_parameter == 0;
+    assert self.parser.boundary_traits[0].static_parameter_count == 1;
+    assert self.parser.callable_signatures[0].first_static_parameter == 1;
+    assert self.parser.callable_signatures[0].static_parameter_count == 1;
+    assert self.parser.boundary_traits[1].static_parameter_count == 0;
+    self.check_type_binder(source, 0, "T");
+    self.check_type_binder(source, 1, "U");
+    let clause: OmegaMachineClauseSyntax = self.parser.machine_clauses[0];
+    assert clause.reach_operand_count == 2;
+    let first: OmegaReachOperand = self.parser.reach_operands[clause.first_reach_operand];
+    let next: OmegaReachOperand = self.parser.reach_operands[clause.first_reach_operand + 1];
+    self.check_span(source, first.name, "Port");
+    self.check_span(source, next.name, "|other|::Port");
+    assert self.parser.scan.span_equals(source, first.name.start, first.end, "Port<T>") == 1;
+    assert self.parser.scan.span_equals(source, next.name.start, next.end, "|other|::Port<Wrap<U>>") == 1;
+    assert first.application >= 0;
+    assert next.application > first.application;
+    self.check_reach_application(first.application);
+    self.check_reach_application(next.application);
+}
+machine Main::check_reach_application(@mutable self, index: i32) {
+    transition self.parser.type_references[index].kind {
+        OmegaTypeReferenceKind::Applied -> return
+        _ -> self.console.exit_process(1)
+    }
+}
+
+machine Main::check_bodyless_contracts(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.boundary_traits[0].requirement_count == 1;
+    assert self.parser.callable_signatures[0].predicate_count == 1;
+    assert self.parser.machine_items[0].is_bodyless == 1;
+    assert self.parser.machine_states[self.parser.machine_items[0].first_state].requirement_count == 1;
+    assert self.parser.machine_items[1].is_bodyless == 1;
+    assert self.parser.machine_states[self.parser.machine_items[1].first_state].requirement_count == 1;
+    assert self.parser.requirement_count == 3;
+    self.check_predicate_direction(self.parser.requirements[2].direction);
+}
+machine Main::check_predicate_direction(@mutable self, direction: OmegaPredicateDirection) {
+    transition direction {
+        OmegaPredicateDirection::Exit -> return
+        _ -> self.console.exit_process(1)
     }
 }

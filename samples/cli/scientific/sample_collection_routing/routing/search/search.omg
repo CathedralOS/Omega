@@ -4,10 +4,11 @@
 // The word code orders routes lexicographically; retain the first tied optimum.
 use routing/model/model.omg;
 use routing/visit/visit.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 public machine solve(plan: @|model|::Plan, certificate: @mutable |model|::Certificate) {
-    certificate.feasible = 0;
-    certificate.ties = 0;
+    certificate.feasible = 0 as + |numeric_policy|::Saturating;
+    certificate.ties = 0 as + |numeric_policy|::Saturating;
     transition { _ -> enumerate(plan, certificate, 0) }
     machine enumerate(plan: @|model|::Plan, certificate: @mutable |model|::Certificate, code: u64) {
         transition code < 256 {
@@ -36,7 +37,7 @@ public machine solve(plan: @|model|::Plan, certificate: @mutable |model|::Certif
         }
     }
     machine better(plan: @|model|::Plan, certificate: @mutable |model|::Certificate, code: u64, tour: @|model|::Tour) {
-        certificate.ties = 1;
+        certificate.ties = 1 as + |numeric_policy|::Saturating;
         certificate.code = code;
         copy_tour(tour, @mutable certificate.best);
         transition { _ -> next(plan, certificate, code) }

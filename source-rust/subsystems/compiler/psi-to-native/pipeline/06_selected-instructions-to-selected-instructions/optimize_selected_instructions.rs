@@ -360,16 +360,18 @@ mod tests {
             implicit_uses: lit_row.implicit_uses.clone(),
             implicit_defs: lit_row.implicit_defs.clone(),
             clobbers: lit_row.clobbers.clone(),
-            provenance: SelectedInstructionProvenance {
-                operations: vec![lit_op],
-                values: vec![lit_val],
-                edges: Vec::new(),
-                obligations: Vec::new(),
-                work: vec![WorkSettlement {
-                    site: PsiProvenance::Operation(lit_op),
-                    units: 1,
-                }],
-            },
+            provenance: SelectedInstructionProvenance::from_data(
+                selected_instructions::SelectedInstructionProvenanceData {
+                    operations: vec![lit_op],
+                    values: vec![lit_val],
+                    edges: Vec::new(),
+                    obligations: Vec::new(),
+                    work: vec![WorkSettlement {
+                        site: PsiProvenance::Operation(lit_op),
+                        units: 1,
+                    }],
+                },
+            ),
         };
         let add_inst = SelectedInstruction {
             id: add_id,
@@ -386,16 +388,18 @@ mod tests {
             implicit_uses: add_row.implicit_uses.clone(),
             implicit_defs: add_row.implicit_defs.clone(),
             clobbers: add_row.clobbers.clone(),
-            provenance: SelectedInstructionProvenance {
-                operations: vec![add_op],
-                values: vec![sum_val],
-                edges: Vec::new(),
-                obligations: Vec::new(),
-                work: vec![WorkSettlement {
-                    site: PsiProvenance::Operation(add_op),
-                    units: 1,
-                }],
-            },
+            provenance: SelectedInstructionProvenance::from_data(
+                selected_instructions::SelectedInstructionProvenanceData {
+                    operations: vec![add_op],
+                    values: vec![sum_val],
+                    edges: Vec::new(),
+                    obligations: Vec::new(),
+                    work: vec![WorkSettlement {
+                        site: PsiProvenance::Operation(add_op),
+                        units: 1,
+                    }],
+                },
+            ),
         };
         caller.blocks[1].instructions.extend([lit_inst, add_inst]);
         // Renumber caller instructions densely: block 0 has call (0), branch (1);

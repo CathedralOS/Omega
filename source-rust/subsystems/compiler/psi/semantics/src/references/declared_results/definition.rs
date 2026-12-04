@@ -192,9 +192,8 @@ fn occurrences(
         if *referent {
             continue; // The caller checks the formal's separate access column.
         }
-        let actual =
-            crate::runtime_structural_path_tip(module.types.structural_types.iter(), root, path)
-                .and_then(|tip| crate::stored_reference_access(&tip.shape));
+        let actual = family_path_tip(module.types.structural_types.iter(), root, path)
+            .and_then(|tip| crate::stored_reference_access(&tip.shape));
         if actual != Some(*access) {
             return Err("public reference path or access differs from its original declared type");
         }
@@ -213,6 +212,30 @@ fn occurrences(
         return Err("original public references collapse to the same current storage path");
     }
     Ok(visitor.occurrences)
+}
+
+/// The declaration a declared path reaches. `AllElements` names every element
+/// of a fixed array or element view, so it steps to the one element type they
+/// share; a byte sequence has no element declaration and reaches none.
+fn family_path_tip<'a>(
+    types: impl crate::StructuralDeclarations<'a>,
+    root: StructuralTypeId,
+    path: &[StructuralPathSegment],
+) -> Option<&'a terminal_psi::StructuralTypeDeclaration> {
+    let Some(family) = path
+        .iter()
+        .position(|segment| *segment == StructuralPathSegment::AllElements)
+    else {
+        return crate::runtime_structural_path_tip(types, root, path);
+    };
+    let parent = crate::runtime_structural_path_tip(types.clone(), root, &path[..family])?;
+    match parent.shape {
+        StructuralTypeShape::FixedArray { element, .. }
+        | StructuralTypeShape::ElementView { element, .. } => {
+            family_path_tip(types, element, &path[family + 1..])
+        }
+        _ => None,
+    }
 }
 
 struct DeclaredTypeWalk<'module> {
@@ -276,7 +299,7 @@ impl TypeIdentityPackageOwnerVisitor for DeclaredTypeWalk<'_> {
                 TypeForm::Reference | TypeForm::MutableReference | TypeForm::WriteOnlyReference
                     if !(self.borrowed_formal && self.outer_reference()) =>
                 {
-                    let tip = crate::runtime_structural_path_tip(
+                    let tip = family_path_tip(
                         self.module.types.structural_types.iter(),
                         self.root,
                         &self.path,
@@ -299,14 +322,14 @@ impl TypeIdentityPackageOwnerVisitor for DeclaredTypeWalk<'_> {
                 TypeForm::Nominal | TypeForm::Named | TypeForm::Generic
             )
         {
-            let tip = crate::runtime_structural_path_tip(
+            let tip = family_path_tip(
                 self.module.types.structural_types.iter(),
                 self.root,
                 &self.path,
             );
             let is_byte_element = tip.is_none()
                 && self.path.last() == Some(&StructuralPathSegment::AllElements)
-                && crate::runtime_structural_path_tip(
+                && family_path_tip(
                     self.module.types.structural_types.iter(),
                     self.root,
                     &self.path[..self.path.len() - 1],

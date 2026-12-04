@@ -693,19 +693,32 @@ fn map_direct_add_bound(
         }
         _ => return Err(IntegerAffineBoundConversionError::DirectAddEvidenceMismatch),
     };
-    let left_bound = left_endpoint.literal(form.integer_type(), lower)?;
-    let right_bound = right_endpoint.literal(form.integer_type(), lower)?;
     if saturating {
-        let clamped = saturating_add_math_literals(left_bound, right_bound, scalar_type)?;
-        return carrier_bound_proposition(
-            form.target(),
+        let literal = saturating_additive_endpoint(
             scalar_type,
-            clamped,
+            &left_endpoint,
+            &right_endpoint,
             lower,
-            IntegerAffineBoundConversionError::DirectAddBoundOverflow,
-        );
+            false,
+        )
+        .ok_or(IntegerAffineBoundConversionError::DirectAddBoundOverflow)?;
+        let target = form.target().clone();
+        return Ok(if lower {
+            Proposition::LessOrEqual(literal, target)
+        } else {
+            Proposition::LessOrEqual(target, literal)
+        });
     }
-    let bound = add_math_literals(left_bound, right_bound)?;
+    let left_literal = left_endpoint.literal(form.integer_type(), lower);
+    let right_literal = right_endpoint.literal(form.integer_type(), lower);
+    let bound = match left_literal.and_then(|left| add_math_literals(left, right_literal?)) {
+        Ok(bound) => IntegerMathTerm::IntegerLiteral(bound),
+        Err(_) => {
+            let left_bound = left_endpoint.big(form.integer_type(), lower)?;
+            let right_bound = right_endpoint.big(form.integer_type(), lower)?;
+            IntegerMathTerm::big_literal(&left_bound.add(&right_bound))
+        }
+    };
     let sum = directed_op_term(
         form,
         left,
@@ -713,11 +726,7 @@ fn map_direct_add_bound(
         IntegerAffineBoundConversionError::DirectAddEvidenceMismatch,
         |left, right| IntegerMathTerm::Add(Box::new(left), Box::new(right)),
     )?;
-    Ok(literal_endpoint_image(
-        sum,
-        IntegerMathTerm::IntegerLiteral(bound),
-        lower,
-    ))
+    Ok(literal_endpoint_image(sum, bound, lower))
 }
 
 fn map_direct_subtract_bound(
@@ -806,19 +815,27 @@ fn map_direct_subtract_bound(
         }
         _ => return Err(IntegerAffineBoundConversionError::DirectSubtractEvidenceMismatch),
     };
-    let left_bound = left_endpoint.literal(form.integer_type(), lower)?;
-    let right_bound = right_endpoint.literal(form.integer_type(), !lower)?;
     if saturating {
-        let clamped = saturating_subtract_math_literals(left_bound, right_bound, scalar_type)?;
-        return carrier_bound_proposition(
-            form.target(),
-            scalar_type,
-            clamped,
-            lower,
-            IntegerAffineBoundConversionError::DirectSubtractBoundOverflow,
-        );
+        let literal =
+            saturating_additive_endpoint(scalar_type, &left_endpoint, &right_endpoint, lower, true)
+                .ok_or(IntegerAffineBoundConversionError::DirectSubtractBoundOverflow)?;
+        let target = form.target().clone();
+        return Ok(if lower {
+            Proposition::LessOrEqual(literal, target)
+        } else {
+            Proposition::LessOrEqual(target, literal)
+        });
     }
-    let bound = subtract_math_literals(left_bound, right_bound)?;
+    let left_literal = left_endpoint.literal(form.integer_type(), lower);
+    let right_literal = right_endpoint.literal(form.integer_type(), !lower);
+    let bound = match left_literal.and_then(|left| subtract_math_literals(left, right_literal?)) {
+        Ok(bound) => IntegerMathTerm::IntegerLiteral(bound),
+        Err(_) => {
+            let left_bound = left_endpoint.big(form.integer_type(), lower)?;
+            let right_bound = right_endpoint.big(form.integer_type(), !lower)?;
+            IntegerMathTerm::big_literal(&left_bound.sub(&right_bound))
+        }
+    };
     let difference = directed_op_term(
         form,
         left,
@@ -826,11 +843,7 @@ fn map_direct_subtract_bound(
         IntegerAffineBoundConversionError::DirectSubtractEvidenceMismatch,
         |left, right| IntegerMathTerm::Subtract(Box::new(left), Box::new(right)),
     )?;
-    Ok(literal_endpoint_image(
-        difference,
-        IntegerMathTerm::IntegerLiteral(bound),
-        lower,
-    ))
+    Ok(literal_endpoint_image(difference, bound, lower))
 }
 
 fn map_direct_multiply_bound(
@@ -1132,85 +1145,38 @@ fn subtract_math_literals(
         .map_err(|_| IntegerAffineBoundConversionError::DirectSubtractBoundOverflow)
 }
 
-fn clamp_math_literal(
-    value: IntegerMathLiteral,
-    integer_type: IntegerType,
-    overflow_error: IntegerAffineBoundConversionError,
-) -> Result<IntegerValue, IntegerAffineBoundConversionError> {
-    let min = integer_type
-        .minimum_value()
-        .ok_or_else(|| overflow_error.clone())?;
-    let max = integer_type
-        .maximum_value()
-        .ok_or_else(|| overflow_error.clone())?;
-    let min_math = IntegerMathLiteral::from_integer_value(min);
-    let max_math = IntegerMathLiteral::from_integer_value(max);
-    if math_literal_less(value, min_math) {
-        Ok(min)
-    } else if math_literal_less(max_math, value) {
-        Ok(max)
+fn saturating_additive_endpoint(
+    integer: IntegerType,
+    left: &DirectAddEndpoint,
+    right: &DirectAddEndpoint,
+    lower: bool,
+    subtract: bool,
+) -> Option<ScalarTerm> {
+    let right_lower = lower ^ subtract;
+    if integer.bits()? <= 128 {
+        let left = left
+            .literal(integer, lower)
+            .ok()?
+            .as_integer_value(integer)?;
+        let right = right
+            .literal(integer, right_lower)
+            .ok()?
+            .as_integer_value(integer)?;
+        let result = if subtract {
+            integer.saturating_sub(left, right)?
+        } else {
+            integer.saturating_add(left, right)?
+        };
+        return ScalarTerm::integer(integer, result).ok();
+    }
+    let left = left.big(integer, lower).ok()?;
+    let right = right.big(integer, right_lower).ok()?;
+    let result = if subtract {
+        integer.saturating_sub_big(&left, &right)?
     } else {
-        value.as_integer_value(integer_type).ok_or(overflow_error)
-    }
-}
-
-fn saturating_add_math_literals(
-    left: IntegerMathLiteral,
-    right: IntegerMathLiteral,
-    integer_type: IntegerType,
-) -> Result<IntegerValue, IntegerAffineBoundConversionError> {
-    match add_math_literals(left, right) {
-        Ok(sum) => clamp_math_literal(
-            sum,
-            integer_type,
-            IntegerAffineBoundConversionError::DirectAddBoundOverflow,
-        ),
-        Err(_) => {
-            if left.negative() {
-                integer_type
-                    .minimum_value()
-                    .ok_or(IntegerAffineBoundConversionError::DirectAddBoundOverflow)
-            } else {
-                integer_type
-                    .maximum_value()
-                    .ok_or(IntegerAffineBoundConversionError::DirectAddBoundOverflow)
-            }
-        }
-    }
-}
-
-fn saturating_subtract_math_literals(
-    left: IntegerMathLiteral,
-    right: IntegerMathLiteral,
-    integer_type: IntegerType,
-) -> Result<IntegerValue, IntegerAffineBoundConversionError> {
-    match subtract_math_literals(left, right) {
-        Ok(diff) => clamp_math_literal(
-            diff,
-            integer_type,
-            IntegerAffineBoundConversionError::DirectSubtractBoundOverflow,
-        ),
-        Err(_) => {
-            if left.negative() {
-                integer_type
-                    .minimum_value()
-                    .ok_or(IntegerAffineBoundConversionError::DirectSubtractBoundOverflow)
-            } else {
-                integer_type
-                    .maximum_value()
-                    .ok_or(IntegerAffineBoundConversionError::DirectSubtractBoundOverflow)
-            }
-        }
-    }
-}
-
-fn math_literal_less(left: IntegerMathLiteral, right: IntegerMathLiteral) -> bool {
-    match (left.negative(), right.negative()) {
-        (true, false) => true,
-        (false, true) => false,
-        (true, true) => left.magnitude() > right.magnitude(),
-        (false, false) => left.magnitude() < right.magnitude(),
-    }
+        integer.saturating_add_big(&left, &right)?
+    };
+    ScalarTerm::integer_literal(integer, result).ok()
 }
 
 pub(crate) fn direct_math_leaf(

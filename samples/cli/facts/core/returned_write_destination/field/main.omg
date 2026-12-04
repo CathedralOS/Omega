@@ -6,7 +6,7 @@ machine main() crashes? Trap {
  let mutable value: i32 = 7;
  let neighbor: i32 = 19;
  let mutable destination: Destination = Destination { loan: lend_write(@write value) };
- destination.loan = 42;
+ $destination.loan = 42;
  transition value == 42 && neighbor == 19 { true -> done(), false -> wrong() }
- machine done() {} machine wrong() { crash Trap; }
+ machine done() {} machine wrong() crashes Trap { crash Trap; }
 }

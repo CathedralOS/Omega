@@ -133,7 +133,7 @@ fn prepare_inner(
                                 == Some(symbols::FixedCoreDeclaration::Identity)
                                 || (program.symbols.symbols().nodes().is_valid(actual.target_symbol)
                                     && matches!(program.symbols.get(actual.target_symbol).kind,
-                                        symbols::SymbolKind::MathematicalDefinition | symbols::SymbolKind::Proposition)))
+                                        symbols::SymbolKind::MathematicalDefinition | symbols::SymbolKind::Proposition | symbols::SymbolKind::PropositionParameter)))
                         {
                             deferred.push((argument, DeferredRequest::MathematicalCallDestination));
                         }

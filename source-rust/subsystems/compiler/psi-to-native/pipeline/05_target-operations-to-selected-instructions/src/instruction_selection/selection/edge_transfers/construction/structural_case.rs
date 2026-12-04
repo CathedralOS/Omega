@@ -79,9 +79,13 @@ pub(crate) fn snapshot(
         {
             return Err(invalid());
         }
-        let provenance = || SelectedInstructionProvenance {
-            edges: vec![psi_edge],
-            ..Default::default()
+        let provenance = || {
+            SelectedInstructionProvenance::from_data(
+                selected_instructions::SelectedInstructionProvenanceData {
+                    edges: vec![psi_edge],
+                    ..Default::default()
+                },
+            )
         };
         let pointer = match source {
             selected_instructions::SelectedCaseDispatchSource::Local { slot } => {

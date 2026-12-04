@@ -52,6 +52,10 @@ The [quotient regression](../../../tests/bootstrap/independent/kernel_quotient.p
 constructs all twenty quotient declarations. It checks that each has a type and
 that exactly the seven axiom declarations omit a body.
 
+Boundary traits and their operations retain separate static parameter ranges.
+Each applied reach operand keeps its own type arguments. The native bootstrap
+services accept monomorphic identities. [Service specialization controls](../../../tests/bootstrap/independent/applied_service_reach.py)
+
 ## Compiler stages
 
 The parser asks `scan_significant_token` for the next grammar token. The method
@@ -142,10 +146,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,761,699 bytes with SHA-256
-`74fb1a31002c222054411d3ba6ea8acc7d2da9440f838ab195683064eae26265`.
+The manifest materializes 1,769,337 bytes with SHA-256
+`ea3c038e99c7e7ef14a4c040f63a492588168e5b3e3984aed6edf6c34490d86e`.
 The manifest itself is 10,563 bytes, SHA-256
-`e46908db4931bb1c9d7fb551400f20c570abe52a7806ea9152fea147a2c9264f`;
+`901be5352913d53b15be8dcefb35ab95873dfed2b547861a7a89e229db2ad07a`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -1088,6 +1092,11 @@ require a broader return relation. The [machine lifetime
 regression](../../../tests/bootstrap/independent/machine_lifetimes.py)
 checks selection of the second argument, mutation of the other backing, and refusal
 when a body returns the wrong input.
+A boundary operation's final `requires` or `ensures` expression can end at
+the declaration semicolon. For example, `ArrayAccess::index` retains
+`index < items.length` as an entry obligation. A bodyless free machine still
+needs its designated implementation before its contract can be used.
+
 Each boundary operation owns its ordered type, lifetime and const parameters.
 Machine and operation declarations share the binder parser. A type or const
 parameter cannot stand in for a lifetime in the signature. The Linux `ProcessArguments::argument` signature retains the same
@@ -1173,6 +1182,11 @@ Like the product scalar lowerer, the isolated Alpha adapter accepts a
 parameterless entry returning either an ordinary byte or Unit. A normally
 returning Unit entry yields process status zero. An explicit `_ -> {}` (or
 a guarded `true -> {}`) completes a Unit state and returns to its caller.
+A tail `match` inside a Boolean arm can supply the enclosing result. The
+checker follows the join to the enclosing state and checks each leaf against
+its return type and postconditions. A semicolon ends a statement match and
+gives its arms a Unit result. [Nested result cases](../../../tests/bootstrap/independent/nested_block_results.py)
+
 A braced transition arm can initialize locals, assign to checked places and
 return a final expression. The arm owns its locals. Every arm must satisfy
 the declared result type and exit predicates, including arms skipped at

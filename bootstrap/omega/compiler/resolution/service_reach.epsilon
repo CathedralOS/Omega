@@ -15,9 +15,15 @@ machine OmegaScalarCompiler::check_reach_clause(
         transition true { true -> member(row, 0) }
     }
     machine member(row: OmegaMachineClauseSyntax, index: i32) {
-        transition index < row.member_count {
-            true -> name(row, index, self.parser.members[row.first_member + index])
+        transition index < row.reach_operand_count {
+            true -> operand(row, index, self.parser.reach_operands[row.first_reach_operand + index])
             _ -> return 1
+        }
+    }
+    machine operand(row: OmegaMachineClauseSyntax, index: i32, service: OmegaReachOperand) {
+        transition service.application < 0 {
+            true -> name(row, index, service.name)
+            _ -> unsupported(service.name.start)
         }
     }
     machine name(row: OmegaMachineClauseSyntax, index: i32, name: OmegaRelativeSpan) {
@@ -38,7 +44,7 @@ machine OmegaScalarCompiler::check_reach_clause(
         }
     }
     machine empty(row: OmegaMachineClauseSyntax, name: OmegaRelativeSpan) {
-        transition row.member_count == 1 {
+        transition row.reach_operand_count == 1 {
             true -> return 1
             _ -> rejected(name.start)
         }

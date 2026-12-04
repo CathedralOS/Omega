@@ -258,11 +258,13 @@ pub(crate) fn store(
         width,
         pointer,
         value,
-        SelectedInstructionProvenance {
-            values,
-            obligations,
-            ..provenance(row)
-        },
+        SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                values,
+                obligations,
+                ..provenance(row).into_data()
+            },
+        ),
     )?;
     Ok(())
 }

@@ -427,6 +427,8 @@ impl PolicySource<'_> {
                     self.nominal(owner.symbol)?,
                     Some(&expected_service),
                     declarations,
+                    selected.candidates.len() > 1
+                        && application.is_some_and(|closed| !closed.local_arguments.is_empty()),
                 )?;
                 // Each checked instance of a generic method realizes the same
                 // schema method and provider body; the review records it once.

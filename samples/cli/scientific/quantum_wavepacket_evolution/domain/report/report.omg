@@ -9,10 +9,10 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public machine scaled(value: f64)
 invokes |console|::Console
 reaches |process_authority|::StandardOutput {
-    transition value < 0.0 { true -> negative(value), false -> normalize(value, 0) }
+    transition value < 0.0 { true -> negative(value), false -> normalize(value, 0 as + |numeric_policy|::Wrapping) }
     machine negative(value: f64) {
         |console|::Console::write("-");
-        transition { _ -> normalize(0.0 - value, 0) }
+        transition { _ -> normalize(0.0 - value, 0 as + |numeric_policy|::Wrapping) }
     }
     machine normalize(value: f64, exponent: i32 in |numeric_policy|::Wrapping) {
         transition {

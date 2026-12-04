@@ -6,13 +6,14 @@ use domain/report/report.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Complete bounded input -> private NNLS fit -> numeric report application.
 // Expected exit: 2.
 // Expected output contains: error=input:
 
 data Main { reader: |input|::InputReader; }
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    main.reader.remaining = 512;
+    main.reader.remaining = 512 as + |numeric_policy|::Wrapping;
     main.reader.exhausted = false;
     let ready: bool = |baseline_window|::baseline_ready();
     transition ready {

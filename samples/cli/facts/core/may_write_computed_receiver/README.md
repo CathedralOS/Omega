@@ -2,7 +2,7 @@
 
 Choosing one of two mutable inputs through a computed receiver and writing through that result preserves the disjoint index-bound fact on the other input.
 
-`choose` returns one of two mutable `Cell` placements. The call `selected.held.write` records that chosen cell. The other cell's `held` field starts at `1` and stays there. Indexing `[4, 7, 8, 9]` with that preserved bound reads `7`. Exit is `0` only when the chosen cell's `held` field is `9` and the index reads `7`. Each reject twin changes only `pick_chosen` from `true` to `false`, so the write overlaps the index bound.
+`choose` returns one of two mutable placed views of a `Cell` (`CellStorage in Cell::Placed`, formed with `access::view_mut`). The call `layout::write` through `selected.held` records that chosen cell. The other cell's `held` field starts at `1` and stays there. Indexing `[4, 7, 8, 9]` with that preserved bound reads `7`. Exit is `0` only when the chosen cell's `held` field is `9` and the index reads `7`. The local and field places read the index before they test the chosen cell, because `&&` evaluates left to right and a twin whose first test is provably false would never run the index read. Each reject twin changes only `pick_chosen` from `true` to `false`, so the write overlaps the index bound.
 
 The programs do not depend on `source/library/system`.
 

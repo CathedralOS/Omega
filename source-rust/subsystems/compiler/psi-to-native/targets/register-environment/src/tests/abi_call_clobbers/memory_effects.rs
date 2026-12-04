@@ -185,7 +185,7 @@ fn floating_control_storage_binds_exact_architectural_state_on_every_target() {
                     MachineMemoryEffect::WriteFrameStorageV1
                 }
             );
-            let [alternative] = declaration.alternatives.as_slice() else {
+            let [alternative] = &*declaration.alternatives else {
                 panic!("one control form");
             };
             let encoded = &alternative.encoded;
@@ -785,8 +785,9 @@ fn every_selected_memory_rule_rejects_encoded_memory_forgery_on_every_target() {
             }
 
             let mut corrupted = catalog.clone();
-            declaration_mut(&mut corrupted, key, semantic).alternatives[0].size =
-                MachineSizeKnowledge::ExactBytes(997);
+            declaration_mut(&mut corrupted, key, semantic).edit_alternatives(|alts| {
+                alts[0].size = MachineSizeKnowledge::ExactBytes(997);
+            });
             assert_eq!(
                 validate_effects(case, environment.constraints(), corrupted),
                 Err(EffectRejection::SemanticMismatch),

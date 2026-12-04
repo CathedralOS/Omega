@@ -139,10 +139,12 @@ fn control_instruction(
         implicit_uses: Vec::new(),
         implicit_defs: Vec::new(),
         clobbers: Vec::new(),
-        provenance: crate::SelectedInstructionProvenance {
-            operations: vec![operation],
-            ..Default::default()
-        },
+        provenance: crate::SelectedInstructionProvenance::from_data(
+            crate::SelectedInstructionProvenanceData {
+                operations: vec![operation],
+                ..Default::default()
+            },
+        ),
     }
 }
 
@@ -195,10 +197,11 @@ fn external_completion_has_no_control_restore_continuation() {
         SelectedInstructionKind::Crash,
         OperationId::new(17).unwrap(),
     );
-    trap.provenance = crate::SelectedInstructionProvenance {
-        edges: vec![edge],
-        ..Default::default()
-    };
+    trap.provenance =
+        crate::SelectedInstructionProvenance::from_data(crate::SelectedInstructionProvenanceData {
+            edges: vec![edge],
+            ..Default::default()
+        });
     block.terminator = crate::SelectedTerminator::HostedExitProcess {
         instruction: trap,
         completion_edge: edge,
@@ -277,11 +280,13 @@ fn scalar_result_buffer_address_rejects_other_storage_and_false_lineage() {
         implicit_uses: Vec::new(),
         implicit_defs: Vec::new(),
         clobbers: Vec::new(),
-        provenance: crate::SelectedInstructionProvenance {
-            operations: vec![operation],
-            values: vec![source_value],
-            ..Default::default()
-        },
+        provenance: crate::SelectedInstructionProvenance::from_data(
+            crate::SelectedInstructionProvenanceData {
+                operations: vec![operation],
+                values: vec![source_value],
+                ..Default::default()
+            },
+        ),
     };
     assert_eq!(
         result_buffer_address(&function, &address, operation, source_value),

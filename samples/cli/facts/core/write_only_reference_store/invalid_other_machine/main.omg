@@ -6,11 +6,11 @@
 data Cell { value: i64; }
 data Held<'view> { target: @'view Cell; stamp: i64; }
 
-machine install(slot: @write Held, incoming: @Cell) {
+machine install<'view>(slot: @write Held<'view>, incoming: @'view Cell) {
     slot.target = slot.target;
 }
-machine forward(held: @mutable Held, incoming: @Cell) {
-    install(@write held, incoming);
+machine forward<'view>(held: @mutable Held<'view>, incoming: @'view Cell) {
+    install(held, incoming);
 }
 machine main() crashes? Trap {
     let left: Cell = Cell { value: 11 };

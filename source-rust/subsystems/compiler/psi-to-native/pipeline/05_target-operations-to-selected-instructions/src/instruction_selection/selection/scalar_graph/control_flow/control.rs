@@ -38,11 +38,13 @@ pub(crate) fn build(
                     kind,
                     key,
                     &[],
-                    SelectedInstructionProvenance {
-                        edges: vec![*psi_edge],
-                        work: work.clone(),
-                        ..Default::default()
-                    },
+                    SelectedInstructionProvenance::from_data(
+                        selected_instructions::SelectedInstructionProvenanceData {
+                            edges: vec![*psi_edge],
+                            work: work.clone(),
+                            ..Default::default()
+                        },
+                    ),
                 )?,
                 psi_edge: *psi_edge,
             })
@@ -62,11 +64,13 @@ pub(crate) fn build(
                     kind,
                     key,
                     &[],
-                    SelectedInstructionProvenance {
-                        edges: vec![*psi_edge],
-                        work: work.clone(),
-                        ..Default::default()
-                    },
+                    SelectedInstructionProvenance::from_data(
+                        selected_instructions::SelectedInstructionProvenanceData {
+                            edges: vec![*psi_edge],
+                            work: work.clone(),
+                            ..Default::default()
+                        },
+                    ),
                 )?,
                 psi_edge: *psi_edge,
                 cause: *cause,
@@ -213,12 +217,14 @@ pub(crate) fn build(
                 kind,
                 key,
                 &operands,
-                SelectedInstructionProvenance {
-                    values,
-                    edges: vec![returned.edge],
-                    work: returned.work.clone(),
-                    ..Default::default()
-                },
+                SelectedInstructionProvenance::from_data(
+                    selected_instructions::SelectedInstructionProvenanceData {
+                        values,
+                        edges: vec![returned.edge],
+                        work: returned.work.clone(),
+                        ..Default::default()
+                    },
+                ),
             )?;
             Ok(SelectedTerminator::Return {
                 instruction,
@@ -307,25 +313,26 @@ pub(crate) fn build(
                     semantic_vocabulary::ClosedScalarType::Boolean,
                 )
             };
-            let branch_provenance = SelectedInstructionProvenance {
-                operations: not_rows.iter().map(|row| row.operation).collect(),
-                values: if not_rows.is_empty() {
-                    vec![*condition]
-                } else {
-                    std::iter::once(base)
-                        .chain(
-                            not_rows
-                                .iter()
-                                .filter_map(|row| row.result.as_ref().map(|result| result.value)),
-                        )
-                        .collect()
-                },
-                work: not_rows
-                    .iter()
-                    .flat_map(|row| row.work.iter().copied())
-                    .collect(),
-                ..Default::default()
-            };
+            let branch_provenance =
+                SelectedInstructionProvenance::from_data(
+                    selected_instructions::SelectedInstructionProvenanceData {
+                        operations: not_rows.iter().map(|row| row.operation).collect(),
+                        values: if not_rows.is_empty() {
+                            vec![*condition]
+                        } else {
+                            std::iter::once(base)
+                                .chain(not_rows.iter().filter_map(|row| {
+                                    row.result.as_ref().map(|result| result.value)
+                                }))
+                                .collect()
+                        },
+                        work: not_rows
+                            .iter()
+                            .flat_map(|row| row.work.iter().copied())
+                            .collect(),
+                        ..Default::default()
+                    },
+                );
             let when_true = successor(source, selected_positions, builder, when_true)?;
             let when_false = successor(source, selected_positions, builder, when_false)?;
             let (when_true, when_false) = if inverted {
@@ -544,10 +551,12 @@ fn project_block_storage(
         }
         _ => return Err(SelectedInstructionError::custody()),
     };
-    let provenance = SelectedInstructionProvenance {
-        edges: vec![edge],
-        ..Default::default()
-    };
+    let provenance = SelectedInstructionProvenance::from_data(
+        selected_instructions::SelectedInstructionProvenanceData {
+            edges: vec![edge],
+            ..Default::default()
+        },
+    );
     let mut pointer = match base {
         SelectedAddressBase::Register(pointer) => pointer,
         SelectedAddressBase::Local(slot) => {

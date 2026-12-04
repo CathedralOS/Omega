@@ -160,7 +160,7 @@ pub(super) fn validate_declaration(
         return Err(MachineEffectCatalogValidationError::NonCanonicalAlternatives(semantic));
     }
     let expected_family = semantic.into();
-    for alternative in &declaration.alternatives {
+    for alternative in declaration.alternatives.iter() {
         if alternative.key.family != expected_family {
             return Err(MachineEffectCatalogValidationError::AlternativeFamilyMismatch(semantic));
         }

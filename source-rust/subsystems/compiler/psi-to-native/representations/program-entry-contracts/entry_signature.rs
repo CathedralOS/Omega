@@ -25,6 +25,10 @@ impl ProgramEntrySignatureIdentity {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProgramEntryResultSignature {
     Unit,
+    Value {
+        normalized_type_identity: terminal_psi::TerminalIdentityIndex,
+        value_shape: calling_conventions::ValueShape,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -120,7 +124,7 @@ pub struct ProgramEntryVisibleParameterSignature {
     visible_parameter_index: usize, // Receiver-excluded ordinal in the target schema's visible list.
     normalized_type_identity: terminal_psi::TerminalIdentityIndex,
     value_shape: calling_conventions::ValueShape,
-    extent_value_layout: ProgramEntryExtentValueLayout,
+    extent_value_layout: Option<ProgramEntryExtentValueLayout>,
     is_const: bool,
     is_mutable: bool,
 }
@@ -142,8 +146,14 @@ impl ProgramEntryVisibleParameterSignature {
         self.value_shape
     }
 
-    pub const fn extent_value_layout(&self) -> &ProgramEntryExtentValueLayout {
-        &self.extent_value_layout
+    pub fn extent_value_layout(&self) -> &ProgramEntryExtentValueLayout {
+        self.extent_value_layout
+            .as_ref()
+            .expect("Extent entry parameter carries an Extent layout")
+    }
+
+    pub const fn optional_extent_value_layout(&self) -> Option<&ProgramEntryExtentValueLayout> {
+        self.extent_value_layout.as_ref()
     }
 
     pub const fn is_const(&self) -> bool {
@@ -177,6 +187,29 @@ impl SelectedProgramEntrySignature {
         visible_parameters: Vec<ProgramEntryVisibleParameterSignature>,
         identities: terminal_psi::TerminalIdentityTable,
     ) -> Result<Self, String> {
+        Self::from_checked_declaration_with_result(
+            target_slot,
+            declaration,
+            machine_name,
+            state_name,
+            normalized_callable_identity,
+            visible_parameters,
+            ProgramEntryResultSignature::Unit,
+            identities,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_checked_declaration_with_result(
+        target_slot: target::ProgramEntrySlotDeclaration,
+        declaration: String,
+        machine_name: String,
+        state_name: String,
+        normalized_callable_identity: terminal_psi::TerminalIdentityIndex,
+        visible_parameters: Vec<ProgramEntryVisibleParameterSignature>,
+        result: ProgramEntryResultSignature,
+        identities: terminal_psi::TerminalIdentityTable,
+    ) -> Result<Self, String> {
         let signature = Self {
             target_slot,
             declaration,
@@ -184,7 +217,7 @@ impl SelectedProgramEntrySignature {
             state_name,
             normalized_callable_identity,
             visible_parameters,
-            result: ProgramEntryResultSignature::Unit,
+            result,
             identities,
         };
         signature.validate_capture()?;
@@ -231,6 +264,7 @@ impl SelectedProgramEntrySignature {
         canonical.push(match self.target_slot.schema {
             target::ProgramEntrySchema::HostedApplication => 1,
             target::ProgramEntrySchema::ProgramStorageApplication => 2,
+            target::ProgramEntrySchema::UefiPhysicalImage => 3,
         });
         push_string(
             &mut canonical,
@@ -289,6 +323,8 @@ impl SelectedProgramEntrySignature {
             canonical.push(match parameter.role {
                 ProgramStorageEntryRootRole::Image => 1,
                 ProgramStorageEntryRootRole::InitialStorage => 2,
+                ProgramStorageEntryRootRole::EfiBootSession => 3,
+                ProgramStorageEntryRootRole::EfiSystemTable => 4,
             });
             canonical.extend_from_slice(
                 &u64::try_from(parameter.visible_parameter_index)
@@ -304,19 +340,37 @@ impl SelectedProgramEntrySignature {
             push_shape(&mut canonical, parameter.value_shape);
             canonical.push(u8::from(parameter.is_const));
             canonical.push(u8::from(parameter.is_mutable));
-            push_shape(&mut canonical, parameter.extent_value_layout.shape);
-            for field in &parameter.extent_value_layout.fields {
-                canonical.push(match field.role {
-                    ProgramEntryExtentFieldRole::Base => 1,
-                    ProgramEntryExtentFieldRole::Length => 2,
-                });
-                wire::codec_bytes::push_encoded(&mut canonical, field.byte_offset.to_le_bytes());
-                push_shape(&mut canonical, field.shape);
+            if let Some(extent) = &parameter.extent_value_layout {
+                push_shape(&mut canonical, extent.shape);
+                for field in &extent.fields {
+                    canonical.push(match field.role {
+                        ProgramEntryExtentFieldRole::Base => 1,
+                        ProgramEntryExtentFieldRole::Length => 2,
+                    });
+                    wire::codec_bytes::push_encoded(
+                        &mut canonical,
+                        field.byte_offset.to_le_bytes(),
+                    );
+                    push_shape(&mut canonical, field.shape);
+                }
             }
         }
-        canonical.push(match self.result {
-            ProgramEntryResultSignature::Unit => 1,
-        });
+        match self.result {
+            ProgramEntryResultSignature::Unit => canonical.push(1),
+            ProgramEntryResultSignature::Value {
+                normalized_type_identity,
+                value_shape,
+            } => {
+                canonical.push(2);
+                push_string(
+                    &mut canonical,
+                    self.identities
+                        .text(normalized_type_identity)
+                        .unwrap_or_default(),
+                );
+                push_shape(&mut canonical, value_shape);
+            }
+        }
         {
             let mut digest = wire::digest_encoder::DomainDigestEncoder::new(b"");
             digest.raw(&canonical);
@@ -325,16 +379,32 @@ impl SelectedProgramEntrySignature {
     }
 
     fn validate_capture(&self) -> Result<(), String> {
-        if self.target_slot != self.target_slot.owner.program_entry_slot()
+        let is_uefi_physical =
+            self.target_slot.schema == target::ProgramEntrySchema::UefiPhysicalImage;
+        let result_valid = match self.result {
+            ProgramEntryResultSignature::Unit => !is_uefi_physical,
+            ProgramEntryResultSignature::Value {
+                normalized_type_identity,
+                value_shape,
+            } => {
+                is_uefi_physical
+                    && !normalized_type_identity.is_absent()
+                    && self.identities.text(normalized_type_identity).is_some()
+                    && value_shape == calling_conventions::ValueShape::integer(8, 8)
+            }
+        };
+        if !self.target_slot.owner.recognizes_entry_slot(self.target_slot)
             || self.machine_name.is_empty()
             || self.state_name.is_empty()
             || self.normalized_callable_identity.is_absent()
             // The identity hashes each identity by its table text, so an index
             // outside this table would hash as the empty string.
             || self.identities.text(self.normalized_callable_identity).is_none()
-            || self.result != ProgramEntryResultSignature::Unit
+            || !result_valid
         {
-            return Err("selected source signature is not one exact typed Unit entry".into());
+            return Err(
+                "selected source signature does not match its exact typed entry contract".into(),
+            );
         }
         let installed = self.target_slot.visible_parameters;
         if self.visible_parameters.len() != installed.len()
@@ -352,6 +422,17 @@ impl SelectedProgramEntrySignature {
             );
         }
         if self.visible_parameters.iter().any(|parameter| {
+            let layout_valid = if is_uefi_physical {
+                parameter.extent_value_layout.is_none()
+                    && parameter.value_shape == calling_conventions::ValueShape::integer(8, 8)
+            } else {
+                parameter
+                    .extent_value_layout
+                    .as_ref()
+                    .is_some_and(|extent| {
+                        extent.validate_capture().is_ok() && extent.shape() == parameter.value_shape
+                    })
+            };
             parameter.normalized_type_identity.is_absent()
                 || self
                     .identities
@@ -362,8 +443,7 @@ impl SelectedProgramEntrySignature {
                 || !parameter.value_shape.alignment.is_power_of_two()
                 || parameter.is_const
                 || parameter.is_mutable
-                || parameter.extent_value_layout.validate_capture().is_err()
-                || parameter.extent_value_layout.shape() != parameter.value_shape
+                || !layout_valid
         }) {
             return Err(
                 "selected source signature contains an invalid parameter declaration".into(),
@@ -381,6 +461,13 @@ impl SelectedProgramEntrySignature {
             }),
             match self.result {
                 ProgramEntryResultSignature::Unit => "unit",
+                ProgramEntryResultSignature::Value {
+                    normalized_type_identity,
+                    ..
+                } => self
+                    .identities
+                    .text(normalized_type_identity)
+                    .unwrap_or_default(),
             },
         )
     }
@@ -399,7 +486,26 @@ impl SelectedProgramEntrySignature {
             visible_parameter_index,
             normalized_type_identity,
             value_shape,
-            extent_value_layout,
+            extent_value_layout: Some(extent_value_layout),
+            is_const,
+            is_mutable,
+        }
+    }
+
+    pub fn physical_parameter(
+        role: ProgramStorageEntryRootRole,
+        visible_parameter_index: usize,
+        normalized_type_identity: terminal_psi::TerminalIdentityIndex,
+        value_shape: calling_conventions::ValueShape,
+        is_const: bool,
+        is_mutable: bool,
+    ) -> ProgramEntryVisibleParameterSignature {
+        ProgramEntryVisibleParameterSignature {
+            role,
+            visible_parameter_index,
+            normalized_type_identity,
+            value_shape,
+            extent_value_layout: None,
             is_const,
             is_mutable,
         }

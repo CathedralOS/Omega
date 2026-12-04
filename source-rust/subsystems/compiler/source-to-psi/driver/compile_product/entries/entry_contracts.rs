@@ -31,9 +31,10 @@ impl SelectedProgramEntryContractSource {
 pub(crate) fn selected_program_entry_schema_symbol(
     typed: &crate::source_state::TypedTrees,
     profile: &SourceTarget,
+    boundary_schema: Option<&str>,
 ) -> Option<symbols::SymbolHandle> {
     let contract = profile.entry_contract.as_ref()?;
-    let default_schema = profile.boundary_schema?;
+    let default_schema = boundary_schema.or(profile.boundary_schema)?;
     let sources = typed.symbols.source_map()?;
     let mut matches = sources.selected_files().filter(|file| contract.owns(file));
     let (Some(file), None) = (matches.next(), matches.next()) else {
@@ -66,6 +67,7 @@ pub(crate) fn selected_program_entry_schema_symbol(
 pub fn select_program_entry_contract(
     typed: &Arc<FrozenTypedTrees>,
     profile: &SourceTarget,
+    boundary_schema: Option<&str>,
 ) -> Result<SelectedProgramEntryContractSource, Vec<Diagnostic>> {
     let refuse = |reason: String| {
         vec![Diagnostic::error(reason).with_refusal_kind(DriverRefusalKind::EntryContractInvalid)]
@@ -76,8 +78,8 @@ pub fn select_program_entry_contract(
             profile.name,
         ))
     })?;
-    let default_schema = profile
-        .boundary_schema
+    let default_schema = boundary_schema
+        .or(profile.boundary_schema)
         .ok_or_else(|| refuse("selected target entry has no boundary schema".into()))?;
     let sources = typed
         .symbols
@@ -166,6 +168,7 @@ impl super::super::ProductSourceInputs<'_> {
 pub fn selected_program_entry_boundary(
     catalog: crate::source_state::service_declarations::ServiceCatalog<'_>,
     profile: &SourceTarget,
+    boundary_schema: Option<&str>,
 ) -> Result<symbols::SymbolHandle, Vec<diagnostics::Diagnostic>> {
     use crate::source_state::service_declarations::ProviderSchemaDeclaration;
     let failure = |message| {
@@ -180,8 +183,8 @@ pub fn selected_program_entry_boundary(
     let typed = context.typed;
     let exact_sources = catalog.exact_toolchain_sources();
     let contract = physical_entry_contract(profile)?;
-    let schema = profile
-        .boundary_schema
+    let schema = boundary_schema
+        .or(profile.boundary_schema)
         .ok_or_else(|| failure("selected target has no calling boundary schema"))?;
     let mut matching = Vec::new();
     for declaration in catalog.declared_traits() {
@@ -257,6 +260,7 @@ fn selected_entry_slot<'a>(
     }
     let mut diagnostics = Vec::new();
     let mut selected_ordinals = Vec::new();
+    let mut selected_slot_names = Vec::new();
     for (ordinal, binding) in slots.enumerate() {
         let Some((profile, slot_name)) = binding.rsplit_once("::") else {
             diagnostics.push(
@@ -281,8 +285,7 @@ fn selected_entry_slot<'a>(
                 continue;
             }
         };
-        let required_slot = &profile.entry;
-        if required_slot.slot_name != slot_name {
+        if profile.entry_slot_named(slot_name).is_none() {
             diagnostics.push(
                 Diagnostic::error(format!(
                     "target profile `{}` declares no required root slot `{}`",
@@ -292,8 +295,9 @@ fn selected_entry_slot<'a>(
             );
             continue;
         };
-        if profile.name == selected_profile.name && required_slot == &selected_profile.entry {
+        if profile.name == selected_profile.name {
             selected_ordinals.push(ordinal);
+            selected_slot_names.push(slot_name);
         }
     }
     if !diagnostics.is_empty() {
@@ -310,12 +314,29 @@ fn selected_entry_slot<'a>(
             ))
             .with_refusal_kind(DriverRefusalKind::RootBindingSlotInvalid),
         ]),
-        _ => Err(vec![
-            Diagnostic::error(format!(
-                "selected target `{}` has more than one bound required root slot `{}::{}`",
-                selected_profile.name, slot.owner, slot.slot_name
-            ))
-            .with_refusal_kind(DriverRefusalKind::RootBindingSlotInvalid),
-        ]),
+        _ => {
+            let distinct = selected_slot_names
+                .iter()
+                .any(|name| *name != selected_slot_names[0]);
+            let message = if distinct {
+                format!(
+                    "selected target `{}` binds mutually exclusive entry root slots ({})",
+                    selected_profile.name,
+                    selected_slot_names
+                        .iter()
+                        .map(|name| format!("`{}::{name}`", slot.owner))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                )
+            } else {
+                format!(
+                    "selected target `{}` has more than one bound required root slot `{}::{}`",
+                    selected_profile.name, slot.owner, selected_slot_names[0]
+                )
+            };
+            Err(vec![Diagnostic::error(message).with_refusal_kind(
+                DriverRefusalKind::RootBindingSlotInvalid,
+            )])
+        }
     }
 }

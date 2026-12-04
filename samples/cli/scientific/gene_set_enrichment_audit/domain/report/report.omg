@@ -9,7 +9,7 @@ invokes |console|::Console
 {
     // The declared model displays values at most 756. Subtraction extracts
     // its three decimal columns without retaining a division operand over IO.
-    transition { _ -> hundreds(value, 0) }
+    transition { _ -> hundreds(value, 0 as + |numeric_policy|::Wrapping) }
     machine hundreds(left: u64 in |numeric_policy|::Wrapping, count: u64 in |numeric_policy|::Wrapping) {
         transition left >= 100 {
             true -> hundreds(left - 100, count + 1),
@@ -19,12 +19,12 @@ invokes |console|::Console
     machine leading(left: u64 in |numeric_policy|::Wrapping, count: u64 in |numeric_policy|::Wrapping) {
         transition count > 0 {
             true -> high(left, count),
-            false -> tens(left, 0, false)
+            false -> tens(left, 0 as + |numeric_policy|::Wrapping, false)
         }
     }
     machine high(left: u64 in |numeric_policy|::Wrapping, count: u64 in |numeric_policy|::Wrapping) {
         |console|::Console::write_byte((count % 10 + 48) as - |numeric_policy|::Wrapping as i32);
-        transition { _ -> tens(left, 0, true) }
+        transition { _ -> tens(left, 0 as + |numeric_policy|::Wrapping, true) }
     }
     machine tens(left: u64 in |numeric_policy|::Wrapping, count: u64 in |numeric_policy|::Wrapping, high: bool) {
         transition left >= 10 {
@@ -56,7 +56,7 @@ invokes |console|::Console
 public machine membership(mask: u64 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput
 invokes |console|::Console
 {
-    transition { _ -> step(mask, 0) }
+    transition { _ -> step(mask, 0 as + |numeric_policy|::Wrapping) }
     machine step(mask: u64 in |numeric_policy|::Wrapping, gene: u64 in |numeric_policy|::Wrapping) {
         transition gene < 10 { true -> inspect(mask, gene),
  false -> done()

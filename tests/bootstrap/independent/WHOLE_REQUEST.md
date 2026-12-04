@@ -92,6 +92,15 @@ Each row gives the first source refusal on the complete request.
 | `2339828e952` | 1,417,459 | `core/activation.omg:18`, the `suspends?` clause on the bodyless boundary machine |
 | Epsilon source closure `f425e307f7f1` | 1,432,796 | `core/allocator.omg:48`, the linear structural property on a record |
 | `ab4ba62f41b` | 1,434,144 | `core/allocator.omg:81`, the opening brace of an irrefutable record binding (reported Invalid) |
+| `3dfbf8a6332` | 1,436,381 | `core/allocator.omg:127`, the generic parameters of the Allocator boundary trait |
+| Epsilon source closure `e0f056d1efc8` | 1,438,424 | `core/array.omg:27`, the semicolon after a bodyless requirement ending in a projected field |
+| Epsilon source closure `74cdcef99c11` | 1,439,755 | `core/assembly_model.omg:5`, the opaque instruction-event declaration |
+
+The bundled assembly model declares an opaque event with the legacy
+`public proposition` spelling. The language owners have an open decision about
+how checked instruction events should be declared. The bootstrap parser reports
+the declaration at its source location.
+[Owner question](../../../OWNER_QUESTIONS.md#4-do-formula-less-and-evidence-carrying-proposition-declarations-stay-in-the-language)
 
 These runs produced zero tape bytes. A self-rebuild requires the successive
 compiler executions described below.

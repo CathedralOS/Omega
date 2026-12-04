@@ -404,7 +404,7 @@ fn declaration(semantic: MachineSemanticKind) -> MachineEffectDeclaration {
             MachineCallEffect::NoneV1
         },
         cleanup: MachineCleanupEffect::NoneV1,
-        alternatives: vec![MachineAlternative {
+        alternatives: std::sync::Arc::from([std::sync::Arc::new(MachineAlternative {
             key: MachineAlternativeKey {
                 family: semantic.into(),
                 variant: 0,
@@ -451,7 +451,7 @@ fn declaration(semantic: MachineSemanticKind) -> MachineEffectDeclaration {
             } else {
                 MachineEncodedEffects::fallthrough_v1(vec![], vec![])
             },
-        }],
+        })]),
     }
 }
 
@@ -479,11 +479,13 @@ fn byte_copy_catalog_identity_binds_key_and_both_dynamic_pointers() {
             let declaration = changed
                 .declaration_by_semantic_mut(MachineSemanticKind::CopyBytes)
                 .unwrap();
-            declaration.alternatives[0].encoded.memory = MachineEncodedMemoryEffect::CopyBytesV1 {
-                source_pointer_operand: if mutation == 1 { 1 } else { 0 },
-                destination_pointer_operand: if mutation == 2 { 0 } else { 1 },
-                count_operand: 2,
-            };
+            declaration.edit_alternatives(|alts| {
+                alts[0].encoded.memory = MachineEncodedMemoryEffect::CopyBytesV1 {
+                    source_pointer_operand: if mutation == 1 { 1 } else { 0 },
+                    destination_pointer_operand: if mutation == 2 { 0 } else { 1 },
+                    count_operand: 2,
+                };
+            });
         }
         assert_ne!(baseline, machine_effect_catalog_identity(&changed));
     }
@@ -506,11 +508,12 @@ fn zero_fill_catalog_identity_binds_key_and_dynamic_operands() {
             if mutation == 3 {
                 declaration.memory = MachineMemoryEffect::CopyBytesV1;
             } else {
-                declaration.alternatives[0].encoded.memory =
-                    MachineEncodedMemoryEffect::ZeroBytesV1 {
+                declaration.edit_alternatives(|alts| {
+                    alts[0].encoded.memory = MachineEncodedMemoryEffect::ZeroBytesV1 {
                         destination_pointer_operand: if mutation == 1 { 1 } else { 0 },
                         count_operand: if mutation == 2 { 2 } else { 1 },
                     };
+                });
             }
         }
         assert_ne!(baseline, machine_effect_catalog_identity(&changed));
@@ -808,11 +811,12 @@ fn identity_binds_memory_call_and_subtraction_alternatives() {
     let subtract = changed
         .declaration_by_semantic_mut(MachineSemanticKind::ExactSubtractI64)
         .unwrap();
-    subtract.alternatives[0].applicability =
-        MachineAlternativeApplicability::ResultAliasesOperand {
+    subtract.edit_alternatives(|alts| {
+        alts[0].applicability = MachineAlternativeApplicability::ResultAliasesOperand {
             result: 2,
             operand: 0,
         };
+    });
     assert_ne!(baseline, machine_effect_catalog_identity(&changed));
     let mut changed = source;
     changed.declarations[0].barrier = MachineBarrier::ControlFlow;

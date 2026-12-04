@@ -12,7 +12,7 @@ data Main { protocol: |protocol|::Protocol; study: |model|::Study; }
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let parsed: bool = blocks? |protocol|::protocol_read(@mutable main.protocol);
     transition parsed {
- true -> metadata(main, 0, 0),
+ true -> metadata(main, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping),
  false -> syntax(main) }
     machine syntax(main: @mutable Main) { |console|::Console::write_line("INVALID syntax"); |process_exit|::ProcessExit::exit_process(64); }
     machine metadata(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping, cases: i32 in |numeric_policy|::Wrapping) {
@@ -32,7 +32,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
     machine replicates(main: @mutable Main, cases: i32 in |numeric_policy|::Wrapping) {
         transition cases >= 2 && cases <= 4 {
- true -> counts(main, 0),
+ true -> counts(main, 0 as + |numeric_policy|::Wrapping),
  false -> invalid(main) }
     }
     machine invalid(main: @mutable Main) { |console|::Console::write_line("INVALID metadata_or_count_range"); |process_exit|::ProcessExit::exit_process(65); }
@@ -55,14 +55,14 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     machine normalization(main: @mutable Main) {
         let valid: bool = |model|::normalize(@mutable main.study);
         transition valid {
- true -> factors(main, 0),
+ true -> factors(main, 0 as + |numeric_policy|::Wrapping),
  false -> absent(main) }
     }
     machine absent(main: @mutable Main) { |console|::Console::write_line("EXCLUDED normalization_no_positive_gene"); |process_exit|::ProcessExit::exit_process(66); }
     machine factors(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping) {
         transition index < 6 {
  true -> factor_line(main, index),
- false -> gene(main, 0) }
+ false -> gene(main, 0 as + |numeric_policy|::Wrapping) }
     }
     machine factor_line(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping) {
         |console|::Console::write("factor,"); |protocol|::integer(@mutable main.protocol, index); |console|::Console::write(",");
@@ -72,7 +72,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     machine gene(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping) {
         transition index >= 0 && index < 8 {
  true -> moments(main, index),
- false -> adjust(main, 0) }
+ false -> adjust(main, 0 as + |numeric_policy|::Wrapping) }
     }
     machine moments(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping) requires index >= 0 && index < 8 {
         let a: f64 = |model|::average(@main.study, index, 0); let b: f64 = |model|::average(@main.study, index, 1);
@@ -113,7 +113,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     machine adjust(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping) {
         transition index >= 0 && index < 8 {
  true -> corrected(main, index),
- false -> report(main, 0) }
+ false -> report(main, 0 as + |numeric_policy|::Wrapping) }
     }
     machine corrected(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping) requires index >= 0 && index < 8 {
         main.study.q[index] = adjustment(@main.study, index);
@@ -159,10 +159,10 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     machine done(main: @mutable Main) { |process_exit|::ProcessExit::exit_process(0); }
 }
 machine total_count(study: @|model|::Study, gene: i32 in |numeric_policy|::Wrapping) -> f64 {
-    |model|::count(study, gene, 0) + |model|::count(study, gene, 1) + |model|::count(study, gene, 2) + |model|::count(study, gene, 3) + |model|::count(study, gene, 4) + |model|::count(study, gene, 5)
+    |model|::count(study, gene, 0 as + |numeric_policy|::Wrapping) + |model|::count(study, gene, 1 as + |numeric_policy|::Wrapping) + |model|::count(study, gene, 2 as + |numeric_policy|::Wrapping) + |model|::count(study, gene, 3 as + |numeric_policy|::Wrapping) + |model|::count(study, gene, 4 as + |numeric_policy|::Wrapping) + |model|::count(study, gene, 5 as + |numeric_policy|::Wrapping)
 }
 machine base_mean(study: @|model|::Study, gene: i32 in |numeric_policy|::Wrapping) -> f64 {
-    transition { _ -> scan(study, gene, 0, 0.0) }
+    transition { _ -> scan(study, gene, 0 as + |numeric_policy|::Wrapping, 0.0) }
     machine scan(study: @|model|::Study, gene: i32 in |numeric_policy|::Wrapping, sample: i32 in |numeric_policy|::Wrapping, total: f64) -> f64 {
         transition sample < 6 {
  true -> scan(study, gene, sample + 1, total + |model|::count(study, gene, sample) / |model|::factor(study, sample)),
@@ -171,7 +171,7 @@ machine base_mean(study: @|model|::Study, gene: i32 in |numeric_policy|::Wrappin
 }
 machine rank(study: @|model|::Study, gene: i32 in |numeric_policy|::Wrapping) -> f64 {
     transition gene >= 0 && gene < 8 {
- true -> scan(study, gene, 0, 1.0),
+ true -> scan(study, gene, 0 as + |numeric_policy|::Wrapping, 1.0),
  false -> 1.0 }
     machine scan(study: @|model|::Study, gene: i32 in |numeric_policy|::Wrapping, other: i32 in |numeric_policy|::Wrapping, position: f64) -> f64 requires gene >= 0 && gene < 8 {
         transition other >= 0 && other < 8 {
@@ -185,7 +185,7 @@ machine rank(study: @|model|::Study, gene: i32 in |numeric_policy|::Wrapping) ->
     }
 }
 machine tested(study: @|model|::Study) -> f64 {
-    transition { _ -> scan(study, 0, 0.0) }
+    transition { _ -> scan(study, 0 as + |numeric_policy|::Wrapping, 0.0) }
     machine scan(study: @|model|::Study, index: i32 in |numeric_policy|::Wrapping, total: f64) -> f64 {
         transition index >= 0 && index < 8 {
  true -> add(study, index, total),
@@ -198,7 +198,7 @@ machine tested(study: @|model|::Study) -> f64 {
     }
 }
 machine adjustment(study: @|model|::Study, gene: i32 in |numeric_policy|::Wrapping) -> f64 {
-    transition { _ -> scan(study, rank(study, gene), tested(study), 0, 1.0) }
+    transition { _ -> scan(study, rank(study, gene), tested(study), 0 as + |numeric_policy|::Wrapping, 1.0) }
     machine scan(study: @|model|::Study, position: f64, size: f64, other: i32 in |numeric_policy|::Wrapping, best: f64) -> f64 {
         transition other >= 0 && other < 8 {
  true -> consider(study, position, size, other, best),

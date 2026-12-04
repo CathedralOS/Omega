@@ -1489,6 +1489,17 @@ the checker's payload judgment
 ([terminal-psi-to-terminal-psi](../06_lowered-program-to-checked-program/README.md#payload-access)), and so
 is the completeness of every dispatch it is handed.
 
+An `[erased]` field or payload field is a plain scalar or plain data
+([proof contracts](../../../../../../wiki/spec/proofs/contracts.md#explicit-erased-bindings)).
+A scalar one keeps the term its literal supplies, for clauses. One of data
+keeps no term: the literal names a constructor without fields
+(`proof: Evidence::Only`), which is checked and dropped, or omits the field
+when its type has exactly one constructor, that constructor takes no fields
+and owes no `requires`, and the type is public or declared in the literal's
+package (`erased_field_determined`). Such a field asks nothing of `..`
+either. Any other omission is rejected as a rule violation. Zeroed storage
+(`let sealed: Sealed;`) is not a literal and is still refused by name.
+
 The rest of the places foundation lane
 (`wiki/drafts/designs/places_foundation_lane.md`) is refused by name until
 the slice that serves it:
@@ -1502,7 +1513,7 @@ the slice that serves it:
 | data with common fields beside its cases | `type mixed data` |
 | a lifetime binder stated twice, a lifetime application with another count of arguments than its declaration's binders, a field that names lifetime-parameterised data without its arguments | `typing data that declares a lifetime twice`, `typing lifetime argument count differs from the data declaration's`, `typing data field that elides a lifetime argument` |
 | data with type, const or machine parameters, an instance of such data, quotient or opaque data, or data with a carry policy | `type generic data`, `type quotient data`, `type data without a checked shape`, `type data with a carry policy` |
-| an erased field of a type other than a plain scalar, a read of an erased field (by a clause, a data `requires` or a pattern binding), a zero value or `..` where an erased field needs a term | `type data with an erased field that is not a plain scalar`, `type data with an erased field of data indexed by values`, `expression read of an erased field of data`, `statement zero value of data with an erased field`, ``expression record literal that leaves an erased field to `..` `` |
+| an erased field of a qualified, borrowed or generic type, a term for an erased field of data other than a constructor without fields, a read of an erased field (by a clause, a data `requires` or a pattern binding), a zero value or `..` where an erased field needs a term | `type data with an erased field of a qualified, borrowed or generic type`, `type data with an erased field of data indexed by values`, `expression erased field of data supplied by a term other than a constructor without fields`, `expression read of an erased field of data`, `statement zero value of data with an erased field`, ``expression record literal that leaves an erased field to `..` `` |
 | a store into a field of a value that is not a local, or into an indexed place | `statement store into a value that is not a local`, `statement assignment to a projected place` |
 | `let x;` with neither a type nor an initializer | `statement uninitialized local without a declared type` |
 | a record pattern that omits a field, or whose subject is not a place | `statement record pattern that omits a field`, `statement record pattern over a value that is not a place` |

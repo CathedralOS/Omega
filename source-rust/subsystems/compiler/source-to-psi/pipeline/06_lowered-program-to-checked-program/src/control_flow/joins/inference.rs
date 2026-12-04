@@ -127,6 +127,21 @@ fn infer<'a>(
                 .iter()
                 .any(|parameter| matches!(parameter.scalar_type, ScalarType::Integer(_)));
         let incoming = &plan.incoming[candidate.edges.clone()];
+        // A read at the top of the join whose place the arrivals leave with
+        // different contents has no equation of its own. Each arrival then
+        // states which value the read sees on it, as it does for a parameter.
+        let mut entry_reads = Vec::new();
+        if !skip && !candidate.cyclic && incoming.len() >= 2 {
+            for read in storage.entry_reads(join)? {
+                if storage
+                    .read_equation(references, tables, &join.operations[read.position])?
+                    .is_none()
+                {
+                    entry_reads.push(read);
+                }
+            }
+        }
+        let entry_read_values: Vec<ValueId> = entry_reads.iter().map(|read| read.value).collect();
         if !skip && !incoming.is_empty() && dom_index.is_none() {
             dom_index = Some(DominanceRowIndex::new(graph, tables)?);
         }
@@ -229,7 +244,7 @@ fn infer<'a>(
             // Keep validating the preceding snapshot arrivals even in that case,
             // without spending work building a disjunct that will be discarded.
             let mut snapshot_bindings = Vec::new();
-            if !snapshots.is_empty() {
+            if !snapshots.is_empty() || !entry_reads.is_empty() {
                 let concerns = Construct::Edge(edge);
                 let (target, _, structural) = storage.arrival(edge, concerns)?;
                 if target != join.id || arguments.len() != join.parameters.len() {
@@ -265,6 +280,20 @@ fn infer<'a>(
                         Err(crate::Unbound::Refused(refused)) => return Err(refused),
                     }
                 }
+                // Cleanup on the edge can write after the edge's own point,
+                // so such an edge says nothing about what the join reads.
+                if !storage.edge_cleanup_writes(edge) {
+                    for read in &entry_reads {
+                        match inputs.entry_read(read) {
+                            Ok(actual) => snapshot_bindings.push(Proposition::Equal(
+                                ScalarTerm::value(read.value, read.scalar_type),
+                                actual,
+                            )),
+                            Err(crate::Unbound::Unproved(_) | crate::Unbound::Unsupported(_)) => {}
+                            Err(crate::Unbound::Refused(refused)) => return Err(refused),
+                        }
+                    }
+                }
             }
             if skip {
                 continue;
@@ -294,6 +323,7 @@ fn infer<'a>(
                 binding_scope,
                 arguments,
                 snapshot_bindings,
+                &entry_read_values,
                 bounds,
             )?);
         }
@@ -463,16 +493,21 @@ fn recurrence_input_invariant(
     }
     let mut candidates = Vec::new();
     // A loop-invariant scalar parameter (entry passes machine formal `m`, every
-    // other incoming edge forwards the head parameter `p` unchanged) preserves
-    // `p == m`, allowing `ensures` clauses that reference `m` to discharge at
-    // loop exits. Every arrival still proves the equality via the kernel.
+    // other incoming edge forwards the head parameter `p` unchanged or passes
+    // `m` again) preserves `p == m`, allowing `ensures` clauses that reference
+    // `m` to discharge at loop exits. A const generic arrives the second way:
+    // the body names the invocation's value, so a head clause over `p` bounds
+    // an array whose extent is `m`. Every arrival still proves the equality
+    // via the kernel.
     for (pos, (param, &entry_arg)) in head.parameters.iter().zip(arguments).enumerate() {
         let forwarded_everywhere = machine.blocks.iter().all(|block| match &block.terminator {
             terminal_psi::Terminator::Jump {
                 target: dst,
                 arguments: args,
                 ..
-            } if *dst == head.id && block.id != machine.entry => args.get(pos) == Some(&param.id),
+            } if *dst == head.id && block.id != machine.entry => {
+                args.get(pos) == Some(&param.id) || args.get(pos) == Some(&entry_arg)
+            }
             terminal_psi::Terminator::Conditional {
                 when_true,
                 when_false,
@@ -481,6 +516,7 @@ fn recurrence_input_invariant(
                 succ.target != head.id
                     || block.id == machine.entry
                     || succ.arguments.get(pos) == Some(&param.id)
+                    || succ.arguments.get(pos) == Some(&entry_arg)
             }),
             _ => true,
         });
@@ -710,15 +746,27 @@ pub(crate) fn arrival_goal<'a>(
         .map(|parameter| parameter.id)
         .zip(arguments.iter().copied())
         .collect();
-    let mut bindings = storage.at_join(
-        references,
-        tables,
-        &join.structural_parameters,
-        structural,
-        &renaming,
-        ProgramPoint::Edge(edge),
-        concerns,
-    )?;
+    // An inferred predicate may name a read at the top of the join. On this
+    // edge that name stands for what the read's place holds here. Cleanup on
+    // the edge can still write the place, and then the name stands for nothing.
+    let mut entry_reads = Vec::new();
+    for read in storage.entry_reads(join)? {
+        if predicate.any_value_id(|value| value == read.value) {
+            entry_reads.push(read);
+        }
+    }
+    let observable = !storage.edge_cleanup_writes(edge);
+    let mut bindings = storage
+        .at_join(
+            references,
+            tables,
+            &join.structural_parameters,
+            structural,
+            &renaming,
+            ProgramPoint::Edge(edge),
+            concerns,
+        )?
+        .reading(&entry_reads, observable);
     let explain = |error: crate::Unbound| {
         let mut refused = error.refusal(id, concerns);
         refused.detail = format!(

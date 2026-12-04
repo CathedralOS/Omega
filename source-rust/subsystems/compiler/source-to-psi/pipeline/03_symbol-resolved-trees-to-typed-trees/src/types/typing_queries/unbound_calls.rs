@@ -96,6 +96,20 @@ impl<'program> DeclaredCallTargets<'program> {
             SymbolKind::TypeParameter => {
                 return receiver.is_none() && program.proof_parameter_contract(symbol).is_some();
             }
+            // A relation parameter such as `R: C -> C -> Type` is applied
+            // through its written arity (`IsMere(R(a, b))`). Naming it proves
+            // nothing; the reader of the holding declaration binds it.
+            SymbolKind::PropositionParameter => {
+                return receiver.is_none()
+                    && program
+                        .first_data_type_parameter_by_symbol(symbol)
+                        .is_some_and(|parameter| {
+                            matches!(
+                                parameter.kind,
+                                crate::source_state::data::TypeParameterKind::Proposition { .. }
+                            )
+                        });
+            }
             _ => {}
         }
         // An evidence child belongs to its actual bound namespace. Reuse the

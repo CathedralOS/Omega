@@ -2,6 +2,6 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "index compatibility condition"
+    "this value's type carries `Payload::Tagged` at (Word) and the local it initializes declares `Payload::Tagged` at (Other)"
   ]
 }

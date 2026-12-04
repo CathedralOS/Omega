@@ -30,7 +30,7 @@ public machine factor(study: @Study, sample: i32 in |numeric_policy|::Wrapping) 
     machine read(study: @Study, sample: i32 in |numeric_policy|::Wrapping) -> f64 requires sample >= 0 && sample < 6 { study.factors[sample] }
 }
 machine geometric(study: @Study, gene: i32 in |numeric_policy|::Wrapping) -> f64 {
-    transition { _ -> scan(study, gene, 0, 0.0) }
+    transition { _ -> scan(study, gene, 0 as + |numeric_policy|::Wrapping, 0.0) }
     machine scan(study: @Study, gene: i32 in |numeric_policy|::Wrapping, sample: i32 in |numeric_policy|::Wrapping, sum: f64) -> f64 {
         transition sample < 6 {
  true -> value(study, gene, sample, sum),
@@ -44,10 +44,10 @@ machine geometric(study: @Study, gene: i32 in |numeric_policy|::Wrapping) -> f64
     }
 }
 public machine normalize(study: @mutable Study) -> bool {
-    transition { _ -> sample(study, 0) }
+    transition { _ -> sample(study, 0 as + |numeric_policy|::Wrapping) }
     machine sample(study: @mutable Study, index: i32 in |numeric_policy|::Wrapping) -> bool {
         transition index >= 0 && index < 6 {
- true -> genes(study, index, 0, 0),
+ true -> genes(study, index, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping),
  false -> true }
     }
     machine genes(study: @mutable Study, index: i32 in |numeric_policy|::Wrapping, gene: i32 in |numeric_policy|::Wrapping, size: i32 in |numeric_policy|::Wrapping) -> bool requires index >= 0 && index < 6 {
@@ -107,7 +107,7 @@ public machine normalize(study: @mutable Study) -> bool {
 }
 
 public machine average(study: @Study, gene: i32 in |numeric_policy|::Wrapping, selected: i32) -> f64 {
-    transition { _ -> scan(study, gene, selected, 0, 0.0, 0.0) }
+    transition { _ -> scan(study, gene, selected, 0 as + |numeric_policy|::Wrapping, 0.0, 0.0) }
     machine scan(study: @Study, gene: i32 in |numeric_policy|::Wrapping, selected: i32, sample: i32 in |numeric_policy|::Wrapping, total: f64, size: f64) -> f64 {
         transition sample < 6 {
  true -> add(study, gene, selected, sample, total, size),
@@ -125,7 +125,7 @@ public machine average(study: @Study, gene: i32 in |numeric_policy|::Wrapping, s
 // Residual moment estimator: sum((y/s - groupMean)^2 - groupMean/s)
 // divided by residual degrees of freedom times average squared group mean.
 public machine dispersion(study: @Study, gene: i32 in |numeric_policy|::Wrapping, a: f64, b: f64) -> f64 {
-    transition { _ -> scan(study, gene, a, b, 0, 0.0, 0.0) }
+    transition { _ -> scan(study, gene, a, b, 0 as + |numeric_policy|::Wrapping, 0.0, 0.0) }
     machine scan(study: @Study, gene: i32 in |numeric_policy|::Wrapping, a: f64, b: f64, sample: i32 in |numeric_policy|::Wrapping, numerator: f64, denominator: f64) -> f64 {
         transition sample < 6 {
  true -> add(study, gene, a, b, sample, numerator, denominator),
@@ -150,7 +150,7 @@ public machine dispersion(study: @Study, gene: i32 in |numeric_policy|::Wrapping
  false -> value } }
 }
 machine score(study: @Study, gene: i32 in |numeric_policy|::Wrapping, selected: i32, mean: f64, alpha: f64) -> f64 {
-    transition { _ -> scan(study, gene, selected, mean, alpha, 0, 0.0) }
+    transition { _ -> scan(study, gene, selected, mean, alpha, 0 as + |numeric_policy|::Wrapping, 0.0) }
     machine scan(study: @Study, gene: i32 in |numeric_policy|::Wrapping, selected: i32, mean: f64, alpha: f64, sample: i32 in |numeric_policy|::Wrapping, total: f64) -> f64 {
         transition sample < 6 {
  true -> add(study, gene, selected, mean, alpha, sample, total),
@@ -164,7 +164,7 @@ machine score(study: @Study, gene: i32 in |numeric_policy|::Wrapping, selected: 
     }
 }
 public machine fit(study: @Study, gene: i32 in |numeric_policy|::Wrapping, selected: i32, alpha: f64) -> f64 {
-    transition { _ -> bisect(study, gene, selected, alpha, 0.0, 1000000.0, 0) }
+    transition { _ -> bisect(study, gene, selected, alpha, 0.0, 1000000.0, 0 as + |numeric_policy|::Wrapping) }
     machine bisect(study: @Study, gene: i32 in |numeric_policy|::Wrapping, selected: i32, alpha: f64, lower: f64, upper: f64, iteration: i32 in |numeric_policy|::Wrapping) -> f64 {
         let middle: f64 = (lower + upper) / 2.0;
         transition iteration < 60 {
@@ -178,7 +178,7 @@ public machine fit(study: @Study, gene: i32 in |numeric_policy|::Wrapping, selec
     }
 }
 public machine information(study: @Study, gene: i32 in |numeric_policy|::Wrapping, selected: i32, mean: f64, alpha: f64) -> f64 {
-    transition { _ -> scan(study, selected, mean, alpha, 0, 0.0) }
+    transition { _ -> scan(study, selected, mean, alpha, 0 as + |numeric_policy|::Wrapping, 0.0) }
     machine scan(study: @Study, selected: i32, mean: f64, alpha: f64, sample: i32 in |numeric_policy|::Wrapping, total: f64) -> f64 {
         transition sample < 6 {
  true -> add(study, selected, mean, alpha, sample, total),
@@ -199,7 +199,7 @@ machine log_probability(y: f64, mu: f64, alpha: f64) -> f64 {
     combination - r * |math|::log_one_plus(alpha * mu) + y * |math|::logarithm(mu / (r + mu))
 }
 public machine log_likelihood(study: @Study, gene: i32 in |numeric_policy|::Wrapping, a: f64, b: f64, alpha: f64) -> f64 {
-    transition { _ -> scan(study, gene, a, b, alpha, 0, 0.0) }
+    transition { _ -> scan(study, gene, a, b, alpha, 0 as + |numeric_policy|::Wrapping, 0.0) }
     machine scan(study: @Study, gene: i32 in |numeric_policy|::Wrapping, a: f64, b: f64, alpha: f64, sample: i32 in |numeric_policy|::Wrapping, total: f64) -> f64 {
         transition sample < 6 {
  true -> choose(study, gene, a, b, alpha, sample, total),

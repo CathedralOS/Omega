@@ -14,9 +14,9 @@ public data TransportPlan {
 
 public machine solve_transport(input: @|input|::TransportInput, plan: @mutable TransportPlan) -> bool {
     plan.found = false;
-    plan.total = 0;
+    plan.total = 0 as + |numeric_policy|::Wrapping;
     plan.shipments = [0,0,0,0,0,0,0,0,0];
-    transition { _ -> enumerate(input, plan, 0) }
+    transition { _ -> enumerate(input, plan, 0 as + |numeric_policy|::Wrapping) }
     machine enumerate(input: @|input|::TransportInput, plan: @mutable TransportPlan,
                     candidate: i32 in |numeric_policy|::Wrapping) -> bool {
         transition candidate < 10000 {

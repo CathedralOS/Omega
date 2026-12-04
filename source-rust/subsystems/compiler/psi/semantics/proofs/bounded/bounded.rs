@@ -77,7 +77,9 @@ pub use integer_rules::integer_shift::{
     IntegerShiftChainWitnessError, IntegerShiftDirection, IntegerShiftStepWitness,
     check_integer_shift_chain_witness,
 };
-pub use integer_rules::open_terms::integer_subject_offset;
+pub use integer_rules::open_terms::{
+    IntegerMathNormalForm, integer_math_normal_form, integer_subject_offset,
+};
 pub use kernel::{
     KernelError, MAX_GUARDED_WORD_GUARDS, MAX_GUARDED_WORD_INPUTS, PrimitiveJudgment,
     decide_primitive,
@@ -111,7 +113,7 @@ pub use proof::{
     MathematicalJudgmentReceipt, ProofError, ProofNode, ProofRule, accept_certificate,
     accept_certificate_over_data, accept_certificate_with_machine_parameters,
     case_exhaustion_cases, check_certificate, lift_exact_integer_order,
-    lift_fixed_integer_relation, lower_integer_math_relation,
+    lift_fixed_integer_relation, lower_integer_math_literal, lower_integer_math_relation,
 };
 
 /// Build a certificate candidate for the other spelling of a fixed integer relation.

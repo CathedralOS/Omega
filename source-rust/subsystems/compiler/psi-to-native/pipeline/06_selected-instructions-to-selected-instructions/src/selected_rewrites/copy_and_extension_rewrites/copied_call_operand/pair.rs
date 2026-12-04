@@ -201,7 +201,7 @@ fn isolated_copy(declaration: &MachineEffectDeclaration) -> bool {
         && declaration
             .alternatives
             .iter()
-            .all(machine_alternative_is_transparent)
+            .all(|alternative| machine_alternative_is_transparent(alternative))
 }
 
 fn retained_call(

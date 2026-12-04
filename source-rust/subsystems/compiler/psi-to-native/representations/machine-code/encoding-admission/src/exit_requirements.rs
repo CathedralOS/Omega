@@ -313,7 +313,7 @@ pub fn prepare_return_value(
                 fragments.push(machine_code::WholeFunctionReturnFragmentEvidence {
                     virtual_register: operand.virtual_register,
                     view: operand.view,
-                    units: operand.storage_units.clone(),
+                    units: operand.storage_units.to_vec(),
                 });
             }
             WholeFunctionReturnValueEvidence::AggregateV1 { fragments }
@@ -322,7 +322,7 @@ pub fn prepare_return_value(
             let Some(result_view) = result_view else {
                 return Err(ReturnOperandMismatch(selected.id));
             };
-            let [operand]: &[PhysicalOperandFootprint] = machine.operands.as_slice() else {
+            let [operand]: &[PhysicalOperandFootprint] = &machine.operands else {
                 return Err(ReturnOperandMismatch(selected.id));
             };
             if selected.operands.len() != 1
@@ -339,7 +339,7 @@ pub fn prepare_return_value(
             WholeFunctionReturnValueEvidence::ScalarV1 {
                 virtual_register: operand.virtual_register,
                 view: operand.view,
-                units: operand.storage_units.clone(),
+                units: operand.storage_units.to_vec(),
             }
         }
         SelectedInstructionKind::ReturnUnit => {

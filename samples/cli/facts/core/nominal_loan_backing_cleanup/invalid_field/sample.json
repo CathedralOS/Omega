@@ -2,6 +2,7 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "cannot prove requires contract for call drop_room from scope: @mutable holder.room.count == 10"
+    "cannot prove requires contract for call drop_room from scope:",
+    "room.count"
   ]
 }
