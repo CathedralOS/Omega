@@ -123,6 +123,65 @@ pub(crate) mod relationships {
     /// The most direct offsets a relation may allocate per row it holds.
     const DENSE_OFFSETS_PER_ROW: usize = 4;
 
+    /// First declaration in roster order for a full symbol handle.
+    pub(super) enum FirstSymbolPositions {
+        Direct {
+            first: u32,
+            slots: Vec<Option<(u32, usize)>>,
+        },
+        Sorted(Vec<(SymbolHandle, usize)>),
+    }
+
+    impl FirstSymbolPositions {
+        pub(super) fn new(rows: impl Iterator<Item = (SymbolHandle, usize)>) -> Self {
+            let mut rows: Vec<_> = rows.collect();
+            if let Some(direct) = Self::direct(&rows) {
+                return direct;
+            }
+            rows.sort_unstable_by_key(|(symbol, position)| {
+                (symbol.arena_index(), symbol.generation(), *position)
+            });
+            rows.dedup_by_key(|(symbol, _)| *symbol);
+            Self::Sorted(rows)
+        }
+
+        fn direct(rows: &[(SymbolHandle, usize)]) -> Option<Self> {
+            let first = rows.iter().map(|(s, _)| s.arena_index()).min()?;
+            let last = rows.iter().map(|(s, _)| s.arena_index()).max()?;
+            let count = usize::try_from(u64::from(last - first) + 1).ok()?;
+            if count > rows.len().saturating_mul(DENSE_OFFSETS_PER_ROW) {
+                return None;
+            }
+            let mut slots = vec![None; count];
+            for &(symbol, position) in rows {
+                let slot = &mut slots[(symbol.arena_index() - first) as usize];
+                match *slot {
+                    None => *slot = Some((symbol.generation(), position)),
+                    Some((generation, _)) if generation != symbol.generation() => return None,
+                    _ => {}
+                }
+            }
+            Some(Self::Direct { first, slots })
+        }
+
+        pub(super) fn get(&self, symbol: SymbolHandle) -> Option<usize> {
+            match self {
+                Self::Direct { first, slots } => {
+                    let offset = symbol.arena_index().checked_sub(*first)? as usize;
+                    let (generation, position) = slots.get(offset).copied().flatten()?;
+                    (generation == symbol.generation()).then_some(position)
+                }
+                Self::Sorted(rows) => {
+                    let key = (symbol.arena_index(), symbol.generation());
+                    let index = rows
+                        .binary_search_by_key(&key, |(s, _)| (s.arena_index(), s.generation()))
+                        .ok()?;
+                    Some(rows[index].1)
+                }
+            }
+        }
+    }
+
     #[derive(Clone)]
     pub(crate) struct SymbolRows<Position> {
         symbols: Vec<SymbolHandle>,
@@ -382,8 +441,33 @@ pub(crate) mod relationships {
 
     #[cfg(test)]
     mod tests {
-        use super::SymbolRows;
+        use super::{FirstSymbolPositions, SymbolRows};
         use symbols::SymbolHandle;
+
+        #[test]
+        fn first_positions_bound_sparse_storage_and_preserve_full_handles() {
+            let a = SymbolHandle::from_parts(u32::MAX - 2, 7);
+            let b = SymbolHandle::from_parts(u32::MAX, 7);
+            let other_generation = SymbolHandle::from_parts(a.arena_index(), 8);
+            let low = SymbolHandle::from_parts(1, 3);
+            let dense = FirstSymbolPositions::new([(a, 0), (a, 1), (b, 2)].into_iter());
+            assert!(
+                matches!(&dense, FirstSymbolPositions::Direct { slots, .. } if slots.len() == 3)
+            );
+            assert_eq!(dense.get(a), Some(0));
+            assert_eq!(dense.get(b), Some(2));
+            assert_eq!(dense.get(other_generation), None);
+            assert_eq!(dense.get(low), None);
+            for extra in [other_generation, low] {
+                let sparse =
+                    FirstSymbolPositions::new([(b, 0), (a, 1), (extra, 2), (a, 3)].into_iter());
+                assert!(matches!(&sparse, FirstSymbolPositions::Sorted(rows) if rows.len() == 3));
+                assert_eq!(sparse.get(b), Some(0));
+                assert_eq!(sparse.get(a), Some(1));
+                assert_eq!(sparse.get(extra), Some(2));
+            }
+            assert_eq!(FirstSymbolPositions::new(std::iter::empty()).get(a), None);
+        }
 
         #[test]
         fn symbol_rows_preserve_generations_and_duplicate_roster_order() {
@@ -546,7 +630,7 @@ pub(crate) mod requirement_applications {
     }
 }
 use crate::source_state::types::TypeReferenceHandle;
-use relationships::{DataMemberIndex, DataMemberScope};
+use relationships::{DataMemberIndex, DataMemberScope, FirstSymbolPositions};
 use requirement_applications::RequirementApplicationIndex;
 
 #[cfg(test)]
@@ -1248,8 +1332,8 @@ struct PublishedConstantRows {
     roots: HandleSpan<ConstDeclaration>,
     declarations_revision: u64,
     machines_revision: u64,
-    by_symbol: OnceLock<HashMap<SymbolHandle, usize>>,
-    by_entry: OnceLock<HashMap<SymbolHandle, usize>>,
+    by_symbol: OnceLock<FirstSymbolPositions>,
+    by_entry: OnceLock<FirstSymbolPositions>,
 }
 
 impl PublishedConstantRows {
@@ -1261,17 +1345,6 @@ impl PublishedConstantRows {
             by_symbol: OnceLock::new(),
             by_entry: OnceLock::new(),
         }
-    }
-
-    fn first_positions(
-        rows: impl Iterator<Item = (SymbolHandle, usize)>,
-    ) -> HashMap<SymbolHandle, usize> {
-        let mut positions =
-            HashMap::with_capacity_and_hasher(rows.size_hint().0, Default::default());
-        for (symbol, position) in rows {
-            positions.entry(symbol).or_insert(position);
-        }
-        positions
     }
 }
 
@@ -1629,14 +1702,14 @@ impl crate::source_state::TypedTrees {
         let declarations = self.const_declarations();
         if let Some(rows) = self.published_constants() {
             let index = rows.by_symbol.get_or_init(|| {
-                PublishedConstantRows::first_positions(
+                FirstSymbolPositions::new(
                     declarations
                         .iter()
                         .enumerate()
                         .map(|(position, declaration)| (declaration.symbol, position)),
                 )
             });
-            return declarations.get(*index.get(&symbol)?);
+            return declarations.get(index.get(symbol)?);
         }
         declarations
             .iter()
@@ -1655,14 +1728,14 @@ impl crate::source_state::TypedTrees {
             && rows.machines_revision == self.tables.machines.revision()
         {
             let index = rows.by_entry.get_or_init(|| {
-                PublishedConstantRows::first_positions(declarations.iter().enumerate().filter_map(
+                FirstSymbolPositions::new(declarations.iter().enumerate().filter_map(
                     |(position, declaration)| {
                         let machine = self.tables.machines.try_get(declaration.evaluation_entry)?;
                         Some((machine.symbol, position))
                     },
                 ))
             });
-            return declarations.get(*index.get(&entry)?);
+            return declarations.get(index.get(entry)?);
         }
         declarations.iter().find(|declaration| {
             self.tables
