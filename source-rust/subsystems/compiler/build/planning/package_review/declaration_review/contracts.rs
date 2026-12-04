@@ -9,10 +9,13 @@ use review_evidence::record::{
     PackageReviewMatchFieldAction, PackageReviewMatchPattern, PackageReviewNominalIdentity,
     PackageReviewTypeIdentity,
 };
+use source_compiler::representations::declaration_selection::{
+    AuthoredDeclarationSelectionKind, AuthoredDeclarationSelectionTarget,
+};
 use source_compiler::representations::source_state::expression::{
     BinaryOperator, CollectionMeasure, CompletedValueCapture, ExpressionHandle, ExpressionNode,
-    MatchFieldAction, MatchPattern, MemberSelection, TableIndexedExpression, TableUnaryExpression,
-    UnaryOperator,
+    MatchFieldAction, MatchPattern, MemberSelection, TableCallExpression, TableIndexedExpression,
+    TableUnaryExpression, UnaryOperator,
 };
 use source_compiler::representations::source_state::mathematical::MathematicalBody;
 use source_compiler::representations::source_state::static_applications::StaticMachineBindingValue;
@@ -38,6 +41,89 @@ pub(in crate::planning::package_review) struct ContractScope<'a> {
 }
 
 impl PolicySource<'_> {
+    /// Returns the checked target symbol when an operator call has no authored
+    /// binding because it was written as an operator rather than by name.
+    fn checked_operator_call_target(&self, call: &TableCallExpression) -> Option<SymbolHandle> {
+        let occurrence = call.authored_call_selection?;
+        let selection = self
+            .typed()
+            .authored_declaration_selections()
+            .get(occurrence)?;
+        (selection.kind() == AuthoredDeclarationSelectionKind::Operator
+            && matches!(
+                selection.target(),
+                AuthoredDeclarationSelectionTarget::Resolved(resolved)
+                    if resolved.selected_symbol() == call.target_symbol
+            ))
+        .then_some(call.target_symbol)
+    }
+
+    fn expected_float_format(
+        &self,
+        mut type_ref: TypeReferenceHandle,
+    ) -> Option<numeric_literals::FloatFormat> {
+        let typed = self.typed();
+        let table = &typed.type_reference_table;
+        if !table.contains_type_reference(type_ref) {
+            return None;
+        }
+        while let TypeReferenceNode::Constrained { base_type, .. } = table.type_reference(type_ref)
+        {
+            if !table.contains_type_reference(*base_type) {
+                return None;
+            }
+            type_ref = *base_type;
+        }
+        let TypeReferenceNode::Named { symbol, .. } = table.type_reference(type_ref) else {
+            return None;
+        };
+        if typed
+            .symbols
+            .builtin_atom_symbol(symbols::BuiltinTypeAtom::F32)
+            == Some(*symbol)
+        {
+            Some(numeric_literals::FloatFormat::F32)
+        } else if typed
+            .symbols
+            .builtin_atom_symbol(symbols::BuiltinTypeAtom::F64)
+            == Some(*symbol)
+        {
+            Some(numeric_literals::FloatFormat::F64)
+        } else {
+            None
+        }
+    }
+
+    fn call_argument_expected_float(
+        &self,
+        selected: SymbolHandle,
+        index: usize,
+    ) -> Option<numeric_literals::FloatFormat> {
+        let source = self.typed();
+        let param_type = match source.symbols.get(selected).kind {
+            symbols::SymbolKind::MathematicalDefinition => None,
+            symbols::SymbolKind::State => {
+                let parent = source.symbols.get(selected).parent;
+                source
+                    .machine(parent)
+                    .and_then(|machine| {
+                        source
+                            .machine_states
+                            .span(machine.states)
+                            .and_then(|states| states.as_array())
+                            .and_then(|[state]| (state.symbol == selected).then_some(state))
+                    })
+                    .and_then(|state| source.state_parameters(state).iter().nth(index))
+                    .map(|parameter| parameter.type_reference)
+            }
+            _ => source
+                .machine(selected)
+                .and_then(|machine| source.machine_states(machine).first())
+                .and_then(|state| source.state_parameters(state).iter().nth(index))
+                .map(|parameter| parameter.type_reference),
+        }?;
+        self.expected_float_format(param_type)
+    }
     pub(in crate::planning::package_review) fn review_fact(
         &self,
         fact: &source_compiler::representations::source_state::domain::ProofFact,
@@ -236,14 +322,25 @@ impl PolicySource<'_> {
             ExpressionNode::Call(call) => {
                 // Projection has already retained this operand's nominal call.
                 // Use the selected declaration's result for the enclosing operator.
-                let binding = call.authored_call_binding.as_ref().filter(|binding| {
-                    binding.selected == call.target_symbol && binding.original == binding.selected
-                });
-                let result = binding.and_then(|binding| {
-                    let (machine, state) = if let Some(machine) = typed.machine(binding.selected) {
+                let selected = call
+                    .authored_call_binding
+                    .as_ref()
+                    .filter(|binding| {
+                        binding.selected == call.target_symbol
+                            && binding.original == binding.selected
+                    })
+                    .map(|binding| binding.selected)
+                    .or_else(|| {
+                        call.authored_call_binding
+                            .is_none()
+                            .then(|| self.checked_operator_call_target(call))
+                            .flatten()
+                    });
+                let result = selected.and_then(|selected| {
+                    let (machine, state) = if let Some(machine) = typed.machine(selected) {
                         (machine, typed.machine_states(machine).iter().next()?)
                     } else {
-                        typed.unique_machine_by_entry_state_symbol(binding.selected)?
+                        typed.unique_machine_by_entry_state_symbol(selected)?
                     };
                     (machine.is_public && machine.type_parameters.is_empty())
                         .then_some(state.return_type)
@@ -438,6 +535,17 @@ impl PolicySource<'_> {
         match_subjects: &[arena::Handle<CompletedValueCapture>],
         depth: usize,
     ) -> Result<PackageReviewContractExpression, Vec<Diagnostic>> {
+        self.scoped_expression_with_expected(expression, scope, match_subjects, depth, None)
+    }
+
+    fn scoped_expression_with_expected(
+        &self,
+        expression: ExpressionHandle,
+        scope: ContractScope<'_>,
+        match_subjects: &[arena::Handle<CompletedValueCapture>],
+        depth: usize,
+        expected_float: Option<numeric_literals::FloatFormat>,
+    ) -> Result<PackageReviewContractExpression, Vec<Diagnostic>> {
         use PackageReviewContractBinaryOperator as Output;
         use PackageReviewContractExpression as Expression;
         if depth > 128
@@ -476,7 +584,7 @@ impl PolicySource<'_> {
             ExpressionNode::Float(literal) => {
                 use numeric_literals::FloatFormat;
                 use review_evidence::record::PackageReviewFloatLiteral;
-                Expression::Float(match literal.landing() {
+                Expression::Float(match literal.landing().or(expected_float) {
                     Some(FloatFormat::F32) => PackageReviewFloatLiteral::F32(literal.f32_bits()),
                     Some(FloatFormat::F64) => {
                         PackageReviewFloatLiteral::F64(literal.landed_f64().to_bits())
@@ -547,12 +655,16 @@ impl PolicySource<'_> {
                 } else {
                     None
                 };
+                let cast_expected_float = matches!(cast.form, CastForm::Value)
+                    .then(|| self.expected_float_format(cast.target_type))
+                    .flatten();
                 Expression::Cast {
-                    value: Box::new(self.scoped_expression_in(
+                    value: Box::new(self.scoped_expression_with_expected(
                         cast.value,
                         scope,
                         match_subjects,
                         depth + 1,
+                        cast_expected_float,
                     )?),
                     target: self.declared_type(scope.owner, target)?,
                     arithmetic_domain: review_arithmetic_domain(cast.domain),
@@ -785,6 +897,7 @@ impl PolicySource<'_> {
                     ));
                 }
                 let mut static_arguments = Vec::new();
+                let mut call_selected = None;
                 let target = if let Some(function) = source
                     .symbols
                     .builtin_function_for_symbol(call.target_symbol)
@@ -818,14 +931,17 @@ impl PolicySource<'_> {
                 } else {
                     // A written call names its target, and the binding must
                     // be that exact selection. An operator has no written
-                    // name: operator selection chose the applied copy, which
-                    // is the call's target.
+                    // name: operator selection chose the target directly (or,
+                    // for a generic operator, the applied copy).
                     let selected = match call.authored_call_binding.as_ref() {
                         Some(binding)
                             if binding.selected == call.target_symbol
                                 && binding.original == binding.selected =>
                         {
                             binding.selected
+                        }
+                        None if self.checked_operator_call_target(call).is_some() => {
+                            call.target_symbol
                         }
                         None if applied_types.is_some()
                             && source
@@ -837,9 +953,7 @@ impl PolicySource<'_> {
                             call.target_symbol
                         }
                         _ => {
-                            return Err(unavailable(
-                                "the checked named target of a contract call",
-                            ));
+                            return Err(unavailable("the checked named target of a contract call"));
                         }
                     };
                     // For an applied generic, the selected symbol is the copy
@@ -908,6 +1022,7 @@ impl PolicySource<'_> {
                     if !retained {
                         return Err(unavailable("a complete public contract-call signature"));
                     }
+                    call_selected = Some(selected);
                     PackageReviewContractCallTarget::Nominal(nominal)
                 };
                 let receiver = call
@@ -922,7 +1037,18 @@ impl PolicySource<'_> {
                     .expression_table
                     .expression_handles(call.arguments)
                     .iter()
-                    .map(|a| self.scoped_expression_in(*a, scope, match_subjects, depth + 1))
+                    .enumerate()
+                    .map(|(index, a)| {
+                        let expected = call_selected
+                            .and_then(|sel| self.call_argument_expected_float(sel, index));
+                        self.scoped_expression_with_expected(
+                            *a,
+                            scope,
+                            match_subjects,
+                            depth + 1,
+                            expected,
+                        )
+                    })
                     .collect::<Result<_, _>>()?;
                 Expression::Call {
                     receiver,

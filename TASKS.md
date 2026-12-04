@@ -72,8 +72,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **LOWERED-CHECKER-SECTOR-UNREACHED-REFUSALS.** The reader, the checker and shared semantics hold 2,433 "not supported" refusal sites in non-test code: 2,008 in stage 05 (1,854 in `read/`, mostly `Unserved::<Family>("…")`), 300 in stage 06 (213 in `storage/`) and 120 in `psi/semantics`. No sample reaches 2,316 of them. For each module, either write a valid sample that reaches the construct and make the checker judge it, or delete the site because the construct can no longer arrive there. Start with stage 06 `storage/` (208 unreached) and stage 05 `read/typing/` and `read/invocations/`.
 
-- **LOWERED-CHECKER-SECTOR-APP-PROGRAMS.** Four application projects outside `facts/`, `probes/` and `scientific/` still need work.
-  - [print_number](samples/cli/basics/print_number): "cannot prove the value of this cast is in the domain it adds" for a `[u8; N]` cast into `Utf8` (and `Ascii`).
+- **LOWERED-CHECKER-SECTOR-APP-PROGRAMS.** Three application projects outside `facts/`, `probes/` and `scientific/` still need work.
   - [cellular_automaton](samples/cli/simulation/cellular_automaton): "this call has no visible declaration in its source scope" for the record application of `Main` (35 sites), then "contract recursive clause call without decreasing concrete operands" in `cell_is_bit`.
   - [borrowed_partition_support](samples/cli/support/fact_dependencies/borrowed_partition_support): "transferring conserved content cannot also introduce it" (**SAMPLE-SECTOR-CONTENT-CUSTODY**).
   - [Hollow](samples/gui/dungeon_crawler): the gate's report cut its diagnostic off after the unreachable-branch warnings; rerun it with `mbx xtask sample-gate --source-only --filter samples/gui/dungeon_crawler` and read the error.
@@ -265,7 +264,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 18 samples: "storage is changed while a conflicting reference remains live (conflicting loans)". Families: `match_loan_last_use` 14, `reference_arrival_handoff` 2, `case_match_payload_loan` 1, `stamped_message_dispatch` 1.
   - 21 samples: "machine … has an uncovered Trap crash; publish a same-cause … route whose guard covers this site". Families: `build_target_provider` 9, `disk_collision_lab` 5, `returned_write_destination` 4, `mold_front_vent_analysis` 2, `inferred_record_equation_call` 1.
   - 20 samples: "root grant subject … must name one visible provider or admitted machine declaration". Families: `progress_selector` 9, `selected_value_application` 8, `write_only_reference_store` 1, `sealed_requirement_member` 1, `selected_crash_formal` 1.
-  - 19 samples: "cannot prove requires clause N of the called machine". Families: `ieee_guard_i32_from_f64` 11, `stored_exclusive_byte_view` 1, `stored_shared_byte_view_element_lend` 1, `signed_64bit_shift_right_arithmetic_bound` 1, `signed_64bit_wrapping_subtraction_bound` 1, `signed_8bit_exact_subtraction_bound` 1, and 3 more.
+  - 8 samples: "cannot prove requires clause N of the called machine". Families: `stored_exclusive_byte_view` 1, `stored_shared_byte_view_element_lend` 1, `signed_64bit_shift_right_arithmetic_bound` 1, `signed_64bit_wrapping_subtraction_bound` 1, `signed_8bit_exact_subtraction_bound` 1, and 3 more.
   - 6 samples: "storage is observed outside its live exclusive reference (conflicting loans)". Families: `match_computed_root` 4, `selected_window_replacement` 1, `spatial_sensor_deployment` 1.
   - 14 samples: "not supported yet: termination promise invokes a callable without a termination guarantee: machine … guarantees termination but calls a boundary servi". Families: `alarm_probe` 1, `alarm_probe2` 1, `array_index_from_call` 1, `direction_command` 1, `dual_accumulator_recursion` 1, `multi_value_calls` 1, and 8 more.
   - 13 samples: "no … declaration accepts collection … and index …; a qualified index requires an exactly matching parameter or an explicit domain cast". Families: `div_result_loop` 1, `bounded_sequence_alignment` 1, `crossover_experiment_design` 1, `ecological_rarefaction` 1, `invalid_regularized_deconvolution` 1, `layered_toolpath_coverage` 1, and 7 more.
@@ -279,10 +278,10 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 10 samples: "not supported yet: cannot prove the entry requirement of assembly block … from the incoming register state". Families: `checked_asm_add_carry` 5, `checked_asm_flag_snapshot` 5.
   - 10 samples: "not supported yet: machine generic machine read without arguments: …". Families: `indexed_recoverable_replacement_window` 9, `selector_once` 1.
   - 10 samples: "runtime value … cannot be bound to … in a static-only application". Families: `selected_value_application` 8, `runtime_count_index` 2.
-  - 10 samples: "target … has no unique checked entry contract". Families: `ieee_guard_i32_from_f64` 6, `linear_ack_arms` 1, `exact_contingency_inference` 1, `layered_particle_settling` 1, `voice_period_tracking` 1.
+  - 4 samples: "target … has no unique checked entry contract". Families: `linear_ack_arms` 1, `exact_contingency_inference` 1, `layered_particle_settling` 1, `voice_period_tracking` 1.
   - 10 samples: "this value has scalar carrier … but the machine's result requires …: there is no implicit scalar conversion at a receiving type". Families: `nested_machine_invocation` 9, `w100` 1.
   - 10 samples: "this value has scalar carrier … but the parameter it is passed for requires …: there is no implicit scalar conversion at a receiving type". Families: `generic_requirement_statement_call` 9, `gene_set_enrichment_audit` 1.
-  - 9 samples: "cannot prove the value of this cast is in the domain it adds". Families: `fixed_layout_bit_observation` 8, `print_number` 1.
+  - 8 samples: "cannot prove the value of this cast is in the domain it adds". Families: `fixed_layout_bit_observation` 8.
   - 9 samples: "not supported yet: call qualified or receiver call; the check". Families: `representation_conversion` 9.
   - 9 samples: "not supported yet: declaration a selected static callback exceeds its authored reach bound". Families: `static_callback_reach` 9.
   - 9 samples: "this expression has no visible value declaration in its source scope: an unknown name is an error wherever it appears". Families: `checked_asm_rank_decrease` 9.
@@ -295,7 +294,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 8 samples: "source declaration-selection admission: selected local binding is outside its actual lexical context; lexical owner (\…, Handle { arena_index: N, gene". Families: `runtime_count_index` 8.
   - 6 samples: "this value's type carries no domain and the local it initializes declares …: a type gains or loses a domain only through a cast that names the domain ". Families: `opaque_closed_carrier_exchange` 2, `selected_provider_issuance` 2, `derived_content_partition` 2.
   - 9 samples: "native syscall binding for … requires a calling policy with target SupervisorCall entry control". Families: `nominal_loan_backing_cleanup` 8, `progress_provider` 1.
-  - 7 samples: "no direct product dependency named … supplies …". Families: `recorded_build_role` 7.
   - 7 samples: "not supported yet: expression storage view differs from its retained reference type". Families: `non_owning_reference_erasure` 7.
   - 7 samples: "this value's type carries no domain and the field it initializes declares …: a type gains or loses a domain only through a cast that names the domain ". Families: `foreign_nested_record_backing` 2, `foreign_retained_shared_borrow` 2, `foreign_retained_mutable_borrow` 1, `indexed_account_post` 1, `transmission_line_reflections` 1.
   - 6 samples: "cannot prove ensures contract for exit ...". Families: `target_layout_derived_constant` 2, `operand_schedule` 1, `profile_slot_index` 1, `quantizer_reconstruction_bound` 1, `sibling_dep_queries` 1.

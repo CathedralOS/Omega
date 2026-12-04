@@ -82,3 +82,43 @@ fn review_retains_a_core_policy_comparison_in_a_public_contract() {
         }
     }
 }
+
+/// Floating-point comparisons such as `value == value && value >= 0.0 && value < 1000000000.0`
+/// resolve to non-generic public operator machines in the bundled float library and carry
+/// unsuffixed floating literals whose width comes from the operator's `f64` parameter.
+/// Package review retains both the checked operator target and the parameter-landed literal width,
+/// while still refusing a private helper called in a public contract.
+#[test]
+fn review_retains_float_comparisons_with_unsuffixed_literals_in_public_contracts() {
+    let build = r#"machine build(plan: @mutable BuildPlan) { plan.product = BuildProduct::Package { name: "floats" }; }"#;
+    let public_float = "use {omega}/language/core/float_operations.omg;
+        public machine bounded(value: f64) -> i32
+        requires value == value && value >= 0.0 && value < 1000000000.0
+        { |float_operations|::I32::from_f64(value) }";
+    let private_helper = "machine hidden(value: f64) -> bool { value >= 0.0 }
+        public machine bounded(value: f64) -> f64
+        requires hidden(value)
+        { value }";
+    for (api, expected) in [(public_float, true), (private_helper, false)] {
+        let (accepted, diagnostic) = project::check(
+            "review-contract-float-comparison",
+            &[("build.omg", build), ("float_api.omg", api)],
+            &[
+                "packages",
+                "update",
+                "--offline",
+                "--target",
+                "uefi_x86_64",
+                "--project",
+                ".",
+            ],
+        );
+        assert_eq!(accepted, expected, "{diagnostic}");
+        if !expected {
+            assert!(
+                diagnostic.contains("a complete public contract-call signature"),
+                "{diagnostic}"
+            );
+        }
+    }
+}
