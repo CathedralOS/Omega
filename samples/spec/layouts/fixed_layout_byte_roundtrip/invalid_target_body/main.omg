@@ -27,7 +27,7 @@ machine initialize(backing: @mutable [u64; 7], payload: u64) {
     view.last = 9u16;
 }
 machine copy_bytes(source: @[u8; 40], destination: @mutable [u8; 40]) {
-    destination = $source;
+    $destination = $source;
 }
 boundary trait SelectedDecode {
     machine decode<'backing>(backing: @'backing mutable [u64; 7]) -> |option|::Optional<Decoded<'backing>> reaches none;
@@ -39,7 +39,7 @@ X86Decode satisfies SelectedDecode {
         // The scalar field itself admits every bit pattern. Its comparison must
         // establish the whole payload predicate before a valid view can escape.
         transition true {
-            true -> |option|::Optional::Some { value: Decoded { value: @view } },
+            true -> |option|::Optional::Some { value: Decoded { value: @$view } },
             false -> |option|::Optional::None
         }
     }
@@ -51,7 +51,7 @@ ArmDecode satisfies SelectedDecode {
         // The scalar field itself admits every bit pattern. Its comparison must
         // establish the whole payload predicate before a valid view can escape.
         transition true {
-            true -> |option|::Optional::Some { value: Decoded { value: @view } },
+            true -> |option|::Optional::Some { value: Decoded { value: @$view } },
             false -> |option|::Optional::None
         }
     }
@@ -64,6 +64,14 @@ machine consume(value: @|layout|::LayoutStorage<Payload, Spread>) -> u64 {
         false -> 0u64
     }
 }
+machine observe_payload<'backing>(backing: @'backing mutable [u64; 7]) -> u64 {
+    let saved: |option|::Optional<Decoded<'backing>> = SelectedDecode::decode(backing);
+    let holder: Saved<'backing> = Saved { value: saved };
+    match holder.value {
+        |option|::Optional::Some { value as decoded } -> consume(decoded.value),
+        |option|::Optional::None -> 0u64
+    }
+}
 machine roundtrip(payload: u64) -> u64 crashes? Trap {
     // Every word, including both padding regions, is initialized. Only the
     // five interior words belong to the representation footprint.
@@ -73,12 +81,7 @@ machine roundtrip(payload: u64) -> u64 crashes? Trap {
     let bytes: @[u8; 40] = @source[1..6] as @[u8; 40];
     let output: @mutable [u8; 40] = @mutable destination[1..6] as @mutable [u8; 40];
     copy_bytes(bytes, output);
-    let saved: |option|::Optional<Decoded> = SelectedDecode::decode(@mutable destination);
-    let holder: Saved = Saved { value: saved };
-    let observed: u64 = match holder.value {
-        |option|::Optional::Some { value as decoded } -> consume(decoded.value),
-        |option|::Optional::None -> 0u64
-    };
+    let observed: u64 = observe_payload(@mutable destination);
     transition source[0] == 17u64 && source[6] == 53u64 && destination[0] == 29u64 && destination[6] == 71u64 {
         true -> done(observed),
         false -> bad()
