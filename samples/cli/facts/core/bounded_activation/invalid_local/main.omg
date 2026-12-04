@@ -14,30 +14,27 @@ machine write_read(bytes: @mutable [u8]) -> u8 {
 }
 
 machine main() crashes? Trap {
-    transition |activation|::Activation::try_claim::<8>(3) {
-        |activation|::ActivationClaimAttempt::Established { claim } -> established(claim),
-        |activation|::ActivationClaimAttempt::Rejected -> bad()
-    }
-    machine established(claim: |activation|::ActivationClaim) {
-        let mutable live: |activation|::ActivationClaim = claim;
-        let bytes: @mutable [u8] = |activation|::ActivationClaim::bytes(@mutable live);
-        let observed: u8 = write_read(bytes);
-        |activation|::ActivationClaim::release(live);
-        let length: u64 = bytes.length;
-        transition length == 3 && observed == 37u8 {
-            true -> over_bound(),
-            false -> bad()
+    let observed: u8 = match |activation|::Activation::try_claim::<8>(3) {
+        |activation|::ActivationClaimAttempt::Established { claim } -> {
+            let mutable live: |activation|::ActivationClaim = claim;
+            let bytes: @mutable [u8] = |activation|::ActivationClaim::bytes(@mutable live);
+            let value: u8 = write_read(bytes);
+            |activation|::ActivationClaim::release(live);
+            let length: u64 = bytes.length;
+            match length == 3 { true -> value, false -> 0u8 }
+        },
+        |activation|::ActivationClaimAttempt::Rejected -> 0u8
+    };
+    let rejected: bool = match |activation|::Activation::try_claim::<8>(9) {
+        |activation|::ActivationClaimAttempt::Rejected -> true,
+        |activation|::ActivationClaimAttempt::Established { claim } -> {
+            |activation|::ActivationClaim::release(claim);
+            false
         }
-    }
-    machine over_bound() {
-        transition |activation|::Activation::try_claim::<8>(9) {
-            |activation|::ActivationClaimAttempt::Rejected -> done(),
-            |activation|::ActivationClaimAttempt::Established { claim } -> unexpectedly_established(claim)
-        }
-    }
-    machine unexpectedly_established(claim: |activation|::ActivationClaim) {
-        |activation|::ActivationClaim::release(claim);
-        crash Trap;
+    };
+    transition observed == 37u8 && rejected {
+        true -> done(),
+        false -> bad()
     }
     machine done() {}
     machine bad() crashes Trap { crash Trap; }
