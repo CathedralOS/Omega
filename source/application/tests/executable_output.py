@@ -75,7 +75,14 @@ def main():
         )
         psi = root / "program.psi"
         assert psi.read_bytes().startswith(b"PSITERM") and mode(psi) & 0o111 == 0
+        occupied = root / "existing-directory"
+        occupied.mkdir()
         for name in ("direct", "stream"):
+            refused = subprocess.run(
+                [compiler, "build", "--target", "linux_x86_64", "-o", occupied.name, name + "/build.omg"],
+                cwd=root, capture_output=True, timeout=60,
+            )
+            assert refused.returncode == 1 and occupied.is_dir(), refused
             out = root / (name + ".partial")
             result = subprocess.run(
                 [compiler, "build", "--target", "linux_x86_64", "-o", out.name, name + "/build.omg"],
