@@ -125,10 +125,9 @@ pub(in crate::encoding::encode) fn trait_shape(
                 requirement.admitted_same_stack_bytes,
             )?;
             encoder.field("returned_borrow_origins", |encoder| {
-                encoder.sequence(
-                    &requirement.returned_borrow_origins,
-                    encode_returned_borrow_origin,
-                )
+                encoder.sequence(&requirement.returned_borrow_origins, |encoder, origin| {
+                    encode_returned_borrow_origin(encoder, origin, baseline_schema)
+                })
             })?;
             encoder.field("parameter_qualification_preconditions", |encoder| {
                 encoder.sequence(
@@ -154,8 +153,10 @@ pub(in crate::encoding::encode) fn trait_shape(
 fn encode_returned_borrow_origin(
     encoder: &mut Encoder,
     origin: &crate::record::PackageReviewReturnedBorrowOrigin,
+    version: u16,
 ) -> Result<(), PackageReviewEncodingError> {
     use crate::record::PackageReviewBorrowOrigin;
+    use terminal_psi::{BoundaryLifetimeDependency, StructuralAccess};
     match &origin.origin {
         PackageReviewBorrowOrigin::Parameter { index } => {
             encoder.tag_field("origin", "parameter", 1)?;
@@ -164,6 +165,77 @@ fn encode_returned_borrow_origin(
         PackageReviewBorrowOrigin::Invocation { carrier } => {
             encoder.tag_field("origin", "invocation", 2)?;
             encoder.field_by("carrier", carrier, encode_type_identity)
+        }
+        PackageReviewBorrowOrigin::Projected(group) => {
+            if version < crate::encoding::BASELINE_WITH_PROJECTED_BORROWS {
+                return Err(PackageReviewEncodingError::new(
+                    "projected returned borrow requires a newer policy version",
+                ));
+            }
+            encoder.tag_field("origin", "projected", 3)?;
+            encoder.sequence_field("inputs", &group.inputs, |encoder, input| {
+                let (index, access) = match input {
+                    BoundaryLifetimeDependency::Referent {
+                        argument_index,
+                        access,
+                    } => {
+                        encoder.tag_field("input", "referent", 0)?;
+                        (argument_index, access)
+                    }
+                    BoundaryLifetimeDependency::Stored {
+                        argument_index,
+                        path,
+                        access,
+                    } => {
+                        encoder.tag_field("input", "stored", 1)?;
+                        encoder.sequence_field("path", path, encode_lifetime_member)?;
+                        (argument_index, access)
+                    }
+                };
+                encoder.u32_field("parameter_index", *index)?;
+                let (name, tag) = match access {
+                    StructuralAccess::SharedBorrow => ("shared", 0),
+                    StructuralAccess::MutableBorrow => ("mutable", 1),
+                    StructuralAccess::WriteOnlyBorrow => ("write_only", 2),
+                    StructuralAccess::Owned => {
+                        return Err(PackageReviewEncodingError::new(
+                            "returned borrow has owned access",
+                        ));
+                    }
+                };
+                encoder.tag_field("access", name, tag)
+            })?;
+            encoder.sequence_field("results", &group.results, |encoder, path| {
+                encoder.sequence(path, encode_lifetime_member)
+            })
+        }
+    }
+}
+
+fn encode_lifetime_member(
+    encoder: &mut Encoder,
+    member: &terminal_psi::LifetimeMember,
+) -> Result<(), PackageReviewEncodingError> {
+    use terminal_psi::LifetimeMember::*;
+    match member {
+        Field(name) | Case(name) => {
+            match member {
+                Field(_) => encoder.tag("field", 0),
+                _ => encoder.tag("case", 1),
+            }
+            encoder.field("name", |encoder| encoder.string(name))
+        }
+        AllElements => {
+            encoder.tag("all_elements", 2);
+            Ok(())
+        }
+        Referent => {
+            encoder.tag("referent", 3);
+            Ok(())
+        }
+        FixedIndex(index) => {
+            encoder.tag("fixed_index", 4);
+            encoder.u64_field("index", *index)
         }
     }
 }

@@ -29,6 +29,7 @@ pub struct PackageReviewReturnedBorrowOrigin {
 pub enum PackageReviewBorrowOrigin {
     Parameter { index: u32 },
     Invocation { carrier: PackageReviewTypeIdentity },
+    Projected(terminal_psi::DeclaredResultLifetime<terminal_psi::LifetimeMember>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -38,17 +39,52 @@ pub struct PackageReviewParameterQualification {
 }
 
 impl PackageReviewReturnedBorrowOrigin {
+    pub fn from_lifetimes(
+        groups: &[terminal_psi::DeclaredResultLifetime<terminal_psi::LifetimeMember>],
+    ) -> Vec<Self> {
+        use terminal_psi::BoundaryLifetimeDependency::{Referent, Stored};
+        let mut origins = Vec::new();
+        for group in groups {
+            // Whole-parameter returns have an existing canonical encoding.
+            if group.results.len() == 1
+                && group.results[0].is_empty()
+                && group.inputs.iter().all(|input| match input {
+                    Referent { .. } => true,
+                    Stored { path, .. } => path.is_empty(),
+                })
+            {
+                for input in &group.inputs {
+                    let (Referent { argument_index, .. } | Stored { argument_index, .. }) = input;
+                    origins.push(Self {
+                        origin: PackageReviewBorrowOrigin::Parameter {
+                            index: *argument_index,
+                        },
+                    });
+                }
+            } else {
+                origins.push(Self {
+                    origin: PackageReviewBorrowOrigin::Projected(group.clone()),
+                });
+            }
+        }
+        origins.sort_unstable();
+        origins.dedup();
+        origins
+    }
+
     pub fn parameter_index(&self) -> Option<u32> {
         match self.origin {
             PackageReviewBorrowOrigin::Parameter { index } => Some(index),
-            PackageReviewBorrowOrigin::Invocation { .. } => None,
+            PackageReviewBorrowOrigin::Invocation { .. }
+            | PackageReviewBorrowOrigin::Projected(_) => None,
         }
     }
 
     pub fn invocation_carrier(&self) -> Option<&PackageReviewTypeIdentity> {
         match &self.origin {
             PackageReviewBorrowOrigin::Invocation { carrier } => Some(carrier),
-            PackageReviewBorrowOrigin::Parameter { .. } => None,
+            PackageReviewBorrowOrigin::Parameter { .. }
+            | PackageReviewBorrowOrigin::Projected(_) => None,
         }
     }
 }

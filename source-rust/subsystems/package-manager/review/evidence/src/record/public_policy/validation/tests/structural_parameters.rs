@@ -132,6 +132,60 @@ fn saved_traits_check_indices_against_structural_parameters() {
 }
 
 #[test]
+fn projected_returned_borrows_round_trip_and_distinguish_sibling_paths() {
+    use terminal_psi::{
+        BoundaryLifetimeDependency, DeclaredResultLifetime, LifetimeMember::*, StructuralAccess,
+    };
+    let make = |index, field: &str| {
+        let mut policy = policy(Some(vec![1, 3]));
+        policy.public_api.traits[0].requirements[0]
+            .returned_borrow_origins
+            .push(PackageReviewReturnedBorrowOrigin {
+                origin: PackageReviewBorrowOrigin::Projected(DeclaredResultLifetime {
+                    inputs: vec![BoundaryLifetimeDependency::Stored {
+                        argument_index: index,
+                        access: StructuralAccess::SharedBorrow,
+                        path: vec![Field("entries".into()), AllElements, Field(field.into())],
+                    }],
+                    results: vec![vec![Case("some".into()), Field("view".into())]],
+                }),
+            });
+        policy
+    };
+    let first = make(1, "first");
+    assert_eq!(recover(&first), Ok(first.clone()));
+    let text = first.canonical_text().unwrap();
+    assert_eq!(
+        PackagePolicyBaseline::recover_text_with_usage(&text, Default::default())
+            .unwrap()
+            .0,
+        first
+    );
+    assert_ne!(
+        first
+            .canonical_rows_with_limits(Default::default())
+            .unwrap()
+            .0,
+        make(1, "second")
+            .canonical_rows_with_limits(Default::default())
+            .unwrap()
+            .0
+    );
+    assert_eq!(
+        recover(&make(2, "first")),
+        Err(PackagePolicyRecoveryError::InvalidValue)
+    );
+    let mut legacy = first;
+    legacy.schema_version = crate::encoding::BASELINE_WITH_DOMAIN_USES;
+    assert!(legacy.canonical_bytes().is_err());
+    legacy.public_api.traits[0].requirements[0]
+        .returned_borrow_origins
+        .clear();
+    add_borrow(&mut legacy, 1);
+    assert_eq!(recover(&legacy), Ok(legacy.clone()));
+}
+
+#[test]
 fn saved_structural_positions_are_unique_ordered_source_parameters() {
     for positions in [vec![1, 1], vec![3, 1], vec![1, 4]] {
         assert_eq!(
