@@ -185,6 +185,7 @@ pub(in super::super) fn admit_product_policy(
         activation,
         request.declared,
         request.executed,
+        &providers,
     )?;
     let exclusions = super::behavior_exclusions::admit(
         typed,
