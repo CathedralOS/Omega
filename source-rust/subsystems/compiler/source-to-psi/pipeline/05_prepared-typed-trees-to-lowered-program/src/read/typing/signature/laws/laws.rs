@@ -103,7 +103,11 @@ impl<'p> Converter<'p, '_> {
         if goals.is_empty() {
             return Ok(Vec::new());
         }
+        let claim = program.is_admission_claim(program.machine_symbol(id)?);
         let proof = match template.filter(|template| !template.lowered) {
+            // An admission claim is accepted, not proved: its statement stays
+            // an assumption (contracts.md, "Axioms and receiving policy").
+            _ if claim => LawProof::Assumed,
             // A machine generic over machines argues by its citations
             // alone, read as terms with its contract.
             Some(template) => {
