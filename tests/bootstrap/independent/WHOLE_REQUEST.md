@@ -76,13 +76,21 @@ input and can publish a generated module larger than 4 MiB.
 
 ## Construction progress
 
-At `789a7dab71c`, the seed-built Epsilon constructor read the complete
-256-file construction application as a v1 source set. Its 2,106,243-byte
-request has SHA-256
-`66964065c58c771db3046c807f4fe509ccb796ba30b223ecae84536fdd5f2f06`.
-It returned Incomplete at canonical source byte 1,387,704, the semicolon in
-`requires Kind == [Element; N]` at `core/CompactBinary/compact_binary.omg:666`.
-That run produced zero tape bytes. A self-rebuild requires the successive
+The seed-built Epsilon constructor has replayed this same 256-file v1
+construction application at successive revisions. The 2,106,243-byte request
+has SHA-256 `66964065c58c771db3046c807f4fe509ccb796ba30b223ecae84536fdd5f2f06`.
+Each row is the first Incomplete result on the complete request.
+
+| Constructor revision | Packed source byte | Source location |
+| --- | ---: | --- |
+| `789a7dab71c` | 1,387,704 | `core/CompactBinary/compact_binary.omg:666`, the length separator in a fixed-array type operand |
+| `2c6ea4bf4bd` | 1,395,607 | `core/CompactBinary/compact_binary.omg:813`, an applied static operand |
+| `e4cee53018c` | 1,403,044 | `core/CompactBinary/compact_binary.omg:963`, a type equality |
+| `b03651b9e14` | 1,411,421 | `core/access/access.omg:201`, the binder list on `view` |
+| `b59a9441fde` | 1,411,861 | `core/access/access.omg:209`, the intersection in `Granted & Resident<P, Source>` |
+| Epsilon source closure `a8e289da6ebe` | 1,412,570 | `core/access/access.omg:222`, the member selection after `ResourceProfileSupply::<Role>` |
+
+These runs produced zero tape bytes. A self-rebuild requires the successive
 compiler executions described below.
 
 The same bootstrap chain already builds the production kernel typechecker,

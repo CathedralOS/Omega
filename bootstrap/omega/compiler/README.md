@@ -135,10 +135,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,714,594 bytes with SHA-256
-`81b83df9f27ebc5b31736188293ed823f03c8b2a8f2aff9a9d99f31c4700f814`.
-The manifest itself is 9,874 bytes, SHA-256
-`423d2811cbeb93280b288dbf0f4d587537ccda69c4d5cd99f736578a7c5d283b`;
+The manifest materializes 1,721,151 bytes with SHA-256
+`a8e289da6ebeaf0106fd7109477cd417544ea105edd62d9573afff1c0d4e5de7`.
+The manifest itself is 10,563 bytes, SHA-256
+`1f497b6b39eb3e40d8624bf2355d4768d7c7137daa65dd12119b0cb2707782fa`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -1005,6 +1005,11 @@ belongs to its named constructor. Both closers in `>>` keep their own positions
 in type syntax. Generic layout and substitution still require resolution.
 [Type syntax tests](../../../tests/bootstrap/interpreted/omega-parser/main.epsilon)
 
+A qualified type owns its carrier and the domain terms selected by the author,
+in order. In `Extent in Granted & Resident<P, Source>` the second term retains
+both static arguments. Scalar and array checking select a built-in numeric
+policy only when it is the entire qualification and has no arguments.
+
 A bodyless boundary machine retains its ordered lifetime, type and static
 parameters on the same owned signature as an ordinary machine. Selecting the
 native process-exit primitive requires a concrete signature.
@@ -1398,12 +1403,11 @@ uses the same nested type context as an application argument. Each reference
 keeps its own access and lifetime, including both levels of an argument vector
 written as `@[@[u8]]`.
 Compact kind/index ledgers reach the use/data/machine rows and field/case child
-spans instead of duplicating coordinates. Qualified, indexed, intersected,
-combined, exclusive, expression-bound, or multiple constraints; constrained
-slice elements, the `Slice<T>` spelling, generic type arguments, rich array elements or
-lengths; numbered identities;
-field relevance; other public roots; and every other unimplemented valid form
-stop as implementation-incomplete rather than becoming false Omega rejections.
+spans instead of duplicating coordinates. The checker reports incomplete for indexed or intersected
+domains, combined or exclusive constraints, and expression-bound constraints.
+Other pending forms include constrained slice elements, the `Slice<T>`
+spelling, rich array elements and lengths, numbered identities and field
+relevance.
 
 The provisional backing tables hold 4,096 root/use/data/machine/state rows and
 16,384 path-member/data-member/direct-field/payload-field/case/machine-parameter/
