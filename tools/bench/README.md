@@ -162,7 +162,7 @@ target/release/omega run --psi-work-budget 100000000 \
   - When `omega_lexer` runs and `/tools/rust_lexer` is bound, times Rust `Psi 00` on the exact same frozen `compiler_snapshot` bytes and reports the exact MiB/s parity ratio.
   - Writes `# omega-runtime-bench-results/1` TSV when `--out` is supplied.
 - `runtime-diff </out/baseline.tsv> </out/candidate.tsv>`
-  - Compares two `# omega-runtime-bench-results/1` files kernel-by-kernel (`dKernel%`, `dRate%`, `dBin%`), failing closed (`CHECKSUM/FAIL`, exit 1) if any checksum or pass status changed.
+  - Compares two `# omega-runtime-bench-results/1` files kernel-by-kernel (`dKernel%`, `dRate%`, `dBin%`). Comparisons require matching iterations, work units, work kind, and token count (DIFFERENT WORK, exit 1). A changed checksum or failed run reports CHECKSUM/FAIL and exits 1.
 
 ## Frozen `suite/v1` roster (compiler throughput)
 
