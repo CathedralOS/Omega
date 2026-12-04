@@ -1784,6 +1784,7 @@ fn a_result_summary_states_the_cast_of_a_computed_value() {
             verdict => panic!("offset {offset}: {verdict:?}"),
         }
     }
+}
 
 #[test]
 fn a_nested_state_receives_the_case_its_sum_input_holds() {
