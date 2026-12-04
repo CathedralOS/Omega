@@ -203,8 +203,9 @@ impl TerminalEffectHandler for CIntegerWordImport {
         byte_buffers: &mut [TerminalBoundaryByteBuffer],
         storage: &mut [TerminalBoundaryStorageBuffer],
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
-        let invalid =
-            super::super::refusal("C int function arguments do not match the expected integer signature");
+        let invalid = super::super::refusal(
+            "C int function arguments do not match the expected integer signature",
+        );
         let call = super::super::call_operands(effect, invalid)?;
         if *call.result != self.signature.result || !byte_buffers.is_empty() {
             return Err(invalid());
@@ -333,7 +334,10 @@ mod tests {
             let matched = |library: &[u8], export: &[u8]| {
                 matches_locator(&pe_binding(profile, library, export)).unwrap()
             };
-            assert_eq!(matched(b"msvcrt.dll", b"abs"), Some(CIntegerWordFunction::Abs));
+            assert_eq!(
+                matched(b"msvcrt.dll", b"abs"),
+                Some(CIntegerWordFunction::Abs)
+            );
             assert_eq!(
                 matched(b"msvcrt.dll", b"toupper"),
                 Some(CIntegerWordFunction::ToUpper)

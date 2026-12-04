@@ -63,8 +63,8 @@ mod windows_gui;
 
 use io::{buffered_output, descriptor_io, descriptor_mode, network_address};
 use numerics::{
-    affine_transform, c_integer_word, c_string_length, integer_division, integer_parsing, native_word,
-    scalar_codec, scalar_record,
+    affine_transform, c_integer_word, c_string_length, integer_division, integer_parsing,
+    native_word, scalar_codec, scalar_record,
 };
 use storage::{allocation, borrowed_storage};
 
