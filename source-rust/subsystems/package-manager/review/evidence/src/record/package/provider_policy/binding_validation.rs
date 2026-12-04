@@ -81,7 +81,7 @@ impl PackagePolicyProviderBinding {
             }
             Self::Syscall { number, evaluated } => {
                 if u32::try_from(*number).is_err() {
-                    return Err("provider syscall number does not fit its carrier");
+                    return Err("provider syscall number does not fit its integer type");
                 }
                 if let Some(evaluated) = evaluated {
                     if evaluated.target != target.identity().as_str()
@@ -117,7 +117,9 @@ impl PackagePolicyProviderBinding {
             } => {
                 table_declaration.validate_resolved()?;
                 if table.is_empty() || field.is_empty() {
-                    return Err("provider table binding has an empty field coordinate");
+                    return Err(
+                        "internal compiler error: provider table binding has an empty field ID",
+                    );
                 }
                 match storage {
                     Ok(storage)
@@ -185,7 +187,7 @@ fn validate_locator(
     if supported {
         Ok(())
     } else {
-        Err("provider locator has an invalid target or byte coordinate")
+        Err("internal compiler error: provider locator has an invalid target or byte offset")
     }
 }
 

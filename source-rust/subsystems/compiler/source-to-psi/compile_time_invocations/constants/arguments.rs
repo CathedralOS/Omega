@@ -918,7 +918,7 @@ impl<'input> Arguments<'input> {
         };
         let literal = program
             .materialize_canonical_const_value(base_carrier, &value)
-            .ok_or("the evaluated argument does not have its declared carrier")?;
+            .ok_or("evaluated argument does not match its declared type")?;
         constant_arguments::settle_const_argument(program, job.argument, literal)?;
         if let TypeReferenceNode::ConstExpression(settled) =
             *program.type_reference_table.type_reference(job.argument)

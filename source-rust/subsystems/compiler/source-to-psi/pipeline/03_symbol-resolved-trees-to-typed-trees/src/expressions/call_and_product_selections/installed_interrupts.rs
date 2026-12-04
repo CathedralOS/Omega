@@ -109,7 +109,7 @@ pub(crate) fn lower_request(
         })?
         .map_err(|reason| {
             Diagnostic::error(format!(
-                "interrupt installation registrar declaration cannot be selected: {reason:?}"
+                "internal compiler error: cannot resolve interrupt registrar declaration: {reason:?}"
             ))
             .with_refusal_kind(TypingRefusalKind::InvalidInstalledInterrupt)
         })?;

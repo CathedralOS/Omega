@@ -39,7 +39,7 @@ pub(crate) fn land_owned_fixed_byte_literal(
     let actual = bytes.len();
     if actual != width {
         return Err(Diagnostic::error(format!(
-            "quoted byte literal has {actual} source byte(s), but owned fixed byte array `{}` requires exactly {width}; fixed-array literal copying neither truncates nor pads",
+            "byte literal has {actual} byte(s), but fixed array `{}` requires exactly {width}",
             program.display_type_reference(destination),
         ))
         .with_refusal_kind(diagnostics::TypingRefusalKind::InvalidByteArrayLiteral));

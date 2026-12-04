@@ -435,7 +435,7 @@ pub fn capture_package_intents(
             Ok(CapturedNativeIntent {
                 declaration: u32::try_from(index).map_err(|_| {
                     vec![
-                        Diagnostic::error("native formation roster exceeds its coordinate")
+                        Diagnostic::error("internal compiler error: native binding list exceeds its expected index")
                             .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
                     ]
                 })?,
@@ -584,7 +584,7 @@ pub fn collect_captured(
         {
             return Err(refuse(
                 DriverRefusalKind::CapturedNativeIdentityMismatch,
-                "changed its retained complete requirement identity",
+                "changed its saved requirement ID",
             ));
         }
         resolved.push(Some((subject, requirement, application)));

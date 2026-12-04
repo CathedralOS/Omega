@@ -356,7 +356,7 @@ pub(in crate::declarations::generic_data) fn syntax_type_identity(
                     }
                     _ => {
                         return Err(
-                           "structured const parameter types must be a canonical scalar, fixed array, or declared data value"
+                           "const parameter type must be a scalar, fixed array, or declared data type"
                                .to_owned(),
                        );
                     }
@@ -364,9 +364,9 @@ pub(in crate::declarations::generic_data) fn syntax_type_identity(
             }
             _ => {
                 return Err(
-               "structured const parameter types must be a canonical scalar, fixed array, or declared data value"
-                   .to_owned(),
-           );
+                    "const parameter type must be a scalar, fixed array, or declared data type"
+                        .to_owned(),
+                );
             }
         },
     )

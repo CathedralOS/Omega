@@ -205,7 +205,7 @@ fn is_identifier_continue(byte: u8) -> bool {
     is_identifier_start(byte) | byte.is_ascii_digit()
 }
 
-const OUTSIDE_LEXICAL_PROFILE_MESSAGE: &str = "spelling is outside the current language profile";
+const OUTSIDE_LEXICAL_PROFILE_MESSAGE: &str = "token is not valid in Omega syntax";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LexError {
@@ -240,7 +240,7 @@ impl LexError {
         match self.location {
             Some((path, position)) => Diagnostic::error(format!(
                 "{}:{}:{}: {}",
-                path.display(),
+                diagnostics::display_diagnostic_path(&path),
                 position.line,
                 position.column,
                 self.message

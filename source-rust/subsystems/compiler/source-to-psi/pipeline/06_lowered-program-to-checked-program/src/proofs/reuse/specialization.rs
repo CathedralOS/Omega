@@ -314,10 +314,10 @@ impl Instantiation {
                 .get(mine)
                 .and_then(|row| row.scalar_type.as_integer())
             else {
-                return refuse("a width-dependent integer specializes to another carrier");
+                return refuse("width-dependent integer specializes to a different type");
             };
             if integer.sign() != actual.sign() || integer.carrier() != actual.carrier() {
-                return refuse("a width application changes the integer carrier or sign");
+                return refuse("width application changes the integer type or sign");
             }
             let Some(bits) = actual.bits() else {
                 return refuse("a width application is not closed before judgment");

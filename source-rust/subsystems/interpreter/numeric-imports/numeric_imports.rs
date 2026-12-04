@@ -73,7 +73,7 @@ impl NumericImport {
                 || !result.projected_qualifications.is_empty()
                 || signature.scalar_parameters != [ScalarType::IeeeFloat(realization.format)]
             {
-                return Err("classification result differs from its admitted sum contract");
+                return Err("numeric classification result does not match the expected sum type");
             }
             let terminal_psi::StructuralTypeShape::Sum { cases } = &declaration.shape else {
                 unreachable!("validated sum");
@@ -87,14 +87,14 @@ impl NumericImport {
             if !signature.result.scalar().is_some_and(|result| {
                 realization.signature_matches(&signature.scalar_parameters, result)
             }) {
-                return Err("numeric realization differs from its admitted scalar contract");
+                return Err("numeric operation does not match the expected scalar signature");
             }
             None
         };
         if signature.completion != BoundaryCompletion::NormalReturn
             || !signature.structural_parameters.is_empty()
         {
-            return Err("numeric realization differs from its admitted contract");
+            return Err("numeric operation does not match the expected signature");
         }
         Ok(Self {
             signature,

@@ -543,9 +543,9 @@ fn a_bare_qualified_comparison_does_not_become_a_builtin_comparison() {
     );
     assert_eq!(
         typing_error(&consumer(7, "handle != 0")),
-        "builtin operator `!=` takes unqualified operands only, but `handle` has type \
-         `i64 in Classified` and no operator `!=` is declared for it; remove the domain with a \
-         cast first, such as `(handle as -Classified)`"
+        "builtin operator `!=` requires unqualified operands, but `handle` has type \
+         `i64 in Classified` with no declared `!=`; strip the domain first, e.g. \
+         `(handle as -Classified)`"
     );
 }
 
@@ -573,9 +573,9 @@ machine entry() -> bool {{ farther(issue(8), issue(7)) }}
     );
     assert_eq!(
         typing_error(&source("left", "(right as -Classified)")),
-        "builtin operator `>` takes unqualified operands only, but `left` has type \
-         `i64 in Classified` and no operator `>` is declared for it; remove the domain with a \
-         cast first, such as `(left as -Classified)`"
+        "builtin operator `>` requires unqualified operands, but `left` has type \
+         `i64 in Classified` with no declared `>`; strip the domain first, e.g. \
+         `(left as -Classified)`"
     );
 }
 
@@ -644,7 +644,7 @@ machine entry(handle: i64 in Classified & Other) {{
     ));
     assert!(
         refused.starts_with(
-            "builtin operator `!=` takes unqualified operands only, but `handle as -Classified"
+            "builtin operator `!=` requires unqualified operands, but `handle as -Classified"
         ) && refused.contains("has type `i64 in Other`")
             && refused.ends_with("as -Other)`"),
         "{refused}"
@@ -879,9 +879,9 @@ machine entry() -> i64 {{ observe(issue(7)) }}
 
     assert_eq!(
         typing_error(&source("result == old(handle)", "handle as -Classified")),
-        "builtin operator `==` takes unqualified operands only, but `old(handle)` has type \
-         `i64 in Classified` and no operator `==` is declared for it; remove the domain with a \
-         cast first, such as `(old(handle) as -Classified)`"
+        "builtin operator `==` requires unqualified operands, but `old(handle)` has type \
+         `i64 in Classified` with no declared `==`; strip the domain first, e.g. \
+         `(old(handle) as -Classified)`"
     );
 
     let wrong_value = judge(invocation(&source(guarantee, "0"))).unwrap();

@@ -162,7 +162,7 @@ impl UnprovedObligation {
         Some(error_at(
             CheckingRefusalKind::InvariantWindowOpening,
             format!(
-                "this write opens the invariant window: it is not shown to keep {}",
+                "cannot prove that this write preserves invariant {}",
                 describe_kind(self.kind)
             ),
             self.site.span(),

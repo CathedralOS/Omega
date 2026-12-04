@@ -640,7 +640,9 @@ impl<'a> Declarations<'a> {
                 .position(|known| known.id == *field)
                 .ok_or("a field outside its record")?;
             let FieldCarrier::Clause(next_carrier) = product.fields[position].carrier else {
-                return Err("a path step entered a field with no clause carrier");
+                return Err(
+                    "internal compiler error: path step entered a field with no clause type",
+                );
             };
             carrier = next_carrier;
             term = self.arena.tuple_component(term, position, count);
@@ -733,7 +735,7 @@ impl<'a> Declarations<'a> {
         };
         let (term, carrier) = self.field_path(whole, carrier, path)?;
         if carrier != written {
-            return Err("an Identity operand differs from its written carrier");
+            return Err("Identity operand does not match its declared type");
         }
         Ok(term)
     }
@@ -1174,7 +1176,7 @@ impl<'a> Declarations<'a> {
         let mut actuals = vec![None; binders.len()];
         for (formal, supplied) in original.values.iter().zip(&actual.values) {
             if formal.carrier != supplied.carrier {
-                return Err("citation changed a carrier");
+                return Err("proof citation changed a type");
             }
             // The supplied value has the same term it has anywhere else in
             // this obligation, so a cited field is the projection the goal

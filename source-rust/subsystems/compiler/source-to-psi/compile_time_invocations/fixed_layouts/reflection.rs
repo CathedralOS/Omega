@@ -165,11 +165,11 @@ fn field_geometry(
     if let Some(primitive) = typed.primitive_type_reference(reference) {
         let (byte_size, byte_alignment) = match primitive {
             PrimitiveType::UnboundedInteger(_) => {
-                return Err("an unbounded integer requires an admitted layout".into());
+                return Err("unbounded integer requires an explicit layout".into());
             }
             PrimitiveType::Integer(carrier) => {
                 let integer = semantic_vocabulary::ClosedIntegerType::from_fixed(carrier)
-                    .ok_or("layout field integer has no supported native carrier")?;
+                    .ok_or("layout field integer has no supported native type")?;
                 return layout_planning::field_integer_geometry(integer.bits()).ok_or_else(|| {
                     "layout field integer has no established storage geometry".into()
                 });

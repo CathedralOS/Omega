@@ -275,7 +275,7 @@ impl PolicySource<'_> {
                     self.operand_type(binary.right, scope, match_subjects, depth + 1)?,
                 )
                 .map(Some)
-                .ok_or_else(|| unavailable("a computed contract operand's exact integer carrier"));
+                .ok_or_else(|| unavailable("a computed contract operand's integer type"));
             }
             ExpressionNode::Cast(cast) if cast.result_type.is_valid() => {
                 return Ok(Some(cast.result_type));
@@ -345,7 +345,7 @@ impl PolicySource<'_> {
                 symbols::BuiltinTypeAtom::Bool,
                 numerics::arithmetic::ArithmeticDomain::Exact,
             ),
-            _ => return Err(unavailable("a contract operand's retained type")),
+            _ => return Err(unavailable("a contract operand's recorded type")),
         };
         let reference = typed
             .symbols
@@ -355,7 +355,7 @@ impl PolicySource<'_> {
                     .type_reference_table
                     .find_arithmetic_result_type_reference(symbol, policy)
             })
-            .ok_or_else(|| unavailable("a contract operand's canonical declared carrier"))?;
+            .ok_or_else(|| unavailable("a contract operand's declared type"))?;
         Ok(Some(reference))
     }
 
@@ -669,7 +669,7 @@ impl PolicySource<'_> {
                 if !symbols.symbols().nodes().is_valid(case.symbol)
                     || symbols.get(case.symbol).kind != symbols::SymbolKind::Variant
                 {
-                    return Err(unavailable("the nominal declaration of a case test"));
+                    return Err(unavailable("the named declaration of a case test"));
                 }
                 Expression::CaseMembership {
                     subject: Box::new(self.scoped_expression_in(
@@ -838,7 +838,7 @@ impl PolicySource<'_> {
                         }
                         _ => {
                             return Err(unavailable(
-                                "the checked nominal target of a contract call",
+                                "the checked named target of a contract call",
                             ));
                         }
                     };
@@ -1005,7 +1005,7 @@ impl PolicySource<'_> {
                     BinaryOperator::ShiftRight => Output::ShiftRight,
                     BinaryOperator::Subtract => Output::Subtract,
                     BinaryOperator::CaseMembership => {
-                        return Err(unavailable("a nominal case test"));
+                        return Err(unavailable("a named case test"));
                     }
                 };
                 if binary.policy != numerics::arithmetic::ArithmeticDomain::Exact {

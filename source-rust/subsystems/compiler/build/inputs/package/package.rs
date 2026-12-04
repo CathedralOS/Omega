@@ -266,7 +266,7 @@ impl PackageCompilationInputs {
             && (build_profile.is_none() || selected_target != build_profile)
         {
             return Err(vec![Diagnostic::error(
-                "build-purpose package compilation requires its target to equal the admitted build execution profile",
+                "internal compiler error: build package target does not match the build execution profile",
             ).with_refusal_kind(diagnostics::BuildRefusalKind::PackageConstructionInvalid)]);
         }
         let diagnostics = |errors: Vec<PackageCompilationInputError>| {

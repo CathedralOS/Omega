@@ -61,7 +61,9 @@ pub fn reviewed_nominal_identity(
     };
     let symbols = &source.symbols;
     if !symbols.symbols().nodes().is_valid(symbol) {
-        return Err(unavailable("stale nominal declaration"));
+        return Err(unavailable(
+            "internal compiler error: stale named declaration",
+        ));
     }
     let owner = if let Some(package) = symbols.symbol_package_identity(symbol) {
         PackageReviewNominalOwner::Package(package)
@@ -101,12 +103,12 @@ impl<'a> RealizedServicePermissions<'a> {
             let requirement = identities
                 .text(row.requirement_identity())
                 .filter(|name| !name.is_empty())
-                .ok_or("a realized permission has no requirement identity")?;
+                .ok_or("permission is missing its requirement ID")?;
             if realized
                 .insert((row.service_schema(), requirement), row.permitted())
                 .is_some()
             {
-                return Err("a realized requirement has duplicate receiver permissions");
+                return Err("requirement has duplicate receiver permissions");
             }
         }
         Ok(Self { rows: realized })

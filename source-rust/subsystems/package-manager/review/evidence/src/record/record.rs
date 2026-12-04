@@ -545,7 +545,7 @@ impl PackageReviewNominalIdentity {
 
     pub(crate) fn validate_resolved(&self) -> Result<(), &'static str> {
         if self.path.is_empty() || self.owner == PackageReviewNominalOwner::Unresolved {
-            Err("nominal identity is empty or unresolved")
+            Err("named type identity is empty or unresolved")
         } else {
             Ok(())
         }
@@ -689,7 +689,7 @@ impl PackagePolicyTargetContext {
         if let Self::TargetMember { target } = self
             && target.is_empty()
         {
-            return Err("authored target member has an empty target tag");
+            return Err("declared target member has an empty target tag");
         }
         Ok(())
     }

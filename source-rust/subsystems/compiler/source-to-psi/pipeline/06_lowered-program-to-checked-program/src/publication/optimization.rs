@@ -23,8 +23,10 @@ pub(super) fn apply(
 ) -> Result<TerminalCompilation, Vec<Diagnostic>> {
     let TerminalCompilation::Prepared(prepared) = &mut program else {
         return Err(vec![
-            Diagnostic::error("compiler defect: accepted Psi has no lowered compilation")
-                .with_refusal_kind(CheckingRefusalKind::CheckerDefect),
+            Diagnostic::error(
+                "internal compiler error: accepted Psi is missing its compilation unit",
+            )
+            .with_refusal_kind(CheckingRefusalKind::CheckerDefect),
         ]);
     };
     let closure = prepared.closure.as_mut().map_err(|_| {

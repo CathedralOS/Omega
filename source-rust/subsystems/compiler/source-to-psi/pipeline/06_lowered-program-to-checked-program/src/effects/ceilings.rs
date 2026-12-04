@@ -342,7 +342,7 @@ impl Contributions {
             || (envelope.blocking().is_none() && ceiling.blocking().is_some())
         {
             return Err(
-                "abstract callable has no closed suspension, blocking or progress envelope",
+                "abstract callable must declare a closed suspension, blocking, or progress signature",
             );
         }
         self.operational(envelope);
@@ -538,7 +538,7 @@ impl Calls<'_> {
                 union(&mut reached.reach, reach.iter().copied());
             } else if self.ceiling.reach().is_some() {
                 return Err(self.unsupported(
-                    "open abstract service reach cannot establish a finite caller ceiling",
+                    "open abstract service reach cannot establish a finite caller reach limit",
                 ));
             }
             if let Some(entries) = target_envelope.entries() {
@@ -556,7 +556,7 @@ impl Calls<'_> {
                 }
             } else if self.ceiling.entries().is_some() {
                 return Err(self.unsupported(
-                    "open abstract invocation ceiling cannot establish a finite caller ceiling",
+                    "open abstract call reach limit cannot establish a finite caller reach limit",
                 ));
             }
             self.operational(target_envelope, reached)?;
@@ -1217,8 +1217,13 @@ fn judge_axes(
         }
     }
     for boundary in &module.interfaces.boundary_machines {
-        let envelope = crate::boundary_envelope_or_generated(module, boundary.id)
-            .ok_or_else(|| fault(first, "boundary has no complete operational envelope"))?;
+        let envelope =
+            crate::boundary_envelope_or_generated(module, boundary.id).ok_or_else(|| {
+                fault(
+                    first,
+                    "internal compiler error: boundary is missing a complete effect signature",
+                )
+            })?;
         well_formed_reach(module, first, &envelope.service_reach)?;
         service_row(
             module,
@@ -1560,7 +1565,7 @@ fn contribution(
         reached.reach.extend(applied.services);
         if applied.open && ceiling.reach().is_some() {
             return Err(context.unsupported(
-                "open abstract service reach cannot establish a finite caller ceiling",
+                "open abstract service reach cannot establish a finite caller reach limit",
             ));
         }
     } else if required_contract.is_none()
@@ -1592,8 +1597,9 @@ fn contribution(
     } else if let Some(reach) = envelope.reach() {
         reached.reach.extend_from_slice(reach);
     } else if ceiling.reach().is_some() {
-        return Err(context
-            .unsupported("open abstract service reach cannot establish a finite caller ceiling"));
+        return Err(context.unsupported(
+            "open abstract service reach cannot establish a finite caller reach limit",
+        ));
     }
     if let Some(entries) = envelope.entries() {
         for entry in entries {
@@ -1608,7 +1614,7 @@ fn contribution(
         }
     } else if ceiling.entries().is_some() {
         return Err(context.unsupported(
-            "open abstract invocation ceiling cannot establish a finite caller ceiling",
+            "open abstract call reach limit cannot establish a finite caller reach limit",
         ));
     }
     context.operational(envelope, &mut reached)?;
@@ -1839,7 +1845,7 @@ fn direct_reach_excluding_parameters(
                     out.extend_from_slice(reach);
                 } else {
                     return Err(ctx.unsupported(
-                        "open abstract service reach cannot establish a finite caller ceiling",
+                        "open abstract service reach cannot establish a finite caller reach limit",
                     ));
                 }
             }

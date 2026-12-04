@@ -132,8 +132,7 @@ pub(crate) fn parse_positional_pattern<'tokens, 'source>(
         // Parentheses around one name group it elsewhere in the language,
         // so this spelling would not say whether a field is decomposed.
         return Err(opened.error_here(
-            "one name in parentheses is not a positional pattern: write `(name,)` to decompose \
-             a record with one field, or bind the whole value with `let name: T = ...`",
+            "a single name in parentheses is not a positional pattern; use `(name,)` for a 1-field record or `let name: T = ...` to bind the value",
         ));
     }
     Ok((PositionalPattern { rows, has_rest }, input))
@@ -147,8 +146,7 @@ fn component<'tokens, 'source>(
 ) -> ParseResult<'tokens, 'source, MatchFieldAction> {
     let refused = || {
         input.error_here(
-            "a positional pattern component is a binding name, `_`, or a final `..`; \
-             to test a field's value, name it in a `Type { field: value, .. }` pattern",
+            "positional patterns only allow bindings, `_`, or a trailing `..`; use `Type { field: value, .. }` to match a field value",
         )
     };
     if input.at_contextual("_") {

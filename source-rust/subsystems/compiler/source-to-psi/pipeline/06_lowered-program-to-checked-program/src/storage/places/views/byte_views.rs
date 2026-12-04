@@ -581,7 +581,7 @@ impl<'a> Storage<'a> {
         .ok_or_else(|| {
             self.unsupported(
                 concerns,
-                "array view has no closed whole-array storage window",
+                "internal compiler error: array view is missing its whole-array storage scope",
             )
         })?;
         if window.backing_path != source.path

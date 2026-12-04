@@ -119,7 +119,7 @@ fn an_unrelated_declaration_sharing_a_spelling_does_not_make_a_name_known() {
     assert!(
         other_carrier
             .message
-            .contains("domain `Nowhere` does not qualify carrier `i32`"),
+            .contains("domain `Nowhere` does not apply to type `i32`"),
         "a domain of another carrier is found, not an unknown name: {other_carrier:?}"
     );
     let invokes =

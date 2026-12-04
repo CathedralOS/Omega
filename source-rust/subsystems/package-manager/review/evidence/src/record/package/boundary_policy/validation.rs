@@ -81,14 +81,14 @@ impl PackagePolicyBoundaryApplications {
                 .matches_policy_requirement(&realization.requirement_identity)
             {
                 return Err(
-                    "closed application requirement differs from its exact operator coordinate",
+                    "internal compiler error: closed application requirement does not match its operator ID",
                 );
             }
             validate_application(&realization.application)?;
             let plan = usize::try_from(realization.selected_plan_index)
                 .ok()
                 .and_then(|index| providers.plans().get(index))
-                .ok_or("closed application escapes the canonical selected plan collection")?;
+                .ok_or("closed application is outside the selected plans")?;
             let index = plan
                 .rows()
                 .binary_search_by(|row| {
@@ -164,7 +164,9 @@ fn checked_body(
         )
         || row.compiler_intrinsic_execution().is_some()
     {
-        return Err("checked application differs from its selected authored realization");
+        return Err(
+            "internal compiler error: checked application does not match its selected declaration",
+        );
     }
     Ok(())
 }

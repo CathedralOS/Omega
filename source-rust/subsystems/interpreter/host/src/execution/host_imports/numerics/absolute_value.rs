@@ -158,7 +158,7 @@ impl TerminalEffectHandler for AbsoluteValueImport {
         storage: &mut [TerminalBoundaryStorageBuffer],
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
         let invalid =
-            super::super::refusal("abs operands differ from the admitted integer-word contract");
+            super::super::refusal("abs arguments do not match the expected integer signature");
         let call = super::super::call_operands(effect, invalid)?;
         if *call.result != self.signature.result || !byte_buffers.is_empty() {
             return Err(invalid());

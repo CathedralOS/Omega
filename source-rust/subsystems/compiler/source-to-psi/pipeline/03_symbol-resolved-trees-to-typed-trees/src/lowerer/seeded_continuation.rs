@@ -45,7 +45,7 @@ impl SeededTypingBase {
         if predecessor != self.resolved {
             return Err(vec![
                 Diagnostic::error(
-                    "source activation does not match the exact retained resolved predecessor",
+                    "internal compiler error: incremental typing input does not match the recorded resolved predecessor",
                 )
                 .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch),
             ]);
@@ -65,7 +65,7 @@ impl SeededTypingBase {
             SeededContinuationError::Lowering(diagnostic) => vec![diagnostic],
             reason => vec![
                 Diagnostic::error(format!(
-                    "authored declaration typing could not extend its retained source: {reason:?}"
+                    "internal compiler error: incremental declaration typing could not extend existing source: {reason:?}"
                 ))
                 .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch),
             ],
@@ -322,13 +322,13 @@ fn lower_body_completion(
     } = source;
     if predecessor != retained.resolved {
         return Err(Diagnostic::error(
-            "authored-body completion does not match the exact retained resolved predecessor",
+            "internal compiler error: incremental body completion does not match the previous resolved state",
         )
         .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch));
     }
     if retained.typed.symbols != predecessor.symbols {
         return Err(Diagnostic::error(
-            "authored-body completion found changed typed predecessor symbols",
+            "internal compiler error: incremental typing found changed predecessor symbols",
         )
         .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch));
     }
@@ -338,19 +338,19 @@ fn lower_body_completion(
         .starts_with(retained.typed.authored_declaration_selections().rows())
     {
         return Err(Diagnostic::error(
-            "authored-body completion did not retain the typed selection ledger prefix",
+            "internal compiler error: incremental typing lost the typed selection table prefix",
         )
         .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch));
     }
     if !resolved_completion_retains_declarations(&predecessor, &source, &selected) {
         return Err(Diagnostic::error(
-            "authored-body completion changed retained resolved declaration or unselected body storage",
+            "internal compiler error: incremental body completion changed existing declarations or unselected bodies",
         )
         .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch));
     }
     if !resolved_normalized_prefix_is_retained(&predecessor, &source) {
         return Err(Diagnostic::error(
-            "authored-body completion changed retained normalized statement, transition target or type storage",
+            "internal compiler error: incremental body completion changed existing statements, transition targets, or types",
         )
         .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch));
     }
@@ -563,10 +563,10 @@ fn join_resolved_semantics(
         .starts_with(base.service_reaches.definitions())
         || candidate.service_reaches.definitions().len() != base.service_reaches.definitions().len()
     {
-        return Err(
-            Diagnostic::error("source continuation changed retained service definitions")
-                .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch),
-        );
+        return Err(Diagnostic::error(
+            "internal compiler error: incremental typing changed existing service definitions",
+        )
+        .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch));
     }
     if !source
         .service_reach_rows
@@ -576,15 +576,15 @@ fn join_resolved_semantics(
             .starts_with(&candidate.service_reach_rows)
     {
         return Err(Diagnostic::error(
-            "source continuation changed retained service-row identities",
+            "internal compiler error: incremental typing changed existing service-row IDs",
         )
         .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch));
     }
     if !domain_table_retains(&base.semantic_domains, &source.semantic_domains) {
-        return Err(
-            Diagnostic::error("source continuation changed retained semantic domains")
-                .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch),
-        );
+        return Err(Diagnostic::error(
+            "internal compiler error: incremental typing changed existing semantic domains",
+        )
+        .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch));
     }
     if !source
         .external_bindings
@@ -598,7 +598,7 @@ fn join_resolved_semantics(
             .eq(candidate.external_bindings.identities())
     {
         return Err(Diagnostic::error(
-            "source continuation changed retained external-binding identities",
+            "internal compiler error: incremental typing changed existing external-binding IDs",
         )
         .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch));
     }
@@ -606,10 +606,10 @@ fn join_resolved_semantics(
         .evidence_forwardings
         .starts_with(&base.evidence_forwardings)
     {
-        return Err(
-            Diagnostic::error("source continuation changed retained evidence forwardings")
-                .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch),
-        );
+        return Err(Diagnostic::error(
+            "internal compiler error: incremental typing changed existing evidence forwardings",
+        )
+        .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch));
     }
     for row in &base.authored_service_reach_rows {
         if source
@@ -619,7 +619,7 @@ fn join_resolved_semantics(
             != Some(row)
         {
             return Err(Diagnostic::error(
-                "source continuation changed a retained authored service ceiling",
+                "internal compiler error: incremental typing changed a declared service limit",
             )
             .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch));
         }
@@ -627,14 +627,14 @@ fn join_resolved_semantics(
     for ordinal in 1..=source.semantic_domains.len() {
         let identity = SemanticDomainId(ordinal as u32);
         let Some(name) = source.semantic_domains.name(identity) else {
-            return Err(
-                Diagnostic::error("source continuation lost a semantic domain identity")
-                    .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch),
-            );
+            return Err(Diagnostic::error(
+                "internal compiler error: incremental typing lost a domain identity",
+            )
+            .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch));
         };
         if candidate.semantic_domains.intern(name) != identity {
             return Err(Diagnostic::error(
-                "source continuation conflicts with a prepared semantic domain identity",
+                "internal compiler error: incremental typing conflicts with a prepared domain identity",
             )
             .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch));
         }

@@ -188,9 +188,7 @@ pub(super) fn declared_fixed_array_length(
                     "array extent requires an exact selected constant declaration".to_owned()
                 })?;
             if !definition.type_reference.is_valid() {
-                return Err(
-                    "array extent constant has no declared carrier before typing".to_owned(),
-                );
+                return Err("array length constant must have an explicit type".to_owned());
             }
             let mut carrier = definition.type_reference;
             while let TypeReferenceNode::Constrained { base_type, .. } =
@@ -201,7 +199,7 @@ pub(super) fn declared_fixed_array_length(
             if !matches!(syntax.type_references.type_reference(carrier), TypeReferenceNode::Named(name)
                if matches!(selection.builtin_type(syntax, name), Some(symbols::BuiltinTypeAtom::Integer(_))))
             {
-                return Err("array extent constant must have an integer carrier".to_owned());
+                return Err("array length constant must have an integer type".to_owned());
             }
             if !matches!(
                 syntax.expressions.expression(definition.value()),
@@ -217,7 +215,7 @@ pub(super) fn declared_fixed_array_length(
                 )?;
             let Some(DecodedCanonicalConstValue::Integer { value, .. }) = value.decode_encoding()
             else {
-                return Err("array extent constant must have an integer carrier".to_owned());
+                return Err("array length constant must have an integer type".to_owned());
             };
             usize::try_from(value).map_err(|_| {
                 "array extent constant is not a nonnegative host-sized integer".to_owned()
@@ -296,7 +294,7 @@ pub(super) fn validate_selected_const_type(
            }
            if matches!(atom, Some(symbols::BuiltinTypeAtom::F32 | symbols::BuiltinTypeAtom::F64)) {
                return Err(format!(
-                   "`{name}` is not eligible as a const index: runtime floating/text identity is not canonical structural data"
+                   "`{name}` cannot be used as a const index: floating-point and text values lack structural equality"
                , name = name.as_str(syntax)));
            }
            let definition = selected_data(syntax, name, selection)?;
@@ -315,7 +313,7 @@ pub(super) fn validate_selected_const_type(
            }
            if definition.quotient.is_some() {
                return Err(format!(
-                   "quotient data `{name}` is not eligible as a structural const index until quotient-backed canonical representatives land"
+                   "quotient type `{name}` cannot be used as a const index yet"
                , name = name.as_str(syntax)));
            }
            for member in syntax.tables.items.data_members(definition.members) {
@@ -393,7 +391,7 @@ pub(super) fn validate_selected_const_type(
            }
            if definition.quotient.is_some() {
                return Err(format!(
-                   "quotient data `{base_name}` is not eligible as a structural const index until quotient-backed canonical representatives land"
+                   "quotient type `{base_name}` cannot be used as a const index yet"
                , base_name = base_name.as_str(syntax)));
            }
            let declaration = definition.name.source_span();
@@ -443,7 +441,7 @@ pub(super) fn validate_selected_const_type(
        | TypeReferenceNode::ConstExpression(_)
        | TypeReferenceNode::ConstructorCarrier(_) | TypeReferenceNode::StaticSelection(_)
 => Err(
-           "const index types require finite structural values with decidable equality and one canonical form"
+           "const index types must be finite structural types with decidable equality and a unique representation"
                .to_owned(),
        ),
    }

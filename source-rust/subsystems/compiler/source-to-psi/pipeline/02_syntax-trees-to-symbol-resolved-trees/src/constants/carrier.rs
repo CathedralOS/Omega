@@ -76,11 +76,9 @@ pub(super) fn retain_scalar_carrier(
         _ => None,
     };
     let mismatch = || {
-        Diagnostic::error(
-            "constant initializer landing conflicts with its declared numeric carrier",
-        )
-        .with_source_span(reference)
-        .with_refusal_kind(ResolutionRefusalKind::ConstantCarrierMismatch)
+        Diagnostic::error("constant initializer type conflicts with its declared numeric type")
+            .with_source_span(reference)
+            .with_refusal_kind(ResolutionRefusalKind::ConstantCarrierMismatch)
     };
     let node = program.tables.bodies.expressions.expression_mut(expression);
     match node {

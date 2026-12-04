@@ -259,7 +259,7 @@ impl PolicySource<'_> {
         let source = inventory.source;
         let declaration = source
             .machine(original)
-            .ok_or_else(|| unavailable("the callable's admitted source machine"))?;
+            .ok_or_else(|| unavailable("the callable's approved source machine"))?;
         if !declaration.satisfies.is_empty() {
             return Err(unavailable("the callable's conformance realizations"));
         }
@@ -597,7 +597,7 @@ impl PolicySource<'_> {
             let facts = typed
                 .proof_facts
                 .span(clause.facts)
-                .ok_or_else(|| unavailable("a callable clause's retained facts"))?;
+                .ok_or_else(|| unavailable("a callable clause's saved facts"))?;
             for fact in facts {
                 let fact = self.review_fact(fact, scope)?;
                 rows.push(PackageReviewCallableContract {
@@ -640,7 +640,7 @@ impl PolicySource<'_> {
                 .typed()
                 .proof_facts
                 .span(clause.facts)
-                .ok_or_else(|| unavailable("a crash clause's retained guards"))?;
+                .ok_or_else(|| unavailable("a crash clause's saved guards"))?;
             let mut guards = Vec::new();
             if facts.is_empty() {
                 guards.push(PackagePolicyCrashGuard::Truth);
@@ -996,7 +996,7 @@ pub(in crate::planning::package_review) fn published_crash_routes(
     for route in declared {
         if route.alternatives.as_slice() != [CrashRouteGuard::Truth] {
             return Err(unavailable(
-                "the callable's conditional published crash guards",
+                "the callable's conditional exported crash guards",
             ));
         }
         published.push(PackagePolicyCrashRoute {
@@ -1040,7 +1040,7 @@ pub(in crate::planning::package_review) fn published_source_crash_routes(
         )
     })) {
         return Err(unavailable(
-            "the callable's published crash guards as its checked routes state them",
+            "the callable's exported crash guards matching its checked routes",
         ));
     }
     Ok(reviewed)

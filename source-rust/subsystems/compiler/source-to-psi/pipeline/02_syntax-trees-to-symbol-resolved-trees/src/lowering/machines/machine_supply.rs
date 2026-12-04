@@ -357,7 +357,7 @@ fn require_exact_byte_observation_row(
 ) -> Result<(), Diagnostic> {
     let drift = || {
         Diagnostic::error(
-        "the sealed byte-observation declaration requires one explicit input lifetime, one relevant shared byte-view input, a bool result, reaches none, and unconditional terminates, with no additional header or body",
+        "sealed byte-observation machine must take one lifetime and one shared byte-view, return `bool`, have `reaches none` and `terminates`, and no body",
     )
     .with_source_span(machine.name.source_span())
     .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidCompilerMachineDeclaration)
@@ -466,7 +466,7 @@ fn require_exact_atomic_fence_row(
         || entry.return_type.is_valid()
         || !valid_parameter
     {
-        return Err(Diagnostic::error("the sealed atomic fence declaration must be exactly `public machine fence(ordering: |fence_ordering|::FenceOrdering);` in `Atomic/atomic.omg`")
+        return Err(Diagnostic::error("sealed atomic fence must be declared `public machine fence(ordering: |fence_ordering|::FenceOrdering);` in `Atomic/atomic.omg`")
             .with_source_span(machine.name.source_span())
             .with_refusal_kind(
                 diagnostics::ResolutionRefusalKind::InvalidCompilerMachineDeclaration,

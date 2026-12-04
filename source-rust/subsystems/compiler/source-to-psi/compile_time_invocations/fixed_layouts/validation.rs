@@ -44,7 +44,7 @@ pub(super) fn returned_plan(result: &Value) -> Result<ReturnedPlan<'_>, String> 
         return Err("layout entries are not an array".into());
     };
     if cells.len() != 64 {
-        return Err("layout result does not retain its complete 64-entry carrier".into());
+        return Err("layout result is missing its full 64-entry array".into());
     }
     if entry_count > 64 {
         return Err(format!(

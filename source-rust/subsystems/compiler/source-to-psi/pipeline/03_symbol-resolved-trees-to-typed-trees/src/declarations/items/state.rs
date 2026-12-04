@@ -51,7 +51,7 @@ pub(crate) fn complete_state_body(
 ) -> Result<(), Diagnostic> {
     if typed_state.symbol != state.symbol || !typed_state.statement_nodes.is_empty() {
         return Err(Diagnostic::error(
-            "state body completion does not match its retained declaration",
+            "internal compiler error: completed state body does not match its recorded declaration",
         )
         .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch));
     }
@@ -135,7 +135,7 @@ fn lower_body_statements(
     // Every block value is typed by the statement that holds it.
     if !lowerer.pending_blocks.is_empty() {
         return Err(Diagnostic::error(
-            "a block value was lowered outside the body statement that holds it",
+            "internal compiler error: block expression typed outside its enclosing statement",
         )
         .with_refusal_kind(TypingRefusalKind::BlockValuePositionInvalid));
     }
@@ -196,7 +196,7 @@ fn proof_output_runtime_call(
             .get(occurrence)
         else {
             return Err(Diagnostic::error(format!(
-                "proof-output call retains unknown authored selection occurrence {}",
+                "internal compiler error: proof-output call references unknown selection occurrence {}",
                 occurrence.ordinal(),
             ))
             .with_refusal_kind(TypingRefusalKind::ProofOutputBindingInvalid));
@@ -212,7 +212,7 @@ fn proof_output_runtime_call(
         (None, CallOperationalAcknowledgementOrigin::Source) => {
             let [occurrence] = call_occurrences.as_slice() else {
                 return Err(Diagnostic::error(format!(
-                    "proof-output call retains {} authored call selections; expected one",
+                    "internal compiler error: proof-output call recorded {} call selections; expected 1",
                     call_occurrences.len(),
                 ))
                 .with_refusal_kind(TypingRefusalKind::ProofOutputBindingInvalid));

@@ -189,7 +189,7 @@ pub(super) fn select_retained_source(
             machine.body_status == crate::source_state::machine::MachineBodyStatus::Deferred
         }) {
             return Err(vec![
-                Diagnostic::error("selected retained source still has a deferred authored body")
+                Diagnostic::error("internal compiler error: selected source still has an unexpanded deferred body")
                     .with_refusal_kind(DriverRefusalKind::RetainedSourceStateInvalid),
             ]);
         }

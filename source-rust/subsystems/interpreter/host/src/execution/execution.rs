@@ -431,7 +431,7 @@ fn require_containable(
         || request.native_services != TerminalNativeServiceDelegation::Unprovided
     {
         return Err(refuse(
-            "a guest admitted without producer trust cannot reach native providers or services",
+            "an untrusted guest cannot access native providers or services",
         ));
     }
     if !matches!(
@@ -441,7 +441,7 @@ fn require_containable(
             | TerminalFilesystemDelegation::Mapped(_)
     ) {
         return Err(refuse(
-            "a guest admitted without producer trust gets only mapped directories",
+            "an untrusted guest can only access mapped directories",
         ));
     }
     if request.output_limits.is_none() {

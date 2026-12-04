@@ -183,11 +183,15 @@ impl ServiceSchema {
                     .iter()
                     .any(|previous| previous.abi == application.abi)
             {
-                return Err("calling evidence has a foreign or repeated requirement coordinate");
+                return Err(
+                    "internal compiler error: calling evidence has a foreign or duplicate requirement ID",
+                );
             }
             application.abi.validate()?;
             if application.abi.requirement_identity != self.identity_text(application.requirement) {
-                return Err("calling evidence ABI key differs from its requirement coordinate");
+                return Err(
+                    "internal compiler error: calling evidence ABI key does not match its requirement ID",
+                );
             }
             if application.plan.report_fingerprint == 0
                 || application.plan.commitment.is_zero()

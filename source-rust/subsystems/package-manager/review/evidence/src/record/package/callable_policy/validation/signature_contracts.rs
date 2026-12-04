@@ -23,10 +23,10 @@ pub(in crate::record) fn roster(
         };
         if clause.kind == PackageReviewContractKind::Requires {
             let PackageReviewContractFact::Proposition(application) = &clause.fact else {
-                return Err("requires evidence lane has no proposition witness");
+                return Err("`requires` evidence entry is missing a proposition proof");
             };
             let PackageReviewPropositionEvidence::Witness(interface) = &application.evidence else {
-                return Err("requires evidence lane has no proposition witness");
+                return Err("`requires` evidence entry is missing a proposition proof");
             };
             if witnesses.insert(position, interface).is_some() {
                 return Err("callable repeats a requires evidence lane position");
@@ -170,10 +170,12 @@ fn proposition(
                     member.declaring_trait == *declaring_trait && member.requirement == *requirement
                 });
                 let (Some(member), None) = (members.next(), members.next()) else {
-                    return Err("machine projection requires one exact witness member");
+                    return Err("machine projection requires one exact hidden type member");
                 };
                 if member.declaring_trait_arguments != *declaring_trait_arguments {
-                    return Err("machine projection changes the witness member trait arguments");
+                    return Err(
+                        "machine projection changes the hidden type member's trait arguments",
+                    );
                 }
             }
             _ => return Err("proposition value does not inhabit its binder category"),

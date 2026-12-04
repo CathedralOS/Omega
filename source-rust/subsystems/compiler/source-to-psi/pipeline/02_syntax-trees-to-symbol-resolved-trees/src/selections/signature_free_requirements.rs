@@ -228,7 +228,7 @@ pub(crate) fn validate_signature_free_requirement_compatibility(
     .into_iter()
     .map(|(_, requirement, trait_name, span)| {
         diagnostics::Diagnostic::error(format!(
-            "declaring trait `{trait_name}` overloads requirement `{requirement}`; this is a source-compatibility break for signature-free requirement references"
+            "trait `{trait_name}` overloads requirement `{requirement}`, breaking unqualified references"
         ))
         .with_source_span(span)
         .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidRequirementReference)

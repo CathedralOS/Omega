@@ -444,7 +444,7 @@ fn parse_build_input(
     flag: &str,
 ) -> Result<(Vec<u8>, BuildSourceCaptureObligation), String> {
     let path = option_value(arguments)
-        .ok_or_else(|| format!("{flag} requires a canonical relative path"))?
+        .ok_or_else(|| format!("{flag} requires a normalized relative path"))?
         .into_string()
         .map_err(|_| format!("{flag} requires a UTF-8 canonical relative path"))?;
     let obligation = if flag == "--build-input" {

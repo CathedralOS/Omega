@@ -255,7 +255,7 @@ fn finish_named_type<'tokens, 'source>(
 ) -> ParseResult<'tokens, 'source, Step> {
     if input.at_punctuation(PunctuationKind::LeftBracket) {
         return Err(input.error_here(
-            "type brackets are retired; express scalar bounds in the owning data or machine `requires` clause, result `ensures` clause, or the value's established facts",
+            "type brackets were removed; express scalar bounds in `requires` or `ensures` clauses instead",
         ));
     }
     let step = if position != TypePosition::WithoutDomainSuffix && input.at_contextual("in") {

@@ -177,7 +177,7 @@ fn rejects_ranking_witness_on_trait_requirement() {
         "#;
 
     let error = crate::tests::parse_error(source);
-    crate::tests::expect_error(&error, "does not belong on a bodyless requirement");
+    crate::tests::expect_error(&error, "is not allowed on a bodyless requirement");
 }
 
 #[test]

@@ -89,7 +89,7 @@ mod resolved_payload {
                 return Err("undetermined NaN lost its declared floating carrier".into());
             };
             if float_format(program.symbols.builtin_type_atom(*symbol)) != Some(*format) {
-                return Err("undetermined NaN conflicts with its declared floating carrier".into());
+                return Err("indeterminate NaN is not valid for this floating-point type".into());
             }
             EvaluatedConstant::UndeterminedNaN(*format)
         } else {
@@ -125,7 +125,7 @@ mod resolved_payload {
                 };
                 operand = binding.actual;
             }
-            Err("materialized initializer has cyclic declaration arguments".into())
+            Err("constant initializer has cyclic declaration arguments".into())
         }
 
         fn unconstrained(
@@ -151,7 +151,7 @@ mod resolved_payload {
             depth: usize,
         ) -> Result<Value, String> {
             if depth >= 64 {
-                return Err("materialized initializer exceeds canonical declaration depth".into());
+                return Err("constant initializer exceeds maximum nesting depth".into());
             }
             let operand = self.unconstrained(operand)?;
             let program = self.program;
@@ -177,7 +177,7 @@ mod resolved_payload {
                 TypeReference::FixedArray(array) => {
                     let ExpressionNode::ArrayLiteral(elements) = table.expression(expression)
                     else {
-                        return Err("materialized initializer is not its declared array".into());
+                        return Err("constant initializer does not match the declared array type".into());
                     };
                     let length = self.array_length(&array.length, operand.frame)?;
                     let elements = table.expression_handles(*elements);
@@ -237,7 +237,7 @@ mod resolved_payload {
                         depth,
                     )
                 }
-                _ => Err("materialized initializer has no canonical declaration carrier".into()),
+                _ => Err("internal compiler error: constant initializer has no resolved declaration type".into()),
             }
         }
 
@@ -265,7 +265,7 @@ mod resolved_payload {
             } else if let Some(TypeReference::Generic(origin)) = &definition.generic_instance {
                 if actual_type != origin.base_symbol {
                     return Err(
-                        "materialized initializer selects a different nominal instance".into(),
+                        "constant initializer produces a different named type instance".into(),
                     );
                 }
                 (
@@ -275,14 +275,12 @@ mod resolved_payload {
                     Some(origin),
                 )
             } else {
-                return Err("materialized initializer selects a different nominal carrier".into());
+                return Err("constant initializer produces a different named type".into());
             };
             if definition.supply_mode != DataSupplyMode::CheckedShape
                 || definition.quotient.is_some()
             {
-                return Err(
-                    "materialized initializer has no ordinary source-owned constructor".into(),
-                );
+                return Err("constant initializer has no valid constructor".into());
             }
             let start = self.bindings.len();
             let parameters = program.data_type_parameters(definition.type_parameters);
@@ -305,9 +303,7 @@ mod resolved_payload {
                     });
                 }
             } else if !parameters.is_empty() || !definition.lifetime_parameters.is_empty() {
-                return Err(
-                    "materialized initializer requires a closed declaration application".into(),
-                );
+                return Err("constant initializer requires concrete generic arguments".into());
             }
             let bound_frame = self.bindings.len();
             let result = (|| {
@@ -332,9 +328,7 @@ mod resolved_payload {
                     }
                 };
                 if actual_type != definition.symbol {
-                    return Err(
-                        "materialized initializer selects a different nominal carrier".into(),
-                    );
+                    return Err("constant initializer produces a different named type".into());
                 }
                 let members = program.data_members(definition.members);
                 if let Some(case) = case {
@@ -344,9 +338,7 @@ mod resolved_payload {
                             DataMember::Variant(variant) if variant.symbol == case => Some(variant),
                             _ => None,
                         })
-                        .ok_or(
-                            "materialized initializer case belongs to a different declaration",
-                        )?;
+                        .ok_or("constant initializer variant belongs to a different type")?;
                     let fields = program
                         .data_payload_fields(variant.payload)
                         .iter()
@@ -368,7 +360,7 @@ mod resolved_payload {
                         .iter()
                         .any(|member| matches!(member, DataMember::Variant(_)))
                     {
-                        return Err("materialized initializer omitted its declared case".into());
+                        return Err("constant initializer is missing its variant".into());
                     }
                     Ok(Value::Record {
                         type_name: label,
@@ -400,7 +392,7 @@ mod resolved_payload {
                         format!("materialized initializer lost field `{}`", field.name)
                     })?;
                     if matches.next().is_some() {
-                        return Err("materialized initializer repeats a declared field".into());
+                        return Err("constant initializer specifies a duplicate field".into());
                     }
                     Ok((
                         field.name.as_str().to_owned(),
@@ -431,7 +423,7 @@ mod resolved_payload {
             if atom == BuiltinTypeAtom::Bool {
                 return match node {
                     ExpressionNode::Boolean(value) => Ok(Value::Boolean(*value)),
-                    _ => Err("materialized initializer conflicts with bool".into()),
+                    _ => Err("constant initializer is incompatible with `bool`".into()),
                 };
             }
             if let Some(format) = float_format(Some(atom)) {
@@ -444,16 +436,20 @@ mod resolved_payload {
                                 .ok_or("materialized floating initializer lost its integer value")?
                                 .to_string(),
                         )
-                        .ok_or("materialized floating initializer is not exact")?
+                        .ok_or(
+                            "floating-point constant initializer cannot be represented exactly",
+                        )?
                     }
                     _ => {
                         return Err(
-                            "materialized initializer conflicts with floating carrier".into()
+                            "constant initializer conflicts with floating-point type".into()
                         );
                     }
                 };
                 if literal.landing().is_some_and(|actual| actual != format) {
-                    return Err("materialized initializer conflicts with floating landing".into());
+                    return Err(
+                        "constant initializer conflicts with floating-point target type".into(),
+                    );
                 }
                 let bits = match format {
                     FloatFormat::F32
@@ -467,7 +463,7 @@ mod resolved_payload {
                         literal.value_f64().to_bits()
                     }
                     _ => return Err(
-                        "materialized floating initializer lacks determined representation bits"
+                        "floating-point constant initializer does not have a deterministic bit representation"
                             .into(),
                     ),
                 };
@@ -482,26 +478,24 @@ mod resolved_payload {
                     numeric_literals::LandedIntegerType::Unbounded(sign)
                 }
                 _ => {
-                    return Err(
-                        "materialized initializer has an unsupported builtin carrier".into(),
-                    );
+                    return Err("constant initializer has an unsupported builtin type".into());
                 }
             };
             let ExpressionNode::Integer(literal) = node else {
-                return Err("materialized initializer conflicts with integer carrier".into());
+                return Err("constant initializer conflicts with integer type".into());
             };
             if literal.landing().is_some_and(|landing| {
                 landing.landed_type != integer_type
                     || landing.domain != numerics::arithmetic::ArithmeticDomain::Exact
             }) {
-                return Err("materialized initializer conflicts with integer landing".into());
+                return Err("constant initializer conflicts with integer target type".into());
             }
             let value = literal
                 .value_bignum()
-                .ok_or("materialized initializer integer exceeds canonical storage")?;
+                .ok_or("constant integer initializer overflows target storage")?;
             if !integer_type.admits(&value) {
                 return Err(format!(
-                    "materialized const value `{value}` does not fit `{integer_type}`"
+                    "constant value `{value}` does not fit in `{integer_type}`"
                 ));
             }
             Ok(Value::Integer {
@@ -517,7 +511,7 @@ mod resolved_payload {
                     let TypeReference::ConstExpression(value) =
                         self.program.child_type_reference(*argument)
                     else {
-                        return Err("materialized array extent is not a completed value".into());
+                        return Err("array length must evaluate to a compile-time constant".into());
                     };
                     let ExpressionNode::Integer(literal) = self
                         .program
@@ -526,9 +520,7 @@ mod resolved_payload {
                         .expressions
                         .expression(value.expression)
                     else {
-                        return Err(
-                            "materialized array extent is not a completed integer literal".into(),
-                        );
+                        return Err("array length must be a constant integer".into());
                     };
                     literal
                         .value_u64()
@@ -552,10 +544,10 @@ mod resolved_payload {
                         .iter()
                         .rev()
                         .find(|binding| binding.parameter == *symbol)
-                        .ok_or("materialized array extent has no exact declaration binding")?;
+                        .ok_or("array length constant does not refer to a single declaration")?;
                     let argument = self.resolve(binding.actual)?;
                     let TypeReference::Named { symbol, name, .. } = argument.reference else {
-                        return Err("materialized array extent is not a completed integer".into());
+                        return Err("array length must evaluate to a constant integer".into());
                     };
                     if symbol.is_valid()
                         && self.program.symbols.get(*symbol).kind == SymbolKind::Const
@@ -570,7 +562,7 @@ mod resolved_payload {
                         "materialized array extent is not a closed nonnegative integer".into()
                     })
                 }
-                _ => Err("materialized array extent is not complete".into()),
+                _ => Err("array length could not be evaluated at compile time".into()),
             }
         }
 
@@ -587,16 +579,17 @@ mod resolved_payload {
             let mut declared_carrier = None;
             loop {
                 if active.contains(&symbol) {
-                    return Err("materialized array extent has a cyclic constant dependency".into());
+                    return Err("array length has a cyclic constant dependency".into());
                 }
                 active.push(symbol);
                 let declaration = self
                     .program
                     .const_declaration(symbol)
                     .ok_or("materialized array extent lost its exact constant declaration")?;
-                let declared_type = declaration.declared_type.as_ref().ok_or(
-                    "materialized array extent constant has no declared carrier before typing",
-                )?;
+                let declared_type = declaration
+                    .declared_type
+                    .as_ref()
+                    .ok_or("array length constant must have an explicit type")?;
                 let carrier = self.unconstrained(Operand {
                     reference: declared_type,
                     frame: 0,
@@ -606,20 +599,17 @@ mod resolved_payload {
                     ..
                 } = carrier.reference
                 else {
-                    return Err(
-                        "materialized array extent constant must have an integer carrier".into(),
-                    );
+                    return Err("array length constant must have an integer type".into());
                 };
                 let atom = self
                     .program
                     .symbols
                     .builtin_type_atom(*carrier_symbol)
                     .filter(|atom| atom.is_fixed_integer())
-                    .ok_or("materialized array extent constant must have an integer carrier")?;
+                    .ok_or("array length constant must have an integer type")?;
                 if declared_carrier.is_some_and(|expected| expected != atom) {
                     return Err(
-                        "materialized array extent alias changes its declared integer carrier"
-                            .into(),
+                        "array length constant alias changes its declared integer type".into(),
                     );
                 }
                 declared_carrier = Some(atom);
@@ -636,16 +626,14 @@ mod resolved_payload {
                         .to_i128()
                         .map(|value| (atom, value))
                         .ok_or("array extent exceeds host indexing resources".to_owned()),
-                    _ => {
-                        Err("materialized array extent constant is not a completed integer".into())
-                    }
+                    _ => Err("array length constant must evaluate to an integer".into()),
                 };
             }
         }
 
         fn label(&self, operand: Operand<'program>, depth: usize) -> Result<String, String> {
             if depth >= 64 {
-                return Err("materialized carrier label exceeds canonical depth".into());
+                return Err("constant type nesting exceeds the maximum depth".into());
             }
             let operand = self.unconstrained(operand)?;
             match operand.reference {
@@ -663,7 +651,7 @@ mod resolved_payload {
                             .ok_or_else(|| {
                                 "materialized carrier argument has no integer value".into()
                             }),
-                        _ => Err("materialized carrier argument is not a completed scalar".into()),
+                        _ => Err("constant type argument must be a fully evaluated scalar".into()),
                     }
                 }
                 TypeReference::Named { symbol, name, .. } => {
@@ -707,7 +695,10 @@ mod resolved_payload {
                         .collect::<Result<Vec<_>, _>>()?;
                     Ok(format!("{name}<{}>", arguments.join(", ")))
                 }
-                _ => Err("materialized initializer carrier has no canonical label".into()),
+                _ => Err(
+                    "internal compiler error: constant initializer type has no resolved name"
+                        .into(),
+                ),
             }
         }
     }

@@ -213,7 +213,7 @@ impl AtomicCall<'_> {
                         )
                         .map_err(|error| {
                             Diagnostic::error(format!(
-                                "atomic call selection could not be completed: {error:?}"
+                                "internal compiler error: failed to resolve atomic call selection: {error:?}"
                             ))
                             .with_source_span(self.span)
                             .with_refusal_kind(

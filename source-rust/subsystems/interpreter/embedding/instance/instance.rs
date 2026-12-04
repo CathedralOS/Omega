@@ -263,9 +263,7 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
         let selected = binding.selected();
         let boundary = selected.receiving_boundary();
         if self.program.is_contained() {
-            return Err(
-                "a guest admitted without producer trust takes no component bindings".into(),
-            );
+            return Err("an untrusted guest cannot accept component bindings".into());
         }
         if self.closed
             || selected.receiver() != self.program.execution_identity()
@@ -302,9 +300,7 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
             );
         }
         if !deferred && execution.boundary_supplies.get(&boundary) != Some(&expected) {
-            return Err(
-                "component binding differs from the receiver's exact admitted supply".into(),
-            );
+            return Err("component binding does not match the receiver's expected input".into());
         }
         binding.require_ready()?;
         execution.boundary_supplies.insert(boundary, expected);

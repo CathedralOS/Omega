@@ -456,7 +456,7 @@ pub(crate) fn prepare_lower_and_check(
                     let typed = unprepared.clone().ok_or_else(|| {
                         vec![
                             Diagnostic::error(
-                                "a target chose a provider default absent from the source preparation frontier",
+                                "internal compiler error: target selected a provider default missing from prepared sources",
                             )
                             .with_refusal_kind(DriverRefusalKind::ProviderDefaultInvalid),
                         ]
@@ -518,7 +518,7 @@ pub(crate) fn prepare_lower_and_check(
             ProviderWork::PrepareLayouts(_) => {
                 return Err(vec![
                     Diagnostic::error(
-                        "a target chose a provider default absent from the source preparation frontier",
+                        "internal compiler error: target selected a provider default missing from prepared sources",
                     )
                     .with_refusal_kind(DriverRefusalKind::ProviderDefaultInvalid),
                 ]);

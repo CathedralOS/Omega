@@ -21,7 +21,7 @@ pub(super) fn project(
     let typed = input.typed();
     let (service, signature) = typed
         .trait_machine_signature(requirement)
-        .ok_or_else(|| unavailable("the generic import's authored signature"))?;
+        .ok_or_else(|| unavailable("the generic import's declared signature"))?;
     let declaration = typed.trait_requirement_callable_identity_text(service, signature);
     let mut matches = schema
         .declaration
@@ -56,7 +56,7 @@ pub(super) fn project(
         PackagePolicyServiceAuthority {
             service_reach: requirement
                 .service_reach
-                .ok_or_else(|| unavailable("the generic import's reach ceiling"))?,
+                .ok_or_else(|| unavailable("the generic import's reach limit"))?,
             synchronous_invocations: requirement.synchronous_invocations,
             progress_premises: Vec::new(),
         },

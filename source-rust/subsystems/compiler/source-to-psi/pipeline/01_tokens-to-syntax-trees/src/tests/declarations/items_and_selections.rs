@@ -490,7 +490,7 @@ fn boolean_transition_targets_are_literals_without_parentheses() {
 #[test]
 fn source_target_declarations_are_retired() {
     let error = crate::tests::parse_error("target linux_x86_64 { }");
-    crate::tests::expect_error(&error, "`target` declarations are retired");
+    crate::tests::expect_error(&error, "`target` declarations were removed");
 }
 
 #[test]
@@ -881,7 +881,10 @@ fn opaque_representation_selection_retains_data_and_conformance_paths() {
 #[test]
 fn rejects_pub_when_the_declaration_cannot_retain_visibility() {
     let error = crate::tests::parse_error("public measure Counter::Zero(value: i32) -> i32 { 0 }");
-    crate::tests::expect_error(&error, "silently private API");
+    crate::tests::expect_error(
+        &error,
+        "`public` is not yet supported on this declaration kind",
+    );
 }
 
 #[test]
@@ -1098,7 +1101,7 @@ fn the_former_proposition_parameter_spelling_is_refused() {
         ),
         (
             "trait Reflexive<C, R: C -> C -> |proof|::Type>\nrequires proposition R(left: C, right: C);\n{}",
-            "`requires proposition Relation(...);` is retired",
+            "`requires proposition Relation(...);` was removed",
         ),
         (
             "trait Reflexive<C, R: |proof|::Type> {}",

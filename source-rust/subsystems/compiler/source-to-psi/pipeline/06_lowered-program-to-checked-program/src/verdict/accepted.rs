@@ -55,7 +55,7 @@ impl<'program> AcceptedProgram<'program> {
             let owner = describe::owner(self.elaboration.names.get(machine), unreachable.call);
             advisories.push(located(
                 Diagnostic::warning(format!(
-                    "unreachable statement in {owner}: the preceding expression cannot complete normally, so this statement and every statement after it never execute"
+                    "unreachable statement in {owner}: the preceding expression never completes normally"
                 )),
                 unreachable.statement,
             ));
