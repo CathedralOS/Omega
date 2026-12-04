@@ -705,12 +705,13 @@ fn check_inline_eligibility(
     if callee_inst_count > MAX_INLINED_CALLEE_INSTRUCTIONS
         || callee.blocks.len() > MAX_INLINED_CALLEE_BLOCKS
         || total_instructions(caller) + callee_inst_count > MAX_CALLER_INSTRUCTIONS_AFTER_INLINE
-        || callee_local_bytes > MAX_INLINED_CALLEE_LOCAL_BYTES
-        || caller_local_bytes.saturating_add(callee_local_bytes)
-            > MAX_CALLER_LOCAL_BYTES_AFTER_INLINE
     {
         return None;
     }
+    let new_slot_budget = MAX_CALLER_LOCAL_BYTES_AFTER_INLINE
+        .checked_sub(caller_local_bytes)?
+        .min(MAX_INLINED_CALLEE_LOCAL_BYTES)
+        .checked_sub(callee_local_bytes)?;
     if !callee.normalized_foreign_calls.is_empty() || !callee.boundary_settlements.is_empty() {
         return None;
     }
@@ -1222,6 +1223,13 @@ fn check_inline_eligibility(
     {
         return None;
     }
+
+    // Stack arguments and join parameters become private slots in the caller too.
+    extra_inlined_slots
+        .iter()
+        .try_fold(new_slot_budget, |remaining, (_, slot)| {
+            remaining.checked_sub(u64::from(slot.byte_size))
+        })?;
 
     Some(InlinedPlan {
         call_op,
@@ -2481,69 +2489,70 @@ fn fold_branchless_float_minmax_diamonds(
         // Follow 0 or 1 single-predecessor Jump blocks (e.g., `ArmBlock -> EdgeTransfer -> Join`).
         // `EdgeTransfer` blocks may contain pure `Copy` chains (snapshot + transfer); trace those
         // copies back to their source virtual registers.
-        let resolve_arm = |start_idx: usize| -> Option<(
-            Vec<usize>,
-            &selected_instructions::SelectedSuccessor,
-            HashMap<VirtualRegisterId, VirtualRegisterId>,
-        )> {
-            let mut chain = Vec::new();
-            let mut copy_map: HashMap<VirtualRegisterId, VirtualRegisterId> = HashMap::new();
-            let mut cur = start_idx;
-            for _ in 0..2 {
-                if pred_counts[cur] != 1 {
-                    return None;
-                }
-                let is_edge_transfer = matches!(
-                    function.blocks[cur].origin,
-                    SelectedBlockOrigin::EdgeTransfer { .. }
-                );
-                if !function.blocks[cur].instructions.is_empty() {
-                    if !is_edge_transfer {
+        let resolve_arm =
+            |start_idx: usize| -> Option<(
+                Vec<usize>,
+                &selected_instructions::SelectedSuccessor,
+                HashMap<VirtualRegisterId, VirtualRegisterId>,
+            )> {
+                let mut chain = Vec::new();
+                let mut copy_map: HashMap<VirtualRegisterId, VirtualRegisterId> = HashMap::new();
+                let mut cur = start_idx;
+                for _ in 0..2 {
+                    if pred_counts[cur] != 1 {
                         return None;
                     }
-                    for inst in &function.blocks[cur].instructions {
-                        if !matches!(inst.kind, SelectedInstructionKind::CopyI64)
-                            || inst.operands.len() != 2
-                            || !inst.provenance.obligations.is_empty()
-                        {
+                    let is_edge_transfer = matches!(
+                        function.blocks[cur].origin,
+                        SelectedBlockOrigin::EdgeTransfer { .. }
+                    );
+                    if !function.blocks[cur].instructions.is_empty() {
+                        if !is_edge_transfer {
                             return None;
                         }
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        let root = copy_map.get(&src).copied().unwrap_or(src);
-                        copy_map.insert(dst, root);
+                        for inst in &function.blocks[cur].instructions {
+                            if !matches!(inst.kind, SelectedInstructionKind::CopyI64)
+                                || inst.operands.len() != 2
+                                || !inst.provenance.obligations.is_empty()
+                            {
+                                return None;
+                            }
+                            let src = inst.operands[0].virtual_register;
+                            let dst = inst.operands[1].virtual_register;
+                            let root = copy_map.get(&src).copied().unwrap_or(src);
+                            copy_map.insert(dst, root);
+                        }
                     }
+                    let SelectedTerminator::Jump {
+                        instruction: j_inst,
+                        successor,
+                    } = &function.blocks[cur].terminator
+                    else {
+                        return None;
+                    };
+                    if !j_inst.provenance.obligations.is_empty()
+                        || successor.structural_case.is_some()
+                        || !successor.structural_bindings.is_empty()
+                    {
+                        return None;
+                    }
+                    chain.push(cur);
+                    let &next_idx = block_index.get(&successor.block)?;
+                    if matches!(
+                        function.blocks[next_idx].origin,
+                        SelectedBlockOrigin::Source(_)
+                    ) {
+                        return Some((chain, successor, copy_map));
+                    }
+                    if successor.bindings.iter().any(|b| {
+                        b.transport != selected_instructions::SelectedValueTransport::Unused
+                    }) {
+                        return None;
+                    }
+                    cur = next_idx;
                 }
-                let SelectedTerminator::Jump {
-                    instruction: j_inst,
-                    successor,
-                } = &function.blocks[cur].terminator
-                else {
-                    return None;
-                };
-                if !j_inst.provenance.obligations.is_empty()
-                    || successor.structural_case.is_some()
-                    || !successor.structural_bindings.is_empty()
-                {
-                    return None;
-                }
-                chain.push(cur);
-                let &next_idx = block_index.get(&successor.block)?;
-                if matches!(
-                    function.blocks[next_idx].origin,
-                    SelectedBlockOrigin::Source(_)
-                ) {
-                    return Some((chain, successor, copy_map));
-                }
-                if successor.bindings.iter().any(|b| {
-                    b.transport != selected_instructions::SelectedValueTransport::Unused
-                }) {
-                    return None;
-                }
-                cur = next_idx;
-            }
-            None
-        };
+                None
+            };
 
         for (c_idx, c_block) in function.blocks.iter().enumerate() {
             if !matches!(c_block.origin, SelectedBlockOrigin::Source(_)) {
@@ -2557,13 +2566,17 @@ fn fold_branchless_float_minmax_diamonds(
             else {
                 continue;
             };
-            let case_has_payload = |sc: &Option<selected_instructions::SelectedStructuralCaseEdge>| {
-                sc.as_ref().is_some_and(|c| {
-                    c.payloads.iter().any(|p| {
-                        !matches!(p.transport, selected_instructions::SelectedCasePayloadTransport::Unused)
+            let case_has_payload =
+                |sc: &Option<selected_instructions::SelectedStructuralCaseEdge>| {
+                    sc.as_ref().is_some_and(|c| {
+                        c.payloads.iter().any(|p| {
+                            !matches!(
+                                p.transport,
+                                selected_instructions::SelectedCasePayloadTransport::Unused
+                            )
+                        })
                     })
-                })
-            };
+                };
             let work_units = |w: &[operation_evidence::provenance::WorkSettlement]| -> u64 {
                 w.iter().map(|s| s.units).sum()
             };
@@ -2622,8 +2635,7 @@ fn fold_branchless_float_minmax_diamonds(
                 _ => continue,
             };
             let cmp_inst = &c_block.instructions[cmp_idx];
-            let SelectedInstructionKind::NearestIeeeFloatArithmetic { form } = cmp_inst.kind
-            else {
+            let SelectedInstructionKind::NearestIeeeFloatArithmetic { form } = cmp_inst.kind else {
                 continue;
             };
             let FloatOp::Compare(cmp_op) = form.operation else {
@@ -2672,9 +2684,10 @@ fn fold_branchless_float_minmax_diamonds(
             {
                 continue;
             }
-            let resolve_arg = |v: VirtualRegisterId, map: &HashMap<VirtualRegisterId, VirtualRegisterId>| {
-                map.get(&v).copied().unwrap_or(v)
-            };
+            let resolve_arg =
+                |v: VirtualRegisterId, map: &HashMap<VirtualRegisterId, VirtualRegisterId>| {
+                    map.get(&v).copied().unwrap_or(v)
+                };
             // Find the single binding index where `t_succ` and `f_succ` differ (after chasing arm copies).
             let mut diff_idx: Option<usize> = None;
             let mut bindings_ok = true;
@@ -2847,16 +2860,18 @@ fn fold_branchless_float_minmax_diamonds(
                 early_clobber: op.early_clobber,
             })
             .collect();
-        function.blocks[c_idx].instructions.push(SelectedInstruction {
-            id: cmp_inst.id,
-            kind: SelectedInstructionKind::NearestIeeeFloatArithmetic { form: minmax_form },
-            constraint: float_key,
-            operands: minmax_operands,
-            implicit_uses: float_row.implicit_uses.clone(),
-            implicit_defs: float_row.implicit_defs.clone(),
-            clobbers: float_row.clobbers.clone(),
-            provenance: combined_prov,
-        });
+        function.blocks[c_idx]
+            .instructions
+            .push(SelectedInstruction {
+                id: cmp_inst.id,
+                kind: SelectedInstructionKind::NearestIeeeFloatArithmetic { form: minmax_form },
+                constraint: float_key,
+                operands: minmax_operands,
+                implicit_uses: float_row.implicit_uses.clone(),
+                implicit_defs: float_row.implicit_defs.clone(),
+                clobbers: float_row.clobbers.clone(),
+                provenance: combined_prov,
+            });
 
         merged_succ.bindings[diff_idx].semantic.argument = minmax_sv;
         merged_succ.bindings[diff_idx].transport = SelectedValueTransport::Registers {
