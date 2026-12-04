@@ -1,0 +1,24 @@
+// Expected rejection: BadLogger reaches Disk, exceeding Logger's installation-bound ceiling `reaches <= Console`.
+public boundary trait Console {
+    machine write() reaches Console;
+}
+public boundary trait Disk {
+    machine sync() reaches Disk;
+}
+public boundary trait Logger {
+    machine log() reaches <= Console;
+}
+public SilentConsole satisfies Console {
+    machine write() reaches none {}
+}
+public SilentDisk satisfies Disk {
+    machine sync() reaches none {}
+}
+public BadLogger satisfies Logger {
+    machine log() reaches Disk {
+        Disk::sync();
+    }
+}
+machine main() reaches Console + Disk {
+    Logger::log();
+}

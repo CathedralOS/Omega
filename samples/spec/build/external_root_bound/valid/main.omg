@@ -1,0 +1,22 @@
+// Expected exit: 0
+// Fact: An installation-bound `reaches <= Console` boundary resolves to its selected provider's concrete reach.
+public boundary trait Console {
+    machine write() reaches Console;
+}
+public boundary trait Logger {
+    machine log() reaches <= Console;
+}
+public SilentConsole satisfies Console {
+    machine write() reaches none {}
+}
+public SilentLogger satisfies Logger {
+    machine log() reaches none {}
+}
+public ActiveLogger satisfies Logger {
+    machine log() reaches Console {
+        Console::write();
+    }
+}
+machine main() reaches Console {
+    Logger::log();
+}
