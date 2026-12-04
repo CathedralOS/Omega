@@ -153,17 +153,17 @@ crashes? Trap
 terminates? {
     input.count = 0 as + |numeric_policy|::Wrapping;
     transition { _ -> blocks? scan(reader, input) }
-    machine scan(reader: @mutable Reader, input: @mutable Input) -> bool blocks? terminates? {
+    machine scan(reader: @mutable Reader, input: @mutable Input) -> bool blocks? terminates? crashes? Trap {
         let item: Number = blocks? read_number(reader);
         transition item.ended { true -> validate(input), _ -> blocks? capacity(reader, input, item) }
     }
-    machine capacity(reader: @mutable Reader, input: @mutable Input, item: Number) -> bool blocks? terminates? {
+    machine capacity(reader: @mutable Reader, input: @mutable Input, item: Number) -> bool blocks? terminates? crashes? Trap {
         transition item.valid && input.count >= 0 && input.count < 22 {
             true -> blocks? store(reader, input, item),
             _ -> false
         }
     }
-    machine store(reader: @mutable Reader, input: @mutable Input, item: Number) -> bool blocks? terminates? {
+    machine store(reader: @mutable Reader, input: @mutable Input, item: Number) -> bool blocks? terminates? crashes? Trap {
         input.values[input.count as - |numeric_policy|::Wrapping] = item.value;
         input.count = input.count + 1;
         transition { _ -> blocks? scan(reader, input) }
