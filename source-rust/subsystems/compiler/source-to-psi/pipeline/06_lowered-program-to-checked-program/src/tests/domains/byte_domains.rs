@@ -854,7 +854,7 @@ fn a_formal_in_a_byte_domain_requires_its_predicate_of_the_bytes_passed() {
         statements,
         [
             "cannot prove the value of this cast is in the domain it adds in machine `build_entry` \
-             state `entry`: domain `[u8]::Name` requires `|byte_observation|::no_nul(@self[..])` \
+             state `entry` return value: domain `[u8]::Name` requires `|byte_observation|::no_nul(@self[..])` \
              (needs that fact about the operand here; establish it before the cast via a guard, \
              a prior contract guarantee or a `requires` of this machine)"
         ]

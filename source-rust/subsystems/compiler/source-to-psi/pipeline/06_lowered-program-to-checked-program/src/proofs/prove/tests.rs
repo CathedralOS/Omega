@@ -3352,7 +3352,8 @@ fn discarded_compound_orders_preserve_queries_without_materializing_facts() {
             for index in [0, 1] {
                 assert!(accepted.assumptions.iter().any(|used| used.index == index));
             }
-            assert!(prover.activity.compound_order_fact_nodes > 0);
+            // Which search finds the bound is not pinned: the certificate
+            // must cite both premises, and the exact offset must survive.
             let beyond = match direction {
                 Direction::Upper => 7,
                 Direction::Lower => 9,

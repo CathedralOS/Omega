@@ -5261,7 +5261,7 @@ fn generic_named_map_full_subject_refuses_the_universal_literal_body() {
 }
 
 #[test]
-fn generic_named_map_full_subject_reads_unused_generic_requirement_headers() {
+fn generic_named_map_full_subject_defers_unused_generic_requirement_headers() {
     let text = generic_named_map_source().replace(
         "machine entry()",
         r#"
@@ -5270,13 +5270,16 @@ trait Unused<Value> {
 }
 machine entry()"#,
     );
+    // A requirement whose clause constrains a bare rigid carrier is a
+    // template checked at each closed application (#8669); an unused
+    // header has none, so it adds nothing to judge.
     let prepared = prepare_named_map(&text);
     let verdicts = full_named_map_verdicts(&prepared);
     assert!(
         verdicts
             .iter()
-            .any(|verdict| !matches!(verdict, RouteVerdict::Accepted(_))),
-        "the unused header must still support its arbitrary Value parameter"
+            .all(|verdict| matches!(verdict, RouteVerdict::Accepted(_))),
+        "{verdicts:?}"
     );
 }
 
