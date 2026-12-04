@@ -133,7 +133,8 @@ impl BuildOperation {
                 Self::ProviderSelection
                 | Self::ProviderExport
                 | Self::ServiceExclusion
-                | Self::ServiceAudit,
+                | Self::ServiceAudit
+                | Self::ServiceDescription,
                 0,
             ) => Some(Role::BoundarySubject),
             (Self::ProviderSelection | Self::ProviderExport, 1) => Some(Role::Provider),
