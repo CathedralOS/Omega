@@ -210,23 +210,7 @@ pub(super) fn formed(
     // in a helper's inferred input. Omit these universal conditions before
     // assigning them to callers. Written requirements keep their own checks.
     let mut predicate = predicate;
-    let predicate = match &mut predicate {
-        Proposition::Disjunction(parts) if integer_cases::exhaustive(parts) => {
-            return Ok(None);
-        }
-        Proposition::Conjunction(parts) => {
-            parts.retain(|part| {
-                !matches!(part, Proposition::Disjunction(arms) if integer_cases::exhaustive(arms))
-            });
-            match parts.len() {
-                0 => return Ok(None),
-                1 => parts.pop().expect("one inferred conjunct"),
-                _ => predicate,
-            }
-        }
-        _ => predicate,
-    };
-    if predicate == Proposition::Truth {
+    if integer_cases::omit_exhaustive(&mut predicate) {
         return Ok(None);
     }
     let contract = &terminal_machine(&elaboration.module.machines, callee, callee)?.contract;
