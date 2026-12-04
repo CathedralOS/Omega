@@ -11,10 +11,10 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Wrapping value carriers accommodate array reads without element refinements;
 // these validated magnitudes cannot wrap. Storage indices remain Exact.
 public data Audit {
-    turning: [u64; 16] in |numeric_policy|::Wrapping;
-    stack: [u64; 16] in |numeric_policy|::Wrapping;
-    ranges: [u64; 16] in |numeric_policy|::Wrapping;
-    weights: [u64; 16] in |numeric_policy|::Wrapping;
+    turning: [u64 in |numeric_policy|::Wrapping; 16];
+    stack: [u64 in |numeric_policy|::Wrapping; 16];
+    ranges: [u64 in |numeric_policy|::Wrapping; 16];
+    weights: [u64 in |numeric_policy|::Wrapping; 16];
     exponent: u64 in |numeric_policy|::Wrapping;
     denominator: u64 in |numeric_policy|::Wrapping;
     total: u64 in |numeric_policy|::Wrapping;
@@ -34,33 +34,33 @@ public data Audit {
     fourth: u64;
 }
 
-public machine prepare(audit: @mutable Audit, input: @|input|::Input) {
+public machine prepare(audit: @mutable Audit, input: @|input|::Input) terminates? {
     audit.exponent = input.values[0];
     audit.denominator = input.values[1] * 2;
     audit.turning_count = 0;
     audit.index = 3;
     transition { _ -> loop(audit, input) }
-    machine loop(audit: @mutable Audit, input: @|input|::Input) {
+    machine loop(audit: @mutable Audit, input: @|input|::Input) terminates? {
         transition audit.index < input.count && audit.index < 19 {
             true -> load(audit, input),
             false -> done()
         }
     }
-    machine load(audit: @mutable Audit, input: @|input|::Input) {
+    machine load(audit: @mutable Audit, input: @|input|::Input) terminates? {
         audit.current = input.values[audit.index];
         transition audit.turning_count == 0 { true -> append_guard(audit, input), false -> tail_guard(audit, input) }
     }
-    machine tail_guard(audit: @mutable Audit, input: @|input|::Input) {
+    machine tail_guard(audit: @mutable Audit, input: @|input|::Input) terminates? {
         transition audit.turning_count >= 1 && audit.turning_count <= 16 {
             true -> tail(audit, input),
             false -> done()
         }
     }
-    machine tail(audit: @mutable Audit, input: @|input|::Input) {
+    machine tail(audit: @mutable Audit, input: @|input|::Input) terminates? {
         audit.second = audit.turning_count - 1;
         transition audit.second < 16 { true -> compare(audit, input), false -> done() }
     }
-    machine compare(audit: @mutable Audit, input: @|input|::Input) {
+    machine compare(audit: @mutable Audit, input: @|input|::Input) terminates? {
         audit.right = audit.turning[audit.second];
         transition {
             audit.current == audit.right -> next(audit, input),
@@ -68,135 +68,135 @@ public machine prepare(audit: @mutable Audit, input: @|input|::Input) {
             _ -> append_guard(audit, input)
         }
     }
-    machine prior(audit: @mutable Audit, input: @|input|::Input) {
+    machine prior(audit: @mutable Audit, input: @|input|::Input) terminates? {
         audit.first = audit.turning_count - 2;
         transition audit.first < 16 { true -> direction(audit, input), false -> done() }
     }
-    machine direction(audit: @mutable Audit, input: @|input|::Input) {
+    machine direction(audit: @mutable Audit, input: @|input|::Input) terminates? {
         audit.left = audit.turning[audit.first];
         transition (audit.left < audit.right && audit.right < audit.current) || (audit.left > audit.right && audit.right > audit.current) {
             true -> replace_guard(audit, input),
             false -> append_guard(audit, input)
         }
     }
-    machine replace_guard(audit: @mutable Audit, input: @|input|::Input) {
+    machine replace_guard(audit: @mutable Audit, input: @|input|::Input) terminates? {
         transition audit.second < 16 { true -> replace(audit, input), false -> done() }
     }
-    machine replace(audit: @mutable Audit, input: @|input|::Input) {
+    machine replace(audit: @mutable Audit, input: @|input|::Input) terminates? {
         audit.turning[audit.second] = audit.current;
         transition { _ -> next(audit, input) }
     }
-    machine append_guard(audit: @mutable Audit, input: @|input|::Input) {
+    machine append_guard(audit: @mutable Audit, input: @|input|::Input) terminates? {
         transition audit.turning_count < 16 { true -> append(audit, input), false -> done() }
     }
-    machine append(audit: @mutable Audit, input: @|input|::Input) {
+    machine append(audit: @mutable Audit, input: @|input|::Input) terminates? {
         audit.turning[audit.turning_count] = audit.current;
         audit.turning_count = audit.turning_count + 1;
         transition { _ -> next(audit, input) }
     }
-    machine next(audit: @mutable Audit, input: @|input|::Input) {
+    machine next(audit: @mutable Audit, input: @|input|::Input) terminates? {
         transition audit.index < 19 { true -> increment(audit, input), false -> done() }
     }
-    machine increment(audit: @mutable Audit, input: @|input|::Input) {
+    machine increment(audit: @mutable Audit, input: @|input|::Input) terminates? {
         audit.index = audit.index + 1;
         transition { _ -> loop(audit, input) }
     }
     machine done() {}
 }
 
-machine distance(left: u64 in |numeric_policy|::Wrapping, right: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
+machine distance(left: u64 in |numeric_policy|::Wrapping, right: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping terminates? {
     transition left >= right { true -> descending(left, right), false -> ascending(left, right) }
     machine descending(left: u64 in |numeric_policy|::Wrapping, right: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping { left - right }
     machine ascending(left: u64 in |numeric_policy|::Wrapping, right: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping { right - left }
 }
 
-machine record(audit: @mutable Audit) {
+machine record(audit: @mutable Audit) terminates? {
     transition audit.cycle_count < 16 { true -> store(audit), false -> done() }
-    machine store(audit: @mutable Audit) {
+    machine store(audit: @mutable Audit) terminates? {
         audit.ranges[audit.cycle_count] = audit.range;
         audit.weights[audit.cycle_count] = audit.weight;
         transition audit.exponent == 2 { true -> square(audit), false -> linear(audit) }
     }
-    machine square(audit: @mutable Audit) {
+    machine square(audit: @mutable Audit) terminates? {
         audit.total = audit.total + audit.weight * audit.range * audit.range;
         transition { _ -> next(audit) }
     }
-    machine linear(audit: @mutable Audit) {
+    machine linear(audit: @mutable Audit) terminates? {
         audit.total = audit.total + audit.weight * audit.range;
         transition { _ -> next(audit) }
     }
-    machine next(audit: @mutable Audit) {
+    machine next(audit: @mutable Audit) terminates? {
         transition audit.cycle_count < 16 { true -> increment(audit), false -> done() }
     }
     machine increment(audit: @mutable Audit) { audit.cycle_count = audit.cycle_count + 1; }
     machine done() {}
 }
 
-public machine count(audit: @mutable Audit) {
+public machine count(audit: @mutable Audit) terminates? {
     audit.index = 0;
     audit.stack_count = 0;
     audit.cycle_count = 0;
-    audit.total = 0;
+    audit.total = 0 as + |numeric_policy|::Wrapping;
     transition { _ -> feed_guard(audit) }
-    machine feed_guard(audit: @mutable Audit) {
+    machine feed_guard(audit: @mutable Audit) terminates? {
         transition audit.index < audit.turning_count && audit.index < 16 && audit.stack_count < 16 {
             true -> feed(audit),
             false -> residual_start(audit)
         }
     }
-    machine feed(audit: @mutable Audit) {
+    machine feed(audit: @mutable Audit) terminates? {
         audit.current = audit.turning[audit.index];
         audit.stack[audit.stack_count] = audit.current;
         audit.stack_count = audit.stack_count + 1;
         audit.index = audit.index + 1;
         transition { _ -> close_guard(audit) }
     }
-    machine close_guard(audit: @mutable Audit) {
+    machine close_guard(audit: @mutable Audit) terminates? {
         transition audit.stack_count >= 4 && audit.stack_count <= 16 { true -> selectors(audit), false -> feed_guard(audit) }
     }
-    machine selectors(audit: @mutable Audit) {
+    machine selectors(audit: @mutable Audit) terminates? {
         audit.first = audit.stack_count - 4;
         audit.second = audit.stack_count - 3;
         audit.third = audit.stack_count - 2;
         audit.fourth = audit.stack_count - 1;
         transition audit.first < 16 && audit.second < 16 && audit.third < 16 && audit.fourth < 16 { true -> ranges(audit), false -> done() }
     }
-    machine ranges(audit: @mutable Audit) {
+    machine ranges(audit: @mutable Audit) terminates? {
         audit.left = distance(audit.stack[audit.first], audit.stack[audit.second]);
         audit.middle = distance(audit.stack[audit.second], audit.stack[audit.third]);
         audit.right = distance(audit.stack[audit.third], audit.stack[audit.fourth]);
         transition audit.middle <= audit.left && audit.middle <= audit.right { true -> close(audit), false -> feed_guard(audit) }
     }
-    machine close(audit: @mutable Audit) {
+    machine close(audit: @mutable Audit) terminates? {
         audit.range = audit.middle;
-        audit.weight = 2;
+        audit.weight = 2 as + |numeric_policy|::Wrapping;
         record(audit);
         transition audit.second < 16 && audit.fourth < 16 && audit.stack_count >= 4 && audit.stack_count <= 16 { true -> remove(audit), false -> done() }
     }
-    machine remove(audit: @mutable Audit) {
+    machine remove(audit: @mutable Audit) terminates? {
         audit.current = audit.stack[audit.fourth];
         audit.stack[audit.second] = audit.current;
         audit.stack_count = audit.stack_count - 2;
         transition { _ -> close_guard(audit) }
     }
-    machine residual_start(audit: @mutable Audit) {
+    machine residual_start(audit: @mutable Audit) terminates? {
         audit.index = 1;
         transition { _ -> residual_guard(audit) }
     }
-    machine residual_guard(audit: @mutable Audit) {
+    machine residual_guard(audit: @mutable Audit) terminates? {
         transition audit.index >= 1 && audit.index < audit.stack_count && audit.index < 16 { true -> residual_select(audit), false -> done() }
     }
-    machine residual_select(audit: @mutable Audit) {
+    machine residual_select(audit: @mutable Audit) terminates? {
         audit.first = audit.index - 1;
         transition audit.first < 16 && audit.index < 16 { true -> residual(audit), false -> done() }
     }
-    machine residual(audit: @mutable Audit) {
+    machine residual(audit: @mutable Audit) terminates? {
         audit.range = distance(audit.stack[audit.first], audit.stack[audit.index]);
-        audit.weight = 1;
+        audit.weight = 1 as + |numeric_policy|::Wrapping;
         record(audit);
         transition audit.index < 16 { true -> next(audit), false -> done() }
     }
-    machine next(audit: @mutable Audit) {
+    machine next(audit: @mutable Audit) terminates? {
         audit.index = audit.index + 1;
         transition { _ -> residual_guard(audit) }
     }

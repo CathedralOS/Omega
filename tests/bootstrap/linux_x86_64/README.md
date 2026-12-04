@@ -102,8 +102,9 @@ length. [Compiled VM](../../../wiki/development/bootstrap/compiled-alpha.md)
    driver stamps that tape into the same Alpha executable to build
    `gamma-evaluator`.
 3. The driver joins `gamma/compiler/compiler.gamma`, `gamma/compiler/frontend.gamma`,
-   and the chosen backend (`gamma/compiler/linux_x86_64/native.gamma` for native
-   or `gamma/compiler/alpha/alpha_backend.gamma` for Alpha) with single newlines.
+   and the chosen backend with single newlines. Linux uses
+   `gamma/compiler/linux_x86_64/native.gamma` and the selected pair policy.
+   Alpha uses `gamma/compiler/alpha/alpha_backend.gamma`.
    It writes the four-byte little-endian source length, that joined source, and
    a second copy as input. The evaluator runs this request to emit `gamma0`
    (stamping its tape on the Alpha route).
@@ -118,11 +119,21 @@ for each child process to finish before renaming its output. If a run fails,
 the new output directory stays on disk for debugging, including any
 `stage.partial` file. Every new run requires a fresh directory.
 
+## Pair storage
+
+The default Linux backend charges every Gamma pair allocation against the same cumulative budget as the evaluator. A long compilation can exhaust this budget even after most of those pairs have become unreachable. For that workload, build the native Gamma compiler with the live-storage profile.
+
+```sh
+tests/bootstrap/linux_x86_64/bootstrap --live-pairs . /tmp/omega-gamma-live
+```
+
+Programs emitted by this compiler use an 8 MiB nursery and two equal banks in the existing pair area. A full nursery triggers tracing from the tagged stack. When the first bank has insufficient room for a nursery, the collector copies all reachable pairs through the second bank. If the live graph exceeds the bank during that copy, the program exits 252 and discards buffered output. Either profile can construct Delta by passing `--delta` after the profile option. The cold test exercises the two profiles with a 16-slot heap. [Default policy](../../../bootstrap/gamma/compiler/linux_x86_64/pairs/cumulative.gamma) · [Live-storage policy](../../../bootstrap/gamma/compiler/linux_x86_64/pairs/live.gamma)
+
 ## Audit the native entry
 
 Constructing the Gamma compiler depends only on the Linux kernel, the
-checked-in driver, its embedded Alpha and Beta binaries, and the five supplied
-source files. Rebuilding Beta from source checks the Beta bytes; the Beta audit
+checked-in driver, its embedded Alpha and Beta binaries, and the supplied
+compiler and evaluator sources. Rebuilding Beta from source checks the Beta bytes; the Beta audit
 and Alpha spec explain what they do. The driver only handles file I/O, process
 spawning, framing, byte comparisons, and optional Delta manifest packing. Because
 a modified driver could swap stages, its binary is part of the native trust root.

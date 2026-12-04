@@ -442,3 +442,46 @@ machine caller() -> bool {{ let kept: bool = true; hold(project::<{selected}>(ke
         "an open requirement vouched for its member"
     );
 }
+
+/// A generic trait whose requirement clauses constrain bare rigid type-parameter
+/// formals (`left: Value`, `requires 0 <= left`) cannot lower those clauses in
+/// the trait's own rigid check form; its closed applications (`Arithmetic<i32>`)
+/// carry and check the substituted contracts. A valid call passes and a twin
+/// violating the substituted bound rejects at the call requirement.
+#[test]
+fn generic_trait_clauses_on_rigid_carrier_defer_to_closed_applications() {
+    let source = |right: i32| {
+        format!(
+            "trait Arithmetic<Value> {{
+    machine combine(left: Value, right: Value) -> Value
+    requires 0 <= left && left <= 50
+    requires 0 <= right && right <= 50
+    ensures result == left + right
+    blocks?;
+}}
+Selected satisfies Arithmetic<i32> {{
+    machine combine(left: i32, right: i32) -> i32
+    requires 0 <= left && left <= 50
+    requires 0 <= right && right <= 50
+    ensures result == left + right
+    blocks?
+    {{ left + right }}
+}}
+machine apply<const Operations: Arithmetic<i32>>(left: i32, right: i32) -> i32
+blocks?
+requires 0 <= left && left <= 50
+requires 0 <= right && right <= 50
+ensures result == left + right
+{{ blocks? Operations::combine(left, right) }}
+machine caller() -> i32 blocks? {{ blocks? apply::<Selected>(20, {right}) }}"
+        )
+    };
+    accepted(&source(22));
+    let twin = verdict(&source(60)).rejected();
+    assert!(
+        twin.unproved
+            .iter()
+            .any(|kind| kind.starts_with("CallRequirement")),
+        "{twin:?}"
+    );
+}

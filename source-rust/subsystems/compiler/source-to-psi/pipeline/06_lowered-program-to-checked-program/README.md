@@ -578,6 +578,36 @@ declaration, fixed entry premises and promised results. A witness that needs
 to preserve a fact about a sibling field can be retried with the concrete
 helper body and its checked field writes.
 
+## Crash-route summaries
+
+A nested state or private helper may write `crashes? Trap` while its body
+crashes only under a condition its caller can rule out. A nested `step(value)
+crashes? Trap` whose body calls `maybe_zero(value)` (route `value == 0`) crashes
+only when `value == 0`, so a caller holding `value != 0` owes no crash route.
+[Guarded crashes](../../../../../../wiki/spec/language/effects.md#guarded-crashes):
+"Only a body in the same fingerprinted verification unit may supply a local
+summary; otherwise use the published ceiling."
+
+`crashes::infer` ([crashes.rs](src/effects/crashes.rs)) runs after result and
+input inference, callees first. For each cause a machine publishes as `Truth`,
+it builds the narrower route from the machine's crash sites: a site the prover
+disproves adds nothing, a call adds its callee's guarded route, and a `crash`
+adds the path decisions before it when they are stated over the entry. The
+proposal is kept only when every crash site of the body is proved within it.
+How the result reaches callers depends on the clause (`Narrowing`):
+
+- A machine that omitted `crashes` (`Narrowing::Contract`) had each reached
+  cause published as `Truth` by stage 05. The proved routes replace them in its
+  contract, and each caller's crash continuations are substituted again.
+- A machine that wrote a ceiling and is in `Elaboration::local_results`
+  (`Narrowing::Summary`) keeps the ceiling as its published contract, because
+  Psi admission requires authored and published routes to agree. The proved
+  routes go to `MachineTables::crash_summaries` of the machine and of each
+  caller. A call site reads its callee's summary in place of the ceiling, and
+  a summary without the cause disproves the call's route. The machine's own
+  crash sites are checked against its summary at discharge, which re-proves
+  it. A bare `crashes Cause` promises the crash and is never summarized.
+
 ## The rows are checked against the lowered form
 
 A certificate for every row proves nothing about a row that is missing, that

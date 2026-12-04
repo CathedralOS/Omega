@@ -128,6 +128,19 @@ pub struct AtomicAccess {
     pub event: terminal_psi::AtomicAccessEvent<usize>,
     pub operands: Vec<Expression>,
     pub result: language_core::atomic::AtomicExpressionResultCustody,
+    /// What a read-modify-write on a cell whose resident has domains must
+    /// establish of the value it installs: the predicates a cast adding
+    /// those domains would check (concurrency.md, "Atomic operations").
+    pub installs: Option<ResidentEstablishment>,
+}
+
+/// The predicate clauses of a resident's domains, read as a cast that adds
+/// them reads them (`establish_domains`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResidentEstablishment {
+    pub clauses: Vec<Proposition>,
+    pub const_values: Vec<ValueId>,
+    pub stated: Option<terminal_check_tables::program::EstablishedCondition>,
 }
 
 impl AtomicOperation {

@@ -89,6 +89,11 @@ pub enum EstablishedCondition {
     /// the stated condition, such as "the float value is exactly
     /// representable in f32".
     ExactRepresentation(String),
+    /// An atomic read-modify-write installs a resident that must stay in the
+    /// cell's domains for every prior value the cell can hold
+    /// (`wiki/spec/language/concurrency.md`, "Atomic operations"). Holds
+    /// the domain's stated requirement.
+    AtomicResident(String),
     /// The normalized measure must lie inside its declared interval.
     RankRange,
     /// A recursive IncreasingTo transfer must preserve the declared bound.

@@ -274,7 +274,16 @@ pub(super) fn check_record_operations(
                     "record operation argument lost its complete schema application",
                 ));
             };
-            if !parameters.is_empty() || !selected.lifetime_parameters.is_empty() {
+            // A trait with no type or lifetime parameter has one application,
+            // whatever the implementation's own arguments are, so they need
+            // no binding here; a region argument such as `'environment` names
+            // a lifetime of the machine that wrote the type, not of the
+            // implementation.
+            let schema_has_parameters = !actual.declaration.type_parameters.is_empty()
+                || !actual.declaration.lifetime_parameters.is_empty();
+            if schema_has_parameters
+                && (!parameters.is_empty() || !selected.lifetime_parameters.is_empty())
+            {
                 let substitutions = parameters
                     .iter()
                     .zip(supplied_args.iter())

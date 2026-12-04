@@ -538,7 +538,7 @@ impl Program<'_> {
             crate::body::StorageShape::Opaque
             | crate::body::StorageShape::TypeParameter(_)
             | crate::body::StorageShape::ByteSequence(_)
-            | crate::body::StorageShape::AtomicCell(_)
+            | crate::body::StorageShape::AtomicCell(..)
             | crate::body::StorageShape::PrimitiveScalar { .. } => false,
         });
         visited.pop();
@@ -635,10 +635,72 @@ impl Program<'_> {
         else {
             return Ok(());
         };
-        if formal_row != actual_row {
+        // Two applications of one data declaration lay out their region
+        // tuples alike even when a const argument still differs, such as
+        // `Holder<Choice<'storage, N>>` read for a callee's `N` against the
+        // caller's: the regions bind here and the arguments are compared
+        // by the call's nominal check.
+        if formal_row != actual_row
+            && !matches!(
+                (self.record_sources.get(formal_row), self.record_sources.get(actual_row)),
+                (Some(formal), Some(actual))
+                    if formal.declaration.is_valid() && formal.declaration == actual.declaration
+            )
+        {
             return Ok(());
         }
         self.unify_regions(id, free, formal, actual, bound)
+    }
+
+    /// The two distinct lifetime parameters a call would bind one of the
+    /// callee's free lifetimes to, if reading `actual` against `formal`
+    /// after `bound` does that. Two lifetime parameters never agree: no
+    /// outlives relation is written between them (lifetimes.md,
+    /// "Caller-chosen result lifetimes": the body "cannot assume the choice
+    /// matches an input lifetime"), so the call is wrong rather than
+    /// undecided. Returns the callee's lifetime, the region already bound
+    /// and the conflicting one.
+    pub(crate) fn conflicting_lifetime_parameters(
+        &self,
+        free: &[LifetimeParameterIdentity],
+        formal: ValueType,
+        actual: ValueType,
+        bound: &Substitution,
+    ) -> Option<(
+        LifetimeParameterIdentity,
+        LifetimeParameterIdentity,
+        LifetimeParameterIdentity,
+    )> {
+        let (ValueType::Record(formal_row, _, formal), ValueType::Record(actual_row, _, actual)) =
+            (formal, actual)
+        else {
+            return None;
+        };
+        let same_declaration = formal_row == actual_row
+            || matches!(
+                (self.record_sources.get(formal_row), self.record_sources.get(actual_row)),
+                (Some(formal), Some(actual))
+                    if formal.declaration.is_valid() && formal.declaration == actual.declaration
+            );
+        let (formal, actual) = (self.region_tuple(formal), self.region_tuple(actual));
+        if !same_declaration || formal.len() != actual.len() {
+            return None;
+        }
+        formal.iter().zip(actual).find_map(|(formal, actual)| {
+            let Region::Parameter(parameter) = formal else {
+                return None;
+            };
+            if !free.contains(parameter) {
+                return None;
+            }
+            let (_, known) = bound.iter().find(|(known, _)| known == parameter)?;
+            match (self.resolved(*known), self.resolved(*actual)) {
+                (Region::Parameter(known), Region::Parameter(actual)) if known != actual => {
+                    Some((*parameter, known, actual))
+                }
+                _ => None,
+            }
+        })
     }
 
     pub(crate) fn unify_regions(
@@ -1088,7 +1150,7 @@ impl Program<'_> {
             | StorageShape::BorrowingOpaque { .. }
             | StorageShape::TypeParameter(_)
             | StorageShape::ByteSequence(_)
-            | StorageShape::AtomicCell(_)
+            | StorageShape::AtomicCell(..)
             | StorageShape::PrimitiveScalar { .. } => vec![false; arity],
         };
         active.pop();
@@ -1242,6 +1304,120 @@ impl Program<'_> {
             qualification,
             self.intern_regions(joined),
         ))
+    }
+
+    /// Widens an inferred `mutable` local's covariant regions into fresh
+    /// region variables bounded within the initializer's regions, so later
+    /// reassignments intersect with the initializer's lifetime instead of
+    /// pinning the local to the first assigned lifetime (`lifetimes.md`,
+    /// "Carried-loan transport").
+    pub(in crate::read) fn open_mutable_local_type(
+        &mut self,
+        id: MachineId,
+        value_type: ValueType,
+    ) -> ValueType {
+        let ValueType::Record(row, qualification, regions) = value_type else {
+            return value_type;
+        };
+        if regions == Regions::NONE {
+            return value_type;
+        }
+        let tuple = self.region_tuple(regions).to_vec();
+        let covariant = self.covariant_region_positions(id, row, tuple.len());
+        let mut changed = false;
+        let mut opened = Vec::with_capacity(tuple.len());
+        for (region, is_covariant) in tuple.into_iter().zip(covariant) {
+            let resolved = self.resolved(region);
+            if is_covariant {
+                let variable = self.fresh_region();
+                let Region::Variable(index) = variable else {
+                    unreachable!("fresh_region always allocates a region variable");
+                };
+                self.bound_variable_within(index, resolved);
+                opened.push(variable);
+                changed = true;
+            } else {
+                opened.push(resolved);
+            }
+        }
+        if !changed {
+            return value_type;
+        }
+        ValueType::Record(row, qualification, self.intern_regions(opened))
+    }
+
+    /// Checks whether `actual` may initialize or overwrite an owned `mutable`
+    /// local of type `destination`. An elided covariant lifetime on
+    /// `destination` (an undecided `Region::Variable`) records `actual`'s
+    /// region as a ceiling via `bound_variable_within`, taking the common
+    /// intersection of every assigned lifetime while keeping explicitly
+    /// annotated lifetimes rigid (`lifetimes.md`, "Carried-loan transport").
+    pub(in crate::read) fn assigns_to_mutable_local(
+        &mut self,
+        id: MachineId,
+        actual: Option<ValueType>,
+        destination: ValueType,
+    ) -> bool {
+        let Some(actual) = actual else {
+            return false;
+        };
+        if self.type_excludes_values(actual) {
+            return true;
+        }
+        if actual.erased() != destination.erased() {
+            return false;
+        }
+        let ValueType::Record(row, _, dest_regions) = destination else {
+            return true;
+        };
+        if actual.regions() == dest_regions {
+            return true;
+        }
+        let left = self.region_tuple(actual.regions()).to_vec();
+        let right = self.region_tuple(dest_regions).to_vec();
+        if left.len() != right.len() {
+            return false;
+        }
+        let covariant = self.covariant_region_positions(id, row, left.len());
+        let saved = self.region_variables.clone();
+        for ((actual_region, dest_region), is_covariant) in
+            left.into_iter().zip(right).zip(covariant)
+        {
+            let (actual_region, dest_region) =
+                (self.resolved(actual_region), self.resolved(dest_region));
+            if actual_region == dest_region {
+                continue;
+            }
+            if is_covariant {
+                match (actual_region, dest_region) {
+                    (ceiling, Region::Variable(variable)) => {
+                        self.bound_variable_within(variable, ceiling);
+                    }
+                    (Region::Variable(variable), required) => {
+                        if !self.decide(variable, required) {
+                            self.region_variables = saved;
+                            return false;
+                        }
+                    }
+                    _ => {
+                        self.region_variables = saved;
+                        return false;
+                    }
+                }
+            } else {
+                let decided = match (actual_region, dest_region) {
+                    (Region::Variable(variable), other) | (other, Region::Variable(variable)) => {
+                        self.decide(variable, other)
+                    }
+                    _ => false,
+                };
+                if !decided {
+                    self.region_variables = saved;
+                    return false;
+                }
+            }
+        }
+        true
     }
 }
 

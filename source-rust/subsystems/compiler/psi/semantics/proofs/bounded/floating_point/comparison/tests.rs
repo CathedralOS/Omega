@@ -479,6 +479,31 @@ fn ieee_equality_supplies_bidirectional_nonstrict_edges_on_all_small_model_tripl
                             check_chain(&goal, &premises).unwrap();
                         }
                     }
+                    // `a == b && b == c => a == c`: equality chains on.
+                    if ab.equal && bc.equal {
+                        assert!(ac.equal);
+                        let premises = [
+                            relation(
+                                IeeeFloatComparisonKind::Equal,
+                                declared,
+                                a.clone(),
+                                b.clone(),
+                            ),
+                            relation(
+                                IeeeFloatComparisonKind::Equal,
+                                declared,
+                                c.clone(),
+                                b.clone(),
+                            ),
+                        ];
+                        let goal = relation(
+                            IeeeFloatComparisonKind::Equal,
+                            declared,
+                            a.clone(),
+                            c.clone(),
+                        );
+                        check_chain(&goal, &premises).unwrap();
+                    }
                     // `a < b && b == c => a < c`
                     if ab.less && bc.equal {
                         assert!(ac.less);
@@ -508,13 +533,29 @@ fn ieee_equality_supplies_bidirectional_nonstrict_edges_on_all_small_model_tripl
             }
         }
     }
-    // Negative controls: `Equal` alone never justifies strict `<` or `Equal` conclusion.
+    // Negative controls: `Equal` alone never justifies strict `<`, and an
+    // `Equal` conclusion needs equalities alone, never order premises.
     let f = IeeeFloatFormat::Binary64;
     let scalar = ScalarType::IeeeFloat(f);
     let a = ScalarTerm::value(ValueId::new(1).unwrap(), scalar);
     let b = ScalarTerm::value(ValueId::new(2).unwrap(), scalar);
     let eq = relation(IeeeFloatComparisonKind::Equal, f, a.clone(), b.clone());
     let lt = relation(IeeeFloatComparisonKind::LessThan, f, a.clone(), b.clone());
+    let le = relation(
+        IeeeFloatComparisonKind::LessOrEqual,
+        f,
+        a.clone(),
+        b.clone(),
+    );
+    let ge = relation(
+        IeeeFloatComparisonKind::LessOrEqual,
+        f,
+        b.clone(),
+        a.clone(),
+    );
     assert!(check_chain(&lt, [&eq]).is_err());
-    assert!(check_chain(&eq, [&eq]).is_err());
+    check_chain(&eq, [&eq]).unwrap();
+    assert!(check_chain(&eq, [&le, &ge]).is_err());
+    assert!(check_chain(&eq, [&le]).is_err());
+    assert!(check_chain(&eq, []).is_err());
 }

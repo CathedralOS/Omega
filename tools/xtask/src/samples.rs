@@ -573,7 +573,9 @@ fn fragment_lines(text: &str) -> Vec<String> {
 
 /// A program pinned by [`NATIVE_REJECTION_FILE`] passes only when the
 /// checker accepts it and native admission then refuses it with every pinned
-/// fragment. An empty pin, a check failure, a native build that succeeds or a
+/// fragment. A locked package's settled review has already checked the
+/// candidate for `target`; a separate whole-Product check would ask for the
+/// reviewed policy of every Build row, so `reviewed` skips it. An empty pin, a check failure, a native build that succeeds or a
 /// missing fragment each fail the sample.
 fn verify_native_rejection(
     cli: SampleCompiler<'_>,
@@ -583,27 +585,13 @@ fn verify_native_rejection(
     fragments: &[String],
     evidence: &Path,
     source_inputs: &[String],
+    reviewed: bool,
 ) -> Result<String, String> {
     if fragments.is_empty() {
         return Err(format!("{NATIVE_REJECTION_FILE} pins no fragment"));
     }
-    let check = execution::output(
-        with_source_inputs(
-            cli.command()
-                .arg("--check")
-                .arg(source_entry)
-                .stdin(Stdio::null()),
-            source_inputs,
-        ),
-        evidence,
-        "check",
-    )?;
-    if !check.status.success() {
-        return Err(format!(
-            "check-fail before native admission: {}{}",
-            String::from_utf8_lossy(&check.stdout),
-            String::from_utf8_lossy(&check.stderr)
-        ));
+    if !reviewed {
+        verify_check_accepts(cli, source_entry, evidence, source_inputs)?;
     }
     let build = execution::output(
         with_source_inputs(
@@ -633,6 +621,33 @@ fn verify_native_rejection(
         )),
         None => Ok("native-rejected".to_owned()),
     }
+}
+
+fn verify_check_accepts(
+    cli: SampleCompiler<'_>,
+    source_entry: &Path,
+    evidence: &Path,
+    source_inputs: &[String],
+) -> Result<(), String> {
+    let check = execution::output(
+        with_source_inputs(
+            cli.command()
+                .arg("--check")
+                .arg(source_entry)
+                .stdin(Stdio::null()),
+            source_inputs,
+        ),
+        evidence,
+        "check",
+    )?;
+    if !check.status.success() {
+        return Err(format!(
+            "check-fail before native admission: {}{}",
+            String::from_utf8_lossy(&check.stdout),
+            String::from_utf8_lossy(&check.stderr)
+        ));
+    }
+    Ok(())
 }
 
 pub fn parse_header_oracle(entry: &Path) -> Result<(Option<i32>, Option<String>), String> {
@@ -880,6 +895,7 @@ fn verify_sample_in_mode(
             fragments,
             evidence,
             &project.source_inputs,
+            mode != GateMode::SourceOnly && project.package_workflow == PackageWorkflow::Locked,
         );
     }
 

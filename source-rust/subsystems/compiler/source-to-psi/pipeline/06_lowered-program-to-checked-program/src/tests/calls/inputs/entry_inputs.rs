@@ -1292,6 +1292,58 @@ fn a_private_helper_with_guarded_crash_route_discharges_or_refuses_at_caller() {
 }
 
 #[test]
+fn a_nested_state_with_a_written_ceiling_gives_its_caller_the_route_its_body_proves() {
+    // effects.md, "Guarded crashes": "Only a body in the same fingerprinted
+    // verification unit may supply a local summary". `step` writes
+    // `crashes? Trap`, but its body crashes only through `maybe_zero`, where
+    // `value == 0`. The caller reads that summary: `requires value != 0`
+    // disproves it, so `entry` needs no crash ceiling of its own. Without the
+    // requirement the summarized route still reaches `entry` and is refused.
+    // `step` keeps its written ceiling as its published contract either way.
+    for (requires, accepted) in [("requires value != 0", true), ("", false)] {
+        let source = format!(
+            "machine maybe_zero(value: u64) -> u64
+            crashes? Trap value == 0
+            {{
+                transition value == 0 {{ true -> bad(), false -> (value) }}
+                machine bad() -> u64 crashes Trap {{ crash Trap; }}
+            }}
+            public machine entry(value: u64) -> u64
+            {requires}
+            {{
+                transition {{ _ -> step(value) }}
+                machine step(value: u64) -> u64 crashes? Trap {{ maybe_zero(value) }}
+            }}"
+        );
+        match judge_source_arrivals(&source, &["bad", "maybe_zero", "step"]) {
+            RouteVerdict::Accepted(proved) if accepted => {
+                let publication = proved.publish_invocation().unwrap();
+                let module = publication.artifact.view().module();
+                assert!(
+                    module
+                        .machines
+                        .iter()
+                        .any(|machine| machine
+                            .contract
+                            .crash_routes
+                            .iter()
+                            .any(|bucket| bucket.alternatives
+                                == [terminal_psi::CrashRouteGuard::Truth])),
+                    "the written `crashes? Trap` stays published"
+                );
+            }
+            RouteVerdict::Rejected { unproved, .. } if !accepted => assert!(
+                unproved.iter().any(|row| row
+                    .statement
+                    .contains("call from `entry` to `step` has an uncovered Trap crash route")),
+                "{unproved:?}"
+            ),
+            verdict => panic!("{requires:?} decides the summarized nested state: {verdict:?}"),
+        }
+    }
+}
+
+#[test]
 fn oversized_inferred_disjunction_is_omitted_while_common_facts_survive() {
     // A private helper with many distinct arrivals can accumulate a disjunction
     // larger than the proof kernel's predicate evaluation budget (4096 nodes).

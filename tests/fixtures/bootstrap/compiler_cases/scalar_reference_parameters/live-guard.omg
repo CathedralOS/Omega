@@ -1,0 +1,12 @@
+machine reset(value: @mutable u32) { $value = 0u32; }
+machine decrement(value: @mutable u32) {
+    transition $value > 0u32 {
+        true -> { $value = $value - 1u32; },
+        _ -> {}
+    }
+}
+machine main() -> u8 {
+    let mutable remaining: u32 = 3;
+    decrement(@mutable remaining);
+    match remaining == 2u32 { true -> 42, _ -> 7 }
+}
