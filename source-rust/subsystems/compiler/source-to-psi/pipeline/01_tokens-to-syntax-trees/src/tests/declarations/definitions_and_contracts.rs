@@ -1413,7 +1413,7 @@ fn parses_evidence_term_member_as_a_distinct_proof_static_argument() {
 #[test]
 fn named_locals_require_a_type_with_or_without_an_initializer() {
     let parsed = crate::tests::parse_source(
-        "machine main() { let value: u64 = produce(); let mutable flag: bool = true; let prepared: u64; } machine produce() -> u64 { 29u64 }",
+        "machine main() { let value: u64 = produce(); mutable flag: bool = true; let prepared: u64; } machine produce() -> u64 { 29u64 }",
     );
     let machine = crate::tests::root_machine(&parsed, "main is the first machine");
     let state = crate::tests::entry_state(&parsed, machine);
@@ -1436,7 +1436,7 @@ fn named_locals_require_a_type_with_or_without_an_initializer() {
     for binding in [
         "let absent;",
         "let value = 1u32;",
-        "let mutable flag = 1u32;",
+        "mutable flag = 1u32;",
         "let value = produce();",
         "let mutable flag = true;",
         "let y = x;",
