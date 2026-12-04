@@ -270,7 +270,11 @@ impl TerminalExecution<'_> {
             {
                 return Err(malformed());
             }
-            storage.validate_projected_memberships(self, &value, &result.projected_qualifications)?;
+            storage.validate_projected_memberships(
+                self,
+                &value,
+                &result.projected_qualifications,
+            )?;
         }
         let mut frontier = self.live_affine_frontier.clone();
         let mut consumed = Vec::new();
