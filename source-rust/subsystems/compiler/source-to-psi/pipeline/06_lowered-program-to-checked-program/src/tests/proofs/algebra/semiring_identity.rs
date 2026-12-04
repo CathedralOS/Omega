@@ -466,11 +466,14 @@ machine entry<T [copy]>(x: u64, _fallback: T) {
     let judged = |judgment: &crate::proofs::equality::Judgment| {
         matches!(judgment.decision, MathematicalCoreDecision::Judged(_))
     };
-    assert!(arrivals.iter().any(|(_, result)| match result {
-        Ok(Discharged::Identity(judgment)) => judged(judgment),
-        Ok(Discharged::MixedConjunction { identities, .. }) => identities.iter().any(judged),
-        _ => false,
-    }), "{arrivals:?}");
+    assert!(
+        arrivals.iter().any(|(_, result)| match result {
+            Ok(Discharged::Identity(judgment)) => judged(judgment),
+            Ok(Discharged::MixedConjunction { identities, .. }) => identities.iter().any(judged),
+            _ => false,
+        }),
+        "{arrivals:?}"
+    );
 }
 
 #[test]

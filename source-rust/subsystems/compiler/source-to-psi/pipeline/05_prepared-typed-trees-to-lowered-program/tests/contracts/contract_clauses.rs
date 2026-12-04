@@ -654,4 +654,3 @@ requires unsafe_div::<i32, 2>(7i32)
         "{rejection:?}"
     );
 }
-

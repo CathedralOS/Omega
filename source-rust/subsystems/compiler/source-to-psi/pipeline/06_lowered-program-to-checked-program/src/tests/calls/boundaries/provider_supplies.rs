@@ -456,7 +456,9 @@ fn a_named_provider_selection_needs_no_edge_on_its_machine() {
     let routed = narrowed.replace("Service::go(3)", "Service::go(7)");
     let rejection = supplied(&routed, "Service").unwrap_err();
     assert!(
-        rejection.starts_with("part 0 rejected: cannot prove requires clause 1 of the called machine `go`:"),
+        rejection.starts_with(
+            "part 0 rejected: cannot prove requires clause 1 of the called machine `go`:"
+        ),
         "{rejection}"
     );
 }

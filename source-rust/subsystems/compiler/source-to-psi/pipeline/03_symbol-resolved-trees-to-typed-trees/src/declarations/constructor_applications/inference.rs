@@ -461,7 +461,8 @@ pub(super) fn infer_operand_bindings_recording(
 }
 
 fn names_bare_lifetime_bearing_data(program: &TypedTrees, reference: TypeReferenceHandle) -> bool {
-    let TypeReferenceNode::Named { symbol, .. } = program.type_reference_table.type_reference(reference)
+    let TypeReferenceNode::Named { symbol, .. } =
+        program.type_reference_table.type_reference(reference)
     else {
         return false;
     };

@@ -50,7 +50,10 @@ fn an_unused_owned_parameter_is_discarded_only_where_its_argument_allows() {
         ))
     };
     let affine = closed("Stub");
-    assert!(matches!(affine, Ok(RouteVerdict::Accepted(_))), "{affine:?}");
+    assert!(
+        matches!(affine, Ok(RouteVerdict::Accepted(_))),
+        "{affine:?}"
+    );
     let linear = closed("Ticket");
     assert!(
         matches!(linear, Ok(RouteVerdict::Rejected { ref violations, .. })

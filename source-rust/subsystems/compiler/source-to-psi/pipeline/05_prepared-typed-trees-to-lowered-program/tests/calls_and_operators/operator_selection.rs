@@ -645,7 +645,9 @@ machine check(a: i32 in Km & Small) -> bool { a > 0 }",
     .err()
     .expect("missing exact combined comparison must reject");
     assert!(
-        missing_cmp.message.contains("requires unqualified operands"),
+        missing_cmp
+            .message
+            .contains("requires unqualified operands"),
         "{missing_cmp:?}"
     );
 
