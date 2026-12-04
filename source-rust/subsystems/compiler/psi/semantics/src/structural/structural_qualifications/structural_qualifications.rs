@@ -59,6 +59,11 @@ pub struct StructuralQualificationError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QualificationViolation {
     Establishment(DeniedEstablishment),
+    /// A cast that would introduce content-bearing qualification no
+    /// conservation law of its machine transfers. Every content-bearing
+    /// domain is authority, so only an admitted provider or an installed
+    /// entry parameter can introduce its content.
+    FreshContent(DeniedEstablishment),
     Conservation {
         machine: MachineId,
         obligation: semantic_vocabulary::ObligationId,

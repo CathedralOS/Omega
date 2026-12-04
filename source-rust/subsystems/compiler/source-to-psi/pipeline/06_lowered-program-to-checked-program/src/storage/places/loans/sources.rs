@@ -97,8 +97,16 @@ impl<'a> super::super::Storage<'a> {
     /// the two loans name different storage. This recognizes the payload
     /// loan by its formation: its descriptor is an inline field path
     /// beneath a root the carrier's loan authorizes where the payload loan
-    /// forms.
-    pub(super) fn borrows_stored_view_through(&self, payload: &Formed, carrier: &Formed) -> bool {
+    /// forms. A reborrow of the carrier, such as the local
+    /// `output = @mutable partitions[..]`, may hold that root instead: it
+    /// lends the carrier's own storage, so it authorizes for the carrier.
+    pub(super) fn borrows_stored_view_through(
+        &self,
+        payload: &Formed,
+        carrier: &Formed,
+        formed: &[Formed],
+        by_obligation: &[Option<usize>],
+    ) -> bool {
         use terminal_semantics::descriptor_lifetimes::DescriptorContentsStep;
         if payload.invocation.is_some()
             || payload.returned_by.is_some()
@@ -110,7 +118,7 @@ impl<'a> super::super::Storage<'a> {
         {
             return false;
         }
-        let (Some(descriptor), Some(live)) = (&payload.from, &carrier.lifetime) else {
+        let Some(descriptor) = &payload.from else {
             return false;
         };
         let inline = descriptor
@@ -157,13 +165,27 @@ impl<'a> super::super::Storage<'a> {
             return false;
         }
         let holder = DescriptorLocation::whole(descriptor.root);
-        live.authorized
-            .get(&payload.at)
-            .is_some_and(|names| names.contains(&holder))
-            && live
-                .surviving
-                .get(&payload.at)
-                .is_some_and(|names| names.contains(&holder))
+        let holds = |loan: &Formed| {
+            loan.lifetime.as_ref().is_some_and(|live| {
+                live.authorized
+                    .get(&payload.at)
+                    .is_some_and(|names| names.contains(&holder))
+                    && live
+                        .surviving
+                        .get(&payload.at)
+                        .is_some_and(|names| names.contains(&holder))
+            })
+        };
+        holds(carrier)
+            || formed.iter().any(|reborrow| {
+                reborrow.invocation.is_none()
+                    && reborrow.access == ReferenceAccess::Mutable
+                    && reborrow.obligation != payload.obligation
+                    && holds(reborrow)
+                    && self
+                        .descends(reborrow, carrier, formed, by_obligation)
+                        .unwrap_or(false)
+            })
     }
 
     pub(in crate::storage::places) fn borrowed_resource(
