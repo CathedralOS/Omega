@@ -67,9 +67,9 @@ set-valued fibers make parallel transport proofs propositionally unique without
 adding proof-irrelevance conversions. Strict-valued properties use the reference
 core's boxing and unboxing rules.
 
-The initial interface admits these carrier, operation, and law declarations as
-named mathematical assumptions, including effectivity. A checked derivation may
-supply a law instead, keeping its own assumption closure. Never silently use
+The interface admits these carrier, operation, and law declarations as named
+mathematical assumptions, including effectivity. A checked derivation may supply
+a law instead, keeping its own assumption closure. Never silently use
 univalence, function/proposition extensionality, or resizing to call a law
 assumption-free. The
 [HoTT quotient development](https://hott.github.io/Coq-HoTT/coqdoc-html/HoTT.HIT.quotient.html)
@@ -97,11 +97,9 @@ identities or assumption dependencies of relation witnesses elsewhere.
 ## Representative layer and executable realization
 
 Representative operations, equivalence proofs, and congruence proofs work
-independently of quotient assumptions. Existing canonical Rat code is only a
-starting implementation, not proof that all invariant, congruence, or closure
-obligations are finished. A receiver that rejects quotient assumptions must
-still accept representative-level results whose closure uses none (while still
-applying policy to any other assumptions).
+independently of quotient assumptions. A receiver that rejects quotient
+assumptions must still accept representative-level results whose closure uses
+none (while still applying policy to any other assumptions).
 
 Proof-only values may appear in mathematical computation, but quotients are not
 always proof-only: the representation and materialization rules below still
@@ -118,12 +116,12 @@ set-valued elimination evidence, and unjustified universe lowering.
 
 ### Execution through ordinary checked bodies
 
-The `executable-quotient-correspondence` decision executes quotient operations
-through ordinary checked bodies and calls rather than a dedicated quotient
-engine. Elaboration preserves the public operation, its contract, and its
-mathematical identity, lowering the representative implementation and licensed
-argument/result adaptations onto existing executable representations. The
-correspondence is [checked, not retained](#quotient-correspondence-judgment).
+Quotient operations execute through ordinary checked bodies and calls rather
+than a dedicated quotient engine. Elaboration preserves the public operation,
+its contract, and its mathematical identity, lowering the representative
+implementation and licensed argument/result adaptations onto existing executable
+representations. The correspondence is
+[checked, not retained](#quotient-correspondence-judgment).
 
 Any generated wrapper gets a stable derived identity and goes through ordinary
 machine-body checking and lowering. Direct expansion versus a wrapper is an
@@ -359,11 +357,11 @@ serialization, public representation, canonical const-index identity, structural
 interning/hashing, and reproducible raw-bit observation all require a proved
 canonical form; see [materialization](../language/constants.md#materialization).
 
-Initial quotient carriers exclude affine/linear Type content and owned or routed
+Quotient carriers exclude affine/linear Type content and owned or routed
 custody, because equating distinct authority or lease occurrences would launder
-custody through logical equality. Admitting them later requires an
-occurrence-preserving relation interface; proof irrelevance and result
-congruence are not enough.
+custody through logical equality. Supporting custody-bearing carriers would
+require an occurrence-preserving relation interface; proof irrelevance and
+result congruence are not enough.
 
 Mathematical equality may depend on selected axioms, which stay transitive
 dependencies for consumers to accept. A checked-only policy rejects admitted
@@ -410,11 +408,10 @@ The selected theorem must be bodyful, checked, pure, crash-free,
 non-suspending/nonblocking, and terminating; a boundary or admitted declaration
 cannot fill that slot. Fact-only use emits no representative pairs, runtime
 calls, dictionaries, or work charges. Recursive theorem citations still obey the
-strict-edge [induction rule](contracts.md#citation-and-induction). Initial
-representative machines must be pure and terminating with only semantic
-preconditions and normal results observable; effectful lifting would need a
-relation over full behavior because result congruence cannot equate I/O or
-crashes.
+strict-edge [induction rule](contracts.md#citation-and-induction). Representative
+machines must be pure and terminating with only semantic preconditions and
+normal results observable; effectful lifting would require a relation over full
+behavior because result congruence cannot equate I/O or crashes.
 
 Each operation keeps one canonical role-ordered theorem collection: every form
 has one `Congruence`, and only three-argument `lift` also has one

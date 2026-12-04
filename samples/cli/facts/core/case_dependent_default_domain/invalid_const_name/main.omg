@@ -108,8 +108,8 @@ machine observe(value: Bundle, expected_number: i32, expected_flag: bool, expect
         && pick_named::<i32>(value.named_number) == expected_named_number
         && pick_named::<bool>(value.named_flag) == expected_named_flag
         && width_named(value.named_span) == expected_named_width
-        && raw_case(value.named_number as NamedValue) == 1
-        && raw_case(value.named_flag as NamedValue) == 2
+        && raw_case(value.named_number as -Typed<i32>) == 1
+        && raw_case(value.named_flag as -Typed<bool>) == 2
 }
 machine first() -> Bundle { Bundle {
     front: 0x0123_4567,

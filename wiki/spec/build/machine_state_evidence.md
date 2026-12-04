@@ -39,14 +39,10 @@ example, resolving branch targets and picking a fitting displacement. When
 directly; publication and artifact identity never depend on a second pass or its
 digest.
 
-Backend regression tests check observable behavior or format rules against an
-independent expectation. For example, a static Linux arm64 image must lay out
-load segments so a 64 KiB-page kernel can map them separately; the
-[ELF regression test](../../../source-rust/subsystems/compiler/psi-to-native/pipeline/15_objects-to-image/image-elf/src/static_executable/tests.rs#L54)
-checks emitted headers even on smaller-page hosts. CI runs these in the backend
-test suite. Keep a heavier test helper only when it catches a bug a simpler
-assertion or execution test would miss. Whole-image replay stays outside build
-validator options and is not a per-PR CI gate.
+Backend verification checks observable behavior and target format rules against
+independent expectations—for example, a static Linux arm64 image must lay out
+load segments so a 64 KiB-page kernel can map them separately, even when built
+on smaller-page hosts. Whole-image replay stays outside build validator options.
 
 A receiver granting execute permission applies its own
 [installation checks](executable_installation.md#placement-lifecycle) to the

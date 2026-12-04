@@ -21,18 +21,16 @@ evidence replay, and the target entry shell plus instruction/ABI primitives,
 binding selected source contracts and admitted environment premises to generated
 code. Independent replay verifies source-to-plan-to-realization correspondence—a
 source digest alone is insufficient. Firmware policies have one source
-definition; replay must never depend on a second Rust copy of that policy.
+definition; replay must never depend on a second copy inside the compiler.
 
 Firmware leaves carry explicit validity, provenance, lifecycle, and behavior
 assumptions. Table validation alone neither proves a pointer valid nor mints
 firmware authority. Conversely, admitting those assumptions does not turn
 parsing, allocation sequencing, retry loops, or status handling into compiler
-primitives. If a source implementation is blocked, record the missing general
-capability on the execution board rather than adding a firmware intrinsic.
+primitives. Missing general capabilities are addressed generally rather than by
+adding firmware intrinsics.
 
 ## Physical arrival and semantic roots
-
-Named decision: `uefi-physical-entry-session`, ratified 2026-12-03.
 
 The `uefi_x86_64` target exposes two mutually exclusive Build-bound entry slots
 over the UEFI 2.11 §4.1 arrival ABI (`EFI_IMAGE_ENTRY_POINT`, Microsoft x64

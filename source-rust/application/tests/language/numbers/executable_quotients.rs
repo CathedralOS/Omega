@@ -9,6 +9,15 @@
 //! only by `Quotient::lift` or `Quotient::define`, and each elimination is
 //! judged by its selected congruence theorem.
 //!
+//! An operation may also return a class: `class_result` sends a class to a
+//! class through `Quotient::define` and `Quotient::lift`, and its congruence
+//! theorem relates the two results by the quotient's relation, `ensures
+//! equivalent(representative(left), representative(right))`. Before, the
+//! contract reader had no value for a machine call that returns data, so it
+//! refused that theorem ("clause operation has no supplying declaration"),
+//! and the congruence check accepted the result relation only when it was
+//! written as a comparison.
+//!
 //! The run program picks one of two classes at a join and lifts it with the
 //! constant `3i32`. Each twin changes one thing and is refused: a constant
 //! that misses `representative`'s precondition, a congruence theorem that
@@ -69,5 +78,43 @@ fn an_executable_quotient_carrier_must_be_copyable() {
         "data Representative [copy] { value: i32; }",
         "data Representative { value: i32; }",
         &["executable quotient carrier must be copyable without cleanup"],
+    );
+}
+
+/// `class_result` with `from` replaced by `to` is refused by `--check` with
+/// `expected`.
+fn class_result_refused(from: &str, to: &str, expected: &str) {
+    let run = fixture("run", "class_result");
+    assert_eq!(run.matches(from).count(), 1, "the change has one site");
+    let (output, report) = invoke(&run.replace(from, to), &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(report.contains(expected), "{expected}: {report}");
+}
+
+#[test]
+fn an_operation_that_returns_a_class_runs_natively_and_in_psi() {
+    program::assert_silent_return(&fixture("run", "class_result"));
+}
+
+#[test]
+fn a_class_result_theorem_must_relate_both_representatives() {
+    class_result_refused(
+        "ensures equivalent(representative(left), representative(right))",
+        "ensures equivalent(representative(left), representative(left))",
+        "quotient congruence representative call passes the wrong formal",
+    );
+}
+
+#[test]
+fn a_class_result_theorem_is_proved_from_related_representatives() {
+    // Without the premise nothing relates what `representative` returns
+    // for `left` to what it returns for `right`.
+    class_result_refused(
+        "machine representative_respects(left: Representative, right: Representative)
+requires equivalent(left, right)
+",
+        "machine representative_respects(left: Representative, right: Representative)
+",
+        "cannot prove ensures contract for exit from representative_respects",
     );
 }

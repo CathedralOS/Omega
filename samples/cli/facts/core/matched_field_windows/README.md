@@ -38,11 +38,18 @@ mbx xtask sample-gate --filter samples/cli/facts/matched_field_windows
 
 Each place has one reject twin under `<place>/invalid/` with authored `sample.json`
 that breaks only this fact and still rejects during compile-time proof checking.
-Seven of them keep the pinning arm at length 2 and change the arm that does not
-pin the pattern — `items[2..3]` instead of `items[2..4]` — so the two arms
-disagree on published length. The remaining two break the coordinate transport
-itself: `call_result` makes the call's ensured result 3, and `other_machine`
-hands `open_end` the coordinate 3 while that machine requires `end == 2`.
+`other_state` and `target_body` keep
+the pinning arm at length 2 and change the arm that does not pin the pattern —
+`items[2..3]` instead of `items[2..4]` — so the two arms disagree on published
+length. `local`, `field` and `parameter` break the pinning arm instead: it ends at
+`which + 3`, so the arm the caller reaches publishes length 3. Their helper is
+private and declares no `requires`, so under
+[private entry inference](../../../../../wiki/spec/language/state_contracts.md#private-entry-inference)
+its only caller's `which == 0` is its entry condition and a defect in the other
+arm is unreachable, not an error. The remaining twins break the coordinate
+transport itself: `call_result` makes the call's ensured result 3, `const_name`
+makes `SPAN` 3, `match_join` joins 3, and `other_machine` hands `open_end` the
+coordinate `which + 3` in the pinning arm while that machine requires `end == 2`.
 
 | Place | Twin | Pinned Diagnostic Fragment |
 | --- | --- | --- |
@@ -53,7 +60,7 @@ hands `open_end` the coordinate 3 while that machine requires `end == 2`.
 | match join | [`invalid_match_join/main.omg`](invalid_match_join/main.omg) | `cannot prove ensures contract` |
 | const name | [`invalid_const_name/main.omg`](invalid_const_name/main.omg) | `cannot prove ensures contract` |
 | a nested machine | [`invalid_other_state/main.omg`](invalid_other_state/main.omg) | `cannot prove ensures contract` |
-| another machine | [`invalid_other_machine/main.omg`](invalid_other_machine/main.omg) | `violates required fact \`end == 2\`` |
+| another machine | [`invalid_other_machine/main.omg`](invalid_other_machine/main.omg) | `cannot prove requires contract for call open_end` |
 | another target body | [`invalid_target_body/main.omg`](invalid_target_body/main.omg) | `cannot prove ensures contract` |
 
 The target-body twin breaks every one of the four target bodies, so it rejects

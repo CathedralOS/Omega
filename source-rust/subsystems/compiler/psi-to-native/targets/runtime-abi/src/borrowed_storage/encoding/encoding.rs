@@ -5,7 +5,6 @@ use semantic_vocabulary::{
     identity_encoding::{encode_integer_type, encode_scalar_type},
     structural_path_encoding::encode_canonical_structural_path_segment,
 };
-use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
 mod decoding;
@@ -80,7 +79,7 @@ impl NativeBorrowedStorageLayouts {
                 }
             })?;
         }
-        let identity = Sha256::digest(&canonical).into();
+        let identity = blake3::hash(&canonical).into();
         Ok(Self(Arc::new(SealedLayouts {
             layouts,
             canonical,

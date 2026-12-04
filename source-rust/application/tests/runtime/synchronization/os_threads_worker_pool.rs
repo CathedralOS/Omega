@@ -126,7 +126,7 @@ fn worker_pool_builds_across_hosted_targets_and_runs_natively_on_host() {
             .current_dir(&app_dir)
             .env("OMEGA_LIBRARY_ROOT", &library_root)
             .env_remove("OMEGA_HOST_PACKAGE_LOCK")
-            .env_remove("OMEGA_HOST_PACKAGE_LOCK_SHA256")
+            .env_remove("OMEGA_HOST_PACKAGE_LOCK_BLAKE3")
             .stdin(Stdio::null())
             .args([
                 "build",

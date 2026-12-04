@@ -17,7 +17,7 @@ source-provenance = { path = "../../../foundation/source-provenance" }
 source-admission = { path = "../source-files/custody" }
 source-text = { path = "../../../../../foundation/source-text" }
 bignum = { path = "../../../../../foundation/bignum" }
-sha2 = "0.10.9"
+blake3 = "1.8.7"
 wire = { path = "../../../../../foundation/wire" }
 access-admission = { path = "../../../psi/access/validated-placements" }
 arena = { path = "../../../../../foundation/arena" }

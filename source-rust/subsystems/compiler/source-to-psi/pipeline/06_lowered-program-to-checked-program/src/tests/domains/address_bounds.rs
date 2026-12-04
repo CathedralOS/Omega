@@ -449,6 +449,38 @@ machine build_entry() { let checked: u64 = check(3); }",
     );
 }
 
+/// A named proposition over plain numbers unfolds wherever a clause applies
+/// it, as the `let` spelling of the same formula does. `value >= 0` gives
+/// the reader no expected type for `value`, and the reader used to look the
+/// parameter up among the machine's own slots there instead of taking the
+/// argument written for it. The alias applies `bounded` to its own
+/// parameter inside a sum, so both substitutions chain. The twin calls
+/// with 11, one input apart, and its premise is unproved.
+#[test]
+fn a_named_proposition_over_numbers_unfolds_at_its_arguments() {
+    let program = |argument: &str| {
+        format!(
+            "proposition bounded(value: i32) = value >= 0 && value <= 10;
+proposition bounded_alias(value: i32) = bounded(value + 0);
+machine check(input: i32) -> i32 requires bounded_alias(input) ensures bounded(result) {{ input }}
+machine build_entry() {{ let checked: i32 = check({argument}); }}"
+        )
+    };
+    assert_eq!(verdict(&program("7")), "accepted");
+    let unproved = match judge_build(&program("11")) {
+        Ok(RouteVerdict::Incomplete(unproved)) | Ok(RouteVerdict::Rejected { unproved, .. }) => {
+            unproved
+        }
+        other => panic!("an argument past the bound must leave the premise unproved: {other:?}"),
+    };
+    assert_eq!(unproved.len(), 1, "{unproved:?}");
+    assert!(
+        matches!(unproved[0].kind, ObligationKind::CallRequirement { .. })
+            && unproved[0].statement.contains("bounded_alias(11)"),
+        "{unproved:?}",
+    );
+}
+
 /// Adjoining address ranges share a mathematical endpoint. Its checked
 /// equality remains available beneath a sum, including at a one-past bound.
 #[test]

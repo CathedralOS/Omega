@@ -6,10 +6,9 @@ ordinary generic parameter, that choice is not part of the external type, so
 values with different witnesses can live in the same array or growable
 container.
 
-Ratified 2026-11-06 alongside [runtime machine values](machine_values.md). This
-replaces captured `dyn` and its compiler-derived global roster. `some` binds a
-package witness — it is not a visibility modifier, an inference hole, a
-universal type, or a runtime type object.
+`some` binds a package witness alongside
+[runtime machine values](machine_values.md) — it is not a visibility modifier,
+an inference hole, a universal type, or a runtime type object.
 
 ## Declaration and construction
 
@@ -167,8 +166,7 @@ reference to a helper's local outlive that local.
 
 ## Owned state through uniform carriers
 
-Ratified 2026-11-08; [owning some packages](../../drafts/designs/owning_some_packages.md)
-records the migration. A field depending on a `some` witness can own its state
+A field depending on a `some` witness can own its state
 when its type is uniform: the witness appears only in custody or evidence
 indices — such as `Extent in Granted & Resident<P, S>` — or behind admitted
 references and callable descriptors, never in a layout-determining position.

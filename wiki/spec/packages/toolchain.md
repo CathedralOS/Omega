@@ -61,8 +61,7 @@ the frozen occurrence, plus the selected provider plan when required. Derived
 identities travel with that occurrence, and reuse requires all inputs to match.
 Missing, stale, ambiguous, or mismatched selections reject; a same-named
 declaration in another package cannot fill the role. The staged workflow has no
-separate binding table or per-project entry-contract override. The
-[version 4 lock](locks.md) records the earlier acceptance route.
+separate binding table or per-project entry-contract override.
 
 Recognizing a host declaration grants no access to a clock, filesystem, or
 other resource; execution uses the provider and backing installed for that

@@ -317,9 +317,22 @@ impl<'a> Storage<'a> {
         tables: &MachineTables,
         operation: &Operation,
     ) -> Checked<Vec<Proposition>> {
-        let Some(values) = self.boundaries.calls.get(index(operation.id.get())) else {
+        let slot = index(operation.id.get());
+        let values = self
+            .boundaries
+            .calls
+            .get(slot)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let cases = self
+            .boundaries
+            .call_cases
+            .get(slot)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        if values.is_empty() && cases.is_empty() {
             return Ok(Vec::new());
-        };
+        }
         let concerns = Construct::Operation(operation.id);
         let mut owners = Vec::new();
         for (place, _) in values {
@@ -329,6 +342,22 @@ impl<'a> Storage<'a> {
                 owners.push(Lineage {
                     root: leaf.root,
                     segments: leaf.segments[..length].to_vec(),
+                });
+            }
+        }
+        for case in cases {
+            let sum = lineage(self.machine, &tables.places, case.place)?;
+            let captured = self.call_content_boundary(tables, operation.id, &sum, concerns)?;
+            for length in captured.segments.len()..=sum.segments.len() {
+                if sum.segments[..length]
+                    .iter()
+                    .any(|segment| matches!(segment, Segment::Case(_)))
+                {
+                    break;
+                }
+                owners.push(Lineage {
+                    root: sum.root,
+                    segments: sum.segments[..length].to_vec(),
                 });
             }
         }
@@ -426,10 +455,10 @@ impl<'a> Storage<'a> {
     ///   there. When that is still the arrival value the premise speaks
     ///   for it; when the field was written since, the goal names another
     ///   value and the premise says nothing about it. Nothing assumes a
-    ///   field is unchanged. A type reached through a case payload is left
-    ///   out of this pass, and a case test leaves its clause unstated:
-    ///   which case a formal holds at entry is not established by
-    ///   structure.
+    ///   field is unchanged. A type reached through a case payload stays out
+    ///   of this pass; a case test on a readable invocation formal binds to
+    ///   its entry case name (`boundaries.entry_cases`), while block formals
+    ///   and write-only formals leave case tests unstated.
     ///
     /// The passes can state one clause twice; the copy is dropped.
     pub(crate) fn entry_type_premises(
@@ -507,6 +536,42 @@ impl<'a> Storage<'a> {
                 ));
             }
         }
+        for case in &self.boundaries.entry_cases {
+            let sum = lineage(self.machine, &tables.places, case.place)?;
+            if !matches!(
+                self.root_kind(sum.root, concerns)?,
+                StructuralPlaceKind::Parameter { .. }
+            ) {
+                continue;
+            }
+            if !terminal_psi::StructuralParameterDeclaration::find_by_place(
+                &self.lowered.structural_parameters,
+                sum.root,
+            )
+            .is_some_and(|formal| {
+                terminal_psi::structural_access_covers(
+                    formal.access,
+                    terminal_psi::StructuralAccess::SharedBorrow,
+                )
+            }) {
+                continue;
+            }
+            for length in 0..=sum.segments.len() {
+                if sum.segments[..length]
+                    .iter()
+                    .any(|segment| matches!(segment, Segment::Case(_)))
+                {
+                    break;
+                }
+                owners.push((
+                    self.lowered.entry,
+                    Lineage {
+                        root: sum.root,
+                        segments: sum.segments[..length].to_vec(),
+                    },
+                ));
+            }
+        }
         owners.sort_by(|(_, left), (_, right)| {
             (left.root, &left.segments).cmp(&(right.root, &right.segments))
         });
@@ -555,9 +620,10 @@ impl<'a> Storage<'a> {
     }
 }
 
-/// The names of a data type's `requires` clause for the value the formal
-/// place `place` held where its owner was entered: each field its entry
-/// content value. A case test is undecided.
+/// The names of a data type's `requires` clause or declared domain predicate
+/// for the value the formal place `place` held where its owner was entered:
+/// each field its entry content value, and each readable invocation-formal sum
+/// its entry case name.
 struct EntryOwner<'s, 'a> {
     storage: &'s Storage<'a>,
     tables: &'s MachineTables,
@@ -692,12 +758,33 @@ impl crate::Bindings for EntryOwner<'_, '_> {
 
     fn case(
         &mut self,
-        _: PlaceId,
-        _: &[CanonicalStructuralPathSegment],
-        _: StructuralCaseId,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+        case: StructuralCaseId,
     ) -> Result<crate::CaseAnswer, crate::Unbound> {
-        Err(crate::Unbound::Unproved(
-            "which case a formal holds at entry is not established by structure",
-        ))
+        let place = self.beneath(root, path)?;
+        let readable = terminal_psi::StructuralParameterDeclaration::find_by_place(
+            &self.storage.lowered.structural_parameters,
+            place.root,
+        )
+        .is_some_and(|formal| {
+            terminal_psi::structural_access_covers(
+                formal.access,
+                terminal_psi::StructuralAccess::SharedBorrow,
+            )
+        });
+        if !readable {
+            return Err(crate::Unbound::Unproved(
+                "which case a write-only or non-entry formal holds is not established at entry",
+            ));
+        }
+        self.storage
+            .interned(self.tables, &place, Construct::Machine)
+            .map_err(crate::Unbound::Refused)?
+            .and_then(|exact| case_name(&self.storage.boundaries.entry_cases, exact, case))
+            .map(crate::CaseAnswer::Named)
+            .ok_or(crate::Unbound::Unproved(
+                "which case a formal holds at entry is not established by structure",
+            ))
     }
 }

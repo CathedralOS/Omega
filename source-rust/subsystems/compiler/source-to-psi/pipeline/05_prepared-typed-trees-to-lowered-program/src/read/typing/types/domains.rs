@@ -206,7 +206,7 @@ impl Program<'_> {
                 })
             };
         let Some(identity) = identity else {
-            if !exact_handles {
+            if !exact_handles || self.is_generic_check_form() {
                 return Ok(domain);
             }
             if handle_label.is_err() {

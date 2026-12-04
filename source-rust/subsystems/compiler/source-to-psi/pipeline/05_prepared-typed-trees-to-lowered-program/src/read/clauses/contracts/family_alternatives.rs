@@ -107,20 +107,27 @@ impl Program<'_> {
                 }
                 _ => None,
             };
-        // One alternative per disjunct `T == X`, either way round, with `X`
-        // a closed scalar or record type. Keep its source reference here;
-        // a record identity belongs to the reader that materializes it.
-        let alternative = |parameter: &crate::source_state::data::TypeParameter,
-                           disjunct: ExpressionHandle|
+        // One alternative per disjunct containing `T == X` (either alone or as
+        // a conjunct of a case-constrained branch such as `(self in C) && T == X`),
+        // with `X` a closed scalar or record type. Keep its source reference
+        // here; a record identity belongs to the reader that materializes it.
+        let alternative_for_symbol = |binder_symbol: SymbolHandle,
+                                      equation: ExpressionHandle|
          -> Option<TypeReferenceHandle> {
-            let ExpressionNode::Binary(binary) = table.expression(disjunct) else {
+            let ExpressionNode::Binary(binary) = table.expression(equation) else {
                 return None;
             };
             if binary.operator != BinaryOperator::Equal {
                 return None;
             }
             let (left, right) = (operand(binary.left)?, operand(binary.right)?);
-            let binder = |reference| matches!(types.type_reference(reference), crate::source_state::types::TypeReferenceNode::Named {symbol, ..} if *symbol == parameter.symbol);
+            let binder = |reference| {
+                matches!(
+                    types.type_reference(reference),
+                    crate::source_state::types::TypeReferenceNode::Named { symbol, .. }
+                        if *symbol == binder_symbol
+                )
+            };
             let other = match (binder(left), binder(right)) {
                 (true, false) => right,
                 (false, true) => left,
@@ -133,7 +140,112 @@ impl Program<'_> {
             crate::read::source_records::source_application(self.typed, data, other, id).ok()?;
             Some(other)
         };
-        let mut found: Option<Vec<Vec<Option<TypeReferenceHandle>>>> = None;
+        let alternative = |parameter: &crate::source_state::data::TypeParameter,
+                           equation: ExpressionHandle|
+         -> Option<TypeReferenceHandle> {
+            alternative_for_symbol(parameter.symbol, equation)
+        };
+        let disjunct_alternative = |binder_symbol: SymbolHandle,
+                                    disjunct: ExpressionHandle|
+         -> Option<TypeReferenceHandle> {
+            if !disjunct.is_valid() {
+                return None;
+            }
+            let mut conjuncts = Vec::new();
+            self.connective_parts(disjunct, BinaryOperator::And, &mut conjuncts);
+            let mut chosen: Option<TypeReferenceHandle> = None;
+            for conjunct in conjuncts {
+                let Some(reference) = alternative_for_symbol(binder_symbol, conjunct) else {
+                    continue;
+                };
+                let identity = self.typed.normalized_type_identity(reference);
+                if let Some(existing) = chosen {
+                    if self.typed.normalized_type_identity(existing) != identity {
+                        return None;
+                    }
+                } else {
+                    chosen = Some(reference);
+                }
+            }
+            chosen
+        };
+        type FoundPartition = Option<(usize, Vec<Vec<Option<TypeReferenceHandle>>>)>;
+        let mut found: FoundPartition = None;
+        let record_partition = |found: &mut FoundPartition,
+                                position: usize,
+                                listed: Vec<TypeReferenceHandle>|
+         -> Checked<()> {
+            let mut alternatives: Vec<Vec<Option<TypeReferenceHandle>>> = Vec::new();
+            for reference in listed {
+                let identity = self.typed.normalized_type_identity(reference);
+                if !alternatives.iter().any(|known| {
+                    known[position].is_some_and(|reference| {
+                        self.typed.normalized_type_identity(reference) == identity
+                    })
+                }) {
+                    let mut arguments = vec![None; parameters.len()];
+                    arguments[position] = Some(reference);
+                    alternatives.push(arguments);
+                }
+            }
+            if let Some((existing_position, existing)) = found {
+                let same = *existing_position == position
+                    && existing.len() == alternatives.len()
+                    && existing.iter().all(|left| {
+                        left[position].is_some_and(|left_ref| {
+                            let left_id = self.typed.normalized_type_identity(left_ref);
+                            alternatives.iter().any(|right| {
+                                right[position].is_some_and(|right_ref| {
+                                    self.typed.normalized_type_identity(right_ref) == left_id
+                                })
+                            })
+                        })
+                    });
+                if same {
+                    return Ok(());
+                }
+                return Err(refuse_at(
+                    id,
+                    Unserved::Machine("finite family listed by two clauses"),
+                ));
+            }
+            *found = Some((position, alternatives));
+            Ok(())
+        };
+        let scan_clause_expression = |found: &mut FoundPartition,
+                                      expression: ExpressionHandle,
+                                      binders: &[(SymbolHandle, usize)]|
+         -> Checked<()> {
+            let mut conjuncts = Vec::new();
+            self.connective_parts(expression, BinaryOperator::And, &mut conjuncts);
+            // A finite family remains complete when another input
+            // requirement shares its clause. Every alternative still
+            // reads that whole clause, including its runtime conditions.
+            for expression in conjuncts {
+                let mut disjuncts = Vec::new();
+                self.connective_parts(expression, BinaryOperator::Or, &mut disjuncts);
+                let listed = binders.iter().find_map(|&(binder_symbol, position)| {
+                    disjuncts
+                        .iter()
+                        .map(|disjunct| disjunct_alternative(binder_symbol, *disjunct))
+                        .collect::<Option<Vec<_>>>()
+                        .map(|listed| (position, listed))
+                });
+                let Some((position, listed)) = listed else {
+                    continue;
+                };
+                record_partition(found, position, listed)?;
+            }
+            Ok(())
+        };
+        let own_binders: Vec<(SymbolHandle, usize)> = parameters
+            .iter()
+            .enumerate()
+            .filter(|(_, parameter)| {
+                parameter.kind == crate::source_state::data::TypeParameterKind::Type
+            })
+            .map(|(position, parameter)| (parameter.symbol, position))
+            .collect();
         let contracts = crate::read::span(
             |span| self.typed.signature_contracts.span(span),
             machine.contracts,
@@ -151,56 +263,117 @@ impl Program<'_> {
                 "fact span",
             )? {
                 let expression = self.fact(id, fact)?;
-                let mut conjuncts = Vec::new();
-                self.connective_parts(expression, BinaryOperator::And, &mut conjuncts);
-                // A finite family remains complete when another input
-                // requirement shares its clause. Every alternative still
-                // reads that whole clause, including its runtime conditions.
-                for expression in conjuncts {
-                    let mut disjuncts = Vec::new();
-                    self.connective_parts(expression, BinaryOperator::Or, &mut disjuncts);
-                    let listed = parameters
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, parameter)| {
-                            parameter.kind == crate::source_state::data::TypeParameterKind::Type
-                        })
-                        .find_map(|(position, parameter)| {
-                            disjuncts
-                                .iter()
-                                .map(|disjunct| {
-                                    disjunct
-                                        .is_valid()
-                                        .then(|| alternative(parameter, *disjunct))?
-                                })
-                                .collect::<Option<Vec<_>>>()
-                                .map(|listed| (position, listed))
-                        });
-                    let Some((position, listed)) = listed else {
+                scan_clause_expression(&mut found, expression, &own_binders)?;
+            }
+        }
+        // Entry-established parameters (`owned`, `@`, `@mutable`; never
+        // `@write`) also supply their carrier default domain (`Value<T>`) and
+        // attached named domains (`NamedValue in Typed<T>`). A case-constrained
+        // disjunction whose every alternative fixes `T` to a closed type bounds
+        // every inhabited call's `T` to that finite set.
+        if found.is_none() {
+            let (_, state) = self.declaration(id, symbol)?;
+            for formal in crate::read::span(
+                |span| self.typed.state_parameters.span(span),
+                state.parameters,
+                id,
+                "parameter span",
+            )? {
+                let mut current = formal.type_reference;
+                if !current.is_valid() || !types.contains_type_reference(current) {
+                    continue;
+                }
+                if let crate::source_state::types::TypeReferenceNode::Reference {
+                    referee,
+                    access,
+                    ..
+                } = *types.type_reference(current)
+                {
+                    if access == language_core::ReferenceAccess::WriteOnly {
                         continue;
-                    };
-                    if found.is_some() {
-                        return unserved("finite family listed by two clauses");
                     }
-                    let mut alternatives: Vec<Vec<Option<TypeReferenceHandle>>> = Vec::new();
-                    for reference in listed {
-                        let identity = self.typed.normalized_type_identity(reference);
-                        if !alternatives.iter().any(|known| {
-                            known[position].is_some_and(|reference| {
-                                self.typed.normalized_type_identity(reference) == identity
-                            })
-                        }) {
-                            let mut arguments = vec![None; parameters.len()];
-                            arguments[position] = Some(reference);
-                            alternatives.push(arguments);
+                    current = referee;
+                }
+                while current.is_valid() && types.contains_type_reference(current) {
+                    let crate::source_state::types::TypeReferenceNode::Constrained {
+                        base_type,
+                        constraints,
+                    } = *types.type_reference(current)
+                    else {
+                        break;
+                    };
+                    for constraint in types.constraints(constraints) {
+                        let crate::source_state::types::TypeConstraintNode::Domain(domain) =
+                            constraint
+                        else {
+                            continue;
+                        };
+                        if domain.subject
+                            != crate::source_state::types::DomainConstraintSubject::Declared
+                        {
+                            continue;
+                        }
+                        let Some(definition) = self
+                            .typed
+                            .domain_definition_for_instance(domain.symbol, domain.semantic_id)
+                        else {
+                            continue;
+                        };
+                        for fact in self.typed.proof_facts.span_or_empty(definition.facts) {
+                            if let ProofFact::Expression(expression) = fact {
+                                scan_clause_expression(&mut found, *expression, &own_binders)?;
+                            }
                         }
                     }
-                    found = Some(alternatives);
+                    current = base_type;
+                }
+                if current.is_valid()
+                    && types.contains_type_reference(current)
+                    && let crate::source_state::types::TypeReferenceNode::Generic {
+                        base_symbol,
+                        arguments,
+                        ..
+                    } = *types.type_reference(current)
+                    && let Some(data) = self.typed.unique_data_definition_by_symbol(base_symbol)
+                {
+                    let data_params = self.typed.data_type_parameters(data);
+                    let arg_refs = types.type_reference_handles(arguments);
+                    let data_binders: Vec<(SymbolHandle, usize)> = data_params
+                        .iter()
+                        .zip(arg_refs)
+                        .filter_map(|(data_param, &arg_ref)| {
+                            if data_param.kind != crate::source_state::data::TypeParameterKind::Type
+                                || !arg_ref.is_valid()
+                                || !types.contains_type_reference(arg_ref)
+                            {
+                                return None;
+                            }
+                            let crate::source_state::types::TypeReferenceNode::Named {
+                                symbol: arg_symbol,
+                                ..
+                            } = *types.type_reference(arg_ref)
+                            else {
+                                return None;
+                            };
+                            let position = own_binders
+                                .iter()
+                                .find(|&&(own, _)| own == arg_symbol)
+                                .map(|&(_, position)| position)?;
+                            Some((data_param.symbol, position))
+                        })
+                        .collect();
+                    if !data_binders.is_empty() {
+                        for fact in self.typed.proof_facts.span_or_empty(data.requires_facts) {
+                            if let ProofFact::Expression(expression) = fact {
+                                scan_clause_expression(&mut found, *expression, &data_binders)?;
+                            }
+                        }
+                    }
                 }
             }
         }
         match found {
-            Some(alternatives) => Ok(alternatives
+            Some((_, alternatives)) => Ok(alternatives
                 .into_iter()
                 .map(|arguments| crate::read::TypeAlternative {
                     arguments: arguments

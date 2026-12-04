@@ -429,13 +429,6 @@ impl<'t> Program<'t> {
                         state.statement_nodes.handles().skip(position),
                         signature.result,
                     )?;
-                    for arm in state.statement_nodes.handles().skip(position).take(taken) {
-                        self.completed_operators.record_transition(
-                            machine.symbol,
-                            arm,
-                            TransitionRead::GuardAndTarget,
-                        );
-                    }
                     completed = true;
                     position += taken.saturating_sub(1);
                     dispatch

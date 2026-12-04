@@ -86,11 +86,20 @@ Equality and order between two closed literals of one fixed-integer or address c
 
 ### IntegerAffineBound
 
-Despite its historical name, this rule replays ordered endpoint transformations, not only affine maps. Its child proves the starting bound, and its witness names the root, target, source-ordered definition indices, and an aligned optional literal-landing index per definition.
+This rule replays ordered endpoint transformations, not only affine maps. Its child proves the starting bound, and its witness names the root, target, source-ordered definition indices, and an aligned optional literal-landing index per definition.
 
 Each non-chain literal is either embedded with its exact type or pinned by a strictly earlier same-carrier equality. Every cited landing enters premise closure before its definition. Missing, late, unused, ambiguous, redirected, or mistyped landings reject.
 
 The checker replays exact add, subtract, multiply, divide, remainder, and left/right shifts in definition order, checking continuity, carrier and operand identity, count bounds, and endpoint arithmetic. Zero divisors, signed exceptional division, mixed carriers, unlanded runtime counts, negative or out-of-width counts, stale or reordered definitions, and target drift reject. Endpoint arithmetic failure rejects rather than wrapping.
+
+A direct exact shift witness names the shifted value as its root and the shift
+expression as its target. Its child proves one literal endpoint of the value
+and fixes the count or bounds it within `0 <= count < width`. The kernel
+chooses the count endpoint that gives the weakest result bound for the
+requested direction and sign. It checks right shifts with sign extension on
+signed carriers and zero fill on unsigned carriers. A direct left shift maps
+the endpoint into mathematical integers so it can be used to prove
+representability before the operation runs.
 
 The checker also replays a same-carrier bitwise AND or OR step whose other operand is a literal (embedded or fixed by a cited landing):
 - `x & m` with literal `m >= 0` has image `0..=m` for any `x`, so a `Truth` child suffices.

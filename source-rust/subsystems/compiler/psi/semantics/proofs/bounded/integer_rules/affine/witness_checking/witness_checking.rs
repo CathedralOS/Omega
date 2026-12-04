@@ -321,7 +321,13 @@ pub fn check_integer_affine_witness(
             value_type,
             count_type,
             value,
-            count: _,
+            ..
+        }
+        | ScalarTerm::ExactIntegerShiftRight {
+            value_type,
+            count_type,
+            value,
+            ..
         } = &witness.target
         && value.as_ref() == &witness.root
         && value_type.carrier() == IntegerCarrier::Fixed

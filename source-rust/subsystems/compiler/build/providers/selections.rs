@@ -290,7 +290,7 @@ impl SelectedProviderPlanFacts {
     }
 
     pub fn identity_digest(&self) -> SelectedProviderClosureDigest {
-        let mut encoder = DomainDigestEncoder::new(b"omega.selected-provider-closure.sha256.v6\0");
+        let mut encoder = DomainDigestEncoder::new(b"omega.selected-provider-closure.blake3.v6\0");
         encoder.len(self.plans.len());
         for plan in &self.plans {
             encoder.bytes(plan.identity_digest().as_bytes());

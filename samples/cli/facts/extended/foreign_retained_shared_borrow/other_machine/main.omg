@@ -31,16 +31,14 @@ public boundary trait Reader {
     ensures result in Capacity::Available crashes? Trap;
     machine release(capacity: Capacity in Capacity::Available) reaches none crashes? Trap;
 }
-machine forward<'a>(pending: Pending<'a> in Pending::Retained) -> Pending<'a>
-ensures result in Pending::Retained { pending }
-machine relay<'a>(pending: Pending<'a> in Pending::Retained) -> Pending<'a>
-ensures result in Pending::Retained { forward(pending) }
+machine forward<'a>(pending: Pending<'a> in Pending::Retained) -> Pending<'a> in Pending::Retained { pending }
+machine relay<'a>(pending: Pending<'a> in Pending::Retained) -> Pending<'a> in Pending::Retained { forward(pending) }
 data Main {}
 machine run_main(main: @mutable Main) reaches Reader crashes? Trap {
     let capacity: Capacity in Capacity::Available = Reader::acquire() as +Capacity::Available;
     let buffer: Buffer in Buffer::Owned = Buffer { value: 37 } as +Buffer::Owned;
     let pending: Pending = Reader::register(capacity, @buffer);
-    let routed: Pending in Pending::Retained = relay(pending);
+    let routed: Pending in Pending::Retained = relay(pending as +Pending::Retained);
     let mutable observed: u64 = 0;
     let returned: Capacity in Capacity::Available = Reader::complete(routed, @mutable observed) as +Capacity::Available;
     Reader::release(returned);

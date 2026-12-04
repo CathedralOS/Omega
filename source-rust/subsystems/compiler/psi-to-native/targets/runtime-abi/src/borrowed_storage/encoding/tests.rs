@@ -93,7 +93,7 @@ fn canonical_bytes_pin_geometry_and_scalar_identity() {
     assert_eq!(roster.canonical_bytes(), expected);
     assert_eq!(
         roster.identity_bytes(),
-        <[u8; 32]>::from(Sha256::digest(&expected))
+        <[u8; 32]>::from(blake3::hash(&expected))
     );
     assert_eq!(
         NativeBorrowedStorageLayouts::decode(&expected).unwrap(),

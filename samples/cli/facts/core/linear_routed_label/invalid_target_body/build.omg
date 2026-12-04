@@ -7,9 +7,9 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::x86_entry);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::x86_entry);
     Build::select_provider::<|app|::SelectedBodyCheck, |app|::ArmBodyCheck>(builder, macos_arm64);
-    Build::select_provider::<|app|::SelectedBodyCheck, |app|::ArmBodyCheck>(builder, macos_x86_64);
+    Build::select_provider::<|app|::SelectedBodyCheck, |app|::X86BodyCheck>(builder, macos_x86_64);
     Build::select_provider::<|app|::SelectedLabel, |app|::ArmLabel>(builder, macos_arm64);
-    Build::select_provider::<|app|::SelectedLabel, |app|::ArmLabel>(builder, macos_x86_64);
+    Build::select_provider::<|app|::SelectedLabel, |app|::X86Label>(builder, macos_x86_64);
     Build::select_provider::<|app|::SelectedBodyCheck, |app|::ArmBodyCheck>(builder, linux_arm64);
     Build::select_provider::<|app|::SelectedLabel, |app|::ArmLabel>(builder, linux_arm64);
     Build::select_provider::<|app|::SelectedBodyCheck, |app|::X86BodyCheck>(builder, linux_x86_64);
