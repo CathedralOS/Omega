@@ -1678,3 +1678,70 @@ machine entry() -> u32 {
         "{unproved:?}"
     );
 }
+
+/// `forward` omits `requires` and receives a reference to a local that holds
+/// 17. The scalar behind the reference crosses into the helper like a record
+/// field behind one, so `read` gets the 17 it requires. The twin passes 5.
+#[test]
+fn a_private_helper_learns_the_scalar_behind_a_reference_argument() {
+    let program = r"
+machine entry() -> i64 {
+    let chosen: i64 = 17;
+    forward(@chosen)
+}
+machine forward(place: @i64) -> i64 { read(place) }
+machine read(place: @i64) -> i64 requires $place == 17 { $place }
+";
+    let result = judge_source_arrivals(program, &["forward"]);
+    let RouteVerdict::Accepted(accepted) = result else {
+        panic!("the caller's local holds 17: {result:?}");
+    };
+    accepted.publish_invocation().unwrap();
+    let other = program.replace("let chosen: i64 = 17;", "let chosen: i64 = 5;");
+    let result = judge_source_arrivals(&other, &["forward"]);
+    let RouteVerdict::Rejected { unproved, .. } = result else {
+        panic!("a local that holds 5 cannot satisfy the read: {result:?}");
+    };
+    assert!(
+        unproved
+            .iter()
+            .any(|row| matches!(row.kind, ObligationKind::CallRequirement { .. })),
+        "{unproved:?}"
+    );
+}
+
+/// The subject of the match is a local bound to `true`, so the `false` arm
+/// never runs and the join holds 17 alone. The twin swaps the arms, and the
+/// join then holds 5.
+#[test]
+fn a_join_ignores_the_arm_a_literal_subject_rules_out() {
+    let program = r"
+machine entry() -> i64 {
+    let decide: bool = true;
+    let chosen: i64 = match decide {
+        true -> 17,
+        false -> 5
+    };
+    read(chosen)
+}
+machine read(value: i64) -> i64 requires value == 17 { value }
+";
+    let result = judge_source_arrivals(program, &[]);
+    let RouteVerdict::Accepted(accepted) = result else {
+        panic!("only the `true` arm reaches the join: {result:?}");
+    };
+    accepted.publish_invocation().unwrap();
+    let swapped = program
+        .replace("true -> 17,", "true -> 5,")
+        .replace("false -> 5", "false -> 17");
+    let result = judge_source_arrivals(&swapped, &[]);
+    let RouteVerdict::Rejected { unproved, .. } = result else {
+        panic!("the arm that runs yields 5: {result:?}");
+    };
+    assert!(
+        unproved
+            .iter()
+            .any(|row| matches!(row.kind, ObligationKind::CallRequirement { .. })),
+        "{unproved:?}"
+    );
+}
