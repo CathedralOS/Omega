@@ -1,26 +1,23 @@
-// Expected exit: 0
-// Rebinding a shared byte-view parameter retains its declared descriptor identity and observes replacement backing without mutating either backing.
-machine identity<'storage>(view: @'storage [u8]) -> @'storage [u8] requires view.length == 1 ensures result.length == 1 { view }
-machine replace(mutable selected: @[u8], replacement: @[u8]) -> u8
-requires selected.length == 1 && replacement.length == 1 {
-    selected = replacement;
-    selected = replacement;
-    selected[0] = 99;
-    selected[0]
+machine read_first(bytes: @[u8]) -> u8 requires bytes.length == 1 {
+    bytes[0]
 }
-machine finish(observed: u8, original: @[u8], replacement: @[u8]) crashes? Trap
-requires original.length == 1 && replacement.length == 1 {
-    transition observed == 29 && original[0] == 5 && replacement[0] == 29 {
-        true -> done(),
-        _ -> bad()
+
+machine read_both<'first, 'second>(first: @'first [u8], second: @'second [u8]) -> bool
+requires first.length == 1 && second.length == 1 {
+    mutable cursor: @[u8] = first;
+    let initial: u8 = read_first(cursor);
+    cursor = second;
+    cursor[0] = 99;
+    let replacement: u8 = read_first(cursor);
+    initial == 5 && replacement == 29
+}
+
+machine main() crashes? Trap {
+    let first: [u8; 1] = [5];
+    let second: [u8; 1] = [29];
+    transition read_both(@first[..], @second[..]) && first[0] == 5 && second[0] == 29 {
+        true -> done(), _ -> bad()
     }
     machine done() {}
     machine bad() crashes Trap { crash Trap; }
-}
-machine main() crashes? Trap {
-    let original: [u8; 1] = [5];
-    let replacement: [u8; 1] = [29];
-    let selected: @[u8] = @original[..];
-    let observed: u8 = replace(selected, @replacement[..]);
-    finish(observed, @original[..], @replacement[..]);
 }
