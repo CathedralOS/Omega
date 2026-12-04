@@ -175,6 +175,14 @@ impl DirectoryMapping {
     pub fn open_read(&self, relative: &[u8]) -> io::Result<std::fs::File> {
         self.backing.open_read(relative)
     }
+
+    pub fn is_directory(&self, relative: &[u8]) -> io::Result<bool> {
+        self.backing.is_directory(relative)
+    }
+
+    pub fn subtree(&self, relative: &[u8]) -> io::Result<BoundDirectory> {
+        self.backing.subtree(relative)
+    }
     pub fn create_dir(&self, relative: &[u8]) -> io::Result<()> {
         self.require_write()?;
         self.backing.create_dir(relative)

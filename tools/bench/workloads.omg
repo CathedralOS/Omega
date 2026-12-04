@@ -1,0 +1,136 @@
+// Frozen `suite/v1` workload roster for the Omega Psi benchmark runner.
+//
+// Each entry identifies one self-contained benchmark workload:
+// - static workloads live under `workloads/<name>/build.omg` (mounted read-only)
+// - scaling workloads are generated deterministically under `out/generated/<name>/build.omg`
+//   so every run measures identical source bytes without committing generated bloat.
+
+use text.omg as text;
+
+public const SUITE_VERSION: u64 = 1;
+public const WORKLOAD_COUNT: u64 = 13;
+
+public const SCALE_NONE: u64 = 0;
+public const SCALE_FILES: u64 = 1;
+public const SCALE_JOINS: u64 = 2;
+
+public data WorkloadSpec [copy] {
+    id: u64;
+    ms_only: bool;
+    scale_family: u64;
+    scale_tier: u64;
+}
+
+public machine workload_spec(idx: u64) -> WorkloadSpec
+requires idx < WORKLOAD_COUNT terminates? {
+    transition idx {
+        0 -> WorkloadSpec { id: 0, ms_only: true, scale_family: SCALE_NONE, scale_tier: 0 },
+        1 -> WorkloadSpec { id: 1, ms_only: false, scale_family: SCALE_NONE, scale_tier: 0 },
+        2 -> WorkloadSpec { id: 2, ms_only: false, scale_family: SCALE_NONE, scale_tier: 0 },
+        3 -> WorkloadSpec { id: 3, ms_only: false, scale_family: SCALE_NONE, scale_tier: 0 },
+        4 -> WorkloadSpec { id: 4, ms_only: false, scale_family: SCALE_NONE, scale_tier: 0 },
+        5 -> WorkloadSpec { id: 5, ms_only: false, scale_family: SCALE_NONE, scale_tier: 0 },
+        6 -> WorkloadSpec { id: 6, ms_only: false, scale_family: SCALE_NONE, scale_tier: 0 },
+        7 -> WorkloadSpec { id: 7, ms_only: false, scale_family: SCALE_FILES, scale_tier: 0 },
+        8 -> WorkloadSpec { id: 8, ms_only: false, scale_family: SCALE_FILES, scale_tier: 1 },
+        9 -> WorkloadSpec { id: 9, ms_only: false, scale_family: SCALE_FILES, scale_tier: 2 },
+        10 -> WorkloadSpec { id: 10, ms_only: false, scale_family: SCALE_JOINS, scale_tier: 0 },
+        11 -> WorkloadSpec { id: 11, ms_only: false, scale_family: SCALE_JOINS, scale_tier: 1 },
+        _ -> WorkloadSpec { id: 12, ms_only: false, scale_family: SCALE_JOINS, scale_tier: 2 }
+    }
+}
+
+public machine workload_name(idx: u64) -> @[u8]
+requires idx < WORKLOAD_COUNT terminates? {
+    transition idx {
+        0 -> "floor",
+        1 -> "filesystem",
+        2 -> "compiler_snapshot",
+        3 -> "numerical",
+        4 -> "proof_heavy",
+        5 -> "generics_heavy",
+        6 -> "codegen_heavy",
+        7 -> "scale_files_1x",
+        8 -> "scale_files_4x",
+        9 -> "scale_files_16x",
+        10 -> "scale_joins_1x",
+        11 -> "scale_joins_4x",
+        _ -> "scale_joins_16x"
+    }
+}
+
+public machine workload_build_path(idx: u64) -> @[u8]
+requires idx < WORKLOAD_COUNT terminates? {
+    transition idx {
+        0 -> "workloads/floor/build.omg",
+        1 -> "workloads/filesystem/build.omg",
+        2 -> "workloads/compiler_snapshot/build.omg",
+        3 -> "workloads/numerical/build.omg",
+        4 -> "workloads/proof_heavy/build.omg",
+        5 -> "workloads/generics_heavy/build.omg",
+        6 -> "workloads/codegen_heavy/build.omg",
+        7 -> "out/generated/scale_files_1x/build.omg",
+        8 -> "out/generated/scale_files_4x/build.omg",
+        9 -> "out/generated/scale_files_16x/build.omg",
+        10 -> "out/generated/scale_joins_1x/build.omg",
+        11 -> "out/generated/scale_joins_4x/build.omg",
+        _ -> "out/generated/scale_joins_16x/build.omg"
+    }
+}
+
+public machine workload_summary(idx: u64) -> @[u8]
+requires idx < WORKLOAD_COUNT terminates? {
+    transition idx {
+        0 -> "1-machine executable floor (startup + Build + core; ms only)",
+        1 -> "everyday Filesystem provider + ProcessExit application",
+        2 -> "frozen self-contained Omega compiler_foundation package snapshot",
+        3 -> "multi-file numerical simulation (frozen quantum_wavepacket_evolution)",
+        4 -> "verified Dijkstra binary heap (Stage 06 proof/join stress)",
+        5 -> "generic traits, const params, and monomorphization (Stages 02-05)",
+        6 -> "fixed-limb wide arithmetic loops & ABI calls (Native 04-15)",
+        7 -> "16 machines across 1 source file (file-count scaling 1x)",
+        8 -> "16 machines across 4 source files (file-count scaling 4x)",
+        9 -> "16 machines across 16 source files (file-count scaling 16x)",
+        10 -> "4 live locals across control-flow joins (join scaling 1x)",
+        11 -> "16 live locals across control-flow joins (join scaling 4x)",
+        _ -> "64 live locals across control-flow joins (join scaling 16x)"
+    }
+}
+
+// Match a `--only <filter>` string against workload index `idx`.
+// Empty filter selects every workload. Family names (`scale_files`, `scale_joins`)
+// match all three tiers (`1x`, `4x`, `16x`); exact names match one workload.
+public machine workload_matches_filter(idx: u64, filter: @[u8]) -> bool
+requires idx < WORKLOAD_COUNT terminates? {
+    transition filter.length == 0 {
+        true -> true,
+        false -> check_exact(idx, filter)
+    }
+    machine check_exact(idx: u64, filter: @[u8]) -> bool
+    requires idx < WORKLOAD_COUNT terminates? {
+        let name: @[u8] = workload_name(idx);
+        transition |text|::bytes_eq(name, filter) {
+            true -> true,
+            false -> check_family(idx, filter)
+        }
+    }
+    machine check_family(idx: u64, filter: @[u8]) -> bool
+    requires idx < WORKLOAD_COUNT terminates? {
+        let spec: WorkloadSpec = workload_spec(idx);
+        let is_files: bool = spec.scale_family == SCALE_FILES && |text|::bytes_eq(filter, "scale_files");
+        let is_joins: bool = spec.scale_family == SCALE_JOINS && |text|::bytes_eq(filter, "scale_joins");
+        is_files || is_joins
+    }
+}
+
+public machine scale_family_name(family: u64) -> @[u8] terminates? {
+    transition family {
+        1 -> "scale_files",
+        2 -> "scale_joins",
+        _ -> "none"
+    }
+}
+
+public machine is_ms_only_name(name: @[u8]) -> bool terminates? {
+    |text|::bytes_eq(name, "floor")
+}
