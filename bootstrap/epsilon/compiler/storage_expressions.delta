@@ -36,10 +36,19 @@
 
 (def epsilon_delta_stored_binary_result ((operator EpsilonBinaryOperator)
   (left Int) (right Int)) Bytes
-  (epsilon_emit_call "epsilon_compiled_from_pure"
-    (epsilon_emit_spaced (epsilon_delta_binary_result operator left right)
-      (epsilon_emit_spaced (epsilon_emit_generated "store" right)
-        (epsilon_emit_generated "output" right)))))
+  (let store Bytes (epsilon_emit_generated "store" right)
+    (let output Bytes (epsilon_emit_generated "output" right)
+      (match (epsilon_delta_binary_flow operator)
+        ((EpsilonDeltaCompare predicate reverse invert)
+          (epsilon_emit_stored_integer (epsilon_delta_comparison_text predicate reverse invert left right) store output))
+        (EpsilonDeltaEvaluateBoth (epsilon_emit_call "epsilon_compiled_from_pure"
+          (epsilon_emit_spaced (epsilon_delta_checked_binary_result operator left right) (epsilon_emit_spaced store output))))
+        (EpsilonDeltaShortOnTrue (epsilon_delta_stored_boolean right store output))
+        (EpsilonDeltaShortOnFalse (epsilon_delta_stored_boolean right store output))))))
+
+(def epsilon_delta_stored_boolean ((coordinate Int) (store Bytes) (output Bytes)) Bytes
+  (epsilon_emit_call "epsilon_compiled_from_pure" (epsilon_emit_spaced
+    (epsilon_emit_guarded_boolean coordinate) (epsilon_emit_spaced store output))))
 
 (def epsilon_delta_stored_logical_left ((coordinate Int)
   (stopValue Bytes) (rightText Bytes)) Bytes
@@ -57,6 +66,7 @@
   (coordinate Int) (rightText Bytes)) Bytes
   (match (epsilon_delta_binary_flow operator)
     (EpsilonDeltaEvaluateBoth rightText)
+    ((EpsilonDeltaCompare predicate reverse invert) rightText)
     (EpsilonDeltaShortOnTrue (epsilon_delta_stored_logical_left coordinate "1" rightText))
     (EpsilonDeltaShortOnFalse (epsilon_delta_stored_logical_left coordinate "0" rightText))))
 
