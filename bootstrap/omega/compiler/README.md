@@ -146,10 +146,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,765,721 bytes with SHA-256
-`62ae275a4f2b2bb0e4fb4e3c9ad20dbd8d487e3abd3ad74e55df4294415b9b46`.
+The manifest materializes 1,765,556 bytes with SHA-256
+`6e7ccf986ea5bdcc078505d6e989dab97f56675400008d8a8a6a03c47924ab9a`.
 The manifest itself is 10,563 bytes, SHA-256
-`d52c0f2e826bf33a8bf0d24471c57eec5089987695a1b70682bb8f932252fb12`;
+`0da70ca1b63c1eef9cf325b072d909b8ceac44b5a33cad9a1cf123695665a34c`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -1092,6 +1092,11 @@ require a broader return relation. The [machine lifetime
 regression](../../../tests/bootstrap/independent/machine_lifetimes.py)
 checks selection of the second argument, mutation of the other backing, and refusal
 when a body returns the wrong input.
+A boundary operation's final `requires` or `ensures` expression can end at
+the declaration semicolon. For example, `ArrayAccess::index` retains
+`index < items.length` as an entry obligation. A bodyless free machine still
+needs its designated implementation before its contract can be used.
+
 Each boundary operation owns its ordered type, lifetime and const parameters.
 Machine and operation declarations share the binder parser. A type or const
 parameter cannot stand in for a lifetime in the signature. The Linux `ProcessArguments::argument` signature retains the same
