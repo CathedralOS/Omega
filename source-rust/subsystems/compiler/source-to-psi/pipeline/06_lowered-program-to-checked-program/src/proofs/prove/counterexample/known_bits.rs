@@ -7,6 +7,7 @@
 //! refutation declines (`false`) so unreachable branches are never misclassified.
 
 use super::*;
+use crate::known;
 use semantic_vocabulary::{IntegerCarrier, IntegerSign};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -192,17 +193,27 @@ fn literal_bits(integer: IntegerType, value: IntegerValue) -> Option<KnownBits> 
     Some(KnownBits::constant(width, raw))
 }
 
-/// Known-bit table indexed by atomic integer subject (`Value` or `IntegerField`).
-struct KnownBitTable {
+/// Known-bit table indexed by atomic integer subject (`Value` or `IntegerField`)
+/// plus fully known `Boolean` values so constant-folded flag expressions
+/// (`add`, `sub`, comparisons, casts) feed into bitwise propagation.
+struct KnownBitTable<'a> {
     values: ValueRows<Option<KnownBits>>,
+    bools: ValueRows<Option<bool>>,
     fields: Vec<(ScalarTerm, KnownBits)>,
+    types: &'a dyn known::ProofValues,
 }
 
-impl KnownBitTable {
-    fn new(values: ValueRows<Option<KnownBits>>) -> Self {
+impl<'a> KnownBitTable<'a> {
+    fn new(
+        values: ValueRows<Option<KnownBits>>,
+        bools: ValueRows<Option<bool>>,
+        types: &'a dyn known::ProofValues,
+    ) -> Self {
         Self {
             values,
+            bools,
             fields: Vec::new(),
+            types,
         }
     }
 
@@ -215,6 +226,46 @@ impl KnownBitTable {
             .iter()
             .find(|(key, _)| key == term)
             .map(|(_, bits)| *bits)
+    }
+
+    fn full_constant(&self, id: ValueId) -> Option<ScalarTerm> {
+        match self.types.scalar_type(id)? {
+            ScalarType::Boolean => self
+                .bools
+                .get(id)
+                .and_then(|slot| *slot)
+                .map(ScalarTerm::Boolean),
+            ScalarType::Integer(integer) => {
+                let bits = self.get_value(id)?;
+                let all = all_bits(bits.width);
+                if bits.mask & all != all {
+                    return None;
+                }
+                let value = match integer.sign() {
+                    IntegerSign::Unsigned => IntegerValue::Unsigned(bits.value & all),
+                    IntegerSign::Signed => {
+                        let shift = 128 - bits.width;
+                        IntegerValue::Signed(((bits.value & all) << shift) as i128 >> shift)
+                    }
+                };
+                ScalarTerm::integer(integer, value).ok()
+            }
+            _ => None,
+        }
+    }
+
+    fn merge_bool(&mut self, id: ValueId, value: bool) -> Result<bool, ()> {
+        let Some(slot) = self.bools.get_mut(id) else {
+            return Ok(false);
+        };
+        match *slot {
+            Some(existing) if existing != value => Err(()),
+            Some(_) => Ok(false),
+            None => {
+                *slot = Some(value);
+                Ok(true)
+            }
+        }
     }
 
     fn merge_value(&mut self, id: ValueId, width: u32, target: KnownBits) -> Result<bool, ()> {
@@ -241,7 +292,7 @@ impl KnownBitTable {
     }
 }
 
-fn known_shift_count(term: &ScalarTerm, table: &KnownBitTable) -> Option<u32> {
+fn known_shift_count(term: &ScalarTerm, table: &KnownBitTable<'_>) -> Option<u32> {
     let bits = eval_term_bits(term, table)?;
     let all = all_bits(bits.width);
     if bits.mask & all != all {
@@ -250,7 +301,7 @@ fn known_shift_count(term: &ScalarTerm, table: &KnownBitTable) -> Option<u32> {
     u32::try_from(bits.value).ok()
 }
 
-fn eval_term_bits(term: &ScalarTerm, table: &KnownBitTable) -> Option<KnownBits> {
+fn eval_term_bits(term: &ScalarTerm, table: &KnownBitTable<'_>) -> Option<KnownBits> {
     if let Some((integer, value)) = term.integer_value() {
         return literal_bits(integer, value);
     }
@@ -352,14 +403,18 @@ fn eval_term_bits(term: &ScalarTerm, table: &KnownBitTable) -> Option<KnownBits>
             let inner = eval_term_bits(value, table).unwrap_or_else(|| KnownBits::unknown(width));
             Some(inner.shr(shift, value_type.sign() == IntegerSign::Signed))
         }
-        _ => None,
+        _ => {
+            let folded = known_scalar_literal_with(term, |id| table.full_constant(id))?;
+            let (integer, value) = folded.integer_value()?;
+            literal_bits(integer, value)
+        }
     }
 }
 
 fn constrain_term_bits(
     term: &ScalarTerm,
     target: KnownBits,
-    table: &mut KnownBitTable,
+    table: &mut KnownBitTable<'_>,
 ) -> Result<bool, ()> {
     if target.mask == 0 {
         return Ok(false);
@@ -472,7 +527,7 @@ fn constrain_term_bits(
     }
 }
 
-fn refutes_goal(goal: &Proposition, table: &KnownBitTable) -> bool {
+fn refutes_goal(goal: &Proposition, table: &KnownBitTable<'_>) -> bool {
     match goal {
         Proposition::Equal(left, right) => {
             let (Some(lb), Some(rb)) = (eval_term_bits(left, table), eval_term_bits(right, table))
@@ -502,7 +557,11 @@ impl Prover<'_> {
         if equalities.is_empty() {
             return false;
         }
-        let mut table = KnownBitTable::new(self.definitions.like(None));
+        let mut table = KnownBitTable::new(
+            self.definitions.like(None),
+            self.definitions.like(None),
+            self.values,
+        );
         for _ in 0..32 {
             let mut changed = false;
             for &(left, right) in &equalities {
@@ -518,6 +577,20 @@ impl Prover<'_> {
                     match constrain_term_bits(right, lb, &mut table) {
                         Ok(c) => changed |= c,
                         Err(()) => return false,
+                    }
+                }
+                for (subject, expr) in [(left, right), (right, left)] {
+                    if let ScalarTerm::Value {
+                        id,
+                        scalar_type: ScalarType::Boolean,
+                    } = subject
+                        && let Some(ScalarTerm::Boolean(val)) =
+                            known_scalar_literal_with(expr, |v| table.full_constant(v))
+                    {
+                        match table.merge_bool(*id, val) {
+                            Ok(c) => changed |= c,
+                            Err(()) => return false,
+                        }
                     }
                 }
             }
@@ -608,6 +681,54 @@ mod tests {
         assert!(
             !contra_prover
                 .refutes_by_known_bits(&Proposition::Equal(bit_and(v(snapshot), lit(1)), lit(1),))
+        );
+
+        // Constant-folded arithmetic feeding into `(env & !2261) | flags` fixes
+        // the masked bits of the resulting snapshot and refutes a conflicting mask target.
+        let env = values.push(ValueRow {
+            scalar_type: scalar,
+            origin: ValueOrigin::MachineParameter { position: 2 },
+            rigid: None,
+        });
+        let flags = values.push(ValueRow {
+            scalar_type: scalar,
+            origin: ValueOrigin::MachineParameter { position: 3 },
+            rigid: None,
+        });
+        let image = values.push(ValueRow {
+            scalar_type: scalar,
+            origin: ValueOrigin::MachineParameter { position: 4 },
+            rigid: None,
+        });
+        let bit_or = |l, r| ScalarTerm::IntegerBitwiseOr {
+            scalar_type: u64_ty,
+            left: Box::new(l),
+            right: Box::new(r),
+        };
+        let wrap_add = |l, r| ScalarTerm::WrappingIntegerAdd {
+            scalar_type: u64_ty,
+            left: Box::new(l),
+            right: Box::new(r),
+        };
+        let env_context = PropositionContext::from_value_types(
+            values.iter().map(|(id, row)| (id, row.scalar_type)),
+        )
+        .unwrap();
+        let flag_axioms = [
+            Proposition::Equal(v(flags), wrap_add(lit(80), lit(5))),
+            Proposition::Equal(
+                v(image),
+                bit_or(bit_and(v(env), lit(u128::from(!2261u64))), v(flags)),
+            ),
+        ];
+        let env_prover = Prover::new(&env_context, &[], &flag_axioms, &values, &mut activity);
+        assert!(
+            env_prover
+                .refutes_by_known_bits(&Proposition::Equal(bit_and(v(image), lit(2261)), lit(149)))
+        );
+        assert!(
+            !env_prover
+                .refutes_by_known_bits(&Proposition::Equal(bit_and(v(image), lit(2261)), lit(85)))
         );
     }
 }
