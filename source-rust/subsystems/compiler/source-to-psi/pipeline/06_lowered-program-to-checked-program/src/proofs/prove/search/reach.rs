@@ -36,9 +36,11 @@ call to a private helper whose body returns such a value. Those are passed
 in as `unreached` (`crate::Unreached`).
 */
 
-use semantic_vocabulary::{Proposition, ScalarTerm, ScalarType, ValueId};
+use std::cmp::Ordering;
 
-use super::super::{Direction, Prover};
+use semantic_vocabulary::{IntegerType, Proposition, ScalarTerm, ScalarType, ValueId};
+
+use super::super::{BoundLiteral, Direction, Prover};
 
 impl Prover<'_> {
     /// Whether deciding `goal` needs the interval of a value the rules do
@@ -296,22 +298,18 @@ impl Prover<'_> {
         {
             return false;
         }
-        // Check that `input` has lower bound 0 (either unsigned with no tighter
-        // lower bound, or signed with `0 <= input` as its tightest lower bound).
-        let Some((in_lower, _)) = self.operand_math_bounds(left, *scalar_type) else {
-            return false;
-        };
-        if in_lower.negative() || in_lower.magnitude() != 0 {
+        // The dividend's range must start at zero, with a known upper bound.
+        if self.operand_bound_sign(left, *scalar_type, Direction::Lower) != Some(Ordering::Equal)
+            || self.bound_endpoint(*input, Direction::Upper).is_none()
+        {
             return false;
         }
-        // For signed carriers, also require a proved positive divisor.
-        if scalar_type.sign() == semantic_vocabulary::IntegerSign::Signed {
-            let Some((div_lower, _)) = self.operand_math_bounds(right, *scalar_type) else {
-                return false;
-            };
-            if div_lower.negative() || div_lower.magnitude() == 0 {
-                return false;
-            }
+        // A positive divisor gives the full nonnegative remainder range.
+        if scalar_type.sign() == semantic_vocabulary::IntegerSign::Signed
+            && self.operand_bound_sign(right, *scalar_type, Direction::Lower)
+                != Some(Ordering::Greater)
+        {
+            return false;
         }
         for fact in &self.facts {
             let prop = fact.proposition();
@@ -324,14 +322,13 @@ impl Prover<'_> {
             if total_uses == 0 {
                 continue;
             }
-            // Literal bounds directly on `input` (e.g. `0 <= d`, `d <= 100`)
-            // are already captured in `in_lower`/`in_upper` above.
+            // The interval already accounts for direct literal bounds on the dividend.
             let is_literal_bound_on_input = match prop {
                 Proposition::LessOrEqual(a, b) | Proposition::LessThan(a, b) => {
                     (matches!(a, ScalarTerm::Value { id, .. } if id == input)
-                        && b.integer_value().is_some())
+                        && matches!(b, semantic_vocabulary::scalar_integer_literal!()))
                         || (matches!(b, ScalarTerm::Value { id, .. } if id == input)
-                            && a.integer_value().is_some())
+                            && matches!(a, semantic_vocabulary::scalar_integer_literal!()))
                 }
                 _ => false,
             };
@@ -362,52 +359,29 @@ impl Prover<'_> {
     /// Whether `operand` is a literal, landed by an earlier axiom, or already
     /// proved equal to a single literal (`lower == upper`).
     fn is_fixed_operand(&mut self, operand: &ScalarTerm, axiom: usize) -> bool {
-        matches!(operand, ScalarTerm::Integer { .. })
+        matches!(operand, semantic_vocabulary::scalar_integer_literal!())
             || self.landing(operand, axiom).is_some()
             || matches!(operand, ScalarTerm::Value { id, .. } if self.is_landed_literal(*id))
     }
 
-    /// Bounds `(lower, upper)` of `operand` as `IntegerMathLiteral`s, when both
-    /// endpoints are known.
-    fn operand_math_bounds(
+    /// Compare one proved endpoint to zero at the operand's declared width.
+    fn operand_bound_sign(
         &mut self,
         operand: &ScalarTerm,
-        integer: semantic_vocabulary::IntegerType,
-    ) -> Option<(
-        semantic_vocabulary::IntegerMathLiteral,
-        semantic_vocabulary::IntegerMathLiteral,
-    )> {
-        use semantic_vocabulary::IntegerMathLiteral;
-        match operand {
-            ScalarTerm::Integer { scalar_type, value } if *scalar_type == integer => {
-                let lit = IntegerMathLiteral::from_integer_value(*value);
-                Some((lit, lit))
-            }
-            ScalarTerm::Value { id, .. } => {
-                let lower = self.bound_literal(*id, Direction::Lower)?;
-                let upper = self.bound_literal(*id, Direction::Upper)?;
-                Some((
-                    IntegerMathLiteral::from_integer_value(lower),
-                    IntegerMathLiteral::from_integer_value(upper),
-                ))
-            }
-            _ => None,
-        }
+        integer: IntegerType,
+        direction: Direction,
+    ) -> Option<Ordering> {
+        let bound = match operand {
+            ScalarTerm::Value { id, .. } => self.bound_endpoint(*id, direction)?,
+            _ => BoundLiteral::from_scalar(operand)?,
+        };
+        bound.compare(integer, &BoundLiteral::from(integer.zero()))
     }
 
-    /// Whether `operand` is proved strictly positive (`0 < lower`) or strictly
-    /// negative (`upper < 0`).
-    fn has_constant_nonzero_sign(
-        &mut self,
-        operand: &ScalarTerm,
-        integer: semantic_vocabulary::IntegerType,
-    ) -> bool {
-        let Some((lower, upper)) = self.operand_math_bounds(operand, integer) else {
-            return false;
-        };
-        let pos = !lower.negative() && lower.magnitude() > 0;
-        let neg = upper.negative() && upper.magnitude() > 0;
-        pos || neg
+    /// A strictly positive lower bound or strictly negative upper bound excludes zero.
+    fn has_constant_nonzero_sign(&mut self, operand: &ScalarTerm, integer: IntegerType) -> bool {
+        self.operand_bound_sign(operand, integer, Direction::Lower) == Some(Ordering::Greater)
+            || self.operand_bound_sign(operand, integer, Direction::Upper) == Some(Ordering::Less)
     }
 
     /// Ask the same interval rule the prover uses whether any input can wrap.
