@@ -66,6 +66,9 @@ pub enum AcceptedProofRule {
     /// The `IntegerAffineBound` form that relates a quotient to its
     /// dividend; provisional, like the row above.
     IntegerQuotientAtMostDividend,
+    /// The `IntegerAffineBound` form that bounds a bitwise AND or OR with a
+    /// nonnegative literal from both bounds of its operand; provisional.
+    IntegerBitwiseLiteralWithinPrefix,
     /// The `IntegerAffineBound` form that bounds an exact remainder of a
     /// polynomial multiple of its literal divisor at zero; provisional.
     IntegerMultipleRemainder,

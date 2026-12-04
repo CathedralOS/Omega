@@ -29,6 +29,8 @@ pub(crate) fn affine_bound_relation(
         AcceptedProofRule::IntegerRemainderWithinDividend
     } else if form.is_quotient_at_most_dividend() {
         AcceptedProofRule::IntegerQuotientAtMostDividend
+    } else if form.is_bitwise_within_prefix(root_bound) {
+        AcceptedProofRule::IntegerBitwiseLiteralWithinPrefix
     } else if form.is_multiple_remainder() {
         AcceptedProofRule::IntegerMultipleRemainder
     } else {

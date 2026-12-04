@@ -1,5 +1,6 @@
 """Shared bootstrap inputs, wire framing, and expected process observations."""
 import hashlib
+from pathlib import Path
 import struct
 
 
@@ -79,6 +80,9 @@ INVALID_GAMMA = [
 ]
 
 
+EPSILON_FIXTURES = Path(__file__).resolve().with_name("epsilon")
+
+
 def _epsilon_console(view, receiver):
     return b"""boundary trait Console {
   machine exit_process(return_code: i32) -> never;
@@ -101,33 +105,17 @@ def epsilon_historical_at_observations(closure):
 
 
 def epsilon_input_view_cases():
-    console = _epsilon_console(b"@[u8]", b"@mutable self")
-    source = console + b"""let original: @[u8] = self.console.remaining_input;
-let first: i32 = self.console.read_byte();
-let tail: @[u8] = self.console.remaining_input;
-transition original.len { 0 -> empty(first, tail) _ -> report(original, first, tail) }
-machine empty(first: i32, tail: @[u8]) {
-    transition (first == -1) && (tail.len == 0) {
-        true -> self.console.exit_process(42) _ -> self.console.exit_process(9)
-    }
-}
-machine report(original: @[u8], first: i32, tail: @[u8]) {
-    self.console.write_byte(original[0]);
-    self.console.write_byte(first);
-    self.console.write_line(tail);
-    self.console.exit_process(42);
-} }"""
+    source = (EPSILON_FIXTURES / "input_views.epsilon").read_bytes()
     exited = struct.pack("<Bi", 0, 42)
     yield "empty input", source, b"", exited
     yield "view at EOF", source, b"\xff", exited + b"\xff\xff\n"
     yield "retained and advanced views", source, b"\0Z\xff", exited + b"\0\0Z\xff\n"
 
-    source = console + b"self.console.exit_process(self.console.remaining_input[0]); }"
+    source = (EPSILON_FIXTURES / "index_empty_view.epsilon").read_bytes()
     yield "index empty view", source, b"", bytes((1, 6))
-    source = console + b"self.console.remaining_input[0] = 42; }"
+    source = (EPSILON_FIXTURES / "write_input_view.epsilon").read_bytes()
     yield "write to input view", source, b"Z", struct.pack("<BBI", 2, 20, source.index(b"self.console"))
-    source = console.replace(b"console: Console;", b"console: Console; remaining_input: i32;")
-    source += b"self.remaining_input = 42; self.console.exit_process(self.remaining_input); }"
+    source = (EPSILON_FIXTURES / "authored_input_field.epsilon").read_bytes()
     yield "authored field with same name", source, b"", exited
 
 
@@ -138,36 +126,26 @@ def epsilon_input_view_observations(closure):
 
 def epsilon_syntax_controls(closure):
     for name, view, receiver in [
-        ("invalid @ in view type", b"@[u8]", b"@mutable self"),
-        ("invalid @ in receiver", b"@[u8]", b"@mut self"),
+        ("retired & in view type", b"&[u8]", b"@mutable self"),
+        ("retired &mut receiver", b"@[u8]", b"&mut self"),
     ]:
         source = _epsilon_console(view, receiver) + b"self.console.exit_process(42); }"
-        invalid_token = b"\x02\x02" + struct.pack("<I", source.index(b"@"))
-        yield name, epsilon_request(closure, source, b""), (0, invalid_token)
+        rejection = struct.pack("<BBI", 2, 7, source.index(b"&"))
+        yield name, epsilon_request(closure, source, b""), (0, rejection)
 
-    console = _epsilon_console(b"@[u8]", b"@mutable self")
-    body = br'''self.console.write_byte(('\x42' >> 1) << 1); // ! outside a token
-    self.console.write_line("\x41");
-    self.console.exit_process(('a' != 'b') && (2 <= 3)); }'''
-    yield "longest operators and both literal escapes", epsilon_request(closure, console + body, b""), (
+    literals = (EPSILON_FIXTURES / "literal_escapes.epsilon").read_bytes()
+    yield "longest operators and both literal escapes", epsilon_request(closure, literals, b""), (
         0, b"\x00" + struct.pack("<i", 1) + b"BA\n")
     for label, old, new, reason, anchor in (
         ("lone exclamation", b"!=", b"!", 2, b"! 'b'"),
         ("bad character escape", br"'\x42'", br"'\x4G'", 5, br"\x4G"),
         ("bad string escape", br'"\x41"', br'"\xG1"', 5, br"\xG1"),
     ):
-        source = console + body.replace(old, new)
+        source = literals.replace(old, new)
         rejection = struct.pack("<BBI", 2, reason, source.index(anchor))
         yield label, epsilon_request(closure, source, b""), (0, rejection)
 
-    body = b"""self.console.write_byte(18 / 3 / 2);
-self.console.write_byte(1 | 2 ^ 3 & 4);
-self.console.write_byte(1 << 1 + 2 * 2);
-self.console.write_byte(0 == 1 < 2);
-self.console.write_byte(1 || 0 && 0);
-self.console.write_byte(11 % 6 - 2);
-self.console.exit_process(42); }"""
-    source = console + body
+    source = (EPSILON_FIXTURES / "infix.epsilon").read_bytes()
     yield "infix precedence and left associativity", epsilon_request(closure, source, b""), (
         0, b"\x00" + struct.pack("<i", 42) + bytes((3, 3, 32, 0, 1, 3)))
     malformed = source.replace(b"1 + 2 * 2", b"1 + ")
@@ -175,17 +153,13 @@ self.console.exit_process(42); }"""
     yield "missing right operand before close paren", epsilon_request(closure, malformed, b""), (
         0, struct.pack("<BBI", 2, 7, close))
 
-    source = console + br"""transition self.console.read_byte() {
-        0 -> return
-        '/' -> self.console.exit_process(42)
-        '\xFF' -> self.console.exit_process(17)
-        _ -> self.console.exit_process(9)
-    } }"""
+    source = (EPSILON_FIXTURES / "quoted_selectors.epsilon").read_bytes()
     for label, value, status in (("slash", 47, 42), ("escaped high byte", 255, 17),
                                  ("wildcard", 65, 9)):
         yield f"quoted selector {label}", epsilon_request(closure, source, bytes([value])), (
             0, struct.pack("<Bi", 0, status))
 
+    console = _epsilon_console(b"@[u8]", b"@mutable self")
     for first, second in ((b"'/'", b"47"), (b"47", br"'\x2f'"),
                           (b"true", br"'\x01'")):
         source = (console + b"transition 0 { " + first + b" -> return "

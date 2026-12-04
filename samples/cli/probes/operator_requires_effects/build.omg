@@ -1,15 +1,15 @@
 use main.omg as app;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "operator_requires_effects" };
-    Build::select_provider::<|app|::Integer::equal, |app|::CheckedEquality>(builder, linux_arm64);
-    Build::select_provider::<|app|::Integer::equal, |app|::CheckedEquality>(builder, linux_x86_64);
-    Build::select_provider::<|app|::Integer::equal, |app|::CheckedEquality>(builder, macos_arm64);
-    Build::select_provider::<|app|::Integer::equal, |app|::CheckedEquality>(builder, macos_x86_64);
-    Build::select_provider::<|app|::Integer::equal, |app|::CheckedEquality>(builder, windows_x86_64);
-    Build::select_provider::<|app|::Integer::equal, |app|::CheckedEquality>(builder, uefi_x86_64);
-    Build::select_provider::<|app|::Integer::equal, |app|::CheckedEquality>(builder, cross_platform_cli);
-    Build::select_provider::<|app|::Integer::equal, |app|::CheckedEquality>(builder, local_unchecked);
-    Build::select_provider::<|app|::Integer::equal, |app|::CheckedEquality>(builder, alpha_bootstrap);
+    Build::select_provider::<|app|::Integer, |app|::CheckedEquality>(builder, linux_arm64);
+    Build::select_provider::<|app|::Integer, |app|::CheckedEquality>(builder, linux_x86_64);
+    Build::select_provider::<|app|::Integer, |app|::CheckedEquality>(builder, macos_arm64);
+    Build::select_provider::<|app|::Integer, |app|::CheckedEquality>(builder, macos_x86_64);
+    Build::select_provider::<|app|::Integer, |app|::CheckedEquality>(builder, windows_x86_64);
+    Build::select_provider::<|app|::Integer, |app|::CheckedEquality>(builder, uefi_x86_64);
+    Build::select_provider::<|app|::Integer, |app|::CheckedEquality>(builder, cross_platform_cli);
+    Build::select_provider::<|app|::Integer, |app|::CheckedEquality>(builder, local_unchecked);
+    Build::select_provider::<|app|::Integer, |app|::CheckedEquality>(builder, alpha_bootstrap);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::entry_start);

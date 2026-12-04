@@ -1,0 +1,6 @@
+machine total(a:u8,b:u8,c:u8,d:u8)->u32 {
+        let pair:u32=(a as u32)+(b as u32);pair+pair
+    }
+    machine main()->u8 {
+        match total(255,255,255,255)==1020u32 {true->42,_->7}
+    }

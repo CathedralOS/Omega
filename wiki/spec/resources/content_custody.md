@@ -158,9 +158,12 @@ This is general n-to-m conservation. Per-output containment and scalar sums are
 not enough because children could overlap or leave gaps. Split and merge are
 simply opposite directions of the same theorem. Introductions and custody exits
 must be independently authorized frontier rows, not arbitrary algebra terms.
-Establishment proves the projection fits its backing, accesses prove they fit
-the projection, transformations conserve it, and terminal consumers account for
-every exiting remainder.
+Every content-bearing qualification is authority even when its projection
+denotes no storage or device backing: an ordinary `as +D` cast never mints fresh
+root content (purely numeric ranges with no custody use ordinary domains or
+predicates instead). Establishment proves the projection fits its backing,
+accesses prove they fit the projection, transformations conserve it, and
+terminal consumers account for every exiting remainder.
 
 Inference handles identity-preserving moves, forwarding, and transparent
 construction or extraction. Only the primitive changing a partition writes the

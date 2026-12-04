@@ -469,6 +469,27 @@ pub fn self_place() -> Option<semantic_vocabulary::PlaceId> {
 }
 
 impl Elaboration {
+    /// Total lowered operations across all machines in this elaboration.
+    pub fn lowered_instruction_count(&self) -> u64 {
+        if !self.sources.is_empty() {
+            self.sources
+                .values()
+                .map(|machine| machine.operations.len() as u64)
+                .sum()
+        } else {
+            self.module.operation_count()
+        }
+    }
+
+    /// Total checking obligations recorded across all machines in this elaboration.
+    pub fn obligation_count(&self) -> u64 {
+        self.tables
+            .machines
+            .values()
+            .map(|machine| machine.obligations.len() as u64)
+            .sum()
+    }
+
     /// Every machine control can pass to from `roots` through the module's
     /// calls, the roots included, sorted. `None` when that set cannot be
     /// read from the calls, so the caller must take every machine.

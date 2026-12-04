@@ -1,0 +1,39 @@
+use {kernel}/quotient.omg;
+use {kernel}/levels.omg;
+use {kernel}/term.omg;
+use {kernel}/subst.omg;
+use {kernel}/whnf.omg;
+use {kernel}/typing.omg;
+use {kernel}/signature.omg;
+machine main() -> u8 terminates? {
+    let mutable levels: |levels|::LevelArena;
+    let mutable terms: |term|::TermArena;
+    let mutable signature: |term|::SignatureArena;
+    let mutable remap: |subst|::RemapScratch;
+    let mutable scratch: |whnf|::WhnfScratch;
+    let mutable context: |typing|::TypingScratch;
+    let mutable inferred: |typing|::InferredTypes;
+    |levels|::level_arena_reset(@mutable levels);
+    |term|::term_arena_reset(@mutable terms);
+    |term|::sig_arena_reset(@mutable signature);
+    |subst|::remap_scratch_reset(@mutable remap);
+    |typing|::ctx_reset(@mutable context, 0);
+    let mutable declarations: [|term|::Declaration; 64];
+    let count: u32 = |quotient|::quotient_scheme(@mutable levels, @mutable terms, @mutable declarations);
+    let mutable steps: |levels|::Budget = |levels|::budget_new(200000);
+    let valid: |signature|::SigCheckRes = |signature|::check_signature(
+        @mutable levels, @mutable terms, @mutable signature, @mutable remap, @mutable scratch,
+        @mutable context, @mutable inferred, @declarations[0..20], @mutable steps);
+    let trans: u64 = |signature|::declaration_assumption_closure(@terms, @signature, |quotient|::QUOTIENT_ID_TRANS);
+    let lift: u64 = |signature|::declaration_assumption_closure(@terms, @signature, |quotient|::QUOTIENT_LIFT_BETA);
+    let bad_type: u32 = |term|::term_two(@mutable terms);
+    declarations[4] = |term|::decl_assumption(2, bad_type);
+    signature.count = 4;
+    let invalid: |signature|::SigCheckRes = |signature|::extend_signature(
+        @mutable levels, @mutable terms, @mutable signature, @mutable remap, @mutable scratch,
+        @mutable context, @mutable inferred, @declarations[4..7], @mutable steps);
+    match count == 20 && valid.err == |levels|::ERR_OK && trans == 0u64 &&
+        (lift & 256u64) != 0u64 && (lift & 32u64) == 0u64 && invalid.err != |levels|::ERR_OK {
+        true -> 42, _ -> 7
+    }
+}

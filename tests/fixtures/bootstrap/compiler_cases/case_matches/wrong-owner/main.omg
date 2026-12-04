@@ -1,0 +1,5 @@
+use part1.omg as owner;use part2.omg as other;
+        machine project(value:|owner|::Choice)->u8 {match value {
+            |other|::Choice::Item {code as answer,tag as _}->answer, |owner|::Choice::Empty->9,
+        }}
+        machine main()->u8 {project(|owner|::Choice::Item {code:42,tag:7})}

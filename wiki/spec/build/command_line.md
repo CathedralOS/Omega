@@ -12,8 +12,8 @@ omega --emit-psi <file.psi> [--max-psi-output-bytes <bytes>] <root.omg>
 omega --trusted-artifact <manifest-id> [--max-psi-input-bytes <bytes>] <program.psi>
 omega --check [--floor-only] [--verify] [--validator <ExactName>]... [--every-validator] [<root.omg>]
 omega build [--allow Network] [--network-peer <ip:port> [--network-max-datagram <bytes>]] [--allow ProgramLaunch] [--program <logical-path> <executable> [--program-read <path>]... [--program-write <path>]... [--program-timeout <milliseconds>]]... [--compare-tests] <root.omg>
-omega run [--target <name>] <root.omg>
-omega run [--target <name>] [--max-psi-input-bytes <bytes>] <program.psi>
+omega run [--target <name>] [--run-allow ProgramLaunch] [--run-program <logical-path> <executable> [--run-program-read <path>]... [--run-program-write <path>]... [--run-program-timeout <milliseconds>]]... <root.omg> [-- <guest-arg>...]
+omega run [--target <name>] [--max-psi-input-bytes <bytes>] [--run-allow ProgramLaunch] [--run-program <logical-path> <executable> [--run-program-read <path>]... [--run-program-write <path>]... [--run-program-timeout <milliseconds>]]... <program.psi> [-- <guest-arg>...]
 omega source parse [--] <file>
 omega source rewrite <ExactRule>... [--check] <root.omg>
 omega packages audit --kind <local|git> <locator> [--rev <rev>]
@@ -90,7 +90,7 @@ omega run \
 
 Here the parser opens `/input/query.txt` using the guest path written in source. The first mapping allows reading that file and listing `/input`; the second also allows creating, editing, renaming, and deleting files under `/out`, subject to host permissions and the program's admitted operations. The host filesystem governs disk space and entry limits on writable mappings, even during contained runs; Omega adds no per-run disk quota.
 
-A run can combine mappings with different access modes. Live networking and program launch stay off by default and require explicit Product grants from the caller. A program-launch grant names the exact executable the Product may launch. A Build grant applies only to the Build that received it.
+A run can combine mappings with different access modes. Live networking and program launch stay off by default and require explicit Product grants from the caller. Pass `--run-allow ProgramLaunch` with one or more `--run-program <logical-path> <executable>` bindings (and optional `--run-program-read <path>`, `--run-program-write <path>`, and `--run-program-timeout <milliseconds>` following each binding) to authorize `ProgramLauncher` for the runtime Product on both `omega run app.omg` and `omega run app.psi`. Each binding follows the same path validation, executable pinning, direct-launch confinement, and timeout rules as Build grants ([Program launch](program_launch.md#runtime-product-launches)). Build and runtime grants stay strictly isolated: `--run-allow ProgramLaunch` and `--run-program*` apply only to the runtime Product and never to `build.omg`, and a Build's `--allow ProgramLaunch` grants never carry over into the runtime Product. Arguments following `--` are passed to the guest program's command line.
 
 The driver attaches run mappings only when the Product enters the interpreter; a preparing Build, its dependencies, and its successors receive no access from them. All reads and writes stay confined to the granted roots, even across symlinks and concurrent path changes, and a missing file in a mapped directory never falls through to a wider host filesystem.
 

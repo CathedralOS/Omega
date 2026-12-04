@@ -252,7 +252,7 @@ impl Program<'_> {
         let completion = crate::source_state::boundary_completions::boundary_requirement_completion(
             self.typed, target,
         );
-        let (signature, _) = self.boundary_signature(context, declared)?;
+        let (signature, names) = self.boundary_signature(context, declared)?;
         self.admitted_declarations.include(slot_decl.symbol);
         self.admitted_declarations.include(target);
         let id = self.boundaries.rows.push(BoundarySource {
@@ -265,6 +265,7 @@ impl Program<'_> {
             owning_service: Some(owning_service),
             declaration,
             accessor: None,
+            names,
         });
         Ok(Some((id, signature)))
     }
@@ -321,7 +322,7 @@ impl Program<'_> {
                         "compiler operation lost its core declaration",
                     )
                 })?;
-            let (signature, _) = self.boundary_signature(context, &declared)?;
+            let (signature, names) = self.boundary_signature(context, &declared)?;
             let envelope = self.signature_envelope(context, &declared)?;
             let binders = self.application_binders_for(context, target)?;
             self.closed_callback_requirements(context, target)?;
@@ -337,6 +338,7 @@ impl Program<'_> {
                 owning_service: None,
                 declaration,
                 accessor: None,
+                names,
             });
             self.admitted_declarations.include(target);
             if is_placement_lifecycle {
@@ -379,6 +381,7 @@ impl Program<'_> {
                 owning_service: None,
                 declaration,
                 accessor: None,
+                names: crate::MachineNames::default(),
             });
             self.admitted_declarations.include(target);
             return Ok(Some((id, signature)));
@@ -470,7 +473,7 @@ impl Program<'_> {
                 ..Default::default()
             };
             self.require_closed_callable(context, &declared, "boundary operator")?;
-            let (signature, _) = self.boundary_signature(context, &declared)?;
+            let (signature, names) = self.boundary_signature(context, &declared)?;
             let envelope = self.signature_envelope(context, &declared)?;
             let declaration = crate::declare::boundary_operator_source(typed, operator)
                 .map_err(|reason| crate::read::unavailable(context, reason))?;
@@ -485,6 +488,7 @@ impl Program<'_> {
                 owning_service: None,
                 declaration,
                 accessor: None,
+                names,
             });
             return Ok(Some((id, signature)));
         }
@@ -509,7 +513,7 @@ impl Program<'_> {
                     )
                 })?;
             self.require_closed_callable(context, &declared, "boundary requirement")?;
-            let (signature, _) = self.boundary_signature(context, &declared)?;
+            let (signature, names) = self.boundary_signature(context, &declared)?;
             let envelope = self.signature_envelope(context, &declared)?;
             let callable = typed
                 .machine_callable_identity_text(machine)
@@ -543,6 +547,7 @@ impl Program<'_> {
                 owning_service: None,
                 declaration,
                 accessor: None,
+                names,
             });
             return Ok(Some((id, signature)));
         }
@@ -583,7 +588,7 @@ impl Program<'_> {
         let completion = crate::source_state::boundary_completions::boundary_requirement_completion(
             self.typed, target,
         );
-        let (signature, _) = self.boundary_signature(context, declared)?;
+        let (signature, names) = self.boundary_signature(context, declared)?;
         let has_native_callbacks = !declared.native_callback_parameters.is_empty();
         // The boundary and service retain their declaring owner below. A read
         // of this member does not select its siblings' source contract clauses.
@@ -598,6 +603,7 @@ impl Program<'_> {
             owning_service: Some(owning_service),
             declaration,
             accessor: None,
+            names,
         });
         if has_native_callbacks {
             self.record_native_callback_boundary(context, id, target)?;

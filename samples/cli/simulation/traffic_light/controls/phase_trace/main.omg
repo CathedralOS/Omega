@@ -1,0 +1,25 @@
+// Expected exit: 70.
+use {cycle}/main.omg as cycle;
+use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/process_exit.omg;
+use {system}/console.omg;
+
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+    let mutable light: |cycle|::Light;
+    |cycle|::announce();
+    observe(light.phase);
+    blocks? |cycle|::drive(@mutable light, advance_and_show);
+}
+
+machine observe(phase: |cycle|::Phase) reaches |process_authority|::StandardOutput {
+    transition phase {
+        |cycle|::Phase::Red -> |console|::Console::write_line("Red"),
+        |cycle|::Phase::Green -> |console|::Console::write_line("Green"),
+        |cycle|::Phase::Yellow -> |console|::Console::write_line("Yellow")
+    }
+}
+
+machine advance_and_show(light: @mutable |cycle|::Light) reaches |process_authority|::StandardOutput {
+    |cycle|::advance(light);
+    observe(light.phase);
+}

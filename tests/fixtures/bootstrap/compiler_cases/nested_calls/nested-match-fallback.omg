@@ -1,0 +1,11 @@
+machine same(a:u8, b:u8)->bool {a == b}
+        machine main()->u8 {
+            let command:u8 = match same(0, 1) || same(0, 2) {
+                true -> 41,
+                _ -> match same(0, 3) {
+                    true -> 42,
+                    _ -> match same(0, 4) { true -> 43, _ -> 44, },
+                },
+            };
+            command
+        }

@@ -153,6 +153,12 @@ impl SelectedInstructionPlan {
     pub fn blocks(&self) -> impl Iterator<Item = &SelectedBlock> + '_ {
         self.functions.iter().flat_map(|function| &function.blocks)
     }
+
+    pub fn instruction_count(&self) -> u64 {
+        self.blocks()
+            .map(|block| (block.instructions.len() + 1) as u64)
+            .sum()
+    }
 }
 
 /// Names a `SelectedInstructionPlan` without keeping its functions alive.

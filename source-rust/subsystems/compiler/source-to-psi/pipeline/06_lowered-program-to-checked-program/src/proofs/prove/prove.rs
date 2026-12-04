@@ -438,8 +438,8 @@ impl BoundLiteral {
     }
 
     fn from_scalar(term: &ScalarTerm) -> Option<Self> {
-        if let Some((_, value)) = term.integer_value() {
-            return Some(Self::Compact(value));
+        if let ScalarTerm::Integer { value, .. } = term {
+            return Some(Self::Compact(*value));
         }
         let (integer, value) = term.integer_big()?;
         Self::from_big(integer, value)
@@ -462,7 +462,13 @@ impl BoundLiteral {
     fn compare(&self, integer: IntegerType, other: &Self) -> Option<Ordering> {
         match (self, other) {
             (Self::Compact(left), Self::Compact(right)) => integer.compare(*left, *right),
-            _ => integer.compare_big_with(&self.big(), integer, &other.big()),
+            (Self::Compact(left), Self::Wide(right)) => {
+                integer.compare_big_with(&IntegerType::big_from_compact(*left), integer, right)
+            }
+            (Self::Wide(left), Self::Compact(right)) => {
+                integer.compare_big_with(left, integer, &IntegerType::big_from_compact(*right))
+            }
+            (Self::Wide(left), Self::Wide(right)) => integer.compare_big_with(left, integer, right),
         }
     }
 
@@ -898,13 +904,13 @@ fn exact_constant_offset(
     term: &ScalarTerm,
     subject: &ScalarTerm,
     integer: IntegerType,
-) -> Option<i128> {
+) -> Option<bignum::BigInt> {
     if term == subject {
-        return Some(0);
+        return Some(bignum::BigInt::zero());
     }
-    let as_i128 = |value: IntegerValue| match value {
-        IntegerValue::Signed(v) => Some(v),
-        IntegerValue::Unsigned(v) => i128::try_from(v).ok(),
+    let literal = |term: &ScalarTerm| {
+        let (ty, value) = term.integer_big()?;
+        (ty == integer).then_some(value)
     };
     match term {
         ScalarTerm::ExactIntegerAdd {
@@ -912,28 +918,19 @@ fn exact_constant_offset(
             left,
             right,
         } if *scalar_type == integer => {
-            if let Some((ty, val)) = right.integer_value()
-                && ty == integer
-            {
-                return exact_constant_offset(left, subject, integer)?.checked_add(as_i128(val)?);
+            if let Some(value) = literal(right) {
+                return Some(exact_constant_offset(left, subject, integer)?.add(&value));
             }
-            if let Some((ty, val)) = left.integer_value()
-                && ty == integer
-            {
-                return exact_constant_offset(right, subject, integer)?.checked_add(as_i128(val)?);
-            }
-            None
+            let value = literal(left)?;
+            Some(exact_constant_offset(right, subject, integer)?.add(&value))
         }
         ScalarTerm::ExactIntegerSubtract {
             scalar_type,
             left,
             right,
         } if *scalar_type == integer => {
-            let (ty, val) = right.integer_value()?;
-            if ty != integer {
-                return None;
-            }
-            exact_constant_offset(left, subject, integer)?.checked_sub(as_i128(val)?)
+            let value = literal(right)?;
+            Some(exact_constant_offset(left, subject, integer)?.sub(&value))
         }
         _ => None,
     }

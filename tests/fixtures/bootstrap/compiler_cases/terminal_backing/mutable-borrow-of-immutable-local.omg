@@ -1,0 +1,4 @@
+data Cell [copy] {value:u8;} machine main()->u8 {
+        let local:Cell; transition {_ -> update(@mutable local)}
+        machine update(held:@mutable Cell)->u8 {held.value=7; held.value}
+    }

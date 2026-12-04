@@ -213,6 +213,29 @@ fn a_qualified_structural_field_closes_at_its_repaired_child() {
     refused(&premature, "open default-domain invariant window");
 }
 
+// Zero already satisfies a marker domain with no predicate, issuer or
+// prerequisite, so an uninitialized local may carry one; a predicated
+// domain's zero still has to be repaired inside a field before use.
+#[test]
+fn an_uninitialized_local_carries_a_marker_domain_but_not_a_predicate() {
+    let marker = r#"data Counter [copy] { code: i32; }
+domain Counter::Ready;
+domain Counter::ReadyAlias = Ready;
+machine main() {
+    let counter: Counter in Counter::ReadyAlias;
+    let observed: i32 = counter.code;
+}"#;
+    program::assert_silent_return(marker);
+    let predicated = marker.replace(
+        "domain Counter::Ready;",
+        "domain Counter::Ready requires self.code > 0;",
+    );
+    refused(
+        &predicated,
+        "domain `Counter::Ready` requires `self.code > 0`",
+    );
+}
+
 #[test]
 fn a_qualified_array_owes_each_omitted_element() {
     let source = r#"domain u8::Positive requires self > 0u8;

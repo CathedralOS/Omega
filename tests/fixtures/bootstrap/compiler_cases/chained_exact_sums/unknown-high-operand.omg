@@ -1,0 +1,2 @@
+machine total(a:u32,b:u8)->u32 {a+(b as u32)}
+        machine main()->u8{42}

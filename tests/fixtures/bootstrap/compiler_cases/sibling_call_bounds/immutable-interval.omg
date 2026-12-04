@@ -1,0 +1,11 @@
+data Cell {index:u32;}
+        machine change(cell:@mutable Cell)->u32 {cell.index=9;42}
+        machine take(i:u32,j:u32,result:u32)->u32 requires i<4 {result}
+        machine relay(cell:@mutable Cell,x:u32,y:u32)->u32 requires x<4 {
+
+            take(x,y,change(cell))
+        }
+        machine main()->u8 {
+            let mutable cell:Cell;
+            match relay(@mutable cell,1,2)==42 && cell.index==9 {true->42,_->7}
+        }

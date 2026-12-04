@@ -1,0 +1,12 @@
+strict-slice-read	exit	42
+strict-then-inclusive	exit	42
+inclusive-then-strict	exit	42
+reflexive-cycle	exit	42
+longer-strict-route	exit	42
+inclusive-slice-read	refuse	2
+cycle-has-no-strict-step	refuse	2
+disconnected	refuse	2
+inverted-link	refuse	2
+extra-decrement	refuse	2
+reassigned-upper	refuse	2
+unrelated-projection	refuse	2

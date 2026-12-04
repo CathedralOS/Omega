@@ -1,0 +1,3 @@
+public machine accept(size:u32,count:u32,extra:u32)->u8
+requires size==(2*count)+extra {42}machine relay(size:u32,count:u32,extra:u32)->u8
+requires extra==2, size==(2*count)+extra {accept(size,count,extra)}machine main()->u8 {relay(4,1,2)}

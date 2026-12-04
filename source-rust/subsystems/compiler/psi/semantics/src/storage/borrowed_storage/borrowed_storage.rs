@@ -14,8 +14,8 @@ pub type Position = (BlockId, u32);
 pub(crate) type AliasSources = BTreeMap<PlaceId, Vec<(PlaceId, Projection)>>;
 
 /// Writable referents carried by a call argument, split into exact static
-/// paths and writable `ElementView` descriptors whose elements carry writable
-/// referents (invalidated through their resolved backings).
+/// paths and writable `ElementView` descriptors, whose elements and anything
+/// those elements carry are invalidated through their resolved backings.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CarriedWritableReferents {
     pub exact: Vec<Vec<terminal_psi::ResolvedStructuralPathSegment>>,
@@ -31,7 +31,7 @@ impl CarriedWritableReferents {
 /// The referents a callee can store into through the `@mutable` references
 /// carried by a value it receives with `access`: exact paths relative to the
 /// value and ending in `Referent` (outermost first), plus any writable
-/// `ElementView` descriptors whose elements carry writable referents.
+/// `ElementView` descriptors, whose elements the callee can store into.
 /// Lowering writes each of them at a call that has no narrower frame,
 /// and the checker derives the same rows, because a caller's fact
 /// survives a call only when its storage is disjoint from the callee's
@@ -130,10 +130,13 @@ pub fn carried_writable_referents(
                 element,
                 access: Some(access),
             } if upgrade || *access == StructuralAccess::MutableBorrow => {
-                let element = walk(types, *element, active, upgrade)?;
-                if !element.is_empty() {
-                    found.element_views.push(Vec::new());
-                }
+                // The callee can store into the view's own elements, as
+                // `emit` stores into `partitions[selected].records`, even
+                // when those elements carry no references of their own. The
+                // element walk still refuses an element type whose
+                // referents have no finite list.
+                walk(types, *element, active, upgrade)?;
+                found.element_views.push(Vec::new());
             }
             _ => {}
         }
@@ -360,7 +363,9 @@ pub fn call_write_regions(
 /// `module` and has a checked `published_writes` frame, retains sum-case
 /// payload subpaths from the internal transitive write frame. Writes beneath a
 /// sum case invalidate that payload without claiming the sum's discriminant
-/// changed. Falls back to [`call_write_regions`] whenever no case-payload write
+/// changed. A shared formal qualifies when the write is an inline atomic cell
+/// of the payload, the only change a shared borrow permits. Falls back to
+/// [`call_write_regions`] whenever no case-payload write
 /// appears or any target cannot be projected precisely.
 pub fn precise_call_write_regions(
     module: &terminal_psi::TerminalModule,
@@ -461,9 +466,6 @@ pub fn precise_call_write_regions(
                 else {
                     return call_write_regions(module, caller, operation);
                 };
-                if formal.access == terminal_psi::StructuralAccess::SharedBorrow {
-                    return call_write_regions(module, caller, operation);
-                }
                 let actual = call
                     .structural_arguments
                     .get(position)
@@ -535,11 +537,18 @@ pub fn precise_call_write_regions(
                 ) else {
                     return call_write_regions(module, caller, operation);
                 };
-                if crate::shared_mutation(
+                let mutation = crate::shared_mutation(
                     module.types.structural_types.iter(),
                     formal.structural_type,
                     &canonical_path,
-                ) == crate::SharedMutation::Unbounded
+                );
+                // A callee can change a shared formal only through an inline
+                // atomic cell. Any other write keeps the whole-formal frame.
+                let shared = formal.access == terminal_psi::StructuralAccess::SharedBorrow;
+                if shared && mutation != crate::SharedMutation::Inline {
+                    return call_write_regions(module, caller, operation);
+                }
+                if mutation == crate::SharedMutation::Unbounded
                     || crate::canonical_structural_path_tip(
                         module.types.structural_types.iter(),
                         formal.structural_type,
@@ -581,7 +590,7 @@ pub fn precise_call_write_regions(
                         root: Some(actual.place),
                         projection: Projection::new(&region.path),
                     },
-                    shared_atomic: false,
+                    shared_atomic: shared && actual.access == formal.access,
                 });
             }
         }

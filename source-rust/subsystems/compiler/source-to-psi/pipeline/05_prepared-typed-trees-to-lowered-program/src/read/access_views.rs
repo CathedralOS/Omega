@@ -985,6 +985,7 @@ impl Program<'_> {
                 identity,
                 owner_identity,
             }),
+            names: crate::MachineNames::default(),
         })
     }
 

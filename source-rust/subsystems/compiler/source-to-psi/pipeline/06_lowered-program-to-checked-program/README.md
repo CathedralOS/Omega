@@ -512,6 +512,18 @@ clause. Callers read it as `CalleeGuarantee` knowledge with no rule of their
 own, and a private helper's inferred input condition (`entry_inputs.rs`,
 which runs next) is described from facts that include it.
 
+The same machines can also get a content conservation law from their bodies.
+[content_summaries.rs](src/calls/content_summaries.rs) runs at the start of
+`prepare_replay`, before structural qualifications are validated, because a
+summarized body that rebuilds its pieces casts them under that law. For each
+content projection the machine states no law over, it proposes one equation:
+its owned inputs that carry the projection against the places of its result
+that carry it. The semantic checker proves the proposal against the body as it
+proves an authored law (`checked_returns`), and only a proved proposal is
+published, through the same `publish` as a result summary. A nested state that
+hands its inputs on or rebuilds them therefore conserves content for the
+machine that enters it.
+
 Summaries run once more after input inference. A helper that omits
 `requires` is first summarized under no input, which is already what its
 caller's later arrivals need when the body returns it whatever it is given;
@@ -537,6 +549,13 @@ keeps its written contract; so does a public machine, a dependency, a
 requirement, a selected implementation, a Build selection and a machine stage
 04 generated. Nothing is assumed around a call cycle, because a summary is in
 no contract before it is proved.
+
+Input inference also states the case a sum input holds. A nested state
+that reads a payload of its `Slot` input needs `chosen in Slot::Present` the
+way it needs a scalar's bound, and no scalar name carries a case. Each
+arrival states a case of a formal when the caller's storage decides it and
+the callee's entry names it (`held_cases` in `entry_inputs.rs`); an arrival
+that passes another case then fails the joined requirement.
 
 Not served: a result that is not a scalar; what a helper stores through a
 borrowed formal; a fact that names `result` inside a term
@@ -1414,6 +1433,12 @@ zero when its dividend expands over exact add, subtract, multiply, widen and
 exact cast into a polynomial whose every coefficient is divisible by that
 divisor (`multiple_remainder_bound`), resting on the provisional kernel rule
 `IntegerMultipleRemainder`.
+
+A bitwise and or or with a nonnegative literal takes a bound from both bounds
+of its operand together (`bitwise_within_prefix`): values between two
+nonnegative literals share their high bits and the operation keeps them, so
+`112 <= raw <= 127` gives `48 <= raw & 63 <= 63`. This rests on the
+provisional kernel rule `IntegerBitwiseLiteralWithinPrefix`.
 
 `verify_obligation` then decides the whole certificate against the reconstructed
 goal, assumptions and axioms. Search alone supplies no acceptance: a certificate

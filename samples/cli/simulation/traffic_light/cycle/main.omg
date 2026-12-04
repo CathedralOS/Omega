@@ -1,0 +1,93 @@
+use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/process_exit.omg;
+use {system}/console.omg;
+
+// The three traffic-light phases. ZII (zero-initialized) is Red.
+// [copy] is required so Phase can be a field inside a [copy] aggregate.
+public data Phase [copy] {
+    case Red;
+    case Green;
+    case Yellow;
+}
+
+// Traffic-light state: current phase + total advance count.
+public data Light [copy]
+requires
+    0 <= self.advances && self.advances <= 100
+{
+    phase: Phase;
+    // The owner bound proves the exact increment before its remainder.
+    advances: i32;
+}
+
+// Advance the light one phase: Red->Green, Green->Yellow, Yellow->Red.
+public machine advance(light: @mutable Light) {
+    light.advances = (light.advances + 1) % 101;
+
+    transition light.phase {
+        Phase::Red -> go_green(light),
+        Phase::Green -> go_yellow(light),
+        _ -> go_red(light)
+    }
+
+    machine go_green(light: @mutable Light) {
+        light.phase = Phase::Green;
+    }
+
+    machine go_yellow(light: @mutable Light) {
+        light.phase = Phase::Yellow;
+    }
+
+    machine go_red(light: @mutable Light) {
+        light.phase = Phase::Red;
+    }
+}
+
+public machine announce() reaches |process_authority|::StandardOutput {
+    |console|::Console::write_line("traffic_light: cycles Red -> Green -> Yellow through 4 advances");
+}
+
+public data Step = machine(light: @mutable Light) reaches |process_authority|::StandardOutput;
+
+// Every control runs this same sequence and changes only what a step does.
+public machine drive(light: @mutable Light, step: Step)
+    invokes step
+    terminates? blocks?
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardInput + |process_exit|::ProcessExit
+{
+    step(light);
+    step(light);
+    step(light);
+    blocks? check_rollover(light);
+    step(light);
+    blocks? finish(light);
+}
+
+machine check_rollover(light: @Light) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+    transition light.phase {
+        Phase::Red -> {},
+        _ -> blocks? report("FAIL: the third advance did not return to Red (exit 73)", 73)
+    }
+}
+
+machine finish(light: @Light) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+    transition light.advances == 4 {
+        true -> blocks? check_phase(light),
+        _ -> blocks? report("FAIL: the advance count was not 4 (exit 71)", 71)
+    }
+
+    machine check_phase(light: @Light) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+        transition light.phase {
+            Phase::Green -> blocks? report("PASS: 4 advances landed on Green as expected (exit 70)", 70),
+            _ -> blocks? report("FAIL: the final phase was not Green (exit 72)", 72)
+        }
+    }
+}
+
+machine report(message: @[u8], status: i32) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+    let mutable pause: [u8; 256];
+    |console|::Console::write_line(message);
+    |console|::Console::write_line("[press Enter to close]");
+    _ = blocks? |console|::Console::read_line(@mutable pause[..]);
+    |process_exit|::ProcessExit::exit_process(status);
+}

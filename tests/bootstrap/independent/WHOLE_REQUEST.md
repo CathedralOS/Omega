@@ -74,6 +74,42 @@ bytes for the evaluator in `entry-unit.eereq`. Both construction
 requests select Delta profile 2, which admits the combined source and product
 input and can publish a generated module larger than 4 MiB.
 
+## Run the source fixture suites
+
+Each [constructor fixture suite](../../fixtures/bootstrap/compiler_cases/) checks a
+language feature against the independent constructor. Each row of
+`cases.tsv` names an Omega file by its stem, then gives either `exit` and the
+expected program status on Alpha, or `refuse` and the expected compiler status.
+A refusal can also name its diagnostic location with two more tab-separated
+fields. The first gives the zero-based unit index. The second gives the literal
+text at the error. The runner checks that the constructor reports the first byte
+of that text in the selected unit. The [static machine parameter cases](../../fixtures/bootstrap/compiler_cases/static_machine_parameters/)
+check diagnostics in both the entry and an imported file.
+For a single file the runner uses its exact bytes as `main.omg`. A case spanning
+several files uses a directory with the case name. The runner packages its
+`main.omg` first, then its sibling Omega files in filename order.
+
+For cases that exercise package boundaries, `packages.json` records the ordered
+packages, their source files, dependencies (`uses`), and optional numeric package
+roles. The first file in the first package supplies the entry. Each package reads
+files from its own directory under the case, or from an explicit repository
+`root` when the test compiles maintained source. A local driver can join a
+maintained package to exercise its package-private machines. Each listed file
+must exist in exactly one of those directories. A suite can share its package
+list across cases. For example, the [math-kernel tests](../../fixtures/bootstrap/compiler_cases/math_kernel/)
+read the current kernel modules on every run. Pass `--case kernel-typing` to run
+just the typechecker test.
+
+Some suites also test declarations taken from the current compiler or system library. For example, the [typed slice runner](typed_slices.py) runs the [authored slice cases](../../fixtures/bootstrap/compiler_cases/typed_slices/) and checks that changing the index in the kernel’s own lookup produces a refusal. Run the suite-specific command to exercise both.
+
+For example, run the floating-literal controls with the native constructor
+built above and a new output directory:
+
+```sh
+python3 tests/bootstrap/independent/compiler_cases.py \
+  tests/fixtures/bootstrap/compiler_cases/floating_literals "$work/omega" "$work/floating"
+```
+
 ## Construction progress
 
 The seed-built Epsilon constructor has replayed this same 256-file v1
@@ -108,9 +144,9 @@ compiler executions described below.
 The same bootstrap chain already builds the production kernel typechecker,
 normalizer, substitution, term and universe-level modules together. Their
 test entry exits 42 on the Linux seed and independent Alpha.
-[Kernel replay](kernel_typing.py) · [Typechecker build](https://github.com/CathedralOS/Omega/pull/8298)
+[Kernel replay](../../fixtures/bootstrap/compiler_cases/math_kernel/kernel-typing) · [Typechecker build](https://github.com/CathedralOS/Omega/pull/8298)
 
-The seven-file [inductive checker replay](kernel_inductive.py) adds the production
+The seven-file [inductive checker replay](../../fixtures/bootstrap/compiler_cases/math_kernel/kernel-inductive) adds the production
 inductive checker to those five modules. Its 471,222-byte construction request
 produced 1,315,059 bytes of Alpha tape with SHA-256
 `ea00736748a8091d65cb352fc34f62e78932dc024dc80f08cac6f63e54bbb93c`.
@@ -119,7 +155,7 @@ block to fail. That tape exited 42 on both Linux and the independent Alpha
 interpreter. The preceding constructor exhausted its allocation budget on the
 identical request before producing a tape.
 
-The eight-file [signature checker replay](kernel_signature.py) adds the production
+The eight-file [signature checker replay](../../fixtures/bootstrap/compiler_cases/math_kernel/kernel-signature) adds the production
 signature module. It checks two declarations, verifies the second depends on both
 assumptions, then checks the second declaration in isolation and requires the
 unknown-declaration error. The 489,027-byte request (SHA-256
@@ -128,6 +164,18 @@ unknown-declaration error. The 489,027-byte request (SHA-256
 `b76c203e8de452bd48fa9e043534c41a6e1e069650d720962859468e3fa49dcf`) in
 844 CPU seconds. Linux and the independent Alpha interpreter both exited 42
 with empty output.
+
+The nine-file [quotient signature replay](../../fixtures/bootstrap/compiler_cases/math_kernel/kernel-quotient-signature) uses the
+production quotient declarations and signature checker in the same program.
+It checks all twenty declarations, verifies that transitivity has no assumptions,
+checks the lift computation law's assumption mask, and rejects an ill-typed
+extension. Its 557,748-byte request (SHA-256
+`07c7de99e144ea9b541a7137ee4f7cb501998adf878d6141b7cfcf7fbf3e1146`)
+produced a 1,638,004-byte Alpha tape (SHA-256
+`f30b1198fdf6153097e4a2c871ddfc43091a2df8dabf92bc5a18976bf92a5dce`).
+The Linux seed and independent Alpha interpreter both exited 42 with empty output.
+Under the same standard Gamma allocation limit, the earlier constructor exited
+252 before producing a tape.
 
 ## Earlier application runs
 

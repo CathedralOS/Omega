@@ -1,0 +1,4 @@
+machine observe()->u8 {7}
+        machine use_bound(i:u64)->u8 requires i<2 {_ = observe(); read(i)
+            machine read(i:u64)->u8 requires i<2 {42}}
+        machine main()->u8 {use_bound(1)}

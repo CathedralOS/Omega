@@ -4,23 +4,24 @@ use {system}/console.omg;
 
 public machine number(value: u64) reaches |process_authority|::StandardOutput
 invokes |console|::Console
+terminates?
 {
     // Runtime recursion is tail-only. Find the highest decimal place, then
     // emit left to right using state backedges and a positive divisor.
     transition { _ -> scale(value, 1) }
     machine scale(value: u64, divisor: u64)
-    requires divisor > 0 {
+    requires divisor > 0 terminates? {
         transition divisor <= 1844674407370955161 && value / divisor >= 10 {
             true -> grow(value, divisor),
             false -> digit(value, divisor)
         }
     }
     machine grow(value: u64, divisor: u64)
-    requires divisor > 0 && divisor <= 1844674407370955161 {
+    requires divisor > 0 && divisor <= 1844674407370955161 terminates? {
         transition { _ -> scale(value, divisor * 10) }
     }
     machine digit(value: u64, divisor: u64)
-    requires divisor > 0 {
+    requires divisor > 0 terminates? {
         |console|::Console::write_byte((value / divisor % 10 + 48) as i32);
         transition divisor >= 10 {
             true -> remaining(value, divisor),
@@ -28,7 +29,7 @@ invokes |console|::Console
         }
     }
     machine remaining(value: u64, divisor: u64)
-    requires divisor >= 10 {
+    requires divisor >= 10 terminates? {
         transition { _ -> digit(value % divisor, divisor / 10) }
     }
     machine done() { }
@@ -36,6 +37,7 @@ invokes |console|::Console
 
 public machine report(linkage: @|model|::Linkage) reaches |process_authority|::StandardOutput
 invokes |console|::Console
+terminates?
 {
     |console|::Console::write("best=");
     number(linkage.best);

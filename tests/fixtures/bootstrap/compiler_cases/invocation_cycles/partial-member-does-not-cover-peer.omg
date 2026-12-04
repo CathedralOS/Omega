@@ -1,0 +1,5 @@
+machine first(done:bool)->u8 {
+        match done {true->42,_->second(true)}
+    }
+    machine second(done:bool)->u8 terminates? {transition {_->first(done)}}
+    machine main()->u8 {first(false)}

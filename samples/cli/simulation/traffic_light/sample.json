@@ -1,0 +1,4 @@
+{
+  "package_workflow": "staged",
+  "source_inputs": ["build.omg", "main.omg"]
+}

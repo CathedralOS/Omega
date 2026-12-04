@@ -1,0 +1,1 @@
+machine pass(x:u64,y:u64)->u8 requires x+1 {42}machine main()->u8{pass(0,1)}

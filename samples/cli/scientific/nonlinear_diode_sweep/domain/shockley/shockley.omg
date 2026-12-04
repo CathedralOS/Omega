@@ -3,7 +3,6 @@
 // self-heating, capacitance, or diode series resistance is modeled.
 // Only validated inputs reach this private model: -48 <= voltage/thermal <= 36.
 
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public data Circuit [copy] {
     resistance: f64;
     saturation: f64;
@@ -14,11 +13,11 @@ public data Circuit [copy] {
 
 // Reduce by 128, sum 32 Taylor terms, then square seven times. This is an
 // application-private evaluator, not an import from an unfinished numerics API.
-machine exponential(value: f64) -> f64 {
+machine exponential(value: f64) -> f64 terminates? {
     let reduced: f64 = value / 128.0;
     transition { _ -> term(reduced, 1.0, 1.0, 1.0, 1 as + |numeric_policy|::Wrapping) }
     machine term(reduced: f64, sum: f64, previous: f64, denominator: f64,
-        count: i32 in |numeric_policy|::Wrapping) -> f64 {
+        count: i32) -> f64 terminates? {
         let product: f64 = previous * reduced;
         let next: f64 = product / denominator;
         let total: f64 = sum + next;
@@ -38,14 +37,14 @@ machine exponential(value: f64) -> f64 {
     }
 }
 
-public machine diode_current(circuit: @Circuit, voltage: f64) -> f64 {
+public machine diode_current(circuit: @Circuit, voltage: f64) -> f64 terminates? {
     let argument: f64 = voltage / circuit.thermal;
     let factor: f64 = exponential(argument);
     let excess: f64 = factor - 1.0;
     circuit.saturation * excess
 }
 
-public machine circuit_residual(circuit: @Circuit, voltage: f64, source: f64) -> f64 {
+public machine circuit_residual(circuit: @Circuit, voltage: f64, source: f64) -> f64 terminates? {
     let current: f64 = diode_current(circuit, voltage);
     let drop: f64 = circuit.resistance * current;
     let total: f64 = voltage + drop;

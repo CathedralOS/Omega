@@ -1,0 +1,9 @@
+data Cell {value:u8;}
+        machine take(cell:@mutable Cell)->u8 {
+            let initial:u8=cell.value; cell.value=99; initial
+        }
+        machine main()->u8 {
+            let mutable cell:Cell;cell.value=2;
+            let selected:u8=match take(@mutable cell) {1->7,2->42,99->8,_->1};
+            match cell.value==99 {true->selected,_->3}
+        }

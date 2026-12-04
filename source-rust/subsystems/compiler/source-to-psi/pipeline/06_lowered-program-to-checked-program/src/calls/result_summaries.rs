@@ -503,7 +503,7 @@ fn callees(elaboration: &Elaboration, id: MachineId) -> Checked<Vec<MachineId>> 
 /// The summarized machines, each after every machine it calls that is not
 /// still open when it is reached (depth-first postorder). A call cycle is
 /// thereby cut at the member reached first.
-fn callees_first(elaboration: &Elaboration) -> Checked<Vec<MachineId>> {
+pub(crate) fn callees_first(elaboration: &Elaboration) -> Checked<Vec<MachineId>> {
     let machines = &elaboration.tables.machines;
     let mut local = machines.map(|_, _| false);
     for id in &elaboration.local_results {
@@ -1234,6 +1234,17 @@ pub(crate) struct ResultProposal {
     pub(crate) machine: MachineId,
     summary: Proposition,
     exits: Vec<EdgeId>,
+}
+
+impl ResultProposal {
+    /// A guarantee proved at each of `exits`, the machine's normal returns.
+    pub(crate) fn new(machine: MachineId, summary: Proposition, exits: Vec<EdgeId>) -> Self {
+        Self {
+            machine,
+            summary,
+            exits,
+        }
+    }
 }
 
 fn summarize<'module>(

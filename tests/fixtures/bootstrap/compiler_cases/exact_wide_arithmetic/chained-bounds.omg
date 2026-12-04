@@ -1,0 +1,2 @@
+public machine calculate(x:u8,y:u8)->u64 { let v:u64 = (x as u64) * (y as u64);v + 2 }
+    machine main()->u8 {match calculate(5,8) == 42 { true -> 42, _ -> 1 } }

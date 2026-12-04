@@ -1,0 +1,2 @@
+boundary trait Other {} boundary trait Device {} machine main()->u8 reaches Other {let value:u8 = leaf(); value
+    machine leaf()->u8 reaches Device {42}}

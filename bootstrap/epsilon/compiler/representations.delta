@@ -24,6 +24,13 @@
   (EpsilonDeltaShortOnTrue)
   (EpsilonDeltaShortOnFalse))
 
+; Literals and immutable formals have no store or output effects at a
+; scalar use. Every remaining operand evaluates in the ordinary effect order.
+(data EpsilonDeltaScalarOperand
+  (EpsilonDeltaScalarLiteral)
+  (EpsilonDeltaScalarParameter Bytes)
+  (EpsilonDeltaScalarExpression))
+
 ; The module names its runtime requirement separately from expression fragments.
 ; Pure modules keep direct arithmetic and named cases. Storage modules share
 ; the value/store/output calling convention across machines.

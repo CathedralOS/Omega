@@ -1,1 +1,1 @@
-outcome-specific evidence `selected` is not definitely assigned on the matching ordinary exit
+cannot prove ensures contract for exit from pick: above(6, gate.threshold)

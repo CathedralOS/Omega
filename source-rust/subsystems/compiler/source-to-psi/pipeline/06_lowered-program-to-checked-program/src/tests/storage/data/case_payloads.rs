@@ -632,8 +632,21 @@ machine route(source: Source, flag: bool) -> u32 {requires} {{ {body} }}
         entry("requires (source in Source::Path) || flag", read),
         NO_CASE
     );
+    // `route` writes no contract here, so it may rely on the case its one
+    // caller passes. That caller must itself not know the case for the arm
+    // that excludes Path to stay open.
     let tested = "transition source in Source::Path { true -> 0u32, false -> source.location }";
-    assert_eq!(entry("", tested), NO_CASE);
+    assert_eq!(
+        verdict(&format!(
+            r#"{SCALARS}
+machine build_entry(source: Source) {{ let n: u32 = route(source, false); }}
+machine route(source: Source, flag: bool) -> u32 {{ {tested} }}
+"#
+        )),
+        NO_CASE
+    );
+    // When every arrival passes Path, the excluding arm never runs.
+    assert_eq!(entry("", tested), "accepted");
     let replaced = "let mutable held: Source = source; \
                     held = Source::Git { repository: 1, revision: 2 }; held.location";
     assert_eq!(entry("requires source in Source::Path", replaced), NO_CASE);

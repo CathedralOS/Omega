@@ -1,0 +1,1 @@
+const X:u9=511+1; machine main()->u8 {42}

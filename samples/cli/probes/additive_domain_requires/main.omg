@@ -1,15 +1,14 @@
 // additive_domain_requires: domain-constrained operator meanings as sample
-// code — the first sample where `+` selection is gated by a `requires`
-// domain fact.
+// code — the first sample where `+` selection is gated by a domain.
 //
 //   * `Quantity::Additive` is a domain over the carrier `value` requiring
-//     `value >= 0`; constructing `Quantity { value: 3 }` establishes the
-//     domain fact for the literal.
-//   * `machine + Quantity::Additive::add` implements `+` only when its
-//     `requires right in Quantity::Additive` discharges — selection is
-//     positive proof context, not a type rule.
-//   * `combine`'s own `requires a in D, b in D` carries the caller's facts
-//     into the `a + b` site, discharging both operand facts.
+//     `value >= 0`; `Quantity { value: 3 } as +Quantity::Additive`
+//     establishes the domain for the literal.
+//   * `machine + Quantity::Additive::add` implements `+` for operands
+//     whose types carry `Quantity::Additive`: selection reads the
+//     operands' declared types.
+//   * `combine`'s parameters `a, b: Quantity in Quantity::Additive`
+//     carry the domain into the `a + b` site.
 //
 // The machine combines 3 + 4 = 7 under proof, reads it back, and accepts
 // on 7. Compile-checked only: no standard-library dependency.
@@ -22,24 +21,17 @@ domain Quantity::Additive
 requires
     self.value >= 0;
 
-machine + Quantity::Additive::add(left: Quantity, right: Quantity) -> Quantity
-requires
-    right in Quantity::Additive
-{
+machine + Quantity::Additive::add(left: Quantity in Quantity::Additive, right: Quantity in Quantity::Additive) -> Quantity {
     Quantity { value: ((left.value as i32 + |numeric_policy|::Wrapping) + (right.value as i32 + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping }
 }
 
-machine combine(a: Quantity, b: Quantity) -> Quantity
-requires
-    a in Quantity::Additive,
-    b in Quantity::Additive
-{
+machine combine(a: Quantity in Quantity::Additive, b: Quantity in Quantity::Additive) -> Quantity {
     let sum: Quantity = a + b;
     sum
 }
 
 machine additive_domain_requires() {
-    let total: Quantity = combine(Quantity { value: 3 }, Quantity { value: 4 });
+    let total: Quantity = combine(Quantity { value: 3 } as +Quantity::Additive, Quantity { value: 4 } as +Quantity::Additive);
     transition total.value == 7 {
         true -> done(70),
         _ -> done(71)

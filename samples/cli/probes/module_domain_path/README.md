@@ -2,12 +2,13 @@
 
 Compile-scope probe. No standard-library dependency.
 
-- `units.omg` sibling file: `module units;` + `pub domain
-  u64::Distance(value) requires value > 0` + `pub operator +
+- `units/units.omg` sibling file: `public domain u64::Distance
+  requires self > 0` and the checked `public machine +
   u64::Distance::add` operator home.
-- `u64 in units::u64::Distance` as a parameter constraint;
-  literals satisfy the `> 0` requires at `measure(3, 4)`.
-- `3 as u64 in units::u64::Distance` names the same domain through
+- `u64 in |units|::u64::Distance` as a parameter constraint; each
+  literal at `measure(...)` gains the domain through a cast and
+  proves `> 0` there.
+- `3 as u64 + |units|::u64::Distance` names the same domain through
   its module path in a cast.
 
 Compile-checked only (no ProcessExit provider):

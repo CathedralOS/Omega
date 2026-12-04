@@ -39,7 +39,7 @@ machine OmegaScalarCompiler::check_service_declarations(@mutable self, source: @
         }
     }
     machine construction_item(index: i32) {
-        transition (self.construction.service_kinds[index] == 0) && (self.construction.service_has_parents[index] == 0) {
+        transition (self.construction.service_requirement_counts[index] == 0) && (self.construction.service_has_parents[index] == 0) {
             true -> stream_marker(index, self.declaration_name(OmegaDeclarationKind::Service, index))
             _ -> load_service(index)
         }
@@ -150,7 +150,21 @@ machine OmegaScalarCompiler::check_service_declarations(@mutable self, source: @
     machine check_console(index: i32, row: OmegaBoundaryTraitSyntax) {
         transition self.declares_console_service(source, index) {
             1 -> name(index, row.name)
-            _ -> unsupported(row.boundary_keyword.start)
+            _ -> abstract(index, row)
+        }
+    }
+    machine abstract(index: i32, row: OmegaBoundaryTraitSyntax) {
+        // A recognized host interface must retain its complete physical contract.
+        transition (self.core_root_name(source, row.name, "ProcessExit") == 1) ||
+            ((row.is_public == 1) && (self.package_root_name(source, row.name, 2, "Console") == 1)) {
+            true -> unsupported(row.boundary_keyword.start)
+            _ -> declaration(index, row)
+        }
+    }
+    machine declaration(index: i32, row: OmegaBoundaryTraitSyntax) {
+        transition self.check_abstract_service(source, row) {
+            1 -> name(index, row.name)
+            _ -> return 0
         }
     }
     machine name(index: i32, name: OmegaRelativeSpan) {

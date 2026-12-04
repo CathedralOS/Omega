@@ -1,0 +1,2 @@
+machine length()->u64 ensures result <= 4096 {0}
+        machine main()->u8 {match length() == 0 {true -> 42, _ -> 1}}

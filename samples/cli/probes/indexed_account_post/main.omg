@@ -82,19 +82,19 @@ machine apply(main: @mutable Main, post: Post) -> i32 in |numeric_policy|::Wrapp
     requires 0 <= index && index < 4
     {
         main.hits = main.hits + 10;
-        main.accounts[index].frozen = 1;
-        0
+        main.accounts[index].frozen = (1 as + |numeric_policy|::Wrapping);
+        (0 as + |numeric_policy|::Wrapping)
     }
 }
 
 machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit {
-    let first: i32 in |numeric_policy|::Wrapping = apply(main, Post::Deposit { index: 0, amount: 100 });
+    let first: i32 in |numeric_policy|::Wrapping = apply(main, Post::Deposit { index: 0, amount: 100 as + |numeric_policy|::Wrapping });
     transition first == 100 && main.hits == 1 && main.accounts[0].balance == 100 {
         true -> second(main),
         _ -> bad(main, 71)
     }
     machine second(main: @mutable Main) {
-        let value: i32 in |numeric_policy|::Wrapping = apply(main, Post::Deposit { index: 1, amount: 40 });
+        let value: i32 in |numeric_policy|::Wrapping = apply(main, Post::Deposit { index: 1, amount: 40 as + |numeric_policy|::Wrapping });
         transition value == 40 && main.hits == 2 && main.accounts[1].balance == 40 {
             true -> frozen(main),
             _ -> bad(main, 72)
@@ -108,14 +108,14 @@ machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit {
         }
     }
     machine skipped(main: @mutable Main) {
-        let value: i32 in |numeric_policy|::Wrapping = apply(main, Post::Deposit { index: 0, amount: 5 });
+        let value: i32 in |numeric_policy|::Wrapping = apply(main, Post::Deposit { index: 0, amount: 5 as + |numeric_policy|::Wrapping });
         transition value == 100 && main.hits == 13 && main.accounts[0].balance == 100 {
             true -> withdrawn(main),
             _ -> bad(main, 74)
         }
     }
     machine withdrawn(main: @mutable Main) {
-        let value: i32 in |numeric_policy|::Wrapping = apply(main, Post::Withdraw { index: 1, amount: 10 });
+        let value: i32 in |numeric_policy|::Wrapping = apply(main, Post::Withdraw { index: 1, amount: 10 as + |numeric_policy|::Wrapping });
         transition value == 30 && main.hits == 14 {
             true -> finals(main),
             _ -> bad(main, 75)

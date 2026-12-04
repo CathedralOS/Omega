@@ -1,0 +1,6 @@
+machine accept(value:u32)->u32 requires value>=1 {value}
+        machine offset(index:u32)->u32 requires index<100 {
+            let shifted:u32=index+3;
+            accept(shifted)
+        }
+        machine main()->u8 {match offset(39)==42 {true->42,_->7}}

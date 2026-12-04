@@ -1,0 +1,10 @@
+true-arm	exit	42
+false-arm	exit	42
+snapshot-survives-owner-write	exit	42
+nested-scopes	exit	42
+wrong-polarity	refuse	2
+after-join	refuse	2
+other-index	refuse	2
+written-local	refuse	2
+written-owner-field	refuse	2
+inner-fact-escaped	refuse	2
