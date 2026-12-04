@@ -14,6 +14,94 @@ use crate::read::Program;
 use lowered_source_publication::provider_selections::ProviderSchemaInput;
 
 impl<'source> Program<'source> {
+    /// Record each boundary requirement that every Build selection in this
+    /// compilation supplies with one unique fused provider machine. Any
+    /// requirement with differing per-target providers or an independently
+    /// composed provider is marked `None` so contract clauses never unfold an
+    /// ambiguous or replaceable body.
+    pub(crate) fn index_selected_boundary_providers(&mut self, selected: ProviderSelections<'_>) {
+        let typed = self.typed;
+        if !std::ptr::eq(typed, selected.source) {
+            return;
+        }
+        let mut record = |requirement: symbols::SymbolHandle,
+                          realization: Option<symbols::SymbolHandle>| {
+            let key = (requirement.arena_index(), requirement.generation());
+            self.selected_boundary_providers
+                .entry(key)
+                .and_modify(|existing| {
+                    if *existing != realization {
+                        *existing = None;
+                    }
+                })
+                .or_insert(realization);
+        };
+        for choice in selected.choices {
+            let ProviderUse::Selection {
+                composition_mode, ..
+            } = &choice.use_as
+            else {
+                continue;
+            };
+            let fused =
+                *composition_mode == semantic_vocabulary::source_selections::CompositionMode::Fused;
+            if !typed.symbols.symbols().nodes().is_valid(choice.provider) {
+                continue;
+            }
+            let provider = typed.implementation_value_head(choice.provider);
+            let Some(declaration) = typed.conformance_by_symbol(provider) else {
+                continue;
+            };
+            let non_generic = choice.provider_application.is_none()
+                && declaration.type_parameters.is_empty()
+                && declaration.lifetime_parameters.is_empty();
+            match &choice.schema {
+                ProviderSchemaInput::BoundaryOperator(slot_symbol)
+                | ProviderSchemaInput::BoundaryRequirement(slot_symbol) => {
+                    let realized = (fused && non_generic)
+                        .then(|| {
+                            crate::source_state::trait_definition::Supply {
+                                slot: *slot_symbol,
+                                provider,
+                            }
+                            .realization(typed, *slot_symbol)
+                            .ok()
+                            .map(|machine| machine.symbol)
+                        })
+                        .flatten();
+                    record(*slot_symbol, realized);
+                }
+                ProviderSchemaInput::BoundaryTrait(schema) => {
+                    let Some(scope) = schema.scope(typed) else {
+                        continue;
+                    };
+                    let Ok(inherited_scopes) = projection::inherited_scopes(typed, scope) else {
+                        continue;
+                    };
+                    for inherited in inherited_scopes {
+                        if !inherited.declaration.is_boundary {
+                            continue;
+                        }
+                        for requirement in typed.trait_machine_signatures(inherited.declaration) {
+                            let realized = (fused && non_generic)
+                                .then(|| {
+                                    crate::source_state::trait_definition::Supply {
+                                        slot: inherited.declaration.symbol,
+                                        provider,
+                                    }
+                                    .realization(typed, requirement.symbol)
+                                    .ok()
+                                    .map(|machine| machine.symbol)
+                                })
+                                .flatten();
+                            record(requirement.symbol, realized);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     pub(crate) fn prepare_provider_selections(
         &mut self,
         context: MachineId,

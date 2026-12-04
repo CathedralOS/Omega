@@ -554,6 +554,11 @@ pub(crate) struct Program<'t> {
     /// The machine each chosen provider gives each requirement it supplies,
     /// recorded by `supplied_slots`.
     pub supplied: Vec<crate::SuppliedRequirement>,
+    /// Unique realizing machine symbol for each boundary requirement with one
+    /// unambiguous fused Build-selected provider across this compilation's
+    /// provider selections (`None` marks ambiguity or independent composition).
+    pub(crate) selected_boundary_providers:
+        std::collections::BTreeMap<(u32, u32), Option<SymbolHandle>>,
     pub witness_boundary_requirement: Option<(MachineId, SymbolHandle)>,
     /// `Some` when collecting all read refusals across a compilation
     /// (`elaborate_source_for`); `None` stops at the first refusal.
@@ -793,6 +798,7 @@ impl<'t> Program<'t> {
             conformance_witnesses: Vec::new(),
             callback_witnesses: Vec::new(),
             supplied: Vec::new(),
+            selected_boundary_providers: Default::default(),
             witness_boundary_requirement: None,
             collected: None,
             refused_signatures: Vec::new(),
