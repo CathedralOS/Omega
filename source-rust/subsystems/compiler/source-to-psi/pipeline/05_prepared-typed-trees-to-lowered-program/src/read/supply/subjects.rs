@@ -1778,13 +1778,44 @@ fn served_trait_parameters(
                 let (Some(bound), None) = (bounds.next(), bounds.next()) else {
                     return Err("implementation parameter without one exact bound");
                 };
-                if !bound.arguments.is_empty()
-                    || !bound.lifetime_arguments.is_empty()
-                    || typed
-                        .trait_definition_by_symbol(bound.trait_symbol)
-                        .is_none()
-                {
-                    return Err("implementation parameter bounded by an applied trait");
+                let Some(bounding) = typed.trait_definition_by_symbol(bound.trait_symbol) else {
+                    return Err("implementation parameter bounded by no trait");
+                };
+                // An applied bound, such as `const Model:
+                // RepresentationModel<Value, Frame>`, reads each of its
+                // requirements at the trait's own parameters.
+                if !bound.arguments.is_empty() || !bound.lifetime_arguments.is_empty() {
+                    let applied =
+                        crate::source_state::trait_definition::AppliedTraitScope::abstract_scope(
+                            declared,
+                        )
+                        .bound_scope(typed, parameter.symbol)
+                        .ok_or("implementation parameter lost its applied bound")?;
+                    served_trait_header(typed, bounding)?;
+                    served_trait_parameters(typed, bounding)?;
+                    for nested in typed.trait_type_parameters(bounding) {
+                        if nested.kind != TypeParameterKind::Implementation {
+                            continue;
+                        }
+                        // A nested implementation argument is either a closed
+                        // operation record or one of this trait's own
+                        // implementation binders, forwarded unchanged.
+                        let argument = applied.parameter_argument(typed, nested.symbol);
+                        let forwarded = typed
+                            .type_reference_table
+                            .contains_type_reference(argument)
+                            && matches!(
+                                typed.type_reference_table.type_reference(argument),
+                                crate::source_state::types::TypeReferenceNode::Named { symbol, .. }
+                                    if typed.trait_type_parameters(declared).iter().any(|own| {
+                                        own.symbol == *symbol
+                                            && own.kind == TypeParameterKind::Implementation
+                                    })
+                            );
+                        if !forwarded {
+                            applied.named_implementation_argument(typed, nested.symbol)?;
+                        }
+                    }
                 }
             }
             _ => return Err("trait with an unsupported static parameter"),

@@ -33,6 +33,20 @@ impl TypedTrees {
             // const record value, so it takes the same identity as the
             // const operand a call site supplies for it.
             TypeParameterKind::Implementation => {
+                // A lifetime-generic implementation applied to lifetimes only,
+                // such as `StandardWriteFirst<'value>`, is still one record.
+                if let crate::source_state::types::TypeReferenceNode::Generic {
+                    base_symbol,
+                    arguments,
+                    ..
+                } = self.type_reference_node(reference)
+                {
+                    return base_symbol.is_valid()
+                        && arguments.is_empty()
+                        && self.conformance_by_symbol(*base_symbol).is_some_and(|record| {
+                            self.conformance_type_parameters(record).is_empty()
+                        });
+                }
                 let crate::source_state::types::TypeReferenceNode::Named { symbol, .. } =
                     self.type_reference_node(reference)
                 else {
