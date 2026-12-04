@@ -91,6 +91,7 @@ machine OmegaScalarCompiler::check_terminal_suppliers(@mutable self, source: @[u
         let name: OmegaRelativeSpan = self.parser.members[row.first_path_member];
         transition (self.exit_service >= 0) && (row.is_public == 1) && (row.is_boundary == 1) &&
             (row.path_member_count == 1) && (row.is_bodyless == 1) && (row.has_target == 0) &&
+            (self.parser.machine_states[row.first_state].static_parameter_count == 0) &&
             (self.core_root_name(source, name, "ProcessExitPrimitive") == 1) {
             true -> binding(index, row, name)
             _ -> unsupported(row.start)
