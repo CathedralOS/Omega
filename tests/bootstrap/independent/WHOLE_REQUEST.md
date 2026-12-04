@@ -135,14 +135,22 @@ Each row gives the first source refusal on the complete request.
 | Epsilon source closure `e0f056d1efc8` | 1,438,424 | `core/array.omg:27`, the semicolon after a bodyless requirement ending in a projected field |
 | Epsilon source closure `74cdcef99c11` | 1,439,755 | `core/assembly_model.omg:5`, the opaque instruction-event declaration |
 
-The bundled assembly model declares an opaque event with the legacy
-`public proposition` spelling. The language owners have an open decision about
-how checked instruction events should be declared. The bootstrap parser reports
-the declaration at its source location.
-[Owner question](../../../OWNER_QUESTIONS.md#4-do-formula-less-and-evidence-carrying-proposition-declarations-stay-in-the-language)
+At product revision `0b019b134e1`, the complete construction application
+contained 257 source units. The 2,087,381-byte v1 request had SHA-256
+`95344183531bc8d5dd131aa550f55ddd3e7e4006c3fe546d7905281f8a0d9c0e`.
+The Epsilon constructor from `eab706ce666` returned Incomplete at byte
+1,430,054, the `proposition` in `core/assembly_model.omg:4` declaring
+`port_written`. The run took 361 CPU seconds on Linux. The spec designates
+these instruction effects as compiler-known core declarations. Authored
+packages cannot introduce them. [Mathematical bindings](../../../wiki/spec/proofs/mathematical_bindings.md#scope)
 
-These runs produced zero tape bytes. A self-rebuild requires the successive
-compiler executions described below.
+A separate diagnostic followed the file imports from the same construction
+entry. Its 22 source units produced a 324,332-byte request with SHA-256
+`99039e53fce110db7a595b48993967d0f4247c919e691e57261b41f00542b5e9`.
+The first refusal there was byte 241,151 in `system/console.omg:83`, where
+`LinuxX86ConsoleIo` inherits the applied calling-policy trait.
+Both runs produced zero tape bytes. The complete package remains the
+input for the self-rebuild gate below.
 
 The same bootstrap chain already builds the production kernel typechecker,
 normalizer, substitution, term and universe-level modules together. Their

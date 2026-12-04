@@ -1,0 +1,7 @@
+machine read(value: i64) -> u8
+requires value < 2
+{
+    let bytes: [u8; 2] = [7u8, 42u8];
+    bytes[value]
+}
+machine main() -> u8 { read(-1i64) }
