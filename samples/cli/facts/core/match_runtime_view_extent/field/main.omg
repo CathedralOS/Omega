@@ -15,8 +15,8 @@ machine store(flag: bool) -> Outcome crashes? Trap {
     let mutable pair: Pair = Pair { chosen: [3, 17, 18, 19], other: [7, 23, 24, 25, 26, 27] };
     let mutable visits: u64 = 0;
     let selected: @mutable [i64] = match choose(@mutable visits, flag) {
-        true -> @mutable pair.chosen,
-        false -> @mutable pair.other
+        true -> @mutable pair.chosen[..],
+        false -> @mutable pair.other[..]
     };
     let last: u64 = selected.length - 1;
     selected[last] = 41;

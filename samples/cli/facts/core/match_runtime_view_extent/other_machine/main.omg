@@ -14,8 +14,8 @@ machine apply(chosen: @mutable [i64; 4], other: @mutable [i64; 6], visits: @muta
 requires $visits == 0
 {
     let selected: @mutable [i64] = match choose(visits, flag) {
-        true -> @mutable chosen,
-        false -> @mutable other
+        true -> @mutable chosen[..],
+        false -> @mutable other[..]
     };
     let last: u64 = selected.length - 1;
     selected[last] = 41;
