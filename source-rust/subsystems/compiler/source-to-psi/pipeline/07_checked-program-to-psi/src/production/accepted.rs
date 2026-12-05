@@ -34,6 +34,7 @@ pub struct GenericCallableForm {
 #[derive(Debug)]
 pub struct GenericServiceReach {
     pub concrete: Vec<semantic_vocabulary::ServiceId>,
+    pub parameters: Vec<u32>,
     pub members: Vec<GenericReachMember>,
 }
 
@@ -60,7 +61,8 @@ impl GenericServiceReach {
         else {
             return Ok(None);
         };
-        let mut members = Vec::with_capacity(row.term.parameters.len());
+        let mut direct = Vec::new();
+        let mut members = Vec::new();
         let parameters = typed.declaration_type_parameters(declaration);
         for &requirement in &row.term.parameters {
             let mut origins = program
@@ -73,6 +75,18 @@ impl GenericServiceReach {
             let binder = parameters
                 .get(origin.parameter as usize)
                 .ok_or("the selected requirement's declared parameter")?;
+            // A direct call uses the binder itself as its requirement machine's
+            // source owner. Its telescope already publishes the whole contract.
+            if program.machines.get(requirement) == Some(&binder.symbol)
+                && let Some(contract) = typed.retained_static_machine_contract(binder.symbol)
+            {
+                if !contract.signature().type_parameters.is_empty()
+                    || program.value_arguments.get(requirement).is_none_or(|arguments| !arguments.is_empty()) {
+                    return Err("the direct callback's applied arguments");
+                }
+                direct.push(origin.parameter);
+                continue;
+            }
             let mut instances = program
                 .static_schemas
                 .iter()
@@ -121,7 +135,10 @@ impl GenericServiceReach {
                 arguments,
             });
         }
+        direct.sort_unstable();
+        direct.dedup();
         Ok(Some(Self {
+            parameters: direct,
             concrete: row.term.concrete.clone(),
             members,
         }))

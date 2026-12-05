@@ -144,10 +144,10 @@ fn validate(callable: &PackagePolicyCallable) -> Result<(), &'static str> {
                 .get(*ordinal as usize)
                 .map(|parameter| &parameter.kind),
             Some(PackagePolicyTypeParameterKind::Machine(
-                PackagePolicyMachineParameterContract::Nominal { .. }
+                PackagePolicyMachineParameterContract::Nominal { .. } | PackagePolicyMachineParameterContract::Structural(_)
             ))
         ) {
-            return Err("callable service dependency does not select a named machine binder");
+            return Err("callable service dependency does not select a callable binder");
         }
     }
     ordered(&dependency.members)?;
