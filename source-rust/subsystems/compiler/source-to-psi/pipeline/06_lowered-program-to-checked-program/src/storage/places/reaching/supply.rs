@@ -803,7 +803,8 @@ impl<'a> Storage<'a> {
                 )?;
                 // A returned borrow can name the caller's sum through another root.
                 // Both access paths must select the same sum type at one exact address.
-                if observed != *sum {
+                let same_path = observed == *sum;
+                if !same_path {
                     let Some(ty) = self.projection_type(&observed, concerns) else {
                         return Ok(None);
                     };
@@ -824,6 +825,9 @@ impl<'a> Storage<'a> {
                 {
                     return Ok(None);
                 }
+                // Releasing the temporary borrow cannot change a case observed on
+                // the original sum. Re-reading through the same pointer still
+                // depends on its binding surviving until the branch.
                 let retired = self.log.iter().any(|row| {
                     row.block == from
                         && row.position > after
@@ -832,9 +836,10 @@ impl<'a> Storage<'a> {
                             &tested.storage,
                             row,
                             crossed,
-                        ) || tested.pointers.iter().any(|pointer| {
-                            crate::places::overlap(&self.field_overlaps, &row.backing, pointer)
-                        }))
+                        ) || same_path
+                            && tested.pointers.iter().any(|pointer| {
+                                crate::places::overlap(&self.field_overlaps, &row.backing, pointer)
+                            }))
                 });
                 Ok((!retired).then_some(fact))
             }

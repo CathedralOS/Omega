@@ -60,7 +60,23 @@ machine entry(full: bool) -> u32 {
 }
 "#;
     assert_eq!(verdict(source), "accepted");
+    // If the selected borrow can come from either argument, testing it cannot
+    // establish that the first argument holds a payload.
+    let either_source = r#"
+data Choice [copy] { case Full(amount: u32); case Empty; }
+machine choose<'storage>(left: @'storage mutable Choice, right: @'storage mutable Choice, left_first: bool)
+    -> @'storage mutable Choice {
+    transition left_first { true -> left, false -> right }
+}
+machine entry(full: bool, left_first: bool) -> u32 {
+    let mutable choice: Choice = match full { true -> Choice::Full { amount: 7 }, false -> Choice::Empty };
+    let mutable other: Choice = Choice::Full { amount: 11 };
+    let saved: bool = choose(@mutable choice, @mutable other, left_first) in Choice::Full;
+    match saved { true -> choice.amount, false -> 0 }
+}
+"#;
     for invalid in [
+        either_source.to_owned(),
         source.replace("clear(@mutable other);", "clear(@mutable choice);"),
         source.replace(
             "capture(@mutable choice, @mutable other)",
