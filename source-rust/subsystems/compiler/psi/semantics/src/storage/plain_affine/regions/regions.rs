@@ -628,16 +628,11 @@ impl State {
             let raw = index(place.get())?;
             let whole = |state: &State| {
                 state.regions[raw].as_ref().map_or_else(
-                    || {
-                        state
-                            .erased_sources
-                            .get(place)
-                            .is_some_and(|source| source.retired)
-                    },
+                    || state.erased_sources.get(place) == Some(&true),
                     |region| region.available(&[]) && !region.initializing_at(&[]),
                 )
             };
-            retired.retired = regions[raw].is_none() && whole(self) && whole(other);
+            *retired = regions[raw].is_none() && whole(self) && whole(other);
         }
         Ok(State {
             erased_sources,

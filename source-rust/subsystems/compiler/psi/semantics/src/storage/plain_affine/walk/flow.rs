@@ -1109,7 +1109,7 @@ impl<'a> Analysis<'a> {
             return Ok(());
         };
         if let Some(retired) = state.erased_sources.get_mut(&place) {
-            retired.retired = false;
+            *retired = false;
         }
         state.residents.handoff(place, &[], site)?;
         let region = &mut state.regions[index(place.get())?];

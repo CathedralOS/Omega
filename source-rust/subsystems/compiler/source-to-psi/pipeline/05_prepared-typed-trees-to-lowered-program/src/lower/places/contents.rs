@@ -211,7 +211,7 @@ impl Lowering<'_> {
                 scalar_type: scalar,
             });
         }
-        let (root, mut path) = match bound {
+        let (mut root, mut path) = match bound {
             Some(Bound::Home(root) | Bound::Record(root)) => (root, Vec::new()),
             Some(Bound::Observed(index)) => {
                 let (root, segments) = self.lineage(self.observed[index].place)?;
@@ -246,6 +246,15 @@ impl Lowering<'_> {
             }
         };
         path.extend(prefix.into_iter().rev());
+        // Last-use planning can release a named descriptor immediately when
+        // the only remaining use is in a proof. The logical observation names
+        // the place lent, whose value and availability are checked at the call.
+        if path.first() == Some(&CanonicalStructuralPathSegment::Referent)
+            && let Some(lender) = self.direct_shared_lender(root)
+        {
+            root = lender;
+            path.remove(0);
+        }
         let mut exact = self.exact_root(root)?;
         for segment in &path {
             exact = self.project(exact, projection(*segment))?;
@@ -263,6 +272,35 @@ impl Lowering<'_> {
                 crate::Unserved::Expression("erased reference to a callable value"),
             )),
         }
+    }
+
+    /// The direct shared borrow still has its original lender in this block
+    /// when nothing since formation has read, exposed, or written storage.
+    /// Other descriptor flows keep their ordinary place and lifetime checks.
+    fn direct_shared_lender(&self, descriptor: PlaceId) -> Option<PlaceId> {
+        let (kind, _) = self.roots.get(descriptor)?;
+        let (producer, _) = kind.as_operation_result()?;
+        let (block, at) = self.operation_locations.get(producer)?.as_ref()?;
+        if Some(*block) != self.current {
+            return None;
+        }
+        let (formation, later) = self
+            .blocks
+            .get(*block)?
+            .operations
+            .get(*at..)?
+            .split_first()?;
+        let OperationKind::EstablishReference {
+            source,
+            storage: None,
+        } = &formation.kind
+        else {
+            return None;
+        };
+        (source.access == StructuralAccess::SharedBorrow
+            && source.path.is_empty()
+            && later.iter().all(|op| op.kind.storage_uses().is_empty()))
+        .then_some(source.place)
     }
 
     pub(in crate::lower) fn name_clause_contents(
