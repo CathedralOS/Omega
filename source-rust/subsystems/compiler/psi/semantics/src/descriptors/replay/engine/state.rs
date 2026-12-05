@@ -54,13 +54,17 @@ impl Slots {
         location: DescriptorLocation,
         value: Value,
     ) {
+        self.insert_shared(location, Arc::new(value));
+    }
+
+    fn insert_shared(&mut self, location: DescriptorLocation, value: Arc<Value>) {
         if let Some(index) = &mut self.alias_index
             && index.may_redirect(&location)
             && !self.values.contains_key(&location)
         {
             Arc::make_mut(&mut index.indirect).insert(location.clone());
         }
-        self.values.insert(location, Arc::new(value));
+        self.values.insert(location, value);
     }
 
     /// Independent storage can match only below a written prefix. Every
@@ -463,79 +467,48 @@ pub(super) fn merge_slots(
     if Arc::ptr_eq(existing, incoming) {
         return false;
     }
-    let mut changed = false;
-    let mut slot_updates = Vec::new();
-    {
-        let mut left = existing
-            .values
-            .unshared_entries(&incoming.values)
-            .peekable();
-        let mut right = incoming
-            .values
-            .unshared_entries(&existing.values)
-            .peekable();
-        while left.peek().is_some() || right.peek().is_some() {
-            let order = match (left.peek(), right.peek()) {
-                (Some((left, _)), Some((right, _))) => left.cmp(right),
-                (Some(_), None) => std::cmp::Ordering::Less,
-                (None, Some(_)) => std::cmp::Ordering::Greater,
-                (None, None) => unreachable!(),
-            };
-            let (location, previous, arriving) = match order {
-                std::cmp::Ordering::Less => {
-                    let (location, value) = left.next().unwrap();
-                    (location, Some(value), None)
-                }
-                std::cmp::Ordering::Greater => {
-                    let (location, value) = right.next().unwrap();
-                    (location, None, Some(value))
-                }
-                std::cmp::Ordering::Equal => {
-                    let (location, previous) = left.next().unwrap();
-                    let (_, arriving) = right.next().unwrap();
-                    (location, Some(previous), Some(arriving))
-                }
-            };
-            if previous == arriving {
-                continue;
+    let mut updates = Vec::new();
+    let mut unknown = None;
+    existing
+        .values
+        .for_each_difference(&incoming.values, |location, previous, arriving| {
+            // Unknown is absorbing, but an absent key must acquire an explicit unknown.
+            if previous.is_some_and(|value| value.is_none()) {
+                return;
             }
-            let previous = previous.map(Arc::as_ref);
-            let arriving = arriving.map(Arc::as_ref);
-            let value = match (
-                previous.and_then(Option::as_ref),
-                arriving.and_then(Option::as_ref),
+            let joined = match (
+                previous.and_then(|value| value.as_ref().as_ref()),
+                arriving.map(|value| (value, value.as_ref())),
             ) {
-                // An inactive sum field holds a placeholder on this edge. Its
-                // sibling edge still has to supply a complete origin of its own.
-                (Some(left), Some(right))
+                (_, Some((value, None))) => Arc::clone(value),
+                (Some(left), Some((value, Some(right)))) => {
                     if is_empty_case_slot(left)
-                        && cases.is_some_and(|(before, _)| before.excludes_payload(location)) =>
-                {
-                    Some(right.clone())
+                        && cases.is_some_and(|(before, _)| before.excludes_payload(location))
+                    {
+                        Arc::clone(value)
+                    } else if (is_empty_case_slot(right)
+                        && cases.is_some_and(|(_, incoming)| incoming.excludes_payload(location)))
+                        || right.is_subset(left)
+                    {
+                        return;
+                    } else if left.is_subset(right) {
+                        Arc::clone(value)
+                    } else {
+                        Arc::new(Some(left.union(right).cloned().collect()))
+                    }
                 }
-                (Some(left), Some(right))
-                    if is_empty_case_slot(right)
-                        && cases
-                            .is_some_and(|(_, arriving)| arriving.excludes_payload(location)) =>
-                {
-                    Some(left.clone())
-                }
-                (Some(left), Some(right)) => Some(left.union(right).cloned().collect()),
-                _ => None,
+                _ => Arc::clone(unknown.get_or_insert_with(|| Arc::new(None))),
             };
-            if previous != Some(&value) {
-                slot_updates.push((location.clone(), value));
-                changed = true;
-            }
-        }
+            updates.push((location.clone(), joined));
+        });
+    if updates.is_empty() {
+        return false;
     }
-    if !slot_updates.is_empty() {
-        let slots = Arc::make_mut(existing);
-        for (location, value) in slot_updates {
-            slots.insert(location, value);
-        }
+    let slots = Arc::make_mut(existing);
+    for (location, value) in updates {
+        slots.insert_shared(location, value);
     }
-    changed
+    true
 }
 
 impl State {

@@ -67,25 +67,74 @@ impl<Value> LocationMap<Value> {
         }
     }
 
-    /// At a join, rows on a page both branches share already have the same value.
-    /// Visit only pages that changed or are absent on the other branch.
-    pub(super) fn unshared_entries<'maps>(
-        &'maps self,
-        other: &'maps Self,
-    ) -> impl Iterator<Item = (&'maps DescriptorLocation, &'maps Value)> {
-        self.pages
-            .iter()
-            .filter(move |(number, page)| {
-                let Ok(index) = other.pages.binary_search_by_key(number, |(key, _)| *key) else {
-                    return true;
-                };
-                !Arc::ptr_eq(page, &other.pages[index].1)
-            })
-            .flat_map(|(_, page)| page.iter())
+    /// Visit differing rows in location order. Shared pages have identical rows.
+    pub(super) fn for_each_difference(
+        &self,
+        other: &Self,
+        mut visit: impl FnMut(&DescriptorLocation, Option<&Value>, Option<&Value>),
+    ) where
+        Value: PartialEq,
+    {
+        let left = self.pages.iter().map(|(number, page)| (number, page));
+        let right = other.pages.iter().map(|(number, page)| (number, page));
+        visit_ordered_pairs(left, right, |_, a, b| match (a, b) {
+            (Some(a), Some(b)) if Arc::ptr_eq(a, b) => {}
+            (Some(a), Some(b)) => {
+                visit_ordered_pairs(a.iter(), b.iter(), |key, left, right| {
+                    if left != right {
+                        visit(key, left, right);
+                    }
+                });
+            }
+            (Some(page), None) => {
+                for (key, value) in page.iter() {
+                    visit(key, Some(value), None);
+                }
+            }
+            (None, Some(page)) => {
+                for (key, value) in page.iter() {
+                    visit(key, None, Some(value));
+                }
+            }
+            (None, None) => unreachable!(),
+        });
     }
 
     pub(super) fn keys(&self) -> impl Iterator<Item = &DescriptorLocation> {
         self.iter().map(|(location, _)| location)
+    }
+}
+
+/// Walk two ordered maps once, pairing entries with the same key.
+fn visit_ordered_pairs<'a, K: 'a + Ord, V: 'a>(
+    mut left: impl Iterator<Item = (&'a K, &'a V)>,
+    mut right: impl Iterator<Item = (&'a K, &'a V)>,
+    mut visit: impl FnMut(&'a K, Option<&'a V>, Option<&'a V>),
+) {
+    let mut a = left.next();
+    let mut b = right.next();
+    while let (Some((left_key, left_value)), Some((right_key, right_value))) = (a, b) {
+        match left_key.cmp(right_key) {
+            std::cmp::Ordering::Less => {
+                visit(left_key, Some(left_value), None);
+                a = left.next();
+            }
+            std::cmp::Ordering::Greater => {
+                visit(right_key, None, Some(right_value));
+                b = right.next();
+            }
+            std::cmp::Ordering::Equal => {
+                visit(left_key, Some(left_value), Some(right_value));
+                a = left.next();
+                b = right.next();
+            }
+        }
+    }
+    for (key, value) in a.into_iter().chain(left) {
+        visit(key, Some(value), None);
+    }
+    for (key, value) in b.into_iter().chain(right) {
+        visit(key, None, Some(value));
     }
 }
 
@@ -430,10 +479,11 @@ mod tests {
         assert_eq!(copies.load(Ordering::Relaxed), 0);
         after.get_mut(&root(65)).unwrap().value = 700;
         assert_eq!(copies.load(Ordering::Relaxed), ROOTS_PER_PAGE as usize);
-        assert_eq!(
-            after.unshared_entries(&before).count(),
-            ROOTS_PER_PAGE as usize
-        );
+        let mut differences = Vec::new();
+        after.for_each_difference(&before, |key, a, b| {
+            differences.push((key.clone(), a.unwrap().value, b.unwrap().value));
+        });
+        assert_eq!(differences, [(root(65), 700, 65)]);
         assert_eq!(before.get(&root(65)).unwrap().value, 65);
         assert_eq!(after.get(&root(65)).unwrap().value, 700);
         assert_eq!(after.get(&root(64)).unwrap().value, 64);
@@ -471,14 +521,11 @@ mod tests {
         locations.retain(|location, _| location.root.get() != 65);
         assert_eq!(before.get(&root(65)), Some(&None));
         assert_eq!(locations.get(&root(65)), None);
-        assert_eq!(
-            before
-                .unshared_entries(&locations)
-                .map(|(key, _)| key.root.get())
-                .collect::<Vec<_>>(),
-            [65]
-        );
-        assert!(locations.unshared_entries(&before).next().is_none());
+        let mut differences = Vec::new();
+        before.for_each_difference(&locations, |key, a, b| {
+            differences.push((key.clone(), a.copied(), b.copied()));
+        });
+        assert_eq!(differences, [(root(65), Some(None), None)]);
         assert_eq!(
             locations
                 .iter()

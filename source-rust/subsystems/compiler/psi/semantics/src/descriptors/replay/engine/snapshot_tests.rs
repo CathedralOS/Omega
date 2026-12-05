@@ -522,6 +522,14 @@ fn ordered_slot_join_preserves_absence_unknown_and_captured_origins() {
         Some(Some(BTreeSet::new())),
         Some(Some(BTreeSet::from([Origin::Storage(location(8))]))),
         Some(Some(BTreeSet::from([Origin::Storage(location(9))]))),
+        Some(Some(BTreeSet::from([
+            Origin::Storage(location(8)),
+            Origin::Storage(location(9)),
+        ]))),
+        Some(Some(BTreeSet::from([
+            Origin::Storage(location(9)),
+            Origin::Storage(location(10)),
+        ]))),
     ];
     for left in &variants {
         for right in &variants {
