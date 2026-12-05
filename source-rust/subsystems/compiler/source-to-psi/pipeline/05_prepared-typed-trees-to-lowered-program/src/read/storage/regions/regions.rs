@@ -209,6 +209,38 @@ impl Program<'_> {
         self.ceiling_within(region, self.region_variables.len())
     }
 
+    /// An intersection is bounded by every source that contributed to it.
+    /// A diagnostic needs only one unrelated input to explain a failed use.
+    pub(in crate::read) fn has_region_ceiling(
+        &self,
+        region: Region,
+        matches: impl Fn(Region) -> bool,
+    ) -> bool {
+        let mut pending = vec![region];
+        let mut visited = std::collections::HashSet::new();
+        while let Some(region) = pending.pop() {
+            match self.resolved(region) {
+                Region::Variable(variable) => {
+                    if !visited.insert(variable) {
+                        continue;
+                    }
+                    let mut member = variable;
+                    loop {
+                        let row = self.region_variables[member as usize];
+                        pending.extend(row.within);
+                        member = row.peer;
+                        if member == variable {
+                            break;
+                        }
+                    }
+                }
+                ceiling if matches(ceiling) => return true,
+                _ => {}
+            }
+        }
+        false
+    }
+
     /// `named_ceiling`, following at most `depth` ceilings: two variables
     /// made one region can each be the other's ceiling.
     fn ceiling_within(&self, region: Region, depth: usize) -> Region {
