@@ -408,9 +408,10 @@ Congruence-only lift, closed literal args, generic/private/unselected/wrong-pack
 or drifted batches remain unsupported, as do executable quotient requests. This
 row does not finish the mathematical-proof migration.
 
-## Retired witness-proposition records
+## Retired proposition bodies and witness records
 
-Public proposition body tag `1`, proposition-application evidence tag `1`, and
+Public proposition body tags `1` (witness) and `2` (transparent formula),
+proposition-application evidence tag `1`, and
 proposition binder-value tag `3` are retired. Recovery rejects them with
 `RetiredVocabulary`; their tag numbers are not reused. Current applications keep
 the fact-only evidence marker `0`. Callable contracts keep an absent witness-lane

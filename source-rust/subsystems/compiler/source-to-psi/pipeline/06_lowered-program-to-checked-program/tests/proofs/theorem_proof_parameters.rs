@@ -1426,7 +1426,7 @@ fn a_mutable_local_record_field_cannot_be_cited() {
             "use_step::<U8_LAWS.step>(7u8)",
             "use_step::<laws.step>(7u8)",
         );
-    assert!(source.contains("mutable laws"), "{source}");
+    assert!(source.contains("mutable laws: Laws"), "{source}");
     let verdict = stored(&source);
     assert!(!matches!(verdict, Ok(Verdict::Accepted)), "{verdict:?}");
     assert!(

@@ -43,7 +43,7 @@ public let Pointwise(left: Regular, right: Regular): |proof|::Type<0> =
     (i: |nat|::Nat) -> |proof|::Identity::<|nat|::Nat>(
         distance(left, right, positive_index(i)), |nat|::Nat::Zero);
 
-public proposition converges(left: Regular, right: Regular) =
+public let converges(left: Regular, right: Regular): |proof|::Type<0> =
     |proof|::Box::<|proof|::Squash::<Pointwise(left, right)>>;
 
 machine related_at(left: Regular, right: Regular, i: |nat|::Nat)

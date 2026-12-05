@@ -175,12 +175,40 @@ pub(crate) fn module(
         context
             .validate(body)
             .map_err(|error| invalid(&format!("mathematical predicate formal scope: {error:?}")))?;
+        // Record formals are universally bound in the retained definition.
+        // Give their fields the declared carrier while checking the body;
+        // the formula itself still supplies no assumptions.
+        let mut body = body;
+        let mut record_inputs = Vec::new();
+        while let Proposition::Universal {
+            carrier,
+            binder,
+            body: inner,
+        } = body
+        {
+            if !module
+                .types
+                .structural_types
+                .iter()
+                .any(|declaration| declaration.id == *carrier)
+            {
+                return Err(invalid("mathematical record input has no declared carrier"));
+            }
+            record_inputs.push(Root {
+                place: *binder,
+                ty: *carrier,
+                access: StructuralAccess::Owned,
+                result: false,
+                parameter_position: None,
+            });
+            body = inner;
+        }
         let mut scope = Scope {
             module,
             diagnostic,
             inputs: definition.parameters.clone(),
             result: None,
-            roots: Vec::new(),
+            roots: record_inputs,
             subject_root: None,
             subject_prefix: Vec::new(),
             completion: false,

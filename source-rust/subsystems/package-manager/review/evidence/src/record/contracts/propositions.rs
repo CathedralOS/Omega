@@ -3,7 +3,6 @@
 // `PackageReviewPropositionApplication`).
 
 use crate::record::PackageReviewContractExpression;
-use crate::record::PackageReviewContractFact;
 use crate::record::PackageReviewDataProperties;
 use crate::record::PackageReviewNominalIdentity;
 use crate::record::PackageReviewTypeIdentity;
@@ -82,7 +81,6 @@ impl PackageReviewEvidenceInterface {}
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PackageReviewPublicPropositionBody {
     Primitive,
-    Transparent(PackageReviewContractFact),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]

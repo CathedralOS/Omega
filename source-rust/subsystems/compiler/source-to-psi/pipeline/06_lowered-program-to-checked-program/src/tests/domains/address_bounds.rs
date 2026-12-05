@@ -445,8 +445,8 @@ machine build_entry() { let checked: u64 = check(3); }",
     );
 }
 
-/// A named proposition over plain numbers unfolds wherever a clause applies
-/// it, as the `let` spelling of the same formula does. `value >= 0` gives
+/// A named formula over plain numbers unfolds wherever a clause applies
+/// its parameterized `let` definition. `value >= 0` gives
 /// the reader no expected type for `value`, and the reader used to look the
 /// parameter up among the machine's own slots there instead of taking the
 /// argument written for it. The alias applies `bounded` to its own
@@ -456,8 +456,9 @@ machine build_entry() { let checked: u64 = check(3); }",
 fn a_named_proposition_over_numbers_unfolds_at_its_arguments() {
     let program = |argument: &str| {
         format!(
-            "proposition bounded(value: i32) = value >= 0 && value <= 10;
-proposition bounded_alias(value: i32) = bounded(value + 0);
+            "use {{omega}}/language/core/foundation.omg as proof;
+let bounded(value: i32): |proof|::Strict<0> = value >= 0 && value <= 10;
+let bounded_alias(value: i32): |proof|::Strict<0> = bounded(value + 0);
 machine check(input: i32) -> i32 requires bounded_alias(input) ensures bounded(result) {{ input }}
 machine build_entry() {{ let checked: i32 = check({argument}); }}"
         )

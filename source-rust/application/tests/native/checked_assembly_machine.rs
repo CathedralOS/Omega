@@ -82,7 +82,8 @@ fn inline_moves_can_only_read_registers_initialized_in_the_same_region() {
 #[test]
 fn a_generic_machine_keeps_its_assembly_block_at_each_application() {
     const SPECIALIZED: &str = r#"
-proposition bounded(value: i32) = value >= 0 && value <= 10;
+use {omega}/language/core/foundation.omg as proof;
+let bounded(value: i32): |proof|::Strict<0> = value >= 0 && value <= 10;
 machine specialized<const Instance: u64>() -> i32 {
     mutable value: i32 = 7;
     asm requires bounded(value) ensures bounded(value + 0) { mov value, 9 }

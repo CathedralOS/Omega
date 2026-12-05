@@ -107,8 +107,10 @@ impl Program<'_> {
                 // A parameter of a named proposition being read is the
                 // argument written for it where it was applied, so its
                 // fields are that argument's.
-                if let Some(actual) = self.proposition_argument(path.symbol) {
-                    return self.read_projection(id, scope, actual, location_query);
+                if let Some((position, actual)) = self.proposition_argument(path.symbol) {
+                    return self.in_argument_scope(scope, position, |program, scope| {
+                        program.read_projection(id, scope, actual, location_query)
+                    });
                 }
                 if let Some((place, value_type)) = self.universal_binder(path.symbol) {
                     return Ok(Some((place, Vec::new(), value_type)));
@@ -427,7 +429,7 @@ impl Program<'_> {
     /// fact about it holds for as long as the reference does. Storage behind
     /// an exclusive reference can be written through it, so a clause there is
     /// refused by name. Anything that is not a reference is `record` itself.
-    pub(super) fn through_shared_referent(
+    pub(in crate::read) fn through_shared_referent(
         &mut self,
         id: MachineId,
         path: &mut Vec<ScalarReadProjection>,

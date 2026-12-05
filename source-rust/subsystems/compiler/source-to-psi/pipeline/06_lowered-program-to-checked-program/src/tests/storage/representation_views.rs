@@ -580,3 +580,23 @@ machine probe() -> bool {{
         "{misfit}"
     );
 }
+
+#[test]
+fn recasting_a_fixed_array_window_retains_its_extent_and_exclusive_loan() {
+    let source = r#"
+machine probe() -> u8 {
+    mutable words: [u32; 3] = [11u32, 23u32, 37u32];
+    let bytes: @mutable [u8; 4] = @mutable words[1..2] as @mutable [u8; 4];
+    bytes[0]
+}"#;
+    assert_eq!(verdict(source), "accepted");
+    assert_eq!(verdict(&source.replace("1..2", "1..3")), "rejected");
+    assert_eq!(
+        verdict(&source.replace("bytes[0]", "words[1] = 0u32; bytes[0]")),
+        "rejected"
+    );
+    assert_eq!(
+        verdict(&source.replace("mutable words:", "let words:")),
+        "rejected"
+    );
+}

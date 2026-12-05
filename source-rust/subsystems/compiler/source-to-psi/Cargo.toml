@@ -413,6 +413,11 @@ path = "pipeline/06_lowered-program-to-checked-program/tests/calls/convert_both_
 required-features = ["test-support"]
 
 [[test]]
+name = "checking_forwarded_borrowing_implementations"
+path = "pipeline/06_lowered-program-to-checked-program/tests/proofs/forwarded_borrowing_implementations.rs"
+required-features = ["test-support"]
+
+[[test]]
 name = "checking_borrowed_trait_arguments"
 path = "pipeline/06_lowered-program-to-checked-program/tests/proofs/borrowed_trait_arguments.rs"
 required-features = ["test-support"]

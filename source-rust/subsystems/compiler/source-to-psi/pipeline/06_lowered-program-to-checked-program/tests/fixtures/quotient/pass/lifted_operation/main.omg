@@ -22,7 +22,7 @@ machine sign(a: Representative) -> Representative {
     }
 }
 
-proposition same_sign(a: Representative, b: Representative) =
+let same_sign(a: Representative, b: Representative): |proof|::Type<0> =
     |proof|::Identity::<Representative>(sign(a), sign(b));
 
 machine same_sign_symmetric(a: Representative, b: Representative)

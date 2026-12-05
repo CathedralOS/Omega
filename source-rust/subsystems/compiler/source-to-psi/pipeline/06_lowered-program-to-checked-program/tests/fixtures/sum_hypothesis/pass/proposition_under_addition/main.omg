@@ -107,7 +107,7 @@ data Pair {
     pos: Peano;
 }
 
-proposition same_difference(left: Pair, right: Pair) =
+let same_difference(left: Pair, right: Pair): |proof|::Type<0> =
     |proof|::Identity::<Peano>(plus(left.pos, right.neg), plus(right.pos, left.neg));
 
 machine add_pair(a: Pair, b: Pair) -> Pair {

@@ -1056,6 +1056,97 @@ fn branches_memory_installed_and_hosted_forms_round_trip() {
 }
 
 #[test]
+fn encoded_scalar_fast_paths_encode_validate_and_cover_rex_low_bytes() {
+    let p = phys();
+    let load_ops = views(p, &["r12", "r13", "r8", "r9", "r10", "rax"]);
+    let load = encode_x86_64_selected_form(
+        p,
+        Kind::LoadEncodedScalar,
+        Key {
+            family: Family::LoadEncodedScalar,
+            variant: 0,
+        },
+        &load_ops,
+    )
+    .unwrap();
+    assert_eq!(
+        validate_x86_64_selected_form_encoding(
+            p,
+            Kind::LoadEncodedScalar,
+            Key {
+                family: Family::LoadEncodedScalar,
+                variant: 0,
+            },
+            &load_ops,
+            load.bytes(),
+        )
+        .unwrap(),
+        load
+    );
+    // Contains fast-path 64-bit load (`mov rax, [r12]` = 49 8b 04 24) and u8/u16/i32 checks.
+    assert!(
+        load.bytes()
+            .windows(4)
+            .any(|w| w == [0x49, 0x8b, 0x04, 0x24])
+    );
+    assert_every_bit_flip_rejected(load.bytes(), |b| {
+        validate_x86_64_selected_form_encoding(
+            p,
+            Kind::LoadEncodedScalar,
+            Key {
+                family: Family::LoadEncodedScalar,
+                variant: 0,
+            },
+            &load_ops,
+            b,
+        )
+        .is_err()
+    });
+
+    // Value in `rsi` exercises REX 0x40 prefix for 1-byte store (`40 88 37`: mov [rdi], sil).
+    let store_ops = views(p, &["rdi", "rdx", "rsi", "r8", "r9", "r10"]);
+    let store = encode_x86_64_selected_form(
+        p,
+        Kind::StoreEncodedScalar,
+        Key {
+            family: Family::StoreEncodedScalar,
+            variant: 0,
+        },
+        &store_ops,
+    )
+    .unwrap();
+    assert_eq!(
+        validate_x86_64_selected_form_encoding(
+            p,
+            Kind::StoreEncodedScalar,
+            Key {
+                family: Family::StoreEncodedScalar,
+                variant: 0,
+            },
+            &store_ops,
+            store.bytes(),
+        )
+        .unwrap(),
+        store
+    );
+    assert!(store.bytes().windows(3).any(|w| w == [0x40, 0x88, 0x37]));
+    assert!(store.bytes().windows(3).any(|w| w == [0x48, 0x89, 0x37]));
+    assert_every_bit_flip_rejected(store.bytes(), |b| {
+        validate_x86_64_selected_form_encoding(
+            p,
+            Kind::StoreEncodedScalar,
+            Key {
+                family: Family::StoreEncodedScalar,
+                variant: 0,
+            },
+            &store_ops,
+            b,
+        )
+        .is_err()
+    });
+}
+
+#[test]
 fn system_call_conformance_and_callback_field_vectors() {
     let p = crate::validated_x86_64_physical_register_model();
     let target = NativeTarget::linux_x64();

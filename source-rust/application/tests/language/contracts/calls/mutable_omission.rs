@@ -47,7 +47,7 @@ fn refused(source: &str, why: &str) {
 #[test]
 fn immutable_and_nested_literals_must_establish_their_domain_immediately() {
     let immutable = DOMAIN
-        .replace("mutable limits", "let limits")
+        .replace("mutable limits:", "let limits:")
         .replace("limits.upper = 7u32;", "");
     refused(&immutable, "cannot prove requires clause 1 of a data type");
 
@@ -78,7 +78,7 @@ machine main() { mutable limits: Bounds = Bounds { lower: 5, .. }; }";
 #[test]
 fn immutable_literals_cannot_supply_a_reference_from_zero() {
     let immutable = BORROW
-        .replace("mutable reading", "let reading")
+        .replace("mutable reading:", "let reading:")
         .replace("reading.at = input;", "");
     refused(&immutable, "zeroed storage supplies no borrowed reference");
 }
@@ -183,7 +183,7 @@ fn a_qualified_scalar_cannot_be_read_before_its_predicate_holds() {
     refused(&premature, "open default-domain invariant window");
 
     let immutable = QUALIFIED
-        .replace("mutable counter", "let counter")
+        .replace("mutable counter:", "let counter:")
         .replace("counter.n = 17u8 as +Positive;", "");
     refused(
         &immutable,

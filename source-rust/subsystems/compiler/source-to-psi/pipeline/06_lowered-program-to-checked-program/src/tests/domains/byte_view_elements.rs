@@ -987,7 +987,7 @@ fn an_exclusive_array_view_lends_shared_access_after_its_cohort_ends() {
         "the written exclusive array formation overlaps the live shared view: {rejected:?}"
     );
     let immutable =
-        source("demand(view); demand(@mutable bytes[..]);").replace("mutable bytes", "let bytes");
+        source("demand(view); demand(@mutable bytes[..]);").replace("mutable bytes:", "let bytes:");
     assert_eq!(
         verdict(&immutable),
         "expression mutable array view without exclusive backing access while reading the body of \

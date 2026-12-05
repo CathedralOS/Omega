@@ -997,7 +997,7 @@ reaches |process_authority|::StandardError terminates? {
     transition {
         stage == |loader|::LOAD_ERR_INDEX -> report_err_compiler_fail("load", path, "index", ts, prog, @ir_z, @cs_z),
         stage == |loader|::LOAD_ERR_IO_READ -> report_err_simple("io", path, "cannot read source file"),
-        stage == |loader|::LOAD_ERR_BUILD_PARSE -> report_err_simple("build", path, "cannot parse build.omg"),
+        stage == |loader|::LOAD_ERR_BUILD_PARSE -> report_err_simple("build", path, "cannot parse selected Build source"),
         stage == |loader|::LOAD_ERR_AMBIGUOUS_BUILD -> report_err_simple("build", path, "multiple free build machines"),
         stage == |loader|::LOAD_ERR_BUILD_RECEIVER -> report_err_simple("build", path, "Build activation requires its one original BuildPlan parameter and a machine body"),
         stage == |loader|::LOAD_ERR_MISSING_SUCCESSOR_ENTRY -> report_err_simple("build", path, "successor Build entry declares no free build machine"),

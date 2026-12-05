@@ -3681,49 +3681,62 @@ requires old_imp < 128, old_decl < 512 terminates? {
 }
 
 // Stream top-level item boundaries in raw bytes so Pass 1 indexes arbitrarily large files using 4096-token chunks.
+public data StreamTrivia [copy] {
+    next: u64;
+    in_line_comment: bool;
+}
+
 public machine skip_ws_and_comments(src: @[u8], cur: u64, end: u64) -> u64
 requires end <= src.length terminates? {
-    transition cur < end {
-        true -> check(src, cur, end),
-        _ -> end
+    let trivia: StreamTrivia = skip_stream_ws_and_comments(src, cur, end, false);
+    trivia.next
+}
+
+// A source window can end before the newline that closes a line comment.
+public machine skip_stream_ws_and_comments(src: @[u8], cur: u64, end: u64, in_line_comment: bool) -> StreamTrivia
+requires end <= src.length terminates? {
+    transition {
+        in_line_comment -> skip_nl(src, cur, end),
+        cur < end -> check(src, cur, end),
+        _ -> StreamTrivia { next: end, in_line_comment: false }
     }
-    machine check(src: @[u8], cur: u64, end: u64) -> u64
+    machine check(src: @[u8], cur: u64, end: u64) -> StreamTrivia
     requires cur < end, end <= src.length terminates? {
         let c: u8 = src[cur];
         transition {
-            c <= 32 -> skip_ws_and_comments(src, cur + 1, end),
+            c <= 32 -> skip_stream_ws_and_comments(src, cur + 1, end, false),
             c == 47 && cur + 1 < end && src[cur + 1] == 47 -> skip_nl(src, cur + 2, end),
             c == 47 && cur + 1 < end && src[cur + 1] == 42 -> skip_blk(src, cur, cur + 2, end, 1),
-            _ -> cur
+            _ -> StreamTrivia { next: cur, in_line_comment: false }
         }
     }
-    machine skip_nl(src: @[u8], cur: u64, end: u64) -> u64
+    machine skip_nl(src: @[u8], cur: u64, end: u64) -> StreamTrivia
     requires end <= src.length terminates? {
         transition cur < end {
             true -> step_nl(src, cur, end),
-            _ -> end
+            _ -> StreamTrivia { next: end, in_line_comment: true }
         }
     }
-    machine step_nl(src: @[u8], cur: u64, end: u64) -> u64
+    machine step_nl(src: @[u8], cur: u64, end: u64) -> StreamTrivia
     requires cur < end, end <= src.length terminates? {
         transition src[cur] == 10 {
-            true -> skip_ws_and_comments(src, cur + 1, end),
+            true -> skip_stream_ws_and_comments(src, cur + 1, end, false),
             _ -> skip_nl(src, cur + 1, end)
         }
     }
-    machine skip_blk(src: @[u8], open_pos: u64, i: u64, end: u64, cdepth: u64) -> u64
+    machine skip_blk(src: @[u8], open_pos: u64, i: u64, end: u64, cdepth: u64) -> StreamTrivia
     requires end <= src.length terminates? {
         transition i < end {
             true -> step_blk(src, open_pos, i, end, cdepth),
-            _ -> open_pos
+            _ -> StreamTrivia { next: open_pos, in_line_comment: false }
         }
     }
-    machine step_blk(src: @[u8], open_pos: u64, i: u64, end: u64, cdepth: u64) -> u64
+    machine step_blk(src: @[u8], open_pos: u64, i: u64, end: u64, cdepth: u64) -> StreamTrivia
     requires i < end, end <= src.length terminates? {
         let c: u8 = src[i];
         transition {
             c == 47 && i + 1 < end && src[i + 1] == 42 && cdepth < 1000000 -> skip_blk(src, open_pos, i + 2, end, cdepth + 1),
-            c == 42 && i + 1 < end && src[i + 1] == 47 && cdepth == 1 -> skip_ws_and_comments(src, i + 2, end),
+            c == 42 && i + 1 < end && src[i + 1] == 47 && cdepth == 1 -> skip_stream_ws_and_comments(src, i + 2, end, false),
             c == 42 && i + 1 < end && src[i + 1] == 47 && cdepth > 1 -> skip_blk(src, open_pos, i + 2, end, cdepth - 1),
             _ -> skip_blk(src, open_pos, i + 1, end, cdepth)
         }

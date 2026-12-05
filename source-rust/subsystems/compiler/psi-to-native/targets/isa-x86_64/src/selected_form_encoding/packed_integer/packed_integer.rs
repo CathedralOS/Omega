@@ -10,6 +10,7 @@ use x86_64_encoding::packed_integer::Instruction as Insn;
 
 mod avx2_dot;
 mod avx2_vector256;
+mod planar_u8;
 mod width_changes;
 
 struct PackedSpec {
@@ -381,6 +382,19 @@ fn spec(
     use super::request_validation::byte_loop_registers as loop_regs;
 
     match kind {
+        Kind::PackedConcatU8x8
+        | Kind::PackedDeinterleave3U8x16
+        | Kind::PackedInterleave3U8x16
+        | Kind::PackedDeinterleave4U8x16
+        | Kind::PackedInterleave4U8x16
+        | Kind::PackedInterleave4U8x8
+        | Kind::PackedDeinterleave3U8x16MemToRegs
+        | Kind::PackedInterleave3U8x16RegsToMem
+        | Kind::PackedDeinterleave4U8x16MemToRegs
+        | Kind::PackedInterleave4U8x16RegsToMem
+        | Kind::PackedInterleave4U8x8RegsToMem => {
+            planar_u8::spec(physical, kind, alternative, operands)
+        }
         Kind::PackedAddI16x8
         | Kind::PackedSubI16x8
         | Kind::PackedMulI16x8
@@ -637,6 +651,126 @@ fn spec(
                 2,
             );
             spec.clobbers = XMM01;
+            Ok(spec)
+        }
+        Kind::PackedClmulXorU64x2Reg => {
+            check_alt(physical, alternative, Family::PackedClmulXorU64x2Reg)?;
+            let &[left_id, right_id, xor_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let (l, r, x, d) = (
+                resolve_xmm(physical, left_id)?,
+                resolve_xmm(physical, right_id)?,
+                resolve_xmm(physical, xor_id)?,
+                resolve_xmm(physical, dst_id)?,
+            );
+            let mut scratches = (0_u8..6).filter(|&s| s != l && s != r && s != x && s != d);
+            let s0 = scratches
+                .next()
+                .expect("six candidates minus at most four operands");
+            let s1 = scratches
+                .next()
+                .expect("six candidates minus at most four operands");
+            let insns = vec![
+                Insn::Vpclmulqdq {
+                    destination_xmm: s0,
+                    left_xmm: l,
+                    right_xmm: r,
+                    high: false,
+                },
+                Insn::Vpclmulqdq {
+                    destination_xmm: s1,
+                    left_xmm: l,
+                    right_xmm: r,
+                    high: true,
+                },
+                Insn::Vpxor {
+                    destination_xmm: s0,
+                    left_xmm: s0,
+                    right_xmm: s1,
+                },
+                Insn::Vpxor {
+                    destination_xmm: d,
+                    left_xmm: s0,
+                    right_xmm: x,
+                },
+            ];
+            let mut spec = pure_spec(insns, operands, 3);
+            spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5"];
+            Ok(spec)
+        }
+        Kind::PackedBitSelectI16x8Reg => {
+            check_alt(physical, alternative, Family::PackedBitSelectI16x8Reg)?;
+            let &[mask_id, if_true_id, if_false_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let (m, t, f, d) = (
+                resolve_xmm(physical, mask_id)?,
+                resolve_xmm(physical, if_true_id)?,
+                resolve_xmm(physical, if_false_id)?,
+                resolve_xmm(physical, dst_id)?,
+            );
+            let scratch = (0_u8..5)
+                .find(|&s| s != m && s != t && s != f && s != d)
+                .expect("five candidates minus at most four operands");
+            let insns = vec![
+                Insn::Vpand {
+                    destination_xmm: scratch,
+                    left_xmm: m,
+                    right_xmm: t,
+                },
+                Insn::Vpandn {
+                    destination_xmm: d,
+                    left_xmm: m,
+                    right_xmm: f,
+                },
+                Insn::Vpor {
+                    destination_xmm: d,
+                    left_xmm: scratch,
+                    right_xmm: d,
+                },
+            ];
+            let mut spec = pure_spec(insns, operands, 3);
+            spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3", "xmm4"];
+            Ok(spec)
+        }
+        Kind::PackedShuffleGeneralI16x8Reg { lanes } => {
+            if lanes.iter().any(|&lane| lane >= 16) {
+                return Err(Error::EncodedFormMismatch);
+            }
+            check_alt(physical, alternative, Family::PackedShuffleGeneralI16x8Reg)?;
+            let &[in0_id, in1_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let (in0, in1, d) = (
+                resolve_xmm(physical, in0_id)?,
+                resolve_xmm(physical, in1_id)?,
+                resolve_xmm(physical, dst_id)?,
+            );
+            if d == in0 || d == in1 {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let mut insns = Vec::with_capacity(17);
+            insns.push(Insn::Vpxor {
+                destination_xmm: d,
+                left_xmm: d,
+                right_xmm: d,
+            });
+            for (dst_lane, &src_lane) in lanes.iter().enumerate() {
+                insns.push(Insn::Vpextrw {
+                    destination_gpr: 0,
+                    source_xmm: if src_lane >= 8 { in1 } else { in0 },
+                    lane: src_lane & 7,
+                });
+                insns.push(Insn::Vpinsrw {
+                    destination_xmm: d,
+                    source_xmm: d,
+                    source_gpr: 0,
+                    lane: dst_lane as u8,
+                });
+            }
+            let mut spec = pure_spec(insns, operands, 2);
+            spec.clobbers = &["rax"];
             Ok(spec)
         }
         Kind::PackedWidenI16x4ToI32x4
@@ -1349,7 +1483,8 @@ fn spec(
         | Kind::PackedBitXorU32x4Reg
         | Kind::PackedBitOrU8x16Reg
         | Kind::PackedBitOrU32x4Reg
-        | Kind::PackedAddU32x4Reg => {
+        | Kind::PackedAddU32x4Reg
+        | Kind::PackedConcatU8x8Reg => {
             let family = match kind {
                 Kind::PackedAddI16x8Reg => Family::PackedAddI16x8Reg,
                 Kind::PackedSubI16x8Reg => Family::PackedSubI16x8Reg,
@@ -1374,6 +1509,7 @@ fn spec(
                 Kind::PackedBitOrU8x16Reg => Family::PackedBitOrU8x16Reg,
                 Kind::PackedBitOrU32x4Reg => Family::PackedBitOrU32x4Reg,
                 Kind::PackedAddU32x4Reg => Family::PackedAddU32x4Reg,
+                Kind::PackedConcatU8x8Reg => Family::PackedConcatU8x8Reg,
                 _ => Family::PackedBitAndNotI16x8Reg,
             };
             check_alt(physical, alternative, family)?;
@@ -1447,6 +1583,11 @@ fn spec(
                     right_xmm: r,
                 },
                 Kind::PackedAddU32x4Reg => Insn::Vpaddd {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedConcatU8x8Reg => Insn::Vpunpcklqdq {
                     destination_xmm: d,
                     left_xmm: l,
                     right_xmm: r,
@@ -1697,10 +1838,10 @@ pub(super) fn encode(
     if matches!(
         kind,
         Kind::PackedDot1F32x8
-        | Kind::PackedDot1F32x64
-        | Kind::PackedDot4F32x1024x2048
-        | Kind::PackedStepUpF32x64
-        | Kind::PackedSincDot2F32x8
+            | Kind::PackedDot1F32x64
+            | Kind::PackedDot4F32x1024x2048
+            | Kind::PackedStepUpF32x64
+            | Kind::PackedSincDot2F32x8
     ) {
         return avx2_dot::encode(physical, kind, alternative, operands);
     }
@@ -1722,10 +1863,10 @@ pub(super) fn validate(
     if matches!(
         kind,
         Kind::PackedDot1F32x8
-        | Kind::PackedDot1F32x64
-        | Kind::PackedDot4F32x1024x2048
-        | Kind::PackedStepUpF32x64
-        | Kind::PackedSincDot2F32x8
+            | Kind::PackedDot1F32x64
+            | Kind::PackedDot4F32x1024x2048
+            | Kind::PackedStepUpF32x64
+            | Kind::PackedSincDot2F32x8
     ) {
         return avx2_dot::validate(physical, kind, alternative, operands, bytes);
     }

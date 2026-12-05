@@ -2,8 +2,7 @@
 
 Counter's declared 0..16 bounds survive a disjoint field write and captured scalar read, so an incoming pumped < 16 guard admits pumped + 1.
 
-Parent: **scalar range contracts** in
-[TASKS.md](../../../../../TASKS.md). This is the captured-read prerequisite of
+The [task board](../../../../TASKS.md) tracks the remaining scalar range contracts. This is the captured-read prerequisite of
 WindowDemo's unchanged 16-message guarded increment. It does not close the
 parent's remaining record/array handback or full GUI acceptance.
 
@@ -14,26 +13,13 @@ retain the standing floor independently of that incoming upper guard. No
 receiving goal establishes itself, and no extra nonnegative guard supplies the
 missing declaration fact.
 
-## Places
+## Maintained pair
 
-| Place | Transport into the common update | Positive | Reject |
-| --- | --- | --- | --- |
-| Local | Mutable local `Counter` | [source](local/main.omg) | [twin](invalid_local/main.omg) |
-| Field | Borrowed `Holder.counter`, with outer canaries | [source](field/main.omg) | [twin](invalid_field/main.omg) |
-| Parameter | Owned `Counter` parameter, updated and returned | [source](parameter/main.omg) | [twin](invalid_parameter/main.omg) |
-| Call result | Completed constructed `Counter` result | [source](call_result/main.omg) | [twin](invalid_call_result/main.omg) |
-| Match join | Two distinct `Counter` arms joined before return | [source](match_join/main.omg) | [twin](invalid_match_join/main.omg) |
-| Const name | Named `[copy]` `Counter` constants copied into mutable storage | [source](const_name/main.omg) | [twin](invalid_const_name/main.omg) |
-| Nested machine | `Counter` passed into the nested `nested` machine | [source](other_state/main.omg) | [twin](invalid_other_state/main.omg) |
-| Another machine | Owned `Counter` relayed through two top-level machines | [source](other_machine/main.omg) | [twin](invalid_other_machine/main.omg) |
-| Selected target body | `Counter` produced by a named implementation selected in Build | [source](target_body/main.omg) | [twin](invalid_target_body/main.omg) |
+The [local program](local/main.omg) runs the counter twice. Its [negative twin](invalid_local/main.omg) changes the loop guard from `< 16` to `<= 16`. Both builds bind all six hosted targets.
 
-Each place copies the same public update body and fact sentence. Each Build binds
-`ProgramEntry` for Windows x86-64, Linux x86-64, macOS arm64 and Linux arm64. The
-target place selects ordinary `SelectedCounter` for those same targets.
+The earlier corpus also passed the counter through a field, a parameter, a call result, a match join, a constant, a nested machine, another machine and a target-selected implementation. The [nine original pairs](https://github.com/CathedralOS/Omega/tree/d4ff115f7cab0d96fad8fe6db0b0799553863ff2/samples/cli/facts/core/captured_storage_bounds) are preserved at their last revision before consolidation.
 
-Each reject changes **only** the direct guard from `< 16` to `<= 16`. The admitted
-endpoint can then produce 17, which fits `i32` but violates the unchanged data
+An increment at 16 produces 17, which fits `i32` but violates the unchanged data
 predicate. Its intended refusal is receiving `where` containment, not overflow.
 Positive and reject runtime oracles remain identical.
 
@@ -71,6 +57,8 @@ preserving stores; it does not exercise captured read identity plus a private
 arrival guard after another field write.
 
 ## Pins and qualification
+
+A Linux x86-64 replay of all nine original pairs used the public compiler from [`f60bcf2ec18`](https://github.com/CathedralOS/Omega/commit/f60bcf2ec1887f05f4639a92b4ad4b2233ccbb35). Every positive exited zero natively and from its saved Psi artifact. All nine negative programs failed at the counter invariant and reported both pinned diagnostics. The maintained pair is byte-identical to the archived local pair. The [pump-loop change](https://github.com/CathedralOS/Omega/pull/8417) allows the loop to run without promising termination.
 
 Positive fixtures declare exit 0 for both native and Terminal engines.
 
