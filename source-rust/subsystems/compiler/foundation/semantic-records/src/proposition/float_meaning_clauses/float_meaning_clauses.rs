@@ -475,6 +475,32 @@ impl ClauseIdentity {
         Table::conversion_roundtrip(source, through).map(Table::identity)
     }
 
+    /// Equate only the two projections. Their sources can have different NaN bits.
+    pub fn float_projection_equality(
+        left: ScalarTerm,
+        right: ScalarTerm,
+    ) -> Result<Self, &'static str> {
+        Table {
+            values: vec![Table::projection(left)?, Table::projection(right)?],
+            left: FloatMeaningSlot(0),
+            right: FloatMeaningSlot(1),
+        }
+        .intern_sources::<&'static str>(|source| Ok(source.clone()))
+        .map(Table::identity)
+    }
+
+    /// The two scalar sources when both sides of this identity project a float.
+    pub fn float_projection_pair(&self) -> Option<(&ScalarTerm, &ScalarTerm)> {
+        if !self.is_float_meaning() {
+            return None;
+        }
+        let source = |slot| match self.float_meaning_row(slot)? {
+            FloatMeaningClauseValue::Projection { source, .. } => Some(source),
+            _ => None,
+        };
+        Some((source(self.left)?, source(self.right)?))
+    }
+
     /// The result projection equals one complete semantic application. This
     /// builds the same typed equation for unary, binary and ternary meaning
     /// operations; it does not select or authorize runtime execution.

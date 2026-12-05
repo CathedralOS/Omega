@@ -48,43 +48,7 @@ impl Prover<'_> {
                 return Err("float meaning goal has no valid catalog normalization");
             }
         }
-        // Inventory once. Each subject and each selected equation is visited
-        // once; a large disconnected set of facts does not become a closure
-        // table or a scan of every fact at each reached endpoint.
-        let mut indexed: BTreeMap<ScalarTerm, Vec<usize>> = BTreeMap::new();
-        for (index, fact) in self.facts.iter().enumerate() {
-            if let Proposition::DeclarationIdentity(clause) = fact.proposition()
-                && clause.is_float_meaning()
-            {
-                for source in subjects(clause) {
-                    indexed.entry(source.clone()).or_default().push(index);
-                }
-            }
-        }
-        let mut pending: VecDeque<_> = subjects(clause).cloned().collect();
-        let mut visited = BTreeSet::new();
-        let mut selected = vec![false; self.facts.len()];
-        let mut equations = Vec::new();
-        while let Some(subject) = pending.pop_front() {
-            if !visited.insert(subject.clone()) {
-                continue;
-            }
-            let Some(candidates) = indexed.get(&subject) else {
-                continue;
-            };
-            for &index in candidates {
-                if std::mem::replace(&mut selected[index], true) {
-                    continue;
-                }
-                equations.push(index);
-                let Proposition::DeclarationIdentity(clause) = self.facts[index].proposition()
-                else {
-                    unreachable!("indexed meaning equation")
-                };
-                pending.extend(subjects(clause).cloned());
-            }
-        }
-        equations.sort_unstable();
+        let equations = self.float_meaning_equations(subjects(clause));
         match check_float_meaning_normalization(
             goal,
             equations
@@ -112,5 +76,126 @@ impl Prover<'_> {
                 | FloatMeaningNormalizationError::Semantic(_),
             ) => Err("float meaning premises have no valid catalog normalization"),
         }
+    }
+    fn float_meaning_equations<'s>(
+        &self,
+        roots: impl Iterator<Item = &'s ScalarTerm>,
+    ) -> Vec<usize> {
+        // Inventory once. Each subject and each selected equation is visited
+        // once; a large disconnected set of facts does not become a closure
+        // table or a scan of every fact at each reached endpoint.
+        let indexed = self.float_meaning_index.get_or_init(|| {
+            let mut indexed: BTreeMap<ScalarTerm, Vec<usize>> = BTreeMap::new();
+            for (index, fact) in self.facts.iter().enumerate() {
+                if let Proposition::DeclarationIdentity(clause) = fact.proposition()
+                    && clause.is_float_meaning()
+                {
+                    for source in subjects(clause) {
+                        indexed.entry(source.clone()).or_default().push(index);
+                    }
+                }
+            }
+            indexed
+        });
+        if indexed.is_empty() {
+            return Vec::new();
+        }
+        let mut pending: VecDeque<_> = roots.cloned().collect();
+        let mut visited = BTreeSet::new();
+        let mut selected = vec![false; self.facts.len()];
+        let mut equations = Vec::new();
+        while let Some(subject) = pending.pop_front() {
+            if !visited.insert(subject.clone()) {
+                continue;
+            }
+            let Some(candidates) = indexed.get(&subject) else {
+                continue;
+            };
+            for &index in candidates {
+                if std::mem::replace(&mut selected[index], true) {
+                    continue;
+                }
+                equations.push(index);
+                let Proposition::DeclarationIdentity(clause) = self.facts[index].proposition()
+                else {
+                    unreachable!("indexed meaning equation")
+                };
+                pending.extend(subjects(clause).cloned());
+            }
+        }
+        equations.sort_unstable();
+        equations
+    }
+
+    /// Prove the IEEE comparison of concrete meanings with the existing literal
+    /// judgment. The projection equations justify substituting its operands.
+    pub(in crate::proofs::prove) fn comparison_from_meanings(
+        &self,
+        goal: &Proposition,
+    ) -> Option<ProofNode> {
+        let comparison = match goal {
+            Proposition::Implication {
+                premise,
+                conclusion,
+            } if **conclusion == Proposition::Falsehood => premise.as_ref(),
+            other => other,
+        };
+        let Proposition::ScalarIeeeFloatComparison { left, right, .. } = comparison else {
+            return None;
+        };
+        let indices = self.float_meaning_equations([left, right].into_iter());
+        if indices.is_empty() {
+            return None;
+        }
+        let [l, r] = proof_admission::float_comparison_representatives(
+            left,
+            right,
+            indices.iter().map(|&i| self.facts[i].proposition()),
+        )
+        .ok()?;
+        let mut equations = Vec::with_capacity(2);
+        for (subject, representative) in [(left, l), (right, r)] {
+            if matches!(subject, ScalarTerm::IeeeFloatLiteral(_)) {
+                continue;
+            }
+            let eq = Proposition::DeclarationIdentity(
+                ClauseIdentity::float_projection_equality(
+                    subject.clone(),
+                    ScalarTerm::IeeeFloatLiteral(representative),
+                )
+                .ok()?,
+            );
+            if !equations.contains(&eq) {
+                equations.push(eq);
+            }
+        }
+        if equations.is_empty() {
+            return self.closed(goal.clone());
+        }
+        proof_admission::closed_projection_comparison(goal, equations.iter())?;
+        let equalities = equations
+            .into_iter()
+            .map(|eq| {
+                std::sync::Arc::new(node(
+                    eq,
+                    ProofRule::FloatMeaningNormalization(
+                        indices
+                            .iter()
+                            .map(|&i| self.facts[i].proof(&self.facts))
+                            .collect(),
+                    ),
+                ))
+            })
+            .collect();
+        Some(node(
+            goal.clone(),
+            ProofRule::ValueEqualityTransport {
+                premise: std::sync::Arc::new(node(
+                    Proposition::Truth,
+                    ProofRule::Primitive(proof_admission::PrimitiveJudgment::Truth),
+                )),
+                equalities,
+            },
+        ))
     }
 }

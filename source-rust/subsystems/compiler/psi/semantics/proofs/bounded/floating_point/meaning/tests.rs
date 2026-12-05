@@ -556,3 +556,81 @@ fn multiply_then_add_matches_separate_multiply_and_add_but_not_fused_multiply_ad
         );
     }
 }
+
+#[test]
+fn ieee_comparisons_transport_proved_meanings_without_equating_raw_values() {
+    use crate::PrimitiveJudgment;
+    use semantic_vocabulary::IeeeFloatComparisonKind::{Equal, NotEqual};
+    use std::sync::Arc;
+
+    for (format, nan, minus_zero, plus_zero) in [
+        (
+            IeeeFloatFormat::Binary32,
+            IeeeFloatValue::Binary32(0x7fc0_0042),
+            IeeeFloatValue::Binary32(1 << 31),
+            IeeeFloatValue::Binary32(0),
+        ),
+        (
+            IeeeFloatFormat::Binary64,
+            IeeeFloatValue::Binary64(0x7ff8_0000_0000_0042),
+            IeeeFloatValue::Binary64(1 << 63),
+            IeeeFloatValue::Binary64(0),
+        ),
+    ] {
+        let x = value(1, format);
+        let context =
+            PropositionContext::from_value_types([(ValueId::new(1).unwrap(), x.scalar_type())])
+                .unwrap();
+        for (source, other, kind) in [(nan, nan, NotEqual), (minus_zero, plus_zero, Equal)] {
+            let source = ScalarTerm::IeeeFloatLiteral(source);
+            let other = ScalarTerm::IeeeFloatLiteral(other);
+            let comparison = |kind, left: ScalarTerm| {
+                let mut left = left;
+                let mut right = other.clone();
+                if left > right {
+                    std::mem::swap(&mut left, &mut right);
+                }
+                Proposition::ScalarIeeeFloatComparison {
+                    kind,
+                    format,
+                    left,
+                    right,
+                }
+            };
+            let equation = Proposition::DeclarationIdentity(
+                ClauseIdentity::float_projection_equality(x.clone(), source.clone()).unwrap(),
+            );
+            let make_proof = |conclusion| ProofNode {
+                conclusion,
+                rule: ProofRule::ValueEqualityTransport {
+                    premise: Arc::new(ProofNode {
+                        conclusion: Proposition::Truth,
+                        rule: ProofRule::Primitive(PrimitiveJudgment::Truth),
+                    }),
+                    equalities: vec![Arc::new(ProofNode {
+                        conclusion: equation.clone(),
+                        rule: ProofRule::SemanticAxiom { index: 0 },
+                    })],
+                },
+            };
+            let goal = comparison(kind, x.clone());
+            let proof = make_proof(goal.clone());
+            let axioms = std::slice::from_ref(&equation);
+            let accepted = accept_certificate(&context, &goal, &[], axioms, &proof).unwrap();
+            assert!(matches!(
+                accepted.mathematical_core,
+                MathematicalCoreDecision::Judged(_)
+            ));
+            assert!(accept_certificate(&context, &goal, &[], &[], &proof).is_err());
+            for wrong in [
+                comparison(kind.negated(), x.clone()),
+                Proposition::Equal(x.clone(), source.clone()),
+            ] {
+                assert!(
+                    accept_certificate(&context, &wrong, &[], axioms, &make_proof(wrong.clone()))
+                        .is_err()
+                );
+            }
+        }
+    }
+}
