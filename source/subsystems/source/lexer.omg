@@ -1050,30 +1050,18 @@ requires len >= 2, len <= 10, start < 1000000000, start + 2 <= src.length, start
     }
 }
 
-machine tbl_get(tbl: @[u8; 128], b: u8) -> u8 terminates? {
-    let i: u64 = b as u64;
-    transition i < 128 {
-        true -> rd(tbl, i),
-        _ -> 8
-    }
-    machine rd(tbl: @[u8; 128], i: u64) -> u8
-    requires i < 128 terminates? {
-        tbl[i]
-    }
-}
-
 // --- Entry point ---
 
 public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminates? {
     reset_tokens(ts);
-    // Classify ASCII with a fixed 128-byte table. Bytes outside it are invalid.
+    // Each byte indexes its class directly. Bytes 128 through 255 have class 8.
     //   0 = ident start (a-z, A-Z, _), 1 = digit (0-9)  [so <= 1 iff ident_cont!]
     //   2 = space (' '), 3 = other ws (\t, \n, \r), 4 = '"', 5 = '\'', 6 = '/', 7 = multi-char punct, 8 = invalid
     //   >= 40 = unconditional single-char TOK_* constant directly.
-    let tbl: [u8; 128] = "\x08\x08\x08\x08\x08\x08\x08\x08\x08\x03\x03\x08\x08\x03\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x02\x07\x04\x41\x40\x07\x07\x05\x2a\x2b\x07\x07\x30\x07\x07\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x07\x2e\x07\x07\x07\x42\x32\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x2c\x08\x2d\x3f\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x28\x07\x29\x3e\x08";
+    let tbl: [u8; 256] = "\x08\x08\x08\x08\x08\x08\x08\x08\x08\x03\x03\x08\x08\x03\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x02\x07\x04\x41\x40\x07\x07\x05\x2a\x2b\x07\x07\x30\x07\x07\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x07\x2e\x07\x07\x07\x42\x32\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x2c\x08\x2d\x3f\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x28\x07\x29\x3e\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08";
     transition { _ -> next_tok(src, 0, ts, @tbl) }
 
-    machine next_tok(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool terminates? {
+    machine next_tok(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool terminates? {
         transition idx < src.length {
             true -> dispatch(src, idx, ts, tbl),
             _ -> finish_ok(ts)
@@ -1091,10 +1079,10 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
         false
     }
 
-    machine dispatch(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine dispatch(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires idx < src.length terminates? {
         let b: u8 = src[idx];
-        let cls: u8 = tbl_get(tbl, b);
+        let cls: u8 = tbl[b as u64];
         let kind: u16 = cls as u16;
         transition {
             cls == 2 -> skip_ws_after(src, idx + 1, ts, tbl),
@@ -1110,7 +1098,7 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
         }
     }
 
-    machine skip_ws_after(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine skip_ws_after(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires idx <= src.length terminates? {
         transition idx < src.length {
             true -> skip_ws_step(src, idx, ts, tbl),
@@ -1118,7 +1106,7 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
         }
     }
 
-    machine skip_ws_step(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine skip_ws_step(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires idx < src.length terminates? {
         let b: u8 = src[idx];
         transition {
@@ -1128,7 +1116,7 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
         }
     }
 
-    machine start_ident(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine start_ident(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires idx < src.length terminates? {
         transition idx + 1 < src.length {
             true -> check_ident(src, idx, idx + 1, ts, tbl),
@@ -1136,7 +1124,7 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
         }
     }
 
-    machine start_int(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine start_int(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires idx < src.length terminates? {
         transition idx + 1 < src.length {
             true -> check_int(src, idx, idx + 1, ts, tbl),
@@ -1146,40 +1134,40 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
 
     // --- Identifiers & keywords ---
 
-    machine check_ident(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine check_ident(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires start < idx, idx < src.length terminates? {
         transition idx < 1000000000 && idx + 4 <= src.length {
             true -> check_ident_4(src, start, idx, ts, tbl),
             _ -> check_ident_1(src, start, idx, ts, tbl)
         }
     }
-    machine check_ident_4(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine check_ident_4(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires start < idx, idx < 1000000000, idx + 4 <= src.length terminates? {
         let c0: u8 = src[idx];
         let c1: u8 = src[idx + 1];
         let c2: u8 = src[idx + 2];
         let c3: u8 = src[idx + 3];
         transition {
-            tbl_get(tbl, c0) > 1 -> emit_ident(src, start, idx, ts, tbl),
-            tbl_get(tbl, c1) > 1 -> emit_ident(src, start, idx + 1, ts, tbl),
-            tbl_get(tbl, c2) > 1 -> emit_ident(src, start, idx + 2, ts, tbl),
-            tbl_get(tbl, c3) > 1 -> emit_ident(src, start, idx + 3, ts, tbl),
+            tbl[c0 as u64] > 1 -> emit_ident(src, start, idx, ts, tbl),
+            tbl[c1 as u64] > 1 -> emit_ident(src, start, idx + 1, ts, tbl),
+            tbl[c2 as u64] > 1 -> emit_ident(src, start, idx + 2, ts, tbl),
+            tbl[c3 as u64] > 1 -> emit_ident(src, start, idx + 3, ts, tbl),
             idx + 4 < 1000000000 && idx + 8 <= src.length -> check_ident_4(src, start, idx + 4, ts, tbl),
             idx + 4 < src.length -> check_ident_1(src, start, idx + 4, ts, tbl),
             _ -> emit_ident(src, start, idx + 4, ts, tbl)
         }
     }
-    machine check_ident_1(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine check_ident_1(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires start < idx, idx < src.length terminates? {
         let c: u8 = src[idx];
-        let ok: bool = tbl_get(tbl, c) <= 1;
+        let ok: bool = tbl[c as u64] <= 1;
         transition {
             ok && idx + 1 < src.length -> check_ident_1(src, start, idx + 1, ts, tbl),
             ok -> emit_ident(src, start, idx + 1, ts, tbl),
             _ -> emit_ident(src, start, idx, ts, tbl)
         }
     }
-    machine push_and_go(src: @[u8], start: u64, end: u64, kind: u16, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine push_and_go(src: @[u8], start: u64, end: u64, kind: u16, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires start <= end, end <= src.length terminates? {
         let count: u64 = ts.count;
         transition count < 4095 {
@@ -1187,7 +1175,7 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
             _ -> fail_at(ts, start)
         }
     }
-    machine do_push_go(src: @[u8], start: u64, end: u64, kind: u16, next: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine do_push_go(src: @[u8], start: u64, end: u64, kind: u16, next: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires next < 4096, start <= end, end <= src.length terminates? {
         // Write fields directly to avoid a stack-temp Token literal whose 2-byte `kind`
         // store followed by an 8-byte qword reload triggers a Zen 4 STLF stall per token.
@@ -1201,7 +1189,7 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
         }
     }
 
-    machine emit_ident(src: @[u8], start: u64, end: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine emit_ident(src: @[u8], start: u64, end: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires start < end, end <= src.length terminates? {
         let len: u64 = end - start;
         let b0: u8 = src[start];
@@ -1214,42 +1202,42 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
 
     // --- Lifetime identifiers ('a, 'buf) ---
 
-    machine scan_tick_start(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine scan_tick_start(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires start <= idx, idx <= src.length terminates? {
         transition idx < src.length {
             true -> check_tick_first(src, start, idx, ts, tbl),
             _ -> fail_at(ts, start)
         }
     }
-    machine check_tick_first(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine check_tick_first(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires start <= idx, idx < src.length terminates? {
-        let tb: u8 = src[idx]; transition tbl_get(tbl, tb) == 0 {
+        let tb: u8 = src[idx]; transition tbl[tb as u64] == 0 {
             true -> scan_tick_cont(src, start, idx + 1, ts, tbl),
             _ -> fail_at(ts, start)
         }
     }
-    machine scan_tick_cont(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine scan_tick_cont(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires start <= idx, idx <= src.length terminates? {
         transition idx < src.length {
             true -> check_tick_cont(src, start, idx, ts, tbl),
             _ -> emit_tick(src, start, idx, ts, tbl)
         }
     }
-    machine check_tick_cont(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine check_tick_cont(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires start <= idx, idx < src.length terminates? {
-        let tb: u8 = src[idx]; transition tbl_get(tbl, tb) <= 1 {
+        let tb: u8 = src[idx]; transition tbl[tb as u64] <= 1 {
             true -> scan_tick_cont(src, start, idx + 1, ts, tbl),
             _ -> emit_tick(src, start, idx, ts, tbl)
         }
     }
-    machine emit_tick(src: @[u8], start: u64, end: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine emit_tick(src: @[u8], start: u64, end: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires start <= end, end <= src.length terminates? {
         push_and_go(src, start, end, TOK_TICK_IDENT, ts, tbl)
     }
 
     // --- Integer & IEEE 754 Float literals ---
 
-    machine check_int(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine check_int(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires start <= idx, idx < src.length terminates? {
         let c: u8 = src[idx];
         transition {
@@ -1258,22 +1246,22 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
             c == 46 && !is_non_decimal_prefix(src, start, idx) && idx + 1 < src.length && is_digit(src[idx + 1]) -> check_float_frac(src, start, idx + 1, ts, tbl),
             (c == 101 || c == 69) && !is_non_decimal_prefix(src, start, idx) && idx + 1 < src.length && (src[idx + 1] == 43 || src[idx + 1] == 45) -> check_float_exp_start(src, start, idx + 2, ts, tbl),
             (c == 101 || c == 69) && !is_non_decimal_prefix(src, start, idx) -> check_float_exp_start(src, start, idx + 1, ts, tbl),
-            tbl_get(tbl, c) == 0 && idx + 1 < src.length -> check_int(src, start, idx + 1, ts, tbl),
-            tbl_get(tbl, c) == 0 -> emit_int_or_flt(src, start, idx + 1, ts, tbl),
+            tbl[c as u64] == 0 && idx + 1 < src.length -> check_int(src, start, idx + 1, ts, tbl),
+            tbl[c as u64] == 0 -> emit_int_or_flt(src, start, idx + 1, ts, tbl),
             _ -> emit_int_or_flt(src, start, idx, ts, tbl)
         }
     }
-    machine check_float_frac(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine check_float_frac(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires start <= idx, idx <= src.length terminates? {
         transition idx < src.length {
             true -> step_ff(src, start, idx, ts, tbl),
             _ -> emit_float(src, start, idx, ts, tbl)
         }
     }
-    machine step_ff(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine step_ff(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires start <= idx, idx < src.length terminates? {
         let c: u8 = src[idx];
-        let is_ic: bool = tbl_get(tbl, c) <= 1;
+        let is_ic: bool = tbl[c as u64] <= 1;
         let exp_sign: bool = (c == 101 || c == 69) && idx + 1 < src.length && (src[idx + 1] == 43 || src[idx + 1] == 45);
         transition {
             c == 46 -> fail_at(ts, idx), // Reject multiple dots (e.g. `1.2.3`)
@@ -1283,23 +1271,23 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
             _ -> emit_float(src, start, idx, ts, tbl)
         }
     }
-    machine check_float_exp_start(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine check_float_exp_start(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires start <= idx, idx <= src.length terminates? {
         transition idx < src.length {
             true -> step_fe(src, start, idx, ts, tbl),
             _ -> emit_float(src, start, idx, ts, tbl)
         }
     }
-    machine step_fe(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine step_fe(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires start <= idx, idx < src.length terminates? {
         let c: u8 = src[idx];
         transition {
             c == 46 -> fail_at(ts, idx), // Reject `.` inside exponent
-            tbl_get(tbl, c) <= 1 -> check_float_exp_start(src, start, idx + 1, ts, tbl),
+            tbl[c as u64] <= 1 -> check_float_exp_start(src, start, idx + 1, ts, tbl),
             _ -> emit_float(src, start, idx, ts, tbl)
         }
     }
-    machine emit_float(src: @[u8], start: u64, end: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine emit_float(src: @[u8], start: u64, end: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires start <= end, end <= src.length terminates? {
         let len: u64 = end - start;
         transition validate_float_token(src, start, len) {
@@ -1307,7 +1295,7 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
             _ -> fail_at(ts, start)
         }
     }
-    machine emit_int_or_flt(src: @[u8], start: u64, end: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine emit_int_or_flt(src: @[u8], start: u64, end: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires start <= end, end <= src.length terminates? {
         let len: u64 = end - start;
         transition {
@@ -1319,14 +1307,14 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
 
     // --- String literals ---
 
-    machine scan_string(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine scan_string(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires start <= idx, idx <= src.length terminates? {
         transition idx < 1000000000 && idx + 16 <= src.length {
             true -> str_simd_loop(src, start, idx, ts, tbl),
             _ -> str_scalar(src, start, idx, ts, tbl)
         }
     }
-    machine str_simd_loop(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine str_simd_loop(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires start <= idx, idx < 1000000000, idx + 16 <= src.length terminates? {
         let s: @[u8] = @src[idx..idx + 16];
         let vc: [u8; 16] = [
@@ -1360,7 +1348,7 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
             _ -> str_scalar(src, start, idx + 16, ts, tbl)
         }
     }
-    machine str_simd_hit(src: @[u8], start: u64, idx: u64, mask: u32, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine str_simd_hit(src: @[u8], start: u64, idx: u64, mask: u32, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires start <= idx, idx < 1000000000, idx + 16 <= src.length terminates? {
         let off: u64 = ctz16(mask);
         transition off < 16 {
@@ -1368,21 +1356,21 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
             _ -> fail_at(ts, start)
         }
     }
-    machine str_simd_hit_ok(src: @[u8], start: u64, pos: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine str_simd_hit_ok(src: @[u8], start: u64, pos: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires start <= pos terminates? {
         transition pos < src.length {
             true -> check_str(src, start, pos, ts, tbl),
             _ -> fail_at(ts, start)
         }
     }
-    machine str_scalar(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine str_scalar(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires start <= idx, idx <= src.length terminates? {
         transition idx < src.length {
             true -> check_str(src, start, idx, ts, tbl),
             _ -> fail_at(ts, start)
         }
     }
-    machine check_str(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine check_str(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires start <= idx, idx < src.length terminates? {
         let b: u8 = src[idx];
         transition {
@@ -1392,7 +1380,7 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
             _ -> scan_string(src, start, idx + 1, ts, tbl)
         }
     }
-    machine skip_escape(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine skip_escape(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires start <= idx, idx <= src.length terminates? {
         transition idx < src.length {
             true -> check_escape_byte(src, start, idx, ts, tbl),
@@ -1401,7 +1389,7 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
     }
     // Closed Omega escape set: \", \\, \n, \r, \t, \0, and \xHH (2 hex digits).
     // Retired \u{...} and unknown escapes fail closed at the escape byte.
-    machine check_escape_byte(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine check_escape_byte(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires start <= idx, idx < src.length terminates? {
         let b: u8 = src[idx];
         transition {
@@ -1410,35 +1398,35 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
             _ -> fail_at(ts, idx)
         }
     }
-    machine check_hex_escape(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine check_hex_escape(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires start <= idx, idx < src.length terminates? {
         transition idx + 1 < src.length && idx + 2 < src.length {
             true -> check_hex_digits(src, start, idx, ts, tbl),
             _ -> fail_at(ts, idx)
         }
     }
-    machine check_hex_digits(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine check_hex_digits(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires start <= idx, idx < src.length, idx + 1 < src.length, idx + 2 < src.length terminates? {
         transition is_hex_digit(src[idx + 1]) && is_hex_digit(src[idx + 2]) {
             true -> scan_string(src, start, idx + 3, ts, tbl),
             _ -> fail_at(ts, idx)
         }
     }
-    machine emit_str(src: @[u8], start: u64, end: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine emit_str(src: @[u8], start: u64, end: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires start <= end, end <= src.length terminates? {
         push_and_go(src, start, end, TOK_STRING, ts, tbl)
     }
 
     // --- Comments & '/' ---
 
-    machine check_slash(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine check_slash(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires idx < src.length terminates? {
         transition idx + 1 < src.length {
             true -> slash_peek(src, idx, ts, tbl),
             _ -> emit_one(src, idx, TOK_SLASH, ts, tbl)
         }
     }
-    machine slash_peek(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine slash_peek(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires idx < src.length, idx + 1 < src.length terminates? {
         let n: u8 = src[idx + 1];
         transition {
@@ -1450,14 +1438,14 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
             _ -> emit_one(src, idx, TOK_SLASH, ts, tbl)
         }
     }
-    machine skip_line_comment(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine skip_line_comment(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires idx <= src.length terminates? {
         transition idx < 1000000000 && idx + 16 <= src.length {
             true -> line_simd_loop(src, idx, ts, tbl),
             _ -> line_scalar(src, idx, ts, tbl)
         }
     }
-    machine line_simd_loop(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine line_simd_loop(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires idx < 1000000000, idx + 16 <= src.length terminates? {
         let s: @[u8] = @src[idx..idx + 16];
         let vc: [u8; 16] = [
@@ -1476,26 +1464,26 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
             _ -> line_scalar(src, idx + 16, ts, tbl)
         }
     }
-    machine line_simd_hit(src: @[u8], idx: u64, mask: u32, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine line_simd_hit(src: @[u8], idx: u64, mask: u32, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires idx < 1000000000, idx + 16 <= src.length terminates? {
         let off: u64 = ctz16(mask) & 15;
         next_tok(src, idx + off + 1, ts, tbl)
     }
-    machine line_scalar(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine line_scalar(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires idx <= src.length terminates? {
         transition idx < src.length {
             true -> line_step(src, idx, ts, tbl),
             _ -> finish_ok(ts)
         }
     }
-    machine line_step(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine line_step(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires idx < src.length terminates? {
         transition src[idx] == 10 { // '\n'
             true -> next_tok(src, idx + 1, ts, tbl),
             _ -> line_scalar(src, idx + 1, ts, tbl)
         }
     }
-    machine skip_block_comment(src: @[u8], start: u64, idx: u64, depth: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine skip_block_comment(src: @[u8], start: u64, idx: u64, depth: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires idx <= src.length, depth > 0 terminates? {
         transition idx < src.length && idx + 1 < src.length {
             true -> block_step(src, start, idx, depth, ts, tbl),
@@ -1504,7 +1492,7 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
     }
     // Fail closed if nested block comment depth exceeds 64 rather than
     // silently ignoring a nested opener.
-    machine block_step(src: @[u8], start: u64, idx: u64, depth: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine block_step(src: @[u8], start: u64, idx: u64, depth: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires idx < src.length, idx + 1 < src.length, depth > 0 terminates? {
         let b0: u8 = src[idx];
         let b1: u8 = src[idx + 1];
@@ -1514,14 +1502,14 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
             _ -> skip_block_comment(src, start, idx + 1, depth, ts, tbl)
         }
     }
-    machine block_open(src: @[u8], start: u64, idx: u64, depth: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine block_open(src: @[u8], start: u64, idx: u64, depth: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires idx < src.length, idx + 1 < src.length, depth > 0 terminates? {
         transition depth < 64 {
             true -> skip_block_comment(src, start, idx + 2, depth + 1, ts, tbl),
             _ -> fail_at(ts, idx)
         }
     }
-    machine block_close(src: @[u8], start: u64, idx: u64, depth: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine block_close(src: @[u8], start: u64, idx: u64, depth: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires idx <= src.length terminates? {
         transition depth == 0 {
             true -> next_tok(src, idx, ts, tbl),
@@ -1531,20 +1519,20 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
 
     // --- Punctuation & multi-character operators ---
 
-    machine emit_one(src: @[u8], idx: u64, kind: u16, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine emit_one(src: @[u8], idx: u64, kind: u16, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires idx < src.length terminates? {
         push_and_go(src, idx, idx + 1, kind, ts, tbl)
     }
-    machine emit_two(src: @[u8], idx: u64, kind: u16, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine emit_two(src: @[u8], idx: u64, kind: u16, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires idx < src.length, idx + 1 < src.length terminates? {
         push_and_go(src, idx, idx + 2, kind, ts, tbl)
     }
-    machine emit_three(src: @[u8], idx: u64, kind: u16, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine emit_three(src: @[u8], idx: u64, kind: u16, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires idx < src.length, idx + 1 < src.length, idx + 2 < src.length terminates? {
         push_and_go(src, idx, idx + 3, kind, ts, tbl)
     }
 
-    machine scan_multi_punct(src: @[u8], idx: u64, b: u8, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine scan_multi_punct(src: @[u8], idx: u64, b: u8, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires idx < src.length terminates? {
         transition b {
             58  -> check_two(src, idx, 58, TOK_COLON2, TOK_COLON, ts, tbl), // ':' / '::'
@@ -1563,14 +1551,14 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
         }
     }
 
-    machine check_two(src: @[u8], idx: u64, second: u8, kind2: u16, kind1: u16, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine check_two(src: @[u8], idx: u64, second: u8, kind2: u16, kind1: u16, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires idx < src.length terminates? {
         transition idx + 1 < src.length {
             true -> check_two_byte(src, idx, second, kind2, kind1, ts, tbl),
             _ -> push_and_go(src, idx, idx + 1, kind1, ts, tbl)
         }
     }
-    machine check_two_byte(src: @[u8], idx: u64, second: u8, kind2: u16, kind1: u16, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine check_two_byte(src: @[u8], idx: u64, second: u8, kind2: u16, kind1: u16, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires idx < src.length, idx + 1 < src.length terminates? {
         transition src[idx + 1] == second {
             true -> push_and_go(src, idx, idx + 2, kind2, ts, tbl),
@@ -1578,7 +1566,7 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
         }
     }
 
-    machine policy_suf_b(src: @[u8], idx: u64, k_pct: u16, k_pipe: u16, k_bang: u16, k0: u16, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine policy_suf_b(src: @[u8], idx: u64, k_pct: u16, k_pipe: u16, k_bang: u16, k0: u16, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires idx < src.length, idx + 1 < src.length terminates? {
         let nb: u8 = src[idx + 1];
         transition nb {
@@ -1589,14 +1577,14 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
         }
     }
 
-    machine check_minus(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine check_minus(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires idx < src.length terminates? {
         transition idx + 1 < src.length {
             true -> minus_b(src, idx, ts, tbl),
             _ -> push_and_go(src, idx, idx + 1, TOK_MINUS, ts, tbl)
         }
     }
-    machine minus_b(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine minus_b(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires idx < src.length, idx + 1 < src.length terminates? {
         let nb: u8 = src[idx + 1];
         transition nb {
@@ -1608,14 +1596,14 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
         }
     }
 
-    machine check_shift_op(src: @[u8], idx: u64, s2: u8, k_eq: u16, k_sh: u16, k_pct: u16, k_pipe: u16, k_bang: u16, k0: u16, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine check_shift_op(src: @[u8], idx: u64, s2: u8, k_eq: u16, k_sh: u16, k_pct: u16, k_pipe: u16, k_bang: u16, k0: u16, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires idx < src.length terminates? {
         transition idx + 1 < src.length {
             true -> shift_b2(src, idx, s2, k_eq, k_sh, k_pct, k_pipe, k_bang, k0, ts, tbl),
             _ -> emit_one(src, idx, k0, ts, tbl)
         }
     }
-    machine shift_b2(src: @[u8], idx: u64, s2: u8, k_eq: u16, k_sh: u16, k_pct: u16, k_pipe: u16, k_bang: u16, k0: u16, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine shift_b2(src: @[u8], idx: u64, s2: u8, k_eq: u16, k_sh: u16, k_pct: u16, k_pipe: u16, k_bang: u16, k0: u16, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires idx < src.length, idx + 1 < src.length terminates? {
         let nb: u8 = src[idx + 1];
         transition {
@@ -1624,14 +1612,14 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
             _ -> emit_one(src, idx, k0, ts, tbl)
         }
     }
-    machine shift_b3(src: @[u8], idx: u64, k_sh: u16, k_pct: u16, k_pipe: u16, k_bang: u16, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine shift_b3(src: @[u8], idx: u64, k_sh: u16, k_pct: u16, k_pipe: u16, k_bang: u16, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires idx < src.length, idx + 1 < src.length terminates? {
         transition idx + 2 < src.length {
             true -> shift_b3_byte(src, idx, k_sh, k_pct, k_pipe, k_bang, ts, tbl),
             _ -> emit_two(src, idx, k_sh, ts, tbl)
         }
     }
-    machine shift_b3_byte(src: @[u8], idx: u64, k_sh: u16, k_pct: u16, k_pipe: u16, k_bang: u16, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine shift_b3_byte(src: @[u8], idx: u64, k_sh: u16, k_pct: u16, k_pipe: u16, k_bang: u16, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires idx < src.length, idx + 1 < src.length, idx + 2 < src.length terminates? {
         let nb: u8 = src[idx + 2];
         transition {
@@ -1642,28 +1630,28 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
         }
     }
 
-    machine check_dot(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine check_dot(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires idx < src.length terminates? {
         transition idx + 1 < src.length {
             true -> dot_second(src, idx, ts, tbl),
             _ -> emit_one(src, idx, TOK_DOT, ts, tbl)
         }
     }
-    machine dot_second(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine dot_second(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires idx < src.length, idx + 1 < src.length terminates? {
         transition src[idx + 1] == 46 { // '..'
             true -> dot_third(src, idx, ts, tbl),
             _ -> emit_one(src, idx, TOK_DOT, ts, tbl)
         }
     }
-    machine dot_third(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine dot_third(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires idx < src.length, idx + 1 < src.length terminates? {
         transition idx + 2 < src.length {
             true -> dot_third_byte(src, idx, ts, tbl),
             _ -> emit_two(src, idx, TOK_DOT2, ts, tbl)
         }
     }
-    machine dot_third_byte(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 128]) -> bool
+    machine dot_third_byte(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires idx < src.length, idx + 1 < src.length, idx + 2 < src.length terminates? {
         transition src[idx + 2] == 61 { // '..='
             true -> emit_three(src, idx, TOK_DOT2EQ, ts, tbl),
