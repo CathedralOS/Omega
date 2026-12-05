@@ -668,7 +668,7 @@ impl<'t> Program<'t> {
                     })
                     .is_some_and(|argument| {
                         matches!(self.typed.type_reference_table.type_reference(argument.reference),
-                            TypeReferenceNode::Named { symbol, .. }
+                            crate::source_state::types::TypeReferenceNode::Named { symbol, .. }
                                 if *symbol == target || mathematical_template == Some(*symbol))
                     })
         };
