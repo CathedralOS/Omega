@@ -88,7 +88,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 - **SAMPLE-SECTOR-SINGLE-FAMILY-B.** The original audit counted 225 failing samples in this sector. A session claimed this sector (single-family rows 33-45) on 2026-12-04.
   - 18 samples: "not supported yet: call qualified or receiver call". Families: `resource_representation` 18.
   - 18 samples: "not supported yet: parameter mutable binding of a shared reference". Families: `shared_byte_view_rebinding` 18.
-  - 18 samples: "this call has no visible declaration in its source scope: an unknown machine name is an error wherever it appears, in a statement that never executes ". Families: `may_write_computed_receiver` 18.
   - 18 samples: "type argument … has the wrong arity (expected N lifetime and N ordinary arguments, found N and N)". Families: `fixed_layout_byte_roundtrip` 18.
   - 16 samples: "exact arithmetic". Families: `data_where_standing` 13, `checked_dependency_reuse` 1, `bounded_exact_bareiss_step` 1, `build_member_selection` 1.
   - 17 samples: "the carrier does not satisfy admission requirement … of domain … at ([i32; N]): an ineligible carrier application is rejected, not an empty domain whi". Families: `compound_index_guard` 17.
