@@ -66,14 +66,14 @@ fn erased_shared_reference_names_the_scalar_at_the_call() {
 fn erased_shared_reference_fields_keep_their_identity_and_have_no_executable_lanes() {
     let source = "
         data Pair { left: i32; right: i32; }
-        machine keep(runtime: i32, proof [erased]: @Pair, tag [erased]: @i32) -> i32
+        machine keep(proof [erased]: @Pair, runtime: i32, tag [erased]: @i32) -> i32
         requires proof.left == 3
         requires proof.right == 7
         requires $tag == 9 { runtime }
         machine build_entry() {
             let pair: Pair = Pair { left: 3, right: 7 };
             let tag: i32 = 9;
-            _ = keep(41, @pair, @tag);
+            _ = keep(@pair, 41, @tag);
         }";
     let verdict = judge_build(source).unwrap();
     let RouteVerdict::Accepted(accepted) = verdict else {
@@ -111,11 +111,12 @@ fn erased_shared_reference_fields_keep_their_identity_and_have_no_executable_lan
     // The same authored locals and call without proof inputs have exactly
     // the same executable operation kinds in both caller and callee.
     let ordinary = source
-        .replace(", proof [erased]: @Pair, tag [erased]: @i32", "")
+        .replace("proof [erased]: @Pair, ", "")
+        .replace(", tag [erased]: @i32", "")
         .replace("requires proof.left == 3", "")
         .replace("requires proof.right == 7", "")
         .replace("requires $tag == 9", "")
-        .replace("41, @pair, @tag", "41");
+        .replace("@pair, 41, @tag", "41");
     let RouteVerdict::Accepted(ordinary) = judge_build(&ordinary).unwrap() else {
         panic!("the control with the same executable locals and call must check");
     };

@@ -682,7 +682,12 @@ impl Lowering<'_> {
         formal_values: &[Option<ValueId>],
         formals: &mut Formals,
     ) -> Checked<()> {
-        for &position in &signature.erased {
+        let positions =
+            crate::body::formal_positions(signature.parameters.len(), &signature.borrowed);
+        for (position, checked) in positions
+            .enumerate()
+            .filter(|(position, _)| signature.is_erased(*position))
+        {
             let ty = signature.parameters[position];
             let reference = signature.borrowed(position);
             let types = reference
@@ -690,14 +695,14 @@ impl Lowering<'_> {
                 .flat_map(|reference| reference.proof_fields.iter().map(|(_, ty)| *ty))
                 .chain(ty.scalar().filter(|_| reference.is_none()));
             let mut first = None;
-            for scalar in types {
+            for (scalar, checked_position) in types.zip(checked) {
                 let origin = match block {
                     Some(block) => ValueOrigin::BlockParameter {
                         block,
                         position: self.position(formals.scalars.len() + formals.erased.len())?,
                     },
                     None => ValueOrigin::MachineParameter {
-                        position: self.position(position)?,
+                        position: self.position(checked_position)?,
                     },
                 };
                 let value = self.value(scalar, origin);
@@ -733,7 +738,11 @@ impl Lowering<'_> {
     ) -> Checked<Formals> {
         let mut formals = Formals::default();
         let formal_values = signature.formal_values();
-        for (position, value_type) in signature.parameters.iter().enumerate() {
+        let positions =
+            crate::body::formal_positions(signature.parameters.len(), &signature.borrowed);
+        for ((position, value_type), checked) in
+            signature.parameters.iter().enumerate().zip(positions)
+        {
             if signature.is_erased(position) {
                 continue;
             }
@@ -807,7 +816,7 @@ impl Lowering<'_> {
                             position: self.position(formals.scalars.len())?,
                         },
                         None => ValueOrigin::MachineParameter {
-                            position: self.position(position)?,
+                            position: self.position(checked.start)?,
                         },
                     };
                     let value = self.tables.values.push(ValueRow {

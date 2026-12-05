@@ -400,6 +400,24 @@ impl Signature {
     }
 }
 
+/// The checker numbers every scalar observation of an erased reference as a
+/// separate formal. Structural and ordinary value inputs keep one position.
+pub(crate) fn formal_positions(
+    count: usize,
+    borrowed: &[Borrowed],
+) -> impl Iterator<Item = std::ops::Range<usize>> {
+    let mut references = borrowed.iter().peekable();
+    let mut next = 0;
+    (0..count).map(move |position| {
+        let width = references
+            .next_if(|reference| reference.position == position)
+            .map_or(1, |reference| reference.proof_fields.len().max(1));
+        let first = next;
+        next += width;
+        first..next
+    })
+}
+
 pub(crate) fn formal_reference_values(
     parameters: impl Iterator<Item = (ValueType, bool)> + Clone,
     borrowed: &[Borrowed],

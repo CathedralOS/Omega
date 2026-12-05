@@ -59,7 +59,7 @@ pub(crate) fn unproved(
                 .get(parameter)
                 .and_then(|row| match row.origin {
                     terminal_check_tables::values::ValueOrigin::MachineParameter { position } => {
-                        names.and_then(|names| names.formals.get(usize::try_from(position).ok()?))
+                        names.and_then(|names| names.formal_name(usize::try_from(position).ok()?))
                     }
                     _ => None,
                 });
@@ -905,7 +905,7 @@ pub(crate) fn counterexample(
             if matches!(kind, terminal_psi::BoundaryParameterKind::Structural) {
                 let formal = structural.next()?;
                 if formal.place == root {
-                    return names.formals.get(position).cloned();
+                    return names.formal_name(position).cloned();
                 }
             }
         }
@@ -931,7 +931,7 @@ pub(crate) fn counterexample(
                             if let Some(name) = names.and_then(|names| {
                                 usize::try_from(position)
                                     .ok()
-                                    .and_then(|p| names.formals.get(p))
+                                    .and_then(|p| names.formal_name(p))
                             }) {
                                 return name.clone();
                             }

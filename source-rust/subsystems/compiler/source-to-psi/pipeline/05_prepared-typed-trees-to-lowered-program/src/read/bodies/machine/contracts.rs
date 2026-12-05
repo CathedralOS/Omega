@@ -555,6 +555,17 @@ impl<'t> Program<'t> {
             self.template_bodies.push((id, body));
         }
         let names = MachineNames {
+            formal_sources: if borrowed
+                .iter()
+                .any(|reference| reference.proof_fields.len() > 1)
+            {
+                crate::body::formal_positions(parameters.len(), &borrowed)
+                    .enumerate()
+                    .flat_map(|(source, range)| range.map(move |_| source))
+                    .collect()
+            } else {
+                Vec::new()
+            },
             formals: formals
                 .iter()
                 .map(|formal| formal.name.as_str().to_owned())

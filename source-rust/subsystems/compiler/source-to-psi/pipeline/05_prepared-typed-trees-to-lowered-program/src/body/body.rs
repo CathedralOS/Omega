@@ -34,7 +34,7 @@ pub use signatures::{
     RuntimeMembershipSubject, Signature, Termination, formal_values,
 };
 pub(crate) use signatures::{
-    FormalValueShape, Signatures, formal_reference_values, formal_value_ids,
+    FormalValueShape, Signatures, formal_positions, formal_reference_values, formal_value_ids,
 };
 pub use statements::{ArmGuard, AssemblyGraphBlock, AssemblyGraphExit, Body, Statement, Target};
 
