@@ -1684,6 +1684,14 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         }
                     }
                 }
+                let may_diverge = match call.callee {
+                    TargetMachineCallable::Boundary(slot) => self
+                        .module
+                        .boundary_machine(slot)
+                        .is_none_or(|row| !row.unconditional_termination),
+                    TargetMachineCallable::Machine(_) => true,
+                };
+                return may_diverge;
             }
         }
         false
