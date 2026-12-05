@@ -1,0 +1,195 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="548" viewBox="0 0 900 548" role="img" aria-label="Omega Compiler and Runtime Benchmarks Dashboard">
+  <defs>
+    <clipPath id="bench-light-clip"><rect width="900" height="548" rx="8"/></clipPath>
+    <linearGradient id="bench-light-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f5efe3"/>
+      <stop offset="100%" stop-color="#e3d8c5"/>
+    </linearGradient>
+    <linearGradient id="bench-light-card" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fffdf7"/>
+      <stop offset="100%" stop-color="#f6efe0"/>
+    </linearGradient>
+    <linearGradient id="bench-light-gold-h" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#8c540a" stop-opacity="0"/>
+      <stop offset="18%" stop-color="#c98218" stop-opacity="0.78"/>
+      <stop offset="50%" stop-color="#e8a838" stop-opacity="0.98"/>
+      <stop offset="82%" stop-color="#c98218" stop-opacity="0.78"/>
+      <stop offset="100%" stop-color="#8c540a" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="bench-light-bar-gold" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#8c540a"/>
+      <stop offset="100%" stop-color="#e8a838"/>
+    </linearGradient>
+    <linearGradient id="bench-light-bar-r" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#1f6851"/>
+      <stop offset="100%" stop-color="#429e80"/>
+    </linearGradient>
+    <linearGradient id="bench-light-bar-or" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#4c3591"/>
+      <stop offset="100%" stop-color="#765cc4"/>
+    </linearGradient>
+    <linearGradient id="bench-light-bar-oe" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#994810"/>
+      <stop offset="100%" stop-color="#d9752b"/>
+    </linearGradient>
+    <linearGradient id="bench-light-bar-s2" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#1b3f7a"/>
+      <stop offset="100%" stop-color="#2f64b5"/>
+    </linearGradient>
+    <filter id="bench-light-shadow" x="-4%" y="-8%" width="108%" height="124%">
+      <feDropShadow dx="0" dy="1.8" stdDeviation="2.2" flood-color="#000000" flood-opacity="0.14"/>
+    </filter>
+  </defs>
+  <style>
+    .h { font-family: Georgia, 'Palatino Linotype', serif; font-weight: 600; }
+    .sans { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  </style>
+  <rect width="900" height="548" rx="8" fill="#e8dfd0"/>
+  <g clip-path="url(#bench-light-clip)">
+    <rect width="900" height="548" fill="url(#bench-light-bg)"/>
+    <rect x="0" y="0" width="900" height="66" fill="#fffdf7" opacity="0.35"/>
+    <text x="26" y="33" class="h" font-size="20" fill="#231b12">Compiler &amp; Runtime Benchmarks</text>
+    <text x="26" y="52" class="sans" font-size="10.5" font-weight="600" letter-spacing="0.6" fill="#82715b">COST (suite/v1) vs. PAYOFF (runtime/v1) · OVERWRITE-IN-PLACE SCORECARDS</text>
+    <rect x="532" y="17" width="344" height="28" rx="14" fill="#fffaf0" stroke="#c5b397" stroke-width="1"/>
+    <circle cx="547" cy="31" r="4" fill="#1a614a"/>
+    <text x="557" y="35" class="mono" font-size="10" font-weight="600" fill="#544533">macos_arm64 · Apple M4 Pro · 3568fb3 · 2026-12-05</text>
+    <rect x="24" y="65" width="852" height="1.5" fill="url(#bench-light-gold-h)"/>
+    <g filter="url(#bench-light-shadow)">
+      <rect x="24" y="78" width="162" height="84" rx="6" fill="url(#bench-light-card)" stroke="#cfc0a8" stroke-width="1.2"/>
+      <rect x="24" y="78" width="162" height="3" rx="1.5" fill="url(#bench-light-bar-r)"/>
+    </g>
+    <text x="36" y="102" class="mono" font-size="13" font-weight="700" fill="#231b12">R</text>
+    <rect x="122" y="89" width="54" height="16" rx="8" fill="#e2f3ec" stroke="#8ecbb5" stroke-width="0.8"/>
+    <text x="149" y="100" text-anchor="middle" class="sans" font-size="8.5" font-weight="700" letter-spacing="0.5" fill="#1a614a">LIVE</text>
+    <text x="36" y="120" class="sans" font-size="10.5" font-weight="600" fill="#544533">Omega in Rust</text>
+    <text x="36" y="138" class="mono" font-size="10" fill="#231b12">Cost 11/13</text>
+    <text x="36" y="152" class="mono" font-size="10" font-weight="600" fill="#9c5c0c">Payoff 6/6 · 62.5%</text>
+    <rect x="196" y="78" width="162" height="84" rx="6" fill="#eee6d7" stroke="#c5b59c" stroke-width="1" stroke-dasharray="4 3" opacity="0.88"/>
+    <text x="208" y="102" class="mono" font-size="13" font-weight="700" fill="#544533">O(R)</text>
+    <rect x="294" y="89" width="54" height="16" rx="8" fill="#fffaf0" stroke="#c5b59c" stroke-width="0.8"/>
+    <text x="321" y="100" text-anchor="middle" class="sans" font-size="8.5" font-weight="700" letter-spacing="0.5" fill="#82715b">PENDING</text>
+    <text x="208" y="120" class="sans" font-size="10.5" font-weight="600" fill="#82715b">Omega in [O(R)]</text>
+    <text x="208" y="140" class="sans" font-size="10" fill="#82715b">Stage-1 Cost proxy</text>
+    <text x="208" y="153" class="mono" font-size="9.5" fill="#82715b">awaiting measurement</text>
+    <rect x="368" y="78" width="162" height="84" rx="6" fill="#eee6d7" stroke="#c5b59c" stroke-width="1" stroke-dasharray="4 3" opacity="0.88"/>
+    <text x="380" y="102" class="mono" font-size="13" font-weight="700" fill="#544533">O(E)</text>
+    <rect x="466" y="89" width="54" height="16" rx="8" fill="#fffaf0" stroke="#c5b59c" stroke-width="0.8"/>
+    <text x="493" y="100" text-anchor="middle" class="sans" font-size="8.5" font-weight="700" letter-spacing="0.5" fill="#82715b">PENDING</text>
+    <text x="380" y="120" class="sans" font-size="10.5" font-weight="600" fill="#82715b">Omega in [O(E)]</text>
+    <text x="380" y="140" class="sans" font-size="10" fill="#82715b">Bootstrap Cost</text>
+    <text x="380" y="153" class="mono" font-size="9.5" fill="#82715b">awaiting measurement</text>
+    <rect x="540" y="78" width="162" height="84" rx="6" fill="#eee6d7" stroke="#c5b59c" stroke-width="1" stroke-dasharray="4 3" opacity="0.88"/>
+    <text x="552" y="102" class="mono" font-size="13" font-weight="700" fill="#544533">O(O(R))</text>
+    <rect x="638" y="89" width="54" height="16" rx="8" fill="#fffaf0" stroke="#c5b59c" stroke-width="0.8"/>
+    <text x="665" y="100" text-anchor="middle" class="sans" font-size="8.5" font-weight="700" letter-spacing="0.5" fill="#82715b">PENDING</text>
+    <text x="552" y="120" class="sans" font-size="10.5" font-weight="600" fill="#82715b">Stage 2 via Rust</text>
+    <text x="552" y="140" class="sans" font-size="10" fill="#82715b">Stage-2 preview</text>
+    <text x="552" y="153" class="mono" font-size="9.5" fill="#82715b">awaiting measurement</text>
+    <rect x="712" y="78" width="162" height="84" rx="6" fill="#eee6d7" stroke="#8c540a" stroke-width="1" stroke-dasharray="4 3" opacity="0.88"/>
+    <text x="724" y="102" class="mono" font-size="13" font-weight="700" fill="#c98218">O(O(E))</text>
+    <rect x="810" y="89" width="54" height="16" rx="8" fill="#fffaf0" stroke="#8c540a" stroke-width="0.8"/>
+    <text x="837" y="100" text-anchor="middle" class="sans" font-size="8.5" font-weight="700" letter-spacing="0.5" fill="#c98218">TARGET</text>
+    <text x="724" y="120" class="sans" font-size="10.5" font-weight="600" fill="#82715b">Stage 2 via Epsilon</text>
+    <text x="724" y="140" class="sans" font-size="10" fill="#82715b">Shipping target</text>
+    <text x="724" y="153" class="mono" font-size="9.5" fill="#82715b">awaiting measurement</text>
+    <g filter="url(#bench-light-shadow)">
+      <rect x="24" y="176" width="418" height="294" rx="7" fill="url(#bench-light-card)" stroke="#cfc0a8" stroke-width="1"/>
+    </g>
+    <text x="40" y="202" class="h" font-size="14.5" fill="#231b12">Cost — Compile Time</text>
+    <text x="40" y="218" class="sans" font-size="10" font-weight="600" fill="#82715b">suite/v1 --mode build · median wall (lower is better)</text>
+    <rect x="397" y="192" width="8" height="8" rx="2" fill="#429e80"/>
+    <text x="409" y="200" class="mono" font-size="10" font-weight="600" fill="#544533">R</text>
+    <line x1="40" y1="228" x2="426" y2="228" stroke="#dfd3be" stroke-width="1"/>
+    <line x1="200.0" y1="238" x2="200.0" y2="414" stroke="#dfd3be" stroke-width="1" stroke-dasharray="2 3"/>
+    <text x="200.0" y="426" text-anchor="middle" class="mono" font-size="8.5" fill="#82715b">1s</text>
+    <line x1="269.6" y1="238" x2="269.6" y2="414" stroke="#dfd3be" stroke-width="1" stroke-dasharray="2 3"/>
+    <text x="269.6" y="426" text-anchor="middle" class="mono" font-size="8.5" fill="#82715b">5s</text>
+    <line x1="330.0" y1="238" x2="330.0" y2="414" stroke="#dfd3be" stroke-width="1" stroke-dasharray="2 3"/>
+    <text x="330.0" y="426" text-anchor="middle" class="mono" font-size="8.5" fill="#82715b">15s</text>
+    <text x="40" y="256" class="mono" font-size="10.5" font-weight="600" fill="#231b12">floor</text>
+    <rect x="156" y="245" width="174" height="14" rx="3" fill="#ebe2d2"/>
+    <rect x="156" y="245" width="40.4" height="14" rx="3" fill="url(#bench-light-bar-r)"/>
+    <text x="426" y="254" text-anchor="end" class="mono" font-size="10.5" font-weight="700" fill="#231b12">890 ms</text>
+    <text x="426" y="265" text-anchor="end" class="mono" font-size="8.8" fill="#82715b">533 MiB</text>
+    <text x="40" y="292" class="mono" font-size="10.5" font-weight="600" fill="#231b12">compiler_snapshot</text>
+    <rect x="156" y="281" width="174" height="14" rx="3" fill="#ebe2d2"/>
+    <rect x="156" y="281" width="47.0" height="14" rx="3" fill="url(#bench-light-bar-r)"/>
+    <text x="426" y="290" text-anchor="end" class="mono" font-size="10.5" font-weight="700" fill="#231b12">1.10 s</text>
+    <text x="426" y="301" text-anchor="end" class="mono" font-size="8.8" fill="#82715b">642 MiB</text>
+    <text x="40" y="328" class="mono" font-size="10.5" font-weight="600" fill="#231b12">generics_heavy</text>
+    <rect x="156" y="317" width="174" height="14" rx="3" fill="#ebe2d2"/>
+    <rect x="156" y="317" width="47.7" height="14" rx="3" fill="url(#bench-light-bar-r)"/>
+    <text x="426" y="326" text-anchor="end" class="mono" font-size="10.5" font-weight="700" fill="#231b12">1.12 s</text>
+    <text x="426" y="337" text-anchor="end" class="mono" font-size="8.8" fill="#82715b">568 MiB</text>
+    <text x="40" y="364" class="mono" font-size="10.5" font-weight="600" fill="#231b12">numerical</text>
+    <rect x="156" y="353" width="174" height="14" rx="3" fill="#ebe2d2"/>
+    <rect x="156" y="353" width="117.6" height="14" rx="3" fill="url(#bench-light-bar-r)"/>
+    <text x="426" y="362" text-anchor="end" class="mono" font-size="10.5" font-weight="700" fill="#231b12">5.39 s</text>
+    <text x="426" y="373" text-anchor="end" class="mono" font-size="8.8" fill="#82715b">1.23 GiB</text>
+    <text x="40" y="400" class="mono" font-size="10.5" font-weight="600" fill="#231b12">filesystem</text>
+    <rect x="156" y="389" width="174" height="14" rx="3" fill="#ebe2d2"/>
+    <rect x="156" y="389" width="174.0" height="14" rx="3" fill="url(#bench-light-bar-r)"/>
+    <text x="426" y="398" text-anchor="end" class="mono" font-size="10.5" font-weight="700" fill="#231b12">14.55 s</text>
+    <text x="426" y="409" text-anchor="end" class="mono" font-size="8.8" fill="#82715b">2.15 GiB</text>
+    <rect x="40" y="440" width="386" height="20" rx="4" fill="#fae6e9" stroke="#dfa0aa" stroke-width="0.8"/>
+    <text x="50" y="453" class="sans" font-size="9.5" font-weight="600" fill="#9c2235">Checking failures (R): proof_heavy, codegen_heavy · log-compressed time axis</text>
+    <g filter="url(#bench-light-shadow)">
+      <rect x="458" y="176" width="418" height="294" rx="7" fill="url(#bench-light-card)" stroke="#cfc0a8" stroke-width="1"/>
+    </g>
+    <text x="474" y="202" class="h" font-size="14.5" fill="#231b12">Payoff — Generated Native Speed</text>
+    <text x="474" y="218" class="sans" font-size="10" font-weight="600" fill="#82715b">runtime/v1 · verified native/Psi agreement (higher is better)</text>
+    <line x1="474" y1="228" x2="860" y2="228" stroke="#dfd3be" stroke-width="1"/>
+    <rect x="474" y="238" width="386" height="80" rx="6" fill="#ebe2d2" stroke="#cfc0a8" stroke-width="1"/>
+    <text x="486" y="256" class="sans" font-size="10" font-weight="700" letter-spacing="0.5" fill="#544533">OMEGA-IN-OMEGA LEXER vs. RUST PSI 00</text>
+    <text x="848" y="258" text-anchor="end" class="mono" font-size="13.5" font-weight="700" fill="#9c5c0c">62.5% parity</text>
+    <text x="486" y="280" class="mono" font-size="10" font-weight="600" fill="#231b12">Omega (R)</text>
+    <rect x="562" y="270" width="144" height="12" rx="3" fill="#eee6d7"/>
+    <rect x="562" y="270" width="90.0" height="12" rx="3" fill="url(#bench-light-bar-gold)"/>
+    <text x="850" y="280" text-anchor="end" class="mono" font-size="9.5" font-weight="700" fill="#9c5c0c">157.1 MiB/s · 2.3M</text>
+    <text x="486" y="302" class="mono" font-size="10" font-weight="600" fill="#544533">Rust Psi 00</text>
+    <rect x="562" y="292" width="144" height="12" rx="3" fill="#eee6d7"/>
+    <rect x="562" y="292" width="144.0" height="12" rx="3" fill="url(#bench-light-bar-r)"/>
+    <text x="850" y="302" text-anchor="end" class="mono" font-size="9.5" font-weight="600" fill="#544533">251.3 MiB/s · 6.2M</text>
+    <text x="474" y="345" class="mono" font-size="10.5" font-weight="600" fill="#231b12">call_heavy</text>
+    <rect x="590" y="335" width="138" height="12" rx="3" fill="#ebe2d2"/>
+    <rect x="590" y="335" width="138.0" height="12" rx="3" fill="url(#bench-light-bar-gold)"/>
+    <text x="860" y="345" text-anchor="end" class="mono" font-size="10" font-weight="700" fill="#231b12">51.0 M/s · 100 ms</text>
+    <text x="474" y="373" class="mono" font-size="10.5" font-weight="600" fill="#231b12">simd</text>
+    <rect x="590" y="363" width="138" height="12" rx="3" fill="#ebe2d2"/>
+    <rect x="590" y="363" width="96.6" height="12" rx="3" fill="url(#bench-light-bar-gold)"/>
+    <text x="860" y="373" text-anchor="end" class="mono" font-size="10" font-weight="700" fill="#231b12">35.7 M/s · 287 ms</text>
+    <text x="474" y="401" class="mono" font-size="10.5" font-weight="600" fill="#231b12">aggregate_memory</text>
+    <rect x="590" y="391" width="138" height="12" rx="3" fill="#ebe2d2"/>
+    <rect x="590" y="391" width="74.4" height="12" rx="3" fill="url(#bench-light-bar-gold)"/>
+    <text x="860" y="401" text-anchor="end" class="mono" font-size="10" font-weight="700" fill="#231b12">27.5 M/s · 93 ms</text>
+    <text x="474" y="429" class="mono" font-size="10.5" font-weight="600" fill="#231b12">numerical</text>
+    <rect x="590" y="419" width="138" height="12" rx="3" fill="#ebe2d2"/>
+    <rect x="590" y="419" width="50.1" height="12" rx="3" fill="url(#bench-light-bar-gold)"/>
+    <text x="860" y="429" text-anchor="end" class="mono" font-size="10" font-weight="700" fill="#231b12">18.5 M/s · 345 ms</text>
+    <rect x="474" y="440" width="386" height="20" rx="4" fill="#e2f3ec" stroke="#8ecbb5" stroke-width="0.8"/>
+    <text x="484" y="453" class="sans" font-size="9.5" font-weight="600" fill="#1a614a">6/6 kernels PASS · native/Psi AGREE on all Omega binaries</text>
+    <rect x="24" y="484" width="852" height="46" rx="6" fill="#eee6d7" stroke="#cfc0a8" stroke-width="1"/>
+    <text x="38" y="511" class="sans" font-size="9.5" font-weight="700" letter-spacing="0.6" fill="#82715b">HOST MATRIX</text>
+    <rect x="122" y="493" width="119" height="28" rx="5" fill="#e2f3ec" stroke="#8ecbb5" stroke-width="1"/>
+    <circle cx="132" cy="507" r="3.2" fill="#1a614a"/>
+    <text x="140" y="506" class="mono" font-size="9.5" font-weight="700" fill="#1a614a">macos_arm64</text>
+    <text x="140" y="516" class="mono" font-size="8" fill="#82715b">3568fb3 · 1 rung</text>
+    <rect x="247" y="493" width="119" height="28" rx="5" fill="#fffaf0" stroke="#c5b59c" stroke-width="0.8" stroke-dasharray="3 2"/>
+    <text x="257" y="506" class="mono" font-size="9" fill="#82715b">linux_x86_64</text>
+    <text x="257" y="516" class="sans" font-size="8" fill="#82715b">pending</text>
+    <rect x="372" y="493" width="119" height="28" rx="5" fill="#fffaf0" stroke="#c5b59c" stroke-width="0.8" stroke-dasharray="3 2"/>
+    <text x="382" y="506" class="mono" font-size="9" fill="#82715b">linux_arm64</text>
+    <text x="382" y="516" class="sans" font-size="8" fill="#82715b">pending</text>
+    <rect x="497" y="493" width="119" height="28" rx="5" fill="#fffaf0" stroke="#c5b59c" stroke-width="0.8" stroke-dasharray="3 2"/>
+    <text x="507" y="506" class="mono" font-size="9" fill="#82715b">macos_x86_64</text>
+    <text x="507" y="516" class="sans" font-size="8" fill="#82715b">pending</text>
+    <rect x="622" y="493" width="119" height="28" rx="5" fill="#fffaf0" stroke="#c5b59c" stroke-width="0.8" stroke-dasharray="3 2"/>
+    <text x="632" y="506" class="mono" font-size="9" fill="#82715b">windows_x86_64</text>
+    <text x="632" y="516" class="sans" font-size="8" fill="#82715b">pending</text>
+    <rect x="747" y="493" width="119" height="28" rx="5" fill="#fffaf0" stroke="#c5b59c" stroke-width="0.8" stroke-dasharray="3 2"/>
+    <text x="757" y="506" class="mono" font-size="9" fill="#82715b">windows_arm64</text>
+    <text x="757" y="516" class="sans" font-size="8" fill="#82715b">pending</text>
+  </g>
+  <rect x="0.5" y="0.5" width="899" height="547" rx="7.5" fill="none" stroke="#b8a78e" stroke-width="1"/>
+</svg>

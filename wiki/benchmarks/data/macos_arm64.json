@@ -1,0 +1,43 @@
+{
+  "target": "macos_arm64",
+  "host": "Apple M4 Pro · 14 CPUs · 48 GiB",
+  "os": "macOS 27.0.1 (arm64)",
+  "revision": "3568fb396f8",
+  "date": "2026-12-05",
+  "rungs": [
+    {
+      "id": "R",
+      "label": "Omega in Rust",
+      "cost": {
+        "passed": 11,
+        "total": 13,
+        "workloads": [
+          { "name": "floor", "status": "PASS", "wall_ms": 889.7, "rss_mib": 533.4 },
+          { "name": "compiler_snapshot", "status": "PASS", "wall_ms": 1098.8, "rss_mib": 641.5 },
+          { "name": "generics_heavy", "status": "PASS", "wall_ms": 1122.2, "rss_mib": 567.5 },
+          { "name": "numerical", "status": "PASS", "wall_ms": 5394.0, "rss_mib": 1263.1 },
+          { "name": "filesystem", "status": "PASS", "wall_ms": 14550.5, "rss_mib": 2197.7 },
+          { "name": "proof_heavy", "status": "FAIL", "wall_ms": null, "rss_mib": null },
+          { "name": "codegen_heavy", "status": "FAIL", "wall_ms": null, "rss_mib": null }
+        ]
+      },
+      "payoff": {
+        "passed": 6,
+        "total": 6,
+        "lexer_parity": {
+          "omega_mibs": 157.1,
+          "rust_mibs": 251.3,
+          "omega_rss_mib": 2.3,
+          "rust_rss_mib": 6.2,
+          "verify": "AGREE"
+        },
+        "kernels": [
+          { "name": "call_heavy", "rate": 51.0, "unit": "M/s", "kernel_ms": 100.3, "verify": "AGREE" },
+          { "name": "simd", "rate": 35.7, "unit": "M/s", "kernel_ms": 286.8, "verify": "AGREE" },
+          { "name": "aggregate_memory", "rate": 27.5, "unit": "M/s", "kernel_ms": 93.0, "verify": "AGREE" },
+          { "name": "numerical", "rate": 18.5, "unit": "M/s", "kernel_ms": 344.9, "verify": "AGREE" }
+        ]
+      }
+    }
+  ]
+}

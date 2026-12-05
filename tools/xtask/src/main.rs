@@ -8,6 +8,7 @@
 //! - `cargo xtask check-rules [--base <rev>] [--title <title>] [--body-file <path>]`
 //! - `cargo xtask check-portable-services [--observe] [--list]`
 //! - `cargo xtask sample-gate [--filter <fragments>] [--facts]`
+//! - `cargo xtask bench-render [--check]`
 //! - `cargo xtask qualify --samples <paths> --output <new-directory> [--target <host>]`
 //! - `cargo xtask doctor [--json <path>]`
 //! - `cargo xtask claims <status|claim|release|note> [options]`
@@ -19,6 +20,7 @@
 //! - `cargo xtask vm <start|status|follow> <host> [<label>] ...`
 
 mod alpha_forge;
+mod bench_render;
 mod boundary;
 mod branch_cleanup;
 mod claims;
@@ -76,6 +78,7 @@ verification and gates:
   check-portable-services   Diff system's POSIX and Windows adapters for each portable call against a baseline
   sample-gate               Run differential native + Psi sample verification
   status-pack               Pack sample-gate JSON reports into the public /status/ snapshot
+  bench-render              Render dark/light README benchmark dashboard SVGs from wiki/benchmarks/data/*.json
   qualify                   Run exact sample selections with retained producer evidence
   measure-public-values     Measure and launch cold and edited Linux x86-64 filesystem builds
   rust-producer-omission    Audit declared bootstrap dependencies (developer-only)
@@ -113,6 +116,7 @@ fn main() -> ExitCode {
         "rust-producer-omission" => rust_producer_omission::run(&args),
         "sample-gate" => samples::run(&args),
         "status-pack" => status::run(&args),
+        "bench-render" => bench_render::run(&args),
         "qualify" => qualification::run(&args),
         "measure-public-values" => package_reuse_benchmark::run(&args),
         "doctor" => doctor::run(&args),
@@ -154,6 +158,7 @@ mod tests {
             "rust-producer-omission",
             "sample-gate",
             "status-pack",
+            "bench-render",
             "qualify",
             "measure-public-values",
             "doctor",
