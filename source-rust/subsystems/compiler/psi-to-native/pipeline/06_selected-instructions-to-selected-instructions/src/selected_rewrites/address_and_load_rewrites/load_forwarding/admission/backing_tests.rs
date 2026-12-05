@@ -2,27 +2,6 @@ use super::*;
 
 #[test]
 fn backing_write_cannot_be_disjoint_by_descriptor_identity_or_offset() {
-    let function = SelectedFunction {
-        contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
-            structural_block_parameters: Vec::new(),
-            machine: semantic_vocabulary::MachineId::new(1).unwrap(),
-            attachment: None,
-            provenance: target_vocabulary::TerminalPsiProvenance {
-                operations: vec![],
-                edges: vec![],
-            },
-            structural: None,
-            local_storage_slots: vec![],
-            outgoing_arguments: vec![],
-            calls: vec![],
-            normalized_foreign_calls: vec![],
-            memory_accesses: vec![],
-            boundary_settlements: vec![],
-            virtual_registers: vec![],
-        }),
-        entry_block: selected_instructions::SelectedBlockId(0),
-        blocks: vec![].into(),
-    };
     let forwarded = Forwarded {
         place: PlaceId::new(2).unwrap(),
         byte_offset: 0,
@@ -44,7 +23,7 @@ fn backing_write_cannot_be_disjoint_by_descriptor_identity_or_offset() {
             &forwarded,
             &access,
             &[],
-            &function,
+            &ForwardingIndex::default(),
             std::iter::once(&access)
         ));
         access.role = SelectedMemoryAccessRole::ReadBacking;
@@ -52,7 +31,7 @@ fn backing_write_cannot_be_disjoint_by_descriptor_identity_or_offset() {
             &forwarded,
             &access,
             &[],
-            &function,
+            &ForwardingIndex::default(),
             std::iter::once(&access)
         ));
     }
@@ -181,7 +160,8 @@ fn load_reuse_matches_identical_read_and_rejects_mismatched_place_or_offset() {
             &function.memory_accesses[0],
             &same,
             &function,
-            &environment
+            &environment,
+            &ForwardingIndex::default()
         ),
         Some(first_load_vreg)
     );
@@ -198,7 +178,8 @@ fn load_reuse_matches_identical_read_and_rejects_mismatched_place_or_offset() {
             &function.memory_accesses[0],
             &wrong_offset,
             &function,
-            &environment
+            &environment,
+            &ForwardingIndex::default()
         ),
         None
     );
@@ -215,7 +196,8 @@ fn load_reuse_matches_identical_read_and_rejects_mismatched_place_or_offset() {
             &function.memory_accesses[0],
             &wrong_place,
             &function,
-            &environment
+            &environment,
+            &ForwardingIndex::default()
         ),
         None
     );

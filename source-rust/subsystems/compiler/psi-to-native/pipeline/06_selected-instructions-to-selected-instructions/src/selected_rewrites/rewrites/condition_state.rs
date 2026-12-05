@@ -44,6 +44,13 @@ pub(crate) fn materialized_bits(
     if producers.next().is_some() {
         return Err(ConditionStateError::Producer);
     }
+    materialized_literal(producer, register)
+}
+
+pub(crate) fn materialized_literal(
+    producer: &SelectedInstruction,
+    register: VirtualRegisterId,
+) -> Result<u64, ConditionStateError> {
     let SelectedInstructionKind::MaterializeI64 { value } = producer.kind else {
         return Err(ConditionStateError::Producer);
     };

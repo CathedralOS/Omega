@@ -76,7 +76,7 @@ fn forwarding_budget_follows_the_load_in_a_large_program() {
                 block_index: 0,
                 position: CandidatePosition::Body(1),
             },
-            &PreAllocationAdmissionContext::new(
+            &mut PreAllocationAdmissionContext::new(
                 &env,
                 OptimizationWorkBudget::new(1, 1, steps, 1, 1).unwrap(),
             ),
@@ -267,7 +267,7 @@ fn forwarding_into_address_uses_strictly_decreases_the_scheduler_measure() {
                 block_index: 0,
                 position: CandidatePosition::Body(2),
             },
-            &PreAllocationAdmissionContext::new(
+            &mut PreAllocationAdmissionContext::new(
                 &env,
                 OptimizationWorkBudget::new(1, 1, 64_000_000, 1, 1).unwrap(),
             ),
