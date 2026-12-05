@@ -690,7 +690,7 @@ fn check_installed_interrupts_with_analyzer<
             LockOrderEdge<LockSubject>,
         >|
          -> Option<PrivateWaitFailure> {
-            let Some(work) = analyzer.summarize_machine(work_id, entry_mask) else {
+            let Some(mut work) = analyzer.summarize_machine(work_id, entry_mask) else {
                 let op = module
                     .machine(work_id)
                     .and_then(|m| m.operations().next())
@@ -703,7 +703,43 @@ fn check_installed_interrupts_with_analyzer<
                 });
             };
             if let Some(failure) = work.summary.unresolved_binding {
-                return Some(failure);
+                let enabled_by_handler = is_interrupt_work
+                    && !any_unsummarized_handler
+                    && work.summary.enables_interrupts
+                    && work.summary.acquires.is_empty()
+                    && work.summary.holds_on_return.is_empty()
+                    && work.summary.unknown_while_holding.is_none()
+                    && work.summary.unknown_call.is_none()
+                    && work.summary.nonformal_wait.is_none()
+                    && work.summary.opaque_boundary_call.is_none()
+                    && work.all_constraints.is_empty()
+                    && work.prepared_workers.is_empty()
+                    && !work.summary.prepares_workers
+                    && work
+                        .summary
+                        .interrupt_wait_subjects
+                        .as_ref()
+                        .is_some_and(|subjects| {
+                            !subjects.is_empty()
+                                && subjects.iter().all(|subject| {
+                                    subject.parameter == 0
+                                        && handler_summaries.iter().any(|handler| {
+                                            handler.protocol_events.iter().any(|ev| match ev {
+                                                ProtocolEvent::WriteSignal {
+                                                    subject: w, ..
+                                                }
+                                                | ProtocolEvent::MayResetSignal { subject: w } => {
+                                                    w == subject
+                                                }
+                                                _ => false,
+                                            })
+                                        })
+                                })
+                        });
+                if !enabled_by_handler {
+                    return Some(failure);
+                }
+                work.summary.unresolved_binding = None;
             }
             // Check local/formal self-reacquisition (`A < A`) inside interrupt
             // work or workers prepared inside it.

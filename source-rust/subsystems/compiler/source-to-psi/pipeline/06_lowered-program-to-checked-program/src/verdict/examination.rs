@@ -11,8 +11,8 @@ use super::accepted::accept_proof_callables;
 use super::affine::{check_affine, no_shared_analyses};
 use super::diagnostics::{
     ConflictingUse, ConsumptionSite, ObligationSource, Roster, UnestablishedUse,
-    UnprovedObligation, conflict_statement, exceeded_reach, fall_back_or_defect, source_of,
-    without_restated_clauses,
+    UnprovedObligation, conflict_statement, exceeded_reach, fall_back_or_defect, site_of,
+    source_of, without_restated_clauses,
 };
 use super::witnesses::Unsupported;
 use super::{AcceptedClosure, AppliedContracts, RouteVerdict};
@@ -569,13 +569,18 @@ pub(super) fn conclude(
             | ProgressFailure::CapacityExhausted => {
                 let sources =
                     terminal_check_tables::row(&elaboration.sources, machine, machine, at)?;
+                let site = site_of(sources, at)
+                    .or_else(|| site_of(sources, Construct::Machine))
+                    .unwrap_or(SourceOrigin::Unpositioned(
+                        terminal_check_tables::program::Unpositioned::SpanAbsent,
+                    ));
                 unproved.push(UnprovedObligation {
                     machine,
                     source: ObligationSource::SynchronizationProgress(failure.operation),
                     kind: ObligationKind::OperationSafety {
                         site: terminal_psi::ExecutionSite::Operation(failure.operation),
                     },
-                    site: source_of(sources, machine, at)?,
+                    site,
                     cause: UnprovedCause::NoDerivation,
                     detail: failure.cause.detail().into(),
                     statement: "cannot prove synchronization progress at this wait".into(),
