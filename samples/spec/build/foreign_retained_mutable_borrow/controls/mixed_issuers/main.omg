@@ -7,19 +7,7 @@ use {omega}/language/core/reflect/reflect.omg as reflect;
 public data ByteUnit {}
 public data Buffer [linear] dropped by drop_buffer { value: u64; }
 machine drop_buffer(buffer: Buffer) { let Buffer { value as _ } = move buffer; }
-public domain Buffer::Owned access |layout|::IssuedBy<|reflect|::callable(BufferRoots::grant)>;
-// Fresh `Owned` content enters only through this admitted provider, which the Build selects.
-public boundary trait BufferRoots {
-    machine grant(root: Buffer) -> Buffer
-    reaches none
-    ensures result in Buffer::Owned, result.value == root.value;
-}
-TestBufferRoots satisfies BufferRoots {
-    machine grant(root: Buffer) -> Buffer
-    reaches none
-    ensures result.value == root.value
-    { root }
-}
+public domain Buffer::Owned;
 machine Owned::content(buffer: @Buffer) -> |content|::CountedQuantity<ByteUnit>
 satisfies |content|::Content<Buffer, |content|::CountedQuantity<ByteUnit>>::project {
     |content|::CountedQuantity { magnitude: Nat::Succ { prev: Nat::Zero } }
@@ -33,6 +21,7 @@ satisfies |content|::Content<Pending<'source>, |content|::CountedQuantity<ByteUn
 public data Capacity [linear] { token: u64; }
 public domain Capacity::Available access |layout|::IssuedByAny<2, [|reflect|::callable(Writer::acquire), |reflect|::callable(Writer::complete)]>;
 public boundary trait Writer {
+    machine adopt(buffer: @mutable Buffer) reaches none ensures buffer in Buffer::Owned crashes? Trap;
     machine acquire() -> Capacity reaches none ensures result in Capacity::Available crashes? Trap;
     machine register<'source>(capacity: Capacity in Capacity::Available, buffer: @'source mutable Buffer in Buffer::Owned) -> Pending<'source>
     reaches none
@@ -62,8 +51,12 @@ data Main {}
 machine main(main: @mutable Main) reaches Reader, Writer crashes? Trap {
     let shared_capacity: SharedCapacity in SharedCapacity::Available = Reader::acquire() as +SharedCapacity::Available;
     let mutable_capacity: Capacity in Capacity::Available = Writer::acquire() as +Capacity::Available;
-    let shared_buffer: Buffer in Buffer::Owned = BufferRoots::grant(Buffer { value: 37 }) as +Buffer::Owned;
-    mutable mutable_buffer: Buffer in Buffer::Owned = BufferRoots::grant(Buffer { value: 37 }) as +Buffer::Owned;
+    mutable fresh_shared_buffer: Buffer = Buffer { value: 37 };
+    Writer::adopt(@mutable fresh_shared_buffer);
+    let shared_buffer: Buffer in Buffer::Owned = fresh_shared_buffer as +Buffer::Owned;
+    mutable fresh_mutable_buffer: Buffer = Buffer { value: 37 };
+    Writer::adopt(@mutable fresh_mutable_buffer);
+    mutable mutable_buffer: Buffer in Buffer::Owned = fresh_mutable_buffer as +Buffer::Owned;
     let original: u64 = mutable_buffer.value;
     let shared_pending: Pending = Reader::register(shared_capacity, @shared_buffer);
     let shared_forwarded: Pending in Pending::Retained = forward(shared_pending as +Pending::Retained);
