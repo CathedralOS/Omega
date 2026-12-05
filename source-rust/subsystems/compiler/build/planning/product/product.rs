@@ -401,7 +401,11 @@ impl<'a> ProductStage<'a> {
             .map(|consents| {
                 consents
                     .iter()
-                    .find(|consent| consent.target == profile)
+                    .find_map(|row| match row {
+                        Ok(consent) if consent.target == profile => Some(Ok(consent)),
+                        Err((target, errors)) if *target == profile => Some(Err(errors.clone())),
+                        _ => None,
+                    })
                     .ok_or_else(|| {
                         vec![
                             Diagnostic::error(format!(
@@ -412,7 +416,7 @@ impl<'a> ProductStage<'a> {
                                 diagnostics::BuildRefusalKind::ProductPlanningInvalid,
                             ),
                         ]
-                    })
+                    })?
             })
             .transpose()
     }

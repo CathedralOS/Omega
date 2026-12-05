@@ -881,20 +881,29 @@ fn open_products_with(
         // captured source without installing recorded trust approvals; runtime
         // consent is separate.
         let mut accepted_deployment = project.deployment_validator();
-        let decisions: Vec<_> = profiles
-            .iter()
-            .copied()
-            .map(|target| {
-                (
-                    target,
-                    accepted_deployment(target).map_err(|reason| {
-                        vec![Diagnostic::error(reason).with_refusal_kind(
-                            diagnostics::PackageRefusalKind::ProjectConfigurationInvalid,
-                        )]
-                    }),
-                )
-            })
-            .collect();
+        let mut decisions = Vec::with_capacity(profiles.len());
+        let mut policies = Vec::new();
+        for target in project.policy_targets() {
+            let decision = accepted_deployment(target)
+                .and_then(|accepted| {
+                    if let Some(deployment) = accepted {
+                        policies.push(Ok(deployment.root_permissions()?));
+                    }
+                    Ok(accepted)
+                })
+                .map_err(|reason| {
+                    vec![Diagnostic::error(reason).with_refusal_kind(
+                        diagnostics::PackageRefusalKind::ProjectConfigurationInvalid,
+                    )]
+                });
+            if let Err(errors) = &decision {
+                policies.push(Err((target, errors.clone())));
+            }
+            if profiles.contains(&target) {
+                decisions.push((target, decision));
+            }
+        }
+        let policies = Arc::from(policies);
         if let Some(started) = step {
             open_timings.add_completed(OPEN_RESOLVE_SOURCES, started.elapsed().as_micros());
         }
@@ -932,14 +941,6 @@ fn open_products_with(
                     };
                     // The same Build host can have different accepted bindings per section.
                     let mut dependencies = sources.deployment_products(&root, target);
-                    let consent = accepted
-                        .map(|policy| policy.root_permissions())
-                        .transpose()
-                        .map_err(|reason| {
-                            vec![Diagnostic::error(reason).with_refusal_kind(
-                                diagnostics::PackageRefusalKind::ProjectConfigurationInvalid,
-                            )]
-                        })?;
                     sources
                         .validate_dependencies(&root, target)
                         .map_err(|failure| error(failure.into()))?;
@@ -960,9 +961,10 @@ fn open_products_with(
                     let planned = planned
                         .with_dependency_timings(dependencies.take_timings())
                         .with_component_suppliers(dependencies.into_suppliers());
-                    Ok(Rc::new(match consent {
-                        Some(consent) => planned.with_runtime_consents(vec![consent]),
-                        None => planned,
+                    Ok(Rc::new(if accepted.is_some() {
+                        planned.with_runtime_consents(Arc::clone(&policies))
+                    } else {
+                        planned
                     }))
                 });
                 (target, product)

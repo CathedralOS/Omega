@@ -58,6 +58,14 @@ fn a_locked_product_verifies_the_bound_rows_at_their_own_targets() {
         "{message}"
     );
 
+    let missing_bound = verify("linux_arm64");
+    assert!(!missing_bound.status.success());
+    let message = String::from_utf8_lossy(&missing_bound.stderr);
+    assert!(
+        message.contains("no accepted runtime policy for linux_x86_64"),
+        "{message}"
+    );
+
     update(&["linux_arm64", "linux_x86_64"]);
     for target in ["linux_x86_64", "linux_arm64"] {
         let result = verify(target);
@@ -67,6 +75,24 @@ fn a_locked_product_verifies_the_bound_rows_at_their_own_targets() {
             String::from_utf8_lossy(&result.stderr)
         );
     }
+
+    // Only the first section (ARM64) has an obsolete compiler identity.
+    let lock = project.path().join("omega.lock");
+    let reviewed = std::fs::read_to_string(&lock).unwrap();
+    let (before, compilation) = reviewed.split_once("\ncompiler ").unwrap();
+    let (identity, after) = compilation.split_once('\n').unwrap();
+    std::fs::write(
+        &lock,
+        format!("{before}\ncompiler {}\n{after}", "f".repeat(identity.len())),
+    )
+    .unwrap();
+    let stale = verify("linux_x86_64");
+    assert!(!stale.status.success());
+    let message = String::from_utf8_lossy(&stale.stderr);
+    assert!(
+        message.contains("linux_arm64") && message.contains("compiler identity changed"),
+        "{message}"
+    );
 }
 
 #[test]
