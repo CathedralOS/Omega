@@ -144,7 +144,6 @@ fn publish_executable(
         program.clone().into(),
         profile,
         packages,
-        &[],
         ExecutionProduct::Native,
     )?;
     let published = product
@@ -169,7 +168,6 @@ pub(crate) fn prepare(
     program: psi_authorization::AdmittedTerminalArtifact,
     profile: TargetProfile,
     packages: Option<&ReviewedHostPackages>,
-    entry_memory: &[psi_entry_memory::PrivateEntryRamInitialization],
     requested: ExecutionProduct,
 ) -> Result<product_publication::CompletedProduct, SavedProgramError> {
     let target = NativeTarget {
@@ -192,11 +190,11 @@ pub(crate) fn prepare(
     let request = match requested {
         ExecutionProduct::Native => CompileRequest::Native {
             program,
-            entry_memory,
+            entry_memory: &[],
         },
         ExecutionProduct::Runtime => CompileRequest::Runtime {
             program,
-            entry_memory,
+            entry_memory: &[],
         },
     };
     let compiled = compiler::compile(request, Default::default())

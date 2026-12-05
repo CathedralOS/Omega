@@ -1282,7 +1282,7 @@ public machine psi_exec_resume_parked(
     }
 }
 
-// --- Bulk Byte-Slice Bridge & `--entry-ram` Seeding ---
+// --- Bulk byte-slice transfer and initial memory ---
 
 // Read `len` initialized bytes from a live extent at `off` into `dst[0..len]`.
 public machine psi_mem_read_bytes(
@@ -1356,7 +1356,7 @@ public machine psi_mem_write_bytes(
     }
 }
 
-// Allocate an `--entry-ram` root extent (`size` bytes, default >= 256) and seed `(pos, val & 0xFF)`.
+// Allocate an initial root extent (`size` bytes, default >= 256) and seed `(pos, val & 0xFF)`.
 public machine psi_mem_seed_entry_ram(
     mem: @mutable PsiMemArena,
     ram_size: u64,

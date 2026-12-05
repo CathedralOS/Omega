@@ -11,7 +11,7 @@ Layer 20 (M27 — Full Byte-Addressable Psi Interpreter, Host Services & Complet
   - G6: Host services `PsiHostEnv` (console ceilings, monotonic clock & wait budget, VFS readonly/readwrite & escape refusal, env, dynamic extent alloc/free, IEEE-754 f32/f64 FMA + 5-case Classify).
   - G7: `omega psi inspect` (`--machine`, `--artifact`, `--emit-observation-profile` / `--verify-observation-profile` `TerminalTraceV1` SHA-256 & row groups, retired `inspect-terminal` -> 64).
   - G8: `omega source parse` (0/1/2), `omega source rewrite` (explicit refusal 64), and `omega packages` (`install`/`update`/`audit`, retired flat commands -> 64, review gate).
-  - G9: Saved `.psi` trust & containment (`--trusted-artifact <hex64>`, `--max-psi-input-bytes`, `--max-psi-output-bytes`) & `omega run` batch runner (`results.tsv`/`termination.tsv`, `--entry-ram POS=HEX`, `--psi-work-budget`, `--keep`).
+  - G9: Saved `.psi` trust & containment (`--trusted-artifact <hex64>`, `--max-psi-input-bytes`, `--max-psi-output-bytes`) & `omega run` batch runner (`results.tsv`/`termination.tsv`, `--psi-work-budget`, `--keep`).
   - G10: Compile-control & Build-grant flags (`--floor-only`, `--verify`, `--timings`, `--report-file`, `--disable-optimization`, `--compare-tests`, `--allow Network/ProgramLaunch`, `--network-peer`, `--program*`) & exact `0/1/2/3/64` exit codes.
 
 Stack discipline: `PsiMemArena` (~20 KiB), `PsiHostEnv` (~11.5 KiB), and `CliArgv` (~2.2 KiB)
@@ -532,8 +532,7 @@ machine test_g8_source_and_packages(av: @mutable |cspec|::CliArgv) -> bool termi
 
 // --- G9: Saved `.psi` Trust/Containment & `omega run` Batch Case Runner ---
 
-machine test_g9_saved_psi_trust_and_batch_run(mem: @mutable |pmem|::PsiMemArena, av: @mutable |cspec|::CliArgv) -> bool terminates? {
-    |pmem|::reset_psi_mem_arena(mem);
+machine test_g9_saved_psi_trust_and_batch_run(av: @mutable |cspec|::CliArgv) -> bool terminates? {
     mutable pm: |psi|::PsiModule;
     mutable exec_st: |psi|::PsiExecState;
     mutable tsv: |cspec|::BatchTsvOut;
@@ -548,14 +547,12 @@ machine test_g9_saved_psi_trust_and_batch_run(mem: @mutable |pmem|::PsiMemArena,
     mutable hex64: [u8; 64];
     digest_to_hex64(expected_dig, @mutable hex64);
 
-    // Parse `omega run --trusted-artifact <hex64> --max-psi-input-bytes 32 --entry-ram 16=2A --psi-work-budget 500 --keep prog.psi`
+    // Parse `omega run --trusted-artifact <hex64> --max-psi-input-bytes 32 --psi-work-budget 500 --keep prog.psi`
     |cspec|::argv_reset(av);
     let c_run: [u8; 3]   = "run";
     let f_tr: [u8; 18]   = "--trusted-artifact";
     let f_mi: [u8; 21]   = "--max-psi-input-bytes";
     let v_32: [u8; 2]    = "32";
-    let f_ram: [u8; 11]  = "--entry-ram";
-    let v_ram: [u8; 5]   = "16=2A";
     let f_bud: [u8; 17]  = "--psi-work-budget";
     let v_500: [u8; 3]   = "500";
     let f_keep: [u8; 6]  = "--keep";
@@ -565,8 +562,6 @@ machine test_g9_saved_psi_trust_and_batch_run(mem: @mutable |pmem|::PsiMemArena,
     _ = |cspec|::argv_push(av, @hex64[..]);
     _ = |cspec|::argv_push(av, @f_mi[..]);
     _ = |cspec|::argv_push(av, @v_32[..]);
-    _ = |cspec|::argv_push(av, @f_ram[..]);
-    _ = |cspec|::argv_push(av, @v_ram[..]);
     _ = |cspec|::argv_push(av, @f_bud[..]);
     _ = |cspec|::argv_push(av, @v_500[..]);
     _ = |cspec|::argv_push(av, @f_keep[..]);
@@ -588,10 +583,8 @@ machine test_g9_saved_psi_trust_and_batch_run(mem: @mutable |pmem|::PsiMemArena,
     tight_plan.max_psi_input_bytes = 8;
     let sz_neg: u8 = |cspec|::cli_verify_saved_psi(@psi_payload[..], av, @tight_plan, @mutable got_dig);
 
-    // Positive batch run (2 cases) with `--entry-ram 16=2A` (0x2A = 42)
-    let b_ok: u8 = |cspec|::cli_run_psi_batch(@pm, @plan, 2, @mutable exec_st, mem, @mutable tsv);
-    mutable ram_byte: u64 = 0;
-    let ram_rd: u8 = |pmem|::psi_mem_load_u8(mem, 1, 16, @mutable ram_byte);
+    // Both batch cases run with the hosted entry contract.
+    let b_ok: u8 = |cspec|::cli_run_psi_batch(@pm, @plan, 2, @mutable exec_st, @mutable tsv);
 
     // Negative twin 3: `--psi-work-budget 0` rejected with EXIT_USAGE_ERROR (64)
     |cspec|::argv_reset(av);
@@ -602,13 +595,21 @@ machine test_g9_saved_psi_trust_and_batch_run(mem: @mutable |pmem|::PsiMemArena,
     mutable z_plan: |cspec|::SpecCliPlan;
     let neg_zbud: u8 = |cspec|::parse_spec_cli(av, @mutable z_plan);
 
+    // A standalone run has no caller-supplied entry storage.
+    |cspec|::argv_reset(av);
+    let retired_option: [u8; 11] = "--entry-ram";
+    let bytes: [u8; 5] = "16=2A";
+    _ = |cspec|::argv_push(av, @c_run[..]);
+    _ = |cspec|::argv_push(av, @retired_option[..]);
+    _ = |cspec|::argv_push(av, @bytes[..]);
+    _ = |cspec|::argv_push(av, @inp_f[..]);
+    let retired_option_status: u8 = |cspec|::parse_spec_cli(av, @mutable z_plan);
+
     p_rc == |cspec|::EXIT_COMPLETE && plan.has_trusted_artifact && plan.keep
-        && plan.has_entry_ram && plan.entry_ram_pos == 16 && plan.entry_ram_val == 42
         && tr_ok == |cspec|::EXIT_COMPLETE && tr_neg == |cspec|::EXIT_REJECT && sz_neg == |cspec|::EXIT_REJECT
         && b_ok == |cspec|::EXIT_COMPLETE && tsv.cases_run == 2 && tsv.cases_ok == 2
         && tsv.results_len > 10 && tsv.term_len > 12
-        && ram_rd == 0 && ram_byte == 42
-        && neg_zbud == |cspec|::EXIT_USAGE_ERROR
+        && neg_zbud == |cspec|::EXIT_USAGE_ERROR && retired_option_status == |cspec|::EXIT_USAGE_ERROR
 }
 
 // --- G10: Compile-Control, Build-Grant Flags & Exact `0/1/2/3/64` Exit Codes ---
@@ -733,16 +734,16 @@ public machine run_all_diag() -> u64 terminates? {
         transition test_g5_park_and_resume(mem) { true -> g6(mem, host, av), _ -> 5 }
     }
     machine g6(mem: @mutable |pmem|::PsiMemArena, host: @mutable |phost|::PsiHostEnv, av: @mutable |cspec|::CliArgv) -> u64 terminates? {
-        transition test_g6_host_services(mem, host) { true -> g7(mem, av), _ -> 6 }
+        transition test_g6_host_services(mem, host) { true -> g7(av), _ -> 6 }
     }
-    machine g7(mem: @mutable |pmem|::PsiMemArena, av: @mutable |cspec|::CliArgv) -> u64 terminates? {
-        transition test_g7_psi_inspect_and_profile(av) { true -> g8(mem, av), _ -> 7 }
+    machine g7(av: @mutable |cspec|::CliArgv) -> u64 terminates? {
+        transition test_g7_psi_inspect_and_profile(av) { true -> g8(av), _ -> 7 }
     }
-    machine g8(mem: @mutable |pmem|::PsiMemArena, av: @mutable |cspec|::CliArgv) -> u64 terminates? {
-        transition test_g8_source_and_packages(av) { true -> g9(mem, av), _ -> 8 }
+    machine g8(av: @mutable |cspec|::CliArgv) -> u64 terminates? {
+        transition test_g8_source_and_packages(av) { true -> g9(av), _ -> 8 }
     }
-    machine g9(mem: @mutable |pmem|::PsiMemArena, av: @mutable |cspec|::CliArgv) -> u64 terminates? {
-        transition test_g9_saved_psi_trust_and_batch_run(mem, av) { true -> g10(av), _ -> 9 }
+    machine g9(av: @mutable |cspec|::CliArgv) -> u64 terminates? {
+        transition test_g9_saved_psi_trust_and_batch_run(av) { true -> g10(av), _ -> 9 }
     }
     machine g10(av: @mutable |cspec|::CliArgv) -> u64 terminates? {
         transition test_g10_compile_control_and_grants(av) { true -> 0, _ -> 10 }
