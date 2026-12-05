@@ -614,7 +614,10 @@ pub(super) fn declared_callee_may_crash(
         matches!(
             block.terminator,
             Terminator::Crash { .. } | Terminator::InvokeNoNormal { .. }
-        )
+        ) || block
+            .operations
+            .iter()
+            .any(|op| matches!(op.kind, OperationKind::TrappingInteger { .. }))
     })
 }
 
