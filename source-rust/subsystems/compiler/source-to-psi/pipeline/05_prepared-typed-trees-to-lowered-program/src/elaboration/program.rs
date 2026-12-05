@@ -841,12 +841,19 @@ pub(super) fn lower_program_with_parallel<'source>(
                     .filter(|(machine, _)| *machine == lowered_id)
                     .map(|(_, row)| row.clone()),
             );
+            lowered.tables.restated_ensures.extend(
+                source
+                    .restated_ensures
+                    .iter()
+                    .filter(|(owner, ..)| *owner == lowered_id)
+                    .map(|&(_, written, unfolded)| (written, unfolded)),
+            );
             // A callee that was never lowered is never called here.
             lowered.tables.applied_operations.extend(
                 source
                     .applied_operations
                     .iter()
-                    .filter(|applied| applied.owner == lowered_id)
+                    .filter(|applied| applied.owner == lowered_id || applied.everywhere)
                     .filter_map(|applied| {
                         let callee = source.symbols.iter().find_map(|(id, symbol)| {
                             (*symbol == applied.realization).then_some(id)

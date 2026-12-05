@@ -3,7 +3,7 @@ use {omega}/language/core/foundation.omg as proof;
 
 data Representative [copy] { value: i32; }
 
-proposition equivalent(a: Representative, b: Representative) = |proof|::Identity::<Representative>(a, b);
+let equivalent(a: Representative, b: Representative): |proof|::Type<0> = |proof|::Identity::<Representative>(a, b);
 
 trait KeepsMere<C, R: C -> C -> |proof|::Type> {
     machine keep(a: C, b: C)

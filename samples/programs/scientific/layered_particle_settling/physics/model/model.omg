@@ -56,7 +56,7 @@ public machine terminal_velocity(density: f64, fluid: Layer) -> f64 {
         false -> linear(drive, fluid.drag)
     }
     machine linear(drive: f64, drag: f64) -> f64 { drive / drag }
-    machine bisect(drive: f64, drag: f64, lower: f64, upper: f64, remaining: u64) -> f64 {
+    machine bisect(drive: f64, drag: f64, lower: f64, upper: f64, remaining: u64) -> f64 terminates by remaining {
         let midpoint: f64 = (lower + upper) * 0.5;
         transition {
             remaining == 0 -> sign(drive, midpoint),

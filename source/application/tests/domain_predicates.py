@@ -81,6 +81,98 @@ def check(compilers, directory, entry, name, accepted,
             raise AssertionError(f"{name}, {compiler}: exit {result.returncode}\n{result.stdout}{result.stderr}")
 
 
+def executable_membership(compilers, samples, directory):
+    check(compilers, samples / "local", "main.omg", "branch carries its predicate", True)
+    mismatch = ("domain declared on another carrier", "domain classifies", "err=51, stage=lower")
+    check(compilers, samples / "invalid_local", "main.omg", "branch on the wrong carrier", False, mismatch)
+
+    # Both outcomes of the same machine must execute on their actual operand.
+    (directory / "build.omg").write_bytes((samples / "local" / "build.omg").read_bytes())
+    (directory / "limits.omg").write_text("domain u16::Small requires self <= 20;\n")
+    source = """use limits.omg;
+domain u16::Small requires self <= 10;
+data Mode [copy] { case On; case Off; }
+
+machine local(v: u16) -> bool { v in Small }
+machine arithmetic(v: u16) -> bool { v % 16u16 in u16::Small }
+machine imported(v: u16) -> bool { v in |limits|::u16::Small }
+machine on(v: Mode) -> bool { v in Mode::On }
+machine borrowed(v: @Mode) -> bool { v in Mode::On }
+
+machine main() crashes? Trap {
+    let a: Mode = Mode::On;
+    let b: Mode = Mode::Off;
+    transition local(10u16) && !local(11u16)
+        && arithmetic(26u16) && !arithmetic(27u16)
+        && imported(20u16) && !imported(21u16)
+        && on(a) && !on(b) && borrowed(@a) && !borrowed(@b) {
+        true -> ok(), _ -> bad()
+    }
+    machine ok() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"""
+    (directory / "main.omg").write_text(source)
+    for compiler in compilers:
+        result = subprocess.run(
+            [compiler, "run", "--target", "linux_x86_64", "build.omg"],
+            cwd=directory, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120,
+        )
+        if result.returncode:
+            raise AssertionError(f"executable membership, {compiler}: {result.returncode}\n{result.stdout}{result.stderr}")
+
+    # Isolate the executable carrier check from any machine contract diagnostics.
+    (directory / "main.omg").write_text(
+        SMALL + "machine fits(v: u8) -> bool { v in u16::Small } machine main() {}\n"
+    )
+    check(compilers, directory, "main.omg", "wrong carrier in executable expression", False, mismatch)
+
+    # An unrelated sum's tag can have the same ordinal. Only its own values have that tag.
+    for subject, diagnostic in (("u16", "value that is not a sum"), ("Left", "another type than its subject")):
+        (directory / "main.omg").write_text(
+            "data Left [copy] { case On; case Off; } data Right [copy] { case On; case Off; } "
+            f"machine on(v: {subject}) -> bool {{ v in Right::On }} machine main() {{}}\n"
+        )
+        check(compilers, directory, "main.omg", f"{subject} in an unrelated sum", False,
+              (diagnostic, "err=6, stage=lower"))
+
+
+def predicate_calls(compilers, directory):
+    for value, accepted in ((7, True), (11, False)):
+        (directory / "main.omg").write_text(
+            "machine inspect(x: u16) requires embed(x) <= embed(10u16) {} "
+            f"machine main() {{ inspect({value}u16); }}\n"
+        )
+        check(compilers, directory, "main.omg", f"embedded operand {value}", accepted)
+
+    definition = "machine small(value: u16) -> bool { value <= 10 }\n"
+    for value, accepted in ((7, True), (11, False)):
+        for condition, domain in (("small(x)", ""), ("x in Small", "domain u16::Small requires small(self);\n")):
+            (directory / "main.omg").write_text(
+                definition + domain + f"machine inspect(x: u16) requires {condition} {{}} "
+                f"machine main() {{ inspect({value}u16); }}\n"
+            )
+            check(compilers, directory, "main.omg", f"{condition} on {value}", accepted)
+
+    (directory / "limits.omg").write_text(
+        "const LIMIT: u16 = 10; "
+        "public machine fits(lo: u16, hi: u16) -> bool { lo <= hi && hi <= LIMIT }\n"
+    )
+    for low, high, accepted in ((2, 10, True), (10, 2, False), (2, 11, False)):
+        (directory / "main.omg").write_text(
+            "use limits.omg; const LIMIT: u16 = 20; "
+            "machine inspect(a: u16, b: u16) requires |limits|::fits(a, b) {} "
+            f"machine main() {{ inspect({low}u16, {high}u16); }}\n"
+        )
+        check(compilers, directory, "main.omg", f"scoped predicate ({low}, {high})", accepted)
+
+    (directory / "main.omg").write_text(
+        "use limits.omg; machine inspect(x: u16) requires |limits|::missing(x) {} machine main() {}\n"
+    )
+    check(compilers, directory, "main.omg", "unknown qualified predicate", False,
+          ("no visible declaration", "err=6, stage=lower"))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("rust", type=Path)
@@ -93,6 +185,9 @@ def main():
         directory = fixtures / tier / "record_copy_field_bounds"
         check(compilers, directory, "main.omg", f"{tier} record field overwrite", accepted)
     language = repository / "samples/spec/language"
+    with tempfile.TemporaryDirectory() as tmp:
+        executable_membership(compilers, language / "domain_carrier_identity", Path(tmp))
+        predicate_calls(compilers, Path(tmp))
     aliases = language / "alias_fact_transfer"
     for name, accepted in (("local", True), ("invalid_local", False)):
         check(compilers, aliases / name, "main.omg", name, accepted)

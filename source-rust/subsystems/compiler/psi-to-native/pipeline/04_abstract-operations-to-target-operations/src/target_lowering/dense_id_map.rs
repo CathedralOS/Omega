@@ -30,6 +30,10 @@ impl<Id, T> DenseIdMap<Id, T> {
     pub(crate) const fn is_empty(&self) -> bool {
         self.len == 0
     }
+
+    pub(crate) const fn len(&self) -> usize {
+        self.len
+    }
 }
 
 impl<Id: NumericId, T> DenseIdMap<Id, T> {
@@ -45,6 +49,12 @@ impl<Id: NumericId, T> DenseIdMap<Id, T> {
     pub(crate) fn get(&self, id: &Id) -> Option<&T> {
         let index = self.slot_index(*id)?;
         self.slots[index].as_ref()
+    }
+
+    #[inline]
+    pub(crate) fn get_mut(&mut self, id: &Id) -> Option<&mut T> {
+        let index = self.slot_index(*id)?;
+        self.slots[index].as_mut()
     }
 
     #[inline]
@@ -336,6 +346,26 @@ impl<Id: NumericId> DenseIdSet<Id> {
             *left &= *right;
         }
         self.trim();
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = Id> + '_ {
+        self.words
+            .iter()
+            .enumerate()
+            .flat_map(|(word_index, &bits)| {
+                let mut remaining = bits;
+                std::iter::from_fn(move || {
+                    while remaining != 0 {
+                        let bit = remaining.trailing_zeros() as usize;
+                        remaining &= remaining - 1;
+                        let raw = (word_index * 64 + bit) as u64;
+                        if let Some(id) = Id::new(raw) {
+                            return Some(id);
+                        }
+                    }
+                    None
+                })
+            })
     }
 }
 

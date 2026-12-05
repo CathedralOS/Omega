@@ -349,9 +349,9 @@ impl<'t> Program<'t> {
     /// Reuse the generated member's exact invocation bindings when advertising
     /// its public requirement. The two declarations have distinct binder IDs;
     /// their ordered, carrier-checked telescope supplies the correspondence.
-    /// Returns both the scalar clause values and the source type substitutions
-    /// so dependent types in the requirement's signature (`Prepared<Width>`)
-    /// resolve their bound `const`/value binders.
+    /// Returns both the scalar clause values and the complete source scope.
+    /// Applied clauses retain authored trait selections, so their relation
+    /// binders need the same arguments as dependent types (`Prepared<Width>`).
     pub(super) fn conformer_value_bindings(
         &self,
         id: MachineId,
@@ -364,11 +364,41 @@ impl<'t> Program<'t> {
             crate::source_state::types::TypeReferenceHandle,
         )>,
     )> {
+        let unserved = |what| refuse_at(id, Unserved::Machine(what));
+        let typed = self.typed;
+        let (declaring_trait, _) = self
+            .conformer_requirement(id, machine)?
+            .ok_or_else(|| unserved("member has no owning requirement"))?;
+        let receiver = match typed.lexical_conformance_scope(machine.symbol) {
+            Some((_, scope)) => scope,
+            None => {
+                let edges = typed.machine_trait_conformances(machine);
+                let Some([edge]) = edges.as_array() else {
+                    return Err(unserved("member lost its exact trait application"));
+                };
+                crate::source_state::trait_definition::AppliedTraitScope::from_machine_conformance(
+                    typed, machine, edge,
+                )
+                .ok_or_else(|| unserved("member lost its exact trait application"))?
+            }
+        };
+        let receiver = receiver
+            .declaring_scope(typed, declaring_trait)
+            .ok_or_else(|| unserved("member lost its declaring trait scope"))?;
+        let mut sources = typed
+            .trait_type_parameters(receiver.declaration)
+            .iter()
+            .map(|parameter| {
+                (
+                    parameter.symbol,
+                    receiver.parameter_argument(typed, parameter.symbol),
+                )
+            })
+            .collect::<Vec<_>>();
         let required = self.requirement_binders(id, requirement)?;
         if required.is_empty() {
-            return Ok((Vec::new(), Vec::new()));
+            return Ok((Vec::new(), sources));
         }
-        let unserved = |what| refuse_at(id, Unserved::Machine(what));
         let application = self
             .typed
             .machine_instantiation(machine.symbol)
@@ -398,7 +428,7 @@ impl<'t> Program<'t> {
             .typed
             .expression_table
             .static_machine_application_bindings(binding);
-        let mut sources = Vec::with_capacity(required.len());
+        sources.reserve(required.len());
         for (&(req_symbol, _), &(tpl_symbol, _)) in required.iter().zip(&binders) {
             if let Some(
                 crate::source_state::static_applications::StaticMachineBindingValue::Const(
@@ -552,6 +582,13 @@ impl<'t> Program<'t> {
                     requirement.name.as_str(),
                 ));
             };
+            if self
+                .typed
+                .static_record_schema(type_reference, requirement.symbol)
+                .is_some()
+            {
+                continue;
+            }
             if !self
                 .typed
                 .symbols

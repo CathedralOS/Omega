@@ -8,42 +8,51 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 data Main { study: |model|::Study; }
 
-machine number(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {
-    transition value < 0 { true -> negative(main, value), _ -> leading(main, value) }
-    machine negative(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) {
+machine write_digit(digit: i32) reaches |process_authority|::StandardOutput {
+    |console|::Console::write_byte(digit);
+}
+
+machine number(raw: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {
+    let value: i32 = raw as - |numeric_policy|::Wrapping;
+    transition value < 0 { true -> negative(raw), _ -> leading(value) }
+    machine negative(raw: i32 in |numeric_policy|::Wrapping) {
         |console|::Console::write("-");
-        transition { _ -> leading(main, 0-value) }
+        let flipped: i32 = (0 - raw) as - |numeric_policy|::Wrapping;
+        transition { _ -> leading(flipped) }
     }
-    machine leading(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) {
-        transition value >= 10000 { true -> ten_thousands(main, value), _ -> check_thousands(main, value) }
+    machine leading(value: i32) {
+        let w: i32 in |numeric_policy|::Wrapping = value as + |numeric_policy|::Wrapping;
+        let d4: i32 = (w / 10000 + 48) as - |numeric_policy|::Wrapping;
+        let d3: i32 = (w / 1000 % 10 + 48) as - |numeric_policy|::Wrapping;
+        let d2: i32 = (w / 100 % 10 + 48) as - |numeric_policy|::Wrapping;
+        let d1: i32 = (w / 10 % 10 + 48) as - |numeric_policy|::Wrapping;
+        let d0: i32 = (w % 10 + 48) as - |numeric_policy|::Wrapping;
+        transition {
+            value >= 10000 -> five(d4, d3, d2, d1, d0),
+            value >= 1000 -> four(d3, d2, d1, d0),
+            value >= 100 -> three(d2, d1, d0),
+            value >= 10 -> two(d1, d0),
+            _ -> one(d0)
+        }
     }
-    machine ten_thousands(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) {
-        |console|::Console::write_byte((value / 10000 + 48) as - |numeric_policy|::Wrapping);
-        transition { _ -> thousands(main, value) }
+    machine five(d4: i32, d3: i32, d2: i32, d1: i32, d0: i32) {
+        write_digit(d4); write_digit(d3); write_digit(d2); write_digit(d1); write_digit(d0);
+        |console|::Console::write_line("");
     }
-    machine check_thousands(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) {
-        transition value >= 1000 { true -> thousands(main, value), _ -> check_hundreds(main, value) }
+    machine four(d3: i32, d2: i32, d1: i32, d0: i32) {
+        write_digit(d3); write_digit(d2); write_digit(d1); write_digit(d0);
+        |console|::Console::write_line("");
     }
-    machine thousands(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) {
-        |console|::Console::write_byte((value / 1000 % 10 + 48) as - |numeric_policy|::Wrapping);
-        transition { _ -> hundreds(main, value) }
+    machine three(d2: i32, d1: i32, d0: i32) {
+        write_digit(d2); write_digit(d1); write_digit(d0);
+        |console|::Console::write_line("");
     }
-    machine check_hundreds(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) {
-        transition value >= 100 { true -> hundreds(main, value), _ -> check_tens(main, value) }
+    machine two(d1: i32, d0: i32) {
+        write_digit(d1); write_digit(d0);
+        |console|::Console::write_line("");
     }
-    machine hundreds(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) {
-        |console|::Console::write_byte((value / 100 % 10 + 48) as - |numeric_policy|::Wrapping);
-        transition { _ -> tens(main, value) }
-    }
-    machine check_tens(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) {
-        transition value >= 10 { true -> tens(main, value), _ -> ones(main, value) }
-    }
-    machine tens(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) {
-        |console|::Console::write_byte((value / 10 % 10 + 48) as - |numeric_policy|::Wrapping);
-        transition { _ -> ones(main, value) }
-    }
-    machine ones(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) {
-        |console|::Console::write_byte((value % 10 + 48) as - |numeric_policy|::Wrapping);
+    machine one(d0: i32) {
+        write_digit(d0);
         |console|::Console::write_line("");
     }
 }
@@ -129,46 +138,46 @@ machine main(main: @mutable Main) blocks? terminates? reaches |process_exit|::Pr
         |console|::Console::write_line("identifiable: parts=2 operators=2 repeats=2; df=1,1,1,4 total=7");
         |console|::Console::write("ss_part=");
         let part_sum_of_squares: i32 in |numeric_policy|::Wrapping = main.study.part;
-        number(main, part_sum_of_squares);
+        number(part_sum_of_squares);
         |console|::Console::write("ss_operator=");
         let operator_sum_of_squares: i32 in |numeric_policy|::Wrapping = main.study.operator_effect;
-        number(main, operator_sum_of_squares);
+        number(operator_sum_of_squares);
         |console|::Console::write("ss_interaction=");
         let interaction_sum_of_squares: i32 in |numeric_policy|::Wrapping = main.study.interaction;
-        number(main, interaction_sum_of_squares);
+        number(interaction_sum_of_squares);
         |console|::Console::write("ss_error=");
         let error_sum_of_squares: i32 in |numeric_policy|::Wrapping = main.study.error;
-        number(main, error_sum_of_squares);
+        number(error_sum_of_squares);
         |console|::Console::write("ss_total=");
         let total_sum_of_squares: i32 in |numeric_policy|::Wrapping = main.study.total;
-        number(main, total_sum_of_squares);
+        number(total_sum_of_squares);
         |console|::Console::write("ms_error=");
         let error_mean_square: i32 in |numeric_policy|::Wrapping = main.study.repeatability;
-        number(main, error_mean_square);
+        number(error_mean_square);
         |console|::Console::write("raw_part=");
         let raw_part_component: i32 in |numeric_policy|::Wrapping = main.study.part_variance;
-        number(main, raw_part_component);
+        number(raw_part_component);
         |console|::Console::write("raw_operator=");
         let raw_operator_component: i32 in |numeric_policy|::Wrapping = main.study.operator_variance;
-        number(main, raw_operator_component);
+        number(raw_operator_component);
         |console|::Console::write("raw_interaction=");
         let raw_interaction_component: i32 in |numeric_policy|::Wrapping = main.study.interaction_variance;
-        number(main, raw_interaction_component);
+        number(raw_interaction_component);
         |console|::Console::write("repeatability=");
         let repeatability_component: i32 in |numeric_policy|::Wrapping = main.study.repeatability;
-        number(main, repeatability_component);
+        number(repeatability_component);
         |console|::Console::write("part_variance=");
         let clamped_part_component: i32 in |numeric_policy|::Wrapping = |model|::nonnegative(main.study.part_variance);
-        number(main, clamped_part_component);
+        number(clamped_part_component);
         |console|::Console::write("operator_variance=");
         let clamped_operator_component: i32 in |numeric_policy|::Wrapping = |model|::nonnegative(main.study.operator_variance);
-        number(main, clamped_operator_component);
+        number(clamped_operator_component);
         |console|::Console::write("interaction_variance=");
         let clamped_interaction_component: i32 in |numeric_policy|::Wrapping = |model|::nonnegative(main.study.interaction_variance);
-        number(main, clamped_interaction_component);
+        number(clamped_interaction_component);
         |console|::Console::write("gauge_variance=");
         let gauge_component: i32 in |numeric_policy|::Wrapping = main.study.repeatability + clamped_operator_component + clamped_interaction_component;
-        number(main, gauge_component);
+        number(gauge_component);
         |console|::Console::write_line("interaction: retained; negative components clamped individually; no pooling");
         |process_exit|::ProcessExit::exit_process(0);
     }

@@ -1,0 +1,1460 @@
+/*
+We eliminate dead view-descriptor length loads and reuse repeated immutable
+view-descriptor word loads (`ptr` at offset 0 and `len` at offset 8) within
+each basic block.
+
+Every indexed slice read (`src[i]`) lowers with a companion `ByteSequenceLength`
+or `ElementViewLength` operation whose result is carried only as proof metadata
+on `ByteSequenceRead` / `ElementViewRead`, leaving an unused `Load64(+8)` when
+no runtime instruction reads the length. Likewise, consecutive indexed reads in
+the same block (such as 4-byte unrolled identifier scanning `src[idx..idx+4]` or
+multi-field slice element reads) each emit a fresh `Load64(+0)` to fetch the
+same immutable backing pointer from the 16-byte view descriptor.
+
+After `shared_parameters::drop_copies`, we run two linear passes over each
+selected function:
+1. Within-block descriptor word reuse: for any borrowed byte/element view
+   descriptor (`@[u8]`, `@[T]`, `@mutable [T]`), once a pure `Load64` reads
+   word 0 (`.ptr`) or word 8 (`.len`) into an SSA register, subsequent pure
+   `Load64`s of the same `(place, slot, offset)` in the same block reuse that
+   register until an instruction that could overwrite the descriptor or call
+   external code executes. Writes to backing elements (`WriteByteSequence`,
+   `WriteElementView`, `WriteIndexed*`) and stores to distinct places/slots do
+   not mutate the descriptor and do not invalidate cached descriptor words.
+2. Dead pure view-descriptor load cleanup: any `Load64` reading word 0 or 8 of
+   a borrowed view descriptor whose single result register has zero uses across
+   the function is removed together with its `ReadPlace` metadata and any
+   `CopyI64` that becomes unused as a result. `FrameAddress` instructions and
+   their `AddressLocal` evidence rows are left untouched for Stage 09
+   `established_views`.
+*/
+
+use register_model::RegisterOperandAccess;
+use selected_instructions::{
+    FrameStorageSlotId, LocalStorageSlotId, SelectedAddressBase, SelectedCaseDispatchSource,
+    SelectedCasePayloadTransport, SelectedFunction, SelectedInstruction, SelectedInstructionId,
+    SelectedInstructionKind, SelectedMemoryAccess, SelectedMemoryAccessRole,
+    SelectedStructuralTransport, SelectedValueTransport, VirtualRegisterId, VirtualRegisterOrigin,
+    terminator_instruction, terminator_instruction_mut, terminator_successors,
+    terminator_successors_mut,
+};
+use semantic_vocabulary::{PlaceId, StructuralPlaceKind};
+use terminal_psi::{ByteSequenceCarrier, StructuralTypeShape};
+
+pub(crate) fn cleanup(function: &mut SelectedFunction) {
+    let view_places = collect_borrowed_view_places(function);
+    if view_places.is_empty() {
+        return;
+    }
+
+    let inst_accesses = InstructionAccessIndex::new(function);
+    let mut usage = RegisterUsage::new(function);
+    let vreg_count = function.virtual_registers.len();
+
+    // 1. Within-block immutable view-descriptor word reuse.
+    let mut substitutions: Vec<Option<VirtualRegisterId>> = vec![None; vreg_count];
+    let mut any_substituted = false;
+
+    let entry_view_params: Vec<(VirtualRegisterId, PlaceId)> = function
+        .virtual_registers
+        .iter()
+        .filter_map(|vreg| match vreg.origin {
+            VirtualRegisterOrigin::StructuralParameter { place, .. }
+                if view_places.binary_search(&place).is_ok() =>
+            {
+                Some((vreg.id, place))
+            }
+            _ => None,
+        })
+        .collect();
+
+    let mut copy_root: Vec<Option<VirtualRegisterId>> = vec![None; vreg_count];
+    let mut copy_root_touched: Vec<usize> = Vec::new();
+    let mut base_view: Vec<Option<(PlaceId, Option<LocalStorageSlotId>)>> = vec![None; vreg_count];
+    let mut base_view_touched: Vec<usize> = Vec::new();
+    for &(reg, place) in &entry_view_params {
+        if let Some(slot) = base_view.get_mut(reg.0 as usize) {
+            *slot = Some((place, None));
+        }
+    }
+    let mut cached_words: Vec<(
+        (PlaceId, Option<LocalStorageSlotId>, u32),
+        VirtualRegisterId,
+    )> = Vec::new();
+
+    for block in &function.blocks {
+        cached_words.clear();
+
+        for inst in &block.instructions {
+            match inst.kind {
+                SelectedInstructionKind::CopyI64
+                    if inst.clobbers.is_empty()
+                        && inst.implicit_defs.is_empty()
+                        && inst.implicit_uses.is_empty()
+                        && inst.operands.len() == 2
+                        && inst.operands[0].access == RegisterOperandAccess::Use
+                        && inst.operands[1].access == RegisterOperandAccess::Def
+                        && inst.operands[0].fixed_view.is_none()
+                        && inst.operands[1].fixed_view.is_none() =>
+                {
+                    let src = inst.operands[0].virtual_register;
+                    let dst = inst.operands[1].virtual_register;
+                    if usage.is_ssa_value(src) && usage.is_ssa_value(dst) {
+                        let root = copy_root
+                            .get(src.0 as usize)
+                            .copied()
+                            .flatten()
+                            .unwrap_or(src);
+                        let dst_idx = dst.0 as usize;
+                        if dst_idx < copy_root.len() {
+                            if copy_root[dst_idx].is_none() {
+                                copy_root_touched.push(dst_idx);
+                            }
+                            copy_root[dst_idx] = Some(root);
+                        }
+                    }
+                    continue;
+                }
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset: 0,
+                } if inst.operands.len() == 1
+                    && inst.operands[0].access == RegisterOperandAccess::Def
+                    && inst.operands[0].fixed_view.is_none() =>
+                {
+                    let dst = inst.operands[0].virtual_register;
+                    if usage.is_ssa_value(dst)
+                        && let Some(place) = address_local_view_place(
+                            &function.memory_accesses,
+                            inst_accesses.of(inst.id),
+                            slot,
+                            &view_places,
+                        )
+                    {
+                        let dst_idx = dst.0 as usize;
+                        if dst_idx < base_view.len() {
+                            if base_view[dst_idx].is_none() {
+                                base_view_touched.push(dst_idx);
+                            }
+                            base_view[dst_idx] = Some((place, Some(slot)));
+                        }
+                    }
+                    continue;
+                }
+                SelectedInstructionKind::Load64 {
+                    byte_offset: offset @ (0 | 8),
+                } if inst.clobbers.is_empty()
+                    && inst.implicit_defs.is_empty()
+                    && inst.implicit_uses.is_empty()
+                    && inst.operands.len() == 2
+                    && inst.operands[0].access == RegisterOperandAccess::Use
+                    && inst.operands[1].access == RegisterOperandAccess::Def
+                    && inst.operands[0].fixed_view.is_none()
+                    && inst.operands[1].fixed_view.is_none() =>
+                {
+                    let base = inst.operands[0].virtual_register;
+                    let dst = inst.operands[1].virtual_register;
+                    if !is_entry_fixed(function, dst)
+                        && usage.is_ssa_value(dst)
+                        && !usage.has_tied_use(dst)
+                        && usage.uses_of(dst) > 0
+                    {
+                        let root = copy_root
+                            .get(base.0 as usize)
+                            .copied()
+                            .flatten()
+                            .unwrap_or(base);
+                        if let Some((place, slot_opt)) =
+                            base_view.get(root.0 as usize).copied().flatten()
+                            && is_pure_descriptor_read(
+                                &function.memory_accesses,
+                                inst_accesses.of(inst.id),
+                                place,
+                                offset,
+                            )
+                        {
+                            let key = (place, slot_opt, offset);
+                            if let Some(&(_, existing)) =
+                                cached_words.iter().find(|&&(k, _)| k == key)
+                                && same_register_class(function, existing, dst)
+                            {
+                                substitutions[dst.0 as usize] = Some(existing);
+                                any_substituted = true;
+                            } else if let Some((_, slot)) =
+                                cached_words.iter_mut().find(|(k, _)| *k == key)
+                            {
+                                *slot = dst;
+                            } else {
+                                cached_words.push((key, dst));
+                            }
+                        }
+                    }
+                    continue;
+                }
+                _ => {}
+            }
+
+            if !cached_words.is_empty() {
+                invalidate_cache_for_instruction(
+                    inst,
+                    &function.memory_accesses,
+                    inst_accesses.of(inst.id),
+                    &mut cached_words,
+                );
+            }
+        }
+
+        for idx in copy_root_touched.drain(..) {
+            copy_root[idx] = None;
+        }
+        for idx in base_view_touched.drain(..) {
+            base_view[idx] = None;
+        }
+    }
+
+    if any_substituted {
+        apply_substitutions(function, &substitutions);
+        usage = RegisterUsage::new(function);
+    }
+
+    // 2. Delete dead pure view-descriptor `Load64`s (offset 0 or 8) and any
+    //    `CopyI64` whose sole consumer was a deleted view-descriptor load.
+    let max_inst_id = function
+        .blocks
+        .iter()
+        .flat_map(|b| b.instructions.iter())
+        .map(|i| i.id.0 as usize + 1)
+        .max()
+        .unwrap_or(0);
+    let mut deleted = vec![false; max_inst_id];
+    let mut any_deleted = false;
+    let mut freed_by_view_load = vec![false; vreg_count];
+    let mut freed_touched: Vec<usize> = Vec::new();
+
+    for block in &function.blocks {
+        for inst in block.instructions.iter().rev() {
+            if !inst.clobbers.is_empty()
+                || !inst.implicit_defs.is_empty()
+                || !inst.implicit_uses.is_empty()
+            {
+                continue;
+            }
+            let Some(def_reg) = single_unpinned_def(inst) else {
+                continue;
+            };
+            if is_entry_fixed(function, def_reg) || usage.uses_of(def_reg) != 0 {
+                continue;
+            }
+            let can_delete = match inst.kind {
+                SelectedInstructionKind::Load64 {
+                    byte_offset: offset @ (0 | 8),
+                } => is_any_view_descriptor_read(
+                    &function.memory_accesses,
+                    inst_accesses.of(inst.id),
+                    &view_places,
+                    offset,
+                ),
+                SelectedInstructionKind::CopyI64 => {
+                    freed_by_view_load
+                        .get(def_reg.0 as usize)
+                        .copied()
+                        .unwrap_or(false)
+                        && inst_accesses.of(inst.id).is_empty()
+                }
+                _ => false,
+            };
+            if can_delete {
+                deleted[inst.id.0 as usize] = true;
+                any_deleted = true;
+                for op in &inst.operands {
+                    if op.access == RegisterOperandAccess::Use {
+                        let reg = op.virtual_register;
+                        usage.decrement_use(reg);
+                        let reg_idx = reg.0 as usize;
+                        if usage.uses_of(reg) == 0 && reg_idx < freed_by_view_load.len() {
+                            if !freed_by_view_load[reg_idx] {
+                                freed_touched.push(reg_idx);
+                            }
+                            freed_by_view_load[reg_idx] = true;
+                        }
+                    }
+                }
+            }
+        }
+        for idx in freed_touched.drain(..) {
+            freed_by_view_load[idx] = false;
+        }
+    }
+
+    if !any_deleted {
+        return;
+    }
+
+    let is_deleted =
+        |id: SelectedInstructionId| deleted.get(id.0 as usize).copied().unwrap_or(false);
+
+    let contracts = std::sync::Arc::make_mut(&mut function.contracts);
+    contracts
+        .memory_accesses
+        .retain(|access| !is_deleted(access.instruction));
+    let has_settlements = !contracts.boundary_settlements.is_empty();
+
+    let mut settlement_remaps: Vec<(selected_instructions::SelectedBlockId, Vec<u32>)> = Vec::new();
+    for block in function.blocks.iter_mut() {
+        let block_has_deleted = block.instructions.iter().any(|i| is_deleted(i.id));
+        if !block_has_deleted {
+            continue;
+        }
+        if has_settlements {
+            let mut prefix = Vec::with_capacity(block.instructions.len() + 1);
+            let mut kept = 0u32;
+            for inst in &block.instructions {
+                prefix.push(kept);
+                if !is_deleted(inst.id) {
+                    kept += 1;
+                }
+            }
+            prefix.push(kept);
+            settlement_remaps.push((block.id, prefix));
+        }
+        block.instructions.retain(|inst| !is_deleted(inst.id));
+    }
+
+    if !settlement_remaps.is_empty() {
+        let contracts = std::sync::Arc::make_mut(&mut function.contracts);
+        for settlement in &mut contracts.boundary_settlements {
+            if let Some((_, prefix)) = settlement_remaps
+                .iter()
+                .find(|(block_id, _)| *block_id == settlement.block)
+                && let Some(&mapped) = prefix.get(settlement.instruction_index as usize)
+            {
+                settlement.instruction_index = mapped;
+            }
+        }
+    }
+
+    selected_instructions::compaction::prune_dead_metadata(function);
+    selected_instructions::compaction::renumber_function(function);
+}
+
+fn collect_borrowed_view_places(function: &SelectedFunction) -> Vec<PlaceId> {
+    let mut places = Vec::new();
+    let Some(structural) = function.structural.as_ref() else {
+        return places;
+    };
+    let types = &structural.structural_types;
+    let is_borrowed_descriptor_type = |ty_id| {
+        types.iter().any(|decl| {
+            decl.id == ty_id
+                && matches!(
+                    decl.shape,
+                    StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { .. })
+                        | StructuralTypeShape::ElementView {
+                            access: Some(_),
+                            ..
+                        }
+                )
+        })
+    };
+
+    for param in &structural.parameters {
+        if terminal_semantics::descriptor_parameter_access(&param.semantic, types.iter()).is_some()
+        {
+            places.push(param.semantic.place);
+        }
+    }
+    for (_, params) in &function.structural_block_parameters {
+        for param in params.iter() {
+            if terminal_semantics::descriptor_parameter_access(param, types.iter()).is_some() {
+                places.push(param.place);
+            }
+        }
+    }
+    for decl in &structural.structural_places {
+        match decl.kind {
+            StructuralPlaceKind::OperationResult {
+                structural_type, ..
+            }
+            | StructuralPlaceKind::ByteSequenceLiteral {
+                structural_type, ..
+            } if is_borrowed_descriptor_type(structural_type) => {
+                places.push(decl.id);
+            }
+            _ => {}
+        }
+    }
+    places.sort_unstable();
+    places.dedup();
+    places
+}
+
+struct InstructionAccessIndex {
+    offsets: Vec<u32>,
+    access_indices: Vec<usize>,
+}
+
+impl InstructionAccessIndex {
+    fn new(function: &SelectedFunction) -> Self {
+        let max_id = function
+            .memory_accesses
+            .iter()
+            .map(|a| a.instruction.0 as usize + 1)
+            .max()
+            .unwrap_or(0);
+        let mut counts = vec![0u32; max_id];
+        for access in &function.memory_accesses {
+            counts[access.instruction.0 as usize] += 1;
+        }
+        let mut offsets = vec![0u32; max_id + 1];
+        for i in 0..max_id {
+            offsets[i + 1] = offsets[i] + counts[i];
+        }
+        let mut cursors = offsets.clone();
+        let total = offsets[max_id] as usize;
+        let mut access_indices = vec![0usize; total];
+        for (access_idx, access) in function.memory_accesses.iter().enumerate() {
+            let idx = access.instruction.0 as usize;
+            let pos = cursors[idx] as usize;
+            access_indices[pos] = access_idx;
+            cursors[idx] += 1;
+        }
+        Self {
+            offsets,
+            access_indices,
+        }
+    }
+
+    fn of(&self, id: SelectedInstructionId) -> &[usize] {
+        let idx = id.0 as usize;
+        if idx + 1 >= self.offsets.len() {
+            return &[];
+        }
+        let start = self.offsets[idx] as usize;
+        let end = self.offsets[idx + 1] as usize;
+        &self.access_indices[start..end]
+    }
+}
+
+struct RegisterUsage {
+    defs: Vec<u32>,
+    uses: Vec<u32>,
+    use_def: Vec<bool>,
+    tied_use: Vec<bool>,
+}
+
+impl RegisterUsage {
+    fn record_inst(&mut self, operands: &[selected_instructions::SelectedOperand]) {
+        for op in operands {
+            self.record_op(op);
+            if let Some(tied_idx) = op.tied_to
+                && let Some(target) = operands.iter().find(|other| other.operand == tied_idx)
+            {
+                let idx = target.virtual_register.0 as usize;
+                if idx < self.tied_use.len() {
+                    self.tied_use[idx] = true;
+                }
+            }
+        }
+    }
+
+    fn record_op(&mut self, op: &selected_instructions::SelectedOperand) {
+        let idx = op.virtual_register.0 as usize;
+        if idx >= self.defs.len() {
+            return;
+        }
+        match op.access {
+            RegisterOperandAccess::Use => {
+                self.uses[idx] = self.uses[idx].saturating_add(1);
+            }
+            RegisterOperandAccess::Def => {
+                self.defs[idx] = self.defs[idx].saturating_add(1);
+            }
+            RegisterOperandAccess::UseDef => {
+                self.defs[idx] = self.defs[idx].saturating_add(1);
+                self.uses[idx] = self.uses[idx].saturating_add(1);
+                self.use_def[idx] = true;
+            }
+        }
+    }
+
+    fn new(function: &SelectedFunction) -> Self {
+        let n = function.virtual_registers.len();
+        let mut usage = Self {
+            defs: vec![0u32; n],
+            uses: vec![0u32; n],
+            use_def: vec![false; n],
+            tied_use: vec![false; n],
+        };
+        for block in &function.blocks {
+            for inst in &block.instructions {
+                usage.record_inst(&inst.operands);
+            }
+            usage.record_inst(&terminator_instruction(&block.terminator).operands);
+            for succ in terminator_successors(&block.terminator) {
+                for binding in &succ.bindings {
+                    if let SelectedValueTransport::Registers {
+                        argument,
+                        parameter,
+                    } = binding.transport
+                    {
+                        if (argument.0 as usize) < n {
+                            usage.uses[argument.0 as usize] =
+                                usage.uses[argument.0 as usize].saturating_add(1);
+                        }
+                        if (parameter.0 as usize) < n {
+                            usage.defs[parameter.0 as usize] =
+                                usage.defs[parameter.0 as usize].saturating_add(1);
+                        }
+                    }
+                }
+                for binding in &succ.structural_bindings {
+                    match binding.transport {
+                        SelectedStructuralTransport::WholeValue { argument, .. }
+                            if (argument.0 as usize) < n =>
+                        {
+                            usage.uses[argument.0 as usize] =
+                                usage.uses[argument.0 as usize].saturating_add(1);
+                        }
+                        SelectedStructuralTransport::Address {
+                            base: SelectedAddressBase::Register(reg),
+                            ..
+                        }
+                        | SelectedStructuralTransport::ScalarReference {
+                            base: SelectedAddressBase::Register(reg),
+                            ..
+                        } if (reg.0 as usize) < n => {
+                            usage.uses[reg.0 as usize] =
+                                usage.uses[reg.0 as usize].saturating_add(1);
+                        }
+                        _ => {}
+                    }
+                }
+                if let Some(case) = &succ.structural_case {
+                    if let SelectedCaseDispatchSource::Borrowed { pointer, .. } = case.source
+                        && (pointer.0 as usize) < n
+                    {
+                        usage.uses[pointer.0 as usize] =
+                            usage.uses[pointer.0 as usize].saturating_add(1);
+                    }
+                    for payload in &case.payloads {
+                        match payload.transport {
+                            SelectedCasePayloadTransport::Registers {
+                                argument,
+                                parameter,
+                            } => {
+                                if (argument.0 as usize) < n {
+                                    usage.uses[argument.0 as usize] =
+                                        usage.uses[argument.0 as usize].saturating_add(1);
+                                }
+                                if (parameter.0 as usize) < n {
+                                    usage.defs[parameter.0 as usize] =
+                                        usage.defs[parameter.0 as usize].saturating_add(1);
+                                }
+                            }
+                            SelectedCasePayloadTransport::Unmaterialized { parameter }
+                                if (parameter.0 as usize) < n =>
+                            {
+                                usage.defs[parameter.0 as usize] =
+                                    usage.defs[parameter.0 as usize].saturating_add(1);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+        usage
+    }
+
+    fn is_ssa_value(&self, reg: VirtualRegisterId) -> bool {
+        let idx = reg.0 as usize;
+        idx < self.defs.len() && self.defs[idx] <= 1 && !self.use_def[idx]
+    }
+
+    fn has_tied_use(&self, reg: VirtualRegisterId) -> bool {
+        self.tied_use.get(reg.0 as usize).copied().unwrap_or(false)
+    }
+
+    fn uses_of(&self, reg: VirtualRegisterId) -> u32 {
+        self.uses.get(reg.0 as usize).copied().unwrap_or(0)
+    }
+
+    fn decrement_use(&mut self, reg: VirtualRegisterId) {
+        if let Some(slot) = self.uses.get_mut(reg.0 as usize) {
+            *slot = slot.saturating_sub(1);
+        }
+    }
+}
+
+fn address_local_view_place(
+    all_accesses: &[SelectedMemoryAccess],
+    indices: &[usize],
+    slot: LocalStorageSlotId,
+    view_places: &[PlaceId],
+) -> Option<PlaceId> {
+    let mut found = None;
+    for &idx in indices {
+        let access = &all_accesses[idx];
+        if let SelectedMemoryAccessRole::AddressLocal { slot: s } = access.role
+            && s == slot
+            && access.byte_offset == 0
+            && view_places.binary_search(&access.place).is_ok()
+        {
+            match found {
+                None => found = Some(access.place),
+                Some(prev) if prev == access.place => {}
+                Some(_) => return None,
+            }
+        }
+    }
+    found
+}
+
+fn is_pure_descriptor_read(
+    all_accesses: &[SelectedMemoryAccess],
+    indices: &[usize],
+    place: PlaceId,
+    byte_offset: u32,
+) -> bool {
+    !indices.is_empty()
+        && indices.iter().all(|&idx| {
+            let access = &all_accesses[idx];
+            matches!(access.role, SelectedMemoryAccessRole::ReadPlace)
+                && access.place == place
+                && access.byte_offset == byte_offset
+                && access.byte_count == 8
+        })
+}
+
+fn is_any_view_descriptor_read(
+    all_accesses: &[SelectedMemoryAccess],
+    indices: &[usize],
+    view_places: &[PlaceId],
+    byte_offset: u32,
+) -> bool {
+    !indices.is_empty()
+        && indices.iter().all(|&idx| {
+            let access = &all_accesses[idx];
+            matches!(access.role, SelectedMemoryAccessRole::ReadPlace)
+                && view_places.binary_search(&access.place).is_ok()
+                && access.byte_offset == byte_offset
+                && access.byte_count == 8
+        })
+}
+
+fn is_entry_fixed(function: &SelectedFunction, reg: VirtualRegisterId) -> bool {
+    function
+        .virtual_registers
+        .get(reg.0 as usize)
+        .is_some_and(|vreg| vreg.entry_fixed_view.is_some())
+}
+
+fn same_register_class(
+    function: &SelectedFunction,
+    a: VirtualRegisterId,
+    b: VirtualRegisterId,
+) -> bool {
+    let Some(va) = function.virtual_registers.get(a.0 as usize) else {
+        return false;
+    };
+    let Some(vb) = function.virtual_registers.get(b.0 as usize) else {
+        return false;
+    };
+    va.class == vb.class
+}
+
+fn single_unpinned_def(inst: &SelectedInstruction) -> Option<VirtualRegisterId> {
+    let mut found = None;
+    for op in &inst.operands {
+        match op.access {
+            RegisterOperandAccess::Def => {
+                if found.is_some() || op.fixed_view.is_some() || op.tied_to.is_some() {
+                    return None;
+                }
+                found = Some(op.virtual_register);
+            }
+            RegisterOperandAccess::UseDef => return None,
+            RegisterOperandAccess::Use => {}
+        }
+    }
+    found
+}
+
+fn is_non_writing_instruction(kind: SelectedInstructionKind) -> bool {
+    matches!(
+        kind,
+        SelectedInstructionKind::FrameAddress { .. }
+            | SelectedInstructionKind::ImageAddress { .. }
+            | SelectedInstructionKind::AddressOffset { .. }
+            | SelectedInstructionKind::ByteViewAddress
+            | SelectedInstructionKind::MaterializeI64 { .. }
+            | SelectedInstructionKind::CopyI64
+            | SelectedInstructionKind::Load8 { .. }
+            | SelectedInstructionKind::Load16 { .. }
+            | SelectedInstructionKind::Load32 { .. }
+            | SelectedInstructionKind::Load64 { .. }
+            | SelectedInstructionKind::Load8Indexed
+            | SelectedInstructionKind::Load16Indexed
+            | SelectedInstructionKind::Load32Indexed
+            | SelectedInstructionKind::Load64Indexed
+            | SelectedInstructionKind::LoadEncodedScalar
+            | SelectedInstructionKind::LoadPacked { .. }
+            | SelectedInstructionKind::PackedLoad128 { .. }
+            | SelectedInstructionKind::PackedLoad64ZeroExtend { .. }
+            | SelectedInstructionKind::PackedLoad32ZeroExtend { .. }
+            | SelectedInstructionKind::PackedLoad256 { .. }
+            | SelectedInstructionKind::PackedMaterializeZero
+            | SelectedInstructionKind::PackedFromGpr64ZeroExtend
+            | SelectedInstructionKind::PackedFromGpr64Pair
+            | SelectedInstructionKind::PackedCopy128Reg
+            | SelectedInstructionKind::PackedCopy256Reg
+            | SelectedInstructionKind::CompareI64Zero
+            | SelectedInstructionKind::CompareI64
+            | SelectedInstructionKind::CompareI64Immediate { .. }
+            | SelectedInstructionKind::MaterializeBooleanEqual
+            | SelectedInstructionKind::MaterializeBooleanU64LessThan
+            | SelectedInstructionKind::MaterializeBooleanI64LessThan
+            | SelectedInstructionKind::MaterializeBooleanU64LessOrEqual
+            | SelectedInstructionKind::MaterializeBooleanI64LessOrEqual
+            | SelectedInstructionKind::ExactAddI64 { .. }
+            | SelectedInstructionKind::ExactSubtractI64 { .. }
+            | SelectedInstructionKind::ExactMultiplyI64 { .. }
+            | SelectedInstructionKind::ExactAddI64Immediate { .. }
+            | SelectedInstructionKind::ExactSubtractI64Immediate { .. }
+            | SelectedInstructionKind::ExactDivideU64 { .. }
+            | SelectedInstructionKind::ExactRemainderU64 { .. }
+            | SelectedInstructionKind::ExactDivideI64 { .. }
+            | SelectedInstructionKind::ExactRemainderI64 { .. }
+            | SelectedInstructionKind::ExactShiftLeftI64 { .. }
+            | SelectedInstructionKind::ExactShiftRightI64 { .. }
+            | SelectedInstructionKind::ExactShiftRightU64 { .. }
+            | SelectedInstructionKind::WrappingAddI64
+            | SelectedInstructionKind::WrappingSubtractI64
+            | SelectedInstructionKind::WrappingMultiplyI64
+            | SelectedInstructionKind::WrappingDivideI64 { .. }
+            | SelectedInstructionKind::WrappingRemainderI64 { .. }
+            | SelectedInstructionKind::WrappingShiftLeftI64
+            | SelectedInstructionKind::WrappingShiftRightI64
+            | SelectedInstructionKind::WrappingShiftRightU64
+            | SelectedInstructionKind::SaturatingAdd { .. }
+            | SelectedInstructionKind::SaturatingSubtract { .. }
+            | SelectedInstructionKind::SaturatingDivide { .. }
+            | SelectedInstructionKind::SaturatingRemainder { .. }
+            | SelectedInstructionKind::SaturatingMultiply { .. }
+            | SelectedInstructionKind::TrappingInteger { .. }
+            | SelectedInstructionKind::BitwiseAndI64
+            | SelectedInstructionKind::BitwiseOrI64
+            | SelectedInstructionKind::BitwiseXorI64
+            | SelectedInstructionKind::BitwiseNotI64
+            | SelectedInstructionKind::BitwiseAndI64Mask { .. }
+            | SelectedInstructionKind::ShiftLeftI64Immediate { .. }
+            | SelectedInstructionKind::ShiftRightU64Immediate { .. }
+            | SelectedInstructionKind::ShiftRightI64Immediate { .. }
+            | SelectedInstructionKind::ZeroExtendU8
+            | SelectedInstructionKind::ZeroExtendU16
+            | SelectedInstructionKind::ZeroExtendU32
+            | SelectedInstructionKind::SignExtendI8
+            | SelectedInstructionKind::SignExtendI16
+            | SelectedInstructionKind::SignExtendI32
+            | SelectedInstructionKind::ExtendIntegerWord(_)
+            | SelectedInstructionKind::Float32ToBits
+            | SelectedInstructionKind::Float64ToBits
+            | SelectedInstructionKind::BitsToFloat32
+            | SelectedInstructionKind::BitsToFloat64
+            | SelectedInstructionKind::NearestIeeeFloatArithmetic { .. }
+            | SelectedInstructionKind::ScalarFloatBinaryReg { .. }
+            | SelectedInstructionKind::ScalarFloatUnaryReg { .. }
+            | SelectedInstructionKind::ScalarFloatCompareReg { .. }
+            | SelectedInstructionKind::FloatResultPolicy { .. }
+            | SelectedInstructionKind::ScanByteSequence { .. }
+            | SelectedInstructionKind::CompareByteSequences
+    )
+}
+
+fn invalidate_cache_for_instruction(
+    inst: &SelectedInstruction,
+    all_accesses: &[SelectedMemoryAccess],
+    indices: &[usize],
+    cached_words: &mut Vec<(
+        (PlaceId, Option<LocalStorageSlotId>, u32),
+        VirtualRegisterId,
+    )>,
+) {
+    // Evict any cached value whose register is redefined.
+    for op in &inst.operands {
+        if matches!(
+            op.access,
+            RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+        ) {
+            cached_words.retain(|&(_, reg)| reg != op.virtual_register);
+        }
+    }
+    if cached_words.is_empty() || is_non_writing_instruction(inst.kind) {
+        return;
+    }
+    let is_plain_store = matches!(
+        inst.kind,
+        SelectedInstructionKind::Store { .. }
+            | SelectedInstructionKind::Store64 { .. }
+            | SelectedInstructionKind::StoreEncodedScalar
+            | SelectedInstructionKind::StorePacked { .. }
+            | SelectedInstructionKind::PackedStore32 { .. }
+            | SelectedInstructionKind::PackedStore64 { .. }
+            | SelectedInstructionKind::PackedStore128 { .. }
+            | SelectedInstructionKind::PackedStore256 { .. }
+            | SelectedInstructionKind::ZeroBytes
+    );
+    if !is_plain_store || indices.is_empty() {
+        cached_words.clear();
+        return;
+    }
+    // Plain stores with explicit memory accesses can only overwrite a cached
+    // descriptor if an access writes to that descriptor's own place or slot.
+    // Backing-element writes (`WriteByteSequence`, `WriteElementView`,
+    // `WriteIndexed*`) and outgoing argument stores never mutate a descriptor.
+    for &idx in indices {
+        let access = &all_accesses[idx];
+        match access.role {
+            SelectedMemoryAccessRole::WriteByteSequence { .. }
+            | SelectedMemoryAccessRole::WriteElementView { .. }
+            | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
+            | SelectedMemoryAccessRole::WriteIndexedStructural { .. }
+            | SelectedMemoryAccessRole::WriteOutgoing { .. }
+            | SelectedMemoryAccessRole::ReadPlace
+            | SelectedMemoryAccessRole::ReadByteSequence { .. }
+            | SelectedMemoryAccessRole::ReadByteSpan { .. }
+            | SelectedMemoryAccessRole::ReadElementView { .. }
+            | SelectedMemoryAccessRole::ReadIndexedPrimitive { .. }
+            | SelectedMemoryAccessRole::AddressLocal { .. }
+            | SelectedMemoryAccessRole::AddressOutgoing { .. } => {}
+            SelectedMemoryAccessRole::WritePlace => {
+                cached_words.retain(|&((place, _, _), _)| place != access.place);
+            }
+            SelectedMemoryAccessRole::WriteLocal { slot } => {
+                cached_words.retain(|&((place, slot_opt, _), _)| {
+                    place != access.place && slot_opt != Some(slot)
+                });
+            }
+            _ => {
+                cached_words.clear();
+                return;
+            }
+        }
+    }
+}
+
+fn apply_substitutions(
+    function: &mut SelectedFunction,
+    substitutions: &[Option<VirtualRegisterId>],
+) {
+    let subst = |reg: &mut VirtualRegisterId| {
+        if let Some(replacement) = substitutions.get(reg.0 as usize).copied().flatten() {
+            *reg = replacement;
+        }
+    };
+    for block in function.blocks.iter_mut() {
+        for inst in block.instructions.iter_mut() {
+            for op in &mut inst.operands {
+                if op.access == RegisterOperandAccess::Use {
+                    subst(&mut op.virtual_register);
+                }
+            }
+        }
+        for op in &mut terminator_instruction_mut(&mut block.terminator).operands {
+            if op.access == RegisterOperandAccess::Use {
+                subst(&mut op.virtual_register);
+            }
+        }
+        for successor in terminator_successors_mut(&mut block.terminator) {
+            for binding in &mut successor.bindings {
+                if let SelectedValueTransport::Registers { argument, .. } = &mut binding.transport {
+                    subst(argument);
+                }
+            }
+            for binding in &mut successor.structural_bindings {
+                match &mut binding.transport {
+                    SelectedStructuralTransport::WholeValue { argument, .. } => subst(argument),
+                    SelectedStructuralTransport::Address {
+                        base: SelectedAddressBase::Register(register),
+                        ..
+                    }
+                    | SelectedStructuralTransport::ScalarReference {
+                        base: SelectedAddressBase::Register(register),
+                        ..
+                    } => subst(register),
+                    _ => {}
+                }
+            }
+            if let Some(case) = &mut successor.structural_case {
+                if let SelectedCaseDispatchSource::Borrowed { pointer, .. } = &mut case.source {
+                    subst(pointer);
+                }
+                for payload in &mut case.payloads {
+                    if let SelectedCasePayloadTransport::Registers { argument, .. } =
+                        &mut payload.transport
+                    {
+                        subst(argument);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cleanup;
+    use register_model::{RegisterClassId, RegisterConstraintKey, RegisterOperandAccess};
+    use selected_instructions::{
+        FrameStorageSlotId, LocalStorageSlotId, SelectedBlock, SelectedBlockId,
+        SelectedBlockOrigin, SelectedFunction, SelectedFunctionContracts, SelectedInstruction,
+        SelectedInstructionId, SelectedInstructionKind, SelectedMemoryAccess,
+        SelectedMemoryAccessOrigin, SelectedMemoryAccessRole, SelectedOperand, SelectedTerminator,
+        VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
+    };
+    use semantic_vocabulary::{
+        BlockId, EdgeId, IntegerSign, IntegerType, MachineId, OperationId, PlaceId, ScalarType,
+        StructuralPlaceKind, StructuralTypeId, ValueId,
+    };
+    use std::sync::Arc;
+    use target_vocabulary::LegalizedStructuralContract;
+    use terminal_psi::{
+        ByteSequenceCarrier, StructuralAccess, StructuralMultiplicity, StructuralPlaceDeclaration,
+        StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex,
+    };
+
+    fn u64_ty() -> ScalarType {
+        ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap())
+    }
+
+    fn op(operand: u16, reg: u32, access: RegisterOperandAccess) -> SelectedOperand {
+        SelectedOperand {
+            operand,
+            virtual_register: VirtualRegisterId(reg),
+            class: RegisterClassId(0),
+            access,
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        }
+    }
+
+    fn vreg(id: u32, origin: VirtualRegisterOrigin) -> VirtualRegister {
+        VirtualRegister {
+            id: VirtualRegisterId(id),
+            scalar_type: u64_ty(),
+            class: RegisterClassId(0),
+            origin,
+            definition_site: None,
+            entry_fixed_view: None,
+        }
+    }
+
+    fn inst(
+        id: u32,
+        kind: SelectedInstructionKind,
+        operands: Vec<SelectedOperand>,
+    ) -> SelectedInstruction {
+        SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: RegisterConstraintKey::instruction(0),
+            operands,
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: Default::default(),
+        }
+    }
+
+    fn make_view_function(
+        mut instructions: Vec<SelectedInstruction>,
+        virtual_registers: Vec<VirtualRegister>,
+        memory_accesses: Vec<SelectedMemoryAccess>,
+        live_out_reg: u32,
+    ) -> SelectedFunction {
+        let place = PlaceId::new(1).unwrap();
+        let view_ty = StructuralTypeId::new(1).unwrap();
+        let keep_id = instructions.len() as u32;
+        instructions.push(inst(
+            keep_id,
+            SelectedInstructionKind::CompareI64Zero,
+            vec![op(0, live_out_reg, RegisterOperandAccess::Use)],
+        ));
+        let ret_id = SelectedInstructionId(instructions.len() as u32);
+        let ret = SelectedInstruction {
+            id: ret_id,
+            kind: SelectedInstructionKind::ReturnUnit,
+            constraint: RegisterConstraintKey::instruction(0),
+            operands: Vec::new(),
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: Default::default(),
+        };
+        let block = SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+            instructions,
+            terminator: SelectedTerminator::Return {
+                instruction: ret,
+                psi_return_edge: EdgeId::new(1).unwrap(),
+            },
+        };
+        SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                structural_block_parameters: Vec::new(),
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                structural: Some(LegalizedStructuralContract {
+                    result: None,
+                    structural_types: vec![StructuralTypeDeclaration {
+                        declaration_identity: Default::default(),
+                        requires: Vec::new(),
+                        quotient_carrier: None,
+                        id: view_ty,
+                        identity: TerminalIdentityIndex(1),
+                        owns_linear_claim: false,
+                        no_code_affine_cleanup: false,
+                        multiplicity: StructuralMultiplicity::Affine,
+                        descriptor_cleanup: false,
+                        has_erased_lifetimes: false,
+                        nominal_cleanup: None,
+                        scalar_restriction: None,
+                        shape: StructuralTypeShape::ByteSequence(
+                            ByteSequenceCarrier::BorrowedView {
+                                access: Some(StructuralAccess::SharedBorrow),
+                            },
+                        ),
+                    }]
+                    .into(),
+                    parameters: Vec::new(),
+                    structural_places: vec![StructuralPlaceDeclaration {
+                        id: place,
+                        kind: StructuralPlaceKind::OperationResult {
+                            producer: OperationId::new(1).unwrap(),
+                            structural_type: view_ty,
+                        },
+                    }],
+                    entry_claims: Vec::new(),
+                    published_service_ceiling: Vec::new(),
+                }),
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses,
+                boundary_settlements: Vec::new(),
+                virtual_registers,
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![block].into(),
+        }
+    }
+
+    #[test]
+    fn eliminates_dead_view_len_load_and_reuses_ptr_across_element_write() {
+        let place = PlaceId::new(1).unwrap();
+        let slot = LocalStorageSlotId::StructuralBlockParameter {
+            block: BlockId::new(1).unwrap(),
+            place,
+        };
+        let instructions = vec![
+            inst(
+                0,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset: 0,
+                },
+                vec![op(0, 0, RegisterOperandAccess::Def)],
+            ),
+            inst(
+                1,
+                SelectedInstructionKind::CopyI64,
+                vec![
+                    op(0, 0, RegisterOperandAccess::Use),
+                    op(1, 1, RegisterOperandAccess::Def),
+                ],
+            ),
+            inst(
+                2,
+                SelectedInstructionKind::Load64 { byte_offset: 8 },
+                vec![
+                    op(0, 1, RegisterOperandAccess::Use),
+                    op(1, 2, RegisterOperandAccess::Def),
+                ],
+            ),
+            inst(
+                3,
+                SelectedInstructionKind::Load64 { byte_offset: 0 },
+                vec![
+                    op(0, 0, RegisterOperandAccess::Use),
+                    op(1, 3, RegisterOperandAccess::Def),
+                ],
+            ),
+            inst(
+                4,
+                SelectedInstructionKind::Store {
+                    byte_offset: 0,
+                    byte_size: 8,
+                },
+                vec![
+                    op(0, 3, RegisterOperandAccess::Use),
+                    op(1, 3, RegisterOperandAccess::Use),
+                ],
+            ),
+            inst(
+                5,
+                SelectedInstructionKind::Load64 { byte_offset: 0 },
+                vec![
+                    op(0, 0, RegisterOperandAccess::Use),
+                    op(1, 4, RegisterOperandAccess::Def),
+                ],
+            ),
+            inst(
+                6,
+                SelectedInstructionKind::WrappingAddI64,
+                vec![
+                    op(0, 3, RegisterOperandAccess::Use),
+                    op(1, 4, RegisterOperandAccess::Use),
+                    op(2, 5, RegisterOperandAccess::Def),
+                ],
+            ),
+        ];
+        let vregs = [(0, 0), (1, 1), (2, 2), (3, 3), (4, 5), (5, 6)]
+            .into_iter()
+            .map(|(id, def_inst)| {
+                vreg(
+                    id,
+                    VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(def_inst),
+                        source_value: ValueId::new(u64::from(id) + 1).unwrap(),
+                    },
+                )
+            })
+            .collect();
+        let accesses = vec![
+            SelectedMemoryAccess {
+                instruction: SelectedInstructionId(0),
+                origin: SelectedMemoryAccessOrigin::Block(BlockId::new(1).unwrap()),
+                place,
+                role: SelectedMemoryAccessRole::AddressLocal { slot },
+                byte_offset: 0,
+                byte_count: 16,
+            },
+            SelectedMemoryAccess {
+                instruction: SelectedInstructionId(2),
+                origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(1).unwrap()),
+                place,
+                role: SelectedMemoryAccessRole::ReadPlace,
+                byte_offset: 8,
+                byte_count: 8,
+            },
+            SelectedMemoryAccess {
+                instruction: SelectedInstructionId(3),
+                origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(2).unwrap()),
+                place,
+                role: SelectedMemoryAccessRole::ReadPlace,
+                byte_offset: 0,
+                byte_count: 8,
+            },
+            SelectedMemoryAccess {
+                instruction: SelectedInstructionId(4),
+                origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(3).unwrap()),
+                place: PlaceId::new(2).unwrap(),
+                role: SelectedMemoryAccessRole::WritePlace,
+                byte_offset: 0,
+                byte_count: 8,
+            },
+            SelectedMemoryAccess {
+                instruction: SelectedInstructionId(5),
+                origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(4).unwrap()),
+                place,
+                role: SelectedMemoryAccessRole::ReadPlace,
+                byte_offset: 0,
+                byte_count: 8,
+            },
+        ];
+        let mut function = make_view_function(instructions, vregs, accesses, 5);
+        cleanup(&mut function);
+
+        let kinds: Vec<_> = function.blocks[0]
+            .instructions
+            .iter()
+            .map(|i| i.kind)
+            .collect();
+        assert_eq!(
+            kinds
+                .iter()
+                .filter(|k| matches!(k, SelectedInstructionKind::FrameAddress { .. }))
+                .count(),
+            1,
+            "FrameAddress (AddressLocal) must be preserved"
+        );
+        assert_eq!(
+            kinds
+                .iter()
+                .filter(|k| matches!(k, SelectedInstructionKind::Load64 { byte_offset: 8 }))
+                .count(),
+            0,
+            "dead .len Load64(+8) must be deleted"
+        );
+        assert_eq!(
+            kinds
+                .iter()
+                .filter(|k| matches!(k, SelectedInstructionKind::CopyI64))
+                .count(),
+            0,
+            "CopyI64 freed by dead .len Load64(+8) must be deleted"
+        );
+        assert_eq!(
+            kinds
+                .iter()
+                .filter(|k| matches!(k, SelectedInstructionKind::Load64 { byte_offset: 0 }))
+                .count(),
+            1,
+            "second .ptr Load64(+0) across disjoint place write must reuse first load"
+        );
+    }
+
+    #[test]
+    fn descriptor_write_and_call_invalidate_cached_view_ptr() {
+        let place = PlaceId::new(1).unwrap();
+        let slot = LocalStorageSlotId::StructuralBlockParameter {
+            block: BlockId::new(1).unwrap(),
+            place,
+        };
+        let build_with_barrier =
+            |barrier: SelectedInstruction, barrier_access: Option<SelectedMemoryAccess>| {
+                let instructions = vec![
+                    inst(
+                        0,
+                        SelectedInstructionKind::FrameAddress {
+                            slot: FrameStorageSlotId::Local(slot),
+                            byte_offset: 0,
+                        },
+                        vec![op(0, 0, RegisterOperandAccess::Def)],
+                    ),
+                    inst(
+                        1,
+                        SelectedInstructionKind::Load64 { byte_offset: 0 },
+                        vec![
+                            op(0, 0, RegisterOperandAccess::Use),
+                            op(1, 1, RegisterOperandAccess::Def),
+                        ],
+                    ),
+                    barrier,
+                    inst(
+                        3,
+                        SelectedInstructionKind::Load64 { byte_offset: 0 },
+                        vec![
+                            op(0, 0, RegisterOperandAccess::Use),
+                            op(1, 2, RegisterOperandAccess::Def),
+                        ],
+                    ),
+                    inst(
+                        4,
+                        SelectedInstructionKind::WrappingAddI64,
+                        vec![
+                            op(0, 1, RegisterOperandAccess::Use),
+                            op(1, 2, RegisterOperandAccess::Use),
+                            op(2, 3, RegisterOperandAccess::Def),
+                        ],
+                    ),
+                ];
+                let vregs = (0..4)
+                    .map(|id| {
+                        vreg(
+                            id,
+                            VirtualRegisterOrigin::InstructionResult {
+                                instruction: SelectedInstructionId(id),
+                                source_value: ValueId::new(u64::from(id) + 1).unwrap(),
+                            },
+                        )
+                    })
+                    .collect();
+                let mut accesses = vec![
+                    SelectedMemoryAccess {
+                        instruction: SelectedInstructionId(0),
+                        origin: SelectedMemoryAccessOrigin::Block(BlockId::new(1).unwrap()),
+                        place,
+                        role: SelectedMemoryAccessRole::AddressLocal { slot },
+                        byte_offset: 0,
+                        byte_count: 16,
+                    },
+                    SelectedMemoryAccess {
+                        instruction: SelectedInstructionId(1),
+                        origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(1).unwrap()),
+                        place,
+                        role: SelectedMemoryAccessRole::ReadPlace,
+                        byte_offset: 0,
+                        byte_count: 8,
+                    },
+                    SelectedMemoryAccess {
+                        instruction: SelectedInstructionId(3),
+                        origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(3).unwrap()),
+                        place,
+                        role: SelectedMemoryAccessRole::ReadPlace,
+                        byte_offset: 0,
+                        byte_count: 8,
+                    },
+                ];
+                if let Some(a) = barrier_access {
+                    accesses.push(a);
+                }
+                make_view_function(instructions, vregs, accesses, 3)
+            };
+
+        // Negative 1: WriteLocal to the descriptor's own slot must invalidate the cache.
+        let mut func_write = build_with_barrier(
+            inst(
+                2,
+                SelectedInstructionKind::Store {
+                    byte_offset: 0,
+                    byte_size: 8,
+                },
+                vec![
+                    op(0, 0, RegisterOperandAccess::Use),
+                    op(1, 1, RegisterOperandAccess::Use),
+                ],
+            ),
+            Some(SelectedMemoryAccess {
+                instruction: SelectedInstructionId(2),
+                origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(2).unwrap()),
+                place,
+                role: SelectedMemoryAccessRole::WriteLocal { slot },
+                byte_offset: 0,
+                byte_count: 8,
+            }),
+        );
+        cleanup(&mut func_write);
+        let ptr_loads_write = func_write.blocks[0]
+            .instructions
+            .iter()
+            .filter(|i| matches!(i.kind, SelectedInstructionKind::Load64 { byte_offset: 0 }))
+            .count();
+        assert_eq!(
+            ptr_loads_write, 2,
+            "WriteLocal to the view descriptor slot must invalidate cached .ptr load"
+        );
+
+        // Negative 2: Call instruction must invalidate the cache.
+        let mut func_call = build_with_barrier(
+            inst(
+                2,
+                SelectedInstructionKind::CallUnit {
+                    target: selected_instructions::SelectedCallTarget::Machine(
+                        MachineId::new(2).unwrap(),
+                    ),
+                },
+                Vec::new(),
+            ),
+            None,
+        );
+        cleanup(&mut func_call);
+        let ptr_loads_call = func_call.blocks[0]
+            .instructions
+            .iter()
+            .filter(|i| matches!(i.kind, SelectedInstructionKind::Load64 { byte_offset: 0 }))
+            .count();
+        assert_eq!(
+            ptr_loads_call, 2,
+            "Call instruction must invalidate cached .ptr load"
+        );
+    }
+
+    #[test]
+    fn tied_use_prevents_view_descriptor_ptr_substitution() {
+        let place = PlaceId::new(1).unwrap();
+        let slot = LocalStorageSlotId::StructuralBlockParameter {
+            block: BlockId::new(1).unwrap(),
+            place,
+        };
+        let mut tied_def = op(2, 3, RegisterOperandAccess::Def);
+        tied_def.tied_to = Some(1);
+        let instructions = vec![
+            inst(
+                0,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset: 0,
+                },
+                vec![op(0, 0, RegisterOperandAccess::Def)],
+            ),
+            inst(
+                1,
+                SelectedInstructionKind::Load64 { byte_offset: 0 },
+                vec![
+                    op(0, 0, RegisterOperandAccess::Use),
+                    op(1, 1, RegisterOperandAccess::Def),
+                ],
+            ),
+            inst(
+                2,
+                SelectedInstructionKind::Load64 { byte_offset: 0 },
+                vec![
+                    op(0, 0, RegisterOperandAccess::Use),
+                    op(1, 2, RegisterOperandAccess::Def),
+                ],
+            ),
+            inst(
+                3,
+                SelectedInstructionKind::WrappingAddI64,
+                vec![
+                    op(0, 1, RegisterOperandAccess::Use),
+                    op(1, 2, RegisterOperandAccess::Use),
+                    tied_def,
+                ],
+            ),
+        ];
+        let vregs = (0..4)
+            .map(|id| {
+                vreg(
+                    id,
+                    VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(id),
+                        source_value: ValueId::new(u64::from(id) + 1).unwrap(),
+                    },
+                )
+            })
+            .collect();
+        let accesses = vec![
+            SelectedMemoryAccess {
+                instruction: SelectedInstructionId(0),
+                origin: SelectedMemoryAccessOrigin::Block(BlockId::new(1).unwrap()),
+                place,
+                role: SelectedMemoryAccessRole::AddressLocal { slot },
+                byte_offset: 0,
+                byte_count: 16,
+            },
+            SelectedMemoryAccess {
+                instruction: SelectedInstructionId(1),
+                origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(1).unwrap()),
+                place,
+                role: SelectedMemoryAccessRole::ReadPlace,
+                byte_offset: 0,
+                byte_count: 8,
+            },
+            SelectedMemoryAccess {
+                instruction: SelectedInstructionId(2),
+                origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(2).unwrap()),
+                place,
+                role: SelectedMemoryAccessRole::ReadPlace,
+                byte_offset: 0,
+                byte_count: 8,
+            },
+        ];
+        let mut function = make_view_function(instructions, vregs, accesses, 3);
+        cleanup(&mut function);
+        let ptr_loads = function.blocks[0]
+            .instructions
+            .iter()
+            .filter(|i| matches!(i.kind, SelectedInstructionKind::Load64 { byte_offset: 0 }))
+            .count();
+        assert_eq!(
+            ptr_loads, 2,
+            "second .ptr load consumed by a tied operand must not be substituted"
+        );
+    }
+}

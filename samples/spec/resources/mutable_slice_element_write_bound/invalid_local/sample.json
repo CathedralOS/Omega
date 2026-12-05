@@ -2,6 +2,6 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "cannot prove storage index bounds"
+    "cannot prove storage index bounds in machine `mutate_local` state `entry`"
   ]
 }

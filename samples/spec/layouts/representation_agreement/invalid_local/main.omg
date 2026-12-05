@@ -114,7 +114,7 @@ machine require_round_trip<Frame,
 requires same_result::<|conversion|::Result<Pair, Failure>>(Decode::try_from(frame), |conversion|::Result::Ok { value: value })
 { }
 
-machine use_agreement<Frame,
+machine use_agreement<Frame [copy],
     const Encode: ValueConversion<Pair, Frame, Failure>,
     const Decode: ValueConversion<Frame, Pair, Failure>,
     const Validity: FrameValidity<Frame>,

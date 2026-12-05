@@ -148,18 +148,26 @@ fn tools_bench_psi_runner_lists_runs_floor_and_diffs() {
     assert!(base_tsv.contains("\nW\tfloor\t"), "{base_tsv}");
     assert!(base_tsv.contains("\nS\tfloor\t"), "{base_tsv}");
 
-    // 3. `diff` classifies `MORE INPUT` vs `SLOWER RATE` regressions cleanly.
+    // 3. Compare stage time, input volume and throughput on matching units.
     let synthetic_base = concat!(
         "# omega-bench-results/1\n",
         "W\tsynth\thost\tcheck\t3\tPASS\t100000000\t90000000\t104857600\t10\t5\t0\t2\t1\t4\n",
         "S\tsynth\tProduct (source)\tPsi 05: PreparedTypedTrees -> LoweredProgram\t10000\t1\t1000\tprepared_bodies\t5000\tlowered_instructions\n",
         "S\tsynth\tProduct (source)\tPsi 06: LoweredProgram -> CheckedProgram\t20000\t1\t5000\tlowered_instructions\t5000\tchecked_instructions\n",
+        "S\tsynth\tProduct (source)\tless volume\t10000\t1\t1000\tnodes\t1\toutput\n",
+        "S\tsynth\tProduct (source)\thigher throughput\t10000\t1\t1000\tnodes\t1\toutput\n",
+        "S\tsynth\tProduct (source)\tboth gains\t10000\t1\t1000\tnodes\t1\toutput\n",
+        "S\tsynth\tProduct (source)\tchanged unit\t10000\t1\t1000\tnodes\t1\toutput\n",
     );
     let synthetic_cand = concat!(
         "# omega-bench-results/1\n",
         "W\tsynth\thost\tcheck\t3\tPASS\t150000000\t140000000\t125829120\t15\t8\t0\t2\t1\t4\n",
         "S\tsynth\tProduct (source)\tPsi 05: PreparedTypedTrees -> LoweredProgram\t15000\t1\t1500\tprepared_bodies\t7500\tlowered_instructions\n",
         "S\tsynth\tProduct (source)\tPsi 06: LoweredProgram -> CheckedProgram\t30000\t1\t5000\tlowered_instructions\t5000\tchecked_instructions\n",
+        "S\tsynth\tProduct (source)\tless volume\t6000\t1\t600\tnodes\t1\toutput\n",
+        "S\tsynth\tProduct (source)\thigher throughput\t6000\t1\t1000\tnodes\t1\toutput\n",
+        "S\tsynth\tProduct (source)\tboth gains\t4000\t1\t600\tnodes\t1\toutput\n",
+        "S\tsynth\tProduct (source)\tchanged unit\t6000\t1\t60000\tbytes\t1\toutput\n",
     );
     fs::write(out_dir.join("synth_base.tsv"), synthetic_base).unwrap();
     fs::write(out_dir.join("synth_cand.tsv"), synthetic_cand).unwrap();
@@ -188,6 +196,22 @@ fn tools_bench_psi_runner_lists_runs_floor_and_diffs() {
     assert!(diff_stdout.contains("[diff] synth"), "{}", show(&diff));
     assert!(diff_stdout.contains("MORE INPUT"), "{}", show(&diff));
     assert!(diff_stdout.contains("SLOWER RATE"), "{}", show(&diff));
+    for (stage, cause) in [
+        ("less volume", "LESS INPUT"),
+        ("higher throughput", "FASTER RATE"),
+        ("both gains", "LESS INPUT + FASTER RATE"),
+        ("changed unit", "faster"),
+    ] {
+        let row = diff_stdout
+            .lines()
+            .find(|line| line.contains(stage))
+            .unwrap();
+        assert_eq!(row.split('|').next_back().unwrap().trim(), cause, "{row}");
+        if stage == "changed unit" {
+            let columns = row.split('|').map(str::trim).collect::<Vec<_>>();
+            assert_eq!(&columns[5..7], &["-", "-"], "{row}");
+        }
+    }
 }
 
 #[test]
@@ -363,30 +387,28 @@ fn tools_bench_runtime_lists_verifies_runs_and_diffs() {
     fs::write(out_dir.join("rt_synth_fast.tsv"), synth_fast).unwrap();
     fs::write(out_dir.join("rt_synth_bad.tsv"), synth_bad_chk).unwrap();
 
-    let diff_ok = Command::new(&omega)
-        .current_dir(&root)
-        .env("OMEGA_LIBRARY_ROOT", root.join("source/library"))
-        .args([
-            "run",
-            "--run-directories-readonly",
-            &ro_workloads,
-            "--run-directories-readwrite",
-            &rw_out,
-            "--run-allow",
-            "ProgramLaunch",
-            "--run-program",
-            "/tools/omega",
-            omega_str,
-        ])
-        .arg(&bench_build)
-        .args([
-            "--",
-            "runtime-diff",
-            "/out/rt_synth_base.tsv",
-            "/out/rt_synth_fast.tsv",
-        ])
-        .output()
-        .unwrap();
+    let compare = |candidate: &str| {
+        Command::new(&omega)
+            .current_dir(&root)
+            .env("OMEGA_LIBRARY_ROOT", root.join("source/library"))
+            .args([
+                "run",
+                "--run-directories-readonly",
+                &ro_workloads,
+                "--run-directories-readwrite",
+                &rw_out,
+                "--run-allow",
+                "ProgramLaunch",
+                "--run-program",
+                "/tools/omega",
+                omega_str,
+            ])
+            .arg(&bench_build)
+            .args(["--", "runtime-diff", "/out/rt_synth_base.tsv", candidate])
+            .output()
+            .unwrap()
+    };
+    let diff_ok = compare("/out/rt_synth_fast.tsv");
     assert!(diff_ok.status.success(), "{}", show(&diff_ok));
     let diff_ok_stdout = String::from_utf8_lossy(&diff_ok.stdout);
     assert!(
@@ -395,30 +417,7 @@ fn tools_bench_runtime_lists_verifies_runs_and_diffs() {
         show(&diff_ok)
     );
 
-    let diff_bad = Command::new(&omega)
-        .current_dir(&root)
-        .env("OMEGA_LIBRARY_ROOT", root.join("source/library"))
-        .args([
-            "run",
-            "--run-directories-readonly",
-            &ro_workloads,
-            "--run-directories-readwrite",
-            &rw_out,
-            "--run-allow",
-            "ProgramLaunch",
-            "--run-program",
-            "/tools/omega",
-            omega_str,
-        ])
-        .arg(&bench_build)
-        .args([
-            "--",
-            "runtime-diff",
-            "/out/rt_synth_base.tsv",
-            "/out/rt_synth_bad.tsv",
-        ])
-        .output()
-        .unwrap();
+    let diff_bad = compare("/out/rt_synth_bad.tsv");
     assert!(
         !diff_bad.status.success(),
         "checksum mismatch must fail runtime-diff: {}",
@@ -430,4 +429,25 @@ fn tools_bench_runtime_lists_verifies_runs_and_diffs() {
         "{}",
         show(&diff_bad)
     );
+
+    // A passing matched row used to hide every subsequent candidate-only or duplicate row.
+    for (name, diagnostic) in [
+        (
+            "rust_psi00_lexer",
+            "candidate-only kernel rust_psi00_lexer (FAIL)",
+        ),
+        ("call_heavy", "duplicate candidate kernel call_heavy"),
+    ] {
+        let failed = format!("R\t{name}\tFAIL\tSKIP\t3\t1\t1\tbytes\t1\t12345\t0\t0\t0\t0\t0\n");
+        fs::write(
+            out_dir.join("rt_extra.tsv"),
+            format!("{synth_fast}{failed}"),
+        )
+        .unwrap();
+        let extra = compare("/out/rt_extra.tsv");
+        assert_eq!(extra.status.code(), Some(1), "{}", show(&extra));
+        let output = String::from_utf8_lossy(&extra.stdout);
+        assert!(!output.contains("dKernel"), "{}", show(&extra));
+        assert!(output.contains(diagnostic), "{}", show(&extra));
+    }
 }

@@ -30,9 +30,10 @@ retained source judgments. Forming the statement does not prove it.
 The caller cites those laws through the exact selected encoder, decoder and
 validity implementation. Each law's premises must hold before its conclusions
 become available. Subsequent citations consume those conclusions directly.
-A checked, fact-only citation performs no runtime write; an abstract subject
-alone cannot invalidate the facts it establishes. Mutable, linear and effectful
-calls retain their ordinary ownership and mutation obligations.
+The generic caller declares `Frame [copy]` because it passes the same frame by
+value to several law calls. Each call receives its own copy. Passing a
+non-copyable frame by value would transfer it on the first citation.
+[Theorem citation](../../../../wiki/spec/proofs/contracts.md#citation-and-induction)
 
 Every positive exercises unequal fields 17/42 and endpoints 0/255. The consumer
 first cites the agreement laws and observes both conversions through weak

@@ -19,7 +19,86 @@ use terminal_semantics::plain_affine::{Error, Site};
 /// Bound per-machine expansions so a malformed cyclic graph cannot spin.
 const MAX_EXPANSIONS_PER_MACHINE: usize = 64;
 
+/// Compute, for each densely-indexed structural type, whether it is (or
+/// transitively contains inline) a `Sum` or `Mixed` type without nominal
+/// cleanup that requires component cleanup. Returns `None` when structural
+/// types are not densely indexed so callers fall back conservatively.
+fn type_contains_case_cleanup(types: &[StructuralTypeDeclaration]) -> Option<Vec<bool>> {
+    if types
+        .iter()
+        .enumerate()
+        .any(|(slot, decl)| decl.id.get() as usize != slot + 1)
+    {
+        return None;
+    }
+    let mut contains: Vec<bool> = types
+        .iter()
+        .map(|declaration| {
+            matches!(
+                declaration.shape,
+                StructuralTypeShape::Sum { .. } | StructuralTypeShape::Mixed { .. }
+            ) && declaration.nominal_cleanup.is_none()
+                && (!declaration.no_code_affine_cleanup || !declaration.descriptor_cleanup)
+        })
+        .collect();
+    if !contains.iter().any(|&flag| flag) {
+        return Some(contains);
+    }
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for (slot, declaration) in types.iter().enumerate() {
+            if contains[slot] {
+                continue;
+            }
+            let child_has = |child: StructuralTypeId| {
+                contains
+                    .get((child.get() as usize).wrapping_sub(1))
+                    .copied()
+                    .unwrap_or(true)
+            };
+            let hit = declaration.shape.fields_with_case().any(|(_, field)| {
+                !field.relevance.is_erased()
+                    && matches!(
+                        field.field_type,
+                        terminal_psi::StructuralFieldType::Structural(child) if child_has(child)
+                    )
+            }) || matches!(
+                declaration.shape,
+                StructuralTypeShape::FixedArray { element, .. } if child_has(element)
+            );
+            if hit {
+                contains[slot] = true;
+                changed = true;
+            }
+        }
+    }
+    Some(contains)
+}
+
+fn machine_may_need_case_cleanup(machine: &TerminalMachine, type_has: Option<&[bool]>) -> bool {
+    if machine.structural_places.is_empty() {
+        return false;
+    }
+    let Some(type_has) = type_has else {
+        return true;
+    };
+    machine.structural_places.iter().any(|place| {
+        let Some(ty) = machine.structural_place_type(place.id) else {
+            return true;
+        };
+        type_has
+            .get((ty.get() as usize).wrapping_sub(1))
+            .copied()
+            .unwrap_or(true)
+    })
+}
+
 /// Expand every edge whose affine disposal needs an active sum case.
+/// When `only_machines` is `Some`, only machines whose slot index is listed are
+/// inspected (used for the post-displacement pass when only a known subset of
+/// machines changed).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn expand_unmatched_sums(
     module: &mut TerminalModule,
     nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
@@ -27,16 +106,23 @@ pub(crate) fn expand_unmatched_sums(
     sources: &mut IdTable<MachineId, MachineSources>,
     mut carried: Option<ReusableModuleAnalyses>,
     mut dirty: Vec<usize>,
+    only_machines: Option<&[usize]>,
     parallel: bool,
 ) -> Checked<(Option<ReusableModuleAnalyses>, Vec<usize>)> {
-    let has_case_cleanup = module.types.structural_types.iter().any(|declaration| {
-        matches!(
-            declaration.shape,
-            StructuralTypeShape::Sum { .. } | StructuralTypeShape::Mixed { .. }
-        ) && declaration.nominal_cleanup.is_none()
-            && (!declaration.no_code_affine_cleanup || !declaration.descriptor_cleanup)
-    });
-    if !has_case_cleanup {
+    let type_has = type_contains_case_cleanup(&module.types.structural_types);
+    if let Some(flags) = &type_has
+        && !flags.iter().any(|&flag| flag)
+    {
+        return Ok((carried, dirty));
+    }
+    let machine_count = module.machines.len();
+    let eligible: Vec<bool> = (0..machine_count)
+        .map(|index| {
+            only_machines.is_none_or(|allowed| allowed.contains(&index))
+                && machine_may_need_case_cleanup(&module.machines[index], type_has.as_deref())
+        })
+        .collect();
+    if !eligible.iter().any(|&flag| flag) {
         return Ok((carried, dirty));
     }
     // Machines are walked in order, each up to `MAX_EXPANSIONS_PER_MACHINE`
@@ -44,7 +130,6 @@ pub(crate) fn expand_unmatched_sums(
     // module share one `ModuleWalks` round (reusing unchanged descriptor rows
     // across rounds); when parallel, candidate machines scan in parallel and
     // the earliest machine needing expansion is expanded first.
-    let machine_count = module.machines.len();
     let mut machine_index = 0;
     let mut walks_of_machine = 0;
     while machine_index < machine_count {
@@ -54,7 +139,7 @@ pub(crate) fn expand_unmatched_sums(
             let found = if parallel && walks_of_machine == 0 && machine_count - machine_index >= 2 {
                 use rayon::prelude::*;
                 let candidates: Vec<usize> = (machine_index..machine_count)
-                    .filter(|&index| !module.machines[index].structural_places.is_empty())
+                    .filter(|&index| eligible[index])
                     .collect();
                 if candidates.len() >= 2 {
                     candidates
@@ -77,7 +162,7 @@ pub(crate) fn expand_unmatched_sums(
                 let mut count = walks_of_machine;
                 while idx < machine_count {
                     let machine = &module.machines[idx];
-                    if !machine.structural_places.is_empty()
+                    if eligible[idx]
                         && count < MAX_EXPANSIONS_PER_MACHINE
                         && let Some(missing) = missing_active_case(&walks, machine.id)
                     {
@@ -441,5 +526,128 @@ fn update_ranked_scc(
                 cycle_edge.source = new_source;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use arena::NumericId;
+    use semantic_vocabulary::{StructuralCaseId, StructuralFieldId, StructuralPlaceKind};
+    use terminal_psi::{
+        MachineContract, StructuralCaseDeclaration, StructuralFieldDeclaration,
+        StructuralFieldType, StructuralMultiplicity, StructuralPlaceDeclaration,
+        StructuralRecordStorage,
+    };
+
+    fn id<T: NumericId>(raw: u64) -> T {
+        T::new(raw).unwrap()
+    }
+
+    fn structural_type(
+        raw_id: u64,
+        multiplicity: StructuralMultiplicity,
+        no_code_affine_cleanup: bool,
+        descriptor_cleanup: bool,
+        shape: StructuralTypeShape,
+    ) -> StructuralTypeDeclaration {
+        StructuralTypeDeclaration {
+            declaration_identity: terminal_psi::TerminalIdentityIndex::default(),
+            quotient_carrier: None,
+            id: id(raw_id),
+            identity: terminal_psi::TerminalIdentityIndex::default(),
+            owns_linear_claim: false,
+            multiplicity,
+            no_code_affine_cleanup,
+            descriptor_cleanup,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape,
+            scalar_restriction: None,
+            requires: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn type_contains_case_cleanup_propagates_through_inline_records_and_skips_plain_types() {
+        let plain_record = structural_type(
+            1,
+            StructuralMultiplicity::Unrestricted,
+            true,
+            true,
+            StructuralTypeShape::Record {
+                fields: Vec::new(),
+                storage: StructuralRecordStorage::Packed,
+            },
+        );
+        let cleanup_sum = structural_type(
+            2,
+            StructuralMultiplicity::Affine,
+            false,
+            false,
+            StructuralTypeShape::Sum {
+                cases: vec![StructuralCaseDeclaration {
+                    declaration_identity: terminal_psi::TerminalIdentityIndex::default(),
+                    id: id::<StructuralCaseId>(1),
+                    identity: terminal_psi::TerminalIdentityIndex::default(),
+                    fields: Vec::new(),
+                }],
+            },
+        );
+        let wrapper_record = structural_type(
+            3,
+            StructuralMultiplicity::Affine,
+            false,
+            false,
+            StructuralTypeShape::Record {
+                fields: vec![StructuralFieldDeclaration {
+                    declaration_identity: terminal_psi::TerminalIdentityIndex::default(),
+                    inline_carrier: None,
+                    id: id::<StructuralFieldId>(1),
+                    identity: terminal_psi::TerminalIdentityIndex::default(),
+                    field_type: StructuralFieldType::Structural(id(2)),
+                    relevance: language_core::BindingRelevance::Relevant,
+                    storage: None,
+                }],
+                storage: StructuralRecordStorage::Packed,
+            },
+        );
+        let flags = type_contains_case_cleanup(&[plain_record, cleanup_sum, wrapper_record])
+            .expect("dense structural types");
+        assert_eq!(flags, vec![false, true, true]);
+
+        let mut plain_machine = TerminalMachine {
+            call_formations: Vec::new(),
+            assembly_target_requirement: Default::default(),
+            id: id(1),
+            attachment: None,
+            ranked_scc: None,
+            structural_places: vec![StructuralPlaceDeclaration {
+                id: id(1),
+                kind: StructuralPlaceKind::OperationResult {
+                    producer: id(1),
+                    structural_type: id(1),
+                },
+            }],
+            block_entry_claims: Vec::new(),
+            loan_completions: Vec::new(),
+            content_identity_reshuffles: Vec::new(),
+            content_partition_compositions: Vec::new(),
+            entry: id(1),
+            blocks: Vec::new(),
+            contract: MachineContract::empty(id(1)),
+        };
+        assert!(!machine_may_need_case_cleanup(&plain_machine, Some(&flags)));
+
+        plain_machine
+            .structural_places
+            .push(StructuralPlaceDeclaration {
+                id: id(2),
+                kind: StructuralPlaceKind::OperationResult {
+                    producer: id(2),
+                    structural_type: id(3),
+                },
+            });
+        assert!(machine_may_need_case_cleanup(&plain_machine, Some(&flags)));
     }
 }

@@ -1285,6 +1285,7 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
                     .target()
                     .insert(typed::expression::ExpressionNode::Call(
                         typed::expression::TableCallExpression {
+                            authored_operator: None,
                             runtime_call: None,
                             authored_call_selection: None,
                             authored_call_binding: call.authored_call_binding,

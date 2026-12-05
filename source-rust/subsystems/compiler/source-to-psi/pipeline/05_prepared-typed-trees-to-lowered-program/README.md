@@ -133,13 +133,17 @@ of every definition the signature makes for it: its definition by cases,
 its definition over fuel and each dispatch on a computed value, so a call
 of itself may pass other machines. A body that is not generic calls or cites
 a generic machine at concrete machines through the same form, and a call
-owes the callee's premises at the machines and arguments it passes. A named proposition declared as
-one formula is read where a clause of such a machine applies it: the formula,
-with each parameter standing for the argument written for it, whether the
-formula compares plain numbers or mathematical data. Its declaration
-adds nothing to the signature. The parser rejects formula-less `proposition`
-declarations and declarations with `evidence` outputs. Predicate definitions
-use a `let` binding with a body.
+owes the callee's premises at the machines and arguments it passes. Named formulas use mathematical `let` definitions. The reader checks each
+body under its own formals before instantiating its arguments; caller premises
+cannot justify an ill-formed definition. Record formals are scoped quantified
+inputs. Definitions over mathematical data also enter the kernel signature as
+checked functions. Stage 04 specializes type applications through the common
+callable copier, retaining the template and exact type arguments. Quotient
+relations and trait relation arguments select those same definitions.
+
+The parser rejects transparent, formula-less and evidence-bearing authored
+`proposition` declarations. Only compiler-known assembly effects retain the
+primitive declaration form.
 See [mathematical bindings](../../../../../../wiki/spec/proofs/mathematical_bindings.md#scope).
 
 A quotient of mathematical data
@@ -1082,7 +1086,9 @@ transparent `let` definition:
 `<=`, `<`, `==`, `>=`, `>` become `IntegerMathLessOrEqual`,
 `IntegerMathLessThan` and `IntegerMathEqual` (operands in the vocabulary's
 order, as the codec requires); `!=` is `a < b or b < a`, as for carrier
-integers. A clause's text for diagnostics keeps each embedded formal open, so
+integers. Selected operator calls keep their authored spelling when printed in
+a clause, including comparisons over domain-qualified operands. A clause's
+text for diagnostics keeps each embedded formal open, so
 a call's statement reads `embed(a) + embed(b) * 10 <= 99` over its own
 arguments.
 
@@ -1454,7 +1460,7 @@ refuses, by name, what the slice does not serve:
 | a borrow anywhere but the argument for a borrowed formal | `expression borrow` |
 | an owned argument that requires an explicit loan, a borrow with another access than its formal's, of a value that is not a place, of a case payload | `call argument for a borrowed formal that is not a borrow`, `call borrow whose access differs from its formal's`, `call borrow of a value that is not a place`, `call borrow of a case payload` |
 | `@mutable` of a binding that is not `mutable` (an exclusive reborrow of a shared reference is the checker's conflict) | `call exclusive loan of an immutable binding` |
-| another argument of the same call that names a lent slot (`f(@mutable a, a)`): Lowering copies an earlier region-free owned argument to its own home before the next loan forms. An overlapping read after an exclusive loan still refuses. A shared loan beside a shared loan is not refused: a nested call's `@a` in `f(g(@a), @a)` reborrows and moves nothing | `call argument that names storage another argument lends` |
+| another argument of the same call that names a lent slot (`f(@mutable a, a)`): Lowering evaluates an earlier scalar to a value or transfers an owned record into its own home before the next loan forms. An overlapping read after an exclusive loan still refuses. A shared loan beside a shared loan is not refused: a nested call's `@a` in `f(g(@a), @a)` reborrows and moves nothing | `call argument that names storage another argument lends` |
 | a loan that would give an SSA local a home inside the right of `&&` or `||` or a value `match` arm, so on some paths only | `call loan of a value local on some paths only` |
 | `let r = reference;` without a declared type | `statement local bound to a reference without a declared type` |
 | whole assignment to a slice formal | `statement whole assignment through a reference` |

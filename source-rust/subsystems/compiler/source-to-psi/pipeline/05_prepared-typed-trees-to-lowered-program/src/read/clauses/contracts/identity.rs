@@ -746,7 +746,10 @@ impl Program<'_> {
         carrier: Option<ValueType>,
     ) -> Checked<Option<(ValueType, Vec<OperandArm>)>> {
         let unserved = |what| refuse_at(id, Unserved::Contract(what));
-        if self.mathematical || carrier.is_some_and(|carrier| carrier.scalar().is_some()) {
+        if self.mathematical
+            || self.denoting_application
+            || carrier.is_some_and(|carrier| carrier.scalar().is_some())
+        {
             return Ok(None);
         }
         let table = &self.typed.expression_table;
@@ -836,6 +839,7 @@ impl Program<'_> {
             },
         )?;
         self.record_realized_definition(id, member)?;
+        self.unfolded_operands += 1;
         Ok(Some(read))
     }
 
@@ -1096,7 +1100,6 @@ impl Program<'_> {
         sides: [ExpressionHandle; 2],
         classes: &semantic_vocabulary::ClauseIdentity,
     ) -> Checked<()> {
-        use crate::source_state::proposition::{PropositionBody, PropositionFormula};
         let unserved = |what| refuse_at(id, Unserved::Contract(what));
         let typed = self.typed;
         let mut representatives = Vec::with_capacity(2);
@@ -1106,19 +1109,16 @@ impl Program<'_> {
                 _ => return Ok(()),
             }
         }
-        let definition = typed
-            .proposition_definition_by_symbol(relation)
-            .ok_or_else(|| unserved("quotient relation that is no declared proposition"))?;
-        let PropositionBody::Transparent {
-            proposition: PropositionFormula::BooleanExpression(formula),
-        } = &definition.body
-        else {
-            return Err(unserved("quotient relation declared without a formula"));
-        };
-        let parameters = typed
-            .state_parameters
-            .span(definition.parameters)
-            .ok_or_else(|| unserved("quotient relation lost its parameters"))?;
+        let (index, definition) = self
+            .mathematical_definition(relation)
+            .ok_or_else(|| unserved("quotient relation that is no mathematical definition"))?;
+        let body = self.mathematical_predicate_definition(
+            id,
+            index,
+            crate::read::logical::MathematicalAddressContext::of(scope),
+            &[],
+        )?;
+        let parameters = typed.mathematical_parameters(definition.parameters);
         if parameters.len() != 2 {
             return Err(unserved(
                 "quotient relation over something other than two values of its carrier",
@@ -1126,17 +1126,20 @@ impl Program<'_> {
         }
         self.applied_propositions.push(AppliedProposition {
             declaration: Some(definition.symbol),
+            argument_owner: None,
             arguments: parameters
                 .iter()
                 .zip(&representatives)
                 .map(|(parameter, &argument)| (parameter.symbol, argument))
                 .collect(),
         });
-        let read = self.clause(id, scope, *formula);
+        let read = self.definition_body(id, scope, definition, body);
         self.applied_propositions.pop();
         // The relation is one Identity, or one equality of two scalars,
         // which is their Identity at the scalar's type.
-        let mut read = read?;
+        let terminal_psi::MathematicalPredicateBody::Proposition(mut read) = read? else {
+            return Err(unserved("quotient relation with an open type result"));
+        };
         let related = match &mut read {
             Proposition::DeclarationIdentity(related) => std::mem::replace(
                 related,
