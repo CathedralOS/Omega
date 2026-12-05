@@ -166,6 +166,7 @@ pub(super) struct Candidate {
     pub(super) edges: std::ops::Range<usize>,
     pub(super) cyclic: bool,
     pub(super) recurrence: bool,
+    pub(super) all_arrivals_bound: bool,
     pub(super) skip: bool,
 }
 
@@ -254,7 +255,9 @@ impl JoinPlan {
             let mut skip = false;
             let mut backedge = false;
             let mut all_bind_parameters = true;
+            let mut has_incoming = false;
             for &edge in graph.incoming_edges(block)? {
+                has_incoming = true;
                 let point = ProgramPoint::Edge(edge);
                 let (source, _) = graph.locate(point)?;
                 let source = usize::try_from(source.get() - 1).expect("dense block");
@@ -277,6 +280,7 @@ impl JoinPlan {
                 edges: start..incoming.len(),
                 cyclic: graph.in_cycle(block)?,
                 recurrence: backedge && all_bind_parameters,
+                all_arrivals_bound: has_incoming && all_bind_parameters,
                 skip,
             });
         }
