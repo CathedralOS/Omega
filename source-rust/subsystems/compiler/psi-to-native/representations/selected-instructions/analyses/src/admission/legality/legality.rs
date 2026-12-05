@@ -69,6 +69,14 @@ pub fn stage_optimized_allocation_legality(
     stage_optimized_allocation_legality_with_availability(ranges, availability)
 }
 
+pub(crate) fn stage_optimized_allocation_legality_for_recovery(
+    ranges: StagedOptimizedLiveRanges,
+    requirement: AllocatorAvailabilityRequirement,
+) -> Result<PreparedAllocationLegality, OptimizedAllocationLegalityCustodyError> {
+    let availability = materialize_availability(&ranges, requirement)?;
+    compute::compute_allocation_legality_for_recovery(ranges, availability)
+}
+
 /// Stage a legality analysis a rewrite already validated for `ranges`' program.
 /// Nothing is recomputed; the analysis must name the program these live ranges
 /// describe, this register environment and this allocator availability.
@@ -99,6 +107,15 @@ pub(crate) fn stage_optimized_allocation_legality_with_availability(
     availability: ValidatedAllocatorAvailability,
 ) -> Result<StagedOptimizedAllocationLegality, OptimizedAllocationLegalityCustodyError> {
     compute::compute_allocation_legality(ranges, availability)
+}
+
+#[derive(Debug)]
+pub enum PreparedAllocationLegality {
+    Ready(StagedOptimizedAllocationLegality),
+    NoCandidateViews {
+        ranges: StagedOptimizedLiveRanges,
+        availability: ValidatedAllocatorAvailability,
+    },
 }
 
 #[derive(Debug)]
@@ -148,6 +165,17 @@ impl StagedOptimizedAllocationLegality {
             return Ok(self);
         }
         stage_optimized_allocation_legality_with_availability(self.ranges, required)
+    }
+
+    pub fn for_availability_for_recovery(
+        self,
+        requirement: AllocatorAvailabilityRequirement,
+    ) -> Result<PreparedAllocationLegality, OptimizedAllocationLegalityCustodyError> {
+        let required = materialize_availability(&self.ranges, requirement)?;
+        if required.receipt().identity() == self.availability.receipt().identity() {
+            return Ok(PreparedAllocationLegality::Ready(self));
+        }
+        compute::compute_allocation_legality_for_recovery(self.ranges, required)
     }
 
     pub const fn legality(&self) -> &ValidatedAllocationLegality {

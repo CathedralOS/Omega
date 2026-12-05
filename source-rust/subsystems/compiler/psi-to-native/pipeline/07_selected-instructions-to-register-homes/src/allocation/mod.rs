@@ -87,6 +87,7 @@ pub use selected_input::ValidatedSelectedAnalysis;
 
 pub(crate) use assignment::recovery::{
     assign_with_runtime_recovery, fixed_view_allocation, pressure_rematerialization_allocation,
+    recover_without_candidate_views,
 };
 
 pub(crate) use assignment::baseline::{
