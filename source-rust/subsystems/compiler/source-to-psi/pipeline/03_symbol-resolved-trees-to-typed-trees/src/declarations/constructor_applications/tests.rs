@@ -1550,3 +1550,47 @@ fn written_type_arguments_select_a_generic_overload_by_its_operands() {
     .unwrap();
     assert_eq!(resolved_call_targets(&program, "probe"), [true]);
 }
+
+#[test]
+fn generic_call_receives_the_field_lifetime_from_its_owner() {
+    let source = r#"
+        data Token<'item> { marker: u64; }
+        data Boxed<'stored> { token: Token<'stored>; }
+        machine consume<T>(token: T) {}
+        machine release<'caller>(holder: Boxed<'caller>) { consume(holder.token); }
+    "#;
+    let program = checked(&[("main.omg", source)]).unwrap();
+    let release = program
+        .machines()
+        .iter()
+        .find(|machine| machine.name.as_str() == "release")
+        .unwrap();
+    let state = &program.machine_states(release)[0];
+    let call = program
+        .statement_table
+        .statements(state.statement_nodes)
+        .iter()
+        .find_map(|statement| match statement {
+            StatementNode::Call(call) => Some(call),
+            _ => None,
+        })
+        .unwrap();
+    let [operand] = program
+        .expression_table
+        .static_machine_application_arguments(call.authored_machine_application)
+    else {
+        panic!("the field must supply one type argument");
+    };
+    let TypeReferenceNode::Generic {
+        lifetime_arguments, ..
+    } = program
+        .type_reference_table
+        .type_reference(operand.type_reference)
+    else {
+        panic!("expected the applied Token type");
+    };
+    let [region] = lifetime_arguments.as_slice() else {
+        panic!("expected the receiver's one lifetime");
+    };
+    assert_eq!(region.as_str(), "caller");
+}
