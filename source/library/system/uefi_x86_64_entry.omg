@@ -1,18 +1,16 @@
 use calling.omg as abi;
+use targets/uefi_x86_64/session.omg as session;
 use targets/uefi_x86_64/tables.omg as tables;
-use {omega}/language/core/access/access.omg as access;
 use {omega}/language/core/extent.omg as storage;
-use {omega}/language/core/layout.omg as layout;
 use {omega}/language/core/process_authority.omg as process;
 use {omega}/language/core/program_image.omg as program_image;
-use {omega}/language/core/reflect/reflect.omg as reflect;
 use uefi_x86_64_handoff.omg as boot;
 
 // UEFI x86-64 entry types and calling contract.
-// The generated startup stub calls the selected UEFI adapter under this
-// contract. The adapter validates the firmware inputs, queries the Loaded
-// Image protocol and initial storage through Boot Services, accounts for its
-// stack, and calls either `UefiApplicationEntry::enter` (returning to
+// The generated startup stub calls the selected UEFI adapter or direct physical
+// entry under this contract. The adapter validates the firmware inputs, queries
+// the Loaded Image protocol and initial storage through Boot Services, accounts
+// for its stack, and calls either `UefiApplicationEntry::enter` (returning to
 // firmware) or `ProgramStorageEntry::enter` (handing off to an OS). The ABI
 // alone grants neither storage nor firmware-service authority.
 public data EfiImageHandle {
@@ -22,7 +20,6 @@ public data EfiImageHandle {
 public data EfiSystemTable = |tables|::EfiSystemTable;
 public data EfiSystemTableView = |tables|::EfiSystemTableView;
 public data EfiBootServicesTable = |tables|::EfiBootServicesTable;
-
 public data EfiTextOutputProtocol = |tables|::EfiTextOutputProtocol;
 public data EfiRuntimeServicesTable = |tables|::EfiRuntimeServicesTable;
 
@@ -30,266 +27,28 @@ public data EfiStatus {
     code: u64;
 }
 
-// Three-state linear UEFI boot session for `uefi_x86_64::PhysicalEntry`
-// (UEFI 2.11 §4.1 & §7.4). Physical arrival supplies `EfiBootSession in Active`
-// in `RCX` and `@EfiSystemTable in FirmwareArrival` in `RDX`.
-public data EfiBootSession [linear] {
-    image_handle: u64;
-}
+// Re-export the linear physical arrival carriers declared in
+// `targets/uefi_x86_64/session.omg` alongside the physical entry contract.
+public data EfiBootSession = |session|::EfiBootSession;
+public data BootServicesExited = |session|::BootServicesExited;
+public data EfiRuntimeServicesSession = |session|::EfiRuntimeServicesSession;
+public data EfiRuntimeServicesVirtual = |session|::EfiRuntimeServicesVirtual;
+public data EfiReturn = |session|::EfiReturn;
 
-public data BootServicesExited [linear] {
-    image_handle: u64;
-}
-
-public data EfiReturn {
-    status: u64;
-}
-
-public EfiBootSessionActiveAccess satisfies |layout|::AccessPolicy {
-    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
-    reaches none {
-        |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [] })
-    }
-}
-
-public domain EfiBootSession::Active access EfiBootSessionActiveAccess;
-
-public EfiBootSessionExitRetryAccess satisfies |layout|::AccessPolicy {
-    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
-    reaches none {
-        |access|::new_plan(@schema, |layout|::Issuance::Only {
-            routes: [
-                |reflect|::callable(exit_boot_services),
-                |reflect|::callable(retry_exit_boot_services)
-            ]
-        })
-    }
-}
-
-public domain EfiBootSession::ExitRetry access EfiBootSessionExitRetryAccess;
-
-// Both pre-exit `Active` and stale-key `ExitRetry` sessions permit UEFI Memory
-// Allocation Services; post-exit `BootServicesExited` does not. Issuance is
-// closed to `active_memory_allocation` and `retry_memory_allocation`.
-public EfiBootSessionMemoryAllocationAccess satisfies |layout|::AccessPolicy {
-    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
-    reaches none {
-        |access|::new_plan(@schema, |layout|::Issuance::Only {
-            routes: [
-                |reflect|::callable(active_memory_allocation),
-                |reflect|::callable(retry_memory_allocation)
-            ]
-        })
-    }
-}
-
-public domain EfiBootSession::MemoryAllocation access EfiBootSessionMemoryAllocationAccess;
-
-public BootServicesExitedAccess satisfies |layout|::AccessPolicy {
-    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
-    reaches none {
-        |access|::new_plan(@schema, |layout|::Issuance::Only {
-            routes: [
-                |reflect|::callable(exit_boot_services),
-                |reflect|::callable(retry_exit_boot_services)
-            ]
-        })
-    }
-}
-
-public domain BootServicesExited::Exited access BootServicesExitedAccess;
-
-public EfiReturnPreExitAccess satisfies |layout|::AccessPolicy {
-    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
-    reaches none {
-        |access|::new_plan(@schema, |layout|::Issuance::Only {
-            routes: [|reflect|::callable(return_to_firmware)]
-        })
-    }
-}
-
-public domain EfiReturn::PreExitReturn access EfiReturnPreExitAccess;
-
-// Physical arrival establishes `FirmwareArrival` via the target entry contract;
-// ordinary code cannot forge it by constructing equal header/pointer fields.
-public EfiSystemTableFirmwareArrivalAccess satisfies |layout|::AccessPolicy {
-    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
-    reaches none {
-        |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [] })
-    }
-}
-
-public domain |tables|::EfiSystemTableView::FirmwareArrival access EfiSystemTableFirmwareArrivalAccess;
-
-public data ExitBootServicesOutcome [linear] {
-    case Exited(exited: BootServicesExited in BootServicesExited::Exited);
-    case Retry(session: EfiBootSession in EfiBootSession::ExitRetry, status: u64);
-}
-
-// Returning to UEFI firmware requires consuming `EfiBootSession in Active`
-// prior to any `ExitBootServices` attempt.
 public machine return_to_firmware(
-    session: EfiBootSession in EfiBootSession::Active,
+    session_token: |session|::EfiBootSession in |session|::EfiBootSession::Active,
     status: u64
-) -> EfiReturn in EfiReturn::PreExitReturn
+) -> |session|::EfiReturn in |session|::EfiReturn::PreExitReturn
 reaches none
 {
-    let raw_session: EfiBootSession = session as - EfiBootSession::Active;
-    let { image_handle } = raw_session;
-    let _discard: u64 = image_handle;
-    EfiReturn { status: status } as +EfiReturn::PreExitReturn
-}
-
-// First `ExitBootServices` attempt: consumes `Active` into either post-exit
-// `BootServicesExited in Exited` or `EfiBootSession in ExitRetry` (never `Active`).
-public machine exit_boot_services(
-    session: EfiBootSession in EfiBootSession::Active,
-    table: @EfiBootServicesTable,
-    map_key: u64
-) -> ExitBootServicesOutcome
-reaches |boot|::UefiBootServices
-{
-    let raw_session: EfiBootSession = session as - EfiBootSession::Active;
-    let { image_handle } = raw_session;
-    let status: u64 = |boot|::UefiBootServices::exit_boot_services(
-        table,
-        image_handle,
-        map_key
-    );
-    match status == |boot|::EFI_SUCCESS {
-        true -> ExitBootServicesOutcome::Exited {
-            exited: BootServicesExited { image_handle: image_handle } as +BootServicesExited::Exited
-        },
-        false -> ExitBootServicesOutcome::Retry {
-            session: EfiBootSession { image_handle: image_handle } as +EfiBootSession::ExitRetry,
-            status: status
-        },
-    }
-}
-
-// Subsequent `ExitBootServices` retry from `ExitRetry`.
-public machine retry_exit_boot_services(
-    session: EfiBootSession in EfiBootSession::ExitRetry,
-    table: @EfiBootServicesTable,
-    map_key: u64
-) -> ExitBootServicesOutcome
-reaches |boot|::UefiBootServices
-{
-    let raw_session: EfiBootSession = session as - EfiBootSession::ExitRetry;
-    let { image_handle } = raw_session;
-    let status: u64 = |boot|::UefiBootServices::exit_boot_services(
-        table,
-        image_handle,
-        map_key
-    );
-    match status == |boot|::EFI_SUCCESS {
-        true -> ExitBootServicesOutcome::Exited {
-            exited: BootServicesExited { image_handle: image_handle } as +BootServicesExited::Exited
-        },
-        false -> ExitBootServicesOutcome::Retry {
-            session: EfiBootSession { image_handle: image_handle } as +EfiBootSession::ExitRetry,
-            status: status
-        },
-    }
-}
-
-// Checked borrow projections from `Active` or `ExitRetry` into the shared
-// `MemoryAllocation` union domain (`Active | ExitRetry`).
-public machine active_memory_allocation<'p>(
-    session: @'p EfiBootSession in EfiBootSession::Active
-) -> @'p EfiBootSession in EfiBootSession::MemoryAllocation
-reaches none
-{
-    session as - EfiBootSession::Active + EfiBootSession::MemoryAllocation
-}
-
-public machine retry_memory_allocation<'p>(
-    session: @'p EfiBootSession in EfiBootSession::ExitRetry
-) -> @'p EfiBootSession in EfiBootSession::MemoryAllocation
-reaches none
-{
-    session as - EfiBootSession::ExitRetry + EfiBootSession::MemoryAllocation
-}
-
-// UEFI 2.11 §7.4 `ExitRetry`-permitted Memory Allocation Services, gated on
-// `EfiBootSession in MemoryAllocation` (`Active | ExitRetry`).
-public machine get_memory_map<'p>(
-    session: @'p EfiBootSession in EfiBootSession::MemoryAllocation,
-    table: @'p EfiBootServicesTable,
-    map_size: @mutable u64,
-    map: u64,
-    key: @mutable u64,
-    descriptor_size: @mutable u64,
-    descriptor_version: @mutable u32
-) -> u64
-reaches |boot|::UefiBootServices
-{
-    let _handle: u64 = session.image_handle;
-    |boot|::UefiBootServices::get_memory_map(
-        table,
-        map_size,
-        map,
-        key,
-        descriptor_size,
-        descriptor_version
-    )
-}
-
-public machine allocate_pages<'p>(
-    session: @'p EfiBootSession in EfiBootSession::MemoryAllocation,
-    table: @'p EfiBootServicesTable,
-    allocate_type: u32,
-    memory_type: u32,
-    pages: u64,
-    memory: @mutable u64
-) -> u64
-reaches |boot|::UefiBootServices
-{
-    let _handle: u64 = session.image_handle;
-    |boot|::UefiBootServices::allocate_pages(table, allocate_type, memory_type, pages, memory)
-}
-
-public machine free_pages<'p>(
-    session: @'p EfiBootSession in EfiBootSession::MemoryAllocation,
-    table: @'p EfiBootServicesTable,
-    memory: u64,
-    pages: u64
-) -> u64
-reaches |boot|::UefiBootServices
-{
-    let _handle: u64 = session.image_handle;
-    |boot|::UefiBootServices::free_pages(table, memory, pages)
-}
-
-public machine allocate_pool<'p>(
-    session: @'p EfiBootSession in EfiBootSession::MemoryAllocation,
-    table: @'p EfiBootServicesTable,
-    pool_type: u32,
-    size: u64,
-    buffer: @mutable u64
-) -> u64
-reaches |boot|::UefiBootServices
-{
-    let _handle: u64 = session.image_handle;
-    |boot|::UefiBootServices::allocate_pool(table, pool_type, size, buffer)
-}
-
-public machine free_pool<'p>(
-    session: @'p EfiBootSession in EfiBootSession::MemoryAllocation,
-    table: @'p EfiBootServicesTable,
-    buffer: u64
-) -> u64
-reaches |boot|::UefiBootServices
-{
-    let _handle: u64 = session.image_handle;
-    |boot|::UefiBootServices::free_pool(table, buffer)
+    |session|::return_to_firmware(session_token, status)
 }
 
 public boundary trait UefiDirectPhysicalEntry {
     machine enter(
-        session: EfiBootSession in EfiBootSession::Active,
-        system_table: @EfiSystemTable in FirmwareArrival
-    ) -> EfiReturn in EfiReturn::PreExitReturn
+        session: |session|::EfiBootSession in |session|::EfiBootSession::Active,
+        system_table: @|tables|::EfiSystemTable in |session|::FirmwareArrival
+    ) -> |session|::EfiReturn in |session|::EfiReturn::PreExitReturn
         reaches none
         crashes? Trap crashes? Abort;
 }

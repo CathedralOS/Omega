@@ -63,6 +63,7 @@ use targets/macos_arm64/wait_wake_impl.omg as macos_wait_wake_impl;
 use targets/macos_x86_64/gui_impl.omg as macos_x86_64_gui_impl;
 use targets/macos_x86_64/posix_filesystem_impl.omg as macos_x86_64_posix_filesystem_impl;
 
+use targets/uefi_x86_64/handoff.omg as uefi_handoff_session;
 use targets/uefi_x86_64/tables.omg as uefi_tables;
 
 use targets/windows_arm64/arguments_impl.omg as windows_arm64_arguments_impl;
@@ -1583,9 +1584,11 @@ machine configure_process_exit(builder: @mutable BuildPlan) {
     Build::select_provider::<|process|::ProcessExit, |process_exit|::NativeProcessExit>(builder, alpha_bootstrap);
 }
 
-// Bind the six UEFI x86-64 Boot Services methods to their function-pointer
-// fields in `EfiBootServicesFields`. `UefiBootServicesCalling` marks `this` as
-// dispatch-only so firmware receives only the remaining arguments.
+// Bind the UEFI x86-64 Boot Services methods and package-private
+// `ExitBootServices` / `SetVirtualAddressMap` leaves to their function-pointer
+// fields in `EfiBootServicesFields` and `EfiRuntimeServicesFields`.
+// `UefiBootServicesCalling` marks `this` as dispatch-only so firmware receives
+// only the remaining arguments.
 machine configure_uefi_boot_services<'selection>(builder: @mutable BuildPlan) {
     let allocate_pages: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
         table: |reflect|::parameter(|uefi_handoff|::UefiBootServices::allocate_pages::this),
@@ -1613,10 +1616,15 @@ machine configure_uefi_boot_services<'selection>(builder: @mutable BuildPlan) {
     };
     Build::bind_native::<|uefi_handoff|::UefiBootServices::free_pool>(builder, uefi_x86_64, free_pool);
     let exit_boot_services: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
-        table: |reflect|::parameter(|uefi_handoff|::UefiBootServices::exit_boot_services::this),
+        table: |reflect|::parameter(|uefi_handoff_session|::UefiExitBootServicesLeaf::exit_boot_services::this),
         field: |reflect|::field(|uefi_tables|::EfiBootServicesFields::exit_boot_services),
     };
-    Build::bind_native::<|uefi_handoff|::UefiBootServices::exit_boot_services>(builder, uefi_x86_64, exit_boot_services);
+    Build::bind_native::<|uefi_handoff_session|::UefiExitBootServicesLeaf::exit_boot_services>(builder, uefi_x86_64, exit_boot_services);
+    let set_virtual_address_map: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|uefi_handoff_session|::UefiRuntimeServicesLeaf::set_virtual_address_map::this),
+        field: |reflect|::field(|uefi_tables|::EfiRuntimeServicesFields::set_virtual_address_map),
+    };
+    Build::bind_native::<|uefi_handoff_session|::UefiRuntimeServicesLeaf::set_virtual_address_map>(builder, uefi_x86_64, set_virtual_address_map);
 }
 
 // WaitWake and AtomicWaitWake providers and native bindings for all six hosted targets.
