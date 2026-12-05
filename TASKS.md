@@ -80,9 +80,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 - **SAMPLE-SECTOR-REQUIRES-CONTRACT.** 6 failing samples. A session claimed this sector (requires-contract by family) on 2026-12-04. The families fail on different unproved facts, so work this one family at a time.
   - 6 samples across five families: "cannot prove requires contract for call ...".
 
-- **SAMPLE-SECTOR-BITWISE-DISPATCH-ENTRY.** 40 failing samples. A session claimed this sector (bitwise, dispatch and hosted entry) on 2026-12-04.
-  - 20 samples: "hosted … exposes no arrival parameters, but … declares N visible parameters". Families: `installed_entry_storage` 19, `placed_entry_ram` 1. Hosted `ProgramEntry` stays void under [entry roots](wiki/spec/build/entry_roots.md#entry-shape-and-arrival-bridge): rewrite these 20 programs so `main()` owns the local `Registers` storage and lends `@mutable RegisterStorage in Registers::Placed` to `start`, then remove the unused `--entry-ram` CLI flag.
-
 - **SAMPLE-SECTOR-TERMINATION.** Prove termination for the remaining recursive calls.
   - 14 samples: "recursive machine-call cycle has no ordinary termination proof: machine … guarantees termination and reaches the cycle through …; give each machine on". Families: `descriptor_walk` 1, `framed_payload` 1, `fused_count_residual` 1, `generic_element_amplitude` 1, and 10 more.
 

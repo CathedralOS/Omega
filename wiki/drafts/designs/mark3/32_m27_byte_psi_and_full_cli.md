@@ -17,7 +17,7 @@
 - `omega source parse` (syntax-only, exit `0/1/2`); `omega source rewrite` (refusal, exit `64`).
 - Wire `omega packages` (`install`, `update`, `audit --project/--kind`, `--resume`, `--discard-review`, `--offline`, `--details`, `--dangerously-accept-all`) to `omega_package_manager`.
 - Enforce `.psi` trust and limits (`--trusted-artifact <hex64>`, `--max-psi-input-bytes`, `--max-psi-output-bytes`).
-- Support `omega run` batch cases (`--inputs`/`--input`, `--outputs`, `results.tsv`/`termination.tsv`, `--entry-ram POS=HEX`, `--psi-work-budget`, `--keep`) and build/control flags (`--floor-only`, `--verify`, `--timings`, `--report-file`, `--allow Network/ProgramLaunch`, `--network-peer`, `--program*`).
+- Support `omega run` batch cases (`--inputs`/`--input`, `--outputs`, `results.tsv`/`termination.tsv`, `--psi-work-budget`, `--keep`) and build/control flags (`--floor-only`, `--verify`, `--timings`, `--report-file`, `--allow Network/ProgramLaunch`, `--network-peer`, `--program*`).
 
 ## 3. Test Suite (`source/application/m27_test.omg`, 10 Positive/Negative Twin Groups)
 - G1–G6: memory/`Extent` split/merge, cross-frame refs/records/slices, component loans, access checks, `ParkOccurrence`, host console/clock/VFS/numeric imports.
