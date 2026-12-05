@@ -135,10 +135,8 @@ impl Program<'_> {
         let Some(binding) = self.record_parameter(receiver) else {
             return Ok(None);
         };
-        let origin = self
-            .typed
-            .closed_requirement_application(target)
-            .map_or(target, |closed| closed.template);
+        let closed = self.typed.closed_requirement_application(target);
+        let origin = closed.map_or(target, |application| application.template);
         let position = binding
             .account
             .members
@@ -169,32 +167,28 @@ impl Program<'_> {
             // A receiver can name the original requirement or its prepared
             // application. The receiver's declared schema must select this
             // member at the same trait arguments in either spelling.
-            let exact = self
+            let required = self
                 .typed
                 .static_record_bound_requirement(binding.account.owner, receiver, target)
-                .map_err(|reason| crate::read::unavailable(id, reason))?;
-            if let Some(required) = exact.as_ref()
-                && required.signature.symbol == signature.symbol
-            {
-                // Same requirement signature.
-            } else if let Some(required) = exact.as_ref()
-                && self
-                    .typed
-                    .closed_requirement_application(target)
-                    .is_some_and(|closed| {
-                        closed.template == origin
+                .map_err(|reason| crate::read::unavailable(id, reason))?
+                .filter(|required| {
+                    required.signature.symbol == signature.symbol
+                        || (closed.is_some()
                             && self.typed.requirement_application_matches_scope(
                                 target,
                                 &required.application,
-                            )
-                    })
-            {
+                            ))
+                })
+                .ok_or_else(|| {
+                    crate::read::unavailable(
+                        id,
+                        "const record call has an unrepresented local requirement application",
+                    )
+                })?;
+            // Forwarding the receiver keeps the header for its applied trait.
+            // Arguments to the method itself select the header for that call.
+            if closed.is_some_and(|application| !application.local_arguments.is_empty()) {
                 resolved = required.signature;
-            } else {
-                return Err(crate::read::unavailable(
-                    id,
-                    "const record call has an unrepresented local requirement application",
-                ));
             }
         }
         Ok(Some((position, resolved.clone())))
