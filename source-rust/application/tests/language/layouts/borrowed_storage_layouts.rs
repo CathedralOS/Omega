@@ -805,7 +805,7 @@ fn scalar_references_read_and_write_the_selected_bytes() {
 }
 
 #[test]
-fn record_window_writes_restore_the_enclosing_maps_invariants() {
+fn byte_window_writes_restore_the_enclosing_maps_invariants() {
     let direct = include_str!("../../fixtures/layouts/run/runtime_record_window/mutable.omg");
     let delegated = direct
         .replace("    entry.kind = 7;", "    set_kind(entry);")
@@ -813,7 +813,22 @@ fn record_window_writes_restore_the_enclosing_maps_invariants() {
             "machine update(",
             "machine set_kind(entry: @mutable Entry) { entry.kind = 7; }\n\nmachine update(",
         );
-    for (label, source) in [("store", direct), ("call", delegated.as_str())] {
+    let scalar = direct
+        .replace("@mutable Entry", "@mutable u64")
+        .replace("off + 16]", "off + 8]")
+        .replace("entry.kind = 7;", "$entry = 7u64;");
+    let scalar_call = scalar
+        .replace("    $entry = 7u64;", "    set_word(entry);")
+        .replace(
+            "machine update(",
+            "machine set_word(word: @mutable u64) { $word = 7u64; }\n\nmachine update(",
+        );
+    for (label, source) in [
+        ("store", direct),
+        ("call", delegated.as_str()),
+        ("scalar", scalar.as_str()),
+        ("scalar-call", scalar_call.as_str()),
+    ] {
         observations::assert_silent_return(
             || stage_record_window(&format!("record-owner-{label}"), source),
             &["build.omg"],
