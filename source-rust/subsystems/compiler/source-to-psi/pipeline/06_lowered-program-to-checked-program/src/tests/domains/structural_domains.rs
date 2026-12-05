@@ -236,6 +236,37 @@ machine entry(ticket: Ticket) -> u32 requires ticket in Stamped { ticket.number 
     );
 }
 
+#[test]
+fn an_unproved_case_binding_identifies_its_subject_and_membership_obligation() {
+    let source = r#"
+data Packet [copy] { case Data(length: u64); case Empty; }
+machine entry(packet: Packet) -> u64 {
+    let Packet::Data { length } = packet;
+    length
+}
+"#;
+    let verdict = judge(invocation(source)).unwrap();
+    let RouteVerdict::Rejected { unproved, .. } = verdict else {
+        panic!("expected a membership refusal: {verdict:?}")
+    };
+    let obligation = unproved
+        .iter()
+        .find(|row| {
+            matches!(
+                row.kind,
+                terminal_check_tables::obligations::ObligationKind::IrrefutableCase { .. }
+            )
+        })
+        .expect("the case binding must be unproved");
+    let diagnostic = obligation.reject_diagnostic();
+    assert_eq!(
+        diagnostic.refusal_kind,
+        Some(diagnostics::CheckingRefusalKind::UnprovedDomainMembership.into())
+    );
+    let span = diagnostic.source_span.unwrap().span;
+    assert_eq!(&source[span.start..span.end], "packet");
+}
+
 fn invocation(text: &str) -> Checked<crate::lowering::Elaboration> {
     let typed = boundary_calls::typed(text);
     let entry = boundary_calls::entry(&typed);

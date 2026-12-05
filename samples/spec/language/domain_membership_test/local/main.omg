@@ -1,3 +1,4 @@
+// Expected exit: 0
 use {omega}/language/core/access/access.omg as access;
 use {omega}/language/core/layout.omg as layout;
 use {omega}/language/core/reflect/reflect.omg as reflect;

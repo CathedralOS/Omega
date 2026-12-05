@@ -687,10 +687,10 @@ impl<'a> Storage<'a> {
             Some(CaseAnswer::Holds(true)) => Ok(Ok(None)),
             Some(CaseAnswer::Named(name)) => Ok(Ok(Some(name))),
             Some(CaseAnswer::Holds(false)) | None => Ok(Err(refusal(
-                RefusalReason::Unestablished,
+                RefusalReason::Unproved(terminal_check_tables::UnprovedCause::NoDerivation),
                 self.machine,
                 concerns,
-                "a case `let` pattern requires live facts that prove the subject holds that case",
+                "the active case is different or unknown at this binding",
             ))),
         }
     }
