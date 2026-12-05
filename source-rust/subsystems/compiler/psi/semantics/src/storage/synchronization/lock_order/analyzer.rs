@@ -333,22 +333,25 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         let mut exit_stores: Option<Vec<(LockResource, Scalar)>> = None;
         let mut exit_mask: Option<MaskState> = None;
         let mut unknown_while_holding: Option<(MachineId, OperationId)> = None;
-        let mut unresolved_binding =
-            if super::super::spin::has_atomic_dependent_same_arg_cycle(self.module, machine) {
-                let op_id = machine
-                    .operations()
-                    .find(|op| matches!(op.kind, OperationKind::AtomicAccess { .. }))
-                    .or_else(|| machine.operations().next())
-                    .map(|op| op.id)
-                    .unwrap_or_else(|| OperationId::new(1).expect("non-zero operation id"));
-                Some(PrivateWaitFailure {
-                    machine: machine.id,
-                    operation: op_id,
-                    cause: ProgressFailure::Unproved,
-                })
-            } else {
-                None
-            };
+        let mut unresolved_binding = if super::super::spin::has_atomic_dependent_same_arg_cycle(
+            self.module,
+            machine,
+            self.boundary,
+        ) {
+            let op_id = machine
+                .operations()
+                .find(|op| matches!(op.kind, OperationKind::AtomicAccess { .. }))
+                .or_else(|| machine.operations().next())
+                .map(|op| op.id)
+                .unwrap_or_else(|| OperationId::new(1).expect("non-zero operation id"));
+            Some(PrivateWaitFailure {
+                machine: machine.id,
+                operation: op_id,
+                cause: ProgressFailure::Unproved,
+            })
+        } else {
+            None
+        };
         let mut unknown_call: Option<(MachineId, OperationId)> = None;
         let mut opaque_boundary_call: Option<(MachineId, OperationId)> = None;
         let mut callee_may_diverge = false;

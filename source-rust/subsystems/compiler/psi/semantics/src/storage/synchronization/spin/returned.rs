@@ -10,7 +10,12 @@ use super::{
 /// `module.machines.iter().any(|machine| may_spin(module, machine))`.
 /// Computes direct non-store atomic observers first and propagates backward
 /// along structural-argument call edges instead of running a fresh DFS per call.
-pub(super) fn may_any_machine_spin(module: &TerminalModule) -> bool {
+pub(super) fn may_any_machine_spin(
+    module: &TerminalModule,
+    boundary: &impl Fn(
+        semantic_vocabulary::BoundaryMachineId,
+    ) -> Option<super::super::selected::SelectedCall>,
+) -> bool {
     let machines = &module.machines;
     let count = machines.len();
     if count == 0 {
@@ -35,6 +40,20 @@ pub(super) fn may_any_machine_spin(module: &TerminalModule) -> bool {
             }
             if op.kind.callable_invocation().is_some() {
                 callback = true;
+            }
+            if let Some(call) = op.declared_invocation()
+                && !call.structural_arguments.is_empty()
+                && let TargetMachineCallable::Boundary(b_slot) = call.callee
+                && !matches!(
+                    boundary(b_slot),
+                    Some(super::super::selected::SelectedCall::Local(_))
+                )
+            {
+                if backedge {
+                    return true;
+                }
+                callback = true;
+                any_atomic = true;
             }
         }
         has_callback[slot] = callback;
@@ -76,7 +95,8 @@ pub(super) fn may_any_machine_spin(module: &TerminalModule) -> bool {
         for block in &machine.blocks {
             for op in &block.operations {
                 if let Some(call) = op.declared_invocation()
-                    && let TargetMachineCallable::Machine(callee_id) = call.callee
+                    && let Some(super::super::selected::SelectedCall::Local(callee_id)) =
+                        super::super::selected::SelectedCall::resolve(call.callee, boundary)
                     && let Some(callee_slot) = slot_of(callee_id)
                 {
                     callers[callee_slot].push(caller_slot);

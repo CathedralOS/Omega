@@ -32,7 +32,10 @@ use std::rc::Rc;
 use storage::{Location, Storage};
 use terminal_psi::{StructuralAccess, TerminalAffineCleanupAction, TerminalModule, Terminator};
 
-fn may_wait_locally(module: &TerminalModule) -> bool {
+fn may_wait_locally(
+    module: &TerminalModule,
+    boundary: &impl Fn(BoundaryMachineId) -> Option<SelectedCall>,
+) -> bool {
     let has_atomic_storage = module.types.structural_types.iter().any(|ty| {
         matches!(ty.shape, terminal_psi::StructuralTypeShape::AtomicCell(_))
             || ty
@@ -40,7 +43,7 @@ fn may_wait_locally(module: &TerminalModule) -> bool {
                 .fields()
                 .any(|field| field.field_type.atomic_cell_type().is_some())
     });
-    has_atomic_storage && may_any_machine_spin(module)
+    has_atomic_storage && may_any_machine_spin(module, boundary)
 }
 
 pub fn private_wait_failure<'a>(
@@ -55,7 +58,7 @@ pub fn private_wait_failure<'a>(
         .iter()
         .any(|row| boundary(row.id).is_some_and(|call| call.owes_import_progress()));
     if !imported_obligations
-        && !may_wait_locally(module)
+        && !may_wait_locally(module, &boundary)
         && module
             .interfaces
             .installed_interrupt_registrations
@@ -179,7 +182,7 @@ pub fn private_wait_failure<'a>(
         for frame in stack.iter().rev() {
             if may_spin(module, frame.machine)
                 && spin_observation(module, frame.machine).is_none()
-                && has_atomic_dependent_same_arg_cycle(module, frame.machine)
+                && has_atomic_dependent_same_arg_cycle(module, frame.machine, &boundary)
                 && let Some(op) = frame
                     .block
                     .operations
