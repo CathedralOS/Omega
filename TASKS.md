@@ -71,7 +71,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 1 sample: "not supported yet: machine declared requirement with external supply or an alias". Families: `ring_law_trait` 1.
 
 - **SAMPLE-SECTOR-SINGLE-FAMILY-B.** The original audit counted 225 failing samples in this sector. A session claimed this sector (single-family rows 33-45) on 2026-12-04.
-  - 18 samples: "not supported yet: parameter mutable binding of a shared reference". Families: `shared_byte_view_rebinding` 18.
   - 18 samples: "type argument … has the wrong arity (expected N lifetime and N ordinary arguments, found N and N)". Families: `fixed_layout_byte_roundtrip` 18.
   - 16 samples: "exact arithmetic". Families: `data_where_standing` 13, `checked_dependency_reuse` 1, `bounded_exact_bareiss_step` 1, `build_member_selection` 1.
   - 15 samples: "builtin operator … takes unqualified operands only, but … has type … and no operator … is declared for it; remove the domain with a cast first, such a". Families: `foreign_nested_record_backing` 10, `computed_owned_operands` 1, `corrected_mass_domain` 1, `operator_requires_effects` 1, `plan_bits_compact` 1, `mold_front_vent_analysis` 1.
