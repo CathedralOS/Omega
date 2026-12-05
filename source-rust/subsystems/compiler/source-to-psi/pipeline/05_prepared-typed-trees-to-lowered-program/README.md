@@ -1544,6 +1544,11 @@ field selection.
 
 ## How identity is fixed
 
+When a domain names a requirement as an establishment route, lowering uses the
+typed declaration to identify its implementation. This covers both a machine
+with a written conformance and a member defined inside an implementation.
+The cast check and the published route use the same declaration lookup.
+
 - **Types** are scalar only through `SymbolTable::builtin_type_atom` on the
   resolved symbol of a `Named` type, using the shared builtin classification
   in `symbols`. A `Named` type with an invalid symbol is refused as a spelling; a

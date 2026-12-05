@@ -295,6 +295,23 @@ pub fn prepare_replay<'source>(
                 QualificationViolation::FreshContent(denied) => {
                     fresh_content_cast(elaboration, denied)
                 }
+                QualificationViolation::RoutedWrite { machine, operation, domain } => {
+                    let label = elaboration.module.structural_domain(domain)
+                        .and_then(|row| elaboration.domain_sources.get(row.semantic_domain))
+                        .map(|source| source.label.clone())
+                        .unwrap_or_else(|| format!("structural domain {}", domain.get()));
+                    crate::refusal(
+                        RefusalReason::Violation,
+                        machine,
+                        Construct::Operation(operation),
+                        &format!(
+                            "this statement changes, or lends for change, part of a value that carries \
+                             {label} in a machine that is not one of the domain's establishment routes: only \
+                             a machine the domain's declaration names may change such a value and keep \
+                             the domain on it",
+                        ),
+                    )
+                }
                 QualificationViolation::Conservation {
                     machine,
                     obligation,
@@ -421,10 +438,6 @@ pub(crate) struct FormedModule<'a> {
     module: &'a TerminalModule,
     nominal_calls: &'a [terminal_psi::generic_calls::NominalCallType],
     pub(crate) schemas: &'a [terminal_check_tables::contracts::StaticSchemaQuestion],
-    domain_sources: &'a arena::IdTable<
-        semantic_vocabulary::DomainSemanticId,
-        terminal_check_tables::program::DomainSource,
-    >,
 }
 
 impl<'a> FormedModule<'a> {
@@ -432,10 +445,6 @@ impl<'a> FormedModule<'a> {
         module: &'a TerminalModule,
         nominal_calls: &'a [terminal_psi::generic_calls::NominalCallType],
         schemas: &'a [terminal_check_tables::contracts::StaticSchemaQuestion],
-        domain_sources: &'a arena::IdTable<
-            semantic_vocabulary::DomainSemanticId,
-            terminal_check_tables::program::DomainSource,
-        >,
     ) -> Self {
         Self {
             private_call_sites: None,
@@ -443,7 +452,6 @@ impl<'a> FormedModule<'a> {
             module,
             nominal_calls,
             schemas,
-            domain_sources,
         }
     }
 
@@ -457,18 +465,6 @@ impl<'a> FormedModule<'a> {
 
     pub(crate) fn source(self) -> &'a TerminalModule {
         self.module
-    }
-
-    /// The authored name of a structural domain, for a diagnostic.
-    pub(crate) fn domain_label(self, domain: semantic_vocabulary::StructuralDomainId) -> String {
-        self.module
-            .types
-            .structural_domains
-            .iter()
-            .find(|row| row.id == domain)
-            .and_then(|row| self.domain_sources.get(row.semantic_domain))
-            .map(|source| source.label.clone())
-            .unwrap_or_else(|| format!("structural domain {}", domain.get()))
     }
 }
 
@@ -555,7 +551,6 @@ impl ReplayScope<'_> {
             module: &self.elaboration.module,
             nominal_calls: &self.elaboration.nominal_calls,
             schemas: &self.elaboration.static_schemas,
-            domain_sources: &self.elaboration.domain_sources,
         }
     }
 
@@ -752,7 +747,6 @@ impl ReplayScope<'_> {
                 module: &self.elaboration.module,
                 nominal_calls: &self.elaboration.nominal_calls,
                 schemas: &self.elaboration.static_schemas,
-                domain_sources: &self.elaboration.domain_sources,
             },
             &mut self.elaboration.tables,
             &self.elaboration.sources,

@@ -1148,7 +1148,6 @@ fn a_duplicate_value_declaration_precedes_an_earlier_mismatched_row() {
         &elaboration.module,
         &elaboration.nominal_calls,
         &elaboration.static_schemas,
-        &elaboration.domain_sources,
     );
     let refusal = crate::prepare(formed, id(1), tables).err().unwrap();
     assert_eq!(refusal.reason, RefusalReason::ForeignIdentity);

@@ -64,6 +64,11 @@ pub enum QualificationViolation {
     /// domain is authority, so only an admitted provider or an installed
     /// entry parameter can introduce its content.
     FreshContent(DeniedEstablishment),
+    RoutedWrite {
+        machine: MachineId,
+        operation: OperationId,
+        domain: StructuralDomainId,
+    },
     Conservation {
         machine: MachineId,
         obligation: semantic_vocabulary::ObligationId,
@@ -491,11 +496,9 @@ pub fn validate_generic_shape_with_memberships(
 ) -> Judged<()> {
     let module = memberships.module();
     validate_access_policies(module)?;
-    validate_shape_from_facts(
-        &DescriptorRowSource::new(module),
-        memberships.facts(),
-        static_parameters,
-    )
+    let rows = DescriptorRowSource::new(module);
+    validate_shape_from_facts(&rows, memberships.facts(), static_parameters)?;
+    validate_routed_writes(&rows)
 }
 
 fn validate_shape_from_facts(
@@ -732,19 +735,21 @@ fn validate_routed_writes(rows: &DescriptorRowSource<'_, '_>) -> Judged<()> {
                         machine: Some(machine.id),
                         detail: "a routed write position exceeds the descriptor graph",
                     })?;
-                if required
-                    .unauthorized_routed_write(
-                        module,
-                        operation,
-                        (block.id, position),
-                        &mut references,
-                    )?
-                    .is_some()
-                {
-                    return malformed(
-                        Some(machine.id),
-                        "a write keeps a routed domain on a value its machine may not establish",
-                    );
+                if let Some(owner) = required.unauthorized_routed_write(
+                    module,
+                    operation,
+                    (block.id, position),
+                    &mut references,
+                )? {
+                    return Err(StructuralQualificationError {
+                        machine: Some(machine.id),
+                        detail: "a write keeps a routed domain on a value its machine may not establish",
+                        violation: Some(QualificationViolation::RoutedWrite {
+                            machine: machine.id,
+                            operation: operation.id,
+                            domain: owner.domain,
+                        }),
+                    });
                 }
             }
         }

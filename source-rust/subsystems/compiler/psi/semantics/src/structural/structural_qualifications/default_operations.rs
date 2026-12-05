@@ -143,10 +143,8 @@ impl<'a> DefaultRequirements<'a> {
         Ok(result)
     }
 
-    /// The first value with a routed domain that `operation` changes in part
-    /// although none of the domain's routes names this machine. A boundary
-    /// route issues when its call completes and names no checked body, so it
-    /// authorizes no write.
+    /// Find a write through a domain outside its establishment routes. A checked
+    /// provider may write when its conformance identifies the named requirement.
     pub fn unauthorized_routed_write(
         &self,
         module: &TerminalModule,

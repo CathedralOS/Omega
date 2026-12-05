@@ -668,10 +668,6 @@ pub(crate) struct ElaborationView<'a> {
     pub(crate) requirements: &'a [MachineId],
     pub(crate) nominal_calls: &'a [terminal_psi::generic_calls::NominalCallType],
     pub(crate) schemas: &'a [terminal_check_tables::contracts::StaticSchemaQuestion],
-    pub(crate) domain_sources: &'a IdTable<
-        semantic_vocabulary::DomainSemanticId,
-        terminal_check_tables::program::DomainSource,
-    >,
 }
 
 pub(crate) struct PreparedDischarge<'l> {
@@ -863,12 +859,7 @@ pub(crate) fn finish_discharge<'m>(
         detail: detail.to_owned(),
         obligation: None,
     })?;
-    let mut formed = formation::FormedModule::new(
-        module,
-        view.nominal_calls,
-        view.schemas,
-        view.domain_sources,
-    );
+    let mut formed = formation::FormedModule::new(module, view.nominal_calls, view.schemas);
     formed.private_call_sites = private_call_sites.as_deref();
     formed.structures = structures.as_ref();
     let inputs = machine_inputs::PreparedMachineInputs::new(
@@ -1016,7 +1007,6 @@ pub(crate) fn discharge_inner(
             requirements: &elaboration.requirements,
             nominal_calls: &elaboration.nominal_calls,
             schemas: &elaboration.static_schemas,
-            domain_sources: &elaboration.domain_sources,
         },
         &mut elaboration.tables,
         prepared,

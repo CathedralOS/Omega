@@ -101,6 +101,24 @@ impl TypedTrees {
         rows.next().is_none().then_some((implementation, row))
     }
 
+    /// Both a machine's written conformance and an inline implementation member
+    /// run through the requirement they declare. A separately selected machine
+    /// has no such declaration in its own body.
+    pub fn machine_declares_requirement(
+        &self,
+        machine: symbols::SymbolHandle,
+        owner: symbols::SymbolHandle,
+        requirement: symbols::SymbolHandle,
+    ) -> bool {
+        self.machine_by_symbol(machine).is_some_and(|declared| {
+            self.machine_trait_conformances(declared)
+                .iter()
+                .any(|edge| edge.symbol == owner && edge.requirement_symbol == requirement)
+        }) || self
+            .owned_conformance_realization(machine)
+            .is_some_and(|(_, row)| row.declaring_trait == owner && row.requirement == requirement)
+    }
+
     pub fn owned_conformance_requirement_scope(
         &self,
         realization: symbols::SymbolHandle,

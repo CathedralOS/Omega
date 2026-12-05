@@ -368,57 +368,29 @@ fn establishment_routes(
                             issuers.push((witness_machine, ordinal));
                         }
                     }
-                    for (body, symbol) in source.symbols.iter() {
-                        let template = typed
-                            .executable_application_template(*symbol)
-                            .map_err(unavailable)?
-                            .unwrap_or(*symbol);
-                        if typed.machine_by_symbol(template).is_some_and(|machine| {
-                            typed
-                                .machine_trait_conformances(machine)
-                                .iter()
-                                .any(|edge| {
-                                    edge.symbol == *trait_definition
-                                        && edge.requirement_symbol == *requirement
-                                })
-                        }) && !issuers.iter().any(|(existing, _)| *existing == body)
-                        {
-                            issuers.push((body, ordinal));
-                        }
-                    }
-                    retained.push(StructuralEstablishmentRoute::BoundaryRequirement {
-                        declaration,
-                        requirement_identity,
-                    });
-                } else {
-                    for (body, symbol) in source.symbols.iter() {
-                        let template = typed
-                            .executable_application_template(*symbol)
-                            .map_err(unavailable)?
-                            .unwrap_or(*symbol);
-                        let realizes = typed.machine_by_symbol(template).is_some_and(|machine| {
-                            typed
-                                .machine_trait_conformances(machine)
-                                .iter()
-                                .any(|edge| {
-                                    edge.symbol == *trait_definition
-                                        && edge.requirement_symbol == *requirement
-                                })
-                        }) || typed
-                            .owned_conformance_realization(template)
-                            .is_some_and(|(_, row)| {
-                                row.declaring_trait == *trait_definition
-                                    && row.requirement == *requirement
-                            });
-                        if realizes {
-                            issuers.push((body, ordinal));
-                        }
-                    }
-                    retained.push(StructuralEstablishmentRoute::CheckedRequirement {
-                        declaration,
-                        requirement_identity,
-                    });
                 }
+                for (body, symbol) in source.symbols.iter() {
+                    let template = typed
+                        .executable_application_template(*symbol)
+                        .map_err(unavailable)?
+                        .unwrap_or(*symbol);
+                    if typed.machine_declares_requirement(template, *trait_definition, *requirement)
+                        && (!boundary || !issuers.iter().any(|(existing, _)| *existing == body))
+                    {
+                        issuers.push((body, ordinal));
+                    }
+                }
+                retained.push(if boundary {
+                    StructuralEstablishmentRoute::BoundaryRequirement {
+                        declaration,
+                        requirement_identity,
+                    }
+                } else {
+                    StructuralEstablishmentRoute::CheckedRequirement {
+                        declaration,
+                        requirement_identity,
+                    }
+                });
             }
         }
     }

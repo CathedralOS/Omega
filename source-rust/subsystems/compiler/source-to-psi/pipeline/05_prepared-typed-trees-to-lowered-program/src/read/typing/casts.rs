@@ -1270,10 +1270,6 @@ impl Program<'_> {
             .ok()
             .flatten()
             .unwrap_or(machine);
-        let edges = match self.typed.machine_by_symbol(template) {
-            Some(declared) => self.typed.machine_trait_conformances(declared),
-            None => arena::RootRows::from_slice(&[]),
-        };
         Ok(routes.iter().any(|route| match route {
             DomainEstablishmentRoute::ExactMachine { machine: origin } => {
                 *origin == machine || *origin == template
@@ -1281,39 +1277,33 @@ impl Program<'_> {
             DomainEstablishmentRoute::CheckedRequirement {
                 trait_definition,
                 requirement,
-            } => {
-                edges.iter().any(|edge| {
-                    edge.symbol == *trait_definition && edge.requirement_symbol == *requirement
-                }) || self
-                    .typed
-                    .owned_conformance_realization(template)
-                    .is_some_and(|(_, row)| {
-                        row.declaring_trait == *trait_definition && row.requirement == *requirement
-                    })
-            }
+            } => self
+                .typed
+                .machine_declares_requirement(template, *trait_definition, *requirement),
             DomainEstablishmentRoute::BoundaryRequirement {
                 boundary_trait: trait_definition,
                 requirement,
             } => {
-                edges.iter().any(|edge| {
-                    edge.symbol == *trait_definition && edge.requirement_symbol == *requirement
-                }) || self.supplied.iter().any(|row| {
-                    row.machine == id
-                        && self
-                            .typed
-                            .closed_requirement_application(row.requirement)
-                            .map_or(row.requirement, |closed| closed.template)
-                            == *requirement
-                }) || self.witness_boundary_requirement.is_some_and(
-                    |(witness_machine, witness_req)| {
-                        witness_machine == id
+                self.typed
+                    .machine_declares_requirement(template, *trait_definition, *requirement)
+                    || self.supplied.iter().any(|row| {
+                        row.machine == id
                             && self
                                 .typed
-                                .closed_requirement_application(witness_req)
-                                .map_or(witness_req, |closed| closed.template)
+                                .closed_requirement_application(row.requirement)
+                                .map_or(row.requirement, |closed| closed.template)
                                 == *requirement
-                    },
-                )
+                    })
+                    || self.witness_boundary_requirement.is_some_and(
+                        |(witness_machine, witness_req)| {
+                            witness_machine == id
+                                && self
+                                    .typed
+                                    .closed_requirement_application(witness_req)
+                                    .map_or(witness_req, |closed| closed.template)
+                                    == *requirement
+                        },
+                    )
             }
         }))
     }
