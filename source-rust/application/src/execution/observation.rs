@@ -1,10 +1,12 @@
 //! Files produced by a single `omega run --outputs <new-dir>`.
 //! Write the termination record last so a partial stream write cannot certify a run.
 
-use crate::execution::{PsiTermination, TerminalOutcome};
+#[path = "termination.rs"]
+mod termination;
 use std::{fs, io, path::Path};
+pub use termination::{PsiTermination, TerminalOutcome};
 
-pub(super) fn write(directory: &Path, outcome: &TerminalOutcome) -> io::Result<bool> {
+pub fn write(directory: &Path, outcome: &TerminalOutcome) -> io::Result<bool> {
     fs::create_dir(directory)?;
     if let TerminalOutcome::Completed(observation) = outcome {
         write_outputs(

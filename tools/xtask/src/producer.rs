@@ -201,7 +201,8 @@ fn artifact_fingerprints(
             name,
         );
     }
-    let profile = if directory.file_name().is_some_and(|value| value == "deps") {
+    let examples = directory.ends_with("examples");
+    let profile = if directory.ends_with("deps") || examples {
         directory.parent().ok_or("deps has no parent")?
     } else {
         directory
@@ -222,7 +223,9 @@ fn artifact_fingerprints(
                 format!("lib{name}-{hash}.rlib"),
                 format!("{name}-{hash}{}", std::env::consts::EXE_SUFFIX),
             ] {
-                let output = profile.join("deps").join(candidate);
+                let output = profile
+                    .join(if examples { "examples" } else { "deps" })
+                    .join(candidate);
                 if output.is_file() && execution::digest(&output)? == digest {
                     outputs.insert(output, unit_fingerprints(&unit, name)?);
                 }
@@ -353,6 +356,36 @@ fn build_command(root: &Path, arguments: &[&str]) -> Command {
         .env("CARGO_UNSTABLE_CHECKSUM_FRESHNESS", "true")
         .env("CARGO_BUILD_FINGERPRINT", "content");
     command
+}
+
+pub(super) fn fixture_host(root: &Path, directory: &Path) -> Result<PathBuf, String> {
+    let name = "sample_fixture_host";
+    let artifacts = build(
+        root,
+        directory,
+        "fixture-host-build",
+        &[
+            "build",
+            "--release",
+            "--locked",
+            "--message-format=json",
+            "-p",
+            "omega",
+            "--example",
+            name,
+        ],
+    )?;
+    let artifact = artifacts
+        .iter()
+        .find(|row| row["target"]["name"] == name && row["executable"].is_string())
+        .ok_or("missing fixture host executable")?;
+    let receipt = artifact_receipt(artifact)?;
+    execution::write_json(&directory.join("fixture-host.json"), &receipt)?;
+    Ok(PathBuf::from(
+        artifact["executable"]
+            .as_str()
+            .ok_or("missing fixture host path")?,
+    ))
 }
 
 /// Build the `omega` CLI and record its bytes with the Cargo options that

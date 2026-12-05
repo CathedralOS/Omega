@@ -39,10 +39,11 @@ pub(super) fn run(
     stdin: Stdio,
     evidence: &Path,
     report: &str,
+    fixture: Option<&crate::samples::foreign_fixture::Fixture>,
 ) -> Result<(Output, Option<ExitEvidence>), String> {
     #[cfg(target_os = "macos")]
     if report.lines().any(|line| line == "process-exit-possible") {
-        return super::super::darwin_exit::run(artifact, scratch, stdin, evidence);
+        return super::super::darwin_exit::run(artifact, scratch, stdin, evidence, fixture);
     }
     let address = |s: &str| u64::from_str_radix(s.strip_prefix("0x")?, 16).ok();
     let mut sites = ExitSites {
@@ -73,8 +74,12 @@ pub(super) fn run(
         || (sites.inline.is_empty() && sites.foreign_returns.is_empty())
         || !can_trace(evidence)
     {
+        let mut command = Command::new(artifact);
+        if let Some(fixture) = fixture {
+            fixture.configure_loader(&mut command)?;
+        }
         return execution::output(
-            Command::new(artifact).current_dir(scratch).stdin(stdin),
+            command.current_dir(scratch).stdin(stdin),
             evidence,
             "run-native",
         )
@@ -82,6 +87,9 @@ pub(super) fn run(
     }
     let trace = evidence.join("native-process.trace");
     let mut strace = Command::new("strace");
+    if let Some(fixture) = fixture {
+        fixture.configure_loader(&mut strace)?;
+    }
     if !sites.foreign_returns.is_empty() {
         // The exit system call happens inside libc; its stack shows which
         // program call reached it.

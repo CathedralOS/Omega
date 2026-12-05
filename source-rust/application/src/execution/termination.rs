@@ -1,5 +1,9 @@
 //! The observed end of one Psi execution. Single and batch output use the same record.
-use super::TerminalOutcome;
+pub enum TerminalOutcome {
+    Completed(terminal_runtime::TerminalRuntimeObservation),
+    Unavailable(String),
+    Failed(String),
+}
 use terminal_runtime::{
     TerminalExecutionResult, TerminalExecutionStatus, TerminalRuntimeError,
     TerminalRuntimeObservation,
@@ -27,7 +31,7 @@ pub enum PsiTermination {
 }
 
 impl PsiTermination {
-    pub(crate) fn of(outcome: &TerminalOutcome) -> Self {
+    pub fn of(outcome: &TerminalOutcome) -> Self {
         let observation = match outcome {
             TerminalOutcome::Completed(observation) => observation,
             TerminalOutcome::Unavailable(reason) => return Self::Unavailable(reason.clone()),
@@ -54,11 +58,11 @@ impl PsiTermination {
         }
     }
 
-    pub(crate) fn complete(&self) -> bool {
+    pub fn complete(&self) -> bool {
         matches!(self, Self::Returned | Self::Exited(_) | Self::Crashed(_))
     }
 
-    pub(crate) fn columns(&self) -> (&'static str, String) {
+    pub fn columns(&self) -> (&'static str, String) {
         match self {
             Self::Returned => ("return", String::new()),
             Self::Exited(code) => ("exit", code.to_string()),

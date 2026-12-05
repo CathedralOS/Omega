@@ -4,10 +4,9 @@ mod compilation;
 mod contained;
 mod psi;
 mod retained_artifacts;
-mod termination;
 
 pub use cases::{CaseRunRequest, run_project_cases};
-pub(crate) use termination::PsiTermination;
+pub(crate) use omega::observation::{PsiTermination, TerminalOutcome};
 
 use diagnostics::Diagnostic;
 use package_compilation::build_execution::BuildSnapshotRequest;
@@ -80,12 +79,6 @@ pub struct RunRequest {
 pub struct RunOutcome {
     pub build_dir: PathBuf, // Removed on return unless keep_artifacts was requested.
     pub execution: TerminalOutcome,
-}
-
-pub enum TerminalOutcome {
-    Completed(terminal_runtime::TerminalRuntimeObservation),
-    Unavailable(String),
-    Failed(String),
 }
 
 #[derive(Debug)]
