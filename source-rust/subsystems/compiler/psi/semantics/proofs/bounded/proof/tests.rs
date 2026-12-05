@@ -1669,13 +1669,11 @@ fn deep_open_integer_admission_preserves_exact_premises_on_default_stack() {
                 assert!(accepted.assumptions[0].proposition == goal);
                 assert!(accepted.semantic_axioms.is_empty());
                 let MathematicalCoreDecision::Judged(receipt) = accepted.mathematical_core;
+                assert!(receipt.declarations > 1);
                 assert_eq!(
-                    (
-                        receipt.declarations,
-                        receipt.assumption_closure,
-                        receipt.context_depth
-                    ),
-                    (4, 4, 1)
+                    (receipt.assumption_closure, receipt.context_depth),
+                    (1, 1),
+                    "only the single free integer value remains in the assumption closure"
                 );
                 assert!(receipt.arena_slots > depth as u32);
                 eprintln!("complete open-integer admission depth={depth} {receipt:?}");

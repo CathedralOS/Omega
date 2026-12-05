@@ -307,14 +307,19 @@ Every certificate rule family translates cleanly:
   checked denotation stay opaque. When bounded normalization reduces a reflexive
   equality to `Truth`, `refl` proves the expanded result before value equations
   transport it back (without claiming to prove every neutral Boolean identity).
-- **Binary numerals and discreteness.** Fixed scalar literal magnitudes use
-  shared signed binary definitions over `zero`, `double`, `odd`, and `negate`
-  (larger closed values keep opaque exact-value interning). Outward discreteness
-  derives adjacent-literal order from five fixed laws plus mixed transitivity.
-  Inward discreteness, open `a < b ⊢ a + 1 <= b`, `IntegerPowerOfTwoOrder`, and
-  the four float rules (`IeeeFloatOrderChain`, `FloatMeaningNormalization`,
-  `FloatIntegerConversion`, `IntegerFloatExact`) map to rule-instance decisions
-  where the core has no IEEE model or power of two to derive them from.
+- **Binary numerals, discreteness, multiplication order, and powers of two.**
+  `Int` and `Nat` are native inductive declarations in the mathematical core
+  with checked definitions for addition, subtraction, multiplication, binary
+  numerals (`zero`, `double`, `odd`, `negate`), order (`<=`, `<`), and
+  `pow2` (`2^n` for `n >= 0`). Fixed scalar literal magnitudes use shared
+  signed binary definitions over `zero`, `double`, `odd`, and `negate` (larger
+  closed values keep opaque exact-value interning). Outward discreteness,
+  inward discreteness, open `a < b ⊢ a + 1 <= b`, `IntegerMultiplyOrder`, and
+  `IntegerPowerOfTwoOrder` derive directly from checked theorems in the
+  inductive integer theory without rule-instance axioms. The four float rules
+  (`IeeeFloatOrderChain`, `FloatMeaningNormalization`,
+  `FloatIntegerConversion`, `IntegerFloatExact`) still map to rule-instance
+  decisions where the core has no IEEE model to derive them from.
 - **Exact subtraction and correlated add/sub bounds.** Exact scalar subtraction
   translates compositionally over `Int`, including overflowing and nested terms.
   Subtraction order uses fixed subtraction-by-zero and right-antitonicity laws

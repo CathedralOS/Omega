@@ -760,28 +760,41 @@ impl Denotation {
         sum: &Proposition,
         sev: TermHandle,
         pev: TermHandle,
-    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        goal: &Proposition,
+    ) -> Result<TermHandle, BoundedDenotationError> {
         let Proposition::Equal(res, add @ ScalarTerm::ExactIntegerAdd { left, right, .. }) = sum
         else {
             unreachable!()
         };
-        if add.integer_value().is_some() {
-            return Ok(None);
-        }
-        let (int, rest, orig, inc, addt) = (
+        let (int, rest, orig, inc, addt, z) = (
             self.integer_constant()?,
             self.fixed_scalar_term(res)?,
             self.fixed_scalar_term(left)?,
             self.fixed_scalar_term(right)?,
             self.fixed_scalar_term(add)?,
+            self.binary_term(false, 0)?,
         );
+        if let Some((_, v)) = add.integer_value() {
+            let (_, d) = right.integer_value().expect("evaluated operands");
+            if matches!(d, IntegerValue::Signed(x) if x <= 0) || d == IntegerValue::Unsigned(0) {
+                let absurd = if d == IntegerValue::Signed(0) || d == IntegerValue::Unsigned(0) {
+                    self.irreflexive(z, pev)?
+                } else {
+                    self.order_contradiction(true, z, inc, IntegerValue::Signed(0), d, pev)?
+                };
+                let ty = self.denote(goal)?;
+                return Ok(self.empty_elim(ty, absurd));
+            }
+            let lt_ev = self.literal_order(left.integer_value().expect("evaluated").1, v)?;
+            let eq = self.symmetry(int, rest, addt, sev);
+            return self.ord_subst(true, false, addt, rest, orig, eq, lt_ev);
+        }
         let fwd = self.symmetry(int, rest, addt, sev);
         let inv = self.law(CoreLaw::AddRightInv, &[orig, inc, rest, fwd])?;
         let diff = self.binary_terms(BinaryOp::Sub, rest, inc)?;
         let below = self.sub_below_self(rest, inc, diff, pev)?;
         let back = self.symmetry(int, orig, diff, inv);
         self.ord_subst(true, true, diff, orig, rest, back, below)
-            .map(Some)
     }
 
     pub(super) fn subtraction_antitone_evidence(
@@ -791,6 +804,7 @@ impl Denotation {
         lg: &Proposition,
         lev: TermHandle,
         oev: TermHandle,
+        goal: &Proposition,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
         let (
             Proposition::Equal(
@@ -806,9 +820,6 @@ impl Denotation {
         else {
             return Ok(None);
         };
-        if low.integer_value().is_some() || high.integer_value().is_some() {
-            return Ok(None);
-        }
         let (int, st, lt, mt, bgt, smt, lot, hit) = (
             self.integer_constant()?,
             self.fixed_scalar_term(sres)?,
@@ -819,11 +830,220 @@ impl Denotation {
             self.fixed_scalar_term(low)?,
             self.fixed_scalar_term(high)?,
         );
+        if let (Some((_, lv)), Some((_, hv))) = (low.integer_value(), high.integer_value()) {
+            let (_, sv) = sml.integer_value().expect("evaluated small");
+            let (_, bv) = big.integer_value().expect("evaluated big");
+            if unbounded_integer(sv) >= unbounded_integer(bv) {
+                let absurd = self.order_contradiction(true, smt, bgt, sv, bv, oev)?;
+                let ty = self.denote(goal)?;
+                return Ok(Some(self.empty_elim(ty, absurd)));
+            }
+            let dec = self.literal_order(lv, hv)?;
+            let lb = self.symmetry(int, st, lot, sev);
+            let left = self.ord_subst(true, true, lot, st, hit, lb, dec)?;
+            let hb = self.symmetry(int, lt, hit, lev);
+            return self.ord_subst(true, false, hit, lt, st, hb, left).map(Some);
+        }
         let dec = self.law(CoreLaw::SubAntitone, &[mt, smt, bgt, oev])?;
-        let lb = self.symmetry(int, st, lot, sev);
-        let left = self.ord_subst(true, true, lot, st, hit, lb, dec)?;
-        let hb = self.symmetry(int, lt, hit, lev);
-        self.ord_subst(true, false, hit, lt, st, hb, left).map(Some)
+        let app_low = self.binary_terms(BinaryOp::Sub, mt, bgt)?;
+        let app_high = self.binary_terms(BinaryOp::Sub, mt, smt)?;
+        let eq_low = if self.arena.structurally_equal(app_low, lot) {
+            self.symmetry(int, st, lot, sev)
+        } else {
+            let (Some((_, mv)), Some((_, bv)), Some((_, lv))) =
+                (m.integer_value(), big.integer_value(), low.integer_value())
+            else {
+                return Ok(None);
+            };
+            let Some(br) = self.numeral_binary_equation(BinaryOp::Sub, mv, bv, lv, mt, bgt, lot)?
+            else {
+                return Ok(None);
+            };
+            let back = self.symmetry(int, st, lot, sev);
+            self.transitivity(int, app_low, lot, st, br, back)
+        };
+        let eq_high = if self.arena.structurally_equal(app_high, hit) {
+            self.symmetry(int, lt, hit, lev)
+        } else {
+            let (Some((_, mv)), Some((_, sv)), Some((_, hv))) =
+                (m.integer_value(), sml.integer_value(), high.integer_value())
+            else {
+                return Ok(None);
+            };
+            let Some(br) = self.numeral_binary_equation(BinaryOp::Sub, mv, sv, hv, mt, smt, hit)?
+            else {
+                return Ok(None);
+            };
+            let back = self.symmetry(int, lt, hit, lev);
+            self.transitivity(int, app_high, hit, lt, br, back)
+        };
+        let left = self.ord_subst(true, true, app_low, st, app_high, eq_low, dec)?;
+        self.ord_subst(true, false, app_high, lt, st, eq_high, left)
+            .map(Some)
+    }
+
+    /// Elaborates `IntegerMultiplyOrder` using checked `int_mul_le_mono_left`
+    /// or `int_mul_le_mono_right` from `mathematical_kernel::arithmetic`.
+    pub(super) fn multiply_order_evidence(
+        &mut self,
+        nonnegative: &Proposition,
+        nonnegative_ev: TermHandle,
+        relation: &Proposition,
+        relation_ev: TermHandle,
+        goal: &Proposition,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let (
+            Proposition::IntegerMathLessOrEqual(_, factor),
+            Proposition::IntegerMathLessOrEqual(left, right),
+            Proposition::IntegerMathLessOrEqual(
+                concl_l @ IntegerMathTerm::Multiply(cl_left, _),
+                concl_r @ IntegerMathTerm::Multiply(..),
+            ),
+        ) = (nonnegative, relation, goal)
+        else {
+            return Err(BoundedDenotationError::Certificate(
+                ProofError::RulePremiseMismatch("mathematical integer multiply order"),
+            ));
+        };
+        let left_multiplied = cl_left.as_ref() == factor;
+        let (ft, lt, rt) = (
+            self.math_term(factor)?,
+            self.math_term(left)?,
+            self.math_term(right)?,
+        );
+        let (_, _, mul) = self.ensure_integer_mul_laws()?;
+        let (mut res, prod_l, prod_r, l_operands, r_operands) = if left_multiplied {
+            let law = self.constant(mul.int_mul_le_mono_left);
+            (
+                self.arena
+                    .apply_arguments(law, &[ft, lt, rt, nonnegative_ev, relation_ev]),
+                self.binary_terms(BinaryOp::Mul, ft, lt)?,
+                self.binary_terms(BinaryOp::Mul, ft, rt)?,
+                (ft, lt),
+                (ft, rt),
+            )
+        } else {
+            let law = self.constant(mul.int_mul_le_mono_right);
+            (
+                self.arena
+                    .apply_arguments(law, &[lt, rt, ft, nonnegative_ev, relation_ev]),
+                self.binary_terms(BinaryOp::Mul, lt, ft)?,
+                self.binary_terms(BinaryOp::Mul, rt, ft)?,
+                (lt, ft),
+                (rt, ft),
+            )
+        };
+        let (target_l, target_r) = (self.math_term(concl_l)?, self.math_term(concl_r)?);
+        for (left_side, prod, target, (a, b), other) in [
+            (true, prod_l, target_l, l_operands, prod_r),
+            (false, prod_r, target_r, r_operands, target_l),
+        ] {
+            if !self.arena.structurally_equal(prod, target) {
+                let (Some(av), Some(bv), Some(cv)) = (
+                    self.closed_math_value(a),
+                    self.closed_math_value(b),
+                    self.closed_math_value(target),
+                ) else {
+                    return Err(BoundedDenotationError::Unsupported(
+                        "multiplied numeral exceeds existing numeral evidence",
+                    ));
+                };
+                let eq = self
+                    .numeral_binary_equation_big(BinaryOp::Mul, av, bv, cv, a, b, target)?
+                    .ok_or(BoundedDenotationError::Unsupported(
+                        "multiplied numeral lacks exact multiplication evidence",
+                    ))?;
+                res = self.ord_subst(false, left_side, prod, target, other, eq, res)?;
+            }
+        }
+        Ok(res)
+    }
+
+    /// Elaborates `IntegerPowerOfTwoOrder` using checked `int_pow2_mono` and
+    /// checked binary power-of-two evaluation from `mathematical_kernel::arithmetic`.
+    pub(super) fn power_of_two_order_evidence(
+        &mut self,
+        order: &Proposition,
+        order_ev: TermHandle,
+        goal: &Proposition,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let lifted = lift_fixed_integer_relation(order);
+        let Some(Proposition::IntegerMathLessOrEqual(low, high)) = (match order {
+            Proposition::IntegerMathLessOrEqual(..) => Some(order),
+            _ => lifted.as_ref(),
+        }) else {
+            return Err(BoundedDenotationError::Certificate(
+                ProofError::RulePremiseMismatch("power-of-two order"),
+            ));
+        };
+        let IntegerMathTerm::IntegerLiteral(lit) = low else {
+            return Err(BoundedDenotationError::Certificate(
+                ProofError::RulePremiseMismatch("power-of-two order from a literal exponent"),
+            ));
+        };
+        let low_val = BigInt::from_u128(lit.magnitude());
+        if let Some(high_val) = eval_closed_math(high)? {
+            if low_val > high_val {
+                let pt = self.denote(order)?;
+                let gt = self.denote(goal)?;
+                return self.closed_relation_refutation(pt, order_ev, gt)?.ok_or(
+                    BoundedDenotationError::Unsupported(
+                        "power-of-two closed premise refutation exceeds literal range",
+                    ),
+                );
+            }
+            let Some(low_shift) = low_val.to_u64().and_then(|v| usize::try_from(v).ok()) else {
+                return Err(BoundedDenotationError::Unsupported(
+                    "power-of-two exponent exceeds literal bit budget",
+                ));
+            };
+            let Some(high_shift) = high_val.to_u64().and_then(|v| usize::try_from(v).ok()) else {
+                return Err(BoundedDenotationError::Unsupported(
+                    "power-of-two exponent exceeds literal bit budget",
+                ));
+            };
+            let p_lo = BigInt::from_u64(1).shl_bits(low_shift);
+            let p_hi = BigInt::from_u64(1).shl_bits(high_shift);
+            let lt = self.math_literal(p_lo.clone())?;
+            let ht = self.math_literal(p_hi.clone())?;
+            if low_val == high_val {
+                return self.le_refl(lt);
+            }
+            if !closed_predicates::PredicateBudget::admits_literal_bits(p_hi.bit_length()) {
+                return Err(BoundedDenotationError::Unsupported(
+                    "power-of-two literal exceeds numeral bit budget",
+                ));
+            }
+            let strict = self.positive_order_big(&p_lo, &p_hi)?;
+            return self.le_of_lt(lt, ht, strict);
+        }
+        let Some(low_u64) = low_val.to_u64() else {
+            return Err(BoundedDenotationError::Unsupported(
+                "power-of-two exponent exceeds numeral bit budget",
+            ));
+        };
+        let low_bits = usize::try_from(low_u64)
+            .ok()
+            .and_then(|v| v.checked_add(1))
+            .ok_or(BoundedDenotationError::Unsupported(
+                "power-of-two exponent exceeds numeral bit budget",
+            ))?;
+        if !closed_predicates::PredicateBudget::admits_literal_bits(low_bits) {
+            return Err(BoundedDenotationError::Unsupported(
+                "power-of-two literal exceeds numeral bit budget",
+            ));
+        }
+        let (_, _, _, pow2) = self.ensure_integer_pow2_laws()?;
+        let (low_t, zero_le_low, pow2_eq) = self.pow2_binary_literal_eq(low_u64)?;
+        let high_t = self.math_term(high)?;
+        let mono_fn = self.constant(pow2.int_pow2_mono);
+        let mono = self
+            .arena
+            .apply_arguments(mono_fn, &[low_t, high_t, zero_le_low, order_ev]);
+        let pow2_low = self.pow2_term(low_t)?;
+        let pow2_high = self.pow2_term(high_t)?;
+        let lit_pow2 = self.math_literal(BigInt::from_u64(1).shl_bits(low_u64 as usize))?;
+        self.ord_subst(false, true, pow2_low, lit_pow2, pow2_high, pow2_eq, mono)
     }
 
     pub(super) fn mathematical_order_translation(

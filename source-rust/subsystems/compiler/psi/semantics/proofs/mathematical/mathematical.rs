@@ -2,6 +2,8 @@
 //! Terms, declarations, reductions and typing judgments belong to this package.
 #![forbid(unsafe_code)]
 
+#[path = "arithmetic/arithmetic.rs"]
+pub mod arithmetic;
 #[path = "certificate/certificate.rs"]
 mod certificate;
 #[path = "certificate/abstraction.rs"]
