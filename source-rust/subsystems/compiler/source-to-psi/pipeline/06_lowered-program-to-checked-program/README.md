@@ -1731,8 +1731,9 @@ decision from. It discharges an elaborated closure and returns:
   formed ([Loans](#loans)), with the call's site.
 - `Rejected`, for a use of storage: one `UnestablishedUse` per operation or
   edge that some path reaches with nothing stored into what it reads, or
-  that observes the zeroed storage of a gated type, with its source site
-  and, for the latter, the declaration's. `reject_diagnostic()` gives `unestablished storage:
+  that observes gated storage before its invariant holds. The error identifies
+  the use. When a declaration or exclusive recast opened an establishment
+  window, a note identifies its source location. `reject_diagnostic()` gives `unestablished storage:
   <detail>`. One such use rejects the program even when every unproved
   obligation would only be `Incomplete`.
 - `Rejected`: one `UnprovedObligation` per obligation that was not, each with

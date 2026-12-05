@@ -638,7 +638,6 @@ machine main() {
     _ = bad_use(@mutable raw);
 }
 "#,
-            "is used before its requires holds",
         ),
         (
             "write_negative_value_leaves_window_open",
@@ -657,10 +656,9 @@ machine main() {
     _ = bad_write(@mutable raw);
 }
 "#,
-            "cannot prove requires clause 1 of a data type",
         ),
     ];
-    for (name, source, expected_fragment) in negative_cases {
+    for (name, source) in negative_cases {
         std::fs::write(scratch.path().join("main.omg"), source).unwrap();
         let checked = run(&["--check", "build.omg"]);
         let report = format!(
@@ -672,9 +670,27 @@ machine main() {
             !checked.status.success(),
             "case `{name}` unexpectedly passed:\n{report}"
         );
+        let (error, note) = report.split_once("note:").unwrap_or_else(|| {
+            panic!("case `{name}` must identify both the use and the cast:\n{report}")
+        });
+        let line_of = |statement| {
+            source
+                .lines()
+                .position(|line| line.contains(statement))
+                .unwrap()
+                + 1
+        };
+        assert!(error.contains("unestablished recast target"), "{report}");
         assert!(
-            report.contains(expected_fragment),
-            "case `{name}` missing `{expected_fragment}` in:\n{report}"
+            error.contains(&format!("main.omg:{}:", line_of("read_nonneg(view)"))),
+            "{report}"
+        );
+        assert!(
+            note.contains(&format!(
+                "main.omg:{}:",
+                line_of("storage as @mutable NonNeg")
+            )),
+            "{report}"
         );
     }
 }
