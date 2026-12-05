@@ -211,16 +211,22 @@ fn erased_shared_reference_cannot_reborrow_a_consumed_record() {
             let pair: Pair = Pair { value: 7 };
             consume(pair); keep(@pair);
         }";
-    let verdict = judge_build(source).unwrap();
-    let RouteVerdict::Rejected { unestablished, .. } = verdict else {
-        panic!("expected the consumed owner to be unavailable: {verdict:?}");
-    };
-    assert!(
-        unestablished.iter().any(|fault| fault
-            .detail
-            .contains("owned storage is used after its value was transferred or consumed")),
-        "{unestablished:?}"
+    let named = source.replace(
+        "consume(pair); keep(@pair);",
+        "let witness: @Pair = @pair; consume(pair); keep(witness);",
     );
+    for source in [source, &named] {
+        let verdict = judge_build(source).unwrap();
+        let RouteVerdict::Rejected { unestablished, .. } = verdict else {
+            panic!("expected the consumed owner to be unavailable: {verdict:?}");
+        };
+        assert!(
+            unestablished.iter().any(|fault| fault
+                .detail
+                .contains("owned storage is used after its value was transferred or consumed")),
+            "{unestablished:?}"
+        );
+    }
 }
 
 /// The record's erased field is declared and supplied but has no storage,
