@@ -11,6 +11,9 @@
 //!   `@'value Pair`) to a borrowed formal reads the referent.
 //! - A literal of a lifetime-bearing generic record passed to a call through a
 //!   binder is typed at the binder's formal.
+//! - An implementation family over lifetimes (`FirstRepresentation<'value,
+//!   'frame>`) is checked once under its own lifetimes: each record argument
+//!   implements what its binder's bound requires at the family's application.
 //!
 //! The spec rules: `wiki/spec/language/lifetimes.md` ("Lifetime arguments are
 //! erased regions") and `wiki/spec/language/conformances.md`.
@@ -179,5 +182,81 @@ fn a_literal_field_of_another_type_is_refused() {
     assert!(
         refusal.message.contains("record literal field type"),
         "{refusal:?}"
+    );
+}
+
+/// An implementation family whose header passes lifetime-applied
+/// implementations to the trait's record binders, like the sample's
+/// `FirstRepresentation<'value, 'frame>`.
+const FAMILY: &str = r#"
+use {omega}/language/core/conversion.omg;
+use {omega}/language/core/representation.omg;
+
+data Pair [copy] { first: u8; last: u8; }
+data NoResources [copy] { }
+data Failure [copy] { case InvalidTag; }
+
+PairModel satisfies |representation|::RepresentationModel<Pair, Pair> {
+    machine valid<'view>(frame: @'view Pair) -> bool reaches none { true }
+    machine represents<'view, 'value>(frame: @'view Pair, value: @'value Pair) -> bool reaches none
+    { frame.first == value.first && frame.last == value.last }
+    machine unique<'view, 'left, 'right>(frame: @'view Pair, left: @'left Pair, right: @'right Pair)
+    reaches none
+    requires represents(frame, left)
+    requires represents(frame, right)
+    { }
+}
+Write<'value> satisfies |conversion|::TryFrom<|representation|::RepresentationRequest<@'value Pair, NoResources>, Pair, Failure> {
+    machine try_from(source: |representation|::RepresentationRequest<@'value Pair, NoResources>) -> |conversion|::Result<Pair, Failure>
+    reaches none
+    ensures result in |conversion|::Result::Ok
+    ensures PairModel::valid(@result.value)
+    ensures PairModel::represents(@result.value, source.value)
+    { |conversion|::Result::Ok { value: Pair { first: source.value.first, last: source.value.last } } }
+}
+Read<'frame> satisfies |conversion|::TryFrom<|representation|::RepresentationDecodeRequest<'frame, Pair, NoResources>, |representation|::RepresentationRequest<Pair, NoResources>, Failure> {
+    machine try_from(source: |representation|::RepresentationDecodeRequest<'frame, Pair, NoResources>) -> |conversion|::Result<|representation|::RepresentationRequest<Pair, NoResources>, Failure>
+    reaches none
+    ensures PairModel::valid(source.frame) == (result in |conversion|::Result::Ok)
+    ensures (result in |conversion|::Result::Err) || PairModel::represents(source.frame, @result.value.value)
+    { |conversion|::Result::Ok { value: |representation|::RepresentationRequest { value: Pair { first: source.frame.first, last: source.frame.last }, resources: source.resources } } }
+}
+Family<'value, 'frame> satisfies |representation|::Representation<'value, 'frame, Pair,
+    NoResources, NoResources, Pair, Failure, Failure,
+    PairModel, Write<'value>, Read<'frame>> { }
+machine main() crashes? Trap {
+    let ok: bool = true;
+    transition ok { true -> done(), false -> bad() }
+    machine done() { }
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+
+#[test]
+fn a_lifetime_family_is_checked_under_its_own_lifetimes() {
+    program(FAMILY).judged(|_| ()).accepted();
+}
+
+/// A decoder passed where the encoder binder is bound does not implement
+/// what that binder requires.
+#[test]
+fn a_family_argument_that_misses_its_bound_is_rejected() {
+    let wrong = FAMILY.replace(
+        "PairModel, Write<'value>, Read<'frame>> { }",
+        "PairModel, Read<'frame>, Read<'frame>> { }",
+    );
+    assert_ne!(wrong, FAMILY, "the program is changed");
+    let message = match Program::try_of(&[
+        ("product/main.omg", wrong.as_str()),
+        ("core/conversion.omg", CONVERSION),
+        ("core/foundation.omg", FOUNDATION),
+        ("core/representation.omg", REPRESENTATION),
+    ]) {
+        Err(refusal) => refusal.message,
+        Ok(program) => format!("{:?}", program.judged(|_| ())),
+    };
+    assert!(
+        message.contains("`Read` does not implement what `Encode` requires"),
+        "{message}"
     );
 }
