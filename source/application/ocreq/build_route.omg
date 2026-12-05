@@ -1,0 +1,822 @@
+// Root `build.omg` parser and entry router for the standalone OCREQ V1 entry.
+//
+// Parses `use <path> [as <alias>];`, `machine build(builder: @mutable BuildPlan) { ... }`,
+// `builder.proof.index_expansion_terms = <u64>;`, and
+// `Build::bind(builder, <target>::ProgramEntry, [|<alias>|::]<entry>);`.
+//
+// Following `wiki/spec/build/configuration.md#proof-work-policy`:
+//   - Default `index_expansion_terms` is 64.
+//   - Zero rejects rather than meaning unlimited.
+
+use outcome.omg as results;
+
+public const DEFAULT_INDEX_EXPANSION_TERMS: u64 = 64;
+const MAX_USES: u64 = 16;
+
+public data BuildPlanInfo [copy] {
+    ok: bool;
+    outcome: |results|::Outcome;
+    index_expansion_terms: u64;
+    entry_file_start: u64;
+    entry_file_len: u64;
+    entry_machine_start: u64;
+    entry_machine_len: u64;
+}
+
+data UseTable {
+    count: u64;
+    path_start: [u64; 16];
+    path_len: [u64; 16];
+    alias_start: [u64; 16];
+    alias_len: [u64; 16];
+}
+
+data BuildCursor {
+    pos: u64;
+    failed: bool;
+    err_code: u64;
+    err_off: u64;
+    has_build_machine: bool;
+    index_expansion_terms: u64;
+    has_bound_target: bool;
+    entry_alias_start: u64;
+    entry_alias_len: u64;
+    entry_machine_start: u64;
+    entry_machine_len: u64;
+}
+
+machine is_space(b: u8) -> bool {
+    b == 32 || b == 9 || b == 10 || b == 13
+}
+
+machine is_ident_start(b: u8) -> bool {
+    (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95
+}
+
+machine is_ident_cont(b: u8) -> bool {
+    is_ident_start(b) || (b >= 48 && b <= 57)
+}
+
+machine is_path_char(b: u8) -> bool {
+    is_ident_cont(b) || b == 46 || b == 47 || b == 45 || b == 123 || b == 125
+}
+
+machine skip_ws_comments(src: @[u8], p: u64) -> u64
+terminates?
+{
+    walk(src, p)
+
+    machine walk(src: @[u8], i: u64) -> u64 terminates? {
+        transition i < src.length {
+            true -> step(src, i),
+            _ -> i
+        }
+    }
+
+    machine step(src: @[u8], i: u64) -> u64
+    requires i < src.length
+    terminates? {
+        let b: u8 = src[i];
+        transition {
+            is_space(b) -> walk(src, i + 1),
+            b == 47 && i + 1 < src.length -> check_comment(src, i),
+            _ -> i
+        }
+    }
+
+    machine check_comment(src: @[u8], i: u64) -> u64
+    requires i < src.length, i + 1 < src.length
+    terminates? {
+        transition src[i + 1] == 47 {
+            true -> skip_line(src, i + 2),
+            _ -> i
+        }
+    }
+
+    machine skip_line(src: @[u8], i: u64) -> u64 terminates? {
+        transition i < src.length {
+            true -> line_step(src, i),
+            _ -> i
+        }
+    }
+
+    machine line_step(src: @[u8], i: u64) -> u64
+    requires i < src.length
+    terminates? {
+        transition src[i] == 10 {
+            true -> walk(src, i + 1),
+            _ -> skip_line(src, i + 1)
+        }
+    }
+}
+
+machine span_eq_slice(src: @[u8], start: u64, len: u64, lit: @[u8]) -> bool
+terminates?
+{
+    transition len == lit.length && start <= src.length && len <= src.length - start {
+        true -> cmp(src, start, len, lit, 0),
+        _ -> false
+    }
+
+    machine cmp(src: @[u8], start: u64, len: u64, lit: @[u8], i: u64) -> bool
+    requires start <= src.length, len <= src.length - start, len == lit.length
+    terminates? {
+        transition i < len {
+            true -> step(src, start, len, lit, i),
+            _ -> true
+        }
+    }
+
+    machine step(src: @[u8], start: u64, len: u64, lit: @[u8], i: u64) -> bool
+    requires start <= src.length, len <= src.length - start, len == lit.length, i < len
+    terminates? {
+        transition src[start + i] == lit[i] {
+            true -> cmp(src, start, len, lit, i + 1),
+            _ -> false
+        }
+    }
+}
+
+machine spans_eq(src: @[u8], a_start: u64, a_len: u64, b_start: u64, b_len: u64) -> bool
+terminates?
+{
+    transition a_len == b_len
+        && a_start <= src.length && a_len <= src.length - a_start
+        && b_start <= src.length && b_len <= src.length - b_start {
+        true -> cmp(src, a_start, b_start, a_len, 0),
+        _ -> false
+    }
+
+    machine cmp(src: @[u8], a: u64, b: u64, len: u64, i: u64) -> bool
+    requires a <= src.length, len <= src.length - a, b <= src.length, len <= src.length - b
+    terminates? {
+        transition i < len {
+            true -> step(src, a, b, len, i),
+            _ -> true
+        }
+    }
+
+    machine step(src: @[u8], a: u64, b: u64, len: u64, i: u64) -> bool
+    requires a <= src.length, len <= src.length - a, b <= src.length, len <= src.length - b, i < len
+    terminates? {
+        transition src[a + i] == src[b + i] {
+            true -> cmp(src, a, b, len, i + 1),
+            _ -> false
+        }
+    }
+}
+
+machine scan_ident_end(src: @[u8], start: u64) -> u64
+terminates?
+{
+    walk(src, start)
+
+    machine walk(src: @[u8], i: u64) -> u64 terminates? {
+        transition i < src.length {
+            true -> step(src, i),
+            _ -> i
+        }
+    }
+
+    machine step(src: @[u8], i: u64) -> u64
+    requires i < src.length
+    terminates? {
+        transition is_ident_cont(src[i]) {
+            true -> walk(src, i + 1),
+            _ -> i
+        }
+    }
+}
+
+machine scan_path_end(src: @[u8], start: u64) -> u64
+terminates?
+{
+    walk(src, start)
+
+    machine walk(src: @[u8], i: u64) -> u64 terminates? {
+        transition i < src.length {
+            true -> step(src, i),
+            _ -> i
+        }
+    }
+
+    machine step(src: @[u8], i: u64) -> u64
+    requires i < src.length
+    terminates? {
+        transition is_path_char(src[i]) {
+            true -> walk(src, i + 1),
+            _ -> i
+        }
+    }
+}
+
+machine skip_string(src: @[u8], start: u64) -> u64
+terminates?
+{
+    walk(src, start)
+
+    machine walk(src: @[u8], i: u64) -> u64 terminates? {
+        transition i < src.length {
+            true -> step(src, i),
+            _ -> i
+        }
+    }
+
+    machine step(src: @[u8], i: u64) -> u64
+    requires i < src.length
+    terminates? {
+        let b: u8 = src[i];
+        transition {
+            b == 92 && i + 1 < src.length -> walk(src, i + 2),
+            b == 34 -> (i + 1),
+            _ -> walk(src, i + 1)
+        }
+    }
+}
+
+// Compute default alias stem for `path` (basename without `.omg`).
+machine stem_start(src: @[u8], start: u64, len: u64) -> u64
+terminates?
+{
+    transition start <= src.length && len <= src.length - start {
+        true -> walk(src, start, start + len, start),
+        _ -> start
+    }
+
+    machine walk(src: @[u8], i: u64, end: u64, last: u64) -> u64
+    requires end <= src.length
+    terminates? {
+        transition i < end {
+            true -> step(src, i, end, last),
+            _ -> last
+        }
+    }
+
+    machine step(src: @[u8], i: u64, end: u64, last: u64) -> u64
+    requires i < end, end <= src.length
+    terminates? {
+        transition src[i] == 47 {
+            true -> walk(src, i + 1, end, i + 1),
+            _ -> walk(src, i + 1, end, last)
+        }
+    }
+}
+
+machine record_use(
+    src: @[u8],
+    uses: @mutable UseTable,
+    path_s: u64,
+    path_l: u64,
+    alias_s: u64,
+    alias_l: u64
+) {
+    let idx: u64 = uses.count;
+    transition idx < MAX_USES {
+        true -> put(uses, idx, path_s, path_l, alias_s, alias_l),
+        _ -> {}
+    }
+
+    machine put(
+        uses: @mutable UseTable,
+        idx: u64,
+        path_s: u64,
+        path_l: u64,
+        alias_s: u64,
+        alias_l: u64
+    )
+    requires idx < MAX_USES {
+        uses.path_start[idx] = path_s;
+        uses.path_len[idx] = path_l;
+        uses.alias_start[idx] = alias_s;
+        uses.alias_len[idx] = alias_l;
+        uses.count = idx + 1;
+    }
+}
+
+// Parse `use <path> [as <alias>];` starting after `use`.
+machine parse_use_stmt(src: @[u8], p: u64, uses: @mutable UseTable) -> u64
+terminates?
+{
+    let ps: u64 = skip_ws_comments(src, p);
+    let pe: u64 = scan_path_end(src, ps);
+    let plen: u64 = match pe >= ps { true -> (pe - ps), _ -> 0 };
+    let after_p: u64 = skip_ws_comments(src, pe);
+    let kw_as: [u8; 2] = "as";
+    let id_end: u64 = scan_ident_end(src, after_p);
+    let id_len: u64 = match id_end >= after_p { true -> (id_end - after_p), _ -> 0 };
+    transition span_eq_slice(src, after_p, id_len, @kw_as[..]) {
+        true -> with_alias(src, id_end, uses, ps, plen),
+        _ -> default_alias(src, after_p, uses, ps, plen)
+    }
+
+    machine with_alias(src: @[u8], q: u64, uses: @mutable UseTable, ps: u64, plen: u64) -> u64 terminates? {
+        let a_s: u64 = skip_ws_comments(src, q);
+        let a_e: u64 = scan_ident_end(src, a_s);
+        let a_l: u64 = match a_e >= a_s { true -> (a_e - a_s), _ -> 0 };
+        record_use(src, uses, ps, plen, a_s, a_l);
+        skip_to_semi(src, a_e)
+    }
+
+    machine default_alias(src: @[u8], q: u64, uses: @mutable UseTable, ps: u64, plen: u64) -> u64 terminates? {
+        let st_s: u64 = stem_start(src, ps, plen);
+        let full_e: u64 = match ps <= src.length && plen <= src.length - ps { true -> (ps + plen), _ -> st_s };
+        let raw_l: u64 = match full_e >= st_s { true -> (full_e - st_s), _ -> 0 };
+        let st_l: u64 = match raw_l >= 4 { true -> (raw_l - 4), _ -> raw_l };
+        record_use(src, uses, ps, plen, st_s, st_l);
+        skip_to_semi(src, q)
+    }
+
+    machine skip_to_semi(src: @[u8], q: u64) -> u64 terminates? {
+        let i: u64 = skip_ws_comments(src, q);
+        transition i < src.length {
+            true -> semi_step(src, i),
+            _ -> i
+        }
+    }
+
+    machine semi_step(src: @[u8], i: u64) -> u64
+    requires i < src.length
+    terminates? {
+        transition src[i] == 59 {
+            true -> (i + 1),
+            _ -> skip_to_semi(src, i + 1)
+        }
+    }
+}
+
+data ParsedUint [copy] {
+    ok: bool;
+    value: u64;
+    next_pos: u64;
+}
+
+machine parse_decimal_u64(src: @[u8], start: u64) -> ParsedUint
+terminates?
+{
+    let p: u64 = skip_ws_comments(src, start);
+    transition p < src.length {
+        true -> first(src, p),
+        _ -> ParsedUint { ok: false, value: 0, next_pos: p }
+    }
+
+    machine first(src: @[u8], i: u64) -> ParsedUint
+    requires i < src.length
+    terminates? {
+        let b: u8 = src[i];
+        transition b >= 48 && b <= 57 {
+            true -> more(src, i + 1, (b - 48) as u64),
+            _ -> ParsedUint { ok: false, value: 0, next_pos: i }
+        }
+    }
+
+    machine more(src: @[u8], i: u64, acc: u64) -> ParsedUint terminates? {
+        transition i < src.length {
+            true -> step(src, i, acc),
+            _ -> ParsedUint { ok: true, value: acc, next_pos: i }
+        }
+    }
+
+    machine step(src: @[u8], i: u64, acc: u64) -> ParsedUint
+    requires i < src.length
+    terminates? {
+        let b: u8 = src[i];
+        transition b >= 48 && b <= 57 {
+            true -> accum(src, i + 1, acc, (b - 48) as u64),
+            _ -> ParsedUint { ok: true, value: acc, next_pos: i }
+        }
+    }
+
+    machine accum(src: @[u8], next_i: u64, acc: u64, d: u64) -> ParsedUint
+    requires d < 10
+    terminates? {
+        // Clamp above INT32_MAX to avoid u64 overflow while preserving > 0.
+        transition acc <= 214748364 {
+            true -> more(src, next_i, acc * 10 + d),
+            _ -> more(src, next_i, 2147483647)
+        }
+    }
+}
+
+machine match_byte(src: @[u8], p: u64, want: u8) -> bool {
+    transition p < src.length {
+        true -> chk(src, p, want),
+        _ -> false
+    }
+    machine chk(src: @[u8], p: u64, want: u8) -> bool
+    requires p < src.length {
+        src[p] == want
+    }
+}
+
+machine match_colon2(src: @[u8], p: u64) -> bool {
+    transition p < src.length && p + 1 < src.length {
+        true -> chk(src, p),
+        _ -> false
+    }
+    machine chk(src: @[u8], p: u64) -> bool
+    requires p < src.length, p + 1 < src.length {
+        src[p] == 58 && src[p + 1] == 58
+    }
+}
+
+// Check if at `p` we see `.proof.index_expansion_terms = <u64>`.
+machine try_parse_proof_terms(src: @[u8], p: u64, cur: @mutable BuildCursor) -> u64
+terminates?
+{
+    let p1: u64 = skip_ws_comments(src, p);
+    transition p1 < src.length && match_byte(src, p1, 46) {
+        true -> check_proof(src, p1 + 1, cur),
+        _ -> p
+    }
+
+    machine check_proof(src: @[u8], q: u64, cur: @mutable BuildCursor) -> u64 terminates? {
+        let s: u64 = skip_ws_comments(src, q);
+        let e: u64 = scan_ident_end(src, s);
+        let l: u64 = match e >= s { true -> (e - s), _ -> 0 };
+        let kw: [u8; 5] = "proof";
+        transition span_eq_slice(src, s, l, @kw[..]) {
+            true -> check_dot2(src, e, cur),
+            _ -> q
+        }
+    }
+
+    machine check_dot2(src: @[u8], q: u64, cur: @mutable BuildCursor) -> u64 terminates? {
+        let s: u64 = skip_ws_comments(src, q);
+        transition s < src.length && match_byte(src, s, 46) {
+            true -> check_field(src, s + 1, cur),
+            _ -> q
+        }
+    }
+
+    machine check_field(src: @[u8], q: u64, cur: @mutable BuildCursor) -> u64 terminates? {
+        let s: u64 = skip_ws_comments(src, q);
+        let e: u64 = scan_ident_end(src, s);
+        let l: u64 = match e >= s { true -> (e - s), _ -> 0 };
+        let kw: [u8; 21] = "index_expansion_terms";
+        transition span_eq_slice(src, s, l, @kw[..]) {
+            true -> check_eq(src, e, cur),
+            _ -> q
+        }
+    }
+
+    machine check_eq(src: @[u8], q: u64, cur: @mutable BuildCursor) -> u64 terminates? {
+        let s: u64 = skip_ws_comments(src, q);
+        transition s < src.length && match_byte(src, s, 61) {
+            true -> read_val(src, s + 1, cur),
+            _ -> q
+        }
+    }
+
+    machine read_val(src: @[u8], q: u64, cur: @mutable BuildCursor) -> u64 terminates? {
+        let val_off: u64 = skip_ws_comments(src, q);
+        let parsed: ParsedUint = parse_decimal_u64(src, val_off);
+        transition {
+            !parsed.ok -> fail_val(cur, val_off),
+            parsed.value == 0 -> fail_val(cur, val_off),
+            _ -> ok_val(cur, parsed.value, parsed.next_pos)
+        }
+    }
+
+    machine fail_val(cur: @mutable BuildCursor, off: u64) -> u64 {
+        cur.failed = true;
+        cur.err_code = |results|::REJECT_CHECK_FAILURE;
+        cur.err_off = off;
+        off
+    }
+
+    machine ok_val(cur: @mutable BuildCursor, v: u64, next_p: u64) -> u64 {
+        cur.index_expansion_terms = v;
+        next_p
+    }
+}
+
+// Check if at `p` (right after `Build`) we see `::bind(builder, <target>::ProgramEntry, [|<alias>|::]<entry>)`.
+machine try_parse_build_bind(
+    src: @[u8],
+    p: u64,
+    target_profile: @[u8],
+    cur: @mutable BuildCursor
+) -> u64
+terminates?
+{
+    let p1: u64 = skip_ws_comments(src, p);
+    transition p1 < src.length && p1 + 1 < src.length && match_colon2(src, p1) {
+        true -> check_bind(src, p1 + 2, target_profile, cur),
+        _ -> p
+    }
+
+    machine check_bind(src: @[u8], q: u64, target_profile: @[u8], cur: @mutable BuildCursor) -> u64 terminates? {
+        let s: u64 = skip_ws_comments(src, q);
+        let e: u64 = scan_ident_end(src, s);
+        let l: u64 = match e >= s { true -> (e - s), _ -> 0 };
+        let kw: [u8; 4] = "bind";
+        transition span_eq_slice(src, s, l, @kw[..]) {
+            true -> open_paren(src, e, target_profile, cur),
+            _ -> q
+        }
+    }
+
+    machine open_paren(src: @[u8], q: u64, target_profile: @[u8], cur: @mutable BuildCursor) -> u64 terminates? {
+        let s: u64 = skip_ws_comments(src, q);
+        transition s < src.length && match_byte(src, s, 40) {
+            true -> skip_arg1(src, s + 1, target_profile, cur),
+            _ -> q
+        }
+    }
+
+    machine skip_arg1(src: @[u8], q: u64, target_profile: @[u8], cur: @mutable BuildCursor) -> u64 terminates? {
+        let s: u64 = skip_ws_comments(src, q);
+        let e: u64 = scan_ident_end(src, s);
+        let comma: u64 = skip_ws_comments(src, e);
+        transition comma < src.length && match_byte(src, comma, 44) {
+            true -> read_target(src, comma + 1, target_profile, cur),
+            _ -> e
+        }
+    }
+
+    machine read_target(src: @[u8], q: u64, target_profile: @[u8], cur: @mutable BuildCursor) -> u64 terminates? {
+        let ts: u64 = skip_ws_comments(src, q);
+        let te: u64 = scan_ident_end(src, ts);
+        let tl: u64 = match te >= ts { true -> (te - ts), _ -> 0 };
+        let c2: u64 = skip_ws_comments(src, te);
+        transition c2 < src.length && c2 + 1 < src.length && match_colon2(src, c2) {
+            true -> check_pe(src, c2 + 2, ts, tl, target_profile, cur),
+            _ -> te
+        }
+    }
+
+    machine check_pe(
+        src: @[u8],
+        q: u64,
+        ts: u64,
+        tl: u64,
+        target_profile: @[u8],
+        cur: @mutable BuildCursor
+    ) -> u64 terminates? {
+        let ps: u64 = skip_ws_comments(src, q);
+        let pe: u64 = scan_ident_end(src, ps);
+        let pl: u64 = match pe >= ps { true -> (pe - ps), _ -> 0 };
+        let kw: [u8; 12] = "ProgramEntry";
+        let comma: u64 = skip_ws_comments(src, pe);
+        transition comma < src.length && span_eq_slice(src, ps, pl, @kw[..]) && match_byte(src, comma, 44) {
+            true -> read_entry(src, comma + 1, span_eq_slice(src, ts, tl, target_profile), cur),
+            _ -> pe
+        }
+    }
+
+    machine read_entry(src: @[u8], q: u64, matches_target: bool, cur: @mutable BuildCursor) -> u64 terminates? {
+        let s: u64 = skip_ws_comments(src, q);
+        transition s < src.length && match_byte(src, s, 124) {
+            true -> qualified_entry(src, s + 1, matches_target, cur),
+            _ -> bare_entry(src, s, matches_target, cur)
+        }
+    }
+
+    machine qualified_entry(src: @[u8], q: u64, matches_target: bool, cur: @mutable BuildCursor) -> u64 terminates? {
+        let as_: u64 = skip_ws_comments(src, q);
+        let ae: u64 = scan_ident_end(src, as_);
+        let al: u64 = match ae >= as_ { true -> (ae - as_), _ -> 0 };
+        let bar2: u64 = skip_ws_comments(src, ae);
+        transition bar2 < src.length && match_byte(src, bar2, 124) {
+            true -> after_bar(src, bar2 + 1, as_, al, matches_target, cur),
+            _ -> ae
+        }
+    }
+
+    machine after_bar(
+        src: @[u8],
+        q: u64,
+        as_: u64,
+        al: u64,
+        matches_target: bool,
+        cur: @mutable BuildCursor
+    ) -> u64 terminates? {
+        let c2: u64 = skip_ws_comments(src, q);
+        transition c2 < src.length && c2 + 1 < src.length && match_colon2(src, c2) {
+            true -> read_member(src, c2 + 2, as_, al, matches_target, cur),
+            _ -> q
+        }
+    }
+
+    machine read_member(
+        src: @[u8],
+        q: u64,
+        as_: u64,
+        al: u64,
+        matches_target: bool,
+        cur: @mutable BuildCursor
+    ) -> u64 terminates? {
+        let ms: u64 = skip_ws_comments(src, q);
+        let me: u64 = scan_ident_end(src, ms);
+        let ml: u64 = match me >= ms { true -> (me - ms), _ -> 0 };
+        match matches_target {
+            true -> {
+                cur.has_bound_target = true;
+                cur.entry_alias_start = as_;
+                cur.entry_alias_len = al;
+                cur.entry_machine_start = ms;
+                cur.entry_machine_len = ml;
+            },
+            _ -> {}
+        };
+        me
+    }
+
+    machine bare_entry(src: @[u8], s: u64, matches_target: bool, cur: @mutable BuildCursor) -> u64 terminates? {
+        let me: u64 = scan_ident_end(src, s);
+        let ml: u64 = match me >= s { true -> (me - s), _ -> 0 };
+        match matches_target {
+            true -> {
+                cur.has_bound_target = true;
+                cur.entry_alias_start = 0;
+                cur.entry_alias_len = 0;
+                cur.entry_machine_start = s;
+                cur.entry_machine_len = ml;
+            },
+            _ -> {}
+        };
+        me
+    }
+}
+
+machine find_use_path(src: @[u8], uses: @UseTable, alias_s: u64, alias_l: u64) -> u64
+terminates?
+{
+    walk(src, uses, alias_s, alias_l, 0)
+
+    machine walk(src: @[u8], uses: @UseTable, as_: u64, al: u64, i: u64) -> u64 terminates? {
+        transition i < uses.count && i < MAX_USES {
+            true -> step(src, uses, as_, al, i),
+            _ -> MAX_USES
+        }
+    }
+
+    machine step(src: @[u8], uses: @UseTable, as_: u64, al: u64, i: u64) -> u64
+    requires i < MAX_USES
+    terminates? {
+        transition spans_eq(src, uses.alias_start[i], uses.alias_len[i], as_, al) {
+            true -> i,
+            _ -> walk(src, uses, as_, al, i + 1)
+        }
+    }
+}
+
+public machine parse_root_build(
+    build_src: @[u8],
+    target_profile: @[u8],
+    root_pkg_ord: u64,
+    build_unit_ord: u64
+) -> BuildPlanInfo
+terminates?
+{
+    mutable uses: UseTable;
+    uses.count = 0;
+    mutable cur: BuildCursor = BuildCursor {
+        pos: 0,
+        failed: false,
+        err_code: 0,
+        err_off: 0,
+        has_build_machine: false,
+        index_expansion_terms: DEFAULT_INDEX_EXPANSION_TERMS,
+        has_bound_target: false,
+        entry_alias_start: 0,
+        entry_alias_len: 0,
+        entry_machine_start: 0,
+        entry_machine_len: 0
+    };
+
+    scan(build_src, target_profile, @mutable uses, @mutable cur);
+
+    transition {
+        cur.failed -> fail_info(|results|::reject_source(cur.err_code, cur.err_off, root_pkg_ord, build_unit_ord)),
+        !cur.has_build_machine -> fail_info(|results|::reject_source(|results|::REJECT_CHECK_FAILURE, 0, root_pkg_ord, build_unit_ord)),
+        !cur.has_bound_target -> fail_info(|results|::reject_missing_entry()),
+        cur.entry_alias_len == 0 -> fail_info(|results|::reject_missing_entry()),
+        _ -> resolve_entry(build_src, @uses, @cur)
+    }
+
+    machine fail_info(out: |results|::Outcome) -> BuildPlanInfo {
+        BuildPlanInfo {
+            ok: false,
+            outcome: out,
+            index_expansion_terms: DEFAULT_INDEX_EXPANSION_TERMS,
+            entry_file_start: 0,
+            entry_file_len: 0,
+            entry_machine_start: 0,
+            entry_machine_len: 0
+        }
+    }
+
+    machine resolve_entry(src: @[u8], uses: @UseTable, cur: @BuildCursor) -> BuildPlanInfo terminates? {
+        let u: u64 = find_use_path(src, uses, cur.entry_alias_start, cur.entry_alias_len);
+        transition u < MAX_USES {
+            true -> finish_ok(uses, u, cur),
+            _ -> fail_info(|results|::reject_missing_entry())
+        }
+    }
+
+    machine finish_ok(uses: @UseTable, u: u64, cur: @BuildCursor) -> BuildPlanInfo
+    requires u < MAX_USES {
+        BuildPlanInfo {
+            ok: true,
+            outcome: |results|::outcome_complete(),
+            index_expansion_terms: cur.index_expansion_terms,
+            entry_file_start: uses.path_start[u],
+            entry_file_len: uses.path_len[u],
+            entry_machine_start: cur.entry_machine_start,
+            entry_machine_len: cur.entry_machine_len
+        }
+    }
+
+    machine scan(
+        src: @[u8],
+        target_profile: @[u8],
+        uses: @mutable UseTable,
+        cur: @mutable BuildCursor
+    ) terminates? {
+        let i: u64 = skip_ws_comments(src, cur.pos);
+        cur.pos = i;
+        transition !cur.failed && i < src.length {
+            true -> step(src, target_profile, uses, cur, i),
+            _ -> {}
+        }
+    }
+
+    machine step(
+        src: @[u8],
+        target_profile: @[u8],
+        uses: @mutable UseTable,
+        cur: @mutable BuildCursor,
+        i: u64
+    )
+    requires i < src.length
+    terminates? {
+        let b: u8 = src[i];
+        transition {
+            b == 34 -> {
+                cur.pos = skip_string(src, i + 1);
+                transition { _ -> scan(src, target_profile, uses, cur) }
+            },
+            is_ident_start(b) -> on_ident(src, target_profile, uses, cur, i),
+            _ -> {
+                cur.pos = i + 1;
+                transition { _ -> scan(src, target_profile, uses, cur) }
+            }
+        }
+    }
+
+    machine on_ident(
+        src: @[u8],
+        target_profile: @[u8],
+        uses: @mutable UseTable,
+        cur: @mutable BuildCursor,
+        i: u64
+    )
+    requires i < src.length
+    terminates? {
+        let e: u64 = scan_ident_end(src, i);
+        let l: u64 = match e >= i { true -> (e - i), _ -> 0 };
+        let kw_use: [u8; 3] = "use";
+        let kw_machine: [u8; 7] = "machine";
+        let kw_builder: [u8; 7] = "builder";
+        let kw_build: [u8; 5] = "Build";
+        transition {
+            span_eq_slice(src, i, l, @kw_use[..]) -> {
+                cur.pos = parse_use_stmt(src, e, uses);
+                transition { _ -> scan(src, target_profile, uses, cur) }
+            },
+            span_eq_slice(src, i, l, @kw_machine[..]) -> check_machine_build(src, target_profile, uses, cur, e),
+            span_eq_slice(src, i, l, @kw_builder[..]) -> {
+                cur.pos = try_parse_proof_terms(src, e, cur);
+                transition { _ -> scan(src, target_profile, uses, cur) }
+            },
+            span_eq_slice(src, i, l, @kw_build[..]) -> {
+                cur.pos = try_parse_build_bind(src, e, target_profile, cur);
+                transition { _ -> scan(src, target_profile, uses, cur) }
+            },
+            _ -> {
+                cur.pos = e;
+                transition { _ -> scan(src, target_profile, uses, cur) }
+            }
+        }
+    }
+
+    machine check_machine_build(
+        src: @[u8],
+        target_profile: @[u8],
+        uses: @mutable UseTable,
+        cur: @mutable BuildCursor,
+        e: u64
+    ) terminates? {
+        let ns: u64 = skip_ws_comments(src, e);
+        let ne: u64 = scan_ident_end(src, ns);
+        let nl: u64 = match ne >= ns { true -> (ne - ns), _ -> 0 };
+        let kw_build: [u8; 5] = "build";
+        match span_eq_slice(src, ns, nl, @kw_build[..]) {
+            true -> { cur.has_build_machine = true; },
+            _ -> {}
+        };
+        cur.pos = ne;
+        transition { _ -> scan(src, target_profile, uses, cur) }
+    }
+}

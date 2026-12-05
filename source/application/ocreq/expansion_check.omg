@@ -1,0 +1,2738 @@
+// Product-expansion proof checker for OCREQ V1 packages routed through `build.omg`.
+//
+// Handles both:
+//   1. Standalone mathematical laws:
+//        `ensures |proof|::Identity::<T>(LHS, RHS)` and `ensures LHS == RHS`
+//   2. Record-index and domain-index compatibility proofs:
+//        `let dst: Base in Dom<RHS> = src;` (from `src: Base in Dom<LHS>`)
+//        `let dst: Record<RHS> = src;` (from `src: Record<LHS>`)
+//        and returning `src` against an indexed return type `Record<RHS>` / `Base in Dom<RHS>`.
+//
+// Following `wiki/spec/build/configuration.md#proof-work-policy` and
+// `wiki/spec/build/compiler_request.md#outcomes`:
+//   - Summands are counted BEFORE expanding any product.
+//   - Exceeding `index_expansion_terms` yields `Incomplete` (tag 2) with code 38
+//     (`proof_index_expansion_terms`), coordinate = internal obligation row (1-based),
+//     limit = effective allowance, requested = required summands.
+//   - Within budget, both sides are expanded to canonical monomial bags and compared;
+//     unlicensed distributivity or unequal expansions reject (tag 1).
+
+use outcome.omg as results;
+use emit_psi.omg as emit;
+
+const MAX_TOKS: u64  = 1024;
+const MAX_NODES: u64 = 128;
+const MAX_ATOMS: u64 = 32;
+const MAX_TERMS: u64 = 128;
+const MAX_FACTORS: u64 = 8;
+const MAX_VARS: u64  = 32;
+
+const TK_EOF: u8    = 0;
+const TK_IDENT: u8  = 1;
+const TK_INT: u8    = 2;
+const TK_STR: u8    = 3;
+const TK_LPAREN: u8 = 4;
+const TK_RPAREN: u8 = 5;
+const TK_LBRACE: u8 = 6;
+const TK_RBRACE: u8 = 7;
+const TK_LANGLE: u8 = 8;
+const TK_RANGLE: u8 = 9;
+const TK_COMMA: u8  = 10;
+const TK_SEMI: u8   = 11;
+const TK_COLON: u8  = 12;
+const TK_COLON2: u8 = 13;
+const TK_PIPE: u8   = 14;
+const TK_EQ: u8     = 15;
+const TK_EQ2: u8    = 16;
+const TK_PLUS: u8   = 17;
+const TK_STAR: u8   = 18;
+const TK_MINUS: u8  = 19;
+const TK_ARROW: u8  = 20;
+const TK_OTHER: u8  = 21;
+
+const NODE_ATOM: u8 = 0;
+const NODE_ADD: u8  = 1;
+const NODE_MUL: u8  = 2;
+
+data Tokens {
+    count: u64;
+    kind: [u8; 1024];
+    start: [u64; 1024];
+    len: [u64; 1024];
+}
+
+data ExprPool {
+    count: u64;
+    kind: [u8; 128];
+    left: [u64; 128];
+    right: [u64; 128];
+    atom: [u64; 128];
+    atom_count: u64;
+    atom_start: [u64; 32];
+    atom_len: [u64; 32];
+    used_infix: bool;
+    used_nat: bool;
+    used_named_op: bool;
+    failed: bool;
+}
+
+// Expanded sum-of-products bag: up to 128 monomials, each up to 8 sorted atom ids.
+data PolyBag {
+    count: u64;
+    overflow: bool;
+    flen: [u8; 128];
+    // Flat 128 * 8 = 1024 factor table: slot `t * 8 + f`.
+    factors: [u8; 1024];
+}
+
+data VarTable {
+    count: u64;
+    name_tok: [u64; 32];
+    carrier_tok: [u64; 32];
+    idx_start: [u64; 32];
+    idx_end: [u64; 32];
+}
+
+data CheckState {
+    obligation_row: u64;
+    halted: bool;
+    outcome: |results|::Outcome;
+    has_nat_import: bool;
+    has_trait_dist: bool;
+    has_trait_mul_comm: bool;
+    has_trait_add_comm: bool;
+    trait_add_tok: u64;
+    trait_mul_tok: u64;
+    has_entry: bool;
+    entry_is_u8: bool;
+    entry_u8_val: u8;
+}
+
+machine is_sp(b: u8) -> bool {
+    b == 32 || b == 9 || b == 10 || b == 13
+}
+
+machine is_id0(b: u8) -> bool {
+    (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95
+}
+
+machine is_id1(b: u8) -> bool {
+    is_id0(b) || (b >= 48 && b <= 57)
+}
+
+machine is_dig(b: u8) -> bool {
+    b >= 48 && b <= 57
+}
+
+machine tok_eq_lit(src: @[u8], ts: @Tokens, idx: u64, lit: @[u8]) -> bool
+terminates?
+{
+    transition idx < ts.count && idx < MAX_TOKS {
+        true -> check(src, ts, idx, lit),
+        _ -> false
+    }
+
+    machine check(src: @[u8], ts: @Tokens, idx: u64, lit: @[u8]) -> bool
+    requires idx < MAX_TOKS
+    terminates? {
+        let s: u64 = ts.start[idx];
+        let l: u64 = ts.len[idx];
+        transition l == lit.length && s <= src.length && l <= src.length - s {
+            true -> cmp(src, s, l, lit, 0),
+            _ -> false
+        }
+    }
+
+    machine cmp(src: @[u8], s: u64, l: u64, lit: @[u8], i: u64) -> bool
+    requires s <= src.length, l <= src.length - s, l == lit.length
+    terminates? {
+        transition i < l {
+            true -> step(src, s, l, lit, i),
+            _ -> true
+        }
+    }
+
+    machine step(src: @[u8], s: u64, l: u64, lit: @[u8], i: u64) -> bool
+    requires s <= src.length, l <= src.length - s, l == lit.length, i < l
+    terminates? {
+        transition src[s + i] == lit[i] {
+            true -> cmp(src, s, l, lit, i + 1),
+            _ -> false
+        }
+    }
+}
+
+machine span_eq(src: @[u8], a_s: u64, a_l: u64, b_s: u64, b_l: u64) -> bool
+terminates?
+{
+    transition a_l == b_l
+        && a_s <= src.length && a_l <= src.length - a_s
+        && b_s <= src.length && b_l <= src.length - b_s {
+        true -> cmp(src, a_s, b_s, a_l, 0),
+        _ -> false
+    }
+
+    machine cmp(src: @[u8], a: u64, b: u64, l: u64, i: u64) -> bool
+    requires a <= src.length, l <= src.length - a, b <= src.length, l <= src.length - b
+    terminates? {
+        transition i < l {
+            true -> step(src, a, b, l, i),
+            _ -> true
+        }
+    }
+
+    machine step(src: @[u8], a: u64, b: u64, l: u64, i: u64) -> bool
+    requires a <= src.length, l <= src.length - a, b <= src.length, l <= src.length - b, i < l
+    terminates? {
+        transition src[a + i] == src[b + i] {
+            true -> cmp(src, a, b, l, i + 1),
+            _ -> false
+        }
+    }
+}
+
+machine tok_eq_tok(src: @[u8], ts: @Tokens, a: u64, b: u64) -> bool
+terminates?
+{
+    transition a < ts.count && b < ts.count && a < MAX_TOKS && b < MAX_TOKS {
+        true -> do_cmp(src, ts, a, b),
+        _ -> false
+    }
+    machine do_cmp(src: @[u8], ts: @Tokens, a: u64, b: u64) -> bool
+    requires a < MAX_TOKS, b < MAX_TOKS
+    terminates? {
+        span_eq(src, ts.start[a], ts.len[a], ts.start[b], ts.len[b])
+    }
+}
+
+machine tk_kind(ts: @Tokens, idx: u64) -> u8 {
+    transition idx < ts.count && idx < MAX_TOKS {
+        true -> get(ts, idx),
+        _ -> TK_EOF
+    }
+    machine get(ts: @Tokens, idx: u64) -> u8
+    requires idx < MAX_TOKS {
+        ts.kind[idx]
+    }
+}
+
+machine tk_start(ts: @Tokens, idx: u64) -> u64 {
+    transition idx < ts.count && idx < MAX_TOKS {
+        true -> get(ts, idx),
+        _ -> 0
+    }
+    machine get(ts: @Tokens, idx: u64) -> u64
+    requires idx < MAX_TOKS {
+        ts.start[idx]
+    }
+}
+
+machine push_tok(ts: @mutable Tokens, k: u8, s: u64, l: u64) {
+    let n: u64 = ts.count;
+    transition n < MAX_TOKS {
+        true -> put(ts, n, k, s, l),
+        _ -> {}
+    }
+    machine put(ts: @mutable Tokens, n: u64, k: u8, s: u64, l: u64)
+    requires n < MAX_TOKS {
+        ts.kind[n] = k;
+        ts.start[n] = s;
+        ts.len[n] = l;
+        ts.count = n + 1;
+    }
+}
+
+machine lex_source(src: @[u8], ts: @mutable Tokens)
+terminates?
+{
+    ts.count = 0;
+    walk(src, 0, ts);
+
+    machine walk(src: @[u8], i: u64, ts: @mutable Tokens) terminates? {
+        transition i < src.length && ts.count < MAX_TOKS {
+            true -> step(src, i, ts),
+            _ -> {}
+        }
+    }
+
+    machine step(src: @[u8], i: u64, ts: @mutable Tokens)
+    requires i < src.length
+    terminates? {
+        let b: u8 = src[i];
+        transition {
+            is_sp(b) -> walk(src, i + 1, ts),
+            b == 47 && i + 1 < src.length -> maybe_comment(src, i, ts),
+            is_id0(b) -> scan_id(src, i, i + 1, ts),
+            is_dig(b) -> scan_num(src, i, i + 1, ts),
+            b == 34 -> scan_str(src, i, i + 1, ts),
+            b == 58 -> maybe_colon2(src, i, ts),
+            b == 61 -> maybe_eq2(src, i, ts),
+            b == 45 -> maybe_arrow(src, i, ts),
+            _ -> emit_single(src, i, b, ts)
+        }
+    }
+
+    machine maybe_comment(src: @[u8], i: u64, ts: @mutable Tokens)
+    requires i < src.length, i + 1 < src.length
+    terminates? {
+        transition src[i + 1] == 47 {
+            true -> skip_line(src, i + 2, ts),
+            _ -> push_and_walk(src, i + 1, TK_OTHER, i, 1, ts)
+        }
+    }
+
+    machine skip_line(src: @[u8], i: u64, ts: @mutable Tokens) terminates? {
+        transition i < src.length {
+            true -> line_b(src, i, ts),
+            _ -> {}
+        }
+    }
+
+    machine line_b(src: @[u8], i: u64, ts: @mutable Tokens)
+    requires i < src.length
+    terminates? {
+        transition src[i] == 10 {
+            true -> walk(src, i + 1, ts),
+            _ -> skip_line(src, i + 1, ts)
+        }
+    }
+
+    machine scan_id(src: @[u8], start: u64, i: u64, ts: @mutable Tokens) terminates? {
+        transition i < src.length {
+            true -> id_b(src, start, i, ts),
+            _ -> finish_id(src, start, i, ts)
+        }
+    }
+
+    machine id_b(src: @[u8], start: u64, i: u64, ts: @mutable Tokens)
+    requires i < src.length
+    terminates? {
+        transition is_id1(src[i]) {
+            true -> scan_id(src, start, i + 1, ts),
+            _ -> finish_id(src, start, i, ts)
+        }
+    }
+
+    machine finish_id(src: @[u8], start: u64, end: u64, ts: @mutable Tokens) terminates? {
+        let l: u64 = match end >= start { true -> (end - start), _ -> 0 };
+        push_tok(ts, TK_IDENT, start, l);
+        transition { _ -> walk(src, end, ts) }
+    }
+
+    machine scan_num(src: @[u8], start: u64, i: u64, ts: @mutable Tokens) terminates? {
+        transition i < src.length {
+            true -> num_b(src, start, i, ts),
+            _ -> finish_num(src, start, i, ts)
+        }
+    }
+
+    machine num_b(src: @[u8], start: u64, i: u64, ts: @mutable Tokens)
+    requires i < src.length
+    terminates? {
+        transition is_dig(src[i]) {
+            true -> scan_num(src, start, i + 1, ts),
+            _ -> finish_num(src, start, i, ts)
+        }
+    }
+
+    machine finish_num(src: @[u8], start: u64, end: u64, ts: @mutable Tokens) terminates? {
+        let l: u64 = match end >= start { true -> (end - start), _ -> 0 };
+        push_tok(ts, TK_INT, start, l);
+        transition { _ -> walk(src, end, ts) }
+    }
+
+    machine scan_str(src: @[u8], start: u64, i: u64, ts: @mutable Tokens) terminates? {
+        transition i < src.length {
+            true -> str_b(src, start, i, ts),
+            _ -> finish_str(src, start, i, ts)
+        }
+    }
+
+    machine str_b(src: @[u8], start: u64, i: u64, ts: @mutable Tokens)
+    requires i < src.length
+    terminates? {
+        let b: u8 = src[i];
+        transition {
+            b == 92 && i + 1 < src.length -> scan_str(src, start, i + 2, ts),
+            b == 34 -> finish_str(src, start, i + 1, ts),
+            _ -> scan_str(src, start, i + 1, ts)
+        }
+    }
+
+    machine finish_str(src: @[u8], start: u64, end: u64, ts: @mutable Tokens) terminates? {
+        let l: u64 = match end >= start { true -> (end - start), _ -> 0 };
+        push_tok(ts, TK_STR, start, l);
+        transition { _ -> walk(src, end, ts) }
+    }
+
+    machine maybe_colon2(src: @[u8], i: u64, ts: @mutable Tokens)
+    requires i < src.length
+    terminates? {
+        transition i + 1 < src.length {
+            true -> chk_c2(src, i, ts),
+            _ -> push_and_walk(src, i + 1, TK_COLON, i, 1, ts)
+        }
+    }
+
+    machine chk_c2(src: @[u8], i: u64, ts: @mutable Tokens)
+    requires i < src.length, i + 1 < src.length
+    terminates? {
+        transition src[i + 1] == 58 {
+            true -> push_and_walk(src, i + 2, TK_COLON2, i, 2, ts),
+            _ -> push_and_walk(src, i + 1, TK_COLON, i, 1, ts)
+        }
+    }
+
+    machine maybe_eq2(src: @[u8], i: u64, ts: @mutable Tokens)
+    requires i < src.length
+    terminates? {
+        transition i + 1 < src.length {
+            true -> chk_e2(src, i, ts),
+            _ -> push_and_walk(src, i + 1, TK_EQ, i, 1, ts)
+        }
+    }
+
+    machine chk_e2(src: @[u8], i: u64, ts: @mutable Tokens)
+    requires i < src.length, i + 1 < src.length
+    terminates? {
+        transition src[i + 1] == 61 {
+            true -> push_and_walk(src, i + 2, TK_EQ2, i, 2, ts),
+            _ -> push_and_walk(src, i + 1, TK_EQ, i, 1, ts)
+        }
+    }
+
+    machine maybe_arrow(src: @[u8], i: u64, ts: @mutable Tokens)
+    requires i < src.length
+    terminates? {
+        transition i + 1 < src.length {
+            true -> chk_arr(src, i, ts),
+            _ -> push_and_walk(src, i + 1, TK_MINUS, i, 1, ts)
+        }
+    }
+
+    machine chk_arr(src: @[u8], i: u64, ts: @mutable Tokens)
+    requires i < src.length, i + 1 < src.length
+    terminates? {
+        transition src[i + 1] == 62 {
+            true -> push_and_walk(src, i + 2, TK_ARROW, i, 2, ts),
+            _ -> push_and_walk(src, i + 1, TK_MINUS, i, 1, ts)
+        }
+    }
+
+    machine emit_single(src: @[u8], i: u64, b: u8, ts: @mutable Tokens)
+    requires i < src.length
+    terminates? {
+        let k: u8 = match b {
+            40 -> TK_LPAREN,
+            41 -> TK_RPAREN,
+            123 -> TK_LBRACE,
+            125 -> TK_RBRACE,
+            60 -> TK_LANGLE,
+            62 -> TK_RANGLE,
+            44 -> TK_COMMA,
+            59 -> TK_SEMI,
+            124 -> TK_PIPE,
+            43 -> TK_PLUS,
+            42 -> TK_STAR,
+            _ -> TK_OTHER
+        };
+        push_and_walk(src, i + 1, k, i, 1, ts)
+    }
+
+    machine push_and_walk(src: @[u8], next_i: u64, k: u8, s: u64, l: u64, ts: @mutable Tokens) terminates? {
+        push_tok(ts, k, s, l);
+        transition { _ -> walk(src, next_i, ts) }
+    }
+}
+
+// --- Algebraic Expression AST & Summand Counter ---
+
+machine clear_pool(pool: @mutable ExprPool) {
+    pool.count = 0;
+    pool.atom_count = 0;
+    pool.used_infix = false;
+    pool.used_nat = false;
+    pool.used_named_op = false;
+    pool.failed = false;
+}
+
+machine intern_atom(src: @[u8], pool: @mutable ExprPool, s: u64, l: u64) -> u64
+terminates?
+{
+    walk(src, pool, s, l, 0)
+
+    machine walk(src: @[u8], pool: @mutable ExprPool, s: u64, l: u64, i: u64) -> u64 terminates? {
+        transition i < pool.atom_count && i < MAX_ATOMS {
+            true -> step(src, pool, s, l, i),
+            _ -> add_new(pool, s, l)
+        }
+    }
+
+    machine step(src: @[u8], pool: @mutable ExprPool, s: u64, l: u64, i: u64) -> u64
+    requires i < MAX_ATOMS
+    terminates? {
+        transition span_eq(src, pool.atom_start[i], pool.atom_len[i], s, l) {
+            true -> i,
+            _ -> walk(src, pool, s, l, i + 1)
+        }
+    }
+
+    machine add_new(pool: @mutable ExprPool, s: u64, l: u64) -> u64 {
+        let idx: u64 = pool.atom_count;
+        transition idx < MAX_ATOMS {
+            true -> put(pool, idx, s, l),
+            _ -> fail_atom(pool)
+        }
+    }
+
+    machine put(pool: @mutable ExprPool, idx: u64, s: u64, l: u64) -> u64
+    requires idx < MAX_ATOMS {
+        pool.atom_start[idx] = s;
+        pool.atom_len[idx] = l;
+        pool.atom_count = idx + 1;
+        idx
+    }
+
+    machine fail_atom(pool: @mutable ExprPool) -> u64 {
+        pool.failed = true;
+        0
+    }
+}
+
+machine alloc_node(pool: @mutable ExprPool, k: u8, l: u64, r: u64, a: u64) -> u64 {
+    let idx: u64 = pool.count;
+    transition idx < MAX_NODES {
+        true -> put(pool, idx, k, l, r, a),
+        _ -> fail_n(pool)
+    }
+    machine put(pool: @mutable ExprPool, idx: u64, k: u8, l: u64, r: u64, a: u64) -> u64
+    requires idx < MAX_NODES {
+        pool.kind[idx] = k;
+        pool.left[idx] = l;
+        pool.right[idx] = r;
+        pool.atom[idx] = a;
+        pool.count = idx + 1;
+        idx
+    }
+    machine fail_n(pool: @mutable ExprPool) -> u64 {
+        pool.failed = true;
+        0
+    }
+}
+
+data ParseExprOut [copy] {
+    node: u64;
+    next: u64;
+}
+
+machine is_add_name(src: @[u8], ts: @Tokens, tok: u64, st: @CheckState) -> bool
+terminates?
+{
+    let k_add: [u8; 3] = "add";
+    let k_plus: [u8; 4] = "plus";
+    tok_eq_lit(src, ts, tok, @k_add[..])
+        || tok_eq_lit(src, ts, tok, @k_plus[..])
+        || (st.has_trait_dist && tok_eq_tok(src, ts, tok, st.trait_add_tok))
+}
+
+machine is_mul_name(src: @[u8], ts: @Tokens, tok: u64, st: @CheckState) -> bool
+terminates?
+{
+    let k_mul: [u8; 3] = "mul";
+    let k_mult: [u8; 8] = "multiply";
+    let k_times: [u8; 5] = "times";
+    tok_eq_lit(src, ts, tok, @k_mul[..])
+        || tok_eq_lit(src, ts, tok, @k_mult[..])
+        || tok_eq_lit(src, ts, tok, @k_times[..])
+        || (st.has_trait_dist && tok_eq_tok(src, ts, tok, st.trait_mul_tok))
+}
+
+const OP_LPAREN: u8   = 1;
+const OP_ADD: u8      = 2;
+const OP_MUL: u8      = 3;
+const OP_CALL_ADD: u8 = 4;
+const OP_CALL_MUL: u8 = 5;
+
+data AlgParser {
+    val_sp: u64;
+    val_stk: [u64; 64];
+    op_sp: u64;
+    op_stk: [u8; 64];
+    expect_val: bool;
+}
+
+machine parser_push_val(p: @mutable AlgParser, node: u64, pool: @mutable ExprPool) {
+    let sp: u64 = p.val_sp;
+    transition sp < 64 {
+        true -> put(p, sp, node),
+        _ -> { pool.failed = true; }
+    }
+    machine put(p: @mutable AlgParser, sp: u64, node: u64)
+    requires sp < 64 {
+        p.val_stk[sp] = node;
+        p.val_sp = sp + 1;
+    }
+}
+
+machine parser_push_op(p: @mutable AlgParser, op: u8, pool: @mutable ExprPool) {
+    let sp: u64 = p.op_sp;
+    transition sp < 64 {
+        true -> put(p, sp, op),
+        _ -> { pool.failed = true; }
+    }
+    machine put(p: @mutable AlgParser, sp: u64, op: u8)
+    requires sp < 64 {
+        p.op_stk[sp] = op;
+        p.op_sp = sp + 1;
+    }
+}
+
+machine parser_apply_bin(p: @mutable AlgParser, nk: u8, pool: @mutable ExprPool) {
+    let sp: u64 = p.val_sp;
+    transition sp >= 2 && sp <= 64 {
+        true -> combine(p, sp - 2, sp - 1, nk, pool),
+        _ -> { pool.failed = true; }
+    }
+    machine combine(p: @mutable AlgParser, li: u64, ri: u64, nk: u8, pool: @mutable ExprPool)
+    requires li < 64, ri < 64 {
+        let lhs: u64 = p.val_stk[li];
+        let rhs: u64 = p.val_stk[ri];
+        let n: u64 = alloc_node(pool, nk, lhs, rhs, 0);
+        p.val_stk[li] = n;
+        p.val_sp = li + 1;
+    }
+}
+
+// Pop infix operators with precedence >= `min_prec` (1 = ADD, 2 = MUL).
+machine parser_reduce_infix(p: @mutable AlgParser, min_prec: u8, pool: @mutable ExprPool)
+terminates?
+{
+    walk(p, min_prec, pool);
+
+    machine walk(p: @mutable AlgParser, min_prec: u8, pool: @mutable ExprPool) terminates? {
+        let sp: u64 = p.op_sp;
+        transition !pool.failed && sp > 0 && sp <= 64 {
+            true -> check_top(p, sp - 1, min_prec, pool),
+            _ -> {}
+        }
+    }
+
+    machine check_top(p: @mutable AlgParser, top: u64, min_prec: u8, pool: @mutable ExprPool)
+    requires top < 64
+    terminates? {
+        let op: u8 = p.op_stk[top];
+        let prec: u8 = match op {
+            2 -> 1,
+            3 -> 2,
+            _ -> 0
+        };
+        transition prec >= min_prec && prec > 0 {
+            true -> pop_and_apply(p, top, op, min_prec, pool),
+            _ -> {}
+        }
+    }
+
+    machine pop_and_apply(p: @mutable AlgParser, top: u64, op: u8, min_prec: u8, pool: @mutable ExprPool)
+    requires top < 64
+    terminates? {
+        p.op_sp = top;
+        let nk: u8 = match op == OP_ADD { true -> NODE_ADD, _ -> NODE_MUL };
+        parser_apply_bin(p, nk, pool);
+        transition { _ -> walk(p, min_prec, pool) }
+    }
+}
+
+// Iterative shunting-yard parser for algebraic expressions inside `[pos..end)`.
+machine parse_alg_expr(
+    src: @[u8],
+    ts: @Tokens,
+    pos: u64,
+    end: u64,
+    st: @CheckState,
+    pool: @mutable ExprPool
+) -> ParseExprOut
+terminates?
+{
+    mutable p: AlgParser;
+    p.val_sp = 0;
+    p.op_sp = 0;
+    p.expect_val = true;
+
+    let final_pos: u64 = walk(src, ts, pos, end, st, @mutable p, pool);
+    parser_reduce_infix(@mutable p, 1, pool);
+    transition !pool.failed && !p.expect_val && p.op_sp == 0 && p.val_sp == 1 {
+        true -> ParseExprOut { node: p.val_stk[0], next: final_pos },
+        _ -> fail_out(pool, final_pos)
+    }
+
+    machine fail_out(pool: @mutable ExprPool, pos: u64) -> ParseExprOut {
+        pool.failed = true;
+        ParseExprOut { node: 0, next: pos }
+    }
+
+    machine walk(
+        src: @[u8],
+        ts: @Tokens,
+        i: u64,
+        end: u64,
+        st: @CheckState,
+        p: @mutable AlgParser,
+        pool: @mutable ExprPool
+    ) -> u64 terminates? {
+        transition !pool.failed && i < end && i < ts.count && i < MAX_TOKS {
+            true -> step(src, ts, i, end, st, p, pool),
+            _ -> i
+        }
+    }
+
+    machine step(
+        src: @[u8],
+        ts: @Tokens,
+        i: u64,
+        end: u64,
+        st: @CheckState,
+        p: @mutable AlgParser,
+        pool: @mutable ExprPool
+    ) -> u64
+    requires i < MAX_TOKS
+    terminates? {
+        transition p.expect_val {
+            true -> on_val(src, ts, i, end, st, p, pool),
+            _ -> on_op(src, ts, i, end, st, p, pool)
+        }
+    }
+
+    machine on_val(
+        src: @[u8],
+        ts: @Tokens,
+        i: u64,
+        end: u64,
+        st: @CheckState,
+        p: @mutable AlgParser,
+        pool: @mutable ExprPool
+    ) -> u64
+    requires i < MAX_TOKS
+    terminates? {
+        let k: u8 = ts.kind[i];
+        transition {
+            k == TK_LPAREN -> {
+                parser_push_op(p, OP_LPAREN, pool);
+                walk(src, ts, i + 1, end, st, p, pool)
+            },
+            k == TK_PIPE -> on_pipe(src, ts, i, end, st, p, pool),
+            k == TK_IDENT || k == TK_INT -> on_ident_chain(src, ts, i, end, false, st, p, pool),
+            _ -> fail_step(pool, i)
+        }
+    }
+
+    machine fail_step(pool: @mutable ExprPool, i: u64) -> u64 {
+        pool.failed = true;
+        i
+    }
+
+    machine on_pipe(
+        src: @[u8],
+        ts: @Tokens,
+        i: u64,
+        end: u64,
+        st: @CheckState,
+        p: @mutable AlgParser,
+        pool: @mutable ExprPool
+    ) -> u64
+    requires i < MAX_TOKS
+    terminates? {
+        let k_nat: [u8; 3] = "nat";
+        let is_nat: bool = i + 3 < end
+            && tk_kind(ts, i + 1) == TK_IDENT
+            && tk_kind(ts, i + 2) == TK_PIPE
+            && tk_kind(ts, i + 3) == TK_COLON2
+            && tok_eq_lit(src, ts, i + 1, @k_nat[..]);
+        transition i + 4 < end && i + 4 < MAX_TOKS
+            && tk_kind(ts, i + 1) == TK_IDENT
+            && tk_kind(ts, i + 2) == TK_PIPE
+            && tk_kind(ts, i + 3) == TK_COLON2 {
+            true -> on_ident_chain(src, ts, i + 4, end, is_nat, st, p, pool),
+            _ -> fail_step(pool, i)
+        }
+    }
+
+    machine on_ident_chain(
+        src: @[u8],
+        ts: @Tokens,
+        i: u64,
+        end: u64,
+        from_nat: bool,
+        st: @CheckState,
+        p: @mutable AlgParser,
+        pool: @mutable ExprPool
+    ) -> u64
+    requires i < MAX_TOKS
+    terminates? {
+        transition i + 2 < end && i + 2 < MAX_TOKS && tk_kind(ts, i + 1) == TK_COLON2 {
+            true -> on_ident_chain(src, ts, i + 2, end, from_nat, st, p, pool),
+            _ -> on_leaf_or_call(src, ts, i, end, from_nat, st, p, pool)
+        }
+    }
+
+    machine on_leaf_or_call(
+        src: @[u8],
+        ts: @Tokens,
+        i: u64,
+        end: u64,
+        from_nat: bool,
+        st: @CheckState,
+        p: @mutable AlgParser,
+        pool: @mutable ExprPool
+    ) -> u64
+    requires i < MAX_TOKS
+    terminates? {
+        transition i + 1 < end && tk_kind(ts, i + 1) == TK_LPAREN {
+            true -> on_prefix_call(src, ts, i, end, from_nat, st, p, pool),
+            _ -> on_atom(src, ts, i, end, st, p, pool)
+        }
+    }
+
+    machine on_prefix_call(
+        src: @[u8],
+        ts: @Tokens,
+        fn_tok: u64,
+        end: u64,
+        from_nat: bool,
+        st: @CheckState,
+        p: @mutable AlgParser,
+        pool: @mutable ExprPool
+    ) -> u64
+    requires fn_tok < MAX_TOKS
+    terminates? {
+        let is_add: bool = is_add_name(src, ts, fn_tok, st);
+        let is_mul: bool = is_mul_name(src, ts, fn_tok, st);
+        match from_nat {
+            true -> { pool.used_nat = true; },
+            _ -> { pool.used_named_op = true; }
+        };
+        transition is_add || is_mul {
+            true -> push_call_op(src, ts, fn_tok + 2, end, is_add, st, p, pool),
+            _ -> fail_step(pool, fn_tok)
+        }
+    }
+
+    machine push_call_op(
+        src: @[u8],
+        ts: @Tokens,
+        next_i: u64,
+        end: u64,
+        is_add: bool,
+        st: @CheckState,
+        p: @mutable AlgParser,
+        pool: @mutable ExprPool
+    ) -> u64 terminates? {
+        let op: u8 = match is_add { true -> OP_CALL_ADD, _ -> OP_CALL_MUL };
+        parser_push_op(p, op, pool);
+        p.expect_val = true;
+        transition { _ -> walk(src, ts, next_i, end, st, p, pool) }
+    }
+
+    machine on_atom(
+        src: @[u8],
+        ts: @Tokens,
+        i: u64,
+        end: u64,
+        st: @CheckState,
+        p: @mutable AlgParser,
+        pool: @mutable ExprPool
+    ) -> u64 terminates? {
+        transition i < ts.count && i < MAX_TOKS {
+            true -> push_atom(src, ts, i, end, st, p, pool),
+            _ -> fail_step(pool, i)
+        }
+    }
+
+    machine push_atom(
+        src: @[u8],
+        ts: @Tokens,
+        i: u64,
+        end: u64,
+        st: @CheckState,
+        p: @mutable AlgParser,
+        pool: @mutable ExprPool
+    ) -> u64
+    requires i < MAX_TOKS
+    terminates? {
+        let aid: u64 = intern_atom(src, pool, ts.start[i], ts.len[i]);
+        let n: u64 = alloc_node(pool, NODE_ATOM, 0, 0, aid);
+        parser_push_val(p, n, pool);
+        p.expect_val = false;
+        transition { _ -> walk(src, ts, i + 1, end, st, p, pool) }
+    }
+
+    machine on_op(
+        src: @[u8],
+        ts: @Tokens,
+        i: u64,
+        end: u64,
+        st: @CheckState,
+        p: @mutable AlgParser,
+        pool: @mutable ExprPool
+    ) -> u64
+    requires i < MAX_TOKS
+    terminates? {
+        let k: u8 = ts.kind[i];
+        transition {
+            k == TK_PLUS -> do_infix(src, ts, i + 1, end, OP_ADD, 1, st, p, pool),
+            k == TK_STAR -> do_infix(src, ts, i + 1, end, OP_MUL, 2, st, p, pool),
+            k == TK_COMMA -> do_comma(src, ts, i + 1, end, st, p, pool),
+            k == TK_RPAREN -> do_rparen(src, ts, i + 1, end, st, p, pool),
+            _ -> i
+        }
+    }
+
+    machine do_infix(
+        src: @[u8],
+        ts: @Tokens,
+        next_i: u64,
+        end: u64,
+        op: u8,
+        prec: u8,
+        st: @CheckState,
+        p: @mutable AlgParser,
+        pool: @mutable ExprPool
+    ) -> u64 terminates? {
+        pool.used_infix = true;
+        parser_reduce_infix(p, prec, pool);
+        parser_push_op(p, op, pool);
+        p.expect_val = true;
+        transition { _ -> walk(src, ts, next_i, end, st, p, pool) }
+    }
+
+    machine do_comma(
+        src: @[u8],
+        ts: @Tokens,
+        next_i: u64,
+        end: u64,
+        st: @CheckState,
+        p: @mutable AlgParser,
+        pool: @mutable ExprPool
+    ) -> u64 terminates? {
+        parser_reduce_infix(p, 1, pool);
+        let sp: u64 = p.op_sp;
+        transition sp > 0 && sp <= 64 {
+            true -> check_call_comma(src, ts, next_i, end, sp - 1, st, p, pool),
+            _ -> fail_step(pool, next_i)
+        }
+    }
+
+    machine check_call_comma(
+        src: @[u8],
+        ts: @Tokens,
+        next_i: u64,
+        end: u64,
+        top: u64,
+        st: @CheckState,
+        p: @mutable AlgParser,
+        pool: @mutable ExprPool
+    ) -> u64
+    requires top < 64
+    terminates? {
+        let op: u8 = p.op_stk[top];
+        transition op == OP_CALL_ADD || op == OP_CALL_MUL {
+            true -> {
+                p.expect_val = true;
+                walk(src, ts, next_i, end, st, p, pool)
+            },
+            _ -> fail_step(pool, next_i)
+        }
+    }
+
+    machine do_rparen(
+        src: @[u8],
+        ts: @Tokens,
+        next_i: u64,
+        end: u64,
+        st: @CheckState,
+        p: @mutable AlgParser,
+        pool: @mutable ExprPool
+    ) -> u64 terminates? {
+        parser_reduce_infix(p, 1, pool);
+        let sp: u64 = p.op_sp;
+        transition sp > 0 && sp <= 64 {
+            true -> close_paren_top(src, ts, next_i, end, sp - 1, st, p, pool),
+            _ -> fail_step(pool, next_i)
+        }
+    }
+
+    machine close_paren_top(
+        src: @[u8],
+        ts: @Tokens,
+        next_i: u64,
+        end: u64,
+        top: u64,
+        st: @CheckState,
+        p: @mutable AlgParser,
+        pool: @mutable ExprPool
+    ) -> u64
+    requires top < 64
+    terminates? {
+        let op: u8 = p.op_stk[top];
+        p.op_sp = top;
+        transition {
+            op == OP_LPAREN -> {
+                p.expect_val = false;
+                walk(src, ts, next_i, end, st, p, pool)
+            },
+            op == OP_CALL_ADD -> finish_call_paren(src, ts, next_i, end, NODE_ADD, st, p, pool),
+            op == OP_CALL_MUL -> finish_call_paren(src, ts, next_i, end, NODE_MUL, st, p, pool),
+            _ -> fail_step(pool, next_i)
+        }
+    }
+
+    machine finish_call_paren(
+        src: @[u8],
+        ts: @Tokens,
+        next_i: u64,
+        end: u64,
+        nk: u8,
+        st: @CheckState,
+        p: @mutable AlgParser,
+        pool: @mutable ExprPool
+    ) -> u64 terminates? {
+        parser_apply_bin(p, nk, pool);
+        p.expect_val = false;
+        transition { _ -> walk(src, ts, next_i, end, st, p, pool) }
+    }
+}
+
+data PairStack {
+    sp: u64;
+    sa: [u64; 64];
+    sb: [u64; 64];
+}
+
+// Structural equality of two parsed ASTs (0 summand expansion required if identical).
+machine expr_struct_eq(pool: @ExprPool, a: u64, b: u64) -> bool
+terminates?
+{
+    mutable stk: PairStack;
+    stk.sp = 1;
+    stk.sa[0] = a;
+    stk.sb[0] = b;
+    walk(pool, @mutable stk)
+
+    machine walk(pool: @ExprPool, stk: @mutable PairStack) -> bool terminates? {
+        let sp: u64 = stk.sp;
+        transition sp > 0 && sp <= 64 {
+            true -> pop(pool, stk, sp - 1),
+            _ -> true
+        }
+    }
+
+    machine pop(pool: @ExprPool, stk: @mutable PairStack, top: u64) -> bool
+    requires top < 64
+    terminates? {
+        let na: u64 = stk.sa[top];
+        let nb: u64 = stk.sb[top];
+        stk.sp = top;
+        transition na < pool.count && nb < pool.count && na < MAX_NODES && nb < MAX_NODES {
+            true -> cmp(pool, stk, na, nb),
+            _ -> false
+        }
+    }
+
+    machine cmp(pool: @ExprPool, stk: @mutable PairStack, na: u64, nb: u64) -> bool
+    requires na < MAX_NODES, nb < MAX_NODES
+    terminates? {
+        let ka: u8 = pool.kind[na];
+        let kb: u8 = pool.kind[nb];
+        transition {
+            ka != kb -> false,
+            ka == NODE_ATOM && pool.atom[na] != pool.atom[nb] -> false,
+            ka == NODE_ATOM -> walk(pool, stk),
+            _ -> push_children(pool, stk, pool.left[na], pool.left[nb], pool.right[na], pool.right[nb])
+        }
+    }
+
+    machine push_children(pool: @ExprPool, stk: @mutable PairStack, la: u64, lb: u64, ra: u64, rb: u64) -> bool terminates? {
+        let sp: u64 = stk.sp;
+        transition sp <= 62 {
+            true -> do_push(pool, stk, sp, la, lb, ra, rb),
+            _ -> false
+        }
+    }
+
+    machine do_push(pool: @ExprPool, stk: @mutable PairStack, sp: u64, la: u64, lb: u64, ra: u64, rb: u64) -> bool
+    requires sp <= 62
+    terminates? {
+        stk.sa[sp] = la;
+        stk.sb[sp] = lb;
+        stk.sa[sp + 1] = ra;
+        stk.sb[sp + 1] = rb;
+        stk.sp = sp + 2;
+        transition { _ -> walk(pool, stk) }
+    }
+}
+
+data SummandCounts {
+    vals: [u64; 128];
+}
+
+// Count the resulting summands of distributing every product over sums,
+// bottom-up in node allocation order (children always precede parents),
+// clamped at INT32_MAX so no multiplication can overflow u64.
+machine count_summands(pool: @ExprPool, root: u64) -> u64
+terminates?
+{
+    mutable cs: SummandCounts;
+    fill(pool, @mutable cs, 0);
+    transition root < pool.count && root < MAX_NODES {
+        true -> read_root(@cs, root),
+        _ -> 1
+    }
+
+    machine read_root(cs: @SummandCounts, r: u64) -> u64
+    requires r < MAX_NODES {
+        cs.vals[r]
+    }
+
+    machine fill(pool: @ExprPool, cs: @mutable SummandCounts, i: u64) terminates? {
+        transition i < pool.count && i < MAX_NODES {
+            true -> step(pool, cs, i),
+            _ -> {}
+        }
+    }
+
+    machine step(pool: @ExprPool, cs: @mutable SummandCounts, i: u64)
+    requires i < MAX_NODES
+    terminates? {
+        let k: u8 = pool.kind[i];
+        let l: u64 = pool.left[i];
+        let r: u64 = pool.right[i];
+        let lv: u64 = match l < i { true -> cs.vals[l], _ -> 1 };
+        let rv: u64 = match r < i { true -> cs.vals[r], _ -> 1 };
+        cs.vals[i] = match k {
+            0 -> 1,
+            1 -> sat_add(lv, rv),
+            _ -> sat_mul(lv, rv)
+        };
+        transition { _ -> fill(pool, cs, i + 1) }
+    }
+
+    machine sat_add(a: u64, b: u64) -> u64 {
+        transition a <= 2147483647 && b <= 2147483647 - a {
+            true -> (a + b),
+            _ -> 2147483647
+        }
+    }
+
+    machine sat_mul(a: u64, b: u64) -> u64 {
+        transition {
+            a == 0 || b == 0 -> 0,
+            a <= 2147483647 && b <= 2147483647 -> clamp_prod(a * b),
+            _ -> 2147483647
+        }
+        machine clamp_prod(p: u64) -> u64 {
+            transition p <= 2147483647 {
+                true -> p,
+                _ -> 2147483647
+            }
+        }
+    }
+}
+
+// --- Canonical Monomial Bag Expansion & Comparison ---
+
+machine bag_factor(bag: @PolyBag, t: u64, f: u64) -> u8
+requires t < MAX_TERMS, f < MAX_FACTORS {
+    bag.factors[t * MAX_FACTORS + f]
+}
+
+machine set_bag_factor(bag: @mutable PolyBag, t: u64, f: u64, v: u8)
+requires t < MAX_TERMS, f < MAX_FACTORS {
+    bag.factors[t * MAX_FACTORS + f] = v;
+}
+
+machine sort_monomial(bag: @mutable PolyBag, t: u64)
+requires t < MAX_TERMS
+terminates?
+{
+    let n: u64 = bag.flen[t] as u64;
+    outer(bag, t, n, 0);
+
+    machine outer(bag: @mutable PolyBag, t: u64, n: u64, i: u64)
+    requires t < MAX_TERMS
+    terminates? {
+        transition i < n && i < MAX_FACTORS {
+            true -> inner(bag, t, n, i, i + 1),
+            _ -> {}
+        }
+    }
+
+    machine inner(bag: @mutable PolyBag, t: u64, n: u64, i: u64, j: u64)
+    requires t < MAX_TERMS, i < MAX_FACTORS
+    terminates? {
+        transition j < n && j < MAX_FACTORS {
+            true -> cmp_swap(bag, t, n, i, j),
+            _ -> outer(bag, t, n, i + 1)
+        }
+    }
+
+    machine cmp_swap(bag: @mutable PolyBag, t: u64, n: u64, i: u64, j: u64)
+    requires t < MAX_TERMS, i < MAX_FACTORS, j < MAX_FACTORS
+    terminates? {
+        let vi: u8 = bag_factor(bag, t, i);
+        let vj: u8 = bag_factor(bag, t, j);
+        match vj < vi {
+            true -> {
+                set_bag_factor(bag, t, i, vj);
+                set_bag_factor(bag, t, j, vi);
+            },
+            _ -> {}
+        };
+        transition { _ -> inner(bag, t, n, i, j + 1) }
+    }
+}
+
+// Compare two monomials in `a[ta]` and `b[tb]`: 0 = eq, 1 = lt, 2 = gt.
+machine cmp_monomials(a: @PolyBag, ta: u64, b: @PolyBag, tb: u64) -> u8
+requires ta < MAX_TERMS, tb < MAX_TERMS
+terminates?
+{
+    let la: u64 = a.flen[ta] as u64;
+    let lb: u64 = b.flen[tb] as u64;
+    transition {
+        la < lb -> 1,
+        la > lb -> 2,
+        _ -> walk(a, ta, b, tb, la, 0)
+    }
+
+    machine walk(a: @PolyBag, ta: u64, b: @PolyBag, tb: u64, len: u64, i: u64) -> u8
+    requires ta < MAX_TERMS, tb < MAX_TERMS
+    terminates? {
+        transition i < len && i < MAX_FACTORS {
+            true -> step(a, ta, b, tb, len, i),
+            _ -> 0
+        }
+    }
+
+    machine step(a: @PolyBag, ta: u64, b: @PolyBag, tb: u64, len: u64, i: u64) -> u8
+    requires ta < MAX_TERMS, tb < MAX_TERMS, i < MAX_FACTORS
+    terminates? {
+        let va: u8 = bag_factor(a, ta, i);
+        let vb: u8 = bag_factor(b, tb, i);
+        transition {
+            va < vb -> 1,
+            va > vb -> 2,
+            _ -> walk(a, ta, b, tb, len, i + 1)
+        }
+    }
+}
+
+machine swap_terms(bag: @mutable PolyBag, ti: u64, tj: u64)
+requires ti < MAX_TERMS, tj < MAX_TERMS
+terminates?
+{
+    let li: u8 = bag.flen[ti];
+    let lj: u8 = bag.flen[tj];
+    bag.flen[ti] = lj;
+    bag.flen[tj] = li;
+    swap_f(bag, ti, tj, 0);
+
+    machine swap_f(bag: @mutable PolyBag, ti: u64, tj: u64, f: u64)
+    requires ti < MAX_TERMS, tj < MAX_TERMS
+    terminates? {
+        transition f < MAX_FACTORS {
+            true -> one(bag, ti, tj, f),
+            _ -> {}
+        }
+    }
+
+    machine one(bag: @mutable PolyBag, ti: u64, tj: u64, f: u64)
+    requires ti < MAX_TERMS, tj < MAX_TERMS, f < MAX_FACTORS
+    terminates? {
+        let vi: u8 = bag_factor(bag, ti, f);
+        let vj: u8 = bag_factor(bag, tj, f);
+        set_bag_factor(bag, ti, f, vj);
+        set_bag_factor(bag, tj, f, vi);
+        transition { _ -> swap_f(bag, ti, tj, f + 1) }
+    }
+}
+
+machine sort_bag(bag: @mutable PolyBag, mul_comm: bool)
+terminates?
+{
+    match mul_comm {
+        true -> sort_each(bag, 0),
+        _ -> {}
+    };
+    outer(bag, 0);
+
+    machine sort_each(bag: @mutable PolyBag, i: u64) terminates? {
+        transition i < bag.count && i < MAX_TERMS {
+            true -> do_each(bag, i),
+            _ -> {}
+        }
+    }
+
+    machine do_each(bag: @mutable PolyBag, i: u64)
+    requires i < MAX_TERMS
+    terminates? {
+        sort_monomial(bag, i);
+        transition { _ -> sort_each(bag, i + 1) }
+    }
+
+    machine outer(bag: @mutable PolyBag, i: u64) terminates? {
+        transition i < bag.count && i < MAX_TERMS {
+            true -> inner(bag, i, i + 1),
+            _ -> {}
+        }
+    }
+
+    machine inner(bag: @mutable PolyBag, i: u64, j: u64)
+    requires i < MAX_TERMS
+    terminates? {
+        transition j < bag.count && j < MAX_TERMS {
+            true -> step(bag, i, j),
+            _ -> outer(bag, i + 1)
+        }
+    }
+
+    machine step(bag: @mutable PolyBag, i: u64, j: u64)
+    requires i < MAX_TERMS, j < MAX_TERMS
+    terminates? {
+        let ord: u8 = cmp_monomials(bag, j, bag, i);
+        match ord == 1 {
+            true -> swap_terms(bag, i, j),
+            _ -> {}
+        };
+        transition { _ -> inner(bag, i, j + 1) }
+    }
+}
+
+const MAX_WORK: u64 = 128;
+
+// Iterative expansion worklist: each slot holds pending AST nodes to multiply
+// (`pnodes[slot*8..+plen]`) and accumulated atom factors (`fnodes[slot*8..+flen]`).
+data ExpandWork {
+    sp: u64;
+    plen: [u8; 128];
+    flen: [u8; 128];
+    pnodes: [u8; 1024];
+    fnodes: [u8; 1024];
+}
+
+machine expand_to_bag(pool: @ExprPool, root: u64, out: @mutable PolyBag)
+terminates?
+{
+    out.count = 0;
+    out.overflow = false;
+    mutable w: ExpandWork;
+    w.sp = 0;
+    transition root < pool.count && root < MAX_NODES {
+        true -> start_expand(pool, root as u8, @mutable w, out),
+        _ -> { out.overflow = true; }
+    }
+
+    machine start_expand(pool: @ExprPool, root: u8, w: @mutable ExpandWork, out: @mutable PolyBag) terminates? {
+        w.sp = 1;
+        w.plen[0] = 1;
+        w.flen[0] = 0;
+        w.pnodes[0] = root;
+        walk(pool, w, out);
+    }
+
+    machine walk(pool: @ExprPool, w: @mutable ExpandWork, out: @mutable PolyBag) terminates? {
+        let sp: u64 = w.sp;
+        transition !out.overflow && sp > 0 && sp <= MAX_WORK {
+            true -> step(pool, w, sp - 1, out),
+            _ -> {}
+        }
+    }
+
+    machine step(pool: @ExprPool, w: @mutable ExpandWork, slot: u64, out: @mutable PolyBag)
+    requires slot < MAX_WORK
+    terminates? {
+        let pl: u64 = w.plen[slot] as u64;
+        let fl: u64 = w.flen[slot] as u64;
+        transition pl == 0 {
+            true -> emit_term(pool, w, slot, fl, out),
+            _ -> pop_node(pool, w, slot, pl, fl, out)
+        }
+    }
+
+    machine emit_term(pool: @ExprPool, w: @mutable ExpandWork, slot: u64, fl: u64, out: @mutable PolyBag)
+    requires slot < MAX_WORK
+    terminates? {
+        w.sp = slot;
+        let t: u64 = out.count;
+        transition t < MAX_TERMS && fl <= MAX_FACTORS {
+            true -> write_out(pool, w, slot, t, fl, out),
+            _ -> { out.overflow = true; }
+        }
+    }
+
+    machine write_out(pool: @ExprPool, w: @mutable ExpandWork, slot: u64, t: u64, fl: u64, out: @mutable PolyBag)
+    requires slot < MAX_WORK, t < MAX_TERMS, fl <= MAX_FACTORS
+    terminates? {
+        copy_factors(w, slot, t, fl, 0, out);
+        out.flen[t] = fl as u8;
+        out.count = t + 1;
+        transition { _ -> walk(pool, w, out) }
+    }
+
+    machine copy_factors(w: @ExpandWork, slot: u64, t: u64, fl: u64, f: u64, out: @mutable PolyBag)
+    requires slot < MAX_WORK, t < MAX_TERMS, fl <= MAX_FACTORS
+    terminates? {
+        transition f < fl {
+            true -> one_f(w, slot, t, fl, f, out),
+            _ -> {}
+        }
+    }
+
+    machine one_f(w: @ExpandWork, slot: u64, t: u64, fl: u64, f: u64, out: @mutable PolyBag)
+    requires slot < MAX_WORK, t < MAX_TERMS, fl <= MAX_FACTORS, f < fl
+    terminates? {
+        set_bag_factor(out, t, f, w.fnodes[slot * MAX_FACTORS + f]);
+        transition { _ -> copy_factors(w, slot, t, fl, f + 1, out) }
+    }
+
+    machine pop_node(pool: @ExprPool, w: @mutable ExpandWork, slot: u64, pl: u64, fl: u64, out: @mutable PolyBag)
+    requires slot < MAX_WORK
+    terminates? {
+        transition pl > 0 && pl <= MAX_FACTORS {
+            true -> dispatch(pool, w, slot, pl - 1, fl, out),
+            _ -> { out.overflow = true; }
+        }
+    }
+
+    machine dispatch(pool: @ExprPool, w: @mutable ExpandWork, slot: u64, top_p: u64, fl: u64, out: @mutable PolyBag)
+    requires slot < MAX_WORK, top_p < MAX_FACTORS
+    terminates? {
+        let id: u64 = w.pnodes[slot * MAX_FACTORS + top_p] as u64;
+        transition id < pool.count && id < MAX_NODES {
+            true -> apply_node(pool, w, slot, top_p, fl, id, out),
+            _ -> { out.overflow = true; }
+        }
+    }
+
+    machine apply_node(pool: @ExprPool, w: @mutable ExpandWork, slot: u64, top_p: u64, fl: u64, id: u64, out: @mutable PolyBag)
+    requires slot < MAX_WORK, top_p < MAX_FACTORS, id < MAX_NODES
+    terminates? {
+        let k: u8 = pool.kind[id];
+        transition {
+            k == NODE_ATOM -> on_atom_node(pool, w, slot, top_p, fl, pool.atom[id], out),
+            k == NODE_ADD -> on_add_node(pool, w, slot, top_p, fl, pool.left[id], pool.right[id], out),
+            _ -> on_mul_node(pool, w, slot, top_p, fl, pool.left[id], pool.right[id], out)
+        }
+    }
+
+    machine on_atom_node(pool: @ExprPool, w: @mutable ExpandWork, slot: u64, top_p: u64, fl: u64, atom: u64, out: @mutable PolyBag)
+    requires slot < MAX_WORK, top_p < MAX_FACTORS
+    terminates? {
+        transition fl < MAX_FACTORS && atom < 256 {
+            true -> put_atom_node(pool, w, slot, top_p, fl, atom as u8, out),
+            _ -> { out.overflow = true; }
+        }
+    }
+
+    machine put_atom_node(pool: @ExprPool, w: @mutable ExpandWork, slot: u64, top_p: u64, fl: u64, a: u8, out: @mutable PolyBag)
+    requires slot < MAX_WORK, top_p < MAX_FACTORS, fl < MAX_FACTORS
+    terminates? {
+        w.plen[slot] = top_p as u8;
+        w.fnodes[slot * MAX_FACTORS + fl] = a;
+        w.flen[slot] = (fl + 1) as u8;
+        transition { _ -> walk(pool, w, out) }
+    }
+
+    machine on_mul_node(pool: @ExprPool, w: @mutable ExpandWork, slot: u64, top_p: u64, fl: u64, l: u64, r: u64, out: @mutable PolyBag)
+    requires slot < MAX_WORK, top_p < MAX_FACTORS
+    terminates? {
+        transition top_p + 1 < MAX_FACTORS && l < MAX_NODES && r < MAX_NODES {
+            true -> put_mul_node(pool, w, slot, top_p, l as u8, r as u8, out),
+            _ -> { out.overflow = true; }
+        }
+    }
+
+    machine put_mul_node(pool: @ExprPool, w: @mutable ExpandWork, slot: u64, top_p: u64, l: u8, r: u8, out: @mutable PolyBag)
+    requires slot < MAX_WORK, top_p < MAX_FACTORS, top_p + 1 < MAX_FACTORS
+    terminates? {
+        // Push right then left so left is processed first (preserves non-commutative order).
+        w.pnodes[slot * MAX_FACTORS + top_p] = r;
+        w.pnodes[slot * MAX_FACTORS + top_p + 1] = l;
+        w.plen[slot] = (top_p + 2) as u8;
+        transition { _ -> walk(pool, w, out) }
+    }
+
+    machine on_add_node(pool: @ExprPool, w: @mutable ExpandWork, slot: u64, top_p: u64, fl: u64, l: u64, r: u64, out: @mutable PolyBag)
+    requires slot < MAX_WORK, top_p < MAX_FACTORS
+    terminates? {
+        transition slot + 1 < MAX_WORK && l < MAX_NODES && r < MAX_NODES && fl <= MAX_FACTORS {
+            true -> split_add(pool, w, slot, slot + 1, top_p, fl, l as u8, r as u8, out),
+            _ -> { out.overflow = true; }
+        }
+    }
+
+    machine split_add(
+        pool: @ExprPool,
+        w: @mutable ExpandWork,
+        slot: u64,
+        dup: u64,
+        top_p: u64,
+        fl: u64,
+        l: u8,
+        r: u8,
+        out: @mutable PolyBag
+    )
+    requires slot < MAX_WORK, dup < MAX_WORK, top_p < MAX_FACTORS, fl <= MAX_FACTORS
+    terminates? {
+        copy_slot(w, slot, dup, 0);
+        w.plen[dup] = (top_p + 1) as u8;
+        w.flen[dup] = fl as u8;
+        w.pnodes[slot * MAX_FACTORS + top_p] = r;
+        w.pnodes[dup * MAX_FACTORS + top_p] = l;
+        w.sp = dup + 1;
+        transition { _ -> walk(pool, w, out) }
+    }
+
+    machine copy_slot(w: @mutable ExpandWork, src_s: u64, dst_s: u64, f: u64)
+    requires src_s < MAX_WORK, dst_s < MAX_WORK
+    terminates? {
+        transition f < MAX_FACTORS {
+            true -> step_cp(w, src_s, dst_s, f),
+            _ -> {}
+        }
+    }
+
+    machine step_cp(w: @mutable ExpandWork, src_s: u64, dst_s: u64, f: u64)
+    requires src_s < MAX_WORK, dst_s < MAX_WORK, f < MAX_FACTORS
+    terminates? {
+        let pv: u8 = w.pnodes[src_s * MAX_FACTORS + f];
+        let fv: u8 = w.fnodes[src_s * MAX_FACTORS + f];
+        w.pnodes[dst_s * MAX_FACTORS + f] = pv;
+        w.fnodes[dst_s * MAX_FACTORS + f] = fv;
+        transition { _ -> copy_slot(w, src_s, dst_s, f + 1) }
+    }
+}
+
+machine bags_equal(a: @PolyBag, b: @PolyBag) -> bool
+terminates?
+{
+    transition a.count == b.count {
+        true -> walk(a, b, 0),
+        _ -> false
+    }
+
+    machine walk(a: @PolyBag, b: @PolyBag, i: u64) -> bool terminates? {
+        transition i < a.count && i < MAX_TERMS {
+            true -> step(a, b, i),
+            _ -> true
+        }
+    }
+
+    machine step(a: @PolyBag, b: @PolyBag, i: u64) -> bool
+    requires i < MAX_TERMS
+    terminates? {
+        transition cmp_monomials(a, i, b, i) == 0 {
+            true -> walk(a, b, i + 1),
+            _ -> false
+        }
+    }
+}
+
+// Verify one algebraic expansion obligation (`lhs == rhs`) against `policy_limit`.
+machine verify_expansion_obligation(
+    pool: @ExprPool,
+    lhs: u64,
+    rhs: u64,
+    policy_limit: u64,
+    pkg_ord: u64,
+    unit_ord: u64,
+    err_off: u64,
+    st: @mutable CheckState
+) terminates?
+{
+    match st.obligation_row < 1000000 {
+        true -> { st.obligation_row = st.obligation_row + 1; },
+        _ -> {}
+    };
+    let row: u64 = st.obligation_row;
+    let licensed: bool =
+        (!pool.used_nat || st.has_nat_import)
+        && (!pool.used_named_op || st.has_trait_dist);
+    let mul_comm: bool = pool.used_nat || pool.used_infix || st.has_trait_mul_comm;
+
+    transition {
+        pool.failed -> halt_reject(st, err_off, pkg_ord, unit_ord),
+        expr_struct_eq(pool, lhs, rhs) -> {},
+        !licensed -> halt_reject(st, err_off, pkg_ord, unit_ord),
+        _ -> check_budget(pool, lhs, rhs, policy_limit, row, mul_comm, pkg_ord, unit_ord, err_off, st)
+    }
+
+    machine halt_reject(st: @mutable CheckState, off: u64, pkg: u64, unit: u64) {
+        st.halted = true;
+        st.outcome = |results|::reject_source(|results|::REJECT_CHECK_FAILURE, off, pkg, unit);
+    }
+
+    machine check_budget(
+        pool: @ExprPool,
+        lhs: u64,
+        rhs: u64,
+        limit: u64,
+        row: u64,
+        mul_comm: bool,
+        pkg: u64,
+        unit: u64,
+        off: u64,
+        st: @mutable CheckState
+    ) terminates? {
+        let nl: u64 = count_summands(pool, lhs);
+        let nr: u64 = count_summands(pool, rhs);
+        let needed: u64 = match nl >= nr { true -> nl, _ -> nr };
+        transition {
+            needed > limit -> {
+                st.halted = true;
+                st.outcome = |results|::incomplete_expansion_terms(row, limit, needed);
+            },
+            needed > MAX_TERMS -> {
+                st.halted = true;
+                st.outcome = |results|::incomplete_expansion_terms(row, MAX_TERMS, needed);
+            },
+            _ -> expand_and_compare(pool, lhs, rhs, mul_comm, pkg, unit, off, st)
+        }
+    }
+
+    machine expand_and_compare(
+        pool: @ExprPool,
+        lhs: u64,
+        rhs: u64,
+        mul_comm: bool,
+        pkg: u64,
+        unit: u64,
+        off: u64,
+        st: @mutable CheckState
+    ) terminates? {
+        mutable bl: PolyBag;
+        mutable br: PolyBag;
+        expand_to_bag(pool, lhs, @mutable bl);
+        expand_to_bag(pool, rhs, @mutable br);
+        sort_bag(@mutable bl, mul_comm);
+        sort_bag(@mutable br, mul_comm);
+        transition bl.overflow || br.overflow || !bags_equal(@bl, @br) {
+            true -> halt_reject(st, off, pkg, unit),
+            _ -> {}
+        }
+    }
+}
+
+// --- Balanced Bracket Helpers ---
+
+machine inc_tok(i: u64) -> u64 {
+    transition i < MAX_TOKS {
+        true -> (i + 1),
+        _ -> MAX_TOKS
+    }
+}
+
+machine find_matching_delim(ts: @Tokens, open_idx: u64, open_k: u8, close_k: u8) -> u64
+terminates?
+{
+    walk(ts, inc_tok(open_idx), open_k, close_k, 1)
+
+    machine walk(ts: @Tokens, i: u64, ok: u8, ck: u8, depth: u64) -> u64 terminates? {
+        transition i < ts.count && i < MAX_TOKS && depth < MAX_TOKS {
+            true -> step(ts, i, ok, ck, depth),
+            _ -> i
+        }
+    }
+
+    machine step(ts: @Tokens, i: u64, ok: u8, ck: u8, depth: u64) -> u64
+    requires i < MAX_TOKS, depth < MAX_TOKS
+    terminates? {
+        let k: u8 = ts.kind[i];
+        transition {
+            k == ok -> walk(ts, i + 1, ok, ck, depth + 1),
+            k == ck && depth <= 1 -> i,
+            k == ck -> walk(ts, i + 1, ok, ck, depth - 1),
+            _ -> walk(ts, i + 1, ok, ck, depth)
+        }
+    }
+}
+
+// Find top-level comma or token `stop_k` inside `[start..end)`.
+machine find_top_level(ts: @Tokens, start: u64, end: u64, target_k: u8) -> u64
+terminates?
+{
+    walk(ts, start, end, target_k, 0)
+
+    machine walk(ts: @Tokens, i: u64, end: u64, tk: u8, depth: u64) -> u64 terminates? {
+        transition i < end && i < ts.count && i < MAX_TOKS && depth < MAX_TOKS {
+            true -> step(ts, i, end, tk, depth),
+            _ -> end
+        }
+    }
+
+    machine step(ts: @Tokens, i: u64, end: u64, tk: u8, depth: u64) -> u64
+    requires i < MAX_TOKS, depth < MAX_TOKS
+    terminates? {
+        let k: u8 = ts.kind[i];
+        transition {
+            depth == 0 && k == tk -> i,
+            k == TK_LPAREN || k == TK_LANGLE || k == TK_LBRACE -> walk(ts, i + 1, end, tk, depth + 1),
+            (k == TK_RPAREN || k == TK_RANGLE || k == TK_RBRACE) && depth > 0 -> walk(ts, i + 1, end, tk, depth - 1),
+            _ -> walk(ts, i + 1, end, tk, depth)
+        }
+    }
+}
+
+// --- Indexed Type Extraction (`Base in Dom<IDX>` or `Record<IDX>`) ---
+
+data IndexedType [copy] {
+    found: bool;
+    carrier_tok: u64;
+    idx_start: u64;
+    idx_end: u64;
+    next_tok: u64;
+}
+
+machine parse_indexed_type(src: @[u8], ts: @Tokens, start: u64, end: u64) -> IndexedType
+terminates?
+{
+    let kw_in: [u8; 2] = "in";
+    walk(src, ts, start, end, @kw_in[..])
+
+    machine walk(src: @[u8], ts: @Tokens, i: u64, end: u64, kw_in: @[u8]) -> IndexedType terminates? {
+        transition i < end && i < ts.count && i < MAX_TOKS {
+            true -> step(src, ts, i, end, kw_in),
+            _ -> IndexedType { found: false, carrier_tok: 0, idx_start: 0, idx_end: 0, next_tok: i }
+        }
+    }
+
+    machine step(src: @[u8], ts: @Tokens, i: u64, end: u64, kw_in: @[u8]) -> IndexedType
+    requires i < MAX_TOKS
+    terminates? {
+        let k: u8 = ts.kind[i];
+        transition {
+            k == TK_EQ || k == TK_COMMA || k == TK_RPAREN || k == TK_LBRACE || k == TK_SEMI ->
+                IndexedType { found: false, carrier_tok: 0, idx_start: 0, idx_end: 0, next_tok: i },
+            k == TK_IDENT && tok_eq_lit(src, ts, i, kw_in) -> after_in(ts, i + 1, end),
+            k == TK_IDENT && i + 1 < end && tk_kind(ts, i + 1) == TK_LANGLE -> read_angle(ts, i, i + 1),
+            _ -> walk(src, ts, i + 1, end, kw_in)
+        }
+    }
+
+    machine after_in(ts: @Tokens, i: u64, end: u64) -> IndexedType terminates? {
+        // Skip optional `|pkg|::` or `Owner::` prefix before domain name.
+        transition i < MAX_TOKS {
+            true -> after_in_step(ts, i, end),
+            _ -> IndexedType { found: false, carrier_tok: 0, idx_start: 0, idx_end: 0, next_tok: i }
+        }
+    }
+
+    machine after_in_step(ts: @Tokens, i: u64, end: u64) -> IndexedType
+    requires i < MAX_TOKS
+    terminates? {
+        transition {
+            i + 2 < end && tk_kind(ts, i) == TK_PIPE && tk_kind(ts, i + 2) == TK_PIPE ->
+                after_in(ts, i + 3, end),
+            i < end && tk_kind(ts, i) == TK_COLON2 -> after_in(ts, i + 1, end),
+            i + 1 < end && tk_kind(ts, i) == TK_IDENT && tk_kind(ts, i + 1) == TK_COLON2 ->
+                after_in(ts, i + 2, end),
+            i + 1 < end && tk_kind(ts, i) == TK_IDENT && tk_kind(ts, i + 1) == TK_LANGLE ->
+                read_angle(ts, i, i + 1),
+            _ -> IndexedType { found: false, carrier_tok: 0, idx_start: 0, idx_end: 0, next_tok: i }
+        }
+    }
+
+    machine read_angle(ts: @Tokens, carrier: u64, langle: u64) -> IndexedType terminates? {
+        let close: u64 = find_matching_delim(ts, langle, TK_LANGLE, TK_RANGLE);
+        let idx_s: u64 = inc_tok(langle);
+        IndexedType {
+            found: close > idx_s,
+            carrier_tok: carrier,
+            idx_start: idx_s,
+            idx_end: close,
+            next_tok: inc_tok(close)
+        }
+    }
+}
+
+machine record_var(vars: @mutable VarTable, name_tok: u64, ty: IndexedType) {
+    let idx: u64 = vars.count;
+    transition ty.found && idx < MAX_VARS {
+        true -> put(vars, idx, name_tok, ty),
+        _ -> {}
+    }
+    machine put(vars: @mutable VarTable, idx: u64, name_tok: u64, ty: IndexedType)
+    requires idx < MAX_VARS {
+        vars.name_tok[idx] = name_tok;
+        vars.carrier_tok[idx] = ty.carrier_tok;
+        vars.idx_start[idx] = ty.idx_start;
+        vars.idx_end[idx] = ty.idx_end;
+        vars.count = idx + 1;
+    }
+}
+
+machine find_var(src: @[u8], ts: @Tokens, vars: @VarTable, name_tok: u64) -> u64
+terminates?
+{
+    walk(src, ts, vars, name_tok, 0)
+
+    machine walk(src: @[u8], ts: @Tokens, vars: @VarTable, nt: u64, i: u64) -> u64 terminates? {
+        transition i < vars.count && i < MAX_VARS {
+            true -> step(src, ts, vars, nt, i),
+            _ -> MAX_VARS
+        }
+    }
+
+    machine step(src: @[u8], ts: @Tokens, vars: @VarTable, nt: u64, i: u64) -> u64
+    requires i < MAX_VARS
+    terminates? {
+        transition tok_eq_tok(src, ts, vars.name_tok[i], nt) {
+            true -> i,
+            _ -> walk(src, ts, vars, nt, i + 1)
+        }
+    }
+}
+
+// --- Trait Law Scanner (licenses distributivity & commutativity declared by traits) ---
+
+machine scan_trait_body(src: @[u8], ts: @Tokens, start: u64, end: u64, st: @mutable CheckState)
+terminates?
+{
+    let kw_ensures: [u8; 7] = "ensures";
+    walk(src, ts, start, end, @kw_ensures[..], st);
+
+    machine walk(src: @[u8], ts: @Tokens, i: u64, end: u64, kw_ens: @[u8], st: @mutable CheckState) terminates? {
+        transition i < end && i < ts.count && i < MAX_TOKS {
+            true -> step(src, ts, i, end, kw_ens, st),
+            _ -> {}
+        }
+    }
+
+    machine step(src: @[u8], ts: @Tokens, i: u64, end: u64, kw_ens: @[u8], st: @mutable CheckState)
+    requires i < MAX_TOKS
+    terminates? {
+        transition ts.kind[i] == TK_IDENT && tok_eq_lit(src, ts, i, kw_ens) {
+            true -> inspect_law(src, ts, i + 1, end, kw_ens, st),
+            _ -> walk(src, ts, i + 1, end, kw_ens, st)
+        }
+    }
+
+    // Look for `ensures mul(a, add(b, c)) == add(mul(a, b), mul(a, c))` or `mul(a, b) == mul(b, a)`.
+    machine inspect_law(src: @[u8], ts: @Tokens, p: u64, end: u64, kw_ens: @[u8], st: @mutable CheckState) terminates? {
+        let semi: u64 = find_top_level(ts, p, end, TK_SEMI);
+        let eq2: u64 = find_top_level(ts, p, semi, TK_EQ2);
+        match eq2 < semi && p < MAX_TOKS && eq2 < MAX_TOKS {
+            true -> classify_law(src, ts, p, eq2, semi, st),
+            _ -> {}
+        };
+        transition { _ -> walk(src, ts, inc_tok(semi), end, kw_ens, st) }
+    }
+
+    machine classify_law(
+        src: @[u8],
+        ts: @Tokens,
+        lhs_s: u64,
+        eq2: u64,
+        rhs_e: u64,
+        st: @mutable CheckState
+    )
+    requires lhs_s < MAX_TOKS, eq2 < MAX_TOKS
+    terminates? {
+        // Detect binary call `op1(x, op2(y, z)) == op2(op1(x, y), op1(x, z))` or commutativity `op(x, y) == op(y, x)`.
+        let rhs_s: u64 = eq2 + 1;
+        transition lhs_s + 6 < eq2 && rhs_s + 5 < rhs_e
+            && tk_kind(ts, lhs_s) == TK_IDENT && tk_kind(ts, lhs_s + 1) == TK_LPAREN
+            && tk_kind(ts, rhs_s) == TK_IDENT && tk_kind(ts, rhs_s + 1) == TK_LPAREN {
+            true -> check_shapes(src, ts, lhs_s, eq2, rhs_s, rhs_e, st),
+            _ -> check_infix_dist(ts, lhs_s, eq2, rhs_s, rhs_e, st)
+        }
+    }
+
+    machine check_shapes(
+        src: @[u8],
+        ts: @Tokens,
+        lhs_s: u64,
+        eq2: u64,
+        rhs_s: u64,
+        rhs_e: u64,
+        st: @mutable CheckState
+    )
+    requires lhs_s < MAX_TOKS, rhs_s <= MAX_TOKS
+    terminates? {
+        // Distributivity: outer LHS != outer RHS and both appear nested on the opposite side.
+        let same_outer: bool = tok_eq_tok(src, ts, lhs_s, rhs_s);
+        let comma_l: u64 = find_top_level(ts, lhs_s + 2, eq2, TK_COMMA);
+        let comma_r: u64 = find_top_level(ts, rhs_s + 2, rhs_e, TK_COMMA);
+        transition !same_outer && comma_l < eq2 && comma_r < rhs_e {
+            true -> {
+                st.has_trait_dist = true;
+                st.trait_mul_tok = lhs_s;
+                st.trait_add_tok = rhs_s;
+            },
+            _ -> check_comm(src, ts, lhs_s, eq2, rhs_s, rhs_e, same_outer, comma_l, comma_r, st)
+        }
+    }
+
+    machine check_comm(
+        src: @[u8],
+        ts: @Tokens,
+        lhs_s: u64,
+        eq2: u64,
+        rhs_s: u64,
+        rhs_e: u64,
+        same_outer: bool,
+        comma_l: u64,
+        comma_r: u64,
+        st: @mutable CheckState
+    )
+    requires lhs_s < MAX_TOKS, rhs_s <= MAX_TOKS
+    terminates? {
+        // `op(a, b) == op(b, a)`
+        let cl1: u64 = inc_tok(comma_l);
+        let cr1: u64 = inc_tok(comma_r);
+        let is_comm: bool = same_outer
+            && comma_l < MAX_TOKS && comma_r < MAX_TOKS
+            && cl1 < eq2 && cr1 < rhs_e
+            && tk_kind(ts, lhs_s + 2) == TK_IDENT
+            && tk_kind(ts, cl1) == TK_IDENT
+            && tok_eq_tok(src, ts, lhs_s + 2, cr1)
+            && tok_eq_tok(src, ts, cl1, rhs_s + 2);
+        match is_comm {
+            true -> mark_comm(src, ts, lhs_s, st),
+            _ -> {}
+        };
+    }
+
+    machine mark_comm(src: @[u8], ts: @Tokens, op_tok: u64, st: @mutable CheckState) terminates? {
+        match is_mul_name(src, ts, op_tok, st) {
+            true -> { st.has_trait_mul_comm = true; },
+            _ -> {}
+        };
+        match is_add_name(src, ts, op_tok, st) {
+            true -> { st.has_trait_add_comm = true; },
+            _ -> {}
+        };
+    }
+
+    machine check_infix_dist(ts: @Tokens, lhs_s: u64, eq2: u64, rhs_s: u64, rhs_e: u64, st: @mutable CheckState) terminates? {
+        let has_plus: bool = find_top_level(ts, rhs_s, rhs_e, TK_PLUS) < rhs_e;
+        let has_star: bool = find_top_level(ts, lhs_s, eq2, TK_STAR) < eq2;
+        match has_plus && has_star {
+            true -> { st.has_trait_dist = true; },
+            _ -> {}
+        };
+    }
+}
+
+// --- Machine Header (`ensures`) & Body (Record-Index Compatibility) Checker ---
+
+machine check_ensures_region(
+    src: @[u8],
+    ts: @Tokens,
+    start: u64,
+    end: u64,
+    policy_limit: u64,
+    pkg_ord: u64,
+    unit_ord: u64,
+    st: @mutable CheckState
+) terminates?
+{
+    let kw_id: [u8; 8] = "Identity";
+    walk_clauses(src, ts, start, end, policy_limit, pkg_ord, unit_ord, @kw_id[..], st);
+
+    machine walk_clauses(
+        src: @[u8],
+        ts: @Tokens,
+        pos: u64,
+        end: u64,
+        limit: u64,
+        pkg: u64,
+        unit: u64,
+        kw_id: @[u8],
+        st: @mutable CheckState
+    ) terminates? {
+        transition !st.halted && pos < end && pos < ts.count && pos < MAX_TOKS {
+            true -> one_clause(src, ts, pos, end, limit, pkg, unit, kw_id, st),
+            _ -> {}
+        }
+    }
+
+    machine one_clause(
+        src: @[u8],
+        ts: @Tokens,
+        pos: u64,
+        end: u64,
+        limit: u64,
+        pkg: u64,
+        unit: u64,
+        kw_id: @[u8],
+        st: @mutable CheckState
+    ) terminates? {
+        let comma: u64 = find_top_level(ts, pos, end, TK_COMMA);
+        let clause_end: u64 = comma;
+        check_clause(src, ts, pos, clause_end, limit, pkg, unit, kw_id, st);
+        let next_pos: u64 = match comma < end { true -> (comma + 1), _ -> end };
+        transition { _ -> walk_clauses(src, ts, next_pos, end, limit, pkg, unit, kw_id, st) }
+    }
+
+    machine check_clause(
+        src: @[u8],
+        ts: @Tokens,
+        cs: u64,
+        ce: u64,
+        limit: u64,
+        pkg: u64,
+        unit: u64,
+        kw_id: @[u8],
+        st: @mutable CheckState
+    ) terminates? {
+        let id_pos: u64 = find_ident_in(src, ts, cs, ce, kw_id);
+        let eq2: u64 = find_top_level(ts, cs, ce, TK_EQ2);
+        transition {
+            id_pos < ce -> check_identity_call(src, ts, id_pos, ce, limit, pkg, unit, st),
+            eq2 < ce -> check_eq_clause(src, ts, cs, eq2, ce, limit, pkg, unit, st),
+            _ -> {}
+        }
+    }
+
+    machine find_ident_in(src: @[u8], ts: @Tokens, i: u64, end: u64, lit: @[u8]) -> u64 terminates? {
+        transition i < end && i < ts.count && i < MAX_TOKS {
+            true -> step_fi(src, ts, i, end, lit),
+            _ -> end
+        }
+    }
+
+    machine step_fi(src: @[u8], ts: @Tokens, i: u64, end: u64, lit: @[u8]) -> u64
+    requires i < MAX_TOKS
+    terminates? {
+        transition ts.kind[i] == TK_IDENT && tok_eq_lit(src, ts, i, lit) {
+            true -> i,
+            _ -> find_ident_in(src, ts, i + 1, end, lit)
+        }
+    }
+
+    // `Identity::<T>(LHS, RHS)` or `Identity(LHS, RHS)`
+    machine check_identity_call(
+        src: @[u8],
+        ts: @Tokens,
+        id_pos: u64,
+        ce: u64,
+        limit: u64,
+        pkg: u64,
+        unit: u64,
+        st: @mutable CheckState
+    ) terminates? {
+        let lp: u64 = find_lparen_after_type_args(ts, inc_tok(id_pos), ce);
+        transition lp < ce && tk_kind(ts, lp) == TK_LPAREN {
+            true -> run_identity_args(src, ts, lp, limit, pkg, unit, st),
+            _ -> {}
+        }
+    }
+
+    machine find_lparen_after_type_args(ts: @Tokens, i: u64, end: u64) -> u64 terminates? {
+        transition i < end && i < ts.count && i < MAX_TOKS {
+            true -> step_lp(ts, i, end),
+            _ -> end
+        }
+    }
+
+    machine step_lp(ts: @Tokens, i: u64, end: u64) -> u64
+    requires i < MAX_TOKS
+    terminates? {
+        let k: u8 = ts.kind[i];
+        transition {
+            k == TK_LPAREN -> i,
+            k == TK_LANGLE -> find_lparen_after_type_args(ts, inc_tok(find_matching_delim(ts, i, TK_LANGLE, TK_RANGLE)), end),
+            _ -> find_lparen_after_type_args(ts, i + 1, end)
+        }
+    }
+
+    machine run_identity_args(
+        src: @[u8],
+        ts: @Tokens,
+        lp: u64,
+        limit: u64,
+        pkg: u64,
+        unit: u64,
+        st: @mutable CheckState
+    ) terminates? {
+        let rp: u64 = find_matching_delim(ts, lp, TK_LPAREN, TK_RPAREN);
+        let lp1: u64 = inc_tok(lp);
+        let comma: u64 = find_top_level(ts, lp1, rp, TK_COMMA);
+        transition comma < rp {
+            true -> prove_pair(src, ts, lp1, comma, inc_tok(comma), rp, limit, pkg, unit, tk_start(ts, lp), st),
+            _ -> {}
+        }
+    }
+
+    machine check_eq_clause(
+        src: @[u8],
+        ts: @Tokens,
+        cs: u64,
+        eq2: u64,
+        ce: u64,
+        limit: u64,
+        pkg: u64,
+        unit: u64,
+        st: @mutable CheckState
+    ) terminates? {
+        prove_pair(src, ts, cs, eq2, inc_tok(eq2), ce, limit, pkg, unit, tk_start(ts, cs), st);
+    }
+
+    machine prove_pair(
+        src: @[u8],
+        ts: @Tokens,
+        ls: u64,
+        le: u64,
+        rs: u64,
+        re: u64,
+        limit: u64,
+        pkg: u64,
+        unit: u64,
+        err_off: u64,
+        st: @mutable CheckState
+    ) terminates? {
+        mutable pool: ExprPool;
+        clear_pool(@mutable pool);
+        let lhs_out: ParseExprOut = parse_alg_expr(src, ts, ls, le, st, @mutable pool);
+        let rhs_out: ParseExprOut = parse_alg_expr(src, ts, rs, re, st, @mutable pool);
+        match lhs_out.next != le || rhs_out.next != re {
+            true -> { pool.failed = true; },
+            _ -> {}
+        };
+        verify_expansion_obligation(@pool, lhs_out.node, rhs_out.node, limit, pkg, unit, err_off, st);
+    }
+}
+
+machine check_machine_body(
+    src: @[u8],
+    ts: @Tokens,
+    params_l: u64,
+    params_r: u64,
+    ret_ty: IndexedType,
+    body_l: u64,
+    body_r: u64,
+    policy_limit: u64,
+    pkg_ord: u64,
+    unit_ord: u64,
+    st: @mutable CheckState
+) terminates?
+{
+    mutable vars: VarTable;
+    vars.count = 0;
+    collect_params(src, ts, inc_tok(params_l), params_r, @mutable vars);
+    let kw_let: [u8; 3] = "let";
+    let kw_mut: [u8; 7] = "mutable";
+    walk_body(src, ts, inc_tok(body_l), body_r, ret_ty, policy_limit, pkg_ord, unit_ord, @kw_let[..], @kw_mut[..], @mutable vars, st);
+
+    machine collect_params(src: @[u8], ts: @Tokens, i: u64, end: u64, vars: @mutable VarTable) terminates? {
+        transition i < end && i < ts.count && i < MAX_TOKS {
+            true -> one_param(src, ts, i, end, vars),
+            _ -> {}
+        }
+    }
+
+    machine one_param(src: @[u8], ts: @Tokens, i: u64, end: u64, vars: @mutable VarTable)
+    requires i < MAX_TOKS
+    terminates? {
+        let comma: u64 = find_top_level(ts, i, end, TK_COMMA);
+        match i + 2 < comma && tk_kind(ts, i) == TK_IDENT && tk_kind(ts, i + 1) == TK_COLON {
+            true -> {
+                let ty: IndexedType = parse_indexed_type(src, ts, i + 2, comma);
+                record_var(vars, i, ty);
+            },
+            _ -> {}
+        };
+        let next_i: u64 = match comma < end { true -> (comma + 1), _ -> end };
+        transition { _ -> collect_params(src, ts, next_i, end, vars) }
+    }
+
+    machine walk_body(
+        src: @[u8],
+        ts: @Tokens,
+        i: u64,
+        end: u64,
+        ret_ty: IndexedType,
+        limit: u64,
+        pkg: u64,
+        unit: u64,
+        kw_let: @[u8],
+        kw_mut: @[u8],
+        vars: @mutable VarTable,
+        st: @mutable CheckState
+    ) terminates? {
+        transition !st.halted && i < end && i < ts.count && i < MAX_TOKS {
+            true -> step_body(src, ts, i, end, ret_ty, limit, pkg, unit, kw_let, kw_mut, vars, st),
+            _ -> {}
+        }
+    }
+
+    machine step_body(
+        src: @[u8],
+        ts: @Tokens,
+        i: u64,
+        end: u64,
+        ret_ty: IndexedType,
+        limit: u64,
+        pkg: u64,
+        unit: u64,
+        kw_let: @[u8],
+        kw_mut: @[u8],
+        vars: @mutable VarTable,
+        st: @mutable CheckState
+    )
+    requires i < MAX_TOKS
+    terminates? {
+        let is_bind: bool = ts.kind[i] == TK_IDENT
+            && (tok_eq_lit(src, ts, i, kw_let) || tok_eq_lit(src, ts, i, kw_mut));
+        let is_tail_ident: bool = ret_ty.found && ts.kind[i] == TK_IDENT && i + 1 == end;
+        transition {
+            is_bind -> handle_let(src, ts, i + 1, end, ret_ty, limit, pkg, unit, kw_let, kw_mut, vars, st),
+            is_tail_ident -> check_var_against_type(src, ts, i, ret_ty, limit, pkg, unit, vars, st),
+            _ -> walk_body(src, ts, i + 1, end, ret_ty, limit, pkg, unit, kw_let, kw_mut, vars, st)
+        }
+    }
+
+    machine handle_let(
+        src: @[u8],
+        ts: @Tokens,
+        name_tok: u64,
+        end: u64,
+        ret_ty: IndexedType,
+        limit: u64,
+        pkg: u64,
+        unit: u64,
+        kw_let: @[u8],
+        kw_mut: @[u8],
+        vars: @mutable VarTable,
+        st: @mutable CheckState
+    ) terminates? {
+        let semi: u64 = find_top_level(ts, name_tok, end, TK_SEMI);
+        let eq: u64 = find_top_level(ts, name_tok, semi, TK_EQ);
+        match name_tok < MAX_TOKS && name_tok + 2 < eq && eq < MAX_TOKS && tk_kind(ts, name_tok) == TK_IDENT && tk_kind(ts, name_tok + 1) == TK_COLON {
+            true -> check_let_rhs(src, ts, name_tok, eq, semi, limit, pkg, unit, vars, st),
+            _ -> {}
+        };
+        let next_i: u64 = match semi < end { true -> (semi + 1), _ -> end };
+        transition { _ -> walk_body(src, ts, next_i, end, ret_ty, limit, pkg, unit, kw_let, kw_mut, vars, st) }
+    }
+
+    machine check_let_rhs(
+        src: @[u8],
+        ts: @Tokens,
+        name_tok: u64,
+        eq: u64,
+        semi: u64,
+        limit: u64,
+        pkg: u64,
+        unit: u64,
+        vars: @mutable VarTable,
+        st: @mutable CheckState
+    )
+    requires name_tok < MAX_TOKS, eq < MAX_TOKS
+    terminates? {
+        let dst_ty: IndexedType = parse_indexed_type(src, ts, name_tok + 2, eq);
+        record_var(vars, name_tok, dst_ty);
+        // When the RHS is a bare identifier (`= source;`) whose recorded indexed
+        // type shares the same carrier, prove index compatibility.
+        transition dst_ty.found && eq + 2 == semi && tk_kind(ts, eq + 1) == TK_IDENT {
+            true -> check_var_against_type(src, ts, eq + 1, dst_ty, limit, pkg, unit, vars, st),
+            _ -> {}
+        }
+    }
+
+    machine check_var_against_type(
+        src: @[u8],
+        ts: @Tokens,
+        var_tok: u64,
+        dst_ty: IndexedType,
+        limit: u64,
+        pkg: u64,
+        unit: u64,
+        vars: @VarTable,
+        st: @mutable CheckState
+    ) terminates? {
+        let v: u64 = find_var(src, ts, vars, var_tok);
+        transition v < MAX_VARS {
+            true -> verify_compat(src, ts, v, dst_ty, limit, pkg, unit, tk_start(ts, var_tok), vars, st),
+            _ -> {}
+        }
+    }
+
+    machine verify_compat(
+        src: @[u8],
+        ts: @Tokens,
+        v: u64,
+        dst_ty: IndexedType,
+        limit: u64,
+        pkg: u64,
+        unit: u64,
+        err_off: u64,
+        vars: @VarTable,
+        st: @mutable CheckState
+    )
+    requires v < MAX_VARS
+    terminates? {
+        let same_carrier: bool = tok_eq_tok(src, ts, vars.carrier_tok[v], dst_ty.carrier_tok);
+        transition same_carrier {
+            true -> run_compat(src, ts, vars.idx_start[v], vars.idx_end[v], dst_ty.idx_start, dst_ty.idx_end, limit, pkg, unit, err_off, st),
+            _ -> {}
+        }
+    }
+
+    machine run_compat(
+        src: @[u8],
+        ts: @Tokens,
+        ls: u64,
+        le: u64,
+        rs: u64,
+        re: u64,
+        limit: u64,
+        pkg: u64,
+        unit: u64,
+        err_off: u64,
+        st: @mutable CheckState
+    ) terminates? {
+        mutable pool: ExprPool;
+        clear_pool(@mutable pool);
+        let lhs_out: ParseExprOut = parse_alg_expr(src, ts, ls, le, st, @mutable pool);
+        let rhs_out: ParseExprOut = parse_alg_expr(src, ts, rs, re, st, @mutable pool);
+        match lhs_out.next != le || rhs_out.next != re {
+            true -> { pool.failed = true; },
+            _ -> {}
+        };
+        verify_expansion_obligation(@pool, lhs_out.node, rhs_out.node, limit, pkg, unit, err_off, st);
+    }
+}
+
+// --- Top-Level Source Checker & Psi Artifact Emitter ---
+
+public machine check_and_emit_source(
+    src: @[u8],
+    entry_name: @[u8],
+    policy_limit: u64,
+    pkg_ord: u64,
+    unit_ord: u64,
+    emit_artifact: bool,
+    out_buf: @mutable |emit|::ArtifactBuffer
+) -> |results|::Outcome
+terminates?
+{
+    out_buf.len = 0;
+    mutable ts: Tokens;
+    lex_source(src, @mutable ts);
+
+    mutable st: CheckState = CheckState {
+        obligation_row: 0,
+        halted: false,
+        outcome: |results|::outcome_complete(),
+        has_nat_import: false,
+        has_trait_dist: false,
+        has_trait_mul_comm: false,
+        has_trait_add_comm: false,
+        trait_add_tok: 0,
+        trait_mul_tok: 0,
+        has_entry: false,
+        entry_is_u8: false,
+        entry_u8_val: 0
+    };
+
+    walk_top(src, @ts, 0, entry_name, policy_limit, pkg_ord, unit_ord, @mutable st);
+
+    transition {
+        st.halted -> st.outcome,
+        !st.has_entry -> |results|::reject_missing_entry(),
+        !emit_artifact -> |results|::outcome_complete(),
+        st.entry_is_u8 -> emit_u8(st.entry_u8_val, out_buf),
+        _ -> emit_unit(out_buf)
+    }
+
+    machine emit_u8(v: u8, out_buf: @mutable |emit|::ArtifactBuffer) -> |results|::Outcome {
+        transition |emit|::emit_u8_const_psi(v, out_buf) {
+            true -> |results|::outcome_complete(),
+            _ -> |results|::internal_failure(1)
+        }
+    }
+
+    machine emit_unit(out_buf: @mutable |emit|::ArtifactBuffer) -> |results|::Outcome {
+        transition |emit|::emit_unit_psi(out_buf) {
+            true -> |results|::outcome_complete(),
+            _ -> |results|::internal_failure(1)
+        }
+    }
+
+    machine walk_top(
+        src: @[u8],
+        ts: @Tokens,
+        i: u64,
+        entry_name: @[u8],
+        limit: u64,
+        pkg: u64,
+        unit: u64,
+        st: @mutable CheckState
+    ) terminates? {
+        transition !st.halted && i < ts.count && i < MAX_TOKS {
+            true -> step_top(src, ts, i, entry_name, limit, pkg, unit, st),
+            _ -> {}
+        }
+    }
+
+    machine step_top(
+        src: @[u8],
+        ts: @Tokens,
+        i: u64,
+        entry_name: @[u8],
+        limit: u64,
+        pkg: u64,
+        unit: u64,
+        st: @mutable CheckState
+    )
+    requires i < MAX_TOKS
+    terminates? {
+        let kw_use: [u8; 3] = "use";
+        let kw_trait: [u8; 5] = "trait";
+        let kw_machine: [u8; 7] = "machine";
+        let kw_data: [u8; 4] = "data";
+        let kw_domain: [u8; 6] = "domain";
+        let kw_satisfies: [u8; 9] = "satisfies";
+        let k: u8 = ts.kind[i];
+        transition {
+            k == TK_IDENT && tok_eq_lit(src, ts, i, @kw_use[..]) ->
+                on_use(src, ts, i + 1, entry_name, limit, pkg, unit, st),
+            k == TK_IDENT && tok_eq_lit(src, ts, i, @kw_trait[..]) ->
+                on_trait(src, ts, i + 1, entry_name, limit, pkg, unit, st),
+            k == TK_IDENT && tok_eq_lit(src, ts, i, @kw_satisfies[..]) ->
+                on_satisfies(src, ts, i + 1, entry_name, limit, pkg, unit, st),
+            k == TK_IDENT && tok_eq_lit(src, ts, i, @kw_data[..]) ->
+                on_skip_block(src, ts, i + 1, entry_name, limit, pkg, unit, st),
+            k == TK_IDENT && tok_eq_lit(src, ts, i, @kw_domain[..]) ->
+                on_skip_semi(src, ts, i + 1, entry_name, limit, pkg, unit, st),
+            k == TK_IDENT && tok_eq_lit(src, ts, i, @kw_machine[..]) ->
+                on_machine(src, ts, i + 1, entry_name, limit, pkg, unit, st),
+            _ -> walk_top(src, ts, i + 1, entry_name, limit, pkg, unit, st)
+        }
+    }
+
+    machine on_use(
+        src: @[u8],
+        ts: @Tokens,
+        i: u64,
+        entry_name: @[u8],
+        limit: u64,
+        pkg: u64,
+        unit: u64,
+        st: @mutable CheckState
+    ) terminates? {
+        let semi: u64 = find_top_level(ts, i, ts.count, TK_SEMI);
+        let kw_nat: [u8; 3] = "nat";
+        match has_ident_in_range(src, ts, i, semi, @kw_nat[..]) {
+            true -> { st.has_nat_import = true; },
+            _ -> {}
+        };
+        let next_i: u64 = match semi < ts.count { true -> (semi + 1), _ -> ts.count };
+        transition { _ -> walk_top(src, ts, next_i, entry_name, limit, pkg, unit, st) }
+    }
+
+    machine has_ident_in_range(src: @[u8], ts: @Tokens, i: u64, end: u64, lit: @[u8]) -> bool terminates? {
+        transition i < end && i < ts.count && i < MAX_TOKS {
+            true -> step_hr(src, ts, i, end, lit),
+            _ -> false
+        }
+    }
+
+    machine step_hr(src: @[u8], ts: @Tokens, i: u64, end: u64, lit: @[u8]) -> bool
+    requires i < MAX_TOKS
+    terminates? {
+        transition ts.kind[i] == TK_IDENT && tok_eq_lit(src, ts, i, lit) {
+            true -> true,
+            _ -> has_ident_in_range(src, ts, i + 1, end, lit)
+        }
+    }
+
+    machine on_trait(
+        src: @[u8],
+        ts: @Tokens,
+        i: u64,
+        entry_name: @[u8],
+        limit: u64,
+        pkg: u64,
+        unit: u64,
+        st: @mutable CheckState
+    ) terminates? {
+        let lb: u64 = find_top_level(ts, i, ts.count, TK_LBRACE);
+        transition lb < ts.count {
+            true -> do_trait(src, ts, lb, entry_name, limit, pkg, unit, st),
+            _ -> walk_top(src, ts, ts.count, entry_name, limit, pkg, unit, st)
+        }
+    }
+
+    machine do_trait(
+        src: @[u8],
+        ts: @Tokens,
+        lb: u64,
+        entry_name: @[u8],
+        limit: u64,
+        pkg: u64,
+        unit: u64,
+        st: @mutable CheckState
+    ) terminates? {
+        let rb: u64 = find_matching_delim(ts, lb, TK_LBRACE, TK_RBRACE);
+        scan_trait_body(src, ts, inc_tok(lb), rb, st);
+        transition { _ -> walk_top(src, ts, inc_tok(rb), entry_name, limit, pkg, unit, st) }
+    }
+
+    machine on_satisfies(
+        src: @[u8],
+        ts: @Tokens,
+        i: u64,
+        entry_name: @[u8],
+        limit: u64,
+        pkg: u64,
+        unit: u64,
+        st: @mutable CheckState
+    ) terminates? {
+        let lb: u64 = find_top_level(ts, i, ts.count, TK_LBRACE);
+        transition lb < ts.count {
+            true -> walk_top(src, ts, inc_tok(find_matching_delim(ts, lb, TK_LBRACE, TK_RBRACE)), entry_name, limit, pkg, unit, st),
+            _ -> walk_top(src, ts, ts.count, entry_name, limit, pkg, unit, st)
+        }
+    }
+
+    machine on_skip_block(
+        src: @[u8],
+        ts: @Tokens,
+        i: u64,
+        entry_name: @[u8],
+        limit: u64,
+        pkg: u64,
+        unit: u64,
+        st: @mutable CheckState
+    ) terminates? {
+        let lb: u64 = find_top_level(ts, i, ts.count, TK_LBRACE);
+        let semi: u64 = find_top_level(ts, i, ts.count, TK_SEMI);
+        transition lb < semi && lb < ts.count {
+            true -> walk_top(src, ts, inc_tok(find_matching_delim(ts, lb, TK_LBRACE, TK_RBRACE)), entry_name, limit, pkg, unit, st),
+            _ -> walk_top(src, ts, match semi < ts.count { true -> (semi + 1), _ -> ts.count }, entry_name, limit, pkg, unit, st)
+        }
+    }
+
+    machine on_skip_semi(
+        src: @[u8],
+        ts: @Tokens,
+        i: u64,
+        entry_name: @[u8],
+        limit: u64,
+        pkg: u64,
+        unit: u64,
+        st: @mutable CheckState
+    ) terminates? {
+        let semi: u64 = find_top_level(ts, i, ts.count, TK_SEMI);
+        let next_i: u64 = match semi < ts.count { true -> (semi + 1), _ -> ts.count };
+        transition { _ -> walk_top(src, ts, next_i, entry_name, limit, pkg, unit, st) }
+    }
+
+    machine on_machine(
+        src: @[u8],
+        ts: @Tokens,
+        name_tok: u64,
+        entry_name: @[u8],
+        limit: u64,
+        pkg: u64,
+        unit: u64,
+        st: @mutable CheckState
+    ) terminates? {
+        let lp: u64 = find_machine_lparen(ts, name_tok, ts.count);
+        transition lp < ts.count {
+            true -> parse_machine(src, ts, name_tok, lp, entry_name, limit, pkg, unit, st),
+            _ -> walk_top(src, ts, ts.count, entry_name, limit, pkg, unit, st)
+        }
+    }
+
+    machine find_machine_lparen(ts: @Tokens, i: u64, end: u64) -> u64 terminates? {
+        transition i < end && i < ts.count && i < MAX_TOKS {
+            true -> step_mlp(ts, i, end),
+            _ -> end
+        }
+    }
+
+    machine step_mlp(ts: @Tokens, i: u64, end: u64) -> u64
+    requires i < MAX_TOKS
+    terminates? {
+        let k: u8 = ts.kind[i];
+        transition {
+            k == TK_LPAREN -> i,
+            k == TK_LANGLE -> find_machine_lparen(ts, inc_tok(find_matching_delim(ts, i, TK_LANGLE, TK_RANGLE)), end),
+            k == TK_LBRACE || k == TK_SEMI -> end,
+            _ -> find_machine_lparen(ts, i + 1, end)
+        }
+    }
+
+    machine parse_machine(
+        src: @[u8],
+        ts: @Tokens,
+        name_tok: u64,
+        lp: u64,
+        entry_name: @[u8],
+        limit: u64,
+        pkg: u64,
+        unit: u64,
+        st: @mutable CheckState
+    ) terminates? {
+        let rp: u64 = find_matching_delim(ts, lp, TK_LPAREN, TK_RPAREN);
+        let lb: u64 = find_top_level(ts, inc_tok(rp), ts.count, TK_LBRACE);
+        transition lb < ts.count {
+            true -> check_one_machine(src, ts, name_tok, lp, rp, lb, entry_name, limit, pkg, unit, st),
+            _ -> walk_top(src, ts, ts.count, entry_name, limit, pkg, unit, st)
+        }
+    }
+
+    machine check_one_machine(
+        src: @[u8],
+        ts: @Tokens,
+        name_tok: u64,
+        lp: u64,
+        rp: u64,
+        lb: u64,
+        entry_name: @[u8],
+        limit: u64,
+        pkg: u64,
+        unit: u64,
+        st: @mutable CheckState
+    ) terminates? {
+        let rb: u64 = find_matching_delim(ts, lb, TK_LBRACE, TK_RBRACE);
+        let hdr_s: u64 = inc_tok(rp);
+        // Check if this machine is the entry named by `build.omg`.
+        match tok_eq_lit(src, ts, name_tok, entry_name) {
+            true -> record_entry(src, ts, hdr_s, lb, rb, st),
+            _ -> {}
+        };
+        // Check optional return indexed type (`-> Record<IDX>` or `-> Base in Dom<IDX>`).
+        let ret_ty: IndexedType = match hdr_s < lb && tk_kind(ts, hdr_s) == TK_ARROW {
+            true -> parse_indexed_type(src, ts, inc_tok(hdr_s), lb),
+            _ -> IndexedType { found: false, carrier_tok: 0, idx_start: 0, idx_end: 0, next_tok: hdr_s }
+        };
+        // Check any `ensures` clauses in the header `(rp + 1 .. lb)`.
+        let kw_ens: [u8; 7] = "ensures";
+        let ens_pos: u64 = find_top_ident(src, ts, hdr_s, lb, @kw_ens[..]);
+        match ens_pos < lb {
+            true -> {
+                let ens_s: u64 = inc_tok(ens_pos);
+                let ens_end: u64 = find_ensures_end(src, ts, ens_s, lb);
+                check_ensures_region(src, ts, ens_s, ens_end, limit, pkg, unit, st);
+            },
+            _ -> {}
+        };
+        // Check body for record-index / domain-index compatibility proofs.
+        match !st.halted {
+            true -> check_machine_body(src, ts, lp, rp, ret_ty, lb, rb, limit, pkg, unit, st),
+            _ -> {}
+        };
+        transition { _ -> walk_top(src, ts, inc_tok(rb), entry_name, limit, pkg, unit, st) }
+    }
+
+    machine record_entry(src: @[u8], ts: @Tokens, hdr_s: u64, lb: u64, rb: u64, st: @mutable CheckState) terminates? {
+        st.has_entry = true;
+        let kw_u8: [u8; 2] = "u8";
+        let hdr1: u64 = inc_tok(hdr_s);
+        let is_u8: bool = hdr_s < MAX_TOKS && hdr1 < lb && tk_kind(ts, hdr_s) == TK_ARROW && tok_eq_lit(src, ts, hdr1, @kw_u8[..]);
+        st.entry_is_u8 = is_u8;
+        let lb1: u64 = inc_tok(lb);
+        let lb2: u64 = inc_tok(lb1);
+        match is_u8 && lb < MAX_TOKS && lb2 == rb && tk_kind(ts, lb1) == TK_INT {
+            true -> { st.entry_u8_val = parse_small_u8(src, ts, lb1); },
+            _ -> {}
+        };
+    }
+
+    machine parse_small_u8(src: @[u8], ts: @Tokens, tok: u64) -> u8 terminates? {
+        transition tok < ts.count && tok < MAX_TOKS {
+            true -> go(src, ts, tok),
+            _ -> 0
+        }
+    }
+
+    machine go(src: @[u8], ts: @Tokens, tok: u64) -> u8
+    requires tok < MAX_TOKS
+    terminates? {
+        let s: u64 = ts.start[tok];
+        let l: u64 = ts.len[tok];
+        transition s <= src.length && l <= src.length - s {
+            true -> acc_u8(src, s, s + l, 0),
+            _ -> 0
+        }
+    }
+
+    machine acc_u8(src: @[u8], i: u64, end: u64, acc: u64) -> u8
+    requires end <= src.length
+    terminates? {
+        transition i < end {
+            true -> step_u8(src, i, end, acc),
+            _ -> (acc & 255) as u8
+        }
+    }
+
+    machine step_u8(src: @[u8], i: u64, end: u64, acc: u64) -> u8
+    requires i < end, end <= src.length
+    terminates? {
+        let b: u8 = src[i];
+        transition b >= 48 && b <= 57 && acc <= 25 {
+            true -> acc_u8(src, i + 1, end, acc * 10 + ((b - 48) as u64)),
+            _ -> (acc & 255) as u8
+        }
+    }
+
+    machine find_top_ident(src: @[u8], ts: @Tokens, i: u64, end: u64, lit: @[u8]) -> u64 terminates? {
+        walk_ti(src, ts, i, end, lit, 0)
+    }
+
+    machine walk_ti(src: @[u8], ts: @Tokens, i: u64, end: u64, lit: @[u8], depth: u64) -> u64 terminates? {
+        transition i < end && i < ts.count && i < MAX_TOKS && depth < MAX_TOKS {
+            true -> step_ti(src, ts, i, end, lit, depth),
+            _ -> end
+        }
+    }
+
+    machine step_ti(src: @[u8], ts: @Tokens, i: u64, end: u64, lit: @[u8], depth: u64) -> u64
+    requires i < MAX_TOKS, depth < MAX_TOKS
+    terminates? {
+        let k: u8 = ts.kind[i];
+        transition {
+            depth == 0 && k == TK_IDENT && tok_eq_lit(src, ts, i, lit) -> i,
+            k == TK_LPAREN || k == TK_LANGLE -> walk_ti(src, ts, i + 1, end, lit, depth + 1),
+            (k == TK_RPAREN || k == TK_RANGLE) && depth > 0 -> walk_ti(src, ts, i + 1, end, lit, depth - 1),
+            _ -> walk_ti(src, ts, i + 1, end, lit, depth)
+        }
+    }
+
+    machine find_ensures_end(src: @[u8], ts: @Tokens, i: u64, end: u64) -> u64 terminates? {
+        walk_ee(src, ts, i, end, 0)
+    }
+
+    machine walk_ee(src: @[u8], ts: @Tokens, i: u64, end: u64, depth: u64) -> u64 terminates? {
+        transition i < end && i < ts.count && i < MAX_TOKS && depth < MAX_TOKS {
+            true -> step_ee(src, ts, i, end, depth),
+            _ -> end
+        }
+    }
+
+    machine step_ee(src: @[u8], ts: @Tokens, i: u64, end: u64, depth: u64) -> u64
+    requires i < MAX_TOKS, depth < MAX_TOKS
+    terminates? {
+        let k: u8 = ts.kind[i];
+        let k_req: [u8; 8] = "requires";
+        let k_rch: [u8; 7] = "reaches";
+        let k_cr: [u8; 7]  = "crashes";
+        let k_trm: [u8; 10] = "terminates";
+        let k_blk: [u8; 6] = "blocks";
+        let is_clause_kw: bool = depth == 0 && k == TK_IDENT
+            && (tok_eq_lit(src, ts, i, @k_req[..])
+                || tok_eq_lit(src, ts, i, @k_rch[..])
+                || tok_eq_lit(src, ts, i, @k_cr[..])
+                || tok_eq_lit(src, ts, i, @k_trm[..])
+                || tok_eq_lit(src, ts, i, @k_blk[..]));
+        transition {
+            is_clause_kw -> i,
+            k == TK_LPAREN || k == TK_LANGLE -> walk_ee(src, ts, i + 1, end, depth + 1),
+            (k == TK_RPAREN || k == TK_RANGLE) && depth > 0 -> walk_ee(src, ts, i + 1, end, depth - 1),
+            _ -> walk_ee(src, ts, i + 1, end, depth)
+        }
+    }
+}

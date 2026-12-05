@@ -16,6 +16,8 @@
 use {wire}/codec.omg;
 use {omega}/language/core/blake3/blake3.omg as blake3;
 use emit_psi.omg as emit;
+use build_route.omg as route;
+use expansion_check.omg as expand;
 use request.omg as input;
 use outcome.omg as results;
 
@@ -480,6 +482,7 @@ terminates?
     }
 
     machine one_pkg(req: @|input|::Request, r: @mutable SectionReader, p: @mutable ParsedRequest, count: u64, idx: u64)
+    requires idx < count
     terminates? {
         let row_off: u64 = r.cursor;
         let name: Span = sr_take_bytes(r, req);
@@ -529,6 +532,7 @@ terminates?
     }
 
     machine one_snap(req: @|input|::Request, r: @mutable SectionReader, p: @mutable ParsedRequest, rows: u64, row: u64)
+    requires row < rows
     terminates? {
         let row_off: u64 = r.cursor;
         let kind: u64 = sr_take_tag(r, req, 1, 3);
@@ -582,6 +586,7 @@ terminates?
     }
 
     machine one_edge(req: @|input|::Request, r: @mutable SectionReader, p: @mutable ParsedRequest, count: u64, idx: u64)
+    requires idx < count
     terminates? {
         let row_off: u64 = r.cursor;
         let requester: u64 = sr_take_u32(r, req);
@@ -1292,7 +1297,9 @@ terminates?
         }
     }
 
-    machine one_adm(req: @|input|::Request, r: @mutable SectionReader, count: u64, i: u64) terminates? {
+    machine one_adm(req: @|input|::Request, r: @mutable SectionReader, count: u64, i: u64)
+    requires i < count
+    terminates? {
         // V1 defines no admission kinds, so any row rejects at its kind tag.
         let _k: u64 = sr_take_tag(r, req, 1, 0);
         let _d: Span = sr_take_bytes(r, req);
@@ -1358,6 +1365,98 @@ machine path_ends_with_omg(req: @|input|::Request, start: u64, len: u64) -> bool
             && |input|::request_byte(req, off + 1) == 111
             && |input|::request_byte(req, off + 2) == 109
             && |input|::request_byte(req, off + 3) == 103
+    }
+}
+
+machine path_is_build_omg(req: @|input|::Request, start: u64, len: u64) -> bool {
+    transition len == 9 && start <= 65527 {
+        true -> chk(req, start),
+        _ -> false
+    }
+    machine chk(req: @|input|::Request, off: u64) -> bool
+    requires off <= 65527 {
+        |input|::request_byte(req, off) == 98
+            && |input|::request_byte(req, off + 1) == 117
+            && |input|::request_byte(req, off + 2) == 105
+            && |input|::request_byte(req, off + 3) == 108
+            && |input|::request_byte(req, off + 4) == 100
+            && |input|::request_byte(req, off + 5) == 46
+            && |input|::request_byte(req, off + 6) == 111
+            && |input|::request_byte(req, off + 7) == 109
+            && |input|::request_byte(req, off + 8) == 103
+    }
+}
+
+machine find_root_build_slot(req: @|input|::Request, p: @ParsedRequest) -> u64
+terminates?
+{
+    let r: u64 = p.root_pkg;
+    transition r < 16 {
+        true -> search(req, p, p.pkg_snap_first[r], p.pkg_snap_count[r], 0),
+        _ -> 64
+    }
+
+    machine search(req: @|input|::Request, p: @ParsedRequest, first: u64, count: u64, j: u64) -> u64 terminates? {
+        transition j < count && j < 64 && first <= 64 && j < 64 - first {
+            true -> check_slot(req, p, first, count, j, first + j),
+            _ -> 64
+        }
+    }
+
+    machine check_slot(req: @|input|::Request, p: @ParsedRequest, first: u64, count: u64, j: u64, s: u64) -> u64
+    requires j < 64, s < 64
+    terminates? {
+        let ok: bool = p.snap_kind[s] == SNAP_REGULAR_FILE
+            && path_is_build_omg(req, p.snap_path_start[s], p.snap_path_len[s]);
+        transition ok {
+            true -> s,
+            _ -> search(req, p, first, count, j + 1)
+        }
+    }
+}
+
+machine find_root_named_slot(req: @|input|::Request, p: @ParsedRequest, path_start: u64, path_len: u64) -> u64
+terminates?
+{
+    let r: u64 = p.root_pkg;
+    transition r < 16 {
+        true -> search(req, p, p.pkg_snap_first[r], p.pkg_snap_count[r], path_start, path_len, 0),
+        _ -> 64
+    }
+
+    machine search(
+        req: @|input|::Request,
+        p: @ParsedRequest,
+        first: u64,
+        count: u64,
+        ps: u64,
+        pl: u64,
+        j: u64
+    ) -> u64 terminates? {
+        transition j < count && j < 64 && first <= 64 && j < 64 - first {
+            true -> check_slot(req, p, first, count, ps, pl, j, first + j),
+            _ -> 64
+        }
+    }
+
+    machine check_slot(
+        req: @|input|::Request,
+        p: @ParsedRequest,
+        first: u64,
+        count: u64,
+        ps: u64,
+        pl: u64,
+        j: u64,
+        s: u64
+    ) -> u64
+    requires j < 64, s < 64
+    terminates? {
+        let ok: bool = p.snap_kind[s] == SNAP_REGULAR_FILE
+            && |input|::request_span_cmp(req, p.snap_path_start[s], p.snap_path_len[s], ps, pl) == 0;
+        transition ok {
+            true -> s,
+            _ -> search(req, p, first, count, ps, pl, j + 1)
+        }
     }
 }
 
@@ -1517,6 +1616,223 @@ terminates?
     }
 
     machine run_compile(
+        request: @|input|::Request,
+        parsed: @ParsedRequest,
+        emit_artifact: bool,
+        out_buf: @mutable |emit|::ArtifactBuffer
+    ) -> |results|::Outcome
+    terminates? {
+        let build_slot: u64 = find_root_build_slot(request, parsed);
+        transition build_slot < 64 {
+            true -> run_with_build(request, parsed, build_slot, emit_artifact, out_buf),
+            _ -> run_bare_source(request, parsed, emit_artifact, out_buf)
+        }
+    }
+
+    machine run_with_build(
+        request: @|input|::Request,
+        parsed: @ParsedRequest,
+        build_slot: u64,
+        emit_artifact: bool,
+        out_buf: @mutable |emit|::ArtifactBuffer
+    ) -> |results|::Outcome
+    requires build_slot < 64
+    terminates? {
+        let b_start: u64 = parsed.snap_content_start[build_slot];
+        let b_len: u64   = parsed.snap_content_len[build_slot];
+        let t_start: u64 = parsed.inv_profile_start;
+        let t_len: u64   = parsed.inv_profile_len;
+        let r: u64       = parsed.root_pkg;
+        let first: u64   = match r < 16 { true -> parsed.pkg_snap_first[r], _ -> 0 };
+        let build_unit: u64 = match build_slot >= first { true -> (build_slot - first), _ -> 0 };
+        transition b_start <= 65536 && b_len <= 65536 - b_start
+            && t_start <= 65536 && t_len <= 65536 - t_start {
+            true -> parse_and_route(
+                request,
+                parsed,
+                b_start,
+                b_start + b_len,
+                t_start,
+                t_start + t_len,
+                build_unit,
+                emit_artifact,
+                out_buf
+            ),
+            _ -> |results|::internal_failure(2)
+        }
+    }
+
+    machine parse_and_route(
+        request: @|input|::Request,
+        parsed: @ParsedRequest,
+        b_start: u64,
+        b_end: u64,
+        t_start: u64,
+        t_end: u64,
+        build_unit: u64,
+        emit_artifact: bool,
+        out_buf: @mutable |emit|::ArtifactBuffer
+    ) -> |results|::Outcome
+    requires b_start <= b_end, b_end <= 65536, t_start <= t_end, t_end <= 65536
+    terminates? {
+        let info: |route|::BuildPlanInfo = |route|::parse_root_build(
+            @request.bytes[b_start..b_end],
+            @request.bytes[t_start..t_end],
+            parsed.root_pkg,
+            build_unit
+        );
+        transition info.ok {
+            true -> locate_entry_file(request, parsed, b_start, b_end, info, emit_artifact, out_buf),
+            _ -> info.outcome
+        }
+    }
+
+    machine locate_entry_file(
+        request: @|input|::Request,
+        parsed: @ParsedRequest,
+        b_start: u64,
+        b_end: u64,
+        info: |route|::BuildPlanInfo,
+        emit_artifact: bool,
+        out_buf: @mutable |emit|::ArtifactBuffer
+    ) -> |results|::Outcome
+    requires b_start <= b_end, b_end <= 65536
+    terminates? {
+        let b_len: u64 = b_end - b_start;
+        transition info.entry_file_start <= b_len && info.entry_file_len <= b_len - info.entry_file_start
+            && info.entry_machine_start <= b_len && info.entry_machine_len <= b_len - info.entry_machine_start {
+            true -> check_entry_bounds(
+                request,
+                parsed,
+                b_start + info.entry_file_start,
+                info.entry_file_len,
+                b_start + info.entry_machine_start,
+                info.entry_machine_len,
+                info.index_expansion_terms,
+                emit_artifact,
+                out_buf
+            ),
+            _ -> |results|::reject_missing_entry()
+        }
+    }
+
+    machine check_entry_bounds(
+        request: @|input|::Request,
+        parsed: @ParsedRequest,
+        path_start: u64,
+        path_len: u64,
+        entry_start: u64,
+        entry_len: u64,
+        policy_limit: u64,
+        emit_artifact: bool,
+        out_buf: @mutable |emit|::ArtifactBuffer
+    ) -> |results|::Outcome
+    terminates? {
+        transition entry_start <= 65536 && entry_len <= 65536 - entry_start {
+            true -> lookup_entry_slot(
+                request,
+                parsed,
+                path_start,
+                path_len,
+                entry_start,
+                entry_start + entry_len,
+                policy_limit,
+                emit_artifact,
+                out_buf
+            ),
+            _ -> |results|::reject_missing_entry()
+        }
+    }
+
+    machine lookup_entry_slot(
+        request: @|input|::Request,
+        parsed: @ParsedRequest,
+        path_start: u64,
+        path_len: u64,
+        entry_start: u64,
+        entry_end: u64,
+        policy_limit: u64,
+        emit_artifact: bool,
+        out_buf: @mutable |emit|::ArtifactBuffer
+    ) -> |results|::Outcome
+    requires entry_start <= entry_end, entry_end <= 65536
+    terminates? {
+        let slot: u64 = find_root_named_slot(request, parsed, path_start, path_len);
+        transition slot < 64 {
+            true -> check_routed_slot(
+                request,
+                parsed,
+                slot,
+                entry_start,
+                entry_end,
+                policy_limit,
+                emit_artifact,
+                out_buf
+            ),
+            _ -> |results|::reject_missing_entry()
+        }
+    }
+
+    machine check_routed_slot(
+        request: @|input|::Request,
+        parsed: @ParsedRequest,
+        slot: u64,
+        entry_start: u64,
+        entry_end: u64,
+        policy_limit: u64,
+        emit_artifact: bool,
+        out_buf: @mutable |emit|::ArtifactBuffer
+    ) -> |results|::Outcome
+    requires slot < 64, entry_start <= entry_end, entry_end <= 65536
+    terminates? {
+        let s_start: u64 = parsed.snap_content_start[slot];
+        let s_len: u64   = parsed.snap_content_len[slot];
+        let r: u64       = parsed.root_pkg;
+        let first: u64   = match r < 16 { true -> parsed.pkg_snap_first[r], _ -> 0 };
+        let unit_ord: u64 = match slot >= first { true -> (slot - first), _ -> 0 };
+        transition s_start <= 65536 && s_len <= 65536 - s_start {
+            true -> invoke_expansion_checker(
+                request,
+                s_start,
+                s_start + s_len,
+                entry_start,
+                entry_end,
+                policy_limit,
+                parsed.root_pkg,
+                unit_ord,
+                emit_artifact,
+                out_buf
+            ),
+            _ -> |results|::internal_failure(2)
+        }
+    }
+
+    machine invoke_expansion_checker(
+        request: @|input|::Request,
+        s_start: u64,
+        s_end: u64,
+        entry_start: u64,
+        entry_end: u64,
+        policy_limit: u64,
+        pkg_ord: u64,
+        unit_ord: u64,
+        emit_artifact: bool,
+        out_buf: @mutable |emit|::ArtifactBuffer
+    ) -> |results|::Outcome
+    requires s_start <= s_end, s_end <= 65536, entry_start <= entry_end, entry_end <= 65536
+    terminates? {
+        |expand|::check_and_emit_source(
+            @request.bytes[s_start..s_end],
+            @request.bytes[entry_start..entry_end],
+            policy_limit,
+            pkg_ord,
+            unit_ord,
+            emit_artifact,
+            out_buf
+        )
+    }
+
+    machine run_bare_source(
         request: @|input|::Request,
         parsed: @ParsedRequest,
         emit_artifact: bool,
