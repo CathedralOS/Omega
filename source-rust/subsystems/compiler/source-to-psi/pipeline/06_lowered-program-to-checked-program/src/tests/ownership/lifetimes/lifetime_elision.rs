@@ -246,14 +246,21 @@ machine helper(name: @[u8], other: @[u8]) -> Session { Session { ready: true, na
 /// view, an elided result is at its region, so the result may hold it.
 #[test]
 fn an_elided_result_is_at_the_region_of_the_one_input() {
-    for helper in [
-        "machine helper(name: @[u8]) -> Session",
-        "machine helper<'unused>(name: @[u8]) -> Session",
-        "machine helper<'unused, 'source>(name: @'source [u8]) -> Session",
+    for (helper, arguments) in [
+        ("machine helper(name: @[u8]) -> Session", "name"),
+        ("machine helper<'unused>(name: @[u8]) -> Session", "name"),
+        (
+            "machine helper<'unused, 'source>(name: @'source [u8]) -> Session",
+            "name",
+        ),
+        (
+            "machine helper<'source>(name: @'source [u8], other: @'source [u8]) -> Session",
+            "name, name",
+        ),
     ] {
         let source = format!(
             "data Session<'storage> {{ ready: bool; name: @'storage [u8]; }}\n\
-             machine build_entry(name: @[u8]) {{ let made: Session = helper(name); }}\n\
+             machine build_entry(name: @[u8]) {{ let made: Session = helper({arguments}); }}\n\
              {helper} {{ Session {{ ready: true, name: name }} }}"
         );
         let verdict = judge_build(&source).unwrap();
