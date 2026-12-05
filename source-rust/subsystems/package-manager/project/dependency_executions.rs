@@ -156,7 +156,7 @@ use {omega}/language/core/reflect/reflect.omg as reflect;
 use use_shared.omg;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "consumer" };
-    let mutable dep: DependencyDescription = |dependency|::from_source(Source::Path { location: "../shared" });
+    mutable dep: DependencyDescription = |dependency|::from_source(Source::Path { location: "../shared" });
     |dependency|::with_alias(@mutable dep, "dep");
     _ = Build::dependency(builder, dep);
     let _field: |reflect|::FieldInfo = |reflect|::field(|use_shared|::Wrapper::slot);

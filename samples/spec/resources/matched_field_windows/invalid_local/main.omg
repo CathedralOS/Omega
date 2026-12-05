@@ -13,7 +13,7 @@ machine from_local<'row>(items: @'row mutable [u8; 4], which: i64) -> @'row muta
     }
 }
 machine main() crashes? Trap {
-    let mutable bytes: [u8; 4] = [1, 2, 3, 4];
+    mutable bytes: [u8; 4] = [1, 2, 3, 4];
     let window: @mutable [u8] = from_local(@mutable bytes, 0);
     transition window.length == 2 { true -> done(), false -> bad() }
     machine done() {}

@@ -7,7 +7,7 @@ machine through_join(choice: bool, incoming: @Ticket, other: @mutable Ticket) ->
 }
 machine main() crashes? Trap {
     let issued: Ticket = Ticket { number: 4 };
-    let mutable spare: Ticket = Ticket { number: 4 };
+    mutable spare: Ticket = Ticket { number: 4 };
     let observed: i32 = through_join(true, @issued, @mutable spare);
     transition observed == 4 { true -> done(), false -> failed() }
     machine done() {}

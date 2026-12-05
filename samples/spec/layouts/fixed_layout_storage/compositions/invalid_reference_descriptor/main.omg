@@ -5,7 +5,7 @@ use {omega}/language/core/layout.omg;
 data Payload [copy] { value: u64; }
 PayloadLayout<const Marker: u64> satisfies |layout|::FixedLayout<Payload> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
-        let mutable entries: [|layout|::FieldEntry; 64];
+        mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
         let extent: u64 = match Marker == 11u64 { true -> 16u64, _ -> 8u64 };
         |layout|::LayoutPlan { entries: entries, entry_count: 1, size_fixed: extent, size_is_dynamic: false, align: 8 }
@@ -14,20 +14,20 @@ PayloadLayout<const Marker: u64> satisfies |layout|::FixedLayout<Payload> {
 data Envelope<'view, T> [copy] { value: u8; pointer: @'view T; }
 EnvelopeLayout<'view, T> satisfies |layout|::FixedLayout<Envelope<'view, T> > {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
-        let mutable entries: [|layout|::FieldEntry; 64];
+        mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
         entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 8 } };
         |layout|::LayoutPlan { entries: entries, entry_count: 2, size_fixed: 16, size_is_dynamic: false, align: 8 }
     }
 }
 machine update<'source, const Marker: u64>(pointer: @'source |layout|::LayoutStorage<Payload, PayloadLayout<Marker> >) -> u64 {
-    let mutable record: |layout|::LayoutStorage<Envelope<'source, |layout|::LayoutStorage<Payload, PayloadLayout<Marker> > >, EnvelopeLayout<'source, |layout|::LayoutStorage<Payload, PayloadLayout<Marker> > > > = Envelope { .. };
+    mutable record: |layout|::LayoutStorage<Envelope<'source, |layout|::LayoutStorage<Payload, PayloadLayout<Marker> > >, EnvelopeLayout<'source, |layout|::LayoutStorage<Payload, PayloadLayout<Marker> > > > = Envelope { .. };
     record.pointer = pointer;
     record.value = 256u64 as u8;
     record.value as u64
 }
 machine main() crashes? Trap {
-    let mutable pointee: |layout|::LayoutStorage<Payload, PayloadLayout<7u64> >;
+    mutable pointee: |layout|::LayoutStorage<Payload, PayloadLayout<7u64> >;
     pointee.value = 43u64;
     let result: u64 = update::<7u64>(@pointee);
     transition result == 7u64 && pointee.value == 43u64 {

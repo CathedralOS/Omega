@@ -783,29 +783,51 @@ impl<'a> Storage<'a> {
                 } else {
                     return Ok(None);
                 };
-                if self.stored_at(*source, path, concerns)? != *sum
-                    || sum
-                        .segments
-                        .iter()
-                        .any(|segment| matches!(segment, Segment::RuntimeIndex { .. }))
+                let observed = self.stored_at(*source, path, concerns)?;
+                if observed
+                    .segments
+                    .iter()
+                    .chain(&sum.segments)
+                    .any(|segment| matches!(segment, Segment::RuntimeIndex { .. }))
                 {
                     return Ok(None);
                 }
                 let tested = self.backing_access(
                     references,
-                    sum,
+                    &observed,
                     from,
                     after
                         .checked_sub(1)
                         .ok_or_else(|| self.foreign(concerns, "a case test has no prestate"))?,
                     concerns,
                 )?;
-                if !tested.storage.same_single_region(watched)
+                // A returned borrow can name the caller's sum through another root.
+                // Both access paths must select the same sum type at one exact address.
+                let same_path = observed == *sum;
+                if !same_path {
+                    let Some(ty) = self.projection_type(&observed, concerns) else {
+                        return Ok(None);
+                    };
+                    if self.projection_type(sum, concerns) != Some(ty)
+                        || !tested.storage.same_single_region(watched)
+                        || tested.storage.single_place().is_none_or(|place| {
+                            place
+                                .segments
+                                .iter()
+                                .any(|part| matches!(part, Segment::RuntimeIndex { .. }))
+                        })
+                    {
+                        return Ok(None);
+                    }
+                } else if !tested.storage.same_single_region(watched)
                     && !(tested.storage.current_subject_contains(watched, crossed)
                         && watched.current_subject_contains(&tested.storage, crossed))
                 {
                     return Ok(None);
                 }
+                // Releasing the temporary borrow cannot change a case observed on
+                // the original sum. Re-reading through the same pointer still
+                // depends on its binding surviving until the branch.
                 let retired = self.log.iter().any(|row| {
                     row.block == from
                         && row.position > after
@@ -814,9 +836,10 @@ impl<'a> Storage<'a> {
                             &tested.storage,
                             row,
                             crossed,
-                        ) || tested.pointers.iter().any(|pointer| {
-                            crate::places::overlap(&self.field_overlaps, &row.backing, pointer)
-                        }))
+                        ) || same_path
+                            && tested.pointers.iter().any(|pointer| {
+                                crate::places::overlap(&self.field_overlaps, &row.backing, pointer)
+                            }))
                 });
                 Ok((!retired).then_some(fact))
             }

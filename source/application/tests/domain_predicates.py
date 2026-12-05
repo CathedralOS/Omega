@@ -53,7 +53,7 @@ def programs():
             "domain Player::Alive requires self.health > 0; "
             f"machine change(player: @mutable Player) -> u8 {{ player.health = {after}; 0 }} "
             "machine inspect(player: Player, marker: u8) requires player in Player::Alive {} "
-            f"machine main() {{ let mutable player: Player = Player {{ health: {before} }}; "
+            f"machine main() {{ mutable player: Player = Player {{ health: {before} }}; "
             "inspect(player, change(@mutable player)); }"
         ), accepted
     for value, accepted in ((4, True), (14, False)):
@@ -137,6 +137,42 @@ machine main() crashes? Trap {
               (diagnostic, "err=6, stage=lower"))
 
 
+def predicate_calls(compilers, directory):
+    for value, accepted in ((7, True), (11, False)):
+        (directory / "main.omg").write_text(
+            "machine inspect(x: u16) requires embed(x) <= embed(10u16) {} "
+            f"machine main() {{ inspect({value}u16); }}\n"
+        )
+        check(compilers, directory, "main.omg", f"embedded operand {value}", accepted)
+
+    definition = "machine small(value: u16) -> bool { value <= 10 }\n"
+    for value, accepted in ((7, True), (11, False)):
+        for condition, domain in (("small(x)", ""), ("x in Small", "domain u16::Small requires small(self);\n")):
+            (directory / "main.omg").write_text(
+                definition + domain + f"machine inspect(x: u16) requires {condition} {{}} "
+                f"machine main() {{ inspect({value}u16); }}\n"
+            )
+            check(compilers, directory, "main.omg", f"{condition} on {value}", accepted)
+
+    (directory / "limits.omg").write_text(
+        "const LIMIT: u16 = 10; "
+        "public machine fits(lo: u16, hi: u16) -> bool { lo <= hi && hi <= LIMIT }\n"
+    )
+    for low, high, accepted in ((2, 10, True), (10, 2, False), (2, 11, False)):
+        (directory / "main.omg").write_text(
+            "use limits.omg; const LIMIT: u16 = 20; "
+            "machine inspect(a: u16, b: u16) requires |limits|::fits(a, b) {} "
+            f"machine main() {{ inspect({low}u16, {high}u16); }}\n"
+        )
+        check(compilers, directory, "main.omg", f"scoped predicate ({low}, {high})", accepted)
+
+    (directory / "main.omg").write_text(
+        "use limits.omg; machine inspect(x: u16) requires |limits|::missing(x) {} machine main() {}\n"
+    )
+    check(compilers, directory, "main.omg", "unknown qualified predicate", False,
+          ("no visible declaration", "err=6, stage=lower"))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("rust", type=Path)
@@ -151,6 +187,7 @@ def main():
     language = repository / "samples/spec/language"
     with tempfile.TemporaryDirectory() as tmp:
         executable_membership(compilers, language / "domain_carrier_identity", Path(tmp))
+        predicate_calls(compilers, Path(tmp))
     aliases = language / "alias_fact_transfer"
     for name, accepted in (("local", True), ("invalid_local", False)):
         check(compilers, aliases / name, "main.omg", name, accepted)

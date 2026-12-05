@@ -35,10 +35,10 @@ public boundary trait Writer {
 data Main {}
 machine main(main: @mutable Main) reaches Writer crashes? Trap {
     let capacity: Capacity in Capacity::Available = Writer::acquire() as +Capacity::Available;
-    let mutable buffer: Buffer in Buffer::Owned & Buffer::Extra = Buffer { value: 37 } as +Buffer::Owned +Buffer::Extra;
+    mutable buffer: Buffer in Buffer::Owned & Buffer::Extra = Buffer { value: 37 } as +Buffer::Owned +Buffer::Extra;
     let original: u64 = buffer.value;
     let pending: Pending = Writer::register(capacity, @mutable buffer);
-    let mutable observed: u64 = 0;
+    mutable observed: u64 = 0;
     let returned: Capacity in Capacity::Available = Writer::complete(pending as +Pending::Retained, @mutable observed) as +Capacity::Available;
     Writer::release(returned);
     let value: u64 = buffer.value;
@@ -50,6 +50,6 @@ machine main(main: @mutable Main) reaches Writer crashes? Trap {
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches Writer crashes? Trap {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     main(@mutable entry_storage);
 }

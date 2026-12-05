@@ -8,10 +8,10 @@ ensures $cursor == 0 && result == 0 { $cursor = 0; 0 }
 machine finished() {}
 machine failed() crashes? Trap { crash Trap; }
 machine main() crashes? Trap {
-    let mutable cursor: u64 = 2;
+    mutable cursor: u64 = 2;
     let selected: Counted = snapshot(cursor, 9);
     let ignored: u64 = reset(@mutable cursor);
-    let mutable output: u64 = 99;
+    mutable output: u64 = 99;
     asm clobbers none {
         mov output, selected.length;
         transition -> done;

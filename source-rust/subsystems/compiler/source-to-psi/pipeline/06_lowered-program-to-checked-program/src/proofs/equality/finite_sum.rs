@@ -1,13 +1,14 @@
-//! The case tests of a payload-free sum determine its constructor. Rebuilding
+//! Case tests compute on nominal constructors, including their payloads.
+//! For a payload-free sum the tests determine the entire value. Rebuilding
 //! from those tests is the identity by induction on the original sum value.
 //! Each branch reduces to reflexivity at one declared constructor.
 
 use super::{PlainData, Term, TermArena, TermHandle};
 
 #[derive(Clone)]
-pub(super) struct Reconstruction {
+pub(super) struct Sum {
     pub(super) tests: Vec<TermHandle>,
-    proof: TermHandle,
+    reconstruction: Option<TermHandle>,
     constructors: Vec<TermHandle>,
     carrier: TermHandle,
     two: TermHandle,
@@ -16,17 +17,14 @@ pub(super) struct Reconstruction {
     data: PlainData,
 }
 
-impl Reconstruction {
+impl Sum {
     pub(super) fn of(
         arena: &mut TermArena,
         data: PlainData,
         first: u32,
         carrier: TermHandle,
-    ) -> Option<Self> {
+    ) -> Self {
         let count = data.cases();
-        if count == 0 || (0..count).any(|case| data.arity(case) != 0) {
-            return None;
-        }
         let two = arena.insert(Term::Two);
         let yes = arena.insert(Term::TwoZero);
         let no = arena.insert(Term::TwoOne);
@@ -42,42 +40,56 @@ impl Reconstruction {
         let mut tests = Vec::with_capacity(count);
         let mut constructors = Vec::with_capacity(count);
         for index in 0..count {
-            let mut branches = vec![no; count];
-            branches[index] = yes;
+            let branches = (0..count)
+                .map(|case| {
+                    data.branch(
+                        arena,
+                        first,
+                        bit_motive,
+                        case,
+                        if case == index { yes } else { no },
+                    )
+                })
+                .collect::<Vec<_>>();
             let body = data.induct(arena, first, bit_motive, &branches, subject);
             tests.push(arena.insert(Term::Lambda {
                 domain: carrier,
                 body,
             }));
-            constructors.push(data.case_value(arena, first, index, 0));
+            constructors.push(arena.insert(Term::Constant {
+                declaration: data.constructor_entry(first, index),
+                levels: Vec::new(),
+            }));
         }
-        // Given the first n-1 case answers, return the first true case,
-        // defaulting to the last constructor. Induction below checks this
-        // definition on all actual constructor values.
-        let observed: Vec<_> = tests
-            .iter()
-            .map(|&test| arena.apply_arguments(test, &[subject]))
-            .collect();
-        let recovered = Self::rebuild(arena, &constructors, value_motive, &observed);
-        let identity = arena.insert(Term::Id {
-            ty: carrier,
-            left: subject,
-            right: recovered,
+        let reconstruction = (0..count).all(|case| data.arity(case) == 0).then(|| {
+            // Given the first n-1 case answers, return the first true case,
+            // defaulting to the last constructor. Induction below checks this
+            // definition on all actual constructor values.
+            let observed: Vec<_> = tests
+                .iter()
+                .map(|&test| arena.apply_arguments(test, &[subject]))
+                .collect();
+            let recovered = Self::rebuild(arena, &constructors, value_motive, &observed);
+            let identity = arena.insert(Term::Id {
+                ty: carrier,
+                left: subject,
+                right: recovered,
+            });
+            let motive = arena.insert(Term::Lambda {
+                domain: carrier,
+                body: identity,
+            });
+            let reflexivity = constructors
+                .iter()
+                .map(|&value| arena.insert(Term::Refl { ty: carrier, value }))
+                .collect::<Vec<_>>();
+            let proof = data.induct(arena, first, motive, &reflexivity, subject);
+            arena.insert(Term::Lambda {
+                domain: carrier,
+                body: proof,
+            })
         });
-        let motive = arena.insert(Term::Lambda {
-            domain: carrier,
-            body: identity,
-        });
-        let reflexivity = constructors
-            .iter()
-            .map(|&value| arena.insert(Term::Refl { ty: carrier, value }))
-            .collect::<Vec<_>>();
-        let proof = data.induct(arena, first, motive, &reflexivity, subject);
-        let proof = arena.insert(Term::Lambda {
-            domain: carrier,
-            body: proof,
-        });
-        Some(Self {
+        Self {
             tests,
             constructors,
             carrier,
@@ -85,8 +97,12 @@ impl Reconstruction {
             value_motive,
             first,
             data,
-            proof,
-        })
+            reconstruction,
+        }
+    }
+
+    pub(super) fn arity(&self, case: usize) -> u32 {
+        self.data.arity(case)
     }
 
     pub(super) fn constructor(&self, case: usize) -> TermHandle {
@@ -272,9 +288,10 @@ impl Reconstruction {
         budget: &mut super::Budget,
     ) -> Result<TermHandle, super::SearchError> {
         use super::{Equality, prove, shift};
+        let reconstruction = self.reconstruction.ok_or(super::SearchError::NoProof)?;
         let mut bits = self.observed(arena, left);
         let other = self.observed(arena, right);
-        let mut proof = arena.apply_arguments(self.proof, &[left]);
+        let mut proof = arena.apply_arguments(reconstruction, &[left]);
         let last = self.constructors.len() - 1;
         for index in 0..last {
             let goal = arena.insert(Term::Id {
@@ -312,7 +329,7 @@ impl Reconstruction {
             bits[index] = other[index];
         }
         let reconstructed = Self::rebuild(arena, &self.constructors, self.value_motive, &other);
-        let recovered = arena.apply_arguments(self.proof, &[right]);
+        let recovered = arena.apply_arguments(reconstruction, &[right]);
         let back = Equality {
             carrier: self.carrier,
             from: right,

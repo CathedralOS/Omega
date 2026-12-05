@@ -158,17 +158,20 @@ target/release/omega run --psi-work-budget 100000000 \
 - `runtime-list`: prints the frozen `runtime/v1` generated-code kernel roster.
 - `runtime [--only <kernel>] [--runs <1..15>] [--iters <N>] [--out </out/runtime.tsv>] [--skip-verify] [--skip-rust-lexer]`
   - Verifies exact byte-for-byte native/Psi agreement on small runtime-supplied inputs before timing (unless `--skip-verify`), so zero wrong-code can look fast.
-  - Runs each native binary `N` times (default `3`), checking checksum invariance across every run, taking medians of in-process `TimeHost` `kernel_ns`, OS `wall_ns`, `cpu_ns`, and `peak_rss_bytes`, plus native binary size (`bin_bytes`).
-  - When `omega_lexer` runs and `/tools/rust_lexer` is bound, times Rust `Psi 00` on the exact same frozen `compiler_snapshot` bytes and reports the exact MiB/s parity ratio.
+  - Runs each native binary `N` times (default `3`), requiring the requested iteration count and the same work units, work kind, token count and checksum across repetitions, taking medians of in-process `TimeHost` `kernel_ns`, OS `wall_ns`, `cpu_ns`, and `peak_rss_bytes`, plus native binary size (`bin_bytes`).
+  - When `omega_lexer` runs and `/tools/rust_lexer` is bound, times Rust `Psi 00` on the same four frozen `compiler_snapshot` files. The MiB/s ratio requires equal byte counts between lexers and stable byte counts, token counts and fingerprints across Rust repetitions. A bound Rust comparator that fails these checks fails the run. Rust and Omega tokenize whitespace and comments differently.
   - Writes `# omega-runtime-bench-results/1` TSV when `--out` is supplied.
 - `runtime-diff </out/baseline.tsv> </out/candidate.tsv>`
-  - Compares two `# omega-runtime-bench-results/1` files kernel-by-kernel (`dKernel%`, `dRate%`, `dBin%`). Comparisons require matching iterations, work units, work kind, and token count (DIFFERENT WORK, exit 1). A changed checksum or failed run reports CHECKSUM/FAIL and exits 1.
+  - Compares two `# omega-runtime-bench-results/1` files kernel-by-kernel (`dKernel%`, `dRate%`, `dBin%`). Both files must contain the same set of kernel names, once each, in any order. A missing, extra, duplicate, or unparseable kernel row exits 1 before any timing deltas are printed. Use the same kernel filter and Rust comparator selection for both runs. Comparisons require matching iterations, work units, work kind, and token count (DIFFERENT WORK, exit 1). A changed checksum or failed run reports CHECKSUM/FAIL and exits 1.
 
 ## Frozen `suite/v1` roster (compiler throughput)
 
-All static workloads under `tools/bench/workloads/` were frozen from `origin/main`
-commit `5c002ccf75663` so benchmark inputs stay invariant while `source/` and
-`samples/` evolve:
+The static workloads under `tools/bench/workloads/` originate at commit
+`5c002ccf75663`. The writable-local syntax migration refreshed 11 declarations
+across `filesystem`, `numerical`, `proof_heavy`, `generics_heavy` and
+`codegen_heavy`. Collect a new compilation timing baseline for those five
+workloads. The four `compiler_snapshot` files used for lexer parity retain
+their original bytes.
 
 | Workload | Source / origin (`5c002ccf75663`) | What it measures |
 | --- | --- | --- |

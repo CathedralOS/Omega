@@ -41,11 +41,11 @@ blocks? crashes? Abort crashes? Trap terminates? {
 }
 
 machine build_entry() blocks? crashes? Abort crashes? Trap terminates? {
-    let mutable pair: Pair;
-    let mutable stack_a: [u8; 65536];
-    let mutable stack_b: [u8; 65536];
-    let mutable exec_a: [u8; 65536];
-    let mutable exec_b: [u8; 65536];
+    mutable pair: Pair;
+    mutable stack_a: [u8; 65536];
+    mutable stack_b: [u8; 65536];
+    mutable exec_a: [u8; 65536];
+    mutable exec_b: [u8; 65536];
     stack_a[0u64] = 0u8;
     let _: u8 = blocks? run_pair(@pair, @mutable stack_a[0u64..65536u64], @mutable stack_b[0u64..65536u64], @mutable exec_a[0u64..65536u64], @mutable exec_b[0u64..65536u64]);
 }

@@ -166,7 +166,7 @@ public machine host_console_seed_stdin(env: @mutable PsiHostEnv, bytes: @[u8]) -
 }
 
 public machine host_console_read_stdin(env: @mutable PsiHostEnv, dst: @mutable [u8], max_n: u64, out_read: @mutable u64) -> u8 terminates? {
-    out_read = 0;
+    $out_read = 0;
     transition host_has_cap(env, HOST_CAP_STDIN) {
         true -> do_read(env, dst, max_n, out_read),
         _ -> CHK_HOST_DENIED
@@ -190,7 +190,7 @@ public machine host_console_read_stdin(env: @mutable PsiHostEnv, dst: @mutable [
     requires base <= 1024, n <= 1024 - base, n <= dst.length terminates? {
         transition i < n {
             true -> step(env, dst, base, n, i, out_read),
-            _ -> { env.stdin_pos = base + n; out_read = n; CHK_HOST_OK }
+            _ -> { env.stdin_pos = base + n; $out_read = n; CHK_HOST_OK }
         }
     }
     machine step(
@@ -251,9 +251,9 @@ public machine host_console_write_stderr(env: @mutable PsiHostEnv, bytes: @[u8])
 // --- Monotonic Clock & Wait Budget ---
 
 public machine host_clock_now(env: @PsiHostEnv, out_ns: @mutable u64) -> u8 terminates? {
-    out_ns = 0;
+    $out_ns = 0;
     transition host_has_cap(env, HOST_CAP_CLOCK) {
-        true -> { out_ns = env.clock_ns; CHK_HOST_OK },
+        true -> { $out_ns = env.clock_ns; CHK_HOST_OK },
         _ -> CHK_HOST_DENIED
     }
 }
@@ -338,7 +338,7 @@ public machine host_env_set(env: @mutable PsiHostEnv, key: @[u8], val: @[u8]) ->
 }
 
 public machine host_env_get(env: @PsiHostEnv, key: @[u8], dst: @mutable [u8], out_len: @mutable u64) -> u8 terminates? {
-    out_len = 0;
+    $out_len = 0;
     transition host_has_cap(env, HOST_CAP_ENV) {
         true -> scan(env, key, dst, 0, out_len),
         _ -> CHK_HOST_DENIED
@@ -368,7 +368,7 @@ public machine host_env_get(env: @PsiHostEnv, key: @[u8], dst: @mutable [u8], ou
     requires vs <= 512, vl <= 512 - vs, vl <= dst.length terminates? {
         transition j < vl {
             true -> step_c(env, vs, vl, dst, j, out_len),
-            _ -> { out_len = vl; CHK_HOST_OK }
+            _ -> { $out_len = vl; CHK_HOST_OK }
         }
     }
     machine step_c(env: @PsiHostEnv, vs: u64, vl: u64, dst: @mutable [u8], j: u64, out_len: @mutable u64) -> u8
@@ -585,7 +585,7 @@ public machine host_vfs_seed_file(env: @mutable PsiHostEnv, path: @[u8], bytes: 
 }
 
 public machine host_vfs_read(env: @PsiHostEnv, path: @[u8], dst: @mutable [u8], out_len: @mutable u64) -> u8 terminates? {
-    out_len = 0;
+    $out_len = 0;
     let mode: u8 = match host_vfs_path_is_confined(path) { true -> find_mount_mode(env, path), _ -> 0 };
     transition {
         !host_has_cap(env, HOST_CAP_FS_READ) -> CHK_HOST_DENIED,
@@ -617,7 +617,7 @@ public machine host_vfs_read(env: @PsiHostEnv, path: @[u8], dst: @mutable [u8], 
     requires ds <= 4096, dl <= 4096 - ds, dl <= dst.length terminates? {
         transition j < dl {
             true -> step_d(env, ds, dl, dst, j, out_len),
-            _ -> { out_len = dl; CHK_HOST_OK }
+            _ -> { $out_len = dl; CHK_HOST_OK }
         }
     }
     machine step_d(env: @PsiHostEnv, ds: u64, dl: u64, dst: @mutable [u8], j: u64, out_len: @mutable u64) -> u8
@@ -632,7 +632,7 @@ public machine host_vfs_read(env: @PsiHostEnv, path: @[u8], dst: @mutable [u8], 
 public machine host_alloc_extent(
     env: @PsiHostEnv, mem: @mutable |pmem|::PsiMemArena, size: u64, perm: u8, out_slot: @mutable u64
 ) -> u8 terminates? {
-    out_slot = 0;
+    $out_slot = 0;
     transition host_has_cap(env, HOST_CAP_ALLOC) {
         true -> do_alloc(mem, size, perm, out_slot),
         _ -> CHK_HOST_DENIED
@@ -640,7 +640,7 @@ public machine host_alloc_extent(
     machine do_alloc(mem: @mutable |pmem|::PsiMemArena, size: u64, perm: u8, out_slot: @mutable u64) -> u8 terminates? {
         let s: u64 = |pmem|::psi_mem_issue_root(mem, size, perm);
         transition s > 0 {
-            true -> { out_slot = s; CHK_HOST_OK },
+            true -> { $out_slot = s; CHK_HOST_OK },
             _ -> CHK_HOST_ALLOC_FAIL
         }
     }
@@ -656,7 +656,7 @@ public machine host_free_extent(env: @PsiHostEnv, mem: @mutable |pmem|::PsiMemAr
 // --- IEEE-754 Numeric Host Imports (`f32`/`f64` FMA + 5-case `Classify`) ---
 
 public machine host_f32_classify(env: @PsiHostEnv, bits: u32, out_class: @mutable u8) -> u8 terminates? {
-    out_class = 0;
+    $out_class = 0;
     transition host_has_cap(env, HOST_CAP_NUMERIC) {
         true -> do_cls(bits, out_class),
         _ -> CHK_HOST_DENIED
@@ -671,13 +671,13 @@ public machine host_f32_classify(env: @PsiHostEnv, bits: u32, out_class: @mutabl
             exp == 255 -> FP_CLASS_NAN,
             _ -> FP_CLASS_NORMAL
         };
-        out_class = cls;
+        $out_class = cls;
         CHK_HOST_OK
     }
 }
 
 public machine host_f64_classify(env: @PsiHostEnv, bits: u64, out_class: @mutable u8) -> u8 terminates? {
-    out_class = 0;
+    $out_class = 0;
     transition host_has_cap(env, HOST_CAP_NUMERIC) {
         true -> do_cls(bits, out_class),
         _ -> CHK_HOST_DENIED
@@ -692,21 +692,21 @@ public machine host_f64_classify(env: @PsiHostEnv, bits: u64, out_class: @mutabl
             exp == 2047 -> FP_CLASS_NAN,
             _ -> FP_CLASS_NORMAL
         };
-        out_class = cls;
+        $out_class = cls;
         CHK_HOST_OK
     }
 }
 
 public machine host_f64_fma(env: @PsiHostEnv, a_bits: u64, b_bits: u64, c_bits: u64, out_bits: @mutable u64) -> u8 terminates? {
-    out_bits = 0;
+    $out_bits = 0;
     transition host_has_cap(env, HOST_CAP_NUMERIC) {
-        true -> { out_bits = |psi|::ieee_f64_fma(a_bits, b_bits, c_bits); CHK_HOST_OK },
+        true -> { $out_bits = |psi|::ieee_f64_fma(a_bits, b_bits, c_bits); CHK_HOST_OK },
         _ -> CHK_HOST_DENIED
     }
 }
 
 public machine host_f32_fma(env: @PsiHostEnv, a_bits: u32, b_bits: u32, c_bits: u32, out_bits: @mutable u32) -> u8 terminates? {
-    out_bits = 0;
+    $out_bits = 0;
     transition host_has_cap(env, HOST_CAP_NUMERIC) {
         true -> {
             let a64: u64 = |psi|::ieee_f32_to_f64(a_bits as u64);
@@ -714,7 +714,7 @@ public machine host_f32_fma(env: @PsiHostEnv, a_bits: u32, b_bits: u32, c_bits: 
             let c64: u64 = |psi|::ieee_f32_to_f64(c_bits as u64);
             let r64: u64 = |psi|::ieee_f64_fma(a64, b64, c64);
             let r32: u64 = |psi|::ieee_f64_to_f32(r64) & 4294967295u64;
-            out_bits = r32 as u32;
+            $out_bits = r32 as u32;
             CHK_HOST_OK
         },
         _ -> CHK_HOST_DENIED
@@ -786,9 +786,9 @@ machine dispatch_host_svc_call(
     out_exited: @mutable bool,
     out_exit_code: @mutable u64
 ) -> u8 terminates? {
-    out_rval = 0;
-    out_exited = false;
-    out_exit_code = 0;
+    $out_rval = 0;
+    $out_exited = false;
+    $out_exit_code = 0;
     let a0: u64 = |psi|::psi_host_read_arg(m, st, f, oidx, 0);
     let a1: u64 = |psi|::psi_host_read_arg(m, st, f, oidx, 1);
     let a2: u64 = |psi|::psi_host_read_arg(m, st, f, oidx, 2);
@@ -819,7 +819,7 @@ machine dispatch_host_svc_call(
     machine svc_write_console(
         st: @|psi|::PsiExecState, env: @mutable PsiHostEnv, addr: u64, len: u64, is_err: bool, out_rval: @mutable u64
     ) -> u8 terminates? {
-        let mutable tmp: [u8; 256];
+        mutable tmp: [u8; 256];
         let eff_len: u64 = match len <= 256 { true -> len, _ -> 256 };
         let got: u64 = |psi|::psi_read_exec_mem(st, addr, eff_len, @mutable tmp[..]);
         transition got <= 256 && got == eff_len {
@@ -831,7 +831,7 @@ machine dispatch_host_svc_call(
                 true -> host_console_write_stderr(env, slice),
                 _ -> host_console_write_stdout(env, slice)
             };
-            match rc == CHK_HOST_OK { true -> { out_rval = slice.length; }, _ -> {} };
+            match rc == CHK_HOST_OK { true -> { $out_rval = slice.length; }, _ -> {} };
             rc
         }
     }
@@ -839,14 +839,14 @@ machine dispatch_host_svc_call(
     machine svc_read_stdin(
         st: @mutable |psi|::PsiExecState, env: @mutable PsiHostEnv, addr: u64, max_n: u64, out_rval: @mutable u64
     ) -> u8 terminates? {
-        let mutable tmp: [u8; 256];
+        mutable tmp: [u8; 256];
         let cap: u64 = match max_n <= 256 { true -> max_n, _ -> 256 };
-        let mutable got: u64 = 0;
+        mutable got: u64 = 0;
         let rc: u8 = host_console_read_stdin(env, @mutable tmp[..], cap, @mutable got);
         transition rc == CHK_HOST_OK && got <= 256 {
             true -> {
                 let wrote: u64 = |psi|::psi_write_exec_mem(st, addr, @tmp[0..got], got);
-                out_rval = wrote;
+                $out_rval = wrote;
                 match wrote == got { true -> CHK_HOST_OK, _ -> CHK_HOST_LIMIT }
             },
             _ -> rc
@@ -857,8 +857,8 @@ machine dispatch_host_svc_call(
         st: @mutable |psi|::PsiExecState, env: @PsiHostEnv,
         ka: u64, kl: u64, da: u64, dl: u64, out_rval: @mutable u64
     ) -> u8 terminates? {
-        let mutable kbuf: [u8; 128];
-        let mutable vbuf: [u8; 256];
+        mutable kbuf: [u8; 128];
+        mutable vbuf: [u8; 256];
         transition kl <= 128 && dl <= 256 {
             true -> do_get(st, env, ka, kl, da, dl, @mutable kbuf, @mutable vbuf, out_rval),
             _ -> CHK_HOST_LIMIT
@@ -870,7 +870,7 @@ machine dispatch_host_svc_call(
         ) -> u8
         requires kl <= 128, dl <= 256 terminates? {
             let kgot: u64 = |psi|::psi_read_exec_mem(st, ka, kl, @mutable kbuf[..]);
-            let mutable vlen: u64 = 0;
+            mutable vlen: u64 = 0;
             transition kgot == kl {
                 true -> {
                     let rc: u8 = host_env_get(env, @kbuf[0..kl], @mutable vbuf[..], @mutable vlen);
@@ -879,13 +879,13 @@ machine dispatch_host_svc_call(
                             match vlen <= dl && vlen <= 256 {
                                 true -> {
                                     let w: u64 = |psi|::psi_write_exec_mem(st, da, @vbuf[0..vlen], vlen);
-                                    out_rval = w;
+                                    $out_rval = w;
                                     match w == vlen { true -> CHK_HOST_OK, _ -> CHK_HOST_LIMIT }
                                 },
                                 _ -> CHK_HOST_LIMIT
                             }
                         },
-                        219 -> { out_rval = 0; CHK_HOST_OK },
+                        219 -> { $out_rval = 0; CHK_HOST_OK },
                         _ -> rc
                     }
                 },
@@ -898,8 +898,8 @@ machine dispatch_host_svc_call(
         st: @mutable |psi|::PsiExecState, env: @PsiHostEnv,
         pa: u64, pl: u64, da: u64, dl: u64, out_rval: @mutable u64
     ) -> u8 terminates? {
-        let mutable pbuf: [u8; 256];
-        let mutable dbuf: [u8; 256];
+        mutable pbuf: [u8; 256];
+        mutable dbuf: [u8; 256];
         transition pl <= 256 && dl <= 256 {
             true -> do_rd(st, env, pa, pl, da, dl, @mutable pbuf, @mutable dbuf, out_rval),
             _ -> CHK_HOST_LIMIT
@@ -911,14 +911,14 @@ machine dispatch_host_svc_call(
         ) -> u8
         requires pl <= 256, dl <= 256 terminates? {
             let pgot: u64 = |psi|::psi_read_exec_mem(st, pa, pl, @mutable pbuf[..]);
-            let mutable dlen: u64 = 0;
+            mutable dlen: u64 = 0;
             transition pgot == pl {
                 true -> {
                     let rc: u8 = host_vfs_read(env, @pbuf[0..pl], @mutable dbuf[..], @mutable dlen);
                     match rc == CHK_HOST_OK && dlen <= dl && dlen <= 256 {
                         true -> {
                             let w: u64 = |psi|::psi_write_exec_mem(st, da, @dbuf[0..dlen], dlen);
-                            out_rval = w;
+                            $out_rval = w;
                             match w == dlen { true -> CHK_HOST_OK, _ -> CHK_HOST_LIMIT }
                         },
                         _ -> match rc == CHK_HOST_OK { true -> CHK_HOST_LIMIT, _ -> rc }
@@ -933,8 +933,8 @@ machine dispatch_host_svc_call(
         st: @|psi|::PsiExecState, env: @mutable PsiHostEnv,
         pa: u64, pl: u64, da: u64, dl: u64, out_rval: @mutable u64
     ) -> u8 terminates? {
-        let mutable pbuf: [u8; 256];
-        let mutable dbuf: [u8; 256];
+        mutable pbuf: [u8; 256];
+        mutable dbuf: [u8; 256];
         transition pl <= 256 && dl <= 256 {
             true -> do_wr(st, env, pa, pl, da, dl, @mutable pbuf, @mutable dbuf, out_rval),
             _ -> CHK_HOST_LIMIT
@@ -950,7 +950,7 @@ machine dispatch_host_svc_call(
             transition pgot == pl && dgot == dl {
                 true -> {
                     let rc: u8 = host_vfs_write(env, @pbuf[0..pl], @dbuf[0..dl]);
-                    match rc == CHK_HOST_OK { true -> { out_rval = dl; }, _ -> {} };
+                    match rc == CHK_HOST_OK { true -> { $out_rval = dl; }, _ -> {} };
                     rc
                 },
                 _ -> CHK_HOST_LIMIT
@@ -959,23 +959,23 @@ machine dispatch_host_svc_call(
     }
 
     machine svc_f32_classify(env: @PsiHostEnv, bits: u32, out_rval: @mutable u64) -> u8 terminates? {
-        let mutable cls: u8 = 0;
+        mutable cls: u8 = 0;
         let rc: u8 = host_f32_classify(env, bits, @mutable cls);
-        out_rval = cls as u64;
+        $out_rval = cls as u64;
         rc
     }
 
     machine svc_f64_classify(env: @PsiHostEnv, bits: u64, out_rval: @mutable u64) -> u8 terminates? {
-        let mutable cls: u8 = 0;
+        mutable cls: u8 = 0;
         let rc: u8 = host_f64_classify(env, bits, @mutable cls);
-        out_rval = cls as u64;
+        $out_rval = cls as u64;
         rc
     }
 
     machine svc_f32_fma(env: @PsiHostEnv, a: u32, b: u32, c: u32, out_rval: @mutable u64) -> u8 terminates? {
-        let mutable r: u32 = 0;
+        mutable r: u32 = 0;
         let rc: u8 = host_f32_fma(env, a, b, c, @mutable r);
-        out_rval = r as u64;
+        $out_rval = r as u64;
         rc
     }
 
@@ -984,7 +984,7 @@ machine dispatch_host_svc_call(
     ) -> u8 terminates? {
         let rc: u8 = host_process_exit(env, code);
         match rc == CHK_HOST_OK {
-            true -> { out_exited = true; out_exit_code = code; },
+            true -> { $out_exited = true; $out_exit_code = code; },
             _ -> {}
         };
         rc
@@ -992,7 +992,7 @@ machine dispatch_host_svc_call(
 }
 
 // Run a decoded `PsiModule` with full live host service bridging (`HOST_SVC_*`),
-// optional `--entry-ram` seeding into both `PsiMemArena` and `PsiExecState`, and
+// optional embedder-supplied RAM seeding into both `PsiMemArena` and `PsiExecState`, and
 // capability-checked console/clock/env/vfs/alloc/numeric/exit callbacks.
 public machine psi_run_module_with_host(
     m: @|psi|::PsiModule,
@@ -1001,7 +1001,7 @@ public machine psi_run_module_with_host(
     mem: @mutable |pmem|::PsiMemArena,
     env: @mutable PsiHostEnv
 ) -> PsiHostRunResult terminates? {
-    let mutable ram_slot: u64 = 0;
+    mutable ram_slot: u64 = 0;
     let ram_rc: u8 = match cfg.has_entry_ram {
         true -> |pmem|::psi_mem_seed_entry_ram(mem, cfg.entry_ram_size, cfg.entry_ram_pos, cfg.entry_ram_val, @mutable ram_slot),
         _ -> CHK_HOST_OK
@@ -1079,9 +1079,9 @@ public machine psi_run_module_with_host(
         mem: @mutable |pmem|::PsiMemArena,
         env: @mutable PsiHostEnv
     ) -> PsiHostRunResult terminates? {
-        let mutable rval: u64 = 0;
-        let mutable exited: bool = false;
-        let mutable exit_code: u64 = 0;
+        mutable rval: u64 = 0;
+        mutable exited: bool = false;
+        mutable exit_code: u64 = 0;
         let rc: u8 = dispatch_host_svc_call(m, st, mem, env, f, oidx, cid, @mutable rval, @mutable exited, @mutable exit_code);
         let next_hc: u64 = match host_calls < 1000000000 { true -> host_calls + 1, _ -> host_calls };
         transition {
@@ -1123,7 +1123,7 @@ machine htsv_append(dst: @mutable [u8; 2048], len: @mutable u64, s: @[u8]) termi
     requires base <= 2048, s.length <= 2048 - base terminates? {
         transition i < s.length {
             true -> step(dst, base, s, i, len),
-            _ -> { len = base + s.length; }
+            _ -> { $len = base + s.length; }
         }
     }
     machine step(dst: @mutable [u8; 2048], base: u64, s: @[u8], i: u64, len: @mutable u64)
@@ -1134,7 +1134,7 @@ machine htsv_append(dst: @mutable [u8; 2048], len: @mutable u64, s: @[u8]) termi
 }
 
 machine htsv_append_u64(dst: @mutable [u8; 2048], len: @mutable u64, val: u64) terminates? {
-    let mutable tmp: [u8; 20];
+    mutable tmp: [u8; 20];
     let cnt: u64 = fill_rev(@mutable tmp, val, 0);
     emit_rev(dst, len, @tmp, cnt);
     machine fill_rev(tmp: @mutable [u8; 20], v: u64, k: u64) -> u64
@@ -1167,7 +1167,7 @@ machine htsv_append_u64(dst: @mutable [u8; 2048], len: @mutable u64, val: u64) t
     requires idx < 20 terminates? {
         let p: u64 = $len;
         match p < 2048 {
-            true -> { dst[p] = tmp[idx]; len = p + 1; },
+            true -> { dst[p] = tmp[idx]; $len = p + 1; },
             _ -> {}
         };
         transition { _ -> emit_rev(dst, len, tmp, idx) }
@@ -1175,7 +1175,7 @@ machine htsv_append_u64(dst: @mutable [u8; 2048], len: @mutable u64, val: u64) t
 }
 
 // Execute `m` across newline-delimited cases from `inputs_raw` (empty => 1 default case),
-// seeding each line into stdin, bridging all host services + `--entry-ram`, and emitting
+// seeding each line into stdin, bridging host services, and emitting
 // `results.tsv` (`case\texit\tsteps\thost_calls\tstdout_len\n`) and
 // `termination.tsv` (`case\tstatus\thost_err\n`). Returns 0 if all cases succeeded, 1 otherwise.
 public machine psi_host_run_batch_inputs(

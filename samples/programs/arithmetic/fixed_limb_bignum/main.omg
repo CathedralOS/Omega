@@ -295,7 +295,7 @@ requires
 
 // Render an 8-limb bignum into a 40-byte ASCII decimal buffer via repeated divmod by 10.
 machine bignum_render_decimal(value: @Bignum, digits: @mutable [u8; 40]) terminates? {
-    let mutable work: Bignum = Bignum {
+    mutable work: Bignum = Bignum {
         limbs: [
             (0u32 as u32 + |numeric_policy|::Wrapping),
             (0u32 as u32 + |numeric_policy|::Wrapping),
@@ -307,7 +307,7 @@ machine bignum_render_decimal(value: @Bignum, digits: @mutable [u8; 40]) termina
             (0u32 as u32 + |numeric_policy|::Wrapping)
         ]
     };
-    let mutable next_work: Bignum = Bignum {
+    mutable next_work: Bignum = Bignum {
         limbs: [
             (0u32 as u32 + |numeric_policy|::Wrapping),
             (0u32 as u32 + |numeric_policy|::Wrapping),
@@ -505,6 +505,6 @@ machine main(main: @mutable Main) terminates? reaches |process_exit|::ProcessExi
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     main(@mutable entry_storage);
 }

@@ -21,7 +21,7 @@ pub(super) struct RegionUse {
     pub(super) region: LifetimeParameterIdentity,
 }
 
-fn operand_regions(
+pub(super) fn operand_regions(
     program: &TypedTrees,
     reference: TypeReferenceHandle,
     supplier: SymbolHandle,

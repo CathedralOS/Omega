@@ -19,7 +19,7 @@ public data WordPlacement = Word in Word::Placed;
 public WordLayout satisfies |layout|::FixedLayout<Word> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
     reaches none {
-        let mutable entries: [|layout|::FieldEntry; 64];
+        mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 24 } };
         entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 0 } };
         entries[2] = |layout|::FieldEntry { key: schema.fields[2].key, representation: |layout|::FieldPlan::At { offset: 16 } };
@@ -30,7 +30,7 @@ public WordLayout satisfies |layout|::FixedLayout<Word> {
 public WordAccess satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
     reaches none {
-        let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         |access|::observe(@mutable plan, |reflect|::field(Word::prefix),
             |layout|::FieldAccess::Stable { read: true, take: true, write: true, swap: false, exposure: |layout|::Exposure::Exported });
         |access|::observe(@mutable plan, |reflect|::field(Word::value),
@@ -46,7 +46,7 @@ MemorySupply satisfies |layout|::ResourceProfileSupply<TestMemory> {
     reaches none
     {
         let services: [u64; 32];
-        let mutable regions: [|layout|::ResourceRegion; 32];
+        mutable regions: [|layout|::ResourceRegion; 32];
         regions[0] = |layout|::ResourceRegion {
             range: |layout|::RelativeRange { offset: 0, length: storage.length },
             peer: |layout|::PeerWritability::Exclusive,
@@ -130,7 +130,7 @@ crashes? Trap {
     machine extract(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<WordPlacement, Word>)
         -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
     crashes? Trap {
-        let mutable retained: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<WordPlacement, Word> = storage;
+        mutable retained: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<WordPlacement, Word> = storage;
         let view: @mutable WordStorage in Word::Placed =
             |access|::view_resident_mut::<WordPlacement, Word, WordStorage in Word::Placed>(@mutable retained);
         let removed_prefix: u64 = |layout|::take::<|layout|::Accessor<u64>, u64>(@mutable view.prefix);

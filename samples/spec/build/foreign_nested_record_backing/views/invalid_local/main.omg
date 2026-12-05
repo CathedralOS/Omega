@@ -42,14 +42,14 @@ data Main {}
 machine observed_gap(value: u64 in ResidentValue) -> u64 { 2147483647 - (value as -ResidentValue) }
 machine run_main(main: @mutable Main) reaches Writer crashes? Trap {
     let capacity: Capacity in Capacity::Available = Writer::acquire() as +Capacity::Available;
-    let mutable cells: [Cell in Cell::Issued; 3] = [mint_cell(305419896u64 as +ResidentValue), mint_cell(37u64 as +ResidentValue), mint_cell(1515863100u64 as +ResidentValue)];
+    mutable cells: [Cell in Cell::Issued; 3] = [mint_cell(305419896u64 as +ResidentValue), mint_cell(37u64 as +ResidentValue), mint_cell(1515863100u64 as +ResidentValue)];
     let original: u64 = cells[1].value as -ResidentValue;
-    let mutable fresh: Buffer = Buffer { marker: 91, cells: @mutable cells };
+    mutable fresh: Buffer = Buffer { marker: 91, cells: @mutable cells };
     Writer::adopt(@mutable fresh);
-    let mutable buffer: Buffer in Buffer::Owned = fresh as +Buffer::Owned;
+    mutable buffer: Buffer in Buffer::Owned = fresh as +Buffer::Owned;
     let pending: Pending = Writer::register(capacity, @mutable buffer);
     let forbidden: u64 = buffer.cells[1].value as -ResidentValue;
-    let mutable observed: u64 = 0;
+    mutable observed: u64 = 0;
     let returned: Capacity in Capacity::Available = Writer::complete(pending as +Pending::Retained, @mutable observed) as +Capacity::Available;
     Writer::release(returned);
     let issued_value: u64 = observe_cell(@buffer.cells[1]);
@@ -70,6 +70,6 @@ machine run_main(main: @mutable Main) reaches Writer crashes? Trap {
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches Writer crashes? Trap {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     run_main(@mutable entry_storage);
 }

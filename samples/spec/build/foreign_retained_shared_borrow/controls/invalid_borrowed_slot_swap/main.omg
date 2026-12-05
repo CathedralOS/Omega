@@ -39,20 +39,20 @@ machine swap_pending<'a>(main: @mutable Main<'a>) {
 machine main() reaches Reader crashes? Trap {
     let first_capacity: Capacity in Capacity::Available = Reader::acquire() as +Capacity::Available;
     let second_capacity: Capacity in Capacity::Available = Reader::acquire() as +Capacity::Available;
-    let mutable first_buffer: Buffer in Buffer::Owned = Buffer { value: 37 } as +Buffer::Owned;
-    let mutable second_buffer: Buffer in Buffer::Owned = Buffer { value: 91 } as +Buffer::Owned;
+    mutable first_buffer: Buffer in Buffer::Owned = Buffer { value: 37 } as +Buffer::Owned;
+    mutable second_buffer: Buffer in Buffer::Owned = Buffer { value: 91 } as +Buffer::Owned;
     let first: Pending in Pending::Retained = Reader::register(first_capacity, @first_buffer) as +Pending::Retained;
     let second: Pending in Pending::Retained = Reader::register(second_capacity, @second_buffer) as +Pending::Retained;
-    let mutable state: Main = Main { stored: first, other: second };
+    mutable state: Main = Main { stored: first, other: second };
     swap_pending(@mutable state);
     let current: Pending in Pending::Retained = state.stored;
-    let mutable observed_second: u64 = 0;
+    mutable observed_second: u64 = 0;
     let second_returned: Capacity in Capacity::Available = Reader::complete(current, @mutable observed_second) as +Capacity::Available;
     Reader::release(second_returned);
     second_buffer.value = 99;
     first_buffer.value = 99;
     let remaining: Pending in Pending::Retained = state.other;
-    let mutable observed_first: u64 = 0;
+    mutable observed_first: u64 = 0;
     let first_returned: Capacity in Capacity::Available = Reader::complete(remaining, @mutable observed_first) as +Capacity::Available;
     Reader::release(first_returned);
     let first_value: u64 = first_buffer.value;

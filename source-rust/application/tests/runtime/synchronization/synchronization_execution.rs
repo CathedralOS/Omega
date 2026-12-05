@@ -148,13 +148,13 @@ terminates? blocks? crashes? Abort crashes? Trap {
 }
 
 public machine main() terminates? blocks? crashes? Abort crashes? Trap {
-    let mutable sh: Shared;
+    mutable sh: Shared;
     sh.lock.word.store(0, Publish);
     sh.req.ready.store(0, Publish);
     sh.rep.ready.store(0, Publish);
     sh.counter.store(0, Publish);
-    let mutable s1: [u8; 65536];
-    let mutable s2: [u8; 65536];
+    mutable s1: [u8; 65536];
+    mutable s2: [u8; 65536];
     let sum: u8 = blocks? run_pair(@sh, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
     let total: u32 = sh.counter.load(Receive);
     transition sum == 3u8 && total == 30u32 {
@@ -296,11 +296,11 @@ terminates? blocks? crashes? Abort crashes? Trap {
 }
 
 public machine main() terminates? blocks? crashes? Abort crashes? Trap {
-    let mutable pair: Pair;
+    mutable pair: Pair;
     pair.first.word.store(0, Publish);
     pair.second.word.store(0, Publish);
-    let mutable s1: [u8; 65536];
-    let mutable s2: [u8; 65536];
+    mutable s1: [u8; 65536];
+    mutable s2: [u8; 65536];
     let _: u8 = blocks? run_pair(@pair, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
 }
 "#;
@@ -364,8 +364,8 @@ machine sequential_reacquire<'s>(lock: @'s Lock, counter: @'s Counter) terminate
 }
 
 public machine main() terminates? crashes? Trap {
-    let mutable lock: Lock;
-    let mutable counter: Counter;
+    mutable lock: Lock;
+    mutable counter: Counter;
     lock.word.store(0, Publish);
     counter.word.store(0, Publish);
     sequential_reacquire(@lock, @counter);

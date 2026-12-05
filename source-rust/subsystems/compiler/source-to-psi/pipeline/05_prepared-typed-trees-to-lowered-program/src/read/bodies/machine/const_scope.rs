@@ -107,7 +107,11 @@ impl<'t> Program<'t> {
             .iter()
             .filter_map(|parameter| match parameter.kind {
                 TypeParameterKind::Const { type_reference }
-                | TypeParameterKind::Value { type_reference } => {
+                | TypeParameterKind::Value { type_reference }
+                    if typed
+                        .static_record_schema(type_reference, requirement.symbol)
+                        .is_none() =>
+                {
                     Some((parameter.symbol, type_reference))
                 }
                 _ => None,

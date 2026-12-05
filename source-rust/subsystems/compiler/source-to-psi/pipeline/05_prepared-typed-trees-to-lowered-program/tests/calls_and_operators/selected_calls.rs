@@ -507,8 +507,8 @@ data File { value: u8; }
 data Socket { other: u8; value: u8; }
 data Handle<'a, some State> { state: @'a mutable State; }
 machine main() {
-    let mutable file: File = File { value: 17u8 };
-    let mutable socket: Socket = Socket { other: 0u8, value: 42u8 };
+    mutable file: File = File { value: 17u8 };
+    mutable socket: Socket = Socket { other: 0u8, value: 42u8 };
     let handles: [Handle; 2] = [
         Handle { state: @mutable file }, Handle { state: @mutable socket }
     ];
@@ -551,9 +551,9 @@ machine read_file(state: @mutable File) -> u8 reaches none { state.byte }
 machine read_socket(state: @mutable Socket) -> u8 reaches none { state.byte }
 machine read(reader: @mutable Reader) -> u8 { (reader.read)(reader.state) }
 machine main() -> bool {
-    let mutable file: File = File { byte: 17u8 };
-    let mutable socket: Socket = Socket { unused: 0u8, byte: 42u8 };
-    let mutable readers: [Reader; 2] = [
+    mutable file: File = File { byte: 17u8 };
+    mutable socket: Socket = Socket { unused: 0u8, byte: 42u8 };
+    mutable readers: [Reader; 2] = [
         Reader { state: @mutable file, read: read_file },
         Reader { state: @mutable socket, read: read_socket }
     ];
@@ -620,8 +620,8 @@ machine main() -> bool {
         )
         .replacen("{ state.byte }", "{ $state }", 1)
         .replace(
-            "let mutable file: File = File { byte: 17u8 };",
-            "let mutable file: u8 = 17u8;",
+            "mutable file: File = File { byte: 17u8 };",
+            "mutable file: u8 = 17u8;",
         );
     Program::of(&mixed).judged(|_| ()).accepted();
 
@@ -637,7 +637,7 @@ machine main() -> bool {
         );
     let disjoint = overlapping.replace(
         "overwrite(@mutable file);",
-        "let mutable unrelated: File = File { byte: 9u8 }; overwrite(@mutable unrelated);",
+        "mutable unrelated: File = File { byte: 9u8 }; overwrite(@mutable unrelated);",
     );
     Program::of(&disjoint).judged(|_| ()).accepted();
     match Program::of(&overlapping).judged(|_| ()) {
@@ -761,7 +761,7 @@ data Pair<'a, some S> { first: @'a S; second: @'a S; }
 machine main() {
     let a: File = File { value: 11u8 };
     let b: File = File { value: 42u8 };
-    let mutable pair: Pair = Pair { first: @a, second: @b };
+    mutable pair: Pair = Pair { first: @a, second: @b };
     update(@mutable pair);
 }
 machine update(p: @mutable Pair) { p.first = p.second; }";
@@ -772,7 +772,7 @@ data Reader<'a, some S> { state: @'a S; read: Read<S>; fallback: Read<S>; }
 
 machine main() crashes? Trap {
     let file: File = File { byte: 42u8 };
-    let mutable reader: Reader = Reader { state: @file, read: old, fallback: read_file };
+    mutable reader: Reader = Reader { state: @file, read: old, fallback: read_file };
     update(@mutable reader);
     transition observe(reader) == 42u8 { true -> done(), false -> wrong() }
     machine done() {}

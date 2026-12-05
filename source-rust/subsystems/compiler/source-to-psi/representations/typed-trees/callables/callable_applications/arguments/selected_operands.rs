@@ -339,6 +339,27 @@ impl CallableApplication {
                     .ok_or("qualified scalar integer could not be materialized in its carrier")?;
                 return Ok(program.expression_table.insert(node));
             }
+            // Substituting an anonymous argument for a const binder keeps
+            // arithmetic on that value in the binder's declared type.
+            let literal = if literal.landing().is_none()
+                && program.contains_type_reference(carrier)
+                && let Some(landed_type) = program
+                    .primitive_type_reference(carrier)
+                    .and_then(|primitive| primitive.computational_integer())
+            {
+                if !literal
+                    .value_bignum()
+                    .is_some_and(|value| landed_type.admits(&value))
+                {
+                    return Err("a static integer is outside its declared carrier");
+                }
+                literal.with_landing(numeric_literals::IntegerLanding {
+                    landed_type,
+                    domain: program.type_reference_table.arithmetic_domain(carrier),
+                })
+            } else {
+                literal
+            };
             return Ok(program
                 .expression_table
                 .insert(expression::ExpressionNode::Integer(literal)));

@@ -21,9 +21,11 @@ impl Program<'_> {
             && !path.static_application.is_valid()
             && !path.reserved_result_of.is_valid()
             && table.name_path_members(path.members).len() == 1
-            && let Some(actual) = self.proposition_argument(path.symbol)
+            && let Some((position, actual)) = self.proposition_argument(path.symbol)
         {
-            return self.clause_term(id, scope, actual, usage);
+            return self.in_argument_scope(scope, position, |program, scope| {
+                program.clause_term(id, scope, actual, usage)
+            });
         }
 
         // A constructed term forms every declared field under the callee's
@@ -1492,6 +1494,19 @@ impl Program<'_> {
                 .applied_definition(id, scope, call)
                 .map(ClauseTerm::from_type);
         }
+        if matches!(usage, ClauseUse::ProofRelevantType | ClauseUse::Proposition)
+            && let ExpressionNode::Name(name) = table.expression(expression)
+            && name.static_application.is_valid()
+            && typed.symbols.fixed_core_declaration_for_symbol(name.symbol)
+                == Some(symbols::FixedCoreDeclaration::Box)
+        {
+            let member = table
+                .static_member(name.static_application)
+                .ok_or_else(|| unavailable("foundation type without its member"))?;
+            return self
+                .foundation_type_clause(id, scope, member)
+                .map(ClauseTerm::Proposition);
+        }
         if matches!(usage, ClauseUse::ProofRelevantType) {
             if let ExpressionNode::Call(call) = table.expression(expression)
                 && typed
@@ -2528,10 +2543,32 @@ impl Program<'_> {
                 // A field of data that has storage is the input's value at
                 // that field path; the checker projects it from the record.
                 (ExpressionNode::Member(_), Some(expected)) if !self.mathematical => {
-                    let (root, path, ty) =
-                        self.projected(id, scope, expression)?.ok_or_else(|| {
+                    let (root, mut path, mut ty) = self
+                        .read_projection(id, scope, expression, None)?
+                        .ok_or_else(|| {
                             unavailable("Identity operand has no term at its written carrier")
                         })?;
+                    // A field holding a shared reference, passed to a
+                    // borrowed formal, is its referent, as a borrowed formal
+                    // named bare is: the shared loan keeps the referent fixed.
+                    if ty != expected
+                        && let ValueType::Record(_, _, regions) = ty
+                        && let Some(record) = self.opened(id, Some(ty), Access::Read)?
+                        && matches!(
+                            self.data_type(id, record.record())?.shape,
+                            crate::StorageShape::Reference {
+                                access: terminal_psi::StructuralAccess::SharedBorrow,
+                                ..
+                            }
+                        )
+                    {
+                        let (referent, inner) =
+                            self.through_shared_referent(id, &mut path, record, regions)?;
+                        ty = ValueType::Record(referent.record(), Qualification::NONE, inner);
+                    }
+                    let path = crate::read::contracts::static_read_path(&path).ok_or_else(|| {
+                        unavailable("dynamic selection used as a static structural subject")
+                    })?;
                     if ty != expected {
                         return Err(unavailable(
                             "Identity operand differs from the written carrier",

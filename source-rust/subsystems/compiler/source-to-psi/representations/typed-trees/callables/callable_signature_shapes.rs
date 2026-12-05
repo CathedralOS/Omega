@@ -772,7 +772,17 @@ impl crate::source_state::TypedTrees {
                         };
                         selected_lifetime_binders.push((formal, index));
                     }
-                    let same = identity(&actual, frame.argument_owner, &actual_lifetime_binders)?
+                    // A record forwarded through a generic machine keeps the
+                    // lifetimes of the caller that wrote it (`Write<'value>` in
+                    // `first`, reaching `observe` through `agree`), and the
+                    // region map names that caller's regions.
+                    let written_owner = self.type_reference_table.operand_lifetime_owner(reference);
+                    let actual_supplier = if written_owner.is_valid() {
+                        written_owner
+                    } else {
+                        frame.argument_owner
+                    };
+                    let same = identity(&actual, actual_supplier, &actual_lifetime_binders)?
                         == identity(selected, selected_supplier, &selected_lifetime_binders)?;
                     (schema, same)
                 } else {
@@ -1416,10 +1426,12 @@ mod invocation_lifetime_tests {
         });
         program.push_machine(Machine {
             symbol: source,
+            lifetime_parameters: vec![Identifier::from("unused")],
             ..Default::default()
         });
         let mut caller = Machine {
             symbol: caller,
+            lifetime_parameters: vec![Identifier::from("unused")],
             ..Default::default()
         };
         program.push_machine(caller.clone());
@@ -1438,10 +1450,10 @@ mod invocation_lifetime_tests {
                 &mut caller,
             )
             .unwrap();
-        assert_eq!(caller.lifetime_parameters.len(), 1);
+        assert_eq!(caller.lifetime_parameters.len(), 2);
         let expected = [Region {
             declaration: caller.symbol,
-            ordinal: 0,
+            ordinal: 1,
         }];
         for reference in [inputs[0], result] {
             assert_eq!(
@@ -1454,7 +1466,7 @@ mod invocation_lifetime_tests {
             else {
                 panic!("closed nominal input")
             };
-            assert_eq!(lifetime_arguments, &caller.lifetime_parameters);
+            assert_eq!(lifetime_arguments, &caller.lifetime_parameters[1..]);
         }
         program
             .type_reference_table
@@ -1691,6 +1703,25 @@ mod callback_signature_tests {
                 .check(&[first, first], &[elided, elided], (first, elided), &[])
                 .is_err(),
             "ambiguous output elision must not select the first input"
+        );
+    }
+
+    #[test]
+    fn an_unused_binder_does_not_change_an_elided_callback_result() {
+        let mut fixture = Fixture::new(&["unused", "source"]);
+        let required = fixture.reference(Some("first"));
+        let supplied = fixture.reference(Some("source"));
+        let elided = fixture.reference(None);
+        assert!(
+            fixture
+                .check(
+                    &[required, required],
+                    &[supplied, supplied],
+                    (required, elided),
+                    &[]
+                )
+                .unwrap()
+                .is_empty()
         );
     }
 

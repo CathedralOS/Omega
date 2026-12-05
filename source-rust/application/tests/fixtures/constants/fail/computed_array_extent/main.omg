@@ -6,7 +6,7 @@ machine extent() -> u64 { 3u64 }
 machine second(values: @[u8; 2]) -> u8 { values[1u64] }
 
 machine main() crashes? Trap {
-    let mutable values: [u8; N];
+    mutable values: [u8; N];
     values[0u64] = 7u8;
     values[1u64] = 9u8;
     let last: u8 = second(@values);

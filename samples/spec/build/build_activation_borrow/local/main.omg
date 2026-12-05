@@ -18,12 +18,12 @@ machine apply(carrier: @mutable Carrier) -> bool {
 }
 machine journey(left: @mutable Cell, right: @mutable Cell, first: bool) -> bool {
     let chosen: Carrier = selected(left, right, first);
-    let mutable carrier: Carrier = chosen;
+    mutable carrier: Carrier = chosen;
     apply(@mutable carrier)
 }
 machine main() crashes? Trap {
-    let mutable left: Cell = Cell { before: 11, value: 5, after: 17 };
-    let mutable right: Cell = Cell { before: 23, value: 9, after: 29 };
+    mutable left: Cell = Cell { before: 11, value: 5, after: 17 };
+    mutable right: Cell = Cell { before: 23, value: 9, after: 29 };
     let first: bool = journey(@mutable left, @mutable right, true);
     let first_correct: bool = first && left.value == 73 && right.value == 9
         && left.before == 11 && left.after == 17 && right.before == 23 && right.after == 29;

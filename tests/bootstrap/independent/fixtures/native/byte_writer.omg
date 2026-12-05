@@ -1,5 +1,5 @@
 machine main() -> u8 {
-    let mutable out: OutputBuffer;
+    mutable out: OutputBuffer;
     out.ok = true;
     out.len = 65535;
     let wrote: bool = push_u8(@mutable out, 173);

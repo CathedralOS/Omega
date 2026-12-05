@@ -61,7 +61,7 @@ machine linux_x86_64_entry_plan(signature: |abi|::BoundarySignature) -> |abi|::B
     }
 
     machine build_physical() -> |abi|::BoundaryPlanResult {
-        let mutable output: |abi|::BoundaryEntryPlan;
+        mutable output: |abi|::BoundaryEntryPlan;
         output.call.parameter_count = 1;
         // The kernel arrival supplies the initial process-stack image base
         // in rsp; it is an input observation, not a writable argument object.
@@ -106,7 +106,7 @@ machine linux_x86_64_entry_plan(signature: |abi|::BoundarySignature) -> |abi|::B
     }
 
     machine build_semantic() -> |abi|::BoundaryPlanResult {
-        let mutable output: |abi|::BoundaryEntryPlan;
+        mutable output: |abi|::BoundaryEntryPlan;
         output.call.parameter_count = 2;
         // The generated bridge passes the image and initial-storage roots in
         // the first four System V integer registers.
@@ -120,7 +120,7 @@ machine linux_x86_64_entry_plan(signature: |abi|::BoundarySignature) -> |abi|::B
     machine finish(output: |abi|::BoundaryEntryPlan, supervisor: bool)
         -> |abi|::BoundaryPlanResult
     {
-        let mutable plan: |abi|::BoundaryEntryPlan = output;
+        mutable plan: |abi|::BoundaryEntryPlan = output;
         plan.call.stack_alignment = 16;
         transition supervisor {
             true -> finish_supervisor(plan),
@@ -129,7 +129,7 @@ machine linux_x86_64_entry_plan(signature: |abi|::BoundarySignature) -> |abi|::B
     }
 
     machine finish_supervisor(plan: |abi|::BoundaryEntryPlan) -> |abi|::BoundaryPlanResult {
-        let mutable output: |abi|::BoundaryEntryPlan = plan;
+        mutable output: |abi|::BoundaryEntryPlan = plan;
         // The kernel supplies no return continuation; the physical contract
         // completes through exit_group (rax = 231) with status in edi.
         output.call.entry_control = |abi|::EntryControl::SupervisorCall {
@@ -140,13 +140,13 @@ machine linux_x86_64_entry_plan(signature: |abi|::BoundarySignature) -> |abi|::B
     }
 
     machine finish_call(plan: |abi|::BoundaryEntryPlan) -> |abi|::BoundaryPlanResult {
-        let mutable output: |abi|::BoundaryEntryPlan = plan;
+        mutable output: |abi|::BoundaryEntryPlan = plan;
         output.call.entry_control = |abi|::EntryControl::CallReturn;
         transition { _ -> seal(output) }
     }
 
     machine seal(plan: |abi|::BoundaryEntryPlan) -> |abi|::BoundaryPlanResult {
-        let mutable output: |abi|::BoundaryEntryPlan = plan;
+        mutable output: |abi|::BoundaryEntryPlan = plan;
         // System V AMD64 caller-saved banks; the bridge may also observe the
         // incoming stack pointer before switching to its private stack.
         output.call.ordinary_clobbers.register_count = 25;

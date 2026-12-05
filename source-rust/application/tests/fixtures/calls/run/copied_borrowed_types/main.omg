@@ -11,8 +11,8 @@ machine finish<'lender>(value: Loan<'lender>) {
     counter.value = 41;
 }
 machine main() crashes? Trap {
-    let mutable target: Counter = Counter { value: 17 };
-    let mutable neighbor: Counter = Counter { value: 23 };
+    mutable target: Counter = Counter { value: 17 };
+    mutable neighbor: Counter = Counter { value: 23 };
     exercise(@mutable target, @mutable neighbor);
     transition target.value == 41 && neighbor.value == 29 {
         true -> done(),

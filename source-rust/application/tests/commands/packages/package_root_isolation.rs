@@ -280,7 +280,7 @@ use {omega}/build/dependency.omg;
 use {omega}/language/core/process_authority.omg;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "consumer" };
-    let mutable local: DependencyDescription = |dependency|::from_source(Source::Path { location: "dep" });
+    mutable local: DependencyDescription = |dependency|::from_source(Source::Path { location: "dep" });
     |dependency|::with_alias(@mutable local, "kit");
     _ = Build::dependency(builder, local);
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });

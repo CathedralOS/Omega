@@ -10,7 +10,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Fixed six-decimal reporting; bounded input makes all scaled values fit u64.
 // Round magnitude half upward and retain the sign separately.
 machine number(value: f64) reaches |process_authority|::StandardOutput {
-    let mutable bytes: [u8; 21] = "+0000000000000.000000";
+    mutable bytes: [u8; 21] = "+0000000000000.000000";
     transition value < 0.0 {
         true -> negative(@mutable bytes, value),
         _ -> positive(@mutable bytes, value)

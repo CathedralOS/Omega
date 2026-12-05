@@ -414,9 +414,9 @@ public machine main()
 blocks?
 reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
 terminates? {
-    let mutable raw_cmd: [u8; 4096];
+    mutable raw_cmd: [u8; 4096];
     let cmd_len: u64 = |args_svc|::CommandLine::read_command_line(@mutable raw_cmd);
-    let mutable args: |h|::ArgList;
+    mutable args: |h|::ArgList;
     |h|::tokenize_cmdline(@raw_cmd[0..cmd_len], @mutable args);
 
     let p_iters: |h|::ParsedU64 = |h|::parse_arg_u64(@args, 1, 0);
@@ -436,7 +436,7 @@ terminates? {
     blocks?
     reaches |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     terminates? {
-        let mutable st: LexBenchState;
+        mutable st: LexBenchState;
         st.buf_len = 0;
         st.chunk_count = 0;
         let loaded: bool = blocks? load_all_files(args, @mutable st);
@@ -474,7 +474,7 @@ terminates? {
                 let total_bytes: u64 in |numeric_policy|::Saturating = (st.buf_len as + |numeric_policy|::Saturating) * (iters as + |numeric_policy|::Saturating);
                 let work_units: u64 = total_bytes as - |numeric_policy|::Saturating;
                 let checksum: u64 = fp ^ out.run_acc;
-                let mutable tbuf: |h|::TextBuf;
+                mutable tbuf: |h|::TextBuf;
                 |h|::format_lexer_result_line(@mutable tbuf, iters, work_units, out.total_tokens, checksum);
                 |console|::Console::write(@tbuf.bytes[0..tbuf.len]);
                 |h|::format_timing_line(@mutable tbuf, elapsed_ns);

@@ -622,7 +622,6 @@ pub(super) fn has_direct_machine_conformers(
         if edge.external_binding.is_some()
             || edge.external_binding_source_span.is_some()
             || edge.via_expression.is_valid()
-            || edge.alias.is_some()
         {
             return false;
         }
@@ -693,7 +692,6 @@ fn publish_direct_machine_conformers(
                 if edge.external_binding.is_some()
                     || edge.external_binding_source_span.is_some()
                     || edge.via_expression.is_valid()
-                    || edge.alias.is_some()
                 {
                     continue;
                 }

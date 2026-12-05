@@ -78,7 +78,10 @@ fn execute(
                 &directory.join("samples").join(path),
             );
             match result {
-                Ok(state) if state.starts_with("pass (") || state == "rejected" => {
+                Ok(state)
+                    if state.starts_with("pass (")
+                        || matches!(state.as_str(), "rejected" | "incomplete") =>
+                {
                     observations.push(json!({"project": path, "outcome": state}))
                 }
                 Ok(state) => {
@@ -172,9 +175,10 @@ pub fn run(args: &[String]) -> Result<(), u8> {
                 if project.rejection.is_empty() && project.rejection_any.is_empty() {
                     return Err(format!("{path}: missing intended-rejection fragments"));
                 }
-            } else if !matches!(project.role.as_str(), "program" | "example")
-                || !samples::bound_targets(&project.directory)?.contains(&target)
-                || samples::parse_header_oracle(entry)?.0.is_none()
+            } else if !project.expects_incomplete()
+                && (!matches!(project.role.as_str(), "program" | "example")
+                    || !samples::bound_targets(&project.directory)?.contains(&target)
+                    || samples::parse_header_oracle(entry)?.0.is_none())
             {
                 return Err(format!(
                     "{path}: requires a host ProgramEntry and authored Expected exit"

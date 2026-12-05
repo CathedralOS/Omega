@@ -698,17 +698,7 @@ impl TypedTrees {
         );
         let lifetimes = super::signature_lifetime_binders(self, lifetime_owners.iter().copied());
         let invalid = Cell::new(false);
-        let (last_owner, last_count) = *lifetime_owners.last()?;
-        let last_original = self.lifetime_declaration_owner(last_owner);
-        let declared = super::declaration_lifetime_parameters(self, last_original)
-            .map_or(last_count, <[_]>::len)
-            .min(last_count);
-        let outer = lifetimes.len() - last_count;
-        let only = if declared == 1 {
-            outer
-        } else {
-            lifetimes.len()
-        };
+        lifetime_owners.last()?;
         let elision = SignatureElision::inputs(lifetimes.len());
         let context = TypeIdentityContext {
             binders: &binders,
@@ -732,10 +722,7 @@ impl TypedTrees {
             .iter()
             .map(|parameter| declared_type(parameter.type_reference))
             .collect::<Option<Vec<_>>>()?;
-        // Only the callable's own lifetimes participate in output
-        // elision; enclosing lifetimes and specialized type-argument regions
-        // remain distinct from output elision.
-        elision.enter_result(declared, only);
+        elision.enter_result();
         // An omitted result is the signature's Unit result, represented
         // by the zero handle. A nonzero stale handle remains unavailable.
         let result = if result.is_valid() {

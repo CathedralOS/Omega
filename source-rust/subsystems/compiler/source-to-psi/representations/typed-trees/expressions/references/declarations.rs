@@ -65,12 +65,6 @@ pub(super) fn visit_declarations_with_sidecars(
         for parameter in program.proposition_parameters(proposition) {
             visit_type_reference(program, retained, parameter.type_reference);
         }
-        match &proposition.body {
-            crate::source_state::proposition::PropositionBody::Transparent { proposition } => {
-                visit_proposition_formula(program, retained, proposition);
-            }
-            crate::source_state::proposition::PropositionBody::Primitive => {}
-        }
     }
 
     for definition in program.mathematical_definitions() {
@@ -78,6 +72,12 @@ pub(super) fn visit_declarations_with_sidecars(
             continue;
         }
         visit_declaration_dependencies(program, retained, definition.symbol, Some(sidecars));
+        if let Some(application) = &definition.application {
+            visit_symbol(retained, application.template);
+            for &argument in &application.arguments {
+                visit_type_reference(program, retained, argument);
+            }
+        }
         visit_type_parameters(program, retained, definition.binders);
         for parameter in program.mathematical_parameters(definition.parameters) {
             visit_mathematical_type(program, retained, parameter.ty);
@@ -310,21 +310,6 @@ pub(super) fn visit_proposition_application(
         .expression_handles(application.arguments)
     {
         visit_expression(program, retained, *argument);
-    }
-}
-
-pub(super) fn visit_proposition_formula(
-    program: &TypedTrees,
-    retained: &mut impl TypedReferences,
-    formula: &PropositionFormula,
-) {
-    match formula {
-        PropositionFormula::Application(application) => {
-            visit_proposition_application(program, retained, application);
-        }
-        PropositionFormula::BooleanExpression(expression) => {
-            visit_expression(program, retained, *expression);
-        }
     }
 }
 

@@ -4,6 +4,6 @@ machine main(control: @mutable Control) { control.observed = control.reactions[6
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
-    let mutable entry_storage: Control;
+    mutable entry_storage: Control;
     main(@mutable entry_storage);
 }

@@ -42,8 +42,8 @@ const CALLER: &str = r#"use {signals}/main.omg as locks;
 machine main() reaches |locks|::Protect terminates? { work(); }
 
 machine work() reaches |locks|::Protect terminates? {
-    let mutable first: |locks|::Lock;
-    let mutable second: |locks|::Lock;
+    mutable first: |locks|::Lock;
+    mutable second: |locks|::Lock;
     let outer: |locks|::Guard = |locks|::Protect::hold_guard(@first, @first);
     let inner: |locks|::Guard = |locks|::Protect::hold_guard(@second, @second);
     let kept: |locks|::Guard = move outer;

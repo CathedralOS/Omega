@@ -25,7 +25,7 @@ crashes? Abort
 machine entry()
 CEILING
 {
-    let mutable storage: Main;
+    mutable storage: Main;
     main(@mutable storage);
 }
 ";

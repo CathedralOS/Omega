@@ -67,6 +67,16 @@ fn callable_display_signature_formats_specialized_and_plain_callables() {
 fn display_type_formats_primitives_arrays_and_nominals() {
     assert_eq!(display_type("named(name(u64))"), "u64");
     assert_eq!(
+        display_type(
+            "parameter(mutable(yes),const(no),ref-mut(compiler-type(atom(u8)),region(owner(schema),ordinal(0))))"
+        ),
+        "@mutable u8"
+    );
+    assert_eq!(
+        display_type("parameter(mutable(yes),const(no),ref-write(compiler-type(atom(u8))))"),
+        "@write u8"
+    );
+    assert_eq!(
         display_type("ref(array(named(name(u8)),literal(16)))"),
         "@[u8; 16]"
     );

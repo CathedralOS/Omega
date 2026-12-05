@@ -375,21 +375,18 @@ fn file_qualified_calls_and_value_receivers_have_distinct_owners() {
 }
 
 #[test]
-fn file_qualified_call_selects_its_proposition() {
-    let call = resolved_file_call(
-        "proposition holds(a: i32, b: i32) = a == b;",
-        "|kit|::holds",
-    );
-    assert_eq!(call.symbols_kind, SymbolKind::Proposition);
+fn file_qualified_call_selects_its_mathematical_predicate() {
+    let call = resolved_file_call("let holds(a: i32, b: i32): bool = a == b;", "|kit|::holds");
+    assert_eq!(call.symbols_kind, SymbolKind::MathematicalDefinition);
     assert_eq!(call.state_name, "holds");
 }
 
 #[test]
-fn qualified_proposition_name_is_not_a_declaration() {
+fn qualified_predicate_name_is_not_a_declaration() {
     assert!(
         source_is_rejected(
             r#"
-            proposition kit::holds(a: i32, b: i32) = a == b;
+            let kit::holds(a: i32, b: i32): bool = a == b;
             "#
         ),
         "a proposition path parsed, so a qualified spelling can be stored"

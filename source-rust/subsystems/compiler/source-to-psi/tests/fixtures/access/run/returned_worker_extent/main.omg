@@ -23,6 +23,6 @@ machine exercise<'back>(bytes: @'back mutable [u8]) blocks? crashes? Abort crash
     blocks? finish(move ready);
 }
 machine main() blocks? crashes? Abort crashes? Trap terminates? {
-    let mutable stack: [u8; 65537];
+    mutable stack: [u8; 65537];
     blocks? exercise(@mutable stack[1u64..65537u64]);
 }

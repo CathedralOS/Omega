@@ -399,7 +399,7 @@ machine diag_push_subslice(buf: @mutable DiagBuffer, s: @[u8], start: u64, len: 
 }
 
 machine diag_push_u64(buf: @mutable DiagBuffer, v: u64) -> bool terminates? {
-    let mutable digits: [u8; 20];
+    mutable digits: [u8; 20];
     let n: u64 = extract(v, @mutable digits, 0);
     emit_rev(buf, @digits, n)
 
@@ -496,7 +496,7 @@ public machine print_diagnostic(
     span_len: u64,
     err_code: u8
 ) reaches |process_authority|::StandardOutput terminates? {
-    let mutable buf: DiagBuffer;
+    mutable buf: DiagBuffer;
     let ok: bool = format_diagnostic(file_name, src, byte_pos, span_len, err_code, @mutable buf);
     match ok && buf.len <= 1024 {
         true -> emit_line(@buf),

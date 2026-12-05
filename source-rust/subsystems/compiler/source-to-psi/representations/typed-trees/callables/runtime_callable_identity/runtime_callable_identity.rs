@@ -21,9 +21,7 @@ use crate::source_state::contract_structure::{
 use crate::source_state::data::{MachineParameterContract, TypeParameterKind};
 use crate::source_state::domain::ProofFact;
 use crate::source_state::expression::StaticMachineArgument;
-use crate::source_state::proposition::{
-    PropositionApplication, PropositionBody, PropositionFormula,
-};
+use crate::source_state::proposition::PropositionApplication;
 use crate::source_state::signature::{
     AuthoredInvocationTarget, SignatureContractKind, StateSignature,
 };

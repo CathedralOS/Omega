@@ -843,9 +843,9 @@ public machine reset_check_state(cs: @mutable CheckState) terminates? {
 }
 
 public machine lifecycle_example() -> bool terminates? {
-    let mutable prog: |arena|::ProgramArena;
-    let mutable ir: |fir|::FlatIR;
-    let mutable cs: CheckState;
+    mutable prog: |arena|::ProgramArena;
+    mutable ir: |fir|::FlatIR;
+    mutable cs: CheckState;
     ir.ret_type = |fir|::TY_U8;
     _ = |fir|::push_val(@mutable ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: |fir|::TY_U8, def_inst: 1, src_tok: 0 }, 0);
     _ = |fir|::push_inst(@mutable ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U8, dst: 1, arg0: 0, arg1: 0, imm: 42, src_tok: 0 }, 0);
@@ -4204,8 +4204,8 @@ machine db_prove_diff(ir: @|fir|::FlatIR, cs: @CheckState, u: u64, v: u64, max_d
         _ -> false
     }
     machine run_bf(ir: @|fir|::FlatIR, cs: @CheckState, ub: u64, vb: u64, target: SmInt) -> bool terminates? {
-        let mutable nodes: [u64; 32];
-        let mutable dist: [SmInt; 32];
+        mutable nodes: [u64; 32];
+        mutable dist: [SmInt; 32];
         nodes[0] = vb;
         dist[0] = SmInt { neg: 0, mag: 0 };
         bf_pass(ir, cs, ub, target, @mutable nodes, @mutable dist, 1, 0)
@@ -4983,7 +4983,7 @@ machine record_cmp_cg(ir: @|fir|::FlatIR, g_slot: u8, wz: u8, vid: u64, cs: @mut
     }
     machine peel_wl_cg(ir: @|fir|::FlatIR, g_slot: u8, wz: u8, root_v: u64, cs: @mutable CheckState)
     requires g_slot < 128 terminates? {
-        let mutable wl: [u64; 16];
+        mutable wl: [u64; 16];
         wl[0] = root_v;
         run_wl(ir, g_slot, wz, @mutable wl, 1, 0, cs)
         machine run_wl(ir: @|fir|::FlatIR, g_slot: u8, wz: u8, wl: @mutable [u64; 16], cnt: u64, steps: u64, cs: @mutable CheckState)
@@ -6472,7 +6472,7 @@ machine tighten_branch(ir: @|fir|::FlatIR, cond_v: u64, is_true: bool, cs: @muta
         }
     }
     machine apply_flat_wl(ir: @|fir|::FlatIR, root_v: u64, is_t: bool, cs: @mutable CheckState) terminates? {
-        let mutable wl: [u64; 16];
+        mutable wl: [u64; 16];
         wl[0] = root_v;
         run_fwl(ir, is_t, @mutable wl, 1, 0, cs)
         machine run_fwl(ir: @|fir|::FlatIR, is_t: bool, wl: @mutable [u64; 16], cnt: u64, steps: u64, cs: @mutable CheckState)
@@ -14216,7 +14216,7 @@ requires slot < 16 terminates? {
 // establish a relationship with another untracked value.
 machine join_case_keys(cs: @mutable CheckState, bp: u64, limit: u64)
 requires bp <= 1920 terminates? {
-    let mutable joined: [u64; 128];
+    mutable joined: [u64; 128];
     visit(cs, bp, limit, 1, @mutable joined);
     install(cs, bp, limit, 1, @joined);
     machine visit(cs: @mutable CheckState, bp: u64, limit: u64, i: u64, joined: @mutable [u64; 128])
@@ -14297,12 +14297,12 @@ requires slot < 16 terminates? {
         let bcg: u64 = slot * 32;
         let c1: u64 = cs.cfg.cg_cnt[slot] as u64;
         let c2: u64 = cs.cg_cnt as u64;
-        let mutable og: [u8; 32];
-        let mutable og2: [u8; 32];
-        let mutable oq: [u8; 32];
-        let mutable ofl: [u8; 32];
-        let mutable olo: [u64; 32];
-        let mutable ohi: [u64; 32];
+        mutable og: [u8; 32];
+        mutable og2: [u8; 32];
+        mutable oq: [u8; 32];
+        mutable ofl: [u8; 32];
+        mutable olo: [u64; 32];
+        mutable ohi: [u64; 32];
         let n1: u64 = keep_from_s1(bcg, c1, c2, 0, 0, @mutable og, @mutable og2, @mutable oq, @mutable ofl, @mutable olo, @mutable ohi, cs);
         let n2: u64 = keep_from_s2(bp, max_p, c2, 0, n1, @mutable og, @mutable og2, @mutable oq, @mutable ofl, @mutable olo, @mutable ohi, cs);
         let n3: u64 = derive_witnesses(bp, max_p, 1, n2, @mutable og, @mutable og2, @mutable oq, @mutable ofl, @mutable olo, @mutable ohi, cs);
@@ -15335,7 +15335,7 @@ machine compute_work_and_wcsu(prog: @mutable |arena|::ProgramArena, ir: @|fir|::
     }
     machine run_w(prog: @mutable |arena|::ProgramArena, ir: @|fir|::FlatIR, did: u64, wcsu_limit: u64, cs: @mutable CheckState) -> bool
     requires did < 512 terminates? {
-        let mutable ws: WorkScratch;
+        mutable ws: WorkScratch;
         ws.reached[1] = 1;
         walk_b(prog, ir, 1, @mutable ws);
         let in_cyc: bool = prog.term.dirty != 0 && prog.term.in_cycle[did] != 0;
@@ -15393,7 +15393,7 @@ public machine refuse_progress(cs: @mutable CheckState, reason: u8, pos: u64) ->
 }
 
 public machine check_and_retain_machine(prog: @mutable |arena|::ProgramArena, ir: @|fir|::FlatIR, bodies: @mutable |progress|::Bodies, cs: @mutable CheckState) -> bool terminates? {
-    let mutable prov: |arena|::ProviderTable;
+    mutable prov: |arena|::ProviderTable;
     prov.ok = true;
     let ok: bool = check_machine_body(prog, @prov, ir, cs);
     match ok {
@@ -15589,7 +15589,7 @@ machine check_machine_body(prog: @mutable |arena|::ProgramArena, prov: @|arena|:
         _ -> prov.admitted_unsafe_mask
     };
     seed_effect_ceilings(prog, ir.decl_id, cs);
-    let mutable uses: NllUses;
+    mutable uses: NllUses;
     match ir.has_borrow != 0 {
         true -> compute_nll_uses(ir, @mutable uses),
         _ -> {}
@@ -15631,7 +15631,7 @@ machine check_machine_body(prog: @mutable |arena|::ProgramArena, prov: @|arena|:
 }
 
 public machine check_machine(prog: @mutable |arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @mutable CheckState) -> bool terminates? {
-    let mutable p: |arena|::ProviderTable;
+    mutable p: |arena|::ProviderTable;
     p.ok = true;
     check_machine_prov(prog, @p, ir, cs)
 }
@@ -15750,7 +15750,7 @@ machine kahn_check_scc(prog: @|arena|::ProgramArena, sid: u16) -> bool terminate
         _ -> true
     }
     machine run(prog: @|arena|::ProgramArena, sid: u16, expected: u64) -> bool terminates? {
-        let mutable ks: KahnScratch;
+        mutable ks: KahnScratch;
         count_walk(prog, @mutable ks, sid, 1);
         seed_walk(prog, @mutable ks, sid, 1);
         kahn_walk(prog, @mutable ks, sid, 0);
@@ -16180,7 +16180,7 @@ public machine verify_deadlock_graph(prog: @mutable |arena|::ProgramArena, cs: @
         reject(cs, CHK_DEADLOCK_IRQ_PREEMPT, 0, 0)
     }
     machine check_cycles(prog: @mutable |arena|::ProgramArena, cs: @mutable CheckState) -> bool terminates? {
-        let mutable reach: [u16; 16];
+        mutable reach: [u16; 16];
         copy_adj(@prog.deadlock, @mutable reach, 0);
         fw_k(@mutable reach, 1);
         check_diag(prog, @reach, 1, cs)

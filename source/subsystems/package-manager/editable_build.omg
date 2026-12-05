@@ -322,7 +322,7 @@ public machine editable_build_install(
     out_buf: @mutable [u8; 2048],
     out_len: @mutable u64
 ) -> u8 terminates? {
-    let mutable v: EditableBuildView;
+    mutable v: EditableBuildView;
     let rc: u8 = editable_build_project(src, src_len, @mutable v);
     $out_len = 0;
     transition rc != 0 || dep_name.length == 0 || new_src_expr.length == 0 {
@@ -339,7 +339,7 @@ public machine editable_build_install(
     }
     machine emit(src: @[u8], src_len: u64, ipos: u64, dep_name: @[u8], new_src_expr: @[u8], out_buf: @mutable [u8; 2048], out_len: @mutable u64) -> u8
     requires ipos <= src_len, src_len <= src.length terminates? {
-        let mutable p: u64 = 0;
+        mutable p: u64 = 0;
         let ok1: bool = eb_append_slice(out_buf, @mutable p, src, 0, ipos);
         let ok2: bool = ok1 && eb_append_slice(out_buf, @mutable p, "    let ", 0, 8);
         let ok3: bool = ok2 && eb_append_slice(out_buf, @mutable p, dep_name, 0, dep_name.length);
@@ -363,7 +363,7 @@ public machine editable_build_update(
     out_buf: @mutable [u8; 2048],
     out_len: @mutable u64
 ) -> u8 terminates? {
-    let mutable v: EditableBuildView;
+    mutable v: EditableBuildView;
     let rc: u8 = editable_build_project(src, src_len, @mutable v);
     $out_len = 0;
     transition rc != 0 || dep_name.length == 0 || new_src_expr.length == 0 {
@@ -389,7 +389,7 @@ public machine editable_build_update(
     machine splice_ok(src: @[u8], src_len: u64, s0: u64, sl: u64, new_src_expr: @[u8], out_buf: @mutable [u8; 2048], out_len: @mutable u64) -> u8
     requires src_len <= src.length, s0 <= src_len, sl <= src_len - s0 terminates? {
         let s1: u64 = s0 + sl;
-        let mutable p: u64 = 0;
+        mutable p: u64 = 0;
         let ok1: bool = eb_append_slice(out_buf, @mutable p, src, 0, s0);
         let ok2: bool = ok1 && eb_append_slice(out_buf, @mutable p, new_src_expr, 0, new_src_expr.length);
         let ok3: bool = ok2 && eb_append_slice(out_buf, @mutable p, src, s1, src_len - s1);

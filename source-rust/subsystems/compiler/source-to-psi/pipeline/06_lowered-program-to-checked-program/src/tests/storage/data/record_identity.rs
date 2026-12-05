@@ -15,7 +15,7 @@ const FROM_FIELDS: &str =
 const MISSING_Y: &str =
     include_str!("../../../../tests/fixtures/record_identity/fail/point_missing_y/main.omg");
 
-fn judged(source: &str) -> RouteVerdict {
+fn judgments(source: &str) -> Vec<RouteVerdict> {
     let typed = crate::tests::build_purpose::frontier_with_core(
         source,
         "machine build_entry() {}",
@@ -34,10 +34,15 @@ fn judged(source: &str) -> RouteVerdict {
         terminal_codec::TerminalPublication::Invocation,
     )
     .unwrap();
-    let mut parts = crate::judge_compilation(compilation.program).into_iter();
-    let verdict = parts.next().expect("the program's judgment").unwrap();
-    assert!(parts.next().is_none(), "one judged part");
-    verdict
+    crate::judge_compilation(compilation.program)
+        .into_iter()
+        .map(Result::unwrap)
+        .collect()
+}
+
+fn judged(source: &str) -> RouteVerdict {
+    let [only]: [RouteVerdict; 1] = judgments(source).try_into().expect("one judged part");
+    only
 }
 
 #[test]
@@ -108,6 +113,37 @@ ensures |proof|::Identity::<Coin>(a, b) {{}}"
     assert!(
         matches!(verdict, RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()),
         "{verdict:?}"
+    );
+}
+
+/// Rewriting the selected call to a constructor computes its tag even when
+/// the payload is an unknown input. The opposite tag has no such proof.
+#[test]
+fn a_payload_constructor_identity_determines_the_tag_of_a_selected_call() {
+    let source = r#"use {omega}/language/core/foundation.omg as proof;
+data Answer [copy] { case Ok(value: u8); case Err; }
+trait Map { machine apply(byte: u8) -> Answer reaches none; }
+machine establish<const Selected: Map>(byte: u8) reaches none
+requires |proof|::Identity::<Answer>(Selected::apply(byte), Answer::Ok { value: byte })
+ensures Selected::apply(byte) in Answer::Ok
+{}"#;
+    let parts = judgments(source);
+    assert!(
+        !parts.is_empty()
+            && parts
+                .iter()
+                .all(|part| matches!(part, RouteVerdict::Accepted(_))),
+        "{parts:?}"
+    );
+    let wrong = source.replace("in Answer::Ok", "in Answer::Err");
+    let parts = judgments(&wrong);
+    let refusals: Vec<_> = parts
+        .iter()
+        .filter(|part| !matches!(part, RouteVerdict::Accepted(_)))
+        .collect();
+    assert!(
+        matches!(refusals.as_slice(), [RouteVerdict::Rejected { unproved, .. }] if unproved.len() == 1),
+        "{parts:?}"
     );
 }
 
@@ -722,7 +758,7 @@ use {omega}/language/core/foundation.omg as proof;
         machine forward(outer: Outer) -> Inner
         ensures |proof|::Identity::<Inner>(result, outer.inner)
         {
-            let mutable got: Inner = pick(outer);
+            mutable got: Inner = pick(outer);
             got.value = got.value +% 1;
             got
         }

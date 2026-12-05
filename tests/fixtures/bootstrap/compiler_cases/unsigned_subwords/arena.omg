@@ -1,4 +1,4 @@
 data Arena [copy] { left:[u16;512]; right:[u16;512]; count:u16; }
-       machine main()->u8 { let mutable arena:Arena; arena.left[511]=65535u16;
+       machine main()->u8 { mutable arena:Arena; arena.left[511]=65535u16;
        arena.right[0]=513u16; arena.count=2u16;
        match arena.left[511]==65535 && arena.right[0]==513 && arena.count==2 {true->42, _->7} }

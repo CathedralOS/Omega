@@ -62,7 +62,7 @@ machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + 
         254 as + |numeric_policy|::Wrapping, 3 as + |numeric_policy|::Wrapping
     ];
     let high: i32 = fletcher(@bytes[..], 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping);
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     transition high == 1 {
         true -> blocks? main(@mutable entry_storage),
         false -> |process_exit|::ProcessExit::exit_process(255)

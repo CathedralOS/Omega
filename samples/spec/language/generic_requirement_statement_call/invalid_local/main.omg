@@ -19,8 +19,8 @@ machine notify<T>(value: @T, label: u64, hits: @mutable u64) {
 machine main() crashes? Trap {
     let subject: u64 = 7;
     let other: u64 = 3;
-    let mutable first: u64 = 0;
-    let mutable second: u64 = 0;
+    mutable first: u64 = 0;
+    mutable second: u64 = 0;
     notify::<u64>(@subject, 9, @mutable first);
     notify::<u64>(@other, 5, @mutable second);
     transition first == 9 && second == 5 { true -> done(), false -> bad() }

@@ -1,1 +1,1 @@
-use part1.omg; machine main()->u8 terminates? {let mutable x:|part1|::Cell;x.value=42; transition {_ -> |part1|::read(@x,7)} }
+use part1.omg; machine main()->u8 terminates? {mutable x:|part1|::Cell;x.value=42; transition {_ -> |part1|::read(@x,7)} }

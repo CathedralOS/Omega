@@ -17,8 +17,8 @@ CProvider satisfies C { machine visit(value: @mutable u32) { D::visit(value); } 
 DProvider satisfies D { machine visit(value: @mutable u32) { Y::touch(value); } }
 
 machine main() reaches X + Y crashes? Trap {
-    let mutable first: u32 = 0;
-    let mutable second: u32 = 0;
+    mutable first: u32 = 0;
+    mutable second: u32 = 0;
     A::visit(@mutable first, @mutable second);
     transition first == 11 && second == 22 { true -> done(), _ -> bad() }
     machine done() {}

@@ -31,9 +31,13 @@ impl<'t> Program<'t> {
         let mut declared = self.declared_requirement(id, declaring_trait, requirement)?;
         // Recover the prepared contract from the implementation's own mapping
         // instead of checking a bare generic declaration or borrowing another scope.
-        if let Some(machine) = self.typed.machine_by_symbol(implementation)
-            && let Some((owner, applied)) = self.conformer_requirement(id, machine)?
-        {
+        let conformer = match self.typed.machine_by_symbol(implementation) {
+            Some(machine) => self
+                .conformer_requirement(id, machine)?
+                .map(|requirement| (machine, requirement)),
+            None => None,
+        };
+        if let Some((_, (owner, applied))) = conformer {
             if owner != declaring_trait || !self.applies_requirement(applied.symbol, requirement) {
                 return Err(refuse_at(
                     id,
@@ -93,9 +97,7 @@ impl<'t> Program<'t> {
                     program.witnessed_signature(declared, arguments, expected)
                 })
             } else {
-                let sources = if !arguments.is_empty()
-                    && let Some(machine) = program.typed.machine_by_symbol(implementation)
-                {
+                let sources = if let Some((machine, _)) = conformer {
                     program.conformer_value_bindings(id, machine, declared)?.1
                 } else {
                     Vec::new()

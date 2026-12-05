@@ -81,7 +81,7 @@ machine score(observations: @|model|::Observations, query: @|model|::Profile, lo
               best: @mutable |model|::Candidate) {
     best.low = 0.0; best.high = 0.0; best.log_half = log_half; best.hill = hill;
     best.sse = 1.0e30; best.converged = false; best.iterations = 0;
-    let mutable sums: Moments;
+    mutable sums: Moments;
     moments(observations, @mutable sums, log_half, hill);
     transition sums.uu > 1.0e-20 && sums.vv > 1.0e-20 {
         true -> constrained(observations, query, best, @sums),
@@ -325,7 +325,7 @@ machine seed_grid(observations: @|model|::Observations, query: @|model|::Profile
         let t: f64 = observations.lower_log_half + (observations.upper_log_half - observations.lower_log_half)
             * |float_operations|::F64::from_u64(t_position) / |float_operations|::F64::from_u64(t_count);
         let h: f64 = 0.2 + 4.8 * |float_operations|::F64::from_u64(h_position) / |float_operations|::F64::from_u64(h_count);
-        let mutable candidate: |model|::Candidate;
+        mutable candidate: |model|::Candidate;
         sample_shape(observations, query, t, h, @mutable candidate);
         transition candidate.sse < best.sse {
             true -> accept(observations, query, best, candidate, t_count, h_count, t_position, h_position),
@@ -369,7 +369,7 @@ machine newton(observations: @|model|::Observations, query: @|model|::Profile, b
                     damping: f64, count: u64)
     requires count < 100
     terminates by count * 20 -> |nat|::Nat::IncreasingTo(2000) {
-        let mutable sums: Curvature;
+        mutable sums: Curvature;
         curvature(observations, query, best, @mutable sums);
         best.iterations = count + 1;
         transition |mathematics|::magnitude(sums.half_gradient) < 0.0000001 * |mathematics|::clamp(sums.half_half, 0.000000000001, 1.0e30)
@@ -397,7 +397,7 @@ machine newton(observations: @|model|::Observations, query: @|model|::Profile, b
     terminates by count * 20 + attempt -> |nat|::Nat::IncreasingTo(2000) {
         let half_step: f64 = |mathematics|::clamp((hill_diagonal * sums.half_gradient - sums.half_hill * sums.hill_gradient) / determinant, -1.0, 1.0);
         let hill_step: f64 = |mathematics|::clamp((half_diagonal * sums.hill_gradient - sums.half_hill * sums.half_gradient) / determinant, -1.0, 1.0);
-        let mutable candidate: |model|::Candidate;
+        mutable candidate: |model|::Candidate;
         sample_shape(observations, query, best.log_half + half_step, best.hill + hill_step, @mutable candidate);
         let movement: f64 = |mathematics|::clamp(|mathematics|::magnitude(candidate.log_half - best.log_half), |mathematics|::magnitude(candidate.hill - best.hill), 1.0e30);
         transition candidate.sse < best.sse {
@@ -462,7 +462,7 @@ machine golden(observations: @|model|::Observations, query: @|model|::Profile, b
     requires position <= 16
     terminates by position -> |nat|::Nat::IncreasingTo(16) {
         let axis: f64 = lower + (upper - lower) * |float_operations|::F64::from_u64(position) / 16.0;
-        let mutable candidate: |model|::Candidate;
+        mutable candidate: |model|::Candidate;
         axis_score(observations, query, axis, @mutable candidate);
         transition candidate.sse < best.sse {
             true -> accept(observations, query, best, candidate, lower, upper, position),
@@ -489,7 +489,7 @@ machine golden(observations: @|model|::Observations, query: @|model|::Profile, b
                 lower: f64, upper: f64, position: u64) {
         let center: f64 = lower + (upper - lower) * |float_operations|::F64::from_u64(position) / 16.0;
         let spacing: f64 = (upper - lower) / 16.0;
-        let mutable search: AxisSearch;
+        mutable search: AxisSearch;
         search.lower = |mathematics|::clamp(center - spacing, lower, upper);
         search.upper = |mathematics|::clamp(center + spacing, lower, upper);
         search.left = search.upper - 0.6180339887498948482 * (search.upper - search.lower);
@@ -701,7 +701,7 @@ machine profile_endpoint(observations: @|model|::Observations, fit: @mutable |mo
                         side: u64, center: f64, edge: f64) -> bool
     requires position < 4 && side <= 1 {
         let query: |model|::Profile = |model|::Profile { fixed: position as i32, value: edge };
-        let mutable candidate: |model|::Candidate;
+        mutable candidate: |model|::Candidate;
         optimize(observations, @query, @fit.candidate, @mutable candidate);
         transition candidate.converged && candidate.sse > fit.cutoff {
             true -> bisect(observations, fit, position, side, center, edge, 0),
@@ -724,7 +724,7 @@ machine profile_endpoint(observations: @|model|::Observations, fit: @mutable |mo
     requires position < 4 && side <= 1 && iteration <= 22
     terminates by iteration -> |nat|::Nat::IncreasingTo(22) {
         let query: |model|::Profile = |model|::Profile { fixed: position as i32, value: middle };
-        let mutable candidate: |model|::Candidate;
+        mutable candidate: |model|::Candidate;
         optimize(observations, @query, @fit.candidate, @mutable candidate);
         transition candidate.converged {
             true -> classify(observations, fit, position, side, inside, outside, middle, candidate.sse, iteration),

@@ -15,7 +15,6 @@ pub struct PropositionDefinition {
     pub is_public: bool,
     pub binders: HandleSpan<PropositionBinder>,
     pub parameters: HandleSpan<crate::source_state::signature::StateParameter>,
-    pub transparent_formula_source_span: Option<source_text::SourceSpan>,
     pub body: PropositionBody,
 }
 
@@ -41,15 +40,6 @@ pub enum PropositionBinderKind {
 pub enum PropositionBody {
     #[default]
     Primitive,
-    Transparent {
-        proposition: PropositionFormula,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
-pub enum PropositionFormula {
-    Application(PropositionApplication),
-    BooleanExpression(ExpressionHandle),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
@@ -85,7 +75,6 @@ impl PropositionBinderArgument {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NormalizedPropositionFormula {
     Proposition { label: String },
-    Boolean { label: String },
 }
 
 impl crate::source_state::TypedTrees {
@@ -243,7 +232,6 @@ impl NormalizedPropositionFormula {
     pub fn identity_label(&self) -> String {
         match self {
             Self::Proposition { label } => format!("proposition:fact:{label}"),
-            Self::Boolean { label } => format!("boolean:{label}"),
         }
     }
 }
@@ -298,7 +286,6 @@ impl crate::source_state::TypedTrees {
             binder_labels,
             argument_labels,
             &binder_identities,
-            &mut Vec::new(),
         )
     }
 
@@ -308,11 +295,7 @@ impl crate::source_state::TypedTrees {
         binder_labels: &[String],
         argument_labels: &[String],
         binder_identities: &[Option<String>],
-        visiting: &mut Vec<SymbolHandle>,
     ) -> ProofLabelResult<Option<NormalizedPropositionApplicationIdentity>> {
-        if visiting.contains(&application.proposition) {
-            return Ok(None);
-        }
         let Some(declaration) = self.proposition_definition_by_symbol(application.proposition)
         else {
             return Ok(None);
@@ -325,17 +308,6 @@ impl crate::source_state::TypedTrees {
         {
             return Ok(None);
         }
-        let substitutions = binders
-            .iter()
-            .zip(binder_labels)
-            .map(|(binder, label)| (binder.symbol, label.clone()))
-            .chain(
-                parameters
-                    .iter()
-                    .zip(argument_labels)
-                    .map(|(parameter, label)| (parameter.symbol, label.clone())),
-            )
-            .collect::<Vec<_>>();
         let endpoint = || NormalizedPropositionApplicationIdentity {
             declaration: declaration.symbol,
             name: declaration.name.as_str().to_owned(),
@@ -353,36 +325,7 @@ impl crate::source_state::TypedTrees {
                 .collect(),
             arguments: argument_labels.to_vec(),
         };
-        match &declaration.body {
-            PropositionBody::Primitive => Ok(Some(endpoint())),
-            PropositionBody::Transparent {
-                proposition: PropositionFormula::BooleanExpression(_),
-            } => Ok(None),
-            PropositionBody::Transparent {
-                proposition: PropositionFormula::Application(expansion),
-            } => {
-                visiting.push(application.proposition);
-                let normalized = (|| {
-                    let (expanded_binders, expanded_binder_identities, expanded_arguments) =
-                        expanded_application_parts(
-                            self,
-                            expansion,
-                            &substitutions,
-                            binders,
-                            binder_identities,
-                        )?;
-                    self.normalize_nominal_proposition_application_inner(
-                        expansion,
-                        &expanded_binders,
-                        &expanded_arguments,
-                        &expanded_binder_identities,
-                        visiting,
-                    )
-                })();
-                visiting.pop();
-                normalized
-            }
-        }
+        Ok(Some(endpoint()))
     }
 
     pub fn try_render_proof_expression(
@@ -453,13 +396,11 @@ impl crate::source_state::TypedTrees {
         else {
             return Ok(None);
         };
-        let mut visiting = Vec::new();
         self.normalize_proposition_application_inner(
             application,
             binder_labels,
             argument_labels,
             &binder_identities,
-            &mut visiting,
         )
     }
 
@@ -469,11 +410,7 @@ impl crate::source_state::TypedTrees {
         binder_labels: &[String],
         argument_labels: &[String],
         binder_identities: &[Option<String>],
-        visiting: &mut Vec<SymbolHandle>,
     ) -> ProofLabelResult<Option<NormalizedPropositionFormula>> {
-        if visiting.contains(&application.proposition) {
-            return Ok(None);
-        }
         let declaration = self.proposition_definition_by_symbol(application.proposition);
         if declaration.is_none()
             && self.symbols.get(application.proposition).kind
@@ -517,96 +454,14 @@ impl crate::source_state::TypedTrees {
             return Ok(None);
         }
 
-        let mut substitutions = Vec::new();
-        for (binder, label) in binders.iter().zip(binder_labels) {
-            substitutions.push((binder.symbol, label.clone()));
-        }
-        for (parameter, label) in parameters.iter().zip(argument_labels) {
-            substitutions.push((parameter.symbol, label.clone()));
-        }
-
-        match &declaration.body {
-            PropositionBody::Primitive => Ok(Some(NormalizedPropositionFormula::Proposition {
-                label: canonical_application_label(
-                    declaration.name.as_str(),
-                    binder_labels,
-                    argument_labels,
-                ),
-            })),
-            PropositionBody::Transparent { proposition } => {
-                visiting.push(application.proposition);
-                let normalized = (|| match proposition {
-                    PropositionFormula::BooleanExpression(expression) => {
-                        Ok(Some(NormalizedPropositionFormula::Boolean {
-                            label: render_expression(self, *expression, &substitutions, &[])?,
-                        }))
-                    }
-                    PropositionFormula::Application(expansion) => {
-                        let (expanded_binders, expanded_binder_identities, expanded_arguments) =
-                            expanded_application_parts(
-                                self,
-                                expansion,
-                                &substitutions,
-                                binders,
-                                binder_identities,
-                            )?;
-                        self.normalize_proposition_application_inner(
-                            expansion,
-                            &expanded_binders,
-                            &expanded_arguments,
-                            &expanded_binder_identities,
-                            visiting,
-                        )
-                    }
-                })();
-                visiting.pop();
-                normalized
-            }
-        }
+        Ok(Some(NormalizedPropositionFormula::Proposition {
+            label: canonical_application_label(
+                declaration.name.as_str(),
+                binder_labels,
+                argument_labels,
+            ),
+        }))
     }
-}
-
-fn expanded_application_parts(
-    program: &crate::source_state::TypedTrees,
-    expansion: &PropositionApplication,
-    substitutions: &[(SymbolHandle, String)],
-    binders: arena::RootRows<'_, PropositionBinder>,
-    binder_identities: &[Option<String>],
-) -> ProofLabelResult<(Vec<String>, Vec<Option<String>>, Vec<String>)> {
-    let expanded_binders = expansion
-        .binder_arguments
-        .iter()
-        .map(|argument| {
-            substitutions
-                .iter()
-                .find(|(symbol, _)| *symbol == argument.symbol)
-                .map(|(_, label)| label.clone())
-                .unwrap_or_else(|| display_binder_argument(argument))
-        })
-        .collect::<Vec<_>>();
-    let expanded_binder_identities = expansion
-        .binder_arguments
-        .iter()
-        .map(|argument| {
-            binders
-                .iter()
-                .zip(binder_identities)
-                .find(|(binder, _)| binder.symbol == argument.symbol)
-                .and_then(|(_, identity)| identity.clone())
-                .or_else(|| exact_binder_argument_identity(program, argument))
-        })
-        .collect::<Vec<_>>();
-    let expanded_arguments = program
-        .expression_table
-        .expression_handles(expansion.arguments)
-        .iter()
-        .map(|argument| render_expression(program, *argument, substitutions, &[]))
-        .collect::<ProofLabelResult<Vec<_>>>()?;
-    Ok((
-        expanded_binders,
-        expanded_binder_identities,
-        expanded_arguments,
-    ))
 }
 
 fn canonical_application_label(name: &str, binders: &[String], arguments: &[String]) -> String {

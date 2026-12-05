@@ -19,7 +19,7 @@ requires position < 4096 {
     }
 }
 machine run(payload: u64 in PositiveSmall) -> u64 {
-    let mutable frames: [Frame; 4096];
+    mutable frames: [Frame; 4096];
     replace(@mutable frames, 3, payload)
 }
 machine witness() -> u64 {

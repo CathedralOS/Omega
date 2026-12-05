@@ -18,6 +18,6 @@ invokes |console|::Console
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
 invokes |console|::Console
 {
-    let mutable entry_storage: InvalidEntry;
+    mutable entry_storage: InvalidEntry;
     main(@mutable entry_storage);
 }

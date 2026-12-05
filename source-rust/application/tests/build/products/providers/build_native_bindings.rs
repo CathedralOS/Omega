@@ -183,7 +183,7 @@ machine build(builder: @mutable BuildPlan) {{
 use {omega}/build/dependency.omg;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: \"bound_user\" };
-    let mutable library: DependencyDescription = |dependency|::from_source(Source::Path { location: \"bound_library\" });
+    mutable library: DependencyDescription = |dependency|::from_source(Source::Path { location: \"bound_library\" });
     |dependency|::with_alias(@mutable library, \"bound\");
     let registration: DependencyRegistration = Build::dependency(builder, library);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);

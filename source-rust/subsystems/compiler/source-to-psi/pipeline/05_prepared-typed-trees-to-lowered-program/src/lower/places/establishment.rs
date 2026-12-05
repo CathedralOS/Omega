@@ -724,16 +724,11 @@ impl<'a> Lowering<'a> {
                     (block, Vec::new())
                 }
                 None => {
-                    return Err(Refusal {
-                        reason: RefusalReason::Unestablished,
-                        site: terminal_check_tables::RefusalSite::Machine(
-                            self.id,
-                            self.current.map_or(Construct::Machine, Construct::Block),
-                        ),
-                        source_span: None,
-                        detail: String::from("a dispatch selects no arm for a declared case"),
-                        obligation: None,
-                    });
+                    return Err(crate::reject(
+                        self.id,
+                        source,
+                        format!("this dispatch does not cover case `{}`", case.identity),
+                    ));
                 }
             };
             let edge = self.edge(Destination::Block(target), source)?;

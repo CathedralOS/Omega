@@ -171,14 +171,14 @@ public machine push_truncated_left(buf: @mutable |text|::TextBuf, s: @[u8], widt
 
 public machine push_ms_col(buf: @mutable |text|::TextBuf, us: u64, width: u64) terminates? {
     let tenths_ms: u64 = us / 100;
-    let mutable tmp: [u8; 32];
+    mutable tmp: [u8; 32];
     let n: u64 = |text|::format_tenths_into(tenths_ms, @mutable tmp);
     |text|::buf_push_padded_right(buf, @tmp[0..n], width);
 }
 
 public machine push_pct_col(buf: @mutable |text|::TextBuf, part_us: u64, total_us: u64, width: u64) terminates? {
     let pm: u64 = |text|::scaled_per_mille(part_us, total_us);
-    let mutable tmp: [u8; 32];
+    mutable tmp: [u8; 32];
     let n: u64 = |text|::format_tenths_into(pm, @mutable tmp);
     let pad_w: u64 = match width > 1 { true -> width - 1, false -> 0 };
     |text|::buf_push_padded_right(buf, @tmp[0..n], pad_w);
@@ -307,7 +307,7 @@ public machine render_workload_screen(
     }
 
     machine emit_io_col(row: @|tsv|::StageRow, buf: @mutable |text|::TextBuf) terminates? {
-        let mutable cell: [u8; 64];
+        mutable cell: [u8; 64];
         let mut_len: u64 = format_io_cell(row, @mutable cell);
         push_truncated_left(buf, @cell[0..mut_len], 34);
     }
@@ -386,8 +386,8 @@ terminates? {
     machine build_both(row: @|tsv|::StageRow, out: @mutable [u8; 64]) -> u64
     ensures result <= 64
     terminates? {
-        let mutable pos: u64 = 0;
-        let mutable num: [u8; 24];
+        mutable pos: u64 = 0;
+        mutable num: [u8; 24];
         let ik: u64 = row.input_kind_len;
         match row.has_input && ik <= |tsv|::KIND_CAP {
             true -> {
@@ -668,7 +668,7 @@ public machine render_scaling_summary(
     requires width >= 1 terminates? {
         transition valid {
             true -> {
-                let mutable tmp: [u8; 32];
+                mutable tmp: [u8; 32];
                 let n: u64 = |text|::format_tenths_into(tenths, @mutable tmp);
                 |text|::buf_push_padded_right(buf, @tmp[0..n], width - 1);
                 |text|::buf_push(buf, 120);

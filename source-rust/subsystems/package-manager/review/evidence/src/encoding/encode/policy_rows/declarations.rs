@@ -24,8 +24,22 @@ pub(super) fn project(
         data,
         type_aliases: _,
     } = api;
-    let trait_schema = baseline_schema.min(crate::encoding::BASELINE_WITH_STRUCTURAL_PARAMETERS);
     for value in traits {
+        let has_projected_borrows = value
+            .requirements
+            .iter()
+            .flat_map(|requirement| &requirement.returned_borrow_origins)
+            .any(|origin| {
+                matches!(
+                    origin.origin,
+                    crate::record::PackageReviewBorrowOrigin::Projected(_)
+                )
+            });
+        let trait_schema = if has_projected_borrows {
+            baseline_schema.min(crate::encoding::BASELINE_WITH_PROJECTED_BORROWS)
+        } else {
+            baseline_schema.min(crate::encoding::BASELINE_WITH_STRUCTURAL_PARAMETERS)
+        };
         builder.push_versioned(
             (PackagePolicyRowKind::PublicTrait, trait_schema),
             false,

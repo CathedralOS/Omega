@@ -161,7 +161,7 @@ public boundary trait AddressParts {
 public data AddressPair { first: InternetAddress; second: InternetAddress; }
 
 machine consume(first: InternetAddress, second: InternetAddress) -> bool reaches AddressParts {
-    let mutable pair: AddressPair = AddressPair { first: first, second: second };
+    mutable pair: AddressPair = AddressPair { first: first, second: second };
     let old_host: u32 = AddressParts::host(pair.first);
     pair.first = AddressParts::make(10, 1027);
     let sibling_host: u32 = AddressParts::host(pair.second);
@@ -339,9 +339,9 @@ public boundary trait Reader {
 
 machine main() reaches Reader crashes? Trap {
     let capacity: Capacity = Reader::acquire();
-    let mutable buffer: Buffer = Buffer { value: 37 };
+    mutable buffer: Buffer = Buffer { value: 37 };
     let pending: Pending = Reader::register(capacity, @buffer);
-    let mutable observed: u64 = 0;
+    mutable observed: u64 = 0;
     let returned: Capacity = Reader::complete(pending, @mutable observed);
     Reader::release(returned);
     let value: u64 = buffer.value;
@@ -359,8 +359,8 @@ machine main() reaches Reader crashes? Trap {
 
     // Negative twin: writing buffer while shared Pending<'source> is live must reject.
     let shared_invalid = shared_main.replace(
-        "    let mutable observed: u64 = 0;",
-        "    buffer.value = 99;\n    let mutable observed: u64 = 0;",
+        "    mutable observed: u64 = 0;",
+        "    buffer.value = 99;\n    mutable observed: u64 = 0;",
     );
     project::write(shared_dir.path(), &[("main.omg", &shared_invalid)]);
     let out = check_project(shared_dir.path());
@@ -405,10 +405,10 @@ public boundary trait Writer {
 
 machine main() reaches Writer crashes? Trap {
     let capacity: Capacity = Writer::acquire();
-    let mutable buffer: Buffer = Buffer { value: 37 };
+    mutable buffer: Buffer = Buffer { value: 37 };
     let before: u64 = buffer.value;
     let pending: Pending = Writer::register(capacity, @mutable buffer);
-    let mutable observed: u64 = 0;
+    mutable observed: u64 = 0;
     let returned: Capacity = Writer::complete(pending, @mutable observed);
     Writer::release(returned);
     let after: u64 = buffer.value;
@@ -426,8 +426,8 @@ machine main() reaches Writer crashes? Trap {
 
     // Negative twin: reading buffer while mutable Pending<'source> is live must reject.
     let mut_invalid = mut_main.replace(
-        "    let mutable observed: u64 = 0;",
-        "    let _peek: u64 = buffer.value;\n    let mutable observed: u64 = 0;",
+        "    mutable observed: u64 = 0;",
+        "    let _peek: u64 = buffer.value;\n    mutable observed: u64 = 0;",
     );
     project::write(shared_dir.path(), &[("main.omg", &mut_invalid)]);
     let out = check_project(shared_dir.path());
@@ -612,7 +612,7 @@ _sub_x9_stack:
 
 public X9StackPolicy satisfies |abi|::CallingPolicy {{
     machine plan(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {{
-        let mutable plan: |abi|::BoundaryEntryPlan;
+        mutable plan: |abi|::BoundaryEntryPlan;
         plan.call.parameter_count = 2;
         plan.call.parameters[0].shape = |abi|::AbiValueShape {{
             class: |abi|::AbiValueClass::Integer, byte_size: 8, alignment: 8

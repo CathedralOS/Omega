@@ -476,13 +476,13 @@ machine measure_scalar(d: i32 in SKm & SPositive) -> i32 ensures result == (d as
 
 machine touch_u32(t: @mutable u32) ensures $t == 11u32 { $t = 11u32; }
 machine make_issued() -> u32 in Issued ensures (result as -Issued) == 11u32 {
-    let mutable tok: u32 in Issued = 1u32 as +Issued;
+    mutable tok: u32 in Issued = 1u32 as +Issued;
     touch_u32(@mutable tok as -Issued);
     tok
 }
 
 machine main() crashes? Trap {
-    let mutable trip: Trip in Km & Positive = Trip { v: 5 } as +Km +Positive;
+    mutable trip: Trip in Km & Positive = Trip { v: 5 } as +Km +Positive;
     reset_rec(@mutable trip as -Km -Positive);
     let r1: i32 = read_rec(@trip as -Km -Positive);
     let r2: i32 = read_rec_km(@trip as =Km -Positive);
@@ -491,7 +491,7 @@ machine main() crashes? Trap {
     view_r.v = 2;
     let r3: i32 = measure_rec(trip);
 
-    let mutable s: i32 in SKm & SPositive = 5 as +SKm +SPositive;
+    mutable s: i32 in SKm & SPositive = 5 as +SKm +SPositive;
     reset_scalar(@mutable s as -SKm -SPositive);
     bump_skm(@mutable s as =SKm -SPositive);
     mid_scalar(@mutable s as -SKm =SPositive);
@@ -525,7 +525,7 @@ machine main() crashes? Trap {
              machine scribble(n: @mutable Trip) { n.v = 0; }
              machine measure(d: Trip in Km & Positive) -> i32 { d.v }
              machine main() {
-                 let mutable trip: Trip in Km & Positive = Trip { v: 5 } as +Km +Positive;
+                 mutable trip: Trip in Km & Positive = Trip { v: 5 } as +Km +Positive;
                  scribble(@mutable trip as -Km -Positive);
                  let _v: i32 = measure(trip);
              }",
@@ -537,7 +537,7 @@ machine main() crashes? Trap {
              machine scribble(n: @mutable i32) { $n = 0; }
              machine measure(d: i32 in Km & Positive) -> i32 { d as -Km -Positive }
              machine main() {
-                 let mutable trip: i32 in Km & Positive = 5 as +Km +Positive;
+                 mutable trip: i32 in Km & Positive = 5 as +Km +Positive;
                  scribble(@mutable trip as -Km -Positive);
                  let _v: i32 = measure(trip);
              }",
@@ -551,7 +551,7 @@ machine main() crashes? Trap {
                  scribble(trip as -Km -Positive);
              }
              machine main() {
-                 let mutable trip: i32 in Km & Positive = 5 as +Km +Positive;
+                 mutable trip: i32 in Km & Positive = 5 as +Km +Positive;
                  caller(@mutable trip);
              }",
         ),
@@ -565,7 +565,7 @@ machine main() crashes? Trap {
                  scribble(trip as -Km -Positive);
              }
              machine main() {
-                 let mutable trip: Trip in Km & Positive = Trip { v: 5 } as +Km +Positive;
+                 mutable trip: Trip in Km & Positive = Trip { v: 5 } as +Km +Positive;
                  caller(@mutable trip);
              }",
         ),
@@ -575,7 +575,7 @@ machine main() crashes? Trap {
              domain i32::Positive requires self > 0;
              machine scribble(n: @mutable i32) { $n = 0; }
              machine main() {
-                 let mutable trip: i32 in Km & Positive = 5 as +Km +Positive;
+                 mutable trip: i32 in Km & Positive = 5 as +Km +Positive;
                  scribble(@mutable trip as -Km -Positive);
              }",
         ),
@@ -586,7 +586,7 @@ machine main() crashes? Trap {
              domain Trip::Positive requires self.v > 0;
              machine scribble(n: @mutable Trip) { n.v = 0; }
              machine main() {
-                 let mutable trip: Trip in Km & Positive = Trip { v: 5 } as +Km +Positive;
+                 mutable trip: Trip in Km & Positive = Trip { v: 5 } as +Km +Positive;
                  scribble(@mutable trip as -Km -Positive);
              }",
         ),
@@ -599,7 +599,7 @@ machine main() crashes? Trap {
              machine make() -> Token in Issued { Token { id: 1u32 } as +Issued }
              machine touch(t: @mutable Token) { t.id = 2u32; }
              machine main() {
-                 let mutable tok: Token in Issued = make();
+                 mutable tok: Token in Issued = make();
                  touch(@mutable tok as -Issued);
              }",
         ),
@@ -611,7 +611,7 @@ machine main() crashes? Trap {
              machine make() -> u32 in Issued { 1u32 as +Issued }
              machine touch(t: @mutable u32) { $t = 2u32; }
              machine main() {
-                 let mutable tok: u32 in Issued = make();
+                 mutable tok: u32 in Issued = make();
                  touch(@mutable tok as -Issued);
              }",
         ),
@@ -631,7 +631,7 @@ machine main() crashes? Trap {
              machine release_guard(g: Guard) { let _v: i32 = g.v; }
              domain Guard::Held dropped by release_guard;
              machine main() {
-                 let mutable g: Guard in Held = Guard { v: 1 } as +Held;
+                 mutable g: Guard in Held = Guard { v: 1 } as +Held;
                  let _r: @mutable Guard = @mutable g as -Held;
              }",
         ),
@@ -701,12 +701,12 @@ machine main() crashes? Trap {
     let pts: [Point in Valid; 2] = [Point { x: 3 } as +Valid, Point { x: 4 } as +Valid];
     let plain_pts: @[Point] = plain_points(@pts[0..2]);
 
-    let mutable km_arr: [i32 in IKm; 2] = [7 as +IKm, 8 as +IKm];
+    mutable km_arr: [i32 in IKm; 2] = [7 as +IKm, 8 as +IKm];
     zero_first(@mutable km_arr[0..2] as [-IKm]);
     km_arr[0] = 9 as +IKm;
     forward_km(@mutable km_arr[0..2]);
 
-    let mutable pos_arr: [i32 in Positive; 2] = [1 as +Positive, 2 as +Positive];
+    mutable pos_arr: [i32 in Positive; 2] = [1 as +Positive, 2 as +Positive];
     zero_first(@mutable pos_arr[0..2] as [-Positive]);
     pos_arr[0] = 5 as +Positive;
     pos_arr[1] = 6 as +Positive;
@@ -791,7 +791,7 @@ machine main() crashes? Trap {
                  s[0] = 0;
              }
              machine main() {
-                 let mutable arr: [i32 in Positive; 2] = [1 as +Positive, 2 as +Positive];
+                 mutable arr: [i32 in Positive; 2] = [1 as +Positive, 2 as +Positive];
                  scribble(@mutable arr[0..2] as [-Positive]);
                  let _x: i32 = arr[0] as -Positive;
              }",
@@ -811,7 +811,7 @@ machine main() crashes? Trap {
             "mutable_slice_direct_store_unrepaired",
             "domain i32::Positive requires self > 0;
              machine main() {
-                 let mutable arr: [i32 in Positive; 2] = [1 as +Positive, 2 as +Positive];
+                 mutable arr: [i32 in Positive; 2] = [1 as +Positive, 2 as +Positive];
                  let view: @mutable [i32] = @mutable arr[0..2] as [-Positive];
                  view[0] = 0;
                  let _x: i32 = arr[0] as -Positive;
@@ -825,7 +825,7 @@ machine main() crashes? Trap {
              machine make() -> u32 in Issued { 1u32 as +Issued }
              machine touch(s: @mutable [u32]) requires s.length > 0 { s[0] = 2u32; }
              machine main() {
-                 let mutable arr: [u32 in Issued; 2] = [make(), make()];
+                 mutable arr: [u32 in Issued; 2] = [make(), make()];
                  touch(@mutable arr[0..2] as [-Issued]);
              }",
         ),
@@ -849,7 +849,7 @@ machine main() crashes? Trap {
              domain Ticket::Controlled access TicketAccess;
              TicketAccess satisfies |layout|::AccessPolicy {
                  machine plan(schema: |reflection|::TypeSchema) -> |layout|::AccessPlan {
-                     let mutable plan: |layout|::AccessPlan = |plans|::new_plan(@schema, |layout|::Issuance::Anywhere);
+                     mutable plan: |layout|::AccessPlan = |plans|::new_plan(@schema, |layout|::Issuance::Anywhere);
                      |plans|::allow_readers(@mutable plan, |reflection|::field(Ticket::number), [|reflection|::callable(read_it)]);
                      plan
                  }

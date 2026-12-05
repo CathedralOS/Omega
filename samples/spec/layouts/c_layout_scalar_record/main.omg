@@ -5,14 +5,14 @@ use {omega}/language/core/layout.omg;
 data Record [copy] { first: u8; second: u64; last: u16; }
 machine explicit(value: |c_layout|::CLayout<Record>) -> |layout|::LayoutStorage<Record, |c_layout|::CAbiPolicy<Record>> { value }
 machine main() crashes? Trap {
-    let mutable record: |c_layout|::CLayout<Record>;
+    mutable record: |c_layout|::CLayout<Record>;
     record.first = 17u8;
     record.second = 42u64;
     record.last = 9u16;
     let same: |layout|::LayoutStorage<Record, |c_layout|::CAbiPolicy<Record>> = explicit(record);
     // All raw words, including future record padding, are initialized. The
     // shared record view reads only its scalar fields and grants no new writes.
-    let mutable words: [u64; 3];
+    mutable words: [u64; 3];
     words[0] = 17u64;
     words[1] = 42u64;
     words[2] = 9u64;

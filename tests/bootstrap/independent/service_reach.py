@@ -52,7 +52,7 @@ def terminal_cases():
     empty_arm = (b'data Cell [copy] {n:u8;} '
                  b'machine choose(c:@mutable Cell,skip:bool){transition skip {true->{},_->put(c)} '
                  b'machine put(c:@mutable Cell){c.n=42;}} '
-                 b'machine main()->u8 {let mutable early:Cell;early.n=7;let mutable late:Cell;'
+                 b'machine main()->u8 {mutable early:Cell;early.n=7;mutable late:Cell;'
                  b'choose(@mutable early,true);choose(@mutable late,false);'
                  b'transition early.n==7 {true->late.n,_->1}}')
     yield trial('empty-arm-choice', empty_arm, 42, standalone=True)
@@ -84,7 +84,7 @@ def terminal_cases():
     yield trial('uninhabited-value-context', import_never + stop + b'machine main()->u8 crashes? Trap {stop()}', 'trap')
     yield trial('uninhabited-unrelated-name', b'data Void requires false {}\nmachine fail()->Void crashes? Trap '
                 b'{crash Trap;} machine main()->u8 crashes? Trap {fail();}', 'trap')
-    yield trial('zero-uninhabited', import_never + b'machine main()->u8 {let mutable value:|never|::Never;42}', (1, 0, b'let'))
+    yield trial('zero-uninhabited', import_never + b'machine main()->u8 {mutable value:|never|::Never;42}', (1, 0, b'let'))
     yield trial('construct-uninhabited', import_never + b'machine wrong()->|never|::Never {|never|::Never {}} machine main()->u8{42}',
                 (1, 0, b'|never|::Never {}'))
     yield trial('normal-result-lookalike', b'data Never [copy] {} machine fake()->Never {Never {}} '

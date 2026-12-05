@@ -1,4 +1,4 @@
 data Cell {v:u8;}
         machine leaf(cell:@mutable Cell)->u8 {cell.v=42;cell.v}
         machine relay(cell:@mutable Cell)->u8 {transition {_->leaf(cell)}}
-        machine main()->u8 {let mutable cell:Cell; let value:u8=relay(@mutable cell);cell.v}
+        machine main()->u8 {mutable cell:Cell; let value:u8=relay(@mutable cell);cell.v}

@@ -48,14 +48,7 @@ fn a_machine_the_domain_plan_does_not_list_is_refused() {
 
 #[test]
 fn an_unrestricted_policy_checks_its_predicates_on_an_unissued_value() {
-    let build =
-        include_str!("../../../fixtures/domains/run/unrestricted_membership_test/build.omg");
-    let source =
-        include_str!("../../../fixtures/domains/run/unrestricted_membership_test/main.omg");
-    let project = project::stage(
-        "unrestricted-membership-test",
-        &[("build.omg", build), ("main.omg", source)],
-    );
+    let family = support::repository_root().join("samples/spec/language/domain_membership_test");
     let arguments = [
         "--build-input",
         "build.omg",
@@ -64,15 +57,10 @@ fn an_unrestricted_policy_checks_its_predicates_on_an_unissued_value() {
         "build.omg",
     ];
     for command in ["run", "build"] {
-        let (succeeded, report) = invoke(&[command], project.path(), &arguments);
+        let (succeeded, report) = invoke(&[command], &family.join("local"), &arguments);
         assert!(succeeded, "{report}");
     }
-
-    let unrestricted = "|layout|::Issuance::Unrestricted";
-    assert_eq!(source.matches(unrestricted).count(), 1);
-    let denied = source.replace(unrestricted, "|layout|::Issuance::Only { routes: [] }");
-    std::fs::write(project.path().join("main.omg"), denied).unwrap();
-    let (succeeded, report) = invoke(&["--check"], project.path(), &arguments);
+    let (succeeded, report) = invoke(&["--check"], &family.join("invalid_local"), &arguments);
     assert!(!succeeded, "{report}");
     assert!(
         report.contains("requires retained authorized provenance"),
@@ -226,7 +214,7 @@ public StampedProbe satisfies Probe {
 }
 "#;
     let read_restricted = format!(
-        "let mutable plan: |layout|::AccessPlan = {issued};\n        |plans|::allow_readers(@mutable plan, |layout|::AccessRegion::Subject {{ schema: schema }}, [|reflection|::callable(stamp)]);\n        plan"
+        "mutable plan: |layout|::AccessPlan = {issued};\n        |plans|::allow_readers(@mutable plan, |layout|::AccessRegion::Subject {{ schema: schema }}, [|reflection|::callable(stamp)]);\n        plan"
     );
     for (plan, runs) in [(issued.to_owned(), true), (read_restricted, false)] {
         let program = source.replace("PLAN", &plan);
@@ -290,10 +278,10 @@ machine read_it(ticket: @Ticket in Stamped) -> u64 { ticket.number }
     assert!(!succeeded, "missing issuance argument must fail: {report}");
 
     // 2. Record literal omitting `issuance` (`..`) and zero-initialized
-    // `let mutable plan: AccessPlan;` followed by reader rules both admit no issuer,
+    // `mutable plan: AccessPlan;` followed by reader rules both admit no issuer,
     // while existing qualified values still forward through a call.
     let record_literal = "|layout|::AccessPlan { schema: schema, .. }";
-    let zeroed_with_readers = r#"let mutable plan: |layout|::AccessPlan;
+    let zeroed_with_readers = r#"mutable plan: |layout|::AccessPlan;
         plan.schema = schema;
         |plans|::allow_readers(@mutable plan, |reflection|::field(Ticket::number), [|reflection|::callable(read_it)]);
         plan"#;

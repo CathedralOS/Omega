@@ -28,9 +28,7 @@ use crate::source_state::expression::{
     BinaryOperator, ExpressionHandle, ExpressionNode, QuotientOperationKind,
     QuotientOperationRequest, StaticMachineArgument, TableCallExpression,
 };
-use crate::source_state::proposition::{
-    PropositionBody, PropositionDefinition, PropositionFormula,
-};
+use crate::source_state::mathematical::{MathematicalDefinition, MathematicalType};
 use crate::source_state::signature::SignatureContractKind;
 use crate::source_state::state::State;
 use crate::source_state::statement::{
@@ -254,29 +252,32 @@ impl<'t> Program<'t> {
         id: MachineId,
         symbol: SymbolHandle,
         carrier_type: ValueType,
-    ) -> Checked<(&'t PropositionDefinition, Proposition)> {
+    ) -> Checked<(&'t MathematicalDefinition, Proposition)> {
         let typed = self.typed;
         let unserved = |what| refuse_at(id, Unserved::Type(what));
-        let relation = typed
-            .proposition_definition_by_symbol(symbol)
-            .ok_or_else(|| unserved("quotient relation that is no declared proposition"))?;
-        let PropositionBody::Transparent {
-            proposition: PropositionFormula::BooleanExpression(formula),
-        } = &relation.body
-        else {
-            return Err(unserved("quotient relation declared without a formula"));
-        };
+        let (index, relation) = self
+            .mathematical_definition(symbol)
+            .ok_or_else(|| unserved("quotient relation that is no mathematical definition"))?;
         if !relation.binders.is_empty() {
             return Err(unserved("quotient relation with a binder"));
         }
-        let parameters = typed
-            .state_parameters
-            .span(relation.parameters)
-            .ok_or_else(|| unserved("quotient relation lost its parameters"))?;
+        let body = self.mathematical_predicate_definition(
+            id,
+            index,
+            crate::read::logical::MathematicalAddressContext::Ordinary,
+            &[],
+        )?;
+        let parameters = typed.mathematical_parameters(relation.parameters);
         let mut slots = Vec::with_capacity(parameters.len());
         for parameter in parameters.iter() {
-            let (value_type, erased, reference) = self.formal(id, parameter)?;
-            if value_type != carrier_type || erased || reference.is_some() {
+            let MathematicalType::Ordinary(reference) = typed.mathematical_type(parameter.ty)
+            else {
+                return Err(unserved("quotient relation over a higher-order carrier"));
+            };
+            let value_type = self.value_type(id, *reference)?;
+            if value_type != carrier_type
+                || parameter.relevance != language_core::BindingRelevance::Relevant
+            {
                 return Err(unserved(
                     "quotient relation over something other than two values of its carrier",
                 ));
@@ -315,11 +316,15 @@ impl<'t> Program<'t> {
         // What the formula writes was written in the proposition.
         self.applied_propositions.push(AppliedProposition {
             declaration: Some(relation.symbol),
+            argument_owner: None,
             arguments: Vec::new(),
         });
-        let read = self.clause(id, &scope, *formula);
+        let read = self.definition_body(id, &scope, relation, body);
         self.applied_propositions.pop();
-        Ok((relation, read?))
+        let terminal_psi::MathematicalPredicateBody::Proposition(formula) = read? else {
+            return Err(unserved("quotient relation with an open type result"));
+        };
+        Ok((relation, formula))
     }
 
     /// Reads a quotient declaration over mathematical data as a type of the

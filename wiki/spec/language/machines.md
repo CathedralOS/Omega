@@ -40,7 +40,7 @@ machine clear(counter: @mutable Counter) {
 }
 
 machine example() {
-    let mutable counter: Counter;
+    mutable counter: Counter;
     clear(@mutable counter);
 }
 ```

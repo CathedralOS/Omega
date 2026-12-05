@@ -7,7 +7,7 @@ public WindowsTimeHost satisfies |time_host|::TimeHost {
     machine monotonic_ticks() -> u64
     reaches |time_host|::TimeHost
     {
-        let mutable counter: i64 = 0;
+        mutable counter: i64 = 0;
         let status: i32 = |raw_time|::WindowsTimeRead::query_performance_counter(@mutable counter);
         transition status == 0 {
             true -> degraded(),
@@ -22,7 +22,7 @@ public WindowsTimeHost satisfies |time_host|::TimeHost {
     machine monotonic_ticks_per_second() -> u64
     reaches |time_host|::TimeHost
     {
-        let mutable frequency: i64 = 0;
+        mutable frequency: i64 = 0;
         let status: i32 = |raw_time|::WindowsTimeRead::query_performance_frequency(@mutable frequency);
         transition status == 0 {
             true -> degraded(),
@@ -37,7 +37,7 @@ public WindowsTimeHost satisfies |time_host|::TimeHost {
     machine wall_clock_raw() -> u64
     reaches |time_host|::TimeHost
     {
-        let mutable file_time: u64 = 0;
+        mutable file_time: u64 = 0;
         |raw_time|::WindowsTimeRead::system_time_as_file_time(@mutable file_time);
         transition { _ -> measured(file_time) }
 

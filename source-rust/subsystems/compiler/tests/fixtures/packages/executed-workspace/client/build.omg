@@ -3,21 +3,21 @@ use {omega}/build/dependency.omg;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "executed_workspace_source_join_exit" };
-    let mutable selected_dependency: DependencyDescription = |dependency|::from_source(Source::Git {
+    mutable selected_dependency: DependencyDescription = |dependency|::from_source(Source::Git {
         repository: "https://omega-source.invalid/executed-source.git",
         revision: "executed-build-fixture-v1",
         selection: PackageSelection::Named { package: "workspace_selected" }
     });
     |dependency|::with_alias(@mutable selected_dependency, "selected");
     let selected_registration: DependencyRegistration = Build::dependency(builder, selected_dependency);
-    let mutable shared_dependency: DependencyDescription = |dependency|::from_source(Source::Git {
+    mutable shared_dependency: DependencyDescription = |dependency|::from_source(Source::Git {
         repository: "https://omega-source.invalid/executed-source.git",
         revision: "executed-build-fixture-v1",
         selection: PackageSelection::Named { package: "workspace_selected" }
     });
     |dependency|::with_alias(@mutable shared_dependency, "shared");
     let shared_registration: DependencyRegistration = Build::dependency(builder, shared_dependency);
-    let mutable sibling_dependency: DependencyDescription = |dependency|::from_source(Source::Git {
+    mutable sibling_dependency: DependencyDescription = |dependency|::from_source(Source::Git {
         repository: "https://omega-source.invalid/executed-source.git",
         revision: "executed-build-fixture-v1",
         selection: PackageSelection::Named { package: "workspace_sibling" }

@@ -1,1 +1,1 @@
-data Counter {value:u8;} machine touch(counter:@mutable Counter)->bool{counter.value=9;true} machine main()->u8{let mutable counter:Counter;transition{false && touch(@mutable counter)->98,true || touch(@mutable counter)->counter.value,_ ->97}}
+data Counter {value:u8;} machine touch(counter:@mutable Counter)->bool{counter.value=9;true} machine main()->u8{mutable counter:Counter;transition{false && touch(@mutable counter)->98,true || touch(@mutable counter)->counter.value,_ ->97}}

@@ -175,9 +175,9 @@ machine run_iters(w: @mutable World, iter: u64, iters: u64) terminates? {
 public machine main()
 reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost
 terminates? {
-    let mutable raw_cmd: [u8; 4096];
+    mutable raw_cmd: [u8; 4096];
     let cmd_len: u64 = |args_svc|::CommandLine::read_command_line(@mutable raw_cmd);
-    let mutable args: |h|::ArgList;
+    mutable args: |h|::ArgList;
     |h|::tokenize_cmdline(@raw_cmd[0..cmd_len], @mutable args);
 
     let p_iters: |h|::ParsedU64 = |h|::parse_arg_u64(@args, 1, 10000);
@@ -193,7 +193,7 @@ terminates? {
     machine run_it(iters: u64, seed: u64)
     reaches |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost
     terminates? {
-        let mutable world: World;
+        mutable world: World;
         init_world(@mutable world, seed);
         let start: |time|::Instant = |time|::instant_now();
         run_iters(@mutable world, 0, iters);
@@ -202,7 +202,7 @@ terminates? {
         let elapsed_ns: u64 = |h|::duration_to_ns(elapsed.seconds, elapsed.subsecond_nanoseconds);
         let work_sat: u64 in |numeric_policy|::Saturating = (iters as + |numeric_policy|::Saturating) * (N_RECORDS as + |numeric_policy|::Saturating);
         let work_units: u64 = work_sat as - |numeric_policy|::Saturating;
-        let mutable tbuf: |h|::TextBuf;
+        mutable tbuf: |h|::TextBuf;
         |h|::format_result_line(@mutable tbuf, "aggregate_memory", iters, work_units, "records", checksum);
         |console|::Console::write(@tbuf.bytes[0..tbuf.len]);
         |h|::format_timing_line(@mutable tbuf, elapsed_ns);

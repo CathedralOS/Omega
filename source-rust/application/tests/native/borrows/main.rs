@@ -115,7 +115,7 @@ machine store_byte(location: address) {
     $byte = 71u8;
 }
 machine main() crashes? Trap {
-    let mutable owned: u8 = 19u8;
+    mutable owned: u8 = 19u8;
     let location: address = address_of(@owned);
     let before: u8 = read_byte(location);
     store_byte(location);
@@ -138,7 +138,7 @@ machine change(byte: @u8) {
     $writable = 31u8;
 }
 machine main() crashes? Trap {
-    let mutable owned: u8 = 17u8;
+    mutable owned: u8 = 17u8;
     change(@owned);
     transition owned == 31u8 { true -> done(), false -> wrong() }
     machine done() {}
@@ -155,7 +155,7 @@ machine reset(location: address) {
     $destination = NEW;
 }
 machine main() crashes? Trap {
-    let mutable value: TYPE = OLD;
+    mutable value: TYPE = OLD;
     reset(address_of(@value));
     transition MATCH { true -> {}, false -> wrong() }
     machine wrong() crashes? Trap { crash Trap; }
@@ -233,7 +233,7 @@ machine inspect(location: address) -> u8 {{
     $byte
 }}
 machine main() crashes? Trap {{
-    let mutable owned: u8 = 45u8;
+    mutable owned: u8 = 45u8;
     transition inspect(address_of(@owned)) == 45u8 {{ true -> done(), false -> wrong() }}
     machine done() {{}}
     machine wrong() crashes? Trap {{ crash Trap; }}
@@ -348,7 +348,7 @@ machine extend<'out>(input: @u8) -> @'out mutable u8 {
     |native|::upgrade_mutability::<u8>(input)
 }
 machine main() {
-    let mutable local: u8 = 0u8;
+    mutable local: u8 = 0u8;
     let view: @mutable u8 = extend(@local);
     $view = 1u8;
 }
@@ -369,7 +369,7 @@ fn a_known_shared_borrow_cannot_be_used_during_an_exclusive_loan() {
         let source = format!(
             r#"
 machine main() {{
-    let mutable owned: u8 = 17u8;
+    mutable owned: u8 = 17u8;
     let location: address = address_of(@owned);
     let shared: @u8 = @owned;
     let exclusive: @mutable u8 = {formation};
@@ -414,7 +414,7 @@ ensures pair.changed == 0u8 && pair.untouched == 7u8
     $view = 0u8;
 }
 machine main() {
-    let mutable pair: Pair = Pair { changed: 0u8, untouched: 7u8 };
+    mutable pair: Pair = Pair { changed: 0u8, untouched: 7u8 };
     restore(@mutable pair);
 }
 "#;
@@ -449,7 +449,7 @@ machine read(location: address) -> u32 {
     counter.count
 }
 machine main() crashes? Trap {
-    let mutable owned: Counter = Counter { first: 11u8, count: 35u32, last: 91u8 };
+    mutable owned: Counter = Counter { first: 11u8, count: 35u32, last: 91u8 };
     let location: address = address_of(@owned);
     update(location);
     transition read(location) == 65793u32 && owned.count == 65793u32
@@ -467,7 +467,7 @@ machine main() crashes? Trap {
 fn every_build_and_dependency_edge_must_admit_a_reachable_upgrade() {
     let editor = r#"use {renderer}/main.omg as renderer;
 machine main() {
-    let mutable value: u8 = 17u8;
+    mutable value: u8 = 17u8;
     |renderer|::change(@value);
 }"#;
     let renderer = r#"use {memory}/main.omg as memory;
@@ -614,7 +614,7 @@ machine retarget(location: address, destination: address) {
 machine main() crashes? Trap {
     let first: u8 = 19u8;
     let second: u8 = 31u8;
-    let mutable pointer: address = address_of(@first);
+    mutable pointer: address = address_of(@first);
     let before: u8 = load(address_of(@pointer));
     retarget(address_of(@pointer), address_of(@second));
     let after: u8 = load(address_of(@pointer));
@@ -651,7 +651,7 @@ machine change(base: address) crashes? Trap {
     machine wrong() crashes? Trap { crash Trap; }
 }
 machine main() crashes? Trap {
-    let mutable bytes: [u8; 3] = [11u8, 23u8, 47u8];
+    mutable bytes: [u8; 3] = [11u8, 23u8, 47u8];
     change(address_of(@bytes[0u64]));
     transition bytes[0u64] == 11u8 && bytes[1u64] == 83u8 && bytes[2u64] == 47u8 {
         true -> done(), false -> wrong()
@@ -673,7 +673,7 @@ machine overlap(location: address) {
     $exclusive = read;
 }
 machine main() {
-    let mutable byte: u8 = 47u8;
+    mutable byte: u8 = 47u8;
     overlap(address_of(@byte));
 }
 "#;
@@ -707,7 +707,7 @@ ensures {postcondition}
     {call}
 }}
 machine main() {{
-    let mutable pair: Pair = Pair {{ changed: 0u8, untouched: 7u8 }};
+    mutable pair: Pair = Pair {{ changed: 0u8, untouched: 7u8 }};
     observe(@pair);
 }}
 "#
@@ -732,7 +732,7 @@ machine main() {{
 fn trusted_saved_psi_still_needs_source_policy_for_reachable_native_borrows() {
     let writer = r#"
 machine main() {
-    let mutable owned: u8 = 17u8;
+    mutable owned: u8 = 17u8;
     let byte: @mutable u8 = |native|::borrow_mutable_at::<u8>(address_of(@owned));
     $byte = 31u8;
 }
@@ -860,7 +860,7 @@ ensures {postcondition}
     {action}
 }}
 machine main() {{
-    let mutable pair: Pair = Pair {{ changed: 0u8, cells: [11u8, 23u8] }};
+    mutable pair: Pair = Pair {{ changed: 0u8, cells: [11u8, 23u8] }};
     let independent: u8 = 7u8;
     observe(@mutable pair, @independent);
 }}
@@ -930,7 +930,7 @@ machine mark(window: @mutable [{element}]) crashes? Trap {{
     machine wrong() crashes? Trap {{ crash Trap; }}
 }}
 machine main() crashes? Trap {{
-    let mutable items: [{element}; 4] = [11{element}, 23{element}, 47{element}, 59{element}];
+    mutable items: [{element}; 4] = [11{element}, 23{element}, 47{element}, 59{element}];
     {change}
     transition items[0u64] == 11{element} && items[1u64] == {first}{element}
         && items[2u64] == {second}{element} && items[3u64] == 59{element} {{

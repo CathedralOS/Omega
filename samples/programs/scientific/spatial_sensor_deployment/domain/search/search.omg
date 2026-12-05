@@ -129,7 +129,7 @@ public machine solve(search: @mutable |model|::Search, problem: @|model|::Proble
     }
     machine test(search: @mutable |model|::Search, problem: @|model|::Problem, mask: u64 in |numeric_policy|::Wrapping,
                code: u64 in |numeric_policy|::Wrapping) terminates? {
-        let mutable work: |model|::Evaluation;
+        mutable work: |model|::Evaluation;
         let valid: bool = evaluate(problem, @mutable work, mask, code);
         transition valid {
             true -> count(search, problem, mask, code, work.score),

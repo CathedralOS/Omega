@@ -175,8 +175,8 @@ machine main()
 reaches |authority|::ProgramLaunch, |proc_auth|::StandardOutput
 blocks?
 terminates? {
-    let mutable out_buf: [u8; 64];
-    let mutable err_buf: [u8; 64];
+    mutable out_buf: [u8; 64];
+    mutable err_buf: [u8; 64];
 
     // 1. Captured echo: exact stdout, stderr, exit 0, elapsed_ns > 0, peak_rss_bytes > 0.
     let echo_args: [@[u8]; 3] = ["echo", "", "two words"];
@@ -200,8 +200,8 @@ terminates? {
         && cap.peak_rss_bytes > 0;
 
     // 2. Truncated output into small buffers.
-    let mutable small_out: [u8; 32];
-    let mutable small_err: [u8; 16];
+    mutable small_out: [u8; 32];
+    mutable small_err: [u8; 16];
     let big_args: [@[u8]; 1] = ["big-out"];
     let cap_big: |plaunch|::CapturedRunResult = blocks? |plaunch|::ProgramLauncher::launch_captured(
         "/tools/probe",
@@ -378,8 +378,8 @@ reaches |authority|::ProgramLaunch
 blocks?
 crashes? Trap
 terminates? {
-    let mutable out_buf: [u8; 64];
-    let mutable err_buf: [u8; 64];
+    mutable out_buf: [u8; 64];
+    mutable err_buf: [u8; 64];
     let args: [@[u8]; 3] = ["echo", "", "two words"];
     let cap: |plaunch|::CapturedRunResult = blocks? |plaunch|::ProgramLauncher::launch_captured(
         "/tools/probe",
@@ -511,7 +511,7 @@ use {system}/console.omg as console;
 
 machine main()
 reaches |proc_auth|::ProcessArguments, |proc_auth|::StandardOutput {
-    let mutable raw: [u8; 4096];
+    mutable raw: [u8; 4096];
     let len: u64 = |args_svc|::CommandLine::read_command_line(@mutable raw);
     _ = |console|::Console::write(@raw[0..len]);
 }

@@ -17,7 +17,7 @@ machine await_release(flag: @Flag) terminates? {
 
 public machine supplied(flag: @Flag) terminates? { await_release(flag); }
 machine main() terminates? {
-    let mutable flag: Flag;
+    mutable flag: Flag;
     supplied(@flag);
 }
 "#;
@@ -41,7 +41,7 @@ fn an_independent_supplier_leaves_the_incoming_cell_to_its_consumer() {
 fn inspecting_an_external_wait_keeps_checking_the_continuation() {
     let source = SOURCE.replace(
         "await_release(flag); }",
-        "await_release(flag); let mutable held: Flag; held.word.store(1, Publish); await_release(@held); }",
+        "await_release(flag); mutable held: Flag; held.word.store(1, Publish); await_release(@held); }",
     );
     let (inspect, report) = program::invoke(&source, &["psi", "inspect", "--machine", "supplied"]);
     assert!(!inspect.status.success());
@@ -55,7 +55,7 @@ fn an_open_supplier_must_still_discharge_its_private_alternative() {
             "public machine supplied(flag: @Flag) terminates? { await_release(flag); }",
             "data Choice<'s> { flag: @'s Flag; }
          public machine supplied(flag: @Flag, first: bool) terminates? {
-             let mutable local: Flag;
+             mutable local: Flag;
              local.word.store(0, Publish);
              let chosen: Choice = match first {
                  true -> Choice { flag: flag }, false -> Choice { flag: @local }
@@ -107,7 +107,7 @@ fn inspecting_a_compound_wait_defers_only_the_supplied_part() {
             machine done() {}
         }
         public machine supplied(external: @Flag, input: u32) terminates? {
-            let mutable local: Flag;
+            mutable local: Flag;
             local.word.store(0, Publish);
             await_pair(external, @local);
         }

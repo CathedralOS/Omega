@@ -89,7 +89,7 @@ machine compute_delta_pct(base_val: u64, cand_val: u64) -> SignedDelta terminate
 machine push_delta_col(buf: @mutable |text|::TextBuf, d: SignedDelta, width: u64) terminates? {
     transition d.valid {
         true -> {
-            let mutable tmp: [u8; 32];
+            mutable tmp: [u8; 32];
             let n: u64 = |text|::format_signed_pct_into(d.positive, d.abs_tenths, @mutable tmp);
             |text|::buf_push_padded_right(buf, @tmp[0..n], width);
         },
@@ -574,7 +574,7 @@ terminates? {
     machine compare_all(base_bytes: @[u8], cand_bytes: @[u8], buf: @mutable |text|::TextBuf) -> bool
     reaches |proc_auth|::StandardOutput
     terminates? {
-        let mutable sw: ScalingWalls;
+        mutable sw: ScalingWalls;
         let compared: u64 = walk_workloads(base_bytes, cand_bytes, 0, 0, 0, @mutable sw, buf);
         match sw.f_has1 && sw.f_has4 && sw.f_has16 {
             true -> emit_family_diff("scale_files", sw.f_b1, sw.f_b4, sw.f_b16, sw.f_c1, sw.f_c4, sw.f_c16, buf),
@@ -640,7 +640,7 @@ terminates? {
     reaches |proc_auth|::StandardOutput
     terminates? {
         let end: u64 = strip_line_cr(cand_bytes, pos, nl);
-        let mutable cw: WorkloadRow;
+        mutable cw: WorkloadRow;
         let is_w: bool = parse_workload_line(@cand_bytes[pos..end], @mutable cw);
         transition is_w && cw.name_len <= 40 {
             true -> diff_one_workload(base_bytes, cand_bytes, base_pos, @cw, next_pos, count, sw, buf),
@@ -688,13 +688,13 @@ terminates? {
     requires base_pos <= base_bytes.length && cw.name_len <= 40 && next_pos <= cand_bytes.length
     reaches |proc_auth|::StandardOutput
     terminates? {
-        let mutable bw: WorkloadRow;
+        mutable bw: WorkloadRow;
         let has_base: bool = find_workload_row_from(base_bytes, base_pos, @cw.name[0..cw.name_len], @mutable bw);
         |text|::buf_clear(buf);
         |text|::buf_push_bytes(buf, "[diff] ");
         |text|::buf_push_bytes(buf, @cw.name[0..cw.name_len]);
-        let mutable cs: StageEntry;
-        let mutable bs: StageEntry;
+        mutable cs: StageEntry;
+        mutable bs: StageEntry;
         bs.next_pos = base_pos;
         let after_pos: u64 = match has_base && bw.stages_pos <= base_bytes.length {
             true -> {

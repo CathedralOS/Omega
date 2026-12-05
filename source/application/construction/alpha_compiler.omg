@@ -988,7 +988,7 @@ terminates?
 // --- Type parsing (non-recursive) ---
 
 machine parse_type_and_size(st: @mutable CompilerState) -> u64 terminates? {
-    let mutable res: u64 = 0;
+    mutable res: u64 = 0;
     match st.tok_kind == TK_AT {
         true -> {
             next_tok(st);
@@ -1017,7 +1017,7 @@ machine parse_array_type(st: @mutable CompilerState) -> u64 terminates? {
     let cnt: u64 = st.tok_val;
     expect(st, TK_INT);
     expect(st, TK_RBRACK);
-    let mutable res: u64 = (((cnt as + |numeric_policy|::Wrapping) * 8) + 4000000) as - |numeric_policy|::Wrapping;
+    mutable res: u64 = (((cnt as + |numeric_policy|::Wrapping) * 8) + 4000000) as - |numeric_policy|::Wrapping;
     match is_u8 {
         true -> { res = ((cnt as + |numeric_policy|::Wrapping) + 3000000) as - |numeric_policy|::Wrapping; },
         _ -> {}
@@ -1031,7 +1031,7 @@ machine parse_named_type(st: @mutable CompilerState) -> u64 terminates? {
         || tok_is4(st, 98, 111, 111, 108);
     let is_pipe: bool = st.tok_kind == TK_PIPE;
     skip_type_path(st);
-    let mutable res: u64 = ((st.data_size as + |numeric_policy|::Wrapping) + 2000000) as - |numeric_policy|::Wrapping;
+    mutable res: u64 = ((st.data_size as + |numeric_policy|::Wrapping) + 2000000) as - |numeric_policy|::Wrapping;
     match is_scalar || is_pipe {
         true -> { res = 8; },
         _ -> {}
@@ -1103,7 +1103,7 @@ requires idx < MAX_OPS
 }
 
 machine op_prec(k: u64) -> u64 {
-    let mutable r: u64 = 0;
+    mutable r: u64 = 0;
     match k == OPK_OR { true -> { r = 1; }, _ -> {} };
     match k == OPK_AND { true -> { r = 2; }, _ -> {} };
     match k >= OPK_EQ && k <= OPK_GE { true -> { r = 3; }, _ -> {} };
@@ -1114,7 +1114,7 @@ machine op_prec(k: u64) -> u64 {
 }
 
 machine tok_to_binop(tk: u64) -> u64 {
-    let mutable r: u64 = 0;
+    mutable r: u64 = 0;
     match tk == TK_OROR { true -> { r = OPK_OR; }, _ -> {} };
     match tk == TK_ANDAND { true -> { r = OPK_AND; }, _ -> {} };
     match tk == TK_EQEQ { true -> { r = OPK_EQ; }, _ -> {} };
@@ -2789,7 +2789,7 @@ reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |proc
 blocks?
 terminates?
 {
-    let mutable st: CompilerState;
+    mutable st: CompilerState;
     blocks? read_pkt_loop(@mutable st);
     parse_packet_header(@mutable st);
     match st.err == 0 {

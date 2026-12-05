@@ -22,11 +22,11 @@ data Application {
 }
 
 machine main(main: @mutable Main) blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let mutable application: Application;
+    mutable application: Application;
     |console|::Console::write_line("VARIANT_NORMALIZATION|1");
     transition { _ -> blocks? read(@mutable application) }
     machine read(application: @mutable Application) terminates? blocks? {
-        let mutable line: [u8; 64];
+        mutable line: [u8; 64];
         let result: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable line[..]);
         transition result {
             |console|::LineReadResult::Error { count } -> exit(74),
@@ -55,7 +55,7 @@ machine main(main: @mutable Main) blocks? terminates? reaches |process_exit|::Pr
     }
     machine bounded_process(application: @mutable Application, line: [u8; 64], count: u64 in |numeric_policy|::Wrapping, last: bool) blocks? terminates? {
         application.line_number = application.line_number + 1;
-        let mutable input: |input|::Input;
+        mutable input: |input|::Input;
         |input|::parse(@line, count, @mutable input);
         let reason: u64 in |numeric_policy|::Wrapping = consume(application, @input);
         transition reason == 0 {
@@ -165,7 +165,7 @@ machine consume(application: @mutable Application, input: @|input|::Input) -> u6
         transition { _ -> run(application, input, @reference) }
     }
     machine run(application: @mutable Application, input: @|input|::Input, reference: @|sequence|::Sequence) -> u64 in |numeric_policy|::Wrapping terminates? {
-        let mutable result: |normalization|::Normalization;
+        mutable result: |normalization|::Normalization;
         |normalization|::normalize(reference, input.position, @input.removed, @input.inserted, @mutable result);
         transition result.status {
             0 -> accepted(application, input, @mutable result),
@@ -225,6 +225,6 @@ machine render_ledger(ledger: @|ledger|::Ledger) terminates? reaches |process_ex
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

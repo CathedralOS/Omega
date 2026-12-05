@@ -2,6 +2,6 @@
 // Expected diagnostic: cannot prove index
 data Feed { fractions: [f64; 8]; }
 machine main() {
-    let mutable feed: Feed;
+    mutable feed: Feed;
     feed.fractions[8] = 1.0;
 }

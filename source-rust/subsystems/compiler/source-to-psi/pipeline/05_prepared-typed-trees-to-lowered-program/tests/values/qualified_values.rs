@@ -773,7 +773,7 @@ fn typed_locals_keep_carried_domains_constant_typing_and_generic_inference() {
         machine id<T>(v: T) -> T { v }
         machine keep(x: i32 in Positive) -> i32 in Positive {
             let y: i32 in Positive = x;
-            let mutable z: i32 in Positive = y;
+            mutable z: i32 in Positive = y;
             z
         }
         machine establish(x: i32) -> i32 in Positive
@@ -785,7 +785,7 @@ fn typed_locals_keep_carried_domains_constant_typing_and_generic_inference() {
         machine inferred_and_destructure(p: Pair) -> u8 {
             let Pair { left, right } = p;
             let echoed: u8 = id(LIMIT);
-            let mutable sum: u8 = id(OFFSET);
+            mutable sum: u8 = id(OFFSET);
             sum = echoed;
             left
         }";
@@ -799,7 +799,7 @@ fn typed_locals_keep_carried_domains_constant_typing_and_generic_inference() {
 fn typed_local_destinations_reject_plain_and_mismatched_domain_initializers() {
     for binding in [
         "let y: i32 in Positive = x;",
-        "let mutable y: i32 in Positive = x;",
+        "mutable y: i32 in Positive = x;",
     ] {
         let source = format!(
             "domain i32::Positive requires self > 0;

@@ -280,7 +280,7 @@ impl Program<'_> {
                 }
             }
         }
-        let owner = self.machine_symbol(id).unwrap_or(SymbolHandle::invalid());
+        let owner = self.machine_symbol(id).unwrap_or_default();
         let clause_scope = crate::read::clauses::contracts::ClauseScope {
             slots: &[],
             values: &[],

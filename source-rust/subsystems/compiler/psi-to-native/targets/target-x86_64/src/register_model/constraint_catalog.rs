@@ -22,22 +22,28 @@ use crate::register_model::{
     X86_64_PACKED_BIT_ANDNOT_I16X8, X86_64_PACKED_BIT_ANDNOT_I16X8_REG,
     X86_64_PACKED_BIT_ANDNOT_U32X4, X86_64_PACKED_BIT_ANDNOT_U32X4_REG, X86_64_PACKED_BIT_OR_U8X16,
     X86_64_PACKED_BIT_OR_U8X16_REG, X86_64_PACKED_BIT_OR_U32X4, X86_64_PACKED_BIT_OR_U32X4_REG,
-    X86_64_PACKED_BIT_XOR_U32X4, X86_64_PACKED_BIT_XOR_U32X4_REG, X86_64_PACKED_BIT_XOR_U64X2,
-    X86_64_PACKED_BIT_XOR_U64X2_REG, X86_64_PACKED_CLMUL_STEP_U64X2,
-    X86_64_PACKED_CLMUL_STEP_U64X2_REG, X86_64_PACKED_CMPEQ_U8X16, X86_64_PACKED_CMPEQ_U8X16_REG,
+    X86_64_PACKED_BIT_SELECT_I16X8_REG, X86_64_PACKED_BIT_XOR_U32X4,
+    X86_64_PACKED_BIT_XOR_U32X4_REG, X86_64_PACKED_BIT_XOR_U64X2, X86_64_PACKED_BIT_XOR_U64X2_REG,
+    X86_64_PACKED_CLMUL_STEP_U64X2, X86_64_PACKED_CLMUL_STEP_U64X2_REG,
+    X86_64_PACKED_CLMUL_XOR_U64X2_REG, X86_64_PACKED_CMPEQ_U8X16, X86_64_PACKED_CMPEQ_U8X16_REG,
     X86_64_PACKED_CMPGT_I8X16, X86_64_PACKED_CMPGT_I8X16_REG, X86_64_PACKED_CMPGT_I16X8,
-    X86_64_PACKED_CMPGT_I16X8_REG, X86_64_PACKED_COPY_128_REG, X86_64_PACKED_COPY_256_REG,
-    X86_64_PACKED_DOT1_F32X8, X86_64_PACKED_DOT1_F32X64, X86_64_PACKED_DOT4_F32X1024X2048,
-    X86_64_PACKED_STEPUP_F32X64, X86_64_PACKED_SINCDOT2_F32X8,
-    X86_64_PACKED_FMA_F32X4, X86_64_PACKED_FMA_F32X4_REG, X86_64_PACKED_FMA_F32X8_REG,
-    X86_64_PACKED_FROM_GPR64_PAIR, X86_64_PACKED_FROM_GPR64_ZERO_EXTEND,
-    X86_64_PACKED_HSUM_F32X8_TO_F32_REG, X86_64_PACKED_LOAD_32_ZERO_EXTEND,
-    X86_64_PACKED_LOAD_64_ZERO_EXTEND, X86_64_PACKED_LOAD_128, X86_64_PACKED_LOAD_256,
-    X86_64_PACKED_LOAD_I16X4_ZERO_EXTEND, X86_64_PACKED_MATERIALIZE_ZERO, X86_64_PACKED_MIN_I16X8,
-    X86_64_PACKED_MIN_I16X8_REG, X86_64_PACKED_MOVEMASK_U8X16, X86_64_PACKED_MUL_F32X4,
-    X86_64_PACKED_MUL_F32X4_REG, X86_64_PACKED_MUL_F32X8_REG, X86_64_PACKED_MUL_I16X8,
-    X86_64_PACKED_MUL_I16X8_REG, X86_64_PACKED_MUL_I32X4, X86_64_PACKED_MUL_I32X4_REG,
-    X86_64_PACKED_NARROW_I16X8_TO_U8X4_SATURATING, X86_64_PACKED_NARROW_I16X8_TO_U8X8_SATURATING,
+    X86_64_PACKED_CMPGT_I16X8_REG, X86_64_PACKED_CONCAT_U8X8, X86_64_PACKED_CONCAT_U8X8_REG,
+    X86_64_PACKED_COPY_128_REG, X86_64_PACKED_COPY_256_REG, X86_64_PACKED_DEINTERLEAVE3_U8X16,
+    X86_64_PACKED_DEINTERLEAVE3_U8X16_MEM_TO_REGS, X86_64_PACKED_DEINTERLEAVE4_U8X16,
+    X86_64_PACKED_DEINTERLEAVE4_U8X16_MEM_TO_REGS, X86_64_PACKED_DOT1_F32X8,
+    X86_64_PACKED_DOT1_F32X64, X86_64_PACKED_DOT4_F32X1024X2048, X86_64_PACKED_FMA_F32X4,
+    X86_64_PACKED_FMA_F32X4_REG, X86_64_PACKED_FMA_F32X8_REG, X86_64_PACKED_FROM_GPR64_PAIR,
+    X86_64_PACKED_FROM_GPR64_ZERO_EXTEND, X86_64_PACKED_HSUM_F32X8_TO_F32_REG,
+    X86_64_PACKED_INTERLEAVE3_U8X16, X86_64_PACKED_INTERLEAVE3_U8X16_REGS_TO_MEM,
+    X86_64_PACKED_INTERLEAVE4_U8X8, X86_64_PACKED_INTERLEAVE4_U8X8_REGS_TO_MEM,
+    X86_64_PACKED_INTERLEAVE4_U8X16, X86_64_PACKED_INTERLEAVE4_U8X16_REGS_TO_MEM,
+    X86_64_PACKED_LOAD_32_ZERO_EXTEND, X86_64_PACKED_LOAD_64_ZERO_EXTEND, X86_64_PACKED_LOAD_128,
+    X86_64_PACKED_LOAD_256, X86_64_PACKED_LOAD_I16X4_ZERO_EXTEND, X86_64_PACKED_MATERIALIZE_ZERO,
+    X86_64_PACKED_MIN_I16X8, X86_64_PACKED_MIN_I16X8_REG, X86_64_PACKED_MOVEMASK_U8X16,
+    X86_64_PACKED_MUL_F32X4, X86_64_PACKED_MUL_F32X4_REG, X86_64_PACKED_MUL_F32X8_REG,
+    X86_64_PACKED_MUL_I16X8, X86_64_PACKED_MUL_I16X8_REG, X86_64_PACKED_MUL_I32X4,
+    X86_64_PACKED_MUL_I32X4_REG, X86_64_PACKED_NARROW_I16X8_TO_U8X4_SATURATING,
+    X86_64_PACKED_NARROW_I16X8_TO_U8X8_SATURATING,
     X86_64_PACKED_NARROW_I16X8_TO_U8X8_SATURATING_REG,
     X86_64_PACKED_NARROW_I32X4_TO_I16X4_SATURATING,
     X86_64_PACKED_NARROW_I32X4_TO_I16X4_SATURATING_REG,
@@ -50,8 +56,9 @@ use crate::register_model::{
     X86_64_PACKED_SHIFT_RIGHT_I16X8, X86_64_PACKED_SHIFT_RIGHT_I16X8_REG,
     X86_64_PACKED_SHIFT_RIGHT_I32X4, X86_64_PACKED_SHIFT_RIGHT_I32X4_REG,
     X86_64_PACKED_SHIFT_RIGHT_LOGICAL_U32X4, X86_64_PACKED_SHIFT_RIGHT_LOGICAL_U32X4_REG,
-    X86_64_PACKED_SHUFFLE_GENERAL_I16X8, X86_64_PACKED_SHUFFLE_I16X8,
-    X86_64_PACKED_SHUFFLE_I16X8_REG, X86_64_PACKED_SPLAT_F32X8_REG, X86_64_PACKED_STORE_32,
+    X86_64_PACKED_SHUFFLE_GENERAL_I16X8, X86_64_PACKED_SHUFFLE_GENERAL_I16X8_REG,
+    X86_64_PACKED_SHUFFLE_I16X8, X86_64_PACKED_SHUFFLE_I16X8_REG, X86_64_PACKED_SINCDOT2_F32X8,
+    X86_64_PACKED_SPLAT_F32X8_REG, X86_64_PACKED_STEPUP_F32X64, X86_64_PACKED_STORE_32,
     X86_64_PACKED_STORE_64, X86_64_PACKED_STORE_128, X86_64_PACKED_STORE_256,
     X86_64_PACKED_SUB_F32X4, X86_64_PACKED_SUB_F32X4_REG, X86_64_PACKED_SUB_F32X8_REG,
     X86_64_PACKED_SUB_I16X8, X86_64_PACKED_SUB_I16X8_REG, X86_64_PACKED_SUB_I32X4,
@@ -1437,12 +1444,51 @@ pub fn x86_64_register_constraint_catalog(
             X86_64_PACKED_SINCDOT2_F32X8,
             super::operand_lane(6, 4),
             sorted_units(
-                merged_units(xmm0_xmm1_xmm2, &["xmm3", "xmm4", "xmm5", "condition_flags"])
-                    .into_iter()
-                    .chain(super::ymm_high_units()),
+                merged_units(
+                    xmm0_xmm1_xmm2.clone(),
+                    &["xmm3", "xmm4", "xmm5", "condition_flags"],
+                )
+                .into_iter()
+                .chain(super::ymm_high_units()),
             ),
         ),
         (X86_64_PACKED_ABS_I16X8, super::operand_lane(2, 2), xmm0),
+        (
+            X86_64_PACKED_CONCAT_U8X8,
+            super::operand_lane(3, 3),
+            xmm0_xmm1.clone(),
+        ),
+        (
+            X86_64_PACKED_DEINTERLEAVE3_U8X16,
+            super::operand_lane(2, 2),
+            merged_units(
+                xmm0_xmm1_xmm2.clone(),
+                &["rax", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7"],
+            ),
+        ),
+        (
+            X86_64_PACKED_INTERLEAVE3_U8X16,
+            super::operand_lane(2, 2),
+            merged_units(
+                xmm0_xmm1_xmm2.clone(),
+                &["rax", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7"],
+            ),
+        ),
+        (
+            X86_64_PACKED_DEINTERLEAVE4_U8X16,
+            super::operand_lane(2, 2),
+            merged_units(xmm0_xmm1_xmm2.clone(), &["xmm3", "xmm4", "xmm5"]),
+        ),
+        (
+            X86_64_PACKED_INTERLEAVE4_U8X16,
+            super::operand_lane(2, 2),
+            merged_units(xmm0_xmm1_xmm2.clone(), &["xmm3", "xmm4", "xmm5"]),
+        ),
+        (
+            X86_64_PACKED_INTERLEAVE4_U8X8,
+            super::operand_lane(2, 2),
+            merged_units(xmm0_xmm1_xmm2.clone(), &["xmm3", "xmm4", "xmm5"]),
+        ),
     ] {
         constraints.push(RegisterInstructionConstraint {
             id: RegisterConstraintId(0),
@@ -1832,6 +1878,14 @@ pub fn x86_64_register_constraint_catalog(
             ],
         ),
         (
+            X86_64_PACKED_CONCAT_U8X8_REG,
+            vec![
+                allocatable(0, Access::Use, VECTOR128),
+                allocatable(1, Access::Use, VECTOR128),
+                allocatable(2, Access::Def, VECTOR128),
+            ],
+        ),
+        (
             X86_64_PACKED_LOAD_256,
             vec![
                 allocatable(0, Access::Use, GPR64),
@@ -1968,8 +2022,108 @@ pub fn x86_64_register_constraint_catalog(
         ],
         implicit_uses: Vec::new(),
         implicit_defs: Vec::new(),
-        clobbers: xmm0_xmm1,
+        clobbers: xmm0_xmm1.clone(),
     });
+    constraints.push(RegisterInstructionConstraint {
+        id: RegisterConstraintId(0),
+        key: X86_64_PACKED_BIT_SELECT_I16X8_REG,
+        operands: vec![
+            allocatable(0, Access::Use, VECTOR128),
+            allocatable(1, Access::Use, VECTOR128),
+            allocatable(2, Access::Use, VECTOR128),
+            allocatable(3, Access::Def, VECTOR128),
+        ],
+        implicit_uses: Vec::new(),
+        implicit_defs: Vec::new(),
+        clobbers: merged_units(xmm0_xmm1.clone(), &["xmm2", "xmm3", "xmm4"]),
+    });
+    constraints.push(RegisterInstructionConstraint {
+        id: RegisterConstraintId(0),
+        key: X86_64_PACKED_CLMUL_XOR_U64X2_REG,
+        operands: vec![
+            allocatable(0, Access::Use, VECTOR128),
+            allocatable(1, Access::Use, VECTOR128),
+            allocatable(2, Access::Use, VECTOR128),
+            allocatable(3, Access::Def, VECTOR128),
+        ],
+        implicit_uses: Vec::new(),
+        implicit_defs: Vec::new(),
+        clobbers: merged_units(xmm0_xmm1, &["xmm2", "xmm3", "xmm4", "xmm5"]),
+    });
+    constraints.push(RegisterInstructionConstraint {
+        id: RegisterConstraintId(0),
+        key: X86_64_PACKED_SHUFFLE_GENERAL_I16X8_REG,
+        operands: vec![
+            allocatable(0, Access::Use, VECTOR128),
+            allocatable(1, Access::Use, VECTOR128),
+            super::early_clobber(allocatable(2, Access::Def, VECTOR128)),
+        ],
+        implicit_uses: Vec::new(),
+        implicit_defs: Vec::new(),
+        clobbers: sorted_units(view("rax").units.iter().copied()),
+    });
+    constraints.push(RegisterInstructionConstraint {
+        id: RegisterConstraintId(0),
+        key: X86_64_PACKED_DEINTERLEAVE3_U8X16_MEM_TO_REGS,
+        operands: vec![
+            allocatable(0, Access::Use, GPR64),
+            super::early_clobber(allocatable(1, Access::Def, VECTOR128)),
+            super::early_clobber(allocatable(2, Access::Def, VECTOR128)),
+            super::early_clobber(allocatable(3, Access::Def, VECTOR128)),
+        ],
+        implicit_uses: Vec::new(),
+        implicit_defs: Vec::new(),
+        clobbers: merged_units(
+            xmm0_xmm1_xmm2.clone(),
+            &["rax", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7"],
+        ),
+    });
+    constraints.push(RegisterInstructionConstraint {
+        id: RegisterConstraintId(0),
+        key: X86_64_PACKED_DEINTERLEAVE4_U8X16_MEM_TO_REGS,
+        operands: vec![
+            allocatable(0, Access::Use, GPR64),
+            super::early_clobber(allocatable(1, Access::Def, VECTOR128)),
+            super::early_clobber(allocatable(2, Access::Def, VECTOR128)),
+            super::early_clobber(allocatable(3, Access::Def, VECTOR128)),
+            super::early_clobber(allocatable(4, Access::Def, VECTOR128)),
+        ],
+        implicit_uses: Vec::new(),
+        implicit_defs: Vec::new(),
+        clobbers: merged_units(xmm0_xmm1_xmm2.clone(), &["xmm3", "xmm4", "xmm5"]),
+    });
+    constraints.push(RegisterInstructionConstraint {
+        id: RegisterConstraintId(0),
+        key: X86_64_PACKED_INTERLEAVE3_U8X16_REGS_TO_MEM,
+        operands: vec![
+            allocatable(0, Access::Use, GPR64),
+            allocatable(1, Access::Use, VECTOR128),
+            allocatable(2, Access::Use, VECTOR128),
+            allocatable(3, Access::Use, VECTOR128),
+        ],
+        implicit_uses: Vec::new(),
+        implicit_defs: Vec::new(),
+        clobbers: merged_units(xmm0_xmm1_xmm2.clone(), &["rax", "xmm3", "xmm4", "xmm5"]),
+    });
+    for key in [
+        X86_64_PACKED_INTERLEAVE4_U8X16_REGS_TO_MEM,
+        X86_64_PACKED_INTERLEAVE4_U8X8_REGS_TO_MEM,
+    ] {
+        constraints.push(RegisterInstructionConstraint {
+            id: RegisterConstraintId(0),
+            key,
+            operands: vec![
+                allocatable(0, Access::Use, GPR64),
+                allocatable(1, Access::Use, VECTOR128),
+                allocatable(2, Access::Use, VECTOR128),
+                allocatable(3, Access::Use, VECTOR128),
+                allocatable(4, Access::Use, VECTOR128),
+            ],
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: merged_units(xmm0_xmm1_xmm2.clone(), &["xmm3", "xmm4", "xmm5", "xmm6"]),
+        });
+    }
     packed_memory::append_constraints(&mut constraints, model);
     constraints.push(condition_clobbering_row(
         RegisterConstraintId(0),

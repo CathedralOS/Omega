@@ -25,7 +25,7 @@ data Grid requires 0 <= max_y, max_y <= 2, 0 <= max_x, max_x <= 3 {
 }
 data Main { }
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit {
-    let mutable grid: Grid;
+    mutable grid: Grid;
     grid.max_y = 2;
     grid.max_x = 3;
     grid.cells[11] = 40;
@@ -88,6 +88,6 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit {
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     main(@mutable entry_storage);
 }

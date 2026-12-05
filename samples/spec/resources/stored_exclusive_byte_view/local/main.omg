@@ -2,7 +2,7 @@
 // Place: local.
 // Expected exit: 0
 machine main() crashes? Trap {
-    let mutable backing: [u8; 1] = [19];
+    mutable backing: [u8; 1] = [19];
     let windows: [@mutable [u8]; 1] = [@mutable backing[..]];
     let selected: [@mutable [u8]; 1] = windows;
     let length: u64 = selected[0].length;

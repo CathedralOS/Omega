@@ -4,6 +4,7 @@ data Cell { value: u32; }
 data Selection<Value> { item: Value; left: u32; right: u32; }
 trait Choose<Value> {
     machine choose<Left: u32, Right: u32>(first: Value, second: Value) -> Selection<Value>
+    reaches none
     requires Right <= 10
     ensures result.right == Right;
 }

@@ -29,7 +29,7 @@ machine main() crashes? Trap {
     let a: Choice = Choice::Item { value: 4u64 };
     let b: Choice = Choice::Item { value: 2u64 };
     let empty: Choice = Choice::Empty;
-    let mutable bits: u64 = 25u64;
+    mutable bits: u64 = 25u64;
     let first: u64 = classify(@mutable bits);
     let after_first: u64 = bits;
     let second: u64 = classify(@mutable bits);

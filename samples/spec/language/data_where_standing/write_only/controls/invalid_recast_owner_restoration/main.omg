@@ -9,8 +9,8 @@ requires replacement <= 60
 }
 machine compute(outer: @Outer) -> i32 { 70 + outer.values[1] }
 machine main() crashes? Trap {
-    let mutable upper: Outer = Outer { values: [17, 0, 53] };
-    let mutable lower: Outer = Outer { values: [17, 0, 53] };
+    mutable upper: Outer = Outer { values: [17, 0, 53] };
+    mutable lower: Outer = Outer { values: [17, 0, 53] };
     replace(@mutable upper, 60);
     replace(@mutable lower, -2147483648);
     let high: i32 = compute(@upper);

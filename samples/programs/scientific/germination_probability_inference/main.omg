@@ -13,7 +13,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Main { reader: |input|::Reader; bins: [f64; 33]; }
 machine main(main: @mutable Main) blocks? terminates? crashes? Trap reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     main.reader.consumed = 0;
-    let mutable input: |input|::Input;
+    mutable input: |input|::Input;
     let valid: bool = blocks? |input|::read_input(@mutable main.reader, @mutable input);
     let alpha0: i32 in |numeric_policy|::Wrapping = input.values[0];
     let beta0: i32 in |numeric_policy|::Wrapping = input.values[1];
@@ -58,6 +58,6 @@ machine main(main: @mutable Main) blocks? terminates? crashes? Trap reaches |pro
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() blocks? terminates? crashes? Trap reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

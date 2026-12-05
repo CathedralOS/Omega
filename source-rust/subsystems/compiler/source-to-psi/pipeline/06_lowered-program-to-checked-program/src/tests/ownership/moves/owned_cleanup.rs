@@ -472,7 +472,7 @@ machine release(lease: Lease)
 }}
 machine discard(x: Choice) {{}}
 machine build_entry() -> u64 {{
-    let mutable counter: Counter = Counter {{ value: 10u64 }};
+    mutable counter: Counter = Counter {{ value: 10u64 }};
     let choice: Choice = {construct};
     discard(choice);
     counter.value
@@ -617,7 +617,7 @@ machine finish<'view>(lease: Lease<'view>) {
     counter.value = prior + step;
 }
 machine build_entry() -> u64 {
-    let mutable counter: Counter = Counter { value: 4u64 as + |numeric_policy|::Wrapping };
+    mutable counter: Counter = Counter { value: 4u64 as + |numeric_policy|::Wrapping };
     let lease: Lease = Lease { counter: @mutable counter, step: 3u64 as + |numeric_policy|::Wrapping };
     finish(move lease);
     counter.value as - |numeric_policy|::Wrapping
@@ -766,9 +766,9 @@ machine inspect(receipt: @Receipt) -> u64 {{ receipt.code }}
 machine build_entry() -> u64 {{
     let code: u64 = {seed_code};
     let projected: u64 = inspect(@Pair {{ first: Receipt {{ code: 7 }}, second: Receipt {{ code: code }} }}.second);
-    let mutable direct_drops: [u64; 1] = [0];
+    mutable direct_drops: [u64; 1] = [0];
     let direct_code: u64 = capture(@CapturedReceipt {{ code: code, counter: @mutable direct_drops }}).receipt.code;
-    let mutable call_drops: [u64; 1] = [0];
+    mutable call_drops: [u64; 1] = [0];
     let call_code: u64 = read_captured([capture(@CapturedReceipt {{ code: code, counter: @mutable call_drops }}).receipt][0]);
     let indexed_code: u64 = inspect([Receipt {{ code: 7 }}, Receipt {{ code: code }}][1]);
     transition projected == 7 && direct_code == 7 && call_code == 7 && indexed_code == 7

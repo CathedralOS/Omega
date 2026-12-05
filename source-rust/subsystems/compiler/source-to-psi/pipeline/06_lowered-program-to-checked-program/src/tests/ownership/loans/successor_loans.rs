@@ -790,7 +790,7 @@ fn an_empty_shared_payload_keeps_its_owned_permission_at_a_call() {
 data Holder<'held> { bytes: @'held [u8]; }
 machine inspect<'a>(value: @'a [u8]) -> u64 { value.length }
 machine entry() -> u64 {
-    let mutable holder: Holder;
+    mutable holder: Holder;
     inspect(holder.bytes)
 }
 "#,

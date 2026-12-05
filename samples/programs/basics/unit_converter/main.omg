@@ -56,7 +56,7 @@ machine main(context: @mutable Main) terminates? blocks? reaches |process_exit|:
     machine bad_c2f_low(context: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: 100 C converted below 211.5 F (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
-        let mutable pause: [u8; 256];
+        mutable pause: [u8; 256];
         _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(71);
     }
@@ -70,7 +70,7 @@ machine main(context: @mutable Main) terminates? blocks? reaches |process_exit|:
     machine bad_c2f_high(context: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: 100 C converted above 212.5 F (exit 72)");
         |console|::Console::write_line("[press Enter to close]");
-        let mutable pause: [u8; 256];
+        mutable pause: [u8; 256];
         _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(72);
     }
@@ -86,7 +86,7 @@ machine main(context: @mutable Main) terminates? blocks? reaches |process_exit|:
     machine bad_f2c_low(context: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: 212 F converted below 99.5 C (exit 73)");
         |console|::Console::write_line("[press Enter to close]");
-        let mutable pause: [u8; 256];
+        mutable pause: [u8; 256];
         _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(73);
     }
@@ -100,7 +100,7 @@ machine main(context: @mutable Main) terminates? blocks? reaches |process_exit|:
     machine bad_f2c_high(context: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: 212 F converted above 100.5 C (exit 74)");
         |console|::Console::write_line("[press Enter to close]");
-        let mutable pause: [u8; 256];
+        mutable pause: [u8; 256];
         _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(74);
     }
@@ -116,7 +116,7 @@ machine main(context: @mutable Main) terminates? blocks? reaches |process_exit|:
     machine bad_k2c_low(context: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: 373.15 K converted below 99.9 C (exit 75)");
         |console|::Console::write_line("[press Enter to close]");
-        let mutable pause: [u8; 256];
+        mutable pause: [u8; 256];
         _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(75);
     }
@@ -130,7 +130,7 @@ machine main(context: @mutable Main) terminates? blocks? reaches |process_exit|:
     machine bad_k2c_high(context: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: 373.15 K converted above 100.1 C (exit 76)");
         |console|::Console::write_line("[press Enter to close]");
-        let mutable pause: [u8; 256];
+        mutable pause: [u8; 256];
         _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(76);
     }
@@ -146,7 +146,7 @@ machine main(context: @mutable Main) terminates? blocks? reaches |process_exit|:
     machine bad_km_low(context: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: 10 km converted below 6.1 miles (exit 77)");
         |console|::Console::write_line("[press Enter to close]");
-        let mutable pause: [u8; 256];
+        mutable pause: [u8; 256];
         _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(77);
     }
@@ -160,7 +160,7 @@ machine main(context: @mutable Main) terminates? blocks? reaches |process_exit|:
     machine bad_km_high(context: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: 10 km converted above 6.3 miles (exit 78)");
         |console|::Console::write_line("[press Enter to close]");
-        let mutable pause: [u8; 256];
+        mutable pause: [u8; 256];
         _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(78);
     }
@@ -176,7 +176,7 @@ machine main(context: @mutable Main) terminates? blocks? reaches |process_exit|:
     machine bad_kg_low(context: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: 5 kg converted below 11.0 lbs (exit 79)");
         |console|::Console::write_line("[press Enter to close]");
-        let mutable pause: [u8; 256];
+        mutable pause: [u8; 256];
         _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(79);
     }
@@ -190,7 +190,7 @@ machine main(context: @mutable Main) terminates? blocks? reaches |process_exit|:
     machine bad_kg_high(context: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: 5 kg converted above 11.1 lbs (exit 80)");
         |console|::Console::write_line("[press Enter to close]");
-        let mutable pause: [u8; 256];
+        mutable pause: [u8; 256];
         _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(80);
     }
@@ -198,7 +198,7 @@ machine main(context: @mutable Main) terminates? blocks? reaches |process_exit|:
     machine good(context: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("PASS: all five conversions landed in tolerance (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
-        let mutable pause: [u8; 256];
+        mutable pause: [u8; 256];
         _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(70);
     }
@@ -206,6 +206,6 @@ machine main(context: @mutable Main) terminates? blocks? reaches |process_exit|:
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

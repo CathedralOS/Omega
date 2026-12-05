@@ -7,9 +7,9 @@ machine read_then_clear(flag: @mutable bool) -> Reading {
 }
 
 machine main() crashes? Trap {
-    let mutable flag: bool = true;
+    mutable flag: bool = true;
     let (first, second) = read_then_clear(@mutable flag);
-    let mutable discarded: bool = true;
+    mutable discarded: bool = true;
     let { .. } = read_then_clear(@mutable discarded);
     let (left, right) = Reading { first: true, second: false };
     transition first && second && !flag && !discarded && left && !right { true -> done(), _ -> wrong() }
