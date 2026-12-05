@@ -10,9 +10,7 @@
     the budget it is already running on, so nested work (a native job that
     parses) reuses the same workers through Rayon work stealing instead of
     starting another pool. Workers get an 8 MiB stack, the size of an ordinary
-    main thread on Linux and macOS, instead of Rayon's 2 MiB default. The proof
-    search sizes its nesting limit to fit it (`SEARCH_DEPTH_LIMIT` in the
-    lowered-form checker); nothing relies on a larger reservation.
+    main thread on Linux and macOS, instead of Rayon's 2 MiB default.
 
     Source and native compilation share the invocation's worker budget.
 */
@@ -23,8 +21,7 @@ thread_local! {
     static ON_BUDGET_WORKER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Stack reserved for each compiler worker. The lowered-form checker's
-/// nesting limit is sized against it.
+/// Initial stack reserved for each compiler worker.
 pub const WORKER_STACK_BYTES: usize = 8 * 1024 * 1024;
 
 /// The invocation's fixed set of compiler workers.
@@ -128,8 +125,7 @@ mod tests {
         }));
     }
 
-    // The checker's search depth limit assumes more than Rayon's 2 MiB
-    // default; recursing through 6 MiB must fit on every budget worker.
+    // Recursing through 6 MiB must fit on the worker's initial stack.
     #[test]
     fn budget_workers_hold_the_checker_stack() {
         fn descend(depth: usize) -> usize {
