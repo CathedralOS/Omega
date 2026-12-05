@@ -74,12 +74,10 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Start a bullet with `mbx xtask sample-gate --source-only --filter samples/cli/facts/<core-or-extended>/<family>` on its largest family, and confirm the cause at your revision before repairing it. A shared diagnostic shows where the programs stop, not that they share one root cause.
   - A sector that says a session claimed it was being worked on 2026-12-04. Delete a bullet when its samples pass the full gate, and recount with `mbx xtask sample-gate --summarize build/source.json`.
 
-- **SAMPLE-SECTOR-SINGLE-FAMILY-A.** 111 failing samples. A session claimed this sector (single-family rows 19-32) on 2026-12-04.
+- **SAMPLE-SECTOR-SINGLE-FAMILY-A.** The original audit counted 111 failing samples in this sector. A session claimed this sector (single-family rows 19-32) on 2026-12-04.
   - 1 sample: "not supported yet: contract clause application needs an unconditional pure and total operation". Families: `denotational_self_requirement` 1. Its trait requirement `value` omits `reaches`, so no member is vouched for; adding `reaches none` then stops at "contract called machine in a clause has a non-expression precondition while reading the trait".
-  - 1 sample: "not supported yet: machine a boundary conformer is callable only through its provider slot; declaration … (Handle { arena_index: N, generation: N }); ". Families: `selected_provider_ranges` 1.
   - 1 sample: "not supported yet: machine declared requirement with external supply or an alias". Families: `ring_law_trait` 1.
   - 1 sample: "not supported yet: the checker could not judge this program (reference formation changes its captured referent type". Families: `fixed_layout_storage` 1.
-  - 1 sample: "call may block and requires a … or … acknowledgement". Families: `captured_map_result` 1.
 
 - **SAMPLE-SECTOR-REPRESENTATION-AGREEMENT.** 18 failing samples (`representation_agreement`, row 30). A session claimed this sector on 2026-12-04.
   - The family binds named implementations to binders bounded by transparent refinements (`ValueConversion = TryFrom { machine * reaches none; }` and the library's `RepresentationEncoding`/`RepresentationDecoding`), forwards those binders through generic machines and trait arguments, and cites laws whose clauses call through them (conformances.md, "Transparent refinements").

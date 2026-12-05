@@ -1225,6 +1225,61 @@ machine build_entry() -> bool {{
 }
 
 #[test]
+fn a_sibling_requirement_can_compare_its_closed_qualified_results() {
+    use crate::tests::build_purpose::roster;
+
+    let source = r#"
+        use {omega}/language/core/numeric_policy/numeric_policy.omg;
+        trait Reader {
+            machine read(offset: u32) -> u8 in |numeric_policy|::Saturating reaches none;
+            machine stable(offset: u32)
+                requires read(offset) == read(offset);
+        }
+        machine entry() {}
+    "#;
+    let lower = |source: &str| {
+        let typed = crate::tests::boundary_calls::try_typed(source).expect("type Reader");
+        let entry = crate::tests::boundary_calls::entry(&typed);
+        let subject = typed.symbols.symbol_package_identity(entry);
+        let prepared = crate::prepare_fixture(typed);
+        let compilation = crate::lowering::prepare_compilation(
+            &prepared,
+            roster(
+                &[entry],
+                &[subject],
+                source_provenance::DependencyScope::Product,
+            ),
+            terminal_codec::TerminalPublication::Invocation,
+        )
+        .map_err(|errors| format!("{errors:?}"))?;
+        match crate::tests::entryless::whole_subject_result(crate::judge_compilation(
+            compilation.program,
+        )) {
+            Ok(RouteVerdict::Accepted(_)) => Ok(()),
+            other => Err(format!("{other:?}")),
+        }
+    };
+    lower(source).expect("compare u8 in Saturating using its concrete domain application");
+    let unrelated_membership = r#"
+        use {omega}/language/core/numeric_policy/numeric_policy.omg;
+        domain u8::Small requires self < 16u8;
+        machine small(byte: u8 in |numeric_policy|::Saturating) -> bool
+            reaches none requires byte in Small { true }
+        trait Reader {
+            machine stable(byte: u8 in |numeric_policy|::Saturating) requires small(byte);
+        }
+        machine entry() {}
+    "#;
+    lower(unrelated_membership).expect_err("Saturating cannot discharge a different membership");
+    let effectful = lower(&source.replace(" reaches none", ""))
+        .expect_err("a sibling without a pure reach declaration has no unconditional denotation");
+    assert!(
+        effectful.contains("unconditional pure and total operation"),
+        "{effectful:?}"
+    );
+}
+
+#[test]
 fn policy_contract_diagnostics_keep_the_operator_and_substitute_the_actual() {
     let source = r#"
         use {omega}/language/core/numeric_policy/numeric_policy.omg;
