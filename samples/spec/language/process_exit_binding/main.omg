@@ -1,3 +1,4 @@
+// Expected exit: 35
 // Canonical `ProcessExit::exit_process` behind console output:
 // direct `Console` and `ProcessExit` calls name separate provider
 // slots from the same entry; `reaches StandardOutput +
