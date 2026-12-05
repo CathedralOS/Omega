@@ -53,12 +53,13 @@ field by value, storage analysis traces its copy to the original input and
 field path. The field's cited theorem can then supply that field's identity
 to the enclosing record proof.
 
-A sum with only payload-free cases keeps its own inductive type in the
-kernel. Each case test eliminates a value of that type to a Boolean.
-Induction proves that choosing a constructor from those answers recovers the
-original value. The checker uses this proof to establish field identity
-from matching cases. In the opposite direction, applying each case test to
-identical values gives identical Boolean answers.
+A sum without common fields, a quotient, or a scalar restriction has its own
+inductive type in the kernel. Each case test reads the constructor tag and
+ignores its payload. An identity with a known constructor therefore proves
+the corresponding tag, including for a call whose implementation is a
+generic parameter. From a tag alone the checker can recover the whole
+value when all cases are payload-free. Its reconstruction proof uses
+induction over the declared constructors.
 
 For a concrete record determined by its fields, the
 [automatic discharge rule](../../../../../../wiki/spec/proofs/contracts.md#record-identity-from-field-identities)
