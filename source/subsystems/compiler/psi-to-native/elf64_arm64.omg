@@ -114,13 +114,13 @@ machine write_headers(img: @mutable Elf64Arm64Image, total_len: u64) terminates?
 }
 
 machine copy_code(img: @mutable Elf64Arm64Image, out: @|emit|::OutputBuffer, i: u64)
-requires out.len <= 65536 terminates? {
-    transition i < out.len && i < 65536 {
+requires out.len <= |emit|::OUT_BUF_CAP terminates? {
+    transition i < out.len && i < |emit|::OUT_BUF_CAP {
         true -> step(img, out, i),
         _ -> {}
     }
     machine step(img: @mutable Elf64Arm64Image, out: @|emit|::OutputBuffer, i: u64)
-    requires out.len <= 65536, i < 65536 terminates? {
+    requires out.len <= |emit|::OUT_BUF_CAP, i < |emit|::OUT_BUF_CAP terminates? {
         img.bytes[136 + i] = out.bytes[i];
         transition { _ -> copy_code(img, out, i + 1) }
     }
@@ -128,26 +128,26 @@ requires out.len <= 65536 terminates? {
 
 public machine emit_elf64_arm64(out: @|emit|::OutputBuffer, main_decl_id: u64, img: @mutable Elf64Arm64Image) -> bool terminates? {
     reset_elf64_arm64(img);
-    transition out.ok && out.len > 0 && out.len <= 65536 && (out.len & 3) == 0 && main_decl_id > 0 && main_decl_id < 512 {
+    transition out.ok && out.len > 0 && out.len <= |emit|::OUT_BUF_CAP && (out.len & 3) == 0 && main_decl_id > 0 && main_decl_id < 512 {
         true -> check_main(out, main_decl_id, img),
         _ -> false
     }
     machine check_main(out: @|emit|::OutputBuffer, did: u64, img: @mutable Elf64Arm64Image) -> bool
-    requires out.len <= 65536, did < 512 terminates? {
+    requires out.len <= |emit|::OUT_BUF_CAP, did < 512 terminates? {
         transition out.decl_emitted[did] == 1 {
             true -> check_off(out, out.decl_offsets[did], img),
             _ -> false
         }
     }
     machine check_off(out: @|emit|::OutputBuffer, main_off: u64, img: @mutable Elf64Arm64Image) -> bool
-    requires out.len <= 65536 terminates? {
+    requires out.len <= |emit|::OUT_BUF_CAP terminates? {
         transition main_off < out.len && (main_off & 3) == 0 {
             true -> build_img(out, main_off, img),
             _ -> false
         }
     }
     machine build_img(out: @|emit|::OutputBuffer, main_off: u64, img: @mutable Elf64Arm64Image) -> bool
-    requires out.len <= 65536, main_off < out.len terminates? {
+    requires out.len <= |emit|::OUT_BUF_CAP, main_off < out.len terminates? {
         let total: u64 = 136 + out.len;
         img.dirty_end = total;
         write_headers(img, total);

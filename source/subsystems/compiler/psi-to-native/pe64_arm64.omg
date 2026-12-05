@@ -50,16 +50,17 @@ public machine reset_pe64_arm64(img: @mutable Pe64Arm64Image) terminates? {
     machine do_zero(img: @mutable Pe64Arm64Image, lim: u64) terminates? {
         let cap: u64 = match lim <= 66048 { true -> lim, _ -> 66048 };
         zero_range(img, 0, cap);
-        zero_range(img, 66048, 66560);
+        zero_range(img, 66048, |pe64|::PE64_IMAGE_SIZE);
     }
-    machine zero_range(img: @mutable Pe64Arm64Image, i: u64, end_i: u64) terminates? {
-        transition i < end_i && i <= 66496 {
+    machine zero_range(img: @mutable Pe64Arm64Image, i: u64, end_i: u64)
+    requires i <= |pe64|::PE64_LEGACY_CODE_CAP terminates? {
+        transition i < end_i {
             true -> step64(img, i, end_i),
             _ -> {}
         }
     }
     machine step64(img: @mutable Pe64Arm64Image, i: u64, end_i: u64)
-    requires i <= 66496 terminates? {
+    requires i <= |pe64|::PE64_LEGACY_CODE_CAP terminates? {
         img.bytes[i] = 0; img.bytes[i + 1] = 0; img.bytes[i + 2] = 0; img.bytes[i + 3] = 0;
         img.bytes[i + 4] = 0; img.bytes[i + 5] = 0; img.bytes[i + 6] = 0; img.bytes[i + 7] = 0;
         img.bytes[i + 8] = 0; img.bytes[i + 9] = 0; img.bytes[i + 10] = 0; img.bytes[i + 11] = 0;
@@ -76,7 +77,7 @@ public machine reset_pe64_arm64(img: @mutable Pe64Arm64Image) terminates? {
         img.bytes[i + 52] = 0; img.bytes[i + 53] = 0; img.bytes[i + 54] = 0; img.bytes[i + 55] = 0;
         img.bytes[i + 56] = 0; img.bytes[i + 57] = 0; img.bytes[i + 58] = 0; img.bytes[i + 59] = 0;
         img.bytes[i + 60] = 0; img.bytes[i + 61] = 0; img.bytes[i + 62] = 0; img.bytes[i + 63] = 0;
-        transition i + 64 < end_i && i + 64 <= 66496 {
+        transition i + 64 < end_i && i + 64 <= |pe64|::PE64_LEGACY_CODE_CAP {
             true -> step64(img, i + 64, end_i),
             _ -> {}
         }
@@ -84,7 +85,7 @@ public machine reset_pe64_arm64(img: @mutable Pe64Arm64Image) terminates? {
 }
 
 machine put_u8(img: @mutable Pe64Arm64Image, pos: u64, v: u8)
-requires pos < 66560 terminates? {
+requires pos < |pe64|::PE64_IMAGE_SIZE terminates? {
     img.bytes[pos] = v;
 }
 
@@ -111,13 +112,13 @@ requires pos < 66553 terminates? {
 machine copy_slice(img: @mutable Pe64Arm64Image, dst_pos: u64, src: @[u8]) terminates? {
     walk(img, dst_pos, src, 0);
     machine walk(img: @mutable Pe64Arm64Image, dst_pos: u64, src: @[u8], i: u64) terminates? {
-        transition i < src.length && dst_pos < 66560 && i < 66560 - dst_pos {
+        transition i < src.length && dst_pos < |pe64|::PE64_IMAGE_SIZE && i < |pe64|::PE64_IMAGE_SIZE - dst_pos {
             true -> step(img, dst_pos, src, i),
             _ -> {}
         }
     }
     machine step(img: @mutable Pe64Arm64Image, dst_pos: u64, src: @[u8], i: u64)
-    requires i < src.length, dst_pos < 66560, i < 66560 - dst_pos terminates? {
+    requires i < src.length, dst_pos < |pe64|::PE64_IMAGE_SIZE, i < |pe64|::PE64_IMAGE_SIZE - dst_pos terminates? {
         img.bytes[dst_pos + i] = src[i];
         transition { _ -> walk(img, dst_pos, src, i + 1) }
     }
@@ -274,7 +275,7 @@ public machine emit_pe64_arm64_debug(
             ut, 4120, 77824, @mutable img.bytes[..], 65024, 65536, 65536, 66048
         );
         let cv_bytes: u64 = |ud|::write_pe_codeview_debug(
-            lm, 78336, 66048, pdb_name, @mutable img.bytes[..], 66048, 66560
+            lm, 78336, 66048, pdb_name, @mutable img.bytes[..], 66048, |pe64|::PE64_IMAGE_SIZE
         );
         transition pdata_bytes > 0 && pdata_bytes <= 512 && cv_bytes > 28 {
             true -> finish_img(out, main_off, pdata_bytes as u32, img),
@@ -404,7 +405,7 @@ public machine emit_pe64_arm64_linked(
     }
     machine write_a64_entry(spec: @|pe64|::PeLinkSpec, lay: |pe64|::Pe64LinkedLayout, main_off: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool terminates? {
         let f: u64 = lay.text_file as u64;
-        let tgt: u64 = match main_off <= 65536 { true -> (lay.user_code_rva as u64) + main_off, _ -> 0 };
+        let tgt: u64 = match main_off <= |emit|::OUT_BUF_CAP { true -> (lay.user_code_rva as u64) + main_off, _ -> 0 };
         let bl_pc: u64 = (lay.text_rva as u64) + 4;
         let bl_delta: u32 = match tgt >= bl_pc && tgt <= 16777216 { true -> ((tgt - bl_pc) >> 2) as u32, _ -> 0 };
         transition {
@@ -469,7 +470,7 @@ public machine emit_pe64_arm64_linked(
         let site_r: u64 = (lay.user_code_rva as u64) + coff;
         let tgt_r: u64 = match imp_i < |pe64|::PE_MAX_IMPORTS { true -> lay.thunk_rvas[imp_i] as u64, _ -> 0 };
         let simm26: u32 = a64_bl_calc(tgt_r, site_r);
-        let ok: bool = (coff & 3) == 0 && coff <= 65536 && coff + 4 <= code_len && imp_i < (spec.import_count as u64)
+        let ok: bool = (coff & 3) == 0 && coff <= |emit|::OUT_BUF_CAP && coff + 4 <= code_len && imp_i < (spec.import_count as u64)
             && |slab|::img_view_put_u32_le(img, b, site_f, |a64|::enc_bl(simm26));
         transition ok { true -> patch_a64_calls(spec, lay, code_len, img, b, k + 1), _ -> false }
     }

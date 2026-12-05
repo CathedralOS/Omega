@@ -9,6 +9,7 @@ public const REMAP_SHIFT: u8  = 0;
 public const REMAP_SUBST: u8  = 1;
 public const REMAP_LEVELS: u8 = 2;
 public const REMAP_CONSTS: u8 = 3;
+public const REMAP_WORK_CAP: u32 = 512;
 
 public data TermRes [copy] {
     handle: u32;
@@ -36,21 +37,21 @@ public machine remap_scratch_reset(rs: @mutable RemapScratch) terminates? {
     rs.dirty_len = 0;
 
     machine clear(rs: @mutable RemapScratch, i: u32, n: u32) terminates? {
-        transition i < n && i < 1024 {
+        transition i < n && i < |tm|::REMAP_CACHE_CAP {
             true -> clr_one(rs, i, n),
             _ -> done()
         }
     }
     machine clr_one(rs: @mutable RemapScratch, i: u32, n: u32)
-    requires i < 1024 terminates? {
+    requires i < |tm|::REMAP_CACHE_CAP terminates? {
         let slot: u32 = rs.dirty_slots[i] as u32;
-        transition slot < 1024 {
+        transition slot < |tm|::REMAP_CACHE_CAP {
             true -> do_clr(rs, slot, i, n),
             _ -> clear(rs, i + 1, n)
         }
     }
     machine do_clr(rs: @mutable RemapScratch, slot: u32, i: u32, n: u32)
-    requires slot < 1024, i < 1024 terminates? {
+    requires slot < |tm|::REMAP_CACHE_CAP, i < |tm|::REMAP_CACHE_CAP terminates? {
         rs.occupied[slot] = 0;
         clear(rs, i + 1, n)
     }
@@ -65,34 +66,31 @@ machine remap_hash(term: u32, scope: u32) -> u32 terminates? {
 // Returns 0 if not found, or mapped handle (>0) if found.
 machine remap_cache_get(rs: @RemapScratch, term: u32, scope: u32) -> u32 terminates? {
     let h0: u32 = remap_hash(term, scope);
-    transition h0 < 1024 {
+    transition h0 < |tm|::REMAP_CACHE_CAP {
         true -> probe(rs, term, scope, h0, 0),
         _ -> 0
     }
     machine probe(rs: @RemapScratch, term: u32, scope: u32, h0: u32, step: u32) -> u32
-    requires h0 < 1024 terminates? {
+    requires h0 < |tm|::REMAP_CACHE_CAP terminates? {
         transition step < 16 {
             true -> chk(rs, term, scope, h0, step),
             _ -> 0
         }
     }
     machine chk(rs: @RemapScratch, term: u32, scope: u32, h0: u32, step: u32) -> u32
-    requires h0 < 1024, step < 16 terminates? {
+    requires h0 < |tm|::REMAP_CACHE_CAP, step < 16 terminates? {
         let idx: u32 = (h0 + step) & 1023;
-        transition idx < 1024 {
-            true -> test_slot(rs, term, scope, h0, step, idx),
-            _ -> 0
-        }
+        test_slot(rs, term, scope, h0, step, idx)
     }
     machine test_slot(rs: @RemapScratch, term: u32, scope: u32, h0: u32, step: u32, idx: u32) -> u32
-    requires h0 < 1024, step < 16, idx < 1024 terminates? {
+    requires h0 < |tm|::REMAP_CACHE_CAP, step < 16, idx < |tm|::REMAP_CACHE_CAP terminates? {
         transition rs.occupied[idx] == 0 {
             true -> 0,
             _ -> cmp_key(rs, term, scope, h0, step, idx)
         }
     }
     machine cmp_key(rs: @RemapScratch, term: u32, scope: u32, h0: u32, step: u32, idx: u32) -> u32
-    requires h0 < 1024, step < 16, idx < 1024 terminates? {
+    requires h0 < |tm|::REMAP_CACHE_CAP, step < 16, idx < |tm|::REMAP_CACHE_CAP terminates? {
         let kt: u32 = rs.keys_term[idx];
         let ks: u32 = rs.keys_scope[idx];
         transition kt == term && ks == scope {
@@ -104,51 +102,48 @@ machine remap_cache_get(rs: @RemapScratch, term: u32, scope: u32) -> u32 termina
 
 machine remap_cache_put(rs: @mutable RemapScratch, term: u32, scope: u32, val: u32) terminates? {
     let h0: u32 = remap_hash(term, scope);
-    transition h0 < 1024 {
+    transition h0 < |tm|::REMAP_CACHE_CAP {
         true -> probe(rs, term, scope, val, h0, 0),
         _ -> done()
     }
     machine probe(rs: @mutable RemapScratch, term: u32, scope: u32, val: u32, h0: u32, step: u32)
-    requires h0 < 1024 terminates? {
+    requires h0 < |tm|::REMAP_CACHE_CAP terminates? {
         transition step < 16 {
             true -> chk(rs, term, scope, val, h0, step),
             _ -> done()
         }
     }
     machine chk(rs: @mutable RemapScratch, term: u32, scope: u32, val: u32, h0: u32, step: u32)
-    requires h0 < 1024, step < 16 terminates? {
+    requires h0 < |tm|::REMAP_CACHE_CAP, step < 16 terminates? {
         let idx: u32 = (h0 + step) & 1023;
-        transition idx < 1024 {
-            true -> test_slot(rs, term, scope, val, h0, step, idx),
-            _ -> done()
-        }
+        test_slot(rs, term, scope, val, h0, step, idx)
     }
     machine test_slot(rs: @mutable RemapScratch, term: u32, scope: u32, val: u32, h0: u32, step: u32, idx: u32)
-    requires h0 < 1024, step < 16, idx < 1024 terminates? {
+    requires h0 < |tm|::REMAP_CACHE_CAP, step < 16, idx < |tm|::REMAP_CACHE_CAP terminates? {
         transition rs.occupied[idx] == 0 {
             true -> insert_new(rs, term, scope, val, idx),
             _ -> chk_same(rs, term, scope, val, h0, step, idx)
         }
     }
     machine insert_new(rs: @mutable RemapScratch, term: u32, scope: u32, val: u32, idx: u32)
-    requires idx < 1024 terminates? {
+    requires idx < |tm|::REMAP_CACHE_CAP terminates? {
         rs.occupied[idx] = 1;
         rs.keys_term[idx] = term;
         rs.keys_scope[idx] = scope;
         rs.vals[idx] = val;
         let dl: u32 = rs.dirty_len;
-        transition dl < 1024 {
+        transition dl < |tm|::REMAP_CACHE_CAP {
             true -> rec_dirty(rs, dl, idx),
             _ -> done()
         }
     }
     machine rec_dirty(rs: @mutable RemapScratch, dl: u32, idx: u32)
-    requires dl < 1024, idx < 1024 terminates? {
+    requires dl < |tm|::REMAP_CACHE_CAP, idx < |tm|::REMAP_CACHE_CAP terminates? {
         rs.dirty_slots[dl] = idx as u16;
         rs.dirty_len = dl + 1;
     }
     machine chk_same(rs: @mutable RemapScratch, term: u32, scope: u32, val: u32, h0: u32, step: u32, idx: u32)
-    requires h0 < 1024, step < 16, idx < 1024 terminates? {
+    requires h0 < |tm|::REMAP_CACHE_CAP, step < 16, idx < |tm|::REMAP_CACHE_CAP terminates? {
         let kt: u32 = rs.keys_term[idx];
         let ks: u32 = rs.keys_scope[idx];
         transition kt == term && ks == scope {
@@ -157,7 +152,7 @@ machine remap_cache_put(rs: @mutable RemapScratch, term: u32, scope: u32, val: u
         }
     }
     machine upd(rs: @mutable RemapScratch, val: u32, idx: u32)
-    requires idx < 1024 terminates? {
+    requires idx < |tm|::REMAP_CACHE_CAP terminates? {
         rs.vals[idx] = val;
     }
     machine done() terminates? {}
@@ -171,21 +166,21 @@ machine shift_isolated(ta: @mutable |tm|::TermArena, root: u32, cutoff: u32, amo
         _ -> check_pres(ta, root, cutoff, amount)
     }
     machine check_pres(ta: @mutable |tm|::TermArena, root: u32, cutoff: u32, amount: u32) -> u32
-    requires root < 16384 terminates? {
+    requires root < |tm|::MAX_TERMS terminates? {
         transition (ta.req_bind[root] as u32) <= cutoff {
             true -> root,
             _ -> check_var(ta, root, cutoff, amount)
         }
     }
     machine check_var(ta: @mutable |tm|::TermArena, root: u32, cutoff: u32, amount: u32) -> u32
-    requires root < 16384 terminates? {
+    requires root < |tm|::MAX_TERMS terminates? {
         transition ta.tag[root] == |tm|::T_VAR {
             true -> shift_v(ta, root, cutoff, amount),
             _ -> run(ta, root, cutoff, amount)
         }
     }
     machine shift_v(ta: @mutable |tm|::TermArena, root: u32, cutoff: u32, amount: u32) -> u32
-    requires root < 16384 terminates? {
+    requires root < |tm|::MAX_TERMS terminates? {
         let idx: u32 = ta.c0[root];
         transition idx >= cutoff && idx <= 4294967295 - amount {
             true -> |tm|::term_var(ta, idx + amount),
@@ -272,7 +267,7 @@ machine shift_isolated(ta: @mutable |tm|::TermArena, root: u32, cutoff: u32, amo
         sc: u32,
         amount: u32
     ) -> u32
-    requires nwp < 128, h < 16384 terminates? {
+    requires nwp < 128, h < |tm|::MAX_TERMS terminates? {
         transition (ta.req_bind[h] as u32) <= sc {
             true -> push_v(ta, wt, ws, wf, vs, nwp, vp, h, amount),
             _ -> inspect(ta, wt, ws, wf, vs, nwp, vp, h, sc, amount)
@@ -321,7 +316,7 @@ machine shift_isolated(ta: @mutable |tm|::TermArena, root: u32, cutoff: u32, amo
         sc: u32,
         amount: u32
     ) -> u32
-    requires nwp < 128, h < 16384 terminates? {
+    requires nwp < 128, h < |tm|::MAX_TERMS terminates? {
         let t: u8 = ta.tag[h];
         let nc: u32 = |tm|::term_subterm_count(t);
         transition nc == 0 {
@@ -342,7 +337,7 @@ machine shift_isolated(ta: @mutable |tm|::TermArena, root: u32, cutoff: u32, amo
         amount: u32,
         t: u8
     ) -> u32
-    requires h < 16384 terminates? {
+    requires h < |tm|::MAX_TERMS terminates? {
         let idx: u32 = ta.c0[h];
         transition t == |tm|::T_VAR && idx >= sc && idx <= 4294967295 - amount {
             true -> mk_v(ta, wt, ws, wf, vs, nwp, vp, idx + amount, amount),
@@ -452,7 +447,7 @@ machine shift_isolated(ta: @mutable |tm|::TermArena, root: u32, cutoff: u32, amo
         h: u32,
         amount: u32
     ) -> u32
-    requires h < 16384 terminates? {
+    requires h < |tm|::MAX_TERMS terminates? {
         let t: u8 = ta.tag[h];
         let nc: u32 = |tm|::term_subterm_count(t);
         transition vp >= nc && vp <= 128 && nc <= 4 {
@@ -473,7 +468,7 @@ machine shift_isolated(ta: @mutable |tm|::TermArena, root: u32, cutoff: u32, amo
         t: u8,
         nc: u32
     ) -> u32
-    requires base <= 128, nc <= 4, h < 16384 terminates? {
+    requires base <= 128, nc <= 4, h < |tm|::MAX_TERMS terminates? {
         let o0: u32 = ta.c0[h];
         let o1: u32 = ta.c1[h];
         let o2: u32 = ta.c2[h];
@@ -487,14 +482,8 @@ machine shift_isolated(ta: @mutable |tm|::TermArena, root: u32, cutoff: u32, amo
             _ -> mk_new(ta, wt, ws, wf, vs, nwp, base, t, n0, n1, n2, n3, amount)
         }
     }
-    machine read_vs(vs: @[u32; 128], i: u32) -> u32 terminates? {
-        transition i < 128 {
-            true -> get_it(vs, i),
-            _ -> 0
-        }
-        machine get_it(vs: @[u32; 128], i: u32) -> u32
-        requires i < 128 terminates? { vs[i] }
-    }
+    machine read_vs(vs: @[u32; 128], i: u32) -> u32
+    requires i < 128 terminates? { vs[i] }
     machine mk_new(
         ta: @mutable |tm|::TermArena,
         wt: @mutable [u32; 128],
@@ -521,7 +510,7 @@ machine remap_preserves(ta: @|tm|::TermArena, kind: u8, h: u32, sc: u32) -> bool
         _ -> true
     }
     machine chk(ta: @|tm|::TermArena, kind: u8, h: u32, sc: u32) -> bool
-    requires h < 16384 terminates? {
+    requires h < |tm|::MAX_TERMS terminates? {
         let ok: bool = (ta.req_bind[h] as u32) <= sc;
         transition kind == REMAP_SHIFT || kind == REMAP_SUBST {
             true -> ok,
@@ -529,7 +518,7 @@ machine remap_preserves(ta: @|tm|::TermArena, kind: u8, h: u32, sc: u32) -> bool
         }
     }
     machine chk_lvl(ta: @|tm|::TermArena, kind: u8, h: u32) -> bool
-    requires h < 16384 terminates? {
+    requires h < |tm|::MAX_TERMS terminates? {
         let ok: bool = ta.has_lparam[h] == 0;
         transition kind == REMAP_LEVELS {
             true -> ok,
@@ -560,7 +549,7 @@ machine remap_leaf(
         h: u32,
         sc: u32
     ) -> TermRes
-    requires h < 16384 terminates? {
+    requires h < |tm|::MAX_TERMS terminates? {
         let t: u8 = ta.tag[h];
         let a0: u32 = ta.c0[h];
         let a1: u32 = ta.c1[h];
@@ -588,7 +577,8 @@ machine remap_leaf(
         a0: u32,
         a1: u32,
         a2: u32
-    ) -> TermRes terminates? {
+    ) -> TermRes
+    requires h < |tm|::MAX_TERMS terminates? {
         transition kind == REMAP_SUBST {
             true -> do_subst(ta, h, t, a0, sc, param),
             _ -> chk_lvls(la, ta, kind, param, lvl_args, h, t, a0, a1, a2)
@@ -627,7 +617,8 @@ machine remap_leaf(
         a0: u32,
         a1: u32,
         a2: u32
-    ) -> TermRes terminates? {
+    ) -> TermRes
+    requires h < |tm|::MAX_TERMS terminates? {
         transition kind == REMAP_LEVELS {
             true -> do_lvls(la, ta, lvl_args, h, t, a0, a1, a2),
             _ -> do_consts(ta, param, h, t, a0, a1, a2)
@@ -643,13 +634,13 @@ machine remap_leaf(
         a1: u32,
         a2: u32
     ) -> TermRes terminates? {
-        transition t == |tm|::T_SORT && a0 < 512 {
+        transition t == |tm|::T_SORT && a0 < |lvl|::MAX_LEVELS {
             true -> do_sort_lvl(la, ta, lvl_args, h, a0, a1),
             _ -> chk_const_lvl(la, ta, lvl_args, h, t, a0, a1, a2)
         }
     }
     machine do_sort_lvl(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, lvl_args: @[u16], h: u32, a0: u32, a1: u32) -> TermRes
-    requires a0 < 512 terminates? {
+    requires a0 < |lvl|::MAX_LEVELS terminates? {
         let lr: |lvl|::LevelRes = |lvl|::level_instantiate(la, a0 as u16, lvl_args);
         transition lr.err == |lvl|::ERR_OK {
             true -> TermRes { handle: |tm|::term_sort(la, ta, lr.handle, a1 == |tm|::SORT_STRICT), err: |lvl|::ERR_OK },
@@ -697,7 +688,7 @@ machine remap_leaf(
         n: u32
     ) -> u8
     requires n <= 8 terminates? {
-        transition i < n && i < 8 && start < 4096 {
+        transition i < n && i < 8 && start < |tm|::MAX_CONST_LEVELS {
             true -> inst_one(la, ta, lvl_args, buf, start, i, n),
             _ -> |lvl|::ERR_OK
         }
@@ -711,9 +702,9 @@ machine remap_leaf(
         i: u32,
         n: u32
     ) -> u8
-    requires n <= 8, i < 8, start < 4096 terminates? {
+    requires n <= 8, i < 8, start < |tm|::MAX_CONST_LEVELS terminates? {
         let pos: u32 = start + i;
-        transition pos < 4096 {
+        transition pos < |tm|::MAX_CONST_LEVELS {
             true -> do_one(la, ta, lvl_args, buf, start, i, n, pos),
             _ -> |lvl|::ERR_ARENA_OVERFLOW
         }
@@ -728,7 +719,7 @@ machine remap_leaf(
         n: u32,
         pos: u32
     ) -> u8
-    requires n <= 8, i < 8, pos < 4096 terminates? {
+    requires n <= 8, i < 8, pos < |tm|::MAX_CONST_LEVELS terminates? {
         let orig: u16 = ta.const_levels[pos];
         let lr: |lvl|::LevelRes = |lvl|::level_instantiate(la, orig, lvl_args);
         transition lr.err == |lvl|::ERR_OK {
@@ -750,19 +741,17 @@ machine remap_leaf(
         buf[i] = h;
         inst_loop(la, ta, lvl_args, buf, start, i + 1, n)
     }
-    machine do_consts(ta: @mutable |tm|::TermArena, offset: u32, h: u32, t: u8, decl: u32, start: u32, n: u32) -> TermRes terminates? {
+    machine do_consts(ta: @mutable |tm|::TermArena, offset: u32, h: u32, t: u8, decl: u32, start: u32, n: u32) -> TermRes
+    requires h < |tm|::MAX_TERMS terminates? {
         transition t == |tm|::T_CONST && decl <= 4294967295 - offset {
             true -> do_reloc(ta, decl + offset, start, n, h),
             _ -> TermRes { handle: h, err: |lvl|::ERR_OK }
         }
     }
-    machine do_reloc(ta: @mutable |tm|::TermArena, ndecl: u32, start: u32, n: u32, h: u32) -> TermRes terminates? {
-        let lp: u8 = match h < 16384 { true -> read_lp(ta, h), _ -> 0 };
+    machine do_reloc(ta: @mutable |tm|::TermArena, ndecl: u32, start: u32, n: u32, h: u32) -> TermRes
+    requires h < |tm|::MAX_TERMS terminates? {
+        let lp: u8 = ta.has_lparam[h];
         TermRes { handle: |tm|::term_insert_node(ta, |tm|::T_CONST, ndecl, start, n, 0, 0, lp), err: |lvl|::ERR_OK }
-    }
-    machine read_lp(ta: @|tm|::TermArena, h: u32) -> u8 terminates? {
-        transition h < 16384 { true -> get_lp(ta, h), _ -> 0 }
-        machine get_lp(ta: @|tm|::TermArena, h: u32) -> u8 requires h < 16384 terminates? { ta.has_lparam[h] }
     }
 }
 
@@ -825,7 +814,7 @@ public machine remap(
         param: u32,
         lvl_args: @[u16]
     ) -> TermRes terminates? {
-        transition wp > 0 && wp <= 512 {
+        transition wp > 0 && wp <= REMAP_WORK_CAP {
             true -> pop(la, ta, rs, wp - 1, vp, kind, param, lvl_args),
             _ -> finish(rs, vp)
         }
@@ -846,7 +835,7 @@ public machine remap(
         param: u32,
         lvl_args: @[u16]
     ) -> TermRes
-    requires nwp < 512 terminates? {
+    requires nwp < REMAP_WORK_CAP terminates? {
         let h: u32 = rs.work_term[nwp];
         let sc: u32 = rs.work_scope[nwp] as u32;
         let st: u8 = rs.work_state[nwp];
@@ -866,7 +855,7 @@ public machine remap(
         param: u32,
         lvl_args: @[u16]
     ) -> TermRes terminates? {
-        transition vp < 512 {
+        transition vp < REMAP_WORK_CAP {
             true -> do_pv(la, ta, rs, nwp, vp, v, kind, param, lvl_args),
             _ -> TermRes { handle: |tm|::TERM_DUMMY, err: |lvl|::ERR_ARENA_OVERFLOW }
         }
@@ -882,7 +871,7 @@ public machine remap(
         param: u32,
         lvl_args: @[u16]
     ) -> TermRes
-    requires vp < 512 terminates? {
+    requires vp < REMAP_WORK_CAP terminates? {
         rs.val_stack[vp] = v;
         loop_r(la, ta, rs, nwp, vp + 1, kind, param, lvl_args)
     }
@@ -898,7 +887,7 @@ public machine remap(
         param: u32,
         lvl_args: @[u16]
     ) -> TermRes
-    requires nwp < 512 terminates? {
+    requires nwp < REMAP_WORK_CAP terminates? {
         transition remap_preserves(ta, kind, h, sc) {
             true -> push_v(la, ta, rs, nwp, vp, h, kind, param, lvl_args),
             _ -> enter_chk_var(la, ta, rs, nwp, vp, h, sc, kind, param, lvl_args)
@@ -916,8 +905,8 @@ public machine remap(
         param: u32,
         lvl_args: @[u16]
     ) -> TermRes
-    requires nwp < 512 terminates? {
-        transition h < 16384 && ta.tag[h] == |tm|::T_VAR {
+    requires nwp < REMAP_WORK_CAP terminates? {
+        transition h < |tm|::MAX_TERMS && ta.tag[h] == |tm|::T_VAR {
             true -> enter_leaf_direct(la, ta, rs, nwp, vp, h, sc, kind, param, lvl_args),
             _ -> enter_cache(la, ta, rs, nwp, vp, h, sc, kind, param, lvl_args)
         }
@@ -934,7 +923,7 @@ public machine remap(
         param: u32,
         lvl_args: @[u16]
     ) -> TermRes
-    requires nwp < 512, h < 16384 terminates? {
+    requires nwp < REMAP_WORK_CAP, h < |tm|::MAX_TERMS terminates? {
         let lr: TermRes = remap_leaf(la, ta, kind, param, lvl_args, h, sc);
         transition lr.err == |lvl|::ERR_OK {
             true -> push_v(la, ta, rs, nwp, vp, lr.handle, kind, param, lvl_args),
@@ -953,7 +942,7 @@ public machine remap(
         param: u32,
         lvl_args: @[u16]
     ) -> TermRes
-    requires nwp < 512 terminates? {
+    requires nwp < REMAP_WORK_CAP terminates? {
         let cached: u32 = remap_cache_get(rs, h, sc);
         transition cached != 0 {
             true -> push_v(la, ta, rs, nwp, vp, cached, kind, param, lvl_args),
@@ -988,7 +977,7 @@ public machine remap(
         param: u32,
         lvl_args: @[u16]
     ) -> TermRes
-    requires nwp < 512 terminates? {
+    requires nwp < REMAP_WORK_CAP terminates? {
         transition h < |tm|::MAX_TERMS {
             true -> inspect(la, ta, rs, nwp, vp, h, sc, kind, param, lvl_args),
             _ -> TermRes { handle: |tm|::TERM_DUMMY, err: |lvl|::ERR_DUMMY_TERM }
@@ -1006,7 +995,7 @@ public machine remap(
         param: u32,
         lvl_args: @[u16]
     ) -> TermRes
-    requires nwp < 512, h < 16384 terminates? {
+    requires nwp < REMAP_WORK_CAP, h < |tm|::MAX_TERMS terminates? {
         let t: u8 = ta.tag[h];
         let nc: u32 = |tm|::term_subterm_count(t);
         transition nc == 0 {
@@ -1046,7 +1035,7 @@ public machine remap(
         t: u8,
         nc: u32
     ) -> TermRes
-    requires nwp < 512 terminates? {
+    requires nwp < REMAP_WORK_CAP terminates? {
         transition sc < 65535 {
             true -> write_fin(la, ta, rs, nwp, vp, h, sc, kind, param, lvl_args, t, nc),
             _ -> TermRes { handle: |tm|::TERM_DUMMY, err: |lvl|::ERR_ARENA_OVERFLOW }
@@ -1066,7 +1055,7 @@ public machine remap(
         t: u8,
         nc: u32
     ) -> TermRes
-    requires nwp < 512, sc < 65535 terminates? {
+    requires nwp < REMAP_WORK_CAP, sc < 65535 terminates? {
         rs.work_term[nwp] = h;
         rs.work_scope[nwp] = sc as u16;
         rs.work_state[nwp] = 1;
@@ -1086,7 +1075,7 @@ public machine remap(
         t: u8,
         rem: u32
     ) -> TermRes terminates? {
-        transition rem > 0 && rem <= 4 && sp < 512 {
+        transition rem > 0 && rem <= 4 && sp < REMAP_WORK_CAP {
             true -> push_one_ch(la, ta, rs, sp, vp, h, sc, kind, param, lvl_args, t, rem - 1),
             _ -> loop_r(la, ta, rs, sp, vp, kind, param, lvl_args)
         }
@@ -1105,17 +1094,14 @@ public machine remap(
         t: u8,
         slot: u32
     ) -> TermRes
-    requires sp < 512 terminates? {
+    requires sp < REMAP_WORK_CAP terminates? {
         let ch: u32 = |tm|::term_get_child(ta, h, slot);
         let b: u32 = |tm|::term_slot_binders(t, slot);
         let csc: u32 = match kind == REMAP_LEVELS || kind == REMAP_CONSTS {
             true -> 0,
             _ -> match b <= 1 && sc <= 65533 { true -> sc + b, _ -> 65534 }
         };
-        transition csc < 65535 {
-            true -> do_push_ch(la, ta, rs, sp, vp, h, sc, kind, param, lvl_args, t, slot, ch, csc),
-            _ -> TermRes { handle: |tm|::TERM_DUMMY, err: |lvl|::ERR_ARENA_OVERFLOW }
-        }
+        do_push_ch(la, ta, rs, sp, vp, h, sc, kind, param, lvl_args, t, slot, ch, csc)
     }
     machine do_push_ch(
         la: @mutable |lvl|::LevelArena,
@@ -1133,7 +1119,7 @@ public machine remap(
         ch: u32,
         csc: u32
     ) -> TermRes
-    requires sp < 512, csc < 65535 terminates? {
+    requires sp < REMAP_WORK_CAP, csc < 65535 terminates? {
         rs.work_term[sp] = ch;
         rs.work_scope[sp] = csc as u16;
         rs.work_state[sp] = 0;
@@ -1168,10 +1154,10 @@ public machine remap(
         param: u32,
         lvl_args: @[u16]
     ) -> TermRes
-    requires h < 16384 terminates? {
+    requires h < |tm|::MAX_TERMS terminates? {
         let t: u8 = ta.tag[h];
         let nc: u32 = |tm|::term_subterm_count(t);
-        transition vp >= nc && vp <= 512 && nc <= 4 {
+        transition vp >= nc && vp <= REMAP_WORK_CAP && nc <= 4 {
             true -> pop_ch(la, ta, rs, nwp, vp - nc, h, sc, kind, param, lvl_args, t, nc),
             _ -> TermRes { handle: |tm|::TERM_DUMMY, err: |lvl|::ERR_ARENA_OVERFLOW }
         }
@@ -1190,12 +1176,12 @@ public machine remap(
         t: u8,
         nc: u32
     ) -> TermRes
-    requires base <= 512, nc <= 4, h < 16384 terminates? {
+    requires base <= REMAP_WORK_CAP, nc <= 4, h < |tm|::MAX_TERMS terminates? {
         let o0: u32 = ta.c0[h];
         let o1: u32 = ta.c1[h];
         let o2: u32 = ta.c2[h];
         let o3: u32 = ta.c3[h];
-        let n0: u32 = match nc >= 1 && base < 512 { true -> read_vs(rs, base), _ -> o0 };
+        let n0: u32 = match nc >= 1 && base < REMAP_WORK_CAP { true -> read_vs(rs, base), _ -> o0 };
         let n1: u32 = match nc >= 2 && base < 511 { true -> read_vs(rs, base + 1), _ -> o1 };
         let n2: u32 = match nc >= 3 && base < 510 { true -> read_vs(rs, base + 2), _ -> o2 };
         let n3: u32 = match nc >= 4 && base < 509 { true -> read_vs(rs, base + 3), _ -> o3 };
@@ -1204,10 +1190,7 @@ public machine remap(
             _ -> mk_new(la, ta, rs, nwp, base, h, sc, kind, param, lvl_args, t, n0, n1, n2, n3)
         }
     }
-    machine read_vs(rs: @RemapScratch, i: u32) -> u32 terminates? {
-        transition i < 512 { true -> get_it(rs, i), _ -> 0 }
-        machine get_it(rs: @RemapScratch, i: u32) -> u32 requires i < 512 terminates? { rs.val_stack[i] }
-    }
+    machine read_vs(rs: @RemapScratch, i: u32) -> u32 requires i < REMAP_WORK_CAP terminates? { rs.val_stack[i] }
     machine mk_new(
         la: @mutable |lvl|::LevelArena,
         ta: @mutable |tm|::TermArena,
@@ -1306,7 +1289,7 @@ public machine instantiate_under(la: @mutable |lvl|::LevelArena, ta: @mutable |t
         }
     }
     machine ustep(ta: @|tm|::TermArena, cur: u32, nrem: u32) -> u32
-    requires cur < 16384 terminates? {
+    requires cur < |tm|::MAX_TERMS terminates? {
         transition ta.tag[cur] == |tm|::T_LAMBDA {
             true -> unwrap(ta, ta.c1[cur], nrem),
             _ -> cur

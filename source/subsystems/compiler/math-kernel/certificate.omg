@@ -318,16 +318,8 @@ public machine verify_mathematical_certificate(
     let sl0: u32 = cert.sig_len;
     let cl0: u32 = cert.ctx_len;
     transition de == |lvl|::ERR_OK && sl0 <= 64 && cl0 <= 16 {
-        true -> check_sig_and_body(ks, cert, budget),
+        true -> run_checks(ks, cert, sl0, cl0, budget),
         _ -> match de == |lvl|::ERR_OK { true -> |lvl|::ERR_ARENA_OVERFLOW, _ -> de }
-    }
-    machine check_sig_and_body(ks: @mutable MathKernelState, cert: @MathematicalCertificate, budget: @mutable |lvl|::Budget) -> u8 terminates? {
-        let slen: u32 = cert.sig_len;
-        let clen: u32 = cert.ctx_len;
-        transition slen <= 64 && clen <= 16 {
-            true -> run_checks(ks, cert, slen, clen, budget),
-            _ -> |lvl|::ERR_ARENA_OVERFLOW
-        }
     }
     machine run_checks(ks: @mutable MathKernelState, cert: @MathematicalCertificate, slen: u32, clen: u32, budget: @mutable |lvl|::Budget) -> u8
     requires slen <= 64, clen <= 16 terminates? {

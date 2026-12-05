@@ -415,7 +415,7 @@ reaches |process_authority|::StandardOutput
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         let pe_ok: bool = |pe64|::emit_pe64(out, main_id, img);
-        transition pe_ok && img.ok && img.len <= 66560 {
+        transition pe_ok && img.ok && img.len <= |pe64|::PE64_IMAGE_SIZE {
             true -> blocks? check_out_path(path, out_path, img),
             _ -> report_simple_fail("build", path, "pe64", "pe64 emission failed")
         }
@@ -424,7 +424,7 @@ reaches |process_authority|::StandardOutput
         path: @[u8],
         out_path: @[u8],
         img: @|pe64|::Pe64Image
-    ) requires img.len <= 66560
+    ) requires img.len <= |pe64|::PE64_IMAGE_SIZE
     blocks?
     reaches |process_authority|::StandardOutput
           + |fsauth|::FilesystemContentRead
@@ -441,7 +441,7 @@ reaches |process_authority|::StandardOutput
         path: @[u8],
         out_path: @[u8],
         img: @|pe64|::Pe64Image
-    ) requires img.len <= 66560 && |bytes|::no_nul(out_path)
+    ) requires img.len <= |pe64|::PE64_IMAGE_SIZE && |bytes|::no_nul(out_path)
     blocks?
     reaches |process_authority|::StandardOutput
           + |fsauth|::FilesystemContentRead
@@ -528,7 +528,7 @@ reaches |process_authority|::StandardOutput
           + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
-        transition count <= 65536 {
+        transition count <= CLI_SRC_CAP {
             true -> blocks? run_cmd(cmd, path, out_path, @src_buf[0..count], ts, prog, ir, cs),
             _ -> report_simple_fail(cmd_name, path, "io_read", "source exceeds 64 KiB buffer")
         }
@@ -1145,10 +1145,7 @@ machine find_machine_decl_by_name(src: @[u8], prog: @|arena|::ProgramArena, want
     machine check_eq(src: @[u8], prog: @|arena|::ProgramArena, want: @[u8], did: u64, ns: u64, nl: u64) -> u64
     requires did < 512, ns <= src.length, nl <= src.length - ns terminates? {
         let ne: u64 = ns + nl;
-        transition ns <= ne && ne <= src.length {
-            true -> do_eq(src, prog, want, did, ns, ne),
-            _ -> walk(src, prog, want, did + 1)
-        }
+        do_eq(src, prog, want, did, ns, ne)
     }
     machine do_eq(src: @[u8], prog: @|arena|::ProgramArena, want: @[u8], did: u64, ns: u64, ne: u64) -> u64
     requires did < 512, ns <= ne, ne <= src.length terminates? {
@@ -2152,7 +2149,7 @@ reaches |process_authority|::StandardError
               + |fsauth|::FilesystemMetadataMutation
               + |fsauth|::FilesystemNamespaceMutation terminates? {
             let pe_ok: bool = |pe64|::emit_pe64(out, main_id, img);
-            transition pe_ok && img.ok && img.len <= 66560 {
+            transition pe_ok && img.ok && img.len <= |pe64|::PE64_IMAGE_SIZE {
                 true -> blocks? validate_and_write(eff_target, validator_mask, path, out_path, @img.bytes[0..img.len]),
                 _ -> {
                     report_err_simple("build", path, "pe64 emission failed");
@@ -2176,9 +2173,9 @@ reaches |process_authority|::StandardError
               + |fsauth|::FilesystemMetadataQuery
               + |fsauth|::FilesystemMetadataMutation
               + |fsauth|::FilesystemNamespaceMutation terminates? {
-            mutable view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 66560, 0);
+            mutable view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, |pe64|::PE64_IMAGE_SIZE, 0);
             let lay: |pe64|::Pe64LinkedLayout = |pe64|::emit_pe64_from_output_linked(out, main_id, @mutable view, @mutable img.bytes[..]);
-            transition lay.ok && view.ok && view.len <= 66560 {
+            transition lay.ok && view.ok && view.len <= |pe64|::PE64_IMAGE_SIZE {
                 true -> blocks? validate_and_write(eff_target, validator_mask, path, out_path, @img.bytes[0..view.len]),
                 _ -> {
                     report_err_simple("build", path, "pe64 multi-dll emission failed");
@@ -2204,7 +2201,7 @@ reaches |process_authority|::StandardError
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         mutable img: |pe64_arm64|::Pe64Arm64Image;
         let pe_ok: bool = |pe64_arm64|::emit_pe64_arm64(out, main_id, @mutable img);
-        transition pe_ok && img.ok && img.len <= 66560 {
+        transition pe_ok && img.ok && img.len <= |pe64|::PE64_IMAGE_SIZE {
             true -> blocks? validate_and_write(eff_target, validator_mask, path, out_path, @img.bytes[0..img.len]),
             _ -> {
                 report_err_simple("build", path, "pe64_arm64 emission failed");
@@ -3032,7 +3029,7 @@ reaches |process_authority|::StandardOutput
               + |fsauth|::FilesystemNamespaceMutation terminates? {
             let io_res: |fs|::IoResult = blocks? |cli|::cli_host_read_file(path as + |fshost|::Path, @mutable buf[..], CLI_SRC_CAP);
             transition io_res {
-                |fs|::IoResult::Ok { count } -> match count <= 65536 { true -> count, _ -> 65537 },
+                |fs|::IoResult::Ok { count } -> match count <= CLI_SRC_CAP { true -> count, _ -> 65537 },
                 _ -> 65537
             }
         }
@@ -3091,13 +3088,13 @@ reaches |process_authority|::StandardOutput
             _ -> 65537
         };
         let lplen: u64 = join_dir_file(proj_dir, "omega.lock", pbuf);
-        let llen_raw: u64 = match blen <= 65536 && lplen > 0 && lplen <= 512 {
+        let llen_raw: u64 = match blen <= CLI_SRC_CAP && lplen > 0 && lplen <= 512 {
             true -> blocks? read_small_file(@pbuf[0..lplen], @mutable lbuf[..], 512),
             _ -> 65537
         };
         let has_lock: bool = llen_raw <= 512;
         let llen: u64 = match has_lock { true -> llen_raw, _ -> 0 };
-        transition jlen <= 2560 && blen <= 65536 {
+        transition jlen <= 2560 && blen <= CLI_SRC_CAP {
             true -> blocks? do_resume(proj_dir, @jbuf[0..jlen], jlen, @buf[0..blen], blen, has_lock, @lbuf[0..llen], llen, pbuf, @mutable res),
             _ -> {
                 report_err_simple("packages --resume", proj_dir, "missing transaction journal or build.omg");
@@ -3187,13 +3184,13 @@ reaches |process_authority|::StandardOutput
             _ -> 65537
         };
         let lplen: u64 = join_dir_file(proj_dir, "omega.lock", pbuf);
-        let llen_raw: u64 = match blen <= 65536 && lplen > 0 && lplen <= 512 {
+        let llen_raw: u64 = match blen <= CLI_SRC_CAP && lplen > 0 && lplen <= 512 {
             true -> blocks? read_small_file(@pbuf[0..lplen], @mutable lbuf[..], 512),
             _ -> 65537
         };
         let has_lock: bool = llen_raw <= 512;
         let llen: u64 = match has_lock { true -> llen_raw, _ -> 0 };
-        transition jlen <= 2560 && blen <= 65536 {
+        transition jlen <= 2560 && blen <= CLI_SRC_CAP {
             true -> do_discard(proj_dir, @jbuf[0..jlen], jlen, @buf[0..blen], blen, has_lock, @lbuf[0..llen], llen, txn),
             _ -> {
                 report_err_simple("packages --discard-review", proj_dir, "missing transaction journal or build.omg");
@@ -3248,7 +3245,7 @@ reaches |process_authority|::StandardOutput
             _ -> 65537
         };
         let lplen: u64 = join_dir_file(proj_dir, "omega.lock", pbuf);
-        let llen_raw: u64 = match blen <= 65536 && lplen > 0 && lplen <= 512 {
+        let llen_raw: u64 = match blen <= CLI_SRC_CAP && lplen > 0 && lplen <= 512 {
             true -> blocks? read_small_file(@pbuf[0..lplen], @mutable lbuf[..], 512),
             _ -> 65537
         };
@@ -3260,7 +3257,7 @@ reaches |process_authority|::StandardOutput
         let rev_l: u64 = plan.pkg_rev_len as u64;
         let rev_e: u64 = match rev_s <= 2048 && rev_l <= 2048 - rev_s { true -> rev_s + rev_l, _ -> 0 };
         let dep_off: u64 = find_basename_start(loc);
-        transition blen <= 65536 && elen > 0 && elen <= 256 {
+        transition blen <= CLI_SRC_CAP && elen > 0 && elen <= 256 {
             true -> blocks? pick_rev(av, plan, proj_dir, @buf[0..blen], blen, has_lock, @lbuf[0..llen], llen, dep_off, @expr_buf[0..elen], is_git, loc, rev_s, rev_l, rev_e, pbuf, txn, @mutable res),
             _ -> {
                 report_err_simple("packages", proj_dir, "cannot read build.omg or locator too long");
@@ -3528,7 +3525,7 @@ reaches |process_authority|::StandardOutput
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         let count: u64 = blocks? read_file_checked(@pbuf[0..blen], buf);
-        transition count <= 65536 {
+        transition count <= CLI_SRC_CAP {
             true -> blocks? do_analyze(proj_dir, count, plan, buf, ts, deps, ls, graph, snap, txn, pbuf),
             _ -> {
                 report_err_simple("packages audit", proj_dir, "cannot read build.omg");
@@ -3550,7 +3547,7 @@ reaches |process_authority|::StandardOutput
         txn: @mutable |prev|::ReviewTxn,
         pbuf: @mutable [u8; 512]
     ) -> i32
-    requires count <= 65536
+    requires count <= CLI_SRC_CAP
     blocks?
     reaches |process_authority|::StandardOutput
           + |process_authority|::StandardError
@@ -3670,7 +3667,7 @@ reaches |process_authority|::StandardOutput
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         let count: u64 = blocks? read_file_checked(@pbuf[0..llen], buf);
-        transition count <= 65536 {
+        transition count <= CLI_SRC_CAP {
             true -> validate_lock(proj_dir, count, plan, dep_count, node_count, edge_count, snap_dig, buf, ls),
             _ -> print_audit(proj_dir, plan, dep_count, node_count, edge_count, snap_dig, false)
         }
@@ -3688,7 +3685,7 @@ reaches |process_authority|::StandardOutput
         ls: @mutable |plock|::LockState
     ) -> i32
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError terminates? {
-        let ok: bool = count <= 65536 && |plock|::parse_lockfile_v4(@buf[0..count], ls);
+        let ok: bool = count <= CLI_SRC_CAP && |plock|::parse_lockfile_v4(@buf[0..count], ls);
         transition ok {
             true -> print_audit(proj_dir, plan, dep_count, node_count, edge_count, snap_dig, true),
             _ -> {
@@ -3776,7 +3773,7 @@ reaches |process_authority|::StandardOutput
           + |fsauth|::FilesystemContentWrite
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
-        let io_res: |fs|::IoResult = blocks? |cli|::cli_host_read_file(path as + |fshost|::Path, @mutable pool.buf[0..65536], CLI_SRC_CAP);
+        let io_res: |fs|::IoResult = blocks? |cli|::cli_host_read_file(path as + |fshost|::Path, @mutable pool.buf[0..CLI_SRC_CAP], CLI_SRC_CAP);
         transition io_res {
             |fs|::IoResult::Ok { count } -> parse_len(path, pool, count, ts, prog),
             _ -> {
@@ -3794,7 +3791,7 @@ reaches |process_authority|::StandardOutput
         prog: @mutable |arena|::ProgramArena
     ) -> i32
     reaches |process_authority|::StandardError terminates? {
-        transition count <= 65536 {
+        transition count <= CLI_SRC_CAP {
             true -> os_handle_source_parse_leaf(path, @pool.buf[0..count], ts, prog),
             _ -> {
                 report_err_simple("io", path, "source exceeds 64 KiB buffer");

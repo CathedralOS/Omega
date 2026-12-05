@@ -80,7 +80,7 @@ public machine retain(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, bodies: 
             op.op == |fir|::OP_STORE -> {
                 let ty: u64 = op.type_id as u64;
                 match |fir|::is_data_type(op.type_id) && ty >= 100 && ty < 612 {
-                    true -> { let record: u64 = ty - 100; op.imm = match record < 512 { true -> prog.decls[record].byte_size, _ -> 0 }; }, _ -> {}
+                    true -> { let record: u64 = ty - 100; op.imm = prog.decls[record].byte_size; }, _ -> {}
                 };
             },
             _ -> {}

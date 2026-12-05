@@ -178,13 +178,13 @@ machine is_commutative_op(op: u8) -> bool terminates? {
 machine resolve_alias(alias: @[u16; 1024], v: u64) -> u64 terminates? {
     walk(alias, v, 0)
     machine walk(alias: @[u16; 1024], cur: u64, steps: u64) -> u64 terminates? {
-        transition cur > 0 && cur < 1024 && steps < 16 {
+        transition cur > 0 && cur < |fir|::MAX_VALS && steps < 16 {
             true -> step(alias, cur, steps),
             _ -> cur
         }
     }
     machine step(alias: @[u16; 1024], cur: u64, steps: u64) -> u64
-    requires cur < 1024, steps < 16 terminates? {
+    requires cur < |fir|::MAX_VALS, steps < 16 terminates? {
         let nxt: u64 = alias[cur] as u64;
         transition nxt > 0 && nxt != cur {
             true -> walk(alias, nxt, steps + 1),
@@ -196,13 +196,13 @@ machine resolve_alias(alias: @[u16; 1024], v: u64) -> u64 terminates? {
 machine rewrite_inst_uses(ir: @mutable |fir|::FlatIR, alias: @[u16; 1024], start_idx: u64) -> u32 terminates? {
     walk_i(ir, alias, start_idx, 0)
     machine walk_i(ir: @mutable |fir|::FlatIR, alias: @[u16; 1024], idx: u64, cnt: u32) -> u32 terminates? {
-        transition idx <= ir.inst_count && idx < 1024 {
+        transition idx <= ir.inst_count && idx < |fir|::MAX_INSTS {
             true -> step_i(ir, alias, idx, cnt),
             _ -> rewrite_call_args(ir, alias, 1, cnt)
         }
     }
     machine step_i(ir: @mutable |fir|::FlatIR, alias: @[u16; 1024], idx: u64, cnt: u32) -> u32
-    requires idx < 1024 terminates? {
+    requires idx < |fir|::MAX_INSTS terminates? {
         let ins: |fir|::Inst = ir.insts[idx];
         let op: u8 = ins.op;
         let a0_is_val: bool = op == |fir|::OP_STORE || op == |fir|::OP_ADD_TRAP || op == |fir|::OP_SUB_TRAP
@@ -252,13 +252,13 @@ machine rewrite_inst_uses(ir: @mutable |fir|::FlatIR, alias: @[u16; 1024], start
         transition { _ -> walk_i(ir, alias, idx + 1, ncnt) }
     }
     machine rewrite_call_args(ir: @mutable |fir|::FlatIR, alias: @[u16; 1024], ca: u64, cnt: u32) -> u32 terminates? {
-        transition ca <= ir.call_arg_count && ca < 512 {
+        transition ca <= ir.call_arg_count && ca < |fir|::MAX_CALL_ARGS {
             true -> step_ca(ir, alias, ca, cnt),
             _ -> cnt
         }
     }
     machine step_ca(ir: @mutable |fir|::FlatIR, alias: @[u16; 1024], ca: u64, cnt: u32) -> u32
-    requires ca < 512 terminates? {
+    requires ca < |fir|::MAX_CALL_ARGS terminates? {
         let old_v: u64 = ir.call_args[ca];
         let new_v: u64 = resolve_alias(alias, old_v);
         let chg: u32 = match new_v != old_v { true -> 1, _ -> 0 };
@@ -284,33 +284,33 @@ public machine opt_pass_cfg_cleanup(ir: @mutable |fir|::FlatIR, stats: @mutable 
     clean_unreachable_blks(ir, @reached, stats, 2);
 
     machine seed_consts(ir: @|fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], idx: u64) terminates? {
-        transition idx <= ir.inst_count && idx < 1024 {
+        transition idx <= ir.inst_count && idx < |fir|::MAX_INSTS {
             true -> step_sc(ir, ic, cv, idx),
             _ -> {}
         }
     }
     machine step_sc(ir: @|fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], idx: u64)
-    requires idx < 1024 terminates? {
+    requires idx < |fir|::MAX_INSTS terminates? {
         let ins: |fir|::Inst = ir.insts[idx];
-        match ins.op == |fir|::OP_CONST_INT && ins.dst > 0 && ins.dst < 1024 {
+        match ins.op == |fir|::OP_CONST_INT && ins.dst > 0 && ins.dst < |fir|::MAX_VALS {
             true -> set_c(ic, cv, ins.dst, ins.imm),
             _ -> {}
         };
         transition { _ -> seed_consts(ir, ic, cv, idx + 1) }
     }
     machine set_c(ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], dst: u64, v: u64)
-    requires dst < 1024 terminates? {
+    requires dst < |fir|::MAX_VALS terminates? {
         ic[dst] = 1;
         cv[dst] = v;
     }
     machine fold_branches(ir: @mutable |fir|::FlatIR, ic: @[u8; 1024], cv: @[u64; 1024], stats: @mutable PsiOptStats, idx: u64) terminates? {
-        transition idx <= ir.inst_count && idx < 1024 {
+        transition idx <= ir.inst_count && idx < |fir|::MAX_INSTS {
             true -> step_fb(ir, ic, cv, stats, idx),
             _ -> {}
         }
     }
     machine step_fb(ir: @mutable |fir|::FlatIR, ic: @[u8; 1024], cv: @[u64; 1024], stats: @mutable PsiOptStats, idx: u64)
-    requires idx < 1024 terminates? {
+    requires idx < |fir|::MAX_INSTS terminates? {
         let ins: |fir|::Inst = ir.insts[idx];
         match ins.op == |fir|::OP_BRANCH {
             true -> try_fold_br(ir, ic, cv, stats, idx, ins),
@@ -319,7 +319,7 @@ public machine opt_pass_cfg_cleanup(ir: @mutable |fir|::FlatIR, stats: @mutable 
         transition { _ -> fold_branches(ir, ic, cv, stats, idx + 1) }
     }
     machine try_fold_br(ir: @mutable |fir|::FlatIR, ic: @[u8; 1024], cv: @[u64; 1024], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
-    requires idx < 1024 terminates? {
+    requires idx < |fir|::MAX_INSTS terminates? {
         let same_tgt: bool = ins.arg1 == ins.imm && ins.arg1 > 0;
         let cond_const: bool = ins.arg0 > 0 && ins.arg0 < 512 && is_c(ic, ins.arg0);
         let tgt: u64 = match same_tgt {
@@ -341,11 +341,11 @@ public machine opt_pass_cfg_cleanup(ir: @mutable |fir|::FlatIR, stats: @mutable 
         };
     }
     machine is_c(ic: @[u8; 1024], v: u64) -> bool
-    requires v < 1024 terminates? {
+    requires v < |fir|::MAX_VALS terminates? {
         ic[v] != 0
     }
     machine get_c(cv: @[u64; 1024], v: u64) -> u64
-    requires v < 1024 terminates? {
+    requires v < |fir|::MAX_VALS terminates? {
         cv[v]
     }
     machine mark_reach_rounds(ir: @|fir|::FlatIR, reached: @mutable [u8; 256], round: u64) terminates? {
@@ -371,13 +371,13 @@ public machine opt_pass_cfg_cleanup(ir: @mutable |fir|::FlatIR, stats: @mutable 
         transition { _ -> walk_blks_r(ir, reached, b + 1, chg || nchg, round) }
     }
     machine prop_blk_succs(ir: @|fir|::FlatIR, reached: @mutable [u8; 256], tidx: u64) -> bool terminates? {
-        transition tidx > 0 && tidx < 1024 {
+        transition tidx > 0 && tidx < |fir|::MAX_INSTS {
             true -> do_ps(ir, reached, tidx),
             _ -> false
         }
     }
     machine do_ps(ir: @|fir|::FlatIR, reached: @mutable [u8; 256], tidx: u64) -> bool
-    requires tidx < 1024 terminates? {
+    requires tidx < |fir|::MAX_INSTS terminates? {
         let t: |fir|::Inst = ir.insts[tidx];
         transition t.op {
             12 -> mark_one(reached, t.arg0),
@@ -477,13 +477,13 @@ public machine opt_pass_sccp(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptS
     walk_i(ir, @mutable is_const, @mutable cval, stats, 1);
 
     machine walk_i(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable PsiOptStats, idx: u64) terminates? {
-        transition idx <= ir.inst_count && idx < 1024 {
+        transition idx <= ir.inst_count && idx < |fir|::MAX_INSTS {
             true -> step_i(ir, ic, cv, stats, idx),
             _ -> {}
         }
     }
     machine step_i(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable PsiOptStats, idx: u64)
-    requires idx < 1024 terminates? {
+    requires idx < |fir|::MAX_INSTS terminates? {
         let ins: |fir|::Inst = ir.insts[idx];
         let is_er: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
         match !is_er {
@@ -493,22 +493,22 @@ public machine opt_pass_sccp(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptS
         transition { _ -> walk_i(ir, ic, cv, stats, idx + 1) }
     }
     machine handle_inst(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
-    requires idx < 1024 terminates? {
+    requires idx < |fir|::MAX_INSTS terminates? {
         transition {
-            ins.op == |fir|::OP_CONST_INT && ins.dst > 0 && ins.dst < 1024 -> record_c(ic, cv, ins.dst, ins.imm),
-            ins.op == |fir|::OP_LOG_NOT && ins.dst > 0 && ins.dst < 1024 && ins.arg0 > 0 && ins.arg0 < 512 -> try_un_not(ir, ic, cv, stats, idx, ins),
+            ins.op == |fir|::OP_CONST_INT && ins.dst > 0 && ins.dst < |fir|::MAX_VALS -> record_c(ic, cv, ins.dst, ins.imm),
+            ins.op == |fir|::OP_LOG_NOT && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 < 512 -> try_un_not(ir, ic, cv, stats, idx, ins),
             ins.op == |fir|::OP_BRANCH && ins.arg0 > 0 && ins.arg0 < 512 -> try_br(ir, ic, cv, stats, idx, ins),
-            ins.dst > 0 && ins.dst < 1024 && ins.arg0 > 0 && ins.arg0 < 512 && ins.arg1 > 0 && ins.arg1 < 512 && is_unsigned_scalar(ins.type_id) -> try_bin(ir, ic, cv, stats, idx, ins),
+            ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 < 512 && ins.arg1 > 0 && ins.arg1 < 512 && is_unsigned_scalar(ins.type_id) -> try_bin(ir, ic, cv, stats, idx, ins),
             _ -> {}
         }
     }
     machine record_c(ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], dst: u64, v: u64)
-    requires dst < 1024 terminates? {
+    requires dst < |fir|::MAX_VALS terminates? {
         ic[dst] = 1;
         cv[dst] = v;
     }
     machine try_un_not(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
-    requires idx < 1024, ins.dst < 1024, ins.arg0 < 512 terminates? {
+    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, ins.arg0 < 512 terminates? {
         match ic[ins.arg0] != 0 {
             true -> {
                 let res: u64 = match cv[ins.arg0] == 0 { true -> 1, _ -> 0 };
@@ -518,7 +518,7 @@ public machine opt_pass_sccp(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptS
         };
     }
     machine try_br(ir: @mutable |fir|::FlatIR, ic: @[u8; 1024], cv: @[u64; 1024], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
-    requires idx < 1024, ins.arg0 < 512 terminates? {
+    requires idx < |fir|::MAX_INSTS, ins.arg0 < 512 terminates? {
         match ic[ins.arg0] != 0 {
             true -> {
                 let tgt: u64 = match cv[ins.arg0] != 0 { true -> ins.arg1, _ -> ins.imm };
@@ -532,7 +532,7 @@ public machine opt_pass_sccp(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptS
         };
     }
     machine try_bin(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
-    requires idx < 1024, ins.dst < 1024, ins.arg0 < 512, ins.arg1 < 512 terminates? {
+    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, ins.arg0 < 512, ins.arg1 < 512 terminates? {
         match ic[ins.arg0] != 0 && ic[ins.arg1] != 0 {
             true -> {
                 let fr: FoldRes = eval_const_binop(ins.op, ins.type_id, cv[ins.arg0], cv[ins.arg1]);
@@ -545,7 +545,7 @@ public machine opt_pass_sccp(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptS
         };
     }
     machine commit_fold(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable PsiOptStats, idx: u64, dst: u64, val: u64)
-    requires idx < 1024, dst < 1024 terminates? {
+    requires idx < |fir|::MAX_INSTS, dst < |fir|::MAX_VALS terminates? {
         ir.insts[idx].op = |fir|::OP_CONST_INT;
         ir.insts[idx].arg0 = 0;
         ir.insts[idx].arg1 = 0;
@@ -573,13 +573,13 @@ public machine opt_pass_copy_prop(ir: @mutable |fir|::FlatIR, stats: @mutable Ps
     };
 
     machine clear_pv(pv: @mutable [u16; 128], i: u64) terminates? {
-        transition i < 128 {
+        transition i < |fir|::MAX_PLACES {
             true -> step_cl(pv, i),
             _ -> {}
         }
     }
     machine step_cl(pv: @mutable [u16; 128], i: u64)
-    requires i < 128 terminates? {
+    requires i < |fir|::MAX_PLACES terminates? {
         pv[i] = 0;
         transition { _ -> clear_pv(pv, i + 1) }
     }
@@ -601,13 +601,13 @@ public machine opt_pass_copy_prop(ir: @mutable |fir|::FlatIR, stats: @mutable Ps
         transition { _ -> walk_blks(ir, alias, pv, any_a, b + 1) }
     }
     machine walk_i(ir: @|fir|::FlatIR, alias: @mutable [u16; 1024], pv: @mutable [u16; 128], any_a: @mutable bool, idx: u64, end_i: u64) terminates? {
-        transition idx < end_i && idx < 1024 {
+        transition idx < end_i && idx < |fir|::MAX_INSTS {
             true -> step_i(ir, alias, pv, any_a, idx, end_i),
             _ -> {}
         }
     }
     machine step_i(ir: @|fir|::FlatIR, alias: @mutable [u16; 1024], pv: @mutable [u16; 128], any_a: @mutable bool, idx: u64, end_i: u64)
-    requires idx < 1024 terminates? {
+    requires idx < |fir|::MAX_INSTS terminates? {
         let ins: |fir|::Inst = ir.insts[idx];
         let is_er: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
         match !is_er {
@@ -619,29 +619,29 @@ public machine opt_pass_copy_prop(ir: @mutable |fir|::FlatIR, stats: @mutable Ps
     machine handle_cp(ir: @|fir|::FlatIR, alias: @mutable [u16; 1024], pv: @mutable [u16; 128], any_a: @mutable bool, ins: |fir|::Inst) terminates? {
         let is_agg_store: bool = |fir|::is_data_type(ins.type_id) || ins.type_id == |fir|::TY_ARRAY || ins.type_id == |fir|::TY_SLICE || |fir|::is_simd_type(ins.type_id);
         transition {
-            ins.op == |fir|::OP_STORE && ins.dst > 0 && ins.dst < 128 && is_agg_store -> { pv[ins.dst] = 0; },
-            ins.op == |fir|::OP_STORE && ins.dst > 0 && ins.dst < 128 && ins.arg0 > 0 && ins.arg0 < 512 -> set_pv(alias, pv, ins.dst, ins.arg0),
-            ins.op == |fir|::OP_READ && ins.dst > 0 && ins.dst < 1024 && ins.arg0 > 0 && ins.arg0 < 128 && !is_agg_store -> try_fwd(alias, pv, any_a, ins.dst, ins.arg0),
-            ins.op == |fir|::OP_SELECT && ins.dst > 0 && ins.dst < 1024 && ins.arg1 > 0 && ins.arg1 < 512 && ins.arg1 == ins.imm -> set_alias(alias, any_a, ins.dst, ins.arg1),
+            ins.op == |fir|::OP_STORE && ins.dst > 0 && ins.dst < |fir|::MAX_PLACES && is_agg_store -> { pv[ins.dst] = 0; },
+            ins.op == |fir|::OP_STORE && ins.dst > 0 && ins.dst < |fir|::MAX_PLACES && ins.arg0 > 0 && ins.arg0 < 512 -> set_pv(alias, pv, ins.dst, ins.arg0),
+            ins.op == |fir|::OP_READ && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_PLACES && !is_agg_store -> try_fwd(alias, pv, any_a, ins.dst, ins.arg0),
+            ins.op == |fir|::OP_SELECT && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < 512 && ins.arg1 == ins.imm -> set_alias(alias, any_a, ins.dst, ins.arg1),
             ins.op == |fir|::OP_CALL || ins.op == |fir|::OP_BORROW || ins.op == |fir|::OP_BORROW_FIELD || ins.op == |fir|::OP_DEREF_WRITE || ins.op == |fir|::OP_FIELD_WRITE || ins.op == |fir|::OP_INDEX_WRITE -> clear_pv(pv, 0),
             _ -> {}
         }
     }
     machine set_pv(alias: @[u16; 1024], pv: @mutable [u16; 128], pid: u64, vid: u64)
-    requires pid < 128, vid < 1024 terminates? {
+    requires pid < |fir|::MAX_PLACES, vid < |fir|::MAX_VALS terminates? {
         let root: u64 = resolve_alias(alias, vid);
         pv[pid] = (root & 65535) as u16;
     }
     machine try_fwd(alias: @mutable [u16; 1024], pv: @[u16; 128], any_a: @mutable bool, dst: u64, pid: u64)
-    requires dst < 1024, pid < 128 terminates? {
+    requires dst < |fir|::MAX_VALS, pid < |fir|::MAX_PLACES terminates? {
         let cur: u64 = pv[pid] as u64;
-        match cur > 0 && cur < 1024 && cur != dst {
+        match cur > 0 && cur < |fir|::MAX_VALS && cur != dst {
             true -> set_alias(alias, any_a, dst, cur),
             _ -> {}
         };
     }
     machine set_alias(alias: @mutable [u16; 1024], any_a: @mutable bool, dst: u64, src: u64)
-    requires dst < 1024, src < 1024 terminates? {
+    requires dst < |fir|::MAX_VALS, src < |fir|::MAX_VALS terminates? {
         let root: u64 = resolve_alias(alias, src);
         match root > 0 && root < 512 && root != dst {
             true -> {
@@ -692,23 +692,23 @@ public machine opt_pass_gvn(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptSt
         transition { _ -> walk_blks(ir, alias, tbl, any_e, stats, b + 1) }
     }
     machine walk_i(ir: @mutable |fir|::FlatIR, alias: @mutable [u16; 1024], tbl: @mutable GvnTable, any_e: @mutable bool, stats: @mutable PsiOptStats, idx: u64, end_i: u64) terminates? {
-        transition idx < end_i && idx < 1024 {
+        transition idx < end_i && idx < |fir|::MAX_INSTS {
             true -> step_i(ir, alias, tbl, any_e, stats, idx, end_i),
             _ -> {}
         }
     }
     machine step_i(ir: @mutable |fir|::FlatIR, alias: @mutable [u16; 1024], tbl: @mutable GvnTable, any_e: @mutable bool, stats: @mutable PsiOptStats, idx: u64, end_i: u64)
-    requires idx < 1024 terminates? {
+    requires idx < |fir|::MAX_INSTS terminates? {
         let ins: |fir|::Inst = ir.insts[idx];
         let is_er: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
-        match !is_er && is_gvn_pure_op(ins.op) && ins.dst > 0 && ins.dst < 1024 {
+        match !is_er && is_gvn_pure_op(ins.op) && ins.dst > 0 && ins.dst < |fir|::MAX_VALS {
             true -> handle_gvn(ir, alias, tbl, any_e, stats, idx, ins),
             _ -> {}
         };
         transition { _ -> walk_i(ir, alias, tbl, any_e, stats, idx + 1, end_i) }
     }
     machine handle_gvn(ir: @mutable |fir|::FlatIR, alias: @mutable [u16; 1024], tbl: @mutable GvnTable, any_e: @mutable bool, stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
-    requires idx < 1024, ins.dst < 1024 terminates? {
+    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS terminates? {
         let r0: u64 = resolve_alias(alias, ins.arg0);
         let r1: u64 = resolve_alias(alias, ins.arg1);
         let comm: bool = is_commutative_op(ins.op);
@@ -734,14 +734,14 @@ public machine opt_pass_gvn(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptSt
         }
     }
     machine elim_dup(ir: @mutable |fir|::FlatIR, alias: @mutable [u16; 1024], any_e: @mutable bool, stats: @mutable PsiOptStats, idx: u64, dst: u64, canon: u64)
-    requires idx < 1024, dst < 1024, canon < 1024 terminates? {
+    requires idx < |fir|::MAX_INSTS, dst < |fir|::MAX_VALS, canon < |fir|::MAX_VALS terminates? {
         alias[dst] = canon as u16;
         ir.insts[idx].op = |fir|::OP_NOP;
         $any_e = true;
         stats.gvn_eliminated = match stats.gvn_eliminated < 1000000 { true -> stats.gvn_eliminated + 1, _ -> stats.gvn_eliminated };
     }
     machine insert_gvn(tbl: @mutable GvnTable, op: u8, ty: u16, c0: u16, c1: u16, dst: u64)
-    requires dst < 1024 terminates? {
+    requires dst < |fir|::MAX_VALS terminates? {
         let n: u64 = tbl.count;
         transition n < 64 {
             true -> wr_g(tbl, n, op, ty, c0, c1, dst),
@@ -749,7 +749,7 @@ public machine opt_pass_gvn(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptSt
         }
     }
     machine wr_g(tbl: @mutable GvnTable, n: u64, op: u8, ty: u16, c0: u16, c1: u16, dst: u64)
-    requires n < 64, dst < 1024 terminates? {
+    requires n < 64, dst < |fir|::MAX_VALS terminates? {
         tbl.op[n] = op;
         tbl.ty[n] = ty;
         tbl.a0[n] = c0;
@@ -769,13 +769,13 @@ public machine opt_pass_dead_pure(ir: @mutable |fir|::FlatIR, stats: @mutable Ps
     sweep_dead(ir, @mutable uses, stats, ic);
 
     machine inc_u(uses: @mutable [u16; 1024], v: u64) terminates? {
-        transition v > 0 && v < 1024 {
+        transition v > 0 && v < |fir|::MAX_VALS {
             true -> do_inc(uses, v),
             _ -> {}
         }
     }
     machine do_inc(uses: @mutable [u16; 1024], v: u64)
-    requires v < 1024 terminates? {
+    requires v < |fir|::MAX_VALS terminates? {
         let c: u16 = uses[v];
         match c < 65000 {
             true -> { uses[v] = c + 1; },
@@ -783,13 +783,13 @@ public machine opt_pass_dead_pure(ir: @mutable |fir|::FlatIR, stats: @mutable Ps
         };
     }
     machine dec_u(uses: @mutable [u16; 1024], v: u64) terminates? {
-        transition v > 0 && v < 1024 {
+        transition v > 0 && v < |fir|::MAX_VALS {
             true -> do_dec(uses, v),
             _ -> {}
         }
     }
     machine do_dec(uses: @mutable [u16; 1024], v: u64)
-    requires v < 1024 terminates? {
+    requires v < |fir|::MAX_VALS terminates? {
         let c: u16 = uses[v];
         match c > 0 {
             true -> { uses[v] = c - 1; },
@@ -797,13 +797,13 @@ public machine opt_pass_dead_pure(ir: @mutable |fir|::FlatIR, stats: @mutable Ps
         };
     }
     machine count_all_uses(ir: @|fir|::FlatIR, uses: @mutable [u16; 1024], idx: u64) terminates? {
-        transition idx <= ir.inst_count && idx < 1024 {
+        transition idx <= ir.inst_count && idx < |fir|::MAX_INSTS {
             true -> step_cu(ir, uses, idx),
             _ -> {}
         }
     }
     machine step_cu(ir: @|fir|::FlatIR, uses: @mutable [u16; 1024], idx: u64)
-    requires idx < 1024 terminates? {
+    requires idx < |fir|::MAX_INSTS terminates? {
         let ins: |fir|::Inst = ir.insts[idx];
         let op: u8 = ins.op;
         match op != |fir|::OP_NOP && op != |fir|::OP_CONST_INT && op != |fir|::OP_JUMP {
@@ -839,27 +839,27 @@ public machine opt_pass_dead_pure(ir: @mutable |fir|::FlatIR, stats: @mutable Ps
         transition { _ -> count_all_uses(ir, uses, idx + 1) }
     }
     machine count_call_arg_uses(ir: @|fir|::FlatIR, uses: @mutable [u16; 1024], ca: u64) terminates? {
-        transition ca <= ir.call_arg_count && ca < 512 {
+        transition ca <= ir.call_arg_count && ca < |fir|::MAX_CALL_ARGS {
             true -> step_ca(ir, uses, ca),
             _ -> {}
         }
     }
     machine step_ca(ir: @|fir|::FlatIR, uses: @mutable [u16; 1024], ca: u64)
-    requires ca < 512 terminates? {
+    requires ca < |fir|::MAX_CALL_ARGS terminates? {
         inc_u(uses, ir.call_args[ca]);
         transition { _ -> count_call_arg_uses(ir, uses, ca + 1) }
     }
     machine sweep_dead(ir: @mutable |fir|::FlatIR, uses: @mutable [u16; 1024], stats: @mutable PsiOptStats, idx: u64) terminates? {
-        transition idx >= 1 && idx < 1024 {
+        transition idx >= 1 && idx < |fir|::MAX_INSTS {
             true -> step_sw(ir, uses, stats, idx),
             _ -> {}
         }
     }
     machine step_sw(ir: @mutable |fir|::FlatIR, uses: @mutable [u16; 1024], stats: @mutable PsiOptStats, idx: u64)
-    requires idx >= 1, idx < 1024 terminates? {
+    requires idx >= 1, idx < |fir|::MAX_INSTS terminates? {
         let ins: |fir|::Inst = ir.insts[idx];
         let is_er: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
-        match !is_er && is_pure_dce_op(ins.op) && ins.dst > 0 && ins.dst < 1024 {
+        match !is_er && is_pure_dce_op(ins.op) && ins.dst > 0 && ins.dst < |fir|::MAX_VALS {
             true -> try_elim(ir, uses, stats, idx, ins),
             _ -> {}
         };
@@ -869,7 +869,7 @@ public machine opt_pass_dead_pure(ir: @mutable |fir|::FlatIR, stats: @mutable Ps
         }
     }
     machine try_elim(ir: @mutable |fir|::FlatIR, uses: @mutable [u16; 1024], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
-    requires idx < 1024, ins.dst < 1024 terminates? {
+    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS terminates? {
         match uses[ins.dst] == 0 {
             true -> {
                 match ins.op != |fir|::OP_CONST_INT && ins.op != |fir|::OP_READ {
@@ -904,19 +904,19 @@ public machine opt_pass_proof_elision(ir: @mutable |fir|::FlatIR, cs: @|chk|::Ch
         _ -> {}
     }
     machine walk_i(ir: @mutable |fir|::FlatIR, cs: @|chk|::CheckState, stats: @mutable PsiOptStats, idx: u64) terminates? {
-        transition idx <= ir.inst_count && idx < 1024 {
+        transition idx <= ir.inst_count && idx < |fir|::MAX_INSTS {
             true -> step_i(ir, cs, stats, idx),
             _ -> {}
         }
     }
     machine step_i(ir: @mutable |fir|::FlatIR, cs: @|chk|::CheckState, stats: @mutable PsiOptStats, idx: u64)
-    requires idx < 1024 terminates? {
+    requires idx < |fir|::MAX_INSTS terminates? {
         let ins: |fir|::Inst = ir.insts[idx];
         try_elide(ir, cs, stats, idx, ins);
         transition { _ -> walk_i(ir, cs, stats, idx + 1) }
     }
     machine try_elide(ir: @mutable |fir|::FlatIR, cs: @|chk|::CheckState, stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
-    requires idx < 1024 terminates? {
+    requires idx < |fir|::MAX_INSTS terminates? {
         transition {
             (ins.op == |fir|::OP_ASSERT_REQ || ins.op == |fir|::OP_ASSERT_ENS || ins.op == |fir|::OP_DOMAIN_ASSERT) && ins.arg0 > 0 && ins.arg0 < 512 -> elide_assert(ir, cs, stats, idx, ins.arg0),
             ins.op == |fir|::OP_CRASH && ins.arg1 > 0 && ins.arg1 < 512 -> elide_crash(ir, cs, stats, idx, ins.arg1),
@@ -924,7 +924,7 @@ public machine opt_pass_proof_elision(ir: @mutable |fir|::FlatIR, cs: @|chk|::Ch
         }
     }
     machine elide_assert(ir: @mutable |fir|::FlatIR, cs: @|chk|::CheckState, stats: @mutable PsiOptStats, idx: u64, pred_v: u64)
-    requires idx < 1024, pred_v < 1024 terminates? {
+    requires idx < |fir|::MAX_INSTS, pred_v < 1024 terminates? {
         match cs.val_known[pred_v] == 1 && cs.val_lo[pred_v] == 1 && cs.val_hi[pred_v] == 1 && cs.val_lo_neg[pred_v] == 0 && cs.val_hi_neg[pred_v] == 0 {
             true -> {
                 ir.insts[idx].op = |fir|::OP_NOP;
@@ -934,7 +934,7 @@ public machine opt_pass_proof_elision(ir: @mutable |fir|::FlatIR, cs: @|chk|::Ch
         };
     }
     machine elide_crash(ir: @mutable |fir|::FlatIR, cs: @|chk|::CheckState, stats: @mutable PsiOptStats, idx: u64, guard_v: u64)
-    requires idx < 1024, guard_v < 1024 terminates? {
+    requires idx < |fir|::MAX_INSTS, guard_v < 1024 terminates? {
         match cs.val_known[guard_v] == 1 && cs.val_lo[guard_v] == 0 && cs.val_hi[guard_v] == 0 && cs.val_lo_neg[guard_v] == 0 && cs.val_hi_neg[guard_v] == 0 {
             true -> {
                 ir.insts[idx].op = |fir|::OP_NOP;
@@ -950,13 +950,13 @@ public machine opt_pass_proof_elision(ir: @mutable |fir|::FlatIR, cs: @|chk|::Ch
 public machine opt_pass_simd_fusion(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats) terminates? {
     walk_f(ir, stats, 1)
     machine walk_f(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64) terminates? {
-        transition idx <= ir.inst_count && idx < 1024 {
+        transition idx <= ir.inst_count && idx < |fir|::MAX_INSTS {
             true -> step_f(ir, stats, idx),
             _ -> {}
         }
     }
     machine step_f(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64)
-    requires idx < 1024 terminates? {
+    requires idx < |fir|::MAX_INSTS terminates? {
         let ins: |fir|::Inst = ir.insts[idx];
         match ins.op == |fir|::OP_SIMD_PACKED {
             true -> try_fuse(ir, stats, idx, ins),
@@ -965,13 +965,13 @@ public machine opt_pass_simd_fusion(ir: @mutable |fir|::FlatIR, stats: @mutable 
         transition { _ -> walk_f(ir, stats, idx + 1) }
     }
     machine def_of(ir: @|fir|::FlatIR, v: u64) -> u64 terminates? {
-        transition v > 0 && v < 1024 {
+        transition v > 0 && v < |fir|::MAX_VALS {
             true -> ir.vals[v].def_inst,
             _ -> 0
         }
     }
     machine try_fuse(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
-    requires idx < 1024 terminates? {
+    requires idx < |fir|::MAX_INSTS terminates? {
         let pk: u64 = ins.imm & 255;
         let d0: u64 = def_of(ir, ins.arg0);
         let d1: u64 = def_of(ir, ins.arg1);
@@ -983,7 +983,7 @@ public machine opt_pass_simd_fusion(ir: @mutable |fir|::FlatIR, stats: @mutable 
         }
     }
     machine fuse_bsl(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64, d0: u64, d1: u64)
-    requires idx < 1024, d0 < 1024, d1 < 1024 terminates? {
+    requires idx < |fir|::MAX_INSTS, d0 < 1024, d1 < 1024 terminates? {
         let i0: |fir|::Inst = ir.insts[d0];
         let i1: |fir|::Inst = ir.insts[d1];
         let ok_lr: bool = i0.op == |fir|::OP_SIMD_PACKED && (i0.imm & 255) == |fir|::SIMD_PK_VPAND
@@ -1011,7 +1011,7 @@ public machine opt_pass_simd_fusion(ir: @mutable |fir|::FlatIR, stats: @mutable 
         };
     }
     machine fuse_mla(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64, a0: u64, a1: u64, d0: u64, d1: u64)
-    requires idx < 1024 terminates? {
+    requires idx < |fir|::MAX_INSTS terminates? {
         transition {
             d1 > 0 && d1 < 1024 -> try_mla_side(ir, stats, idx, a0, d1),
             d0 > 0 && d0 < 1024 -> try_mla_side(ir, stats, idx, a1, d0),
@@ -1019,7 +1019,7 @@ public machine opt_pass_simd_fusion(ir: @mutable |fir|::FlatIR, stats: @mutable 
         }
     }
     machine try_mla_side(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64, acc_v: u64, mul_di: u64)
-    requires idx < 1024, mul_di < 1024 terminates? {
+    requires idx < |fir|::MAX_INSTS, mul_di < 1024 terminates? {
         let mi: |fir|::Inst = ir.insts[mul_di];
         match mi.op == |fir|::OP_SIMD_PACKED && (mi.imm & 255) == |fir|::SIMD_PK_VPMULLD {
             true -> {
@@ -1032,7 +1032,7 @@ public machine opt_pass_simd_fusion(ir: @mutable |fir|::FlatIR, stats: @mutable 
         };
     }
     machine fuse_sqrshrn(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64, d0: u64, d1: u64)
-    requires idx < 1024, d0 < 1024, d1 < 1024 terminates? {
+    requires idx < |fir|::MAX_INSTS, d0 < 1024, d1 < 1024 terminates? {
         let i0: |fir|::Inst = ir.insts[d0];
         let i1: |fir|::Inst = ir.insts[d1];
         let c0: u64 = i0.imm >> 8;
@@ -1064,13 +1064,13 @@ public machine opt_pass_inline_leaf_call(caller: @mutable |fir|::FlatIR, callee:
         _ -> 0
     }
     machine is_acyclic_leaf(c: @|fir|::FlatIR, idx: u64) -> bool terminates? {
-        transition idx <= c.inst_count && idx < 1024 {
+        transition idx <= c.inst_count && idx < |fir|::MAX_INSTS {
             true -> chk_leaf_i(c, idx),
             _ -> true
         }
     }
     machine chk_leaf_i(c: @|fir|::FlatIR, idx: u64) -> bool
-    requires idx < 1024 terminates? {
+    requires idx < |fir|::MAX_INSTS terminates? {
         let op: u8 = c.insts[idx].op;
         let bad: bool = op == |fir|::OP_CALL || op == |fir|::OP_CALL_INDIRECT || op == |fir|::OP_BRANCH || op == |fir|::OP_JUMP;
         transition bad {
@@ -1079,13 +1079,13 @@ public machine opt_pass_inline_leaf_call(caller: @mutable |fir|::FlatIR, callee:
         }
     }
     machine scan_calls(caller: @mutable |fir|::FlatIR, callee: @|fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64, inlined: u64) -> u64 terminates? {
-        transition idx <= caller.inst_count && idx < 1024 && inlined < 16 {
+        transition idx <= caller.inst_count && idx < |fir|::MAX_INSTS && inlined < 16 {
             true -> step_call(caller, callee, stats, idx, inlined),
             _ -> inlined
         }
     }
     machine step_call(caller: @mutable |fir|::FlatIR, callee: @|fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64, inlined: u64) -> u64
-    requires idx < 1024, inlined < 16 terminates? {
+    requires idx < |fir|::MAX_INSTS, inlined < 16 terminates? {
         let ins: |fir|::Inst = caller.insts[idx];
         let is_hit: bool = ins.op == |fir|::OP_CALL && ins.arg0 == callee.decl_id
             && caller.inst_count < 1000 && callee.inst_count < 1000 - caller.inst_count
@@ -1096,7 +1096,7 @@ public machine opt_pass_inline_leaf_call(caller: @mutable |fir|::FlatIR, callee:
         }
     }
     machine do_inline(caller: @mutable |fir|::FlatIR, callee: @|fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64, call_ins: |fir|::Inst, inlined: u64) -> u64
-    requires idx < 1024, inlined < 16 terminates? {
+    requires idx < |fir|::MAX_INSTS, inlined < 16 terminates? {
         // Inline single-instruction packed-SIMD / pure leaf callees directly in-place at `idx`:
         let pk_idx: u64 = find_single_packed(callee, 1, 0);
         transition pk_idx > 0 && pk_idx < 1024 {
@@ -1105,13 +1105,13 @@ public machine opt_pass_inline_leaf_call(caller: @mutable |fir|::FlatIR, callee:
         }
     }
     machine find_single_packed(c: @|fir|::FlatIR, idx: u64, found: u64) -> u64 terminates? {
-        transition idx <= c.inst_count && idx < 1024 {
+        transition idx <= c.inst_count && idx < |fir|::MAX_INSTS {
             true -> step_fp(c, idx, found),
             _ -> found
         }
     }
     machine step_fp(c: @|fir|::FlatIR, idx: u64, found: u64) -> u64
-    requires idx < 1024 terminates? {
+    requires idx < |fir|::MAX_INSTS terminates? {
         let op: u8 = c.insts[idx].op;
         transition {
             op == |fir|::OP_SIMD_PACKED && found == 0 -> find_single_packed(c, idx + 1, idx),
@@ -1120,13 +1120,13 @@ public machine opt_pass_inline_leaf_call(caller: @mutable |fir|::FlatIR, callee:
         }
     }
     machine rewrite_packed_call(caller: @mutable |fir|::FlatIR, callee: @|fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64, call_ins: |fir|::Inst, pk_idx: u64, inlined: u64) -> u64
-    requires idx < 1024, pk_idx < 1024, inlined < 16 terminates? {
+    requires idx < |fir|::MAX_INSTS, pk_idx < 1024, inlined < 16 terminates? {
         let pk_ins: |fir|::Inst = callee.insts[pk_idx];
         let pk: u64 = pk_ins.imm & 255;
         let shape: u64 = |fir|::simd_pk_shape(pk);
         let first_a: u64 = call_ins.arg1;
         let argc: u64 = call_ins.imm & 255;
-        let a0: u64 = match first_a > 0 && first_a < 512 && argc >= 1 { true -> caller.call_args[first_a], _ -> 0 };
+        let a0: u64 = match first_a > 0 && first_a < |fir|::MAX_CALL_ARGS && argc >= 1 { true -> caller.call_args[first_a], _ -> 0 };
         let a1: u64 = match first_a > 0 && first_a < 511 && argc >= 2 { true -> caller.call_args[first_a + 1], _ -> 0 };
         let a2: u64 = match first_a > 0 && first_a < 510 && argc >= 3 { true -> caller.call_args[first_a + 2], _ -> 0 };
         let ok: bool = a0 > 0 && ((shape == 1 || shape == 3) || a1 > 0) && (shape != 4 || a2 > 0);

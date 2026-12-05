@@ -3,6 +3,11 @@ use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
 use {system}/filesystem.omg as fs;
 use {system}/filesystem_host.omg as paths;
 
+const STAGED_NAME_CAP: u64 = 2080;
+const STAGED_NAME_SENTINEL: u64 = STAGED_NAME_CAP + 1;
+const MAX_PATH_PREFIX: u64 = 2048;
+const WRITE_CHUNK: u64 = 4096;
+
 // The public CLI stores at most 2048 argument bytes. Leave space for a
 // fixed-length sibling name even when the destination basename is very short.
 public data StagedImage {
@@ -16,7 +21,7 @@ machine check_sep_perms(posix: u64, windows: u64, meta: @|fs|::Metadata) -> u64 
     transition perms {
         |fs|::Permissions::Posix { mode } -> posix,
         |fs|::Permissions::Readonly { value } -> windows,
-        _ -> 2081
+        _ -> STAGED_NAME_SENTINEL
     }
 }
 
@@ -31,12 +36,12 @@ blocks? reaches |authority|::FilesystemContentRead + |authority|::FilesystemCont
         true -> blocks? select_separator(posix, windows),
         _ -> posix
     };
-    transition split < path.length && split <= 2048 {
+    transition split < path.length && split <= MAX_PATH_PREFIX {
         true -> blocks? try_staged_or_direct(path, stage, split),
         _ -> blocks? fallback_create(path, stage)
     }
     machine try_staged_or_direct(path: @[u8] in |paths|::Path, stage: @mutable StagedImage, split: u64) -> bool
-    requires split < path.length, split <= 2048
+    requires split < path.length, split <= MAX_PATH_PREFIX
     blocks? reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
           + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation terminates? {
         transition blocks? prepare(path as - |paths|::Path, stage, split) {
@@ -65,7 +70,7 @@ blocks? reaches |authority|::FilesystemContentRead + |authority|::FilesystemCont
         let res: |fs|::MetadataResult = blocks? |fs|::Filesystem::metadata_path("." as + |paths|::Path);
         transition res {
             |fs|::MetadataResult::Ok { meta } -> check_sep_perms(posix, windows, @meta),
-            _ -> 2081
+            _ -> STAGED_NAME_SENTINEL
         }
     }
     machine directory_end(path: @[u8], end: u64, windows: bool) -> u64
@@ -84,7 +89,7 @@ blocks? reaches |authority|::FilesystemContentRead + |authority|::FilesystemCont
         }
     }
     machine prepare(path: @[u8], stage: @mutable StagedImage, split: u64) -> bool
-    requires split < path.length, split <= 2048
+    requires split < path.length, split <= MAX_PATH_PREFIX
     blocks? reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
           + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation terminates? {
         copy_prefix(stage, path, split, 0);
@@ -95,14 +100,14 @@ blocks? reaches |authority|::FilesystemContentRead + |authority|::FilesystemCont
         blocks? claim(stage, split, 0)
     }
     machine copy_prefix(stage: @mutable StagedImage, path: @[u8], split: u64, i: u64)
-    requires split < path.length, split <= 2048 terminates? {
+    requires split < path.length, split <= MAX_PATH_PREFIX terminates? {
         transition i < split {
             true -> { stage.name[i] = path[i]; transition { _ -> copy_prefix(stage, path, split, i + 1) } },
             _ -> {}
         }
     }
     machine copy_label(stage: @mutable StagedImage, split: u64, i: u64)
-    requires split <= 2048 terminates? {
+    requires split <= MAX_PATH_PREFIX terminates? {
         let label: [u8; 14] = ".omega-native-";
         transition i < 14 {
             true -> { stage.name[split + i] = label[i]; transition { _ -> copy_label(stage, split, i + 1) } },
@@ -110,7 +115,7 @@ blocks? reaches |authority|::FilesystemContentRead + |authority|::FilesystemCont
         }
     }
     machine write_digits(stage: @mutable StagedImage, split: u64, i: u64, number: u64)
-    requires split <= 2048, i <= 16 terminates? {
+    requires split <= MAX_PATH_PREFIX, i <= 16 terminates? {
         let digits: [u8; 16] = "0123456789abcdef";
         transition i > 0 {
             true -> {
@@ -120,23 +125,26 @@ blocks? reaches |authority|::FilesystemContentRead + |authority|::FilesystemCont
             _ -> {}
         }
     }
+    machine is_already_exists(res: @|fs|::OpenResult) -> bool reaches none terminates? {
+        transition res {
+            |fs|::OpenResult::Error { kind } -> { kind in |fs|::ErrorKind::AlreadyExists },
+            _ -> false
+        }
+    }
     machine claim(stage: @mutable StagedImage, split: u64, attempt: u64) -> bool
-    requires split <= 2048
+    requires split <= MAX_PATH_PREFIX
     blocks? reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
           + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation terminates? {
         write_digits(stage, split, 16, attempt);
         let name_end: u64 = split + 30;
         let opened: |fs|::OpenResult = blocks? create_candidate(@stage.name[0..name_end]);
+        let retry: bool = is_already_exists(@opened) && attempt < 18446744073709551615u64;
         transition opened {
             |fs|::OpenResult::Ok { file } -> { stage.file = file; true },
-            |fs|::OpenResult::Error { kind } -> {
-                let is_ae: bool = kind in |fs|::ErrorKind::AlreadyExists;
-                match is_ae && attempt < 18446744073709551615u64 {
-                    true -> blocks? claim(stage, split, attempt + 1),
-                    _ -> false
-                }
-            },
-            _ -> false
+            _ -> match retry {
+                true -> blocks? claim(stage, split, attempt + 1),
+                _ -> false
+            }
         }
     }
     machine create_candidate(temp: @[u8]) -> |fs|::OpenResult
@@ -186,14 +194,13 @@ blocks? reaches |authority|::FilesystemContentWrite terminates? {
     requires off < data.length
     blocks? reaches |authority|::FilesystemContentWrite terminates? {
         let rem: u64 = data.length - off;
-        let chunk: u64 = match rem > 4096 { true -> 4096, _ -> rem };
-        transition chunk <= 4096 && chunk <= data.length - off {
-            true -> blocks? write_chunk_go(file, data, off, chunk),
-            _ -> false
+        transition rem > WRITE_CHUNK {
+            true -> blocks? write_chunk_go(file, data, off, WRITE_CHUNK),
+            _ -> blocks? write_chunk_go(file, data, off, rem)
         }
     }
     machine write_chunk_go(file: |fs|::File, data: @[u8], off: u64, chunk: u64) -> bool
-    requires off < data.length, chunk <= 4096, chunk <= data.length - off
+    requires off < data.length, chunk <= WRITE_CHUNK, chunk <= data.length - off
     blocks? reaches |authority|::FilesystemContentWrite terminates? {
         mutable buf: [u8; 4096];
         copy_chunk(@mutable buf, data, off, chunk, 0);
@@ -207,19 +214,17 @@ blocks? reaches |authority|::FilesystemContentWrite terminates? {
         }
     }
     machine copy_chunk(dst: @mutable [u8; 4096], src: @[u8], off: u64, chunk: u64, i: u64)
-    requires off <= src.length, chunk <= 4096, chunk <= src.length - off, i <= chunk terminates? {
+    requires off <= src.length, chunk <= WRITE_CHUNK, chunk <= src.length - off, i <= chunk terminates? {
         transition i < chunk {
             true -> copy_one(dst, src, off, chunk, i),
             _ -> {}
         }
     }
     machine copy_one(dst: @mutable [u8; 4096], src: @[u8], off: u64, chunk: u64, i: u64)
-    requires off <= src.length, chunk <= 4096, chunk <= src.length - off, i < chunk terminates? {
+    requires off <= src.length, chunk <= WRITE_CHUNK, chunk <= src.length - off, i < chunk terminates? {
         let idx: u64 = off + i;
-        transition idx < src.length && i < 4096 {
-            true -> { dst[i] = src[idx]; copy_chunk(dst, src, off, chunk, i + 1) },
-            _ -> {}
-        }
+        dst[i] = src[idx];
+        copy_chunk(dst, src, off, chunk, i + 1)
     }
 }
 
@@ -229,7 +234,7 @@ public machine discard(stage: @StagedImage) -> bool
 blocks? reaches |authority|::FilesystemNamespaceMutation terminates? {
     let closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close(stage.file);
     let len: u64 = stage.len;
-    let removed: bool = match len > 0 && len <= 2080 {
+    let removed: bool = match len > 0 && len <= STAGED_NAME_CAP {
         true -> blocks? remove_scratch(@stage.name[0..len]),
         _ -> false
     };
@@ -274,7 +279,7 @@ blocks? reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMe
         let ready: bool = written && blocks? prepare_permissions(stage.file);
         let closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close(stage.file);
         let complete: bool = match closed { |fs|::UnitResult::Ok -> ready, _ -> false };
-        transition len > 0 && len <= 2080 {
+        transition len > 0 && len <= STAGED_NAME_CAP {
             true -> blocks? install_candidate(@stage.name[0..len], path, complete),
             _ -> false
         }

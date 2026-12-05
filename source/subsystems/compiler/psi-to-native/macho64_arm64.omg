@@ -1233,13 +1233,13 @@ machine write_code_signature(img: @mutable MachO64Arm64Image, code_end: u64) ter
 }
 
 machine copy_code_macho(img: @mutable MachO64Arm64Image, out: @|emit|::OutputBuffer, i: u64)
-requires out.len <= 49136 terminates? {
-    transition i < out.len && i < 49136 {
+requires out.len <= MACHO64_MAX_CODE terminates? {
+    transition i < out.len && i < MACHO64_MAX_CODE {
         true -> step(img, out, i),
         _ -> {}
     }
     machine step(img: @mutable MachO64Arm64Image, out: @|emit|::OutputBuffer, i: u64)
-    requires out.len <= 49136, i < 49136 terminates? {
+    requires out.len <= MACHO64_MAX_CODE, i < MACHO64_MAX_CODE terminates? {
         img.bytes[16400 + i] = out.bytes[i];
         transition { _ -> copy_code_macho(img, out, i + 1) }
     }
@@ -1252,21 +1252,21 @@ public machine emit_macho64_arm64(out: @|emit|::OutputBuffer, main_decl_id: u64,
         _ -> false
     }
     machine check_main(out: @|emit|::OutputBuffer, did: u64, img: @mutable MachO64Arm64Image) -> bool
-    requires out.len <= 49136, did < 512 terminates? {
+    requires out.len <= MACHO64_MAX_CODE, did < 512 terminates? {
         transition out.decl_emitted[did] == 1 {
             true -> check_off(out, out.decl_offsets[did], img),
             _ -> false
         }
     }
     machine check_off(out: @|emit|::OutputBuffer, main_off: u64, img: @mutable MachO64Arm64Image) -> bool
-    requires out.len <= 49136 terminates? {
+    requires out.len <= MACHO64_MAX_CODE terminates? {
         transition main_off < out.len && (main_off & 3) == 0 {
             true -> build_img(out, main_off, img),
             _ -> false
         }
     }
     machine build_img(out: @|emit|::OutputBuffer, main_off: u64, img: @mutable MachO64Arm64Image) -> bool
-    requires out.len <= 49136, main_off < out.len terminates? {
+    requires out.len <= MACHO64_MAX_CODE, main_off < out.len terminates? {
         let total: u64 = MACHO_SIG_OFFSET + MACHO_SIG_SIZE; // 66168
         img.dirty_end = total;
         write_macho_headers(img, out.len);
@@ -1293,21 +1293,21 @@ public machine emit_macho64_x86_64(out: @|emit|::OutputBuffer, main_decl_id: u64
         _ -> false
     }
     machine check_main(out: @|emit|::OutputBuffer, did: u64, img: @mutable MachO64Arm64Image) -> bool
-    requires out.len <= 49136, did < 512 terminates? {
+    requires out.len <= MACHO64_MAX_CODE, did < 512 terminates? {
         transition out.decl_emitted[did] == 1 {
             true -> check_off(out, out.decl_offsets[did], img),
             _ -> false
         }
     }
     machine check_off(out: @|emit|::OutputBuffer, main_off: u64, img: @mutable MachO64Arm64Image) -> bool
-    requires out.len <= 49136 terminates? {
+    requires out.len <= MACHO64_MAX_CODE terminates? {
         transition main_off < out.len {
             true -> build_img(out, main_off, img),
             _ -> false
         }
     }
     machine build_img(out: @|emit|::OutputBuffer, main_off: u64, img: @mutable MachO64Arm64Image) -> bool
-    requires out.len <= 49136, main_off < out.len terminates? {
+    requires out.len <= MACHO64_MAX_CODE, main_off < out.len terminates? {
         let total: u64 = MACHO_SIG_OFFSET + MACHO_SIG_SIZE; // 66168
         img.dirty_end = total;
         write_macho_headers(img, out.len);
@@ -1491,7 +1491,8 @@ public machine emit_macho64_arm64_debug(
         true
     }
 
-    machine write_dbg_headers(img: @mutable MachO64Arm64Image, code_len: u64, eh_len: u64, dl_len: u64) terminates? {
+    machine write_dbg_headers(img: @mutable MachO64Arm64Image, code_len: u64, eh_len: u64, dl_len: u64)
+    requires code_len <= 32752 terminates? {
         // mach_header_64 (0..32): ncmds = 9, sizeofcmds = 728
         put_u32_le(img, 0, MACHO_MAGIC_64);
         put_u32_le(img, 4, CPU_TYPE_ARM64);
@@ -1518,7 +1519,7 @@ public machine emit_macho64_arm64_debug(
         let s_sec: [u8; 6] = "__text"; copy_str(img, 176, @s_sec[..]);
         copy_str(img, 192, @s_tx[..]);
         put_u64_le(img, 208, 4294983680);
-        put_u64_le(img, 216, match code_len <= 32752 { true -> 16 + code_len, _ -> 16 });
+        put_u64_le(img, 216, 16 + code_len);
         put_u32_le(img, 224, 16384); put_u32_le(img, 228, 2); put_u32_le(img, 240, 2147484672);
         // section_64 __eh_frame (256..336)
         let s_eh: [u8; 10] = "__eh_frame"; copy_str(img, 256, @s_eh[..]);
