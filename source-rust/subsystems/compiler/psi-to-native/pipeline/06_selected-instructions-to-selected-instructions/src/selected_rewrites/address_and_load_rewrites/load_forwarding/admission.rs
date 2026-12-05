@@ -8,6 +8,7 @@ use selected_instructions::{
     SelectedValueTransport, VirtualRegisterId, VirtualRegisterOrigin, terminator_instruction,
 };
 use semantic_vocabulary::PlaceId;
+use std::collections::HashMap;
 use terminal_psi::StructuralPlaceDeclaration;
 
 use super::StoredLoadForwardingError;
@@ -89,18 +90,24 @@ pub(crate) fn admit<'source>(
         SelectedInstructionKind::Load8Indexed => (0, 1),
         _ => return Err(StoredLoadForwardingError::UnsupportedInstruction),
     };
+    // Keep original row positions so duplicate and out-of-order records retain
+    // their meaning, including the exact read to remove on a successful proof.
     work.scan(function.memory_accesses.len())?;
-    let mut rows = function
-        .memory_accesses
-        .iter()
-        .enumerate()
-        .filter(|(_, access)| access.instruction == load);
-    let (load_access, read) = rows
-        .next()
-        .ok_or(StoredLoadForwardingError::UnsupportedInstruction)?;
-    if rows.next().is_some() {
-        return Err(StoredLoadForwardingError::UnsupportedPair);
+    let mut accesses = HashMap::<_, Vec<usize>>::new();
+    for (position, access) in function.memory_accesses.iter().enumerate() {
+        accesses
+            .entry(access.instruction)
+            .or_default()
+            .push(position);
     }
+    work.scan(1)?;
+    let positions = accesses
+        .get(&load)
+        .ok_or(StoredLoadForwardingError::UnsupportedInstruction)?;
+    let &[load_access] = positions.as_slice() else {
+        return Err(StoredLoadForwardingError::UnsupportedPair);
+    };
+    let read = &function.memory_accesses[load_access];
     let sequence_index = match read.role {
         SelectedMemoryAccessRole::ReadPlace
             if !indexed && read.byte_offset == encoded_offset && read.byte_count == width =>
@@ -192,8 +199,14 @@ pub(crate) fn admit<'source>(
             let candidate = &current.instructions[candidate_index];
             work.scan(1)?;
             reject_barrier(candidate)?;
-            let accesses =
-                candidate_accesses(function, &forwarded, candidate, structural_places, work)?;
+            let accesses = candidate_accesses(
+                function,
+                &accesses,
+                &forwarded,
+                candidate,
+                structural_places,
+                work,
+            )?;
             if accesses.interfered {
                 found = Some(forwarding_source(
                     candidate,
@@ -246,8 +259,15 @@ pub(crate) fn admit<'source>(
                 continue;
             }
             let terminator = terminator_instruction(&predecessor.terminator);
-            if candidate_accesses(function, &forwarded, terminator, structural_places, work)?
-                .interfered
+            if candidate_accesses(
+                function,
+                &accesses,
+                &forwarded,
+                terminator,
+                structural_places,
+                work,
+            )?
+            .interfered
             {
                 return Err(StoredLoadForwardingError::AliasingWrite);
             }
@@ -418,8 +438,14 @@ pub(crate) fn admit<'source>(
         for candidate in tail {
             work.scan(1)?;
             reject_barrier(candidate)?;
-            let accesses =
-                candidate_accesses(function, &forwarded, candidate, structural_places, work)?;
+            let accesses = candidate_accesses(
+                function,
+                &accesses,
+                &forwarded,
+                candidate,
+                structural_places,
+                work,
+            )?;
             if accesses.interfered {
                 let row = accesses
                     .single
@@ -942,18 +968,20 @@ struct CandidateAccesses<'function> {
 
 fn candidate_accesses<'function>(
     function: &'function SelectedFunction,
+    accesses: &HashMap<SelectedInstructionId, Vec<usize>>,
     forwarded: &Forwarded,
     candidate: &SelectedInstruction,
     structural_places: &[StructuralPlaceDeclaration],
     work: &mut ForwardingWork,
 ) -> Result<CandidateAccesses<'function>, StoredLoadForwardingError> {
-    work.scan(function.memory_accesses.len())?;
+    work.scan(1)?;
     let mut result = CandidateAccesses::default();
-    for access in function
-        .memory_accesses
-        .iter()
-        .filter(|access| access.instruction == candidate.id)
-    {
+    let Some(positions) = accesses.get(&candidate.id) else {
+        return Ok(result);
+    };
+    work.scan(positions.len())?;
+    for &position in positions {
+        let access = &function.memory_accesses[position];
         result.single = (!result.has_row).then_some(access);
         result.has_row = true;
         match access.role {
