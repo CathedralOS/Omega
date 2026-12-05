@@ -392,13 +392,22 @@ pub(super) fn specialize_application_with_mode(
             Err(stop) => return Err(stop),
         };
         if !allow_runtime_values
-            && matches!(
-                operand.value,
-                StaticMachineBindingValue::RuntimeValue { .. }
-            )
+            && let StaticMachineBindingValue::RuntimeValue {
+                subject,
+                expression,
+                ..
+            } = operand.value
         {
+            let value = if subject.is_valid() {
+                program.symbols.name(subject).to_owned()
+            } else {
+                program
+                    .expression_table
+                    .expression(expression)
+                    .display_name(&program.expression_table)
+            };
             return Err(Stop::Rejected(format!(
-                "runtime value cannot be bound to `{}` in a static-only application",
+                "runtime value `{value}` cannot be bound to `{}` in a static-only application",
                 program.symbols.name(parameter.symbol),
             )));
         }
