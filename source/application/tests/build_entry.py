@@ -16,9 +16,9 @@ machine build(plan: @mutable BuildPlan) {
 """
 
 
-def check(compiler, directory, diagnostic=None):
+def check(compiler, directory, diagnostic=None, source="build.omg"):
     result = subprocess.run(
-        [compiler, "--check", "--target", "windows_x86_64", "build.omg"],
+        [compiler, "--check", "--target", "windows_x86_64", source],
         cwd=directory, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120,
     )
     if result.returncode != int(diagnostic is not None) or (diagnostic and diagnostic not in result.stderr):
@@ -44,6 +44,39 @@ def main():
             (directory / "build.omg").write_text(build)
             (directory / "main.omg").write_text("machine main() {}\n")
             check(compiler, directory, diagnostic)
+
+        named = root / "named"
+        named.mkdir()
+        (named / "main.omg").write_text("machine main() {}\n")
+        (named / "build.omg").write_text("machine build(left: u8, right: u8) {}\n")
+        selected = named / "release.omg"
+        selected.write_text(ENTRY)
+        check(compiler, root, source="named/release.omg")
+        selected.write_text("machine main() { machine build(ignored: u8) {} }\n")
+        check(compiler, named, source=selected.name)
+        selected.write_text("machine main() {}\nmachine build(left: u8, right: u8) {}\n")
+        check(compiler, named, "one original BuildPlan parameter", selected.name)
+        # The two free declarations fall in different source windows.
+        selected.write_text(ENTRY + " " * 240000 + "machine build(other: @mutable BuildPlan) {}\n")
+        check(compiler, named, "multiple free build machines", selected.name)
+        selected.write_text(" " * 240000 + "machine main() {}\n")
+        check(compiler, named, source=selected.name)
+
+        # Only the explicitly selected Build can supply the meter package.
+        meter = named / "meter"
+        meter.mkdir()
+        (meter / "build.omg").write_text(
+            'machine build(plan: @mutable BuildPlan) { plan.product = BuildProduct::Package { name: "meter" }; }\n'
+        )
+        (meter / "reading.omg").write_text("public machine reading() -> u8 { 7 }\n")
+        selected.write_text("use {meter}/reading.omg as meter;\nmachine main() { let value: u8 = |meter|::reading(); }\n")
+        (named / "build.omg").write_text(
+            "use {omega}/build/dependency.omg;\n" + ENTRY.replace("main.omg", "release.omg").replace(
+                "    Build::bind", '    _ = Build::dependency(plan, |dependency|::from_source(Source::Path { location: "meter" }));\n    Build::bind'
+            )
+        )
+        check(compiler, named, "unresolved package dependency", selected.name)
+        check(compiler, named)
 
         successor = root / "successor"
         successor.mkdir()

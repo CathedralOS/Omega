@@ -1,14 +1,13 @@
 /*
 Mechanism (Notes Last Updated: 2026-12-01)
 
-Multi-file `build.omg` + `use` disk loader for the Omega-written compiler
+Multi-file Build and Product source loader for the Omega-written compiler
 (`source/application/project_loader.omg`).
 
-Given a root path (`<dir>/build.omg` or standalone `<dir>/<file>.omg`), this
+Given the source path named on the command line, this
 module:
-  1. Detects `build.omg` vs standalone `.omg` (following `InterpretedBuild`
-     successor entries such as `product.omg`).
-  2. Parses `build.omg` `use` aliases, `Source::Path { location: "..." }`,
+  1. Looks for a free Build entry in that file and follows its explicitly selected successor.
+  2. Parses the selected Build’s `use` aliases, `Source::Path { location: "..." }`,
      `Source::Bundled { name: "..." }`, and `Build::bind(..., <target>::ProgramEntry, |alias|::entry)`.
   3. Locates the bundled toolchain library root (`source/library/`) by walking
      up ancestor directories from CWD, mapping `{omega}/language/core/...` ->
@@ -63,7 +62,13 @@ public const LOAD_ERR_AMBIGUOUS_BUILD: u8 = 8;
 public const LOAD_ERR_BUILD_RECEIVER: u8 = 9;
 public const LOAD_ERR_MISSING_SUCCESSOR_ENTRY: u8 = 10;
 
+data EntryScan [copy] {
+    case Inactive;
+    case Inspecting(status: u8);
+}
+
 public data ProjectPool {
+    entry_scan: EntryScan;
     // Partitioned 256 KiB arena:
     //   [0 .. META_CAP)        : persistent metadata (pkg names/dirs, file rel paths, entry name)
     //   [META_CAP .. POOL_CAP) : contiguous source bytes (small/medium projects) OR streaming window (large projects)
@@ -163,6 +168,7 @@ data BuildParseInfo [copy] {
 // --- Pool Lifecycle & Extent Conservation ---
 
 public machine project_pool_init(pool: @mutable ProjectPool) terminates? {
+    pool.entry_scan = EntryScan::Inactive;
     pool.meta_len = 0;
     pool.len = META_CAP;
     pool.total_source_bytes = 0;
@@ -668,14 +674,6 @@ machine path_dir_len(path: @[u8]) -> u64 terminates? {
         let b: u8 = path[i];
         let next_end: u64 = match b == 47 || b == 92 { true -> i + 1, _ -> last_end };
         transition { _ -> walk(path, i + 1, next_end) }
-    }
-}
-
-public machine path_is_build_omg(path: @[u8]) -> bool terminates? {
-    let dlen: u64 = path_dir_len(path);
-    transition dlen <= path.length {
-        true -> slice_eq_lit(@path[dlen..path.length], "build.omg"),
-        _ -> false
     }
 }
 
@@ -2094,24 +2092,44 @@ reaches |fsauth|::FilesystemContentRead
         }
     }
 
-    machine do_stream_scan(
+    machine finish_scan_one(
         pool: @mutable ProjectPool,
+        rounds: u64,
+        done_mask: DoneMask256,
         fidx: u64,
-        dpath: @[u8],
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena,
         sidx: @mutable |arena|::StreamDeclIndex
     ) -> bool
-    requires fidx < MAX_LOADED_FILES
+    requires rounds < MAX_LOADED_FILES, fidx < MAX_LOADED_FILES
     blocks?
     reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
-        transition |bytes|::no_nul(dpath) {
-            true -> blocks? open_and_stream(pool, fidx, dpath, ts, prog, sidx),
-            _ -> { pool.err_file_idx = fidx; pool_fail(pool, LOAD_ERR_INVALID_PATH) }
-        }
+        pool.file_prog_fid[fidx] = prog.file_count;
+        pool.file_scanned[fidx] = match pool.file_scanned[fidx] == 4 { true -> 2, _ -> 1 };
+        transition { _ -> blocks? topo_scan_loop(pool, rounds + 1, done_mask_set(done_mask, fidx), ts, prog, sidx) }
+    }
+}
+
+machine do_stream_scan(
+    pool: @mutable ProjectPool,
+    fidx: u64,
+    dpath: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    sidx: @mutable |arena|::StreamDeclIndex
+) -> bool
+requires fidx < MAX_LOADED_FILES
+blocks?
+reaches |fsauth|::FilesystemContentRead
+      + |fsauth|::FilesystemContentWrite
+      + |fsauth|::FilesystemMetadataMutation
+      + |fsauth|::FilesystemNamespaceMutation terminates? {
+    transition |bytes|::no_nul(dpath) {
+        true -> blocks? open_and_stream(pool, fidx, dpath, ts, prog, sidx),
+        _ -> { pool.err_file_idx = fidx; pool_fail(pool, LOAD_ERR_INVALID_PATH) }
     }
 
     machine open_and_stream(
@@ -2225,6 +2243,25 @@ reaches |fsauth|::FilesystemContentRead
     }
 
     machine flush_stream_batch(
+        pool: @mutable ProjectPool,
+        fidx: u64,
+        win_len: u64,
+        fid: u64,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena,
+        sidx: @mutable |arena|::StreamDeclIndex
+    ) -> bool
+    requires fidx < MAX_LOADED_FILES, win_len <= 229376 terminates? {
+        transition pool.entry_scan {
+            EntryScan::Inspecting { status } -> {
+                pool.entry_scan = EntryScan::Inspecting { status: merge_build_entries(status, declared_build_entry(@pool.buf[0 .. META_CAP + win_len], prog)) };
+                true
+            },
+            _ -> index_batch(pool, fidx, win_len, fid, ts, prog, sidx)
+        }
+    }
+
+    machine index_batch(
         pool: @mutable ProjectPool,
         fidx: u64,
         win_len: u64,
@@ -2511,26 +2548,6 @@ reaches |fsauth|::FilesystemContentRead
             },
             _ -> { pool.err_file_idx = fidx; pool_fail(pool, LOAD_ERR_INDEX) }
         }
-    }
-
-    machine finish_scan_one(
-        pool: @mutable ProjectPool,
-        rounds: u64,
-        done_mask: DoneMask256,
-        fidx: u64,
-        ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
-        sidx: @mutable |arena|::StreamDeclIndex
-    ) -> bool
-    requires rounds < MAX_LOADED_FILES, fidx < MAX_LOADED_FILES
-    blocks?
-    reaches |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation terminates? {
-        pool.file_prog_fid[fidx] = prog.file_count;
-        pool.file_scanned[fidx] = match pool.file_scanned[fidx] == 4 { true -> 2, _ -> 1 };
-        transition { _ -> blocks? topo_scan_loop(pool, rounds + 1, done_mask_set(done_mask, fidx), ts, prog, sidx) }
     }
 }
 
@@ -3021,11 +3038,23 @@ reaches |fsauth|::FilesystemContentRead
 machine build_entry_status(src: @[u8], ts: @|lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> u8 terminates? {
     let parsed: bool = |index|::scan_declarations(src, ts, prog);
     let status: u8 = match parsed {
-        true -> find_entry(src, prog, 1, 0),
+        true -> declared_build_entry(src, prog),
         _ -> LOAD_ERR_BUILD_PARSE
     };
     |arena|::reset_program_keep_deps(prog);
     status
+}
+
+machine merge_build_entries(previous: u8, batch: u8) -> u8 {
+    transition {
+        previous == LOAD_ERR_NO_BUILD_ENTRY -> batch,
+        batch == LOAD_ERR_NO_BUILD_ENTRY -> previous,
+        _ -> LOAD_ERR_AMBIGUOUS_BUILD
+    }
+}
+
+machine declared_build_entry(src: @[u8], prog: @|arena|::ProgramArena) -> u8 terminates? {
+    find_entry(src, prog, 1, 0)
 
     machine find_entry(src: @[u8], prog: @|arena|::ProgramArena, i: u64, found: u64) -> u8 terminates? {
         transition {
@@ -3056,7 +3085,7 @@ machine build_entry_status(src: @[u8], ts: @|lex|::TokenStream, prog: @mutable |
     }
 }
 
-// --- Public Entry Point: Load `build.omg` or Standalone `.omg` Project off Disk ---
+// --- Load the source file named on the command line ---
 
 public machine load_project_from_disk(
     root_path: @[u8],
@@ -3140,44 +3169,62 @@ reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
-        let is_build_path: bool = path_is_build_omg(root_path);
-        let planned: bool = is_build_path && blocks? start_build_chain(root_path, dir_s, dir_l, pool, ts, prog, sidx);
-        transition {
-            planned -> true,
-            !is_build_path || pool.err_stage == LOAD_ERR_NO_BUILD_ENTRY -> {
-                pool.err_stage = LOAD_ERR_NONE;
-                blocks? load_standalone(root_path, dlen, dir_s, dir_l, pool, ts, prog, sidx)
-            },
-            _ -> false
+        // Inspect only the named file. The ordinary declaration scanner can
+        // read it in batches before any Build or Product imports are followed.
+        let path_s: u64 = pool_append(pool, root_path);
+        transition path_s < META_CAP && root_path.length <= META_CAP - path_s {
+            true -> blocks? select_entry(root_path, path_s, dlen, dir_s, dir_l, pool, ts, prog, sidx),
+            _ -> pool_fail(pool, LOAD_ERR_POOL_CAP)
         }
     }
 
-    machine start_build_chain(
-        root_path: @[u8],
-        dir_s: u64,
-        dir_l: u64,
-        pool: @mutable ProjectPool,
-        ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
-        sidx: @mutable |arena|::StreamDeclIndex
+    machine select_entry(
+        root_path: @[u8], path_s: u64, dlen: u64, dir_s: u64, dir_l: u64,
+        pool: @mutable ProjectPool, ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena, sidx: @mutable |arena|::StreamDeclIndex
     ) -> bool
+    requires dlen <= root_path.length, path_s < META_CAP, root_path.length <= META_CAP - path_s
     blocks?
     reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
-        let bp_s: u64 = pool_append(pool, root_path);
-        transition bp_s < POOL_CAP && root_path.length <= POOL_CAP - bp_s {
-            true -> blocks? load_build_chain(bp_s, root_path.length, dir_s, dir_l, pool, ts, prog, sidx, 0),
-            _ -> pool_fail(pool, LOAD_ERR_POOL_CAP)
+        // Slot zero supplies the root's source coordinates to the scanner.
+        // The Product file queue starts after selection.
+        pool.file_scanned[0] = 0;
+        pool.file_pkg[0] = |arena|::PKG_ROOT;
+        pool.file_path_start[0] = path_s + dlen;
+        pool.file_path_len[0] = root_path.length - dlen;
+        pool.entry_scan = EntryScan::Inspecting { status: LOAD_ERR_NO_BUILD_ENTRY };
+        let saved_len: u64 = pool.len;
+        let mutable input_path: [u8; 512];
+        let path_len: u64 = pathbuf_append(@mutable input_path, 0, root_path);
+        let ok: bool = match path_len > 0 && path_len <= 512 {
+            true -> blocks? do_stream_scan(pool, 0, @input_path[0..path_len], ts, prog, sidx),
+            _ -> pool_fail(pool, LOAD_ERR_INVALID_PATH)
+        };
+        let entry: u8 = match pool.entry_scan {
+            EntryScan::Inspecting { status } -> status,
+            _ -> LOAD_ERR_BUILD_PARSE
+        };
+        pool.entry_scan = EntryScan::Inactive;
+        pool.len = saved_len;
+        pool.stream_indexed_files = 0;
+        match ok {
+            true -> { |lex|::reset_tokens(ts); |arena|::reset_program_keep_deps(prog); },
+            _ -> {}
+        };
+        transition {
+            !ok -> false,
+            entry == LOAD_ERR_NONE -> blocks? load_build_chain(path_s, root_path.length, dir_s, dir_l, pool, ts, prog, sidx, 0),
+            entry == LOAD_ERR_NO_BUILD_ENTRY -> blocks? load_standalone(root_path, dlen, pool, ts, prog, sidx),
+            _ -> pool_fail(pool, entry)
         }
     }
 
     machine load_standalone(
         root_path: @[u8],
         dlen: u64,
-        dir_s: u64,
-        dir_l: u64,
         pool: @mutable ProjectPool,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena,
@@ -3192,12 +3239,7 @@ reaches |fsauth|::FilesystemContentRead
         pool.is_build = false;
         let rel: @[u8] = @root_path[dlen..root_path.length];
         let rel_s: u64 = pool_append(pool, rel);
-        // If a sibling `build.omg` exists in the standalone file's directory, register its
-        // package dependencies so standalone `--check` resolves `{pkg}/...` imports cleanly.
-        let sibling_ok: bool = blocks? try_register_sibling_build_deps(dir_s, dir_l, pool, ts, prog);
-        // For standalone `.omg` files without a sibling `build.omg` that import `{system}/...`,
-        // pre-register `{system}` if `source/library/` was found.
-        match !sibling_ok && pool.has_lib_root && pool.lib_prefix_start <= POOL_CAP && pool.lib_prefix_len <= POOL_CAP - pool.lib_prefix_start {
+        match pool.has_lib_root && pool.lib_prefix_start <= POOL_CAP && pool.lib_prefix_len <= POOL_CAP - pool.lib_prefix_start {
             true -> prereg_system_standalone(pool, prog),
             _ -> {}
         };
@@ -3213,65 +3255,6 @@ reaches |fsauth|::FilesystemContentRead
                 pool.ok = true;
                 true
             },
-            _ -> false
-        }
-    }
-
-    machine try_register_sibling_build_deps(
-        dir_s: u64,
-        dir_l: u64,
-        pool: @mutable ProjectPool,
-        ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena
-    ) -> bool
-    blocks?
-    reaches |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation terminates? {
-        transition dir_s <= POOL_CAP && dir_l <= POOL_CAP - dir_s {
-            true -> blocks? do_try_sib(dir_s, dir_l, pool, ts, prog),
-            _ -> false
-        }
-    }
-
-    machine do_try_sib(
-        dir_s: u64,
-        dir_l: u64,
-        pool: @mutable ProjectPool,
-        ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena
-    ) -> bool
-    requires dir_s <= POOL_CAP, dir_l <= POOL_CAP - dir_s
-    blocks?
-    reaches |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation terminates? {
-        let mutable bpath: [u8; 512];
-        let blen: u64 = join_paths(@pool.buf[dir_s .. dir_s + dir_l], "build.omg", @mutable bpath);
-        let mutable bsrc_s: u64 = 0;
-        let mutable bsrc_l: u64 = 0;
-        let has_b: bool = blen > 0 && blen <= 512 && blocks? pool_read_build_scratch(pool, @bpath[0..blen], 0, @mutable bsrc_s, @mutable bsrc_l);
-        let mutable deps: |cli|::BuildDepList;
-        deps.count = 0;
-        match has_b && bsrc_s <= POOL_CAP && bsrc_l <= POOL_CAP - bsrc_s {
-            true -> {
-                let lx_ok: bool = |lex|::lex_slice(@pool.buf[bsrc_s .. bsrc_s + bsrc_l], ts);
-                match lx_ok {
-                    true -> {
-                        shift_toks(ts, bsrc_s);
-                        _ = |cli|::parse_build_dependencies(@pool.buf[..], ts, @mutable deps);
-                    },
-                    _ -> {}
-                };
-                |lex|::reset_tokens(ts);
-            },
-            _ -> {}
-        };
-        transition has_b && deps.count > 0 {
-            true -> blocks? register_build_deps(pool, |arena|::PKG_ROOT, dir_s, dir_l, @deps, 0, ts, prog)
-                && blocks? register_transitive_pkg_deps(pool, 1, ts, prog),
             _ -> false
         }
     }
