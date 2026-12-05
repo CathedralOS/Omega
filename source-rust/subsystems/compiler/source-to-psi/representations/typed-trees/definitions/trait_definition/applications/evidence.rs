@@ -124,6 +124,53 @@ impl TypedTrees {
         .ok_or_else(|| "static record receiver lost its instantiated schema".into())
     }
 
+    /// The named implementations and the refined contracts a closed machine's
+    /// record arguments must satisfy, including members its body never calls.
+    pub fn refined_record_arguments(
+        &self,
+        receipt: &crate::source_state::MachineSpecialization,
+    ) -> Result<Vec<(&super::super::Conformance, AppliedTraitScope<'_>)>, String> {
+        use crate::source_state::static_applications::StaticMachineBindingValue;
+        let frame = self.invocation_frame(
+            crate::callables::machine_instances::MachineInstantiation::Specialization(receipt),
+        )?;
+        let mut selections = Vec::new();
+        for binding in frame.bindings {
+            let StaticMachineBindingValue::Const(reference) = binding.value else {
+                continue;
+            };
+            let Some(raw) =
+                self.static_record_parameter_schema(frame.declaration, binding.parameter)?
+            else {
+                continue;
+            };
+            if raw.declaration.refines.is_none() {
+                continue;
+            }
+            let actual = AppliedTraitScope::from_conformance_type_reference(
+                self,
+                reference,
+                frame.argument_owner,
+            );
+            let bound = self
+                .static_record_schema_in_frame(&frame, binding.parameter, actual.as_ref())?
+                .ok_or("refined record parameter lost its declared schema")?;
+            let operand = self.static_operand_from_type_reference(reference)?;
+            let selected = if let Some(selected) = self.conformance_by_symbol(operand.symbol) {
+                selected
+            } else {
+                let (target, _, _) =
+                    self.resolve_static_record_target(operand.symbol, &bound, true)?;
+                target
+                    .implementation()
+                    .and_then(|symbol| self.conformance_by_symbol(symbol))
+                    .ok_or("refined argument needs a named implementation")?
+            };
+            selections.push((selected, bound));
+        }
+        Ok(selections)
+    }
+
     pub fn static_record_bound_requirement<'program>(
         &'program self,
         owner: SymbolHandle,

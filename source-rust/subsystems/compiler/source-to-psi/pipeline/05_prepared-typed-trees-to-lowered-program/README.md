@@ -784,7 +784,10 @@ requirements has each requirement's contract read. An eligible generic trait
 with only type parameters gets its own rigid header form, with real
 requirements that have no body and no executable entry. Each exact row of an
 implementation is set aside (`Elaboration::conformance_witnesses`): its
-actual body must refine the requirement. A generic map that owns its rows
+actual body must refine the requirement. When a call or conformance selects a
+record for a refinement-bounded parameter, each affected member must also
+prove the clauses of that applied refinement, even if the member is unused.
+A generic map that owns its rows
 uses the same source parameter list for that universal witness; its
 concrete captures also keep their own witnesses. Schema clauses,
 refinements, unsupported parameter lists and witnesses for generic

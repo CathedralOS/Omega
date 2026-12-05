@@ -271,6 +271,7 @@ fn absent_invocations_and_trait_only_tables_have_no_machine_rows() {
     table.insert(AppliedCallableSignature {
         owner: AppliedCallableOwner::Trait {
             declaration: Default::default(),
+            witness: Default::default(),
             application: Default::default(),
             scope: Default::default(),
         },

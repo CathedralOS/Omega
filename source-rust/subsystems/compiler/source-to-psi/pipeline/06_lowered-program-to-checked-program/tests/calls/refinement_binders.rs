@@ -95,6 +95,75 @@ fn a_refinement_binder_refuses_a_base_implementation_that_reaches_further() {
     );
 }
 
+// Selection owes the refined result even when the generic body never calls the member.
+const RESULT_BOUND: &str = r#"
+trait Base { machine value(n: u8) -> u8 reaches none; }
+trait Nonzero = Base { machine value ensures result != 0u8; }
+Selected satisfies Base {
+    machine value(n: u8) -> u8 reaches none ensures result == 1u8 { 1u8 }
+}
+"#;
+
+fn check_result_bound(contract: &str, selection: &str) {
+    let source = format!("{contract}\n{selection}");
+    Program::of(&source).judged(|_| ()).accepted();
+    let zero = source.replace("1u8", "0u8");
+    let rejection = Program::of(&zero).judged(|_| ()).rejected();
+    assert!(
+        rejection
+            .unproved
+            .iter()
+            .any(|goal| goal.contains("NormalGuarantee")),
+        "{rejection:?}"
+    );
+}
+
+#[test]
+fn a_generic_call_checks_the_selected_records_refined_result() {
+    check_result_bound(
+        RESULT_BOUND,
+        "machine read<const E: Nonzero>() { } machine main() { read::<Selected>(); }",
+    );
+}
+
+#[test]
+fn a_refinement_binder_calls_the_member_that_owns_its_contract() {
+    check_result_bound(
+        RESULT_BOUND,
+        "machine read<const E: Nonzero>(n: u8) -> u8 { E::value(n) } machine main() { let n: u8 = read::<Selected>(3u8); }",
+    );
+}
+
+#[test]
+fn a_conformance_header_checks_the_selected_records_refined_result() {
+    check_result_bound(
+        RESULT_BOUND,
+        "trait Bundle<const E: Nonzero> { } Packed satisfies Bundle<Selected> { } machine main() { }",
+    );
+}
+
+#[test]
+fn a_refined_generic_member_proves_its_result_for_every_type() {
+    check_result_bound(
+        &RESULT_BOUND.replace("value(n: u8)", "value<T>(n: T)"),
+        "trait Bundle<const E: Nonzero> { } Packed satisfies Bundle<Selected> { } machine main() { }",
+    );
+}
+
+#[test]
+fn a_refined_contract_uses_the_model_selected_by_the_same_call() {
+    check_result_bound(
+        r#"
+trait Policy { machine valid(n: u8) -> bool reaches none; }
+Positive satisfies Policy { machine valid(n: u8) -> bool reaches none { n != 0u8 } }
+trait Base { machine value() -> u8 reaches none; }
+trait Enc<const Model: Policy> = Base { machine value ensures Model::valid(result); }
+Selected satisfies Base { machine value() -> u8 reaches none ensures result == 1u8 { 1u8 } }
+"#,
+        "machine read<const Model: Policy, const E: Enc<Model>>() { } machine main() { read::<Positive, Selected>(); }",
+    );
+}
+
 const FOUNDATION: &str = include_str!("../../../../../../../../source/library/core/foundation.omg");
 
 /// A trait law that calls through its refinement-bounded evidence binder,

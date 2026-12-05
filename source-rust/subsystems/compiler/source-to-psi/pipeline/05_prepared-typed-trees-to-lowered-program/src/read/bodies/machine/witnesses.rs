@@ -28,6 +28,8 @@ impl<'t> Program<'t> {
                         .map(|parameter| parameter.symbol),
                 );
         }
+        let refined = self.typed.refined_witness_header(requirement);
+        let requirement = refined.map_or(requirement, |(template, _)| template);
         let mut declared = self.declared_requirement(id, declaring_trait, requirement)?;
         // Recover the prepared contract from the implementation's own mapping
         // instead of checking a bare generic declaration or borrowing another scope.
@@ -37,6 +39,9 @@ impl<'t> Program<'t> {
                 .map(|requirement| (machine, requirement)),
             None => None,
         };
+        if let Some((_, header)) = refined {
+            declared = header;
+        }
         if let Some((_, (owner, applied))) = conformer {
             if owner != declaring_trait || !self.applies_requirement(applied.symbol, requirement) {
                 return Err(refuse_at(
@@ -44,14 +49,17 @@ impl<'t> Program<'t> {
                     Unserved::Machine("conformance witness cannot rebind a declared requirement"),
                 ));
             }
-            declared = applied;
-        } else if self
-            .typed
-            .trait_definition_by_symbol(declaring_trait)
-            .is_some_and(|owner| {
-                !owner.type_parameters.is_empty() || !owner.lifetime_parameters.is_empty()
-            })
-            || (!self.rigid && !declared.type_parameters.is_empty())
+            if refined.is_none() {
+                declared = applied;
+            }
+        } else if refined.is_none()
+            && (self
+                .typed
+                .trait_definition_by_symbol(declaring_trait)
+                .is_some_and(|owner| {
+                    !owner.type_parameters.is_empty() || !owner.lifetime_parameters.is_empty()
+                })
+                || (!self.rigid && !declared.type_parameters.is_empty()))
         {
             // A body selected by reference (`Render::paint = red;`) has no map of
             // its own, so use the closed requirement header retained by the call.

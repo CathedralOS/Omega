@@ -1058,7 +1058,7 @@ impl<'program> Program<'program> {
         &mut self,
         context: MachineId,
         declaration: &crate::source_state::trait_definition::Conformance,
-        application: &AppliedTraitScope<'_>,
+        application: &AppliedTraitScope<'program>,
         formal: &crate::source_state::data::TypeParameter,
         argument: crate::source_state::types::TypeReferenceHandle,
     ) -> Checked<()> {
@@ -1078,7 +1078,7 @@ impl<'program> Program<'program> {
         let selected = typed
             .conformance_by_symbol(selected_symbol)
             .ok_or_else(|| unserved("implementation family argument is not a named record"))?;
-        let mut expected = application
+        let bound = application
             .bound_scope(typed, formal.symbol)
             .ok_or_else(|| unserved("implementation binder has no unique exact bound"))?;
         let actual =
@@ -1086,6 +1086,7 @@ impl<'program> Program<'program> {
                 .ok_or_else(|| {
                     unserved("implementation family argument has no complete application")
                 })?;
+        let mut expected = bound.clone();
         let fits = loop {
             if let Some(supplied) = actual.declaring_scope(typed, expected.declaration.symbol) {
                 break supplied.same_application(typed, &expected);
@@ -1132,7 +1133,49 @@ impl<'program> Program<'program> {
                 "generic implementation argument needs closed source preparation",
             ));
         }
-        Ok(())
+        self.selected_record_bound(context, selected, &bound)
+    }
+
+    /// The selected record was checked against its own trait. Its receiver can
+    /// require stronger contracts, even when no member is called.
+    pub(in crate::read) fn selected_record_bound(
+        &mut self,
+        context: MachineId,
+        selected: &'program Conformance,
+        bound: &AppliedTraitScope<'program>,
+    ) -> Checked<()> {
+        let typed = self.typed;
+        if bound.declaration.refines.is_none() {
+            return Ok(());
+        }
+        let unserved = |reason| crate::read::unavailable(context, reason);
+        bound
+            .try_visit(typed, &mut |scope| {
+                for original in typed.trait_machine_signatures(scope.declaration) {
+                    if !scope.refines_requirement(typed, original) {
+                        continue;
+                    }
+                    let requirement = typed
+                        .refined_witness(scope, original.symbol)
+                        .ok_or("refined selection has no prepared member contract")?;
+                    let row = selected
+                        .rows
+                        .iter()
+                        .find(|row| row.requirement == original.symbol)
+                        .ok_or("refined selection lost its implementing member")?;
+                    let witness = crate::ConformanceWitness {
+                        declaring_trait: scope.declaration.symbol,
+                        requirement,
+                        implementation: row.realization_machine,
+                        value_arguments: Vec::new(),
+                    };
+                    if !self.conformance_witnesses.contains(&witness) {
+                        self.conformance_witnesses.push(witness);
+                    }
+                }
+                Ok(())
+            })
+            .map_err(unserved)
     }
 
     pub(in crate::read) fn conformance_declaration(
@@ -1388,6 +1431,12 @@ impl<'program> Program<'program> {
                 }
                 self.conformance_declaration(context, selected_impl.symbol)?
             };
+            let bound = application
+                .bound_scope(typed, parameter.symbol)
+                .ok_or_else(|| {
+                    crate::read::unavailable(context, "implementation binder lost its exact bound")
+                })?;
+            self.selected_record_bound(context, selected_impl, &bound)?;
             if !formed {
                 return Err(crate::read::unavailable(
                     context,
