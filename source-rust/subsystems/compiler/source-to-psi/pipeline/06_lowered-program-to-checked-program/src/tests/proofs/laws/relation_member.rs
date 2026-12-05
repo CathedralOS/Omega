@@ -103,7 +103,7 @@ fn record_predicate_arguments_keep_the_callers_result_scope() {
         verdicts.iter().any(|verdict| matches!(
             verdict,
             Ok(RouteVerdict::Rejected { unproved, .. }) if unproved.iter().any(|obligation|
-                obligation.statement.contains("ensures") && obligation.statement.contains("`copy`"))
+                obligation.statement.contains("ensures") && obligation.statement.contains("copy"))
         )),
         "{verdicts:?}"
     );

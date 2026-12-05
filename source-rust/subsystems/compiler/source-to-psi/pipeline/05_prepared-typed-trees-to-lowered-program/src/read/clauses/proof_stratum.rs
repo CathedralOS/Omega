@@ -492,13 +492,23 @@ impl Program<'_> {
                     {
                         return false;
                     }
-                    if self.proof_only_type(carrier.type_reference) {
-                        return true;
-                    }
                     let binders = self
                         .typed
                         .data_type_parameters
-                        .span_or_empty(definition.binders);
+                        .span_or_empty(definition.binders)
+                        .iter()
+                        .map(|binder| binder.symbol)
+                        .collect::<Vec<_>>();
+                    // A finite family such as Option<T> still depends on an
+                    // arbitrary carrier. Its identity is checked under T's
+                    // kernel binder, even though the family is not recursive.
+                    if self.proof_only_type(carrier.type_reference)
+                        || self
+                            .typed
+                            .type_reference_mentions_any(carrier.type_reference, &binders)
+                    {
+                        return true;
+                    }
                     self.typed
                         .mathematical_parameters(definition.parameters)
                         .iter()
@@ -509,12 +519,7 @@ impl Program<'_> {
                                 return false;
                             };
                             self.proof_only_type(*reference)
-                                || (reference.is_valid()
-                                    && matches!(
-                                        self.typed.type_reference_table.type_reference(*reference),
-                                        TypeReferenceNode::Named { symbol, .. }
-                                            if binders.iter().any(|binder| binder.symbol == *symbol)
-                                    ))
+                                || self.typed.type_reference_mentions_any(*reference, &binders)
                         })
                 }
                 MathematicalBody::Assumption => false,
