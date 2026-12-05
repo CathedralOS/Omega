@@ -625,4 +625,12 @@ fn a_write_only_reference_field_cannot_issue_its_own_domain() {
             && report.contains("no retained membership to forward"),
         "{report}"
     );
+
+    let authorized = matched.replace(
+        "Storage::Reissued access |layout|::IssuedBy<|reflect|::callable(issue)>",
+        "Storage::Reissued access |layout|::IssuedBy<|reflect|::callable(write)>",
+    );
+    project::write(project.path(), &[("main.omg", &authorized)]);
+    let (runs, report) = invoke(&["run"], project.path(), &args);
+    assert!(runs, "{report}");
 }
