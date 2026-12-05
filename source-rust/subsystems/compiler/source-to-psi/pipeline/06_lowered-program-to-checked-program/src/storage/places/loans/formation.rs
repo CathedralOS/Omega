@@ -203,7 +203,7 @@ impl<'a> Storage<'a> {
                                 result.structural_type,
                             ) == Some(true)
                     }
-                    Shape::View | Shape::Payload(_) => false,
+                    Shape::View | Shape::ArrayWindow { .. } | Shape::Payload(_) => false,
                 }
             };
             if !compatible {

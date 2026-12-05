@@ -987,6 +987,7 @@ pub(crate) fn counterexample(
                                         Segment::RuntimeIndex { .. } | Segment::AnyElement => {
                                             Other("[*]")
                                         }
+                                        Segment::FixedRange { .. } => Other("[..]"),
                                         Segment::Extent => Other(".length"),
                                         Segment::RepresentationView { .. }
                                         | Segment::UnknownContents => Other(""),

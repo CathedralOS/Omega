@@ -604,6 +604,7 @@ impl Lowering<'_> {
                 | Segment::RuntimeIndex { .. }
                 | Segment::AnyElement
                 | Segment::RepresentationView { .. }
+                | Segment::FixedRange { .. }
                 | Segment::UnknownContents => None,
             }) else {
                 return Ok(false);
@@ -1185,6 +1186,7 @@ fn segment_path_to_structural_carrier(
             Segment::Referent
             | Segment::Extent
             | Segment::RepresentationView { .. }
+            | Segment::FixedRange { .. }
             | Segment::UnknownContents => return None,
         }
     }

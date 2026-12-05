@@ -536,6 +536,7 @@ impl<'a> DefaultRequirements<'a> {
                     self.carrier(root, path)?,
                 ))
         {
+            self.check_window_element_domains(root, path)?;
             return Ok(vec![(root, path.to_vec())]);
         }
         // A provider-owned referent has displayed defaults but no enclosing
@@ -663,12 +664,37 @@ impl<'a> DefaultRequirements<'a> {
                 }
             };
             selected.extend_from_slice(suffix);
+            self.check_window_element_domains(root, &selected)?;
             if !self.plain_view_byte(root, &selected) {
                 self.carrier(root, &selected)?;
             }
             backings.push((root, selected));
         }
         Ok(backings)
+    }
+
+    /// A write through a different presentation need not preserve a qualification
+    /// declared on a backing element, even when every bit pattern fits its type.
+    pub(super) fn check_window_element_domains(
+        &self,
+        root: PlaceId,
+        path: &[StructuralPathSegment],
+    ) -> Judged<()> {
+        for (position, step) in path.iter().enumerate() {
+            if matches!(step, StructuralPathSegment::FixedRange { .. })
+                && self
+                    .declared
+                    .at(root, &path[..position])
+                    .projected
+                    .iter()
+                    .any(|row| {
+                        crate::structural_paths_may_overlap(std::slice::from_ref(step), &row.path)
+                    })
+            {
+                return Err(self.error("a write through a fixed range must restore its backing element's declared domain"));
+            }
+        }
+        Ok(())
     }
 
     /// A window can lose its exact offset while retaining all its types.
@@ -946,7 +972,10 @@ impl<'a> DefaultRequirements<'a> {
         let mut result = Vec::new();
         for length in (0..=path.len()).rev() {
             let prefix = &path[..length];
-            if matches!(prefix.last(), Some(StructuralPathSegment::Case(_))) {
+            if matches!(
+                prefix.last(),
+                Some(StructuralPathSegment::Case(_) | StructuralPathSegment::FixedRange { .. })
+            ) {
                 continue;
             }
             let carrier = self.carrier(root, prefix)?;

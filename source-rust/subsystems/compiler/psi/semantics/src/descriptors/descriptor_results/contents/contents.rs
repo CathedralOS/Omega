@@ -467,7 +467,8 @@ impl DescriptorContentsQuery {
                 // Storage coordinates do not establish a scalar
                 // value equation across a change of presentation.
                 DescriptorContentsStep::Address(
-                    DescriptorPathSegment::RepresentationView { .. }
+                    DescriptorPathSegment::FixedRange { .. }
+                    | DescriptorPathSegment::RepresentationView { .. }
                     | DescriptorPathSegment::RuntimeIndex { .. }
                     | DescriptorPathSegment::AnyElement
                     | DescriptorPathSegment::UnknownContents

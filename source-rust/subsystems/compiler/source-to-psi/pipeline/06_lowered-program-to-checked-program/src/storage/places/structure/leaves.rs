@@ -23,6 +23,22 @@ impl Storage<'_> {
         let mut at = place.clone();
         match self.shape(place, concerns)? {
             Shape::Atomic(_) | Shape::Scalar(_) | Shape::View => visit(state, &at),
+            Shape::ArrayWindow {
+                element,
+                start,
+                end,
+            } => {
+                at.segments.pop();
+                self.array_leaves(
+                    element,
+                    start..end,
+                    &mut at,
+                    concerns,
+                    state,
+                    &mut established_array,
+                    &mut visit,
+                )?;
+            }
             Shape::Typed(structural_type) => self.leaves_of(
                 structural_type,
                 &mut at,
@@ -135,6 +151,31 @@ impl Storage<'_> {
         Ok(inline)
     }
 
+    fn array_leaves<S>(
+        &self,
+        element: StructuralTypeId,
+        range: std::ops::Range<u64>,
+        at: &mut Lineage,
+        concerns: Construct,
+        state: &mut S,
+        established_array: &mut impl FnMut(&mut S, &Lineage) -> bool,
+        visit: &mut impl FnMut(&mut S, &Lineage),
+    ) -> Checked<()> {
+        // A whole supply covers every inline field and tag in the selected elements.
+        if range.end - range.start > 1
+            && self.inline_array_element(element, concerns, &mut Vec::new())?
+            && established_array(state, at)
+        {
+            return Ok(());
+        }
+        for index in range {
+            at.segments.push(Segment::FixedIndex(index));
+            self.leaves_of(element, at, concerns, state, established_array, visit)?;
+            at.segments.pop();
+        }
+        Ok(())
+    }
+
     fn leaves_of<S>(
         &self,
         structural_type: StructuralTypeId,
@@ -173,19 +214,15 @@ impl Storage<'_> {
                 element,
                 length: terminal_psi::ArrayExtent::Literal(length),
             } => {
-                // A whole supply covers every inline field and tag. Reading
-                // a selected payload still requires the case at that use.
-                if *length > 1
-                    && self.inline_array_element(*element, concerns, &mut Vec::new())?
-                    && established_array(state, at)
-                {
-                    return Ok(());
-                }
-                for index in 0..*length {
-                    at.segments.push(Segment::FixedIndex(index));
-                    self.leaves_of(*element, at, concerns, state, established_array, visit)?;
-                    at.segments.pop();
-                }
+                self.array_leaves(
+                    *element,
+                    0..*length,
+                    at,
+                    concerns,
+                    state,
+                    established_array,
+                    visit,
+                )?;
             }
             StructuralTypeShape::Record { fields, .. } => {
                 if self.inline_array_element(structural_type, concerns, &mut Vec::new())?

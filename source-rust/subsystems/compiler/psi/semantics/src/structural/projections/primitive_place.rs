@@ -880,16 +880,11 @@ fn walk_primitive_projection_with_policy<'a>(
         };
         let declaration = declarations.unique(root)?;
         if let StructuralPathSegment::FixedRange { start, end } = segment {
-            let StructuralTypeShape::FixedArray {
-                length: terminal_psi::ArrayExtent::Literal(length),
-                ..
-            } = declaration.shape
-            else {
-                return None;
-            };
             if payload_fields.is_some()
-                || start > end
-                || *end > length
+                || declaration
+                    .shape
+                    .fixed_range_element(*start, *end)
+                    .is_none()
                 || !matches!(
                     path.get(ordinal + 1),
                     Some(StructuralPathSegment::RepresentationView { .. })
@@ -1325,6 +1320,43 @@ mod declaration_lookup_tests {
         StructuralPathSegment::RepresentationView {
             structural_type: id(raw),
             stored_scalar,
+        }
+    }
+
+    #[test]
+    fn a_resolved_window_keeps_its_bounds_presentation_and_field() {
+        use terminal_psi::ResolvedStructuralPathSegment as Resolved;
+        let types = declarations();
+        let index = StructuralTypeIndex::new(&types);
+        let path = [
+            StructuralPathSegment::FixedRange { start: 1, end: 3 },
+            view(1, None),
+            field_step(3),
+        ];
+        let resolved = crate::resolved_structural_path(&index, id(3), &path).unwrap();
+        assert_eq!(
+            resolved,
+            [
+                Resolved::FixedRange { start: 1, end: 3 },
+                Resolved::RepresentationView {
+                    structural_type: id(1),
+                    stored_scalar: None
+                },
+                Resolved::Field(StructuralFieldId::new(3).unwrap()),
+            ]
+        );
+        assert_eq!(
+            index.descriptor_path(id(3), &resolved).as_deref(),
+            Some(path.as_slice())
+        );
+        assert_eq!(index.descriptor_location_type(id(3), &resolved[..1]), None);
+        for (start, end) in [(1, 5), (3, 2)] {
+            let invalid = [
+                StructuralPathSegment::FixedRange { start, end },
+                view(1, None),
+                field_step(3),
+            ];
+            assert!(crate::resolved_structural_path(&index, id(3), &invalid).is_err());
         }
     }
 

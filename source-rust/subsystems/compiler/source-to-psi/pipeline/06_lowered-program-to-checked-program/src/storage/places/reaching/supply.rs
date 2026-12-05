@@ -62,6 +62,12 @@ impl<'a> Storage<'a> {
                         Segment::FixedIndex(index) => {
                             terminal_psi::StructuralPathSegment::FixedIndex(*index)
                         }
+                        Segment::FixedRange { start, end } => {
+                            terminal_psi::StructuralPathSegment::FixedRange {
+                                start: *start,
+                                end: *end,
+                            }
+                        }
                         Segment::RepresentationView {
                             structural_type,
                             stored_scalar,

@@ -1,5 +1,5 @@
 use super::*;
-use crate::descriptors::descriptor_lifetimes::{descriptor_location, descriptor_location_type};
+use crate::descriptors::descriptor_lifetimes::descriptor_location;
 
 impl<'a> DescriptorAnalysis<'a> {
     #[allow(clippy::too_many_arguments)]
@@ -503,18 +503,31 @@ impl<'a> DescriptorAnalysis<'a> {
                     && matches!(origin, DescriptorStoredOrigin::Parameter { .. })
                     && let Some(rules) = residence_rules.as_deref_mut()
                 {
-                    let source_type = descriptor_location_type(
-                        self.replay.types,
-                        *machine
-                            .place_types
-                            .get(&pair.0.root)
-                            .ok_or_else(incomplete_step)?,
-                        &pair.0.path,
-                    )
-                    .ok_or_else(incomplete_step)?;
-                    if !DescriptorSlotKind::Views
-                        .is_slot_indexed(&self.replay.type_index, source_type)
-                    {
+                    let root = *machine
+                        .place_types
+                        .get(&pair.0.root)
+                        .ok_or_else(incomplete_step)?;
+                    let source_type = self
+                        .replay
+                        .type_index
+                        .resolved_tip(root, &pair.0.path, |_, _, _| None)
+                        .ok_or_else(incomplete_step)?;
+                    // A fixed range is inline storage of its backing array. It
+                    // has no separate value type or descriptor to keep alive.
+                    let is_view = match source_type {
+                        Some(ty) => {
+                            DescriptorSlotKind::Views.is_slot_indexed(&self.replay.type_index, ty)
+                        }
+                        None if matches!(
+                            pair.0.path.last(),
+                            Some(DescriptorPathSegment::FixedRange { .. })
+                        ) =>
+                        {
+                            false
+                        }
+                        None => return Err(incomplete_step()),
+                    };
+                    if !is_view {
                         rules
                             .captures
                             .insert((position, pair.0.clone(), pair.1.clone()));

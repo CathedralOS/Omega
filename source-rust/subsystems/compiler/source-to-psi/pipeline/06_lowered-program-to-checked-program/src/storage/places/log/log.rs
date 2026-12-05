@@ -1561,6 +1561,7 @@ impl<'a> Storage<'a> {
                     current.segments.push(step);
                 }
                 Segment::Referent
+                | Segment::FixedRange { .. }
                 | Segment::RepresentationView { .. }
                 | Segment::AnyElement
                 | Segment::UnknownContents => {

@@ -361,6 +361,33 @@ fn additional_input_membership_is_not_a_declared_default() {
 }
 
 #[test]
+fn a_window_write_must_preserve_domains_on_its_backing_elements() {
+    let types = types(4);
+    let domains = [domain(types[0].id)];
+    let mut machine = machine();
+    let root = machine.structural_parameters[0].place;
+    for (qualified, allowed) in [
+        (StructuralPathSegment::FixedIndex(0), true),
+        (StructuralPathSegment::FixedIndex(1), false),
+        (StructuralPathSegment::AllElements, false),
+    ] {
+        machine.structural_parameters[0].projected_qualifications =
+            vec![StructuralPathQualification {
+                path: vec![qualified],
+                domain: domains[0].id,
+            }];
+        let defaults = DefaultRequirements::new(&types, &domains, &machine).unwrap();
+        let range = StructuralPathSegment::FixedRange { start: 1, end: 3 };
+        assert_eq!(
+            defaults
+                .check_window_element_domains(root, &[range])
+                .is_ok(),
+            allowed
+        );
+    }
+}
+
+#[test]
 fn a_window_requires_coordinates_only_for_its_potential_owners() {
     use crate::borrowed_storage::Projection;
 
