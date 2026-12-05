@@ -1089,7 +1089,7 @@ fn generic_service_reach_keeps_the_binder_and_applied_member() {
     assert_eq!(recover(&previous), Ok(previous.clone()));
     let rows = |policy: &PackagePolicyBaseline| {
         policy
-            .acceptance_rows_with_limits(Default::default())
+            .canonical_rows_with_limits(Default::default())
             .unwrap()
             .0
     };
@@ -1144,6 +1144,11 @@ fn generic_service_reach_keeps_the_binder_and_applied_member() {
     }
     previous.callables = baseline.callables.clone();
     assert!(previous.canonical_bytes().is_err());
+    assert!(
+        previous
+            .canonical_rows_with_limits(Default::default())
+            .is_err()
+    );
     for invalid in [
         PackagePolicyReachMember {
             parameter: 2,

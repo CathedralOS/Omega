@@ -187,7 +187,8 @@ pub(super) fn project(
                 | PackageReviewCallableSupply::ExternalRealization
         );
         let audit = callable.supply == PackageReviewCallableSupply::ExternalRealization;
-        let with_members = !callable.service_reach_dependency.members.is_empty();
+        let with_members = *schema_version >= crate::encoding::BASELINE_WITH_REACH_MEMBERS
+            && !callable.service_reach_dependency.members.is_empty();
         let schema = if with_members {
             crate::encoding::BASELINE_WITH_REACH_MEMBERS
         } else {

@@ -105,7 +105,7 @@ pub(in crate::encoding::recovery) fn callable(
             concrete: reader.sequence(41, service)?,
             parameters: reader.sequence(4, |reader| reader.u32())?,
             members: if with_members {
-                reader.sequence(1, |reader| {
+                reader.sequence(102, |reader| {
                     Ok(crate::record::PackagePolicyReachMember {
                         parameter: reader.u32()?,
                         declaring_trait: nominal(reader)?,
