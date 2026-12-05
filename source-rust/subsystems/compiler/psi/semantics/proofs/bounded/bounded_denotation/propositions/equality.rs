@@ -89,7 +89,8 @@ impl Denotation {
                 self.le_of_lt(a, b, ev).map(Some)
             }
             Some(IntegerRelation::Equality { left: a, right: b }) => {
-                let Some(eq) = self.directed_equality(a, b, left, right, ev) else {
+                let carrier = self.integer_constant()?;
+                let Some(eq) = self.directed_equality(carrier, a, b, left, right, ev) else {
                     return Ok(None);
                 };
                 self.le_of_eq(left, right, eq).map(Some)
@@ -137,26 +138,22 @@ impl Denotation {
         ep: usize,
         gt: TermHandle,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
-        let (strict, rl, rr) = match self.integer_relation(rt) {
-            Some(IntegerRelation::LessThan { left, right }) => (true, left, right),
-            Some(IntegerRelation::LessOrEqual { left, right }) => (false, left, right),
-            _ => return Ok(None),
-        };
-        let (gl, gr) = match self.integer_relation(gt) {
-            Some(IntegerRelation::LessThan { left, right }) if strict => (left, right),
-            Some(IntegerRelation::LessOrEqual { left, right }) if !strict => (left, right),
-            _ => return Ok(None),
-        };
-        let Some(IntegerRelation::Equality { left: s, right: t }) = self.integer_relation(et)
-        else {
+        let (Some((relation, rl, rr)), Some((goal_relation, gl, gr)), Some((carrier, s, t))) = (
+            self.binary_application(rt),
+            self.binary_application(gt),
+            self.identity_parts(et),
+        ) else {
             return Ok(None);
         };
+        if !self.arena.structurally_equal(relation, goal_relation) {
+            return Ok(None);
+        }
         let (left_side, old, new, other) = match ep {
             0 if self.arena.structurally_equal(rr, gr) => (true, rl, gl, rr),
             1 if self.arena.structurally_equal(rl, gl) => (false, rr, gr, rl),
             _ => return Ok(None),
         };
-        let eq = if let Some(eq) = self.directed_equality(s, t, old, new, eev) {
+        let eq = if let Some(eq) = self.directed_equality(carrier, s, t, old, new, eev) {
             eq
         } else {
             let (Some((op, a, b)), Some((next_op, c, d))) =
@@ -170,12 +167,12 @@ impl Denotation {
             let int = self.integer_constant()?;
             let head = self.constant(op);
             let (left, right) = if self.arena.structurally_equal(a, c) {
-                let Some(right) = self.directed_equality(s, t, b, d, eev) else {
+                let Some(right) = self.directed_equality(carrier, s, t, b, d, eev) else {
                     return Ok(None);
                 };
                 (self.refl(int, a), right)
             } else if self.arena.structurally_equal(b, d) {
-                let Some(left) = self.directed_equality(s, t, a, c, eev) else {
+                let Some(left) = self.directed_equality(carrier, s, t, a, c, eev) else {
                     return Ok(None);
                 };
                 (left, self.refl(int, b))
@@ -185,8 +182,9 @@ impl Denotation {
             self.source_binary_congruence(int, head, old, a, b, c, left, d, right)?
                 .1
         };
-        self.ord_subst(strict, left_side, old, new, other, eq, rev)
-            .map(Some)
+        Ok(Some(self.transport_order_endpoint(
+            carrier, relation, left_side, old, new, other, eq, rev,
+        )))
     }
 
     pub(super) fn tagged_sum_parts(

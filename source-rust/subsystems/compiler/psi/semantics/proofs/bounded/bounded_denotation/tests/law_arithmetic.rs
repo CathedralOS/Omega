@@ -95,10 +95,6 @@ fn family(law: CoreLaw) -> Family {
         | L::LtTrans
         | L::LtLeTrans
         | L::LeLtTrans
-        | L::LtSubstLeft
-        | L::LtSubstRight
-        | L::LeSubstLeft
-        | L::LeSubstRight
         | L::DoubleZero
         | L::NegateZero
         | L::EvenBeforeOdd

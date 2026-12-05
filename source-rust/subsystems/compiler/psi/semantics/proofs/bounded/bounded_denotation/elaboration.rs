@@ -1280,7 +1280,7 @@ impl<'a> Elaboration<'a> {
                 endpoint,
             } => {
                 let (re, ee) = (ops.take(relation), ops.take(equality));
-                let substitution = integer_order_rules::endpoint_substitution(
+                integer_order_rules::endpoint_substitution(
                     &relation.conclusion,
                     &equality.conclusion,
                     *endpoint,
@@ -1292,25 +1292,15 @@ impl<'a> Elaboration<'a> {
                     self.denotation.denote(&equality.conclusion)?,
                     self.denotation.denote(&proof.conclusion)?,
                 );
-                let d = self
+                let evidence = self
                     .denotation
-                    .order_substitution_evidence(rt, re, et, ee, *endpoint, gt)?;
-                if matches!(
-                    substitution,
-                    integer_order_rules::Substitution::ProductFactor
-                ) && d.is_none()
-                {
-                    return Err(BoundedDenotationError::Unsupported(
-                        "integer multiplication congruence",
-                    ));
-                }
-                self.finish_or_instance(
-                    AcceptedProofRule::IntegerOrderSubstitution,
-                    d,
-                    vec![relation.conclusion.clone(), equality.conclusion.clone()],
-                    vec![re, ee],
-                    &proof.conclusion,
-                )
+                    .order_substitution_evidence(rt, re, et, ee, *endpoint, gt)?
+                    .ok_or(BoundedDenotationError::Unsupported(
+                        "integer order substitution",
+                    ))?;
+                self.rules
+                    .insert(AcceptedProofRule::IntegerOrderSubstitution);
+                Ok(evidence)
             }
             ProofRule::IntegerAffineBound {
                 root_bound,

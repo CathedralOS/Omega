@@ -224,6 +224,45 @@ fn assert_rechecks_and_rejects_forge(d: &BoundedDenotation) {
 // ------------------------------------------------------------------------
 
 #[test]
+fn order_substitution_uses_only_identity_elimination_on_the_selected_endpoint() {
+    for carrier in [
+        u8_ty(),
+        IntegerType::unbounded(IntegerSign::Signed),
+        IntegerType::address(64).unwrap(),
+    ] {
+        let context = ctx_int(&[0, 1], carrier);
+        let (x, y) = (val(0, carrier), val(1, carrier));
+        for comparison in [lt, le] {
+            // Both endpoints start identical. Transport must keep the unselected one fixed.
+            let relation = comparison(x.clone(), x.clone());
+            let equality = eq(y.clone(), x.clone());
+            let assumptions = [relation.clone(), equality.clone()];
+            for (endpoint, goal) in [
+                (0, comparison(y.clone(), x.clone())),
+                (1, comparison(x.clone(), y.clone())),
+            ] {
+                let proof = node(
+                    goal.clone(),
+                    ProofRule::IntegerOrderSubstitution {
+                        relation: Box::new(assume(0, relation.clone())),
+                        equality: Box::new(assume(1, equality.clone())),
+                        endpoint,
+                    },
+                );
+                let checked = verify_and_forge(&context, &goal, &assumptions, &[], &proof);
+                assert!(matches!(
+                    checked.arena.get(checked.certificate.term),
+                    Term::IdElim { .. }
+                ));
+                let both_changed = comparison(y.clone(), y.clone());
+                let invalid = node(both_changed.clone(), proof.rule);
+                expect_err(&context, &both_changed, &assumptions, &[], &invalid);
+            }
+        }
+    }
+}
+
+#[test]
 fn product_substitution_changes_only_the_factor_with_evidence() {
     let ty = u64_ty();
     let ctx = ctx_int(&[1, 2, 3], ty);

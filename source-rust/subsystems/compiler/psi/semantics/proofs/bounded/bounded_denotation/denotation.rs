@@ -29,6 +29,7 @@ impl<K: Eq + std::hash::Hash, S: std::hash::BuildHasher> PositionRoster<K> for H
 #[derive(Default)]
 pub(super) struct DenotationTables {
     meaning_carriers: HandleKeyMap<IeeeFloatFormat, u32>,
+    address_orders: HandleKeyMap<(IntegerType, bool), u32>,
     projections: HandleKeyMap<IeeeFloatFormat, u32>,
     projected_terms: HandleKeyMap<ScalarTerm, TermHandle>,
     comparisons: HandleKeyMap<(IeeeFloatFormat, IeeeFloatComparisonKind), u32>,
@@ -276,13 +277,17 @@ impl Denotation {
         l: TermHandle,
         r: TermHandle,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        let p = if strict {
+        let head = self.order_head(strict)?;
+        Ok(self.arena.apply_binary(head, l, r))
+    }
+
+    fn order_head(&mut self, strict: bool) -> Result<TermHandle, BoundedDenotationError> {
+        let position = if strict {
             self.integer_less_than()?
         } else {
             self.integer_less_or_equal()?
         };
-        let h = self.constant(p);
-        Ok(self.arena.apply_binary(h, l, r))
+        Ok(self.constant(position))
     }
 
     // --- Table-driven CoreLaw instantiation ---
@@ -484,16 +489,7 @@ impl Denotation {
                 let eq = self.id(int, app, x);
                 return Ok(self.pi(int, eq));
             }
-            L::EqToLe
-            | L::LtToLe
-            | L::LeTrans
-            | L::LtTrans
-            | L::LtLeTrans
-            | L::LeLtTrans
-            | L::LtSubstLeft
-            | L::LtSubstRight
-            | L::LeSubstLeft
-            | L::LeSubstRight => {
+            L::EqToLe | L::LtToLe | L::LeTrans | L::LtTrans | L::LtLeTrans | L::LeLtTrans => {
                 self.integer_less_than()?;
                 self.integer_less_or_equal()?;
             }
@@ -602,18 +598,31 @@ impl Denotation {
         eq: TermHandle,
         order: TermHandle,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        let law = match (strict, left_side) {
-            (true, true) => CoreLaw::LtSubstLeft,
-            (true, false) => CoreLaw::LtSubstRight,
-            (false, true) => CoreLaw::LeSubstLeft,
-            (false, false) => CoreLaw::LeSubstRight,
-        };
-        let args = if left_side {
-            [from, to, other, eq, order]
+        let carrier = self.integer_constant()?;
+        let relation = self.order_head(strict)?;
+        Ok(self.transport_order_endpoint(carrier, relation, left_side, from, to, other, eq, order))
+    }
+
+    pub(super) fn transport_order_endpoint(
+        &mut self,
+        carrier: TermHandle,
+        relation: TermHandle,
+        left_side: bool,
+        from: TermHandle,
+        to: TermHandle,
+        other: TermHandle,
+        equality: TermHandle,
+        order: TermHandle,
+    ) -> TermHandle {
+        // Under the endpoint and its equality witness, vary only the selected argument.
+        let endpoint = self.var(1);
+        let (left, right) = if left_side {
+            (endpoint, other)
         } else {
-            [other, from, to, eq, order]
+            (other, endpoint)
         };
-        self.law(law, &args)
+        let body = self.arena.apply_binary(relation, left, right);
+        self.id_elim(carrier, from, to, equality, order, body)
     }
 
     pub(super) fn ord_trans(
@@ -753,6 +762,7 @@ impl Denotation {
 
     pub(super) fn directed_equality(
         &mut self,
+        carrier: TermHandle,
         s: TermHandle,
         t: TermHandle,
         old: TermHandle,
@@ -762,8 +772,7 @@ impl Denotation {
         if self.arena.structurally_equal(s, old) && self.arena.structurally_equal(t, new) {
             Some(ev)
         } else if self.arena.structurally_equal(s, new) && self.arena.structurally_equal(t, old) {
-            let int = self.integer_constant().ok()?;
-            Some(self.symmetry(int, s, t, ev))
+            Some(self.symmetry(carrier, s, t, ev))
         } else {
             None
         }
@@ -777,10 +786,10 @@ impl Denotation {
         new: TermHandle,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
         let denoted = self.denote(prop)?;
-        let Some((_, from, to)) = self.identity_parts(denoted) else {
+        let Some((carrier, from, to)) = self.identity_parts(denoted) else {
             return Ok(None);
         };
-        Ok(self.directed_equality(from, to, old, new, ev))
+        Ok(self.directed_equality(carrier, from, to, old, new, ev))
     }
 
     pub(super) fn identity_parts(
@@ -793,37 +802,45 @@ impl Denotation {
         }
     }
 
+    pub(super) fn binary_application(
+        &self,
+        term: TermHandle,
+    ) -> Option<(TermHandle, TermHandle, TermHandle)> {
+        let Term::Apply {
+            function,
+            argument: right,
+        } = self.arena.get(term)
+        else {
+            return None;
+        };
+        let Term::Apply {
+            function,
+            argument: left,
+        } = self.arena.get(function)
+        else {
+            return None;
+        };
+        Some((function, left, right))
+    }
+
     pub(super) fn integer_relation(&self, term: TermHandle) -> Option<IntegerRelation> {
-        match self.arena.get(term) {
-            Term::Id { ty, left, right } => match self.arena.get(ty) {
-                Term::Constant { declaration, .. } if Some(declaration) == self.tables.integer => {
-                    Some(IntegerRelation::Equality { left, right })
-                }
-                _ => None,
-            },
-            Term::Apply {
-                function,
-                argument: right,
-            } => match self.arena.get(function) {
-                Term::Apply {
-                    function: rel,
-                    argument: left,
-                } => match self.arena.get(rel) {
-                    Term::Constant { declaration, .. }
-                        if Some(declaration) == self.tables.integer_less_than =>
-                    {
-                        Some(IntegerRelation::LessThan { left, right })
-                    }
-                    Term::Constant { declaration, .. }
-                        if Some(declaration) == self.tables.integer_less_or_equal =>
-                    {
-                        Some(IntegerRelation::LessOrEqual { left, right })
-                    }
-                    _ => None,
-                },
-                _ => None,
-            },
-            _ => None,
+        if let Some((ty, left, right)) = self.identity_parts(term) {
+            let Term::Constant { declaration, .. } = self.arena.get(ty) else {
+                return None;
+            };
+            return (Some(declaration) == self.tables.integer)
+                .then_some(IntegerRelation::Equality { left, right });
+        }
+        let (head, left, right) = self.binary_application(term)?;
+        let Term::Constant { declaration, .. } = self.arena.get(head) else {
+            return None;
+        };
+        if Some(declaration) == self.tables.integer_less_than {
+            Some(IntegerRelation::LessThan { left, right })
+        } else if Some(declaration) == self.tables.integer_less_or_equal {
+            Some(IntegerRelation::LessOrEqual { left, right })
+        } else {
+            None
         }
     }
 
@@ -1375,13 +1392,31 @@ impl Denotation {
             semantic_vocabulary::ordered_comparison_operands!(l, r) => (l, r),
             _ => return Ok(None),
         };
-        let numeric = |term: &ScalarTerm| {
-            term.scalar_type()
-                .as_integer()
-                .is_some_and(|integer| !integer.is_address())
-        };
-        if !numeric(l) || !numeric(r) {
+        let Some(integer) = l.scalar_type().as_integer() else {
             return Ok(None);
+        };
+        if r.scalar_type() != l.scalar_type() {
+            return Ok(None);
+        }
+        if integer.is_address() {
+            if matches!(prop, Proposition::Equal(..)) {
+                return Ok(None); // Identity on the address carrier, as for other scalar equalities.
+            }
+            // Keep address order opaque, but retain its arguments for equality transport.
+            let strict = matches!(prop, Proposition::LessThan(..));
+            let position = self.interned_keyed(
+                |s| &mut s.tables.address_orders,
+                (integer, strict),
+                |s| {
+                    let carrier = s.carrier(l.scalar_type())?;
+                    let tail = s.pi(carrier, s.type_zero);
+                    Ok(s.pi(carrier, tail))
+                },
+            )?;
+            let head = self.constant(position);
+            let left = self.scalar_term(l)?;
+            let right = self.scalar_term(r)?;
+            return Ok(Some(self.arena.apply_binary(head, left, right)));
         }
         let (lt, rt) = (self.fixed_scalar_term(l)?, self.fixed_scalar_term(r)?);
         Ok(Some(if matches!(prop, Proposition::Equal(..)) {
