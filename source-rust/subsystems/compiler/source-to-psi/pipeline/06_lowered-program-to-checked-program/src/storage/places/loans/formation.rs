@@ -322,7 +322,7 @@ impl<'a> Storage<'a> {
     /// (with pure scalar endpoint ops) and immediately narrowed by one subslice
     /// in the same block, with no other descriptor flow uses anywhere in the
     /// machine, return that subslice's `(start, end, position)`.
-    pub(super) fn immediate_exclusive_subslice(
+    pub(super) fn immediate_subslice(
         &self,
         place: PlaceId,
         at: DescriptorPosition,
@@ -408,7 +408,9 @@ impl<'a> Storage<'a> {
                     }
                     return Ok(Some((*start, *end, sub_pos)));
                 }
-                OperationKind::IntegerConstant { .. } | OperationKind::BooleanConstant { .. } => {
+                terminal_psi::integer_arithmetic_operations!()
+                | OperationKind::IntegerConstant { .. }
+                | OperationKind::BooleanConstant { .. } => {
                     continue;
                 }
                 _ => return Ok(None),

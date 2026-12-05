@@ -551,3 +551,51 @@ fn a_returned_window_is_a_complete_family_within_its_enclosing_backing() {
         Err("captured storage address has an erased element selector")
     );
 }
+
+#[test]
+fn a_byte_offset_in_a_word_array_is_not_an_element_index() {
+    use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
+    use terminal_psi::{ArrayExtent, StructuralTypeShape};
+
+    let word = structural_decl(
+        1,
+        StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(
+            IntegerType::new(IntegerSign::Unsigned, 16).unwrap(),
+        )),
+    );
+    let array = |id, length| {
+        structural_decl(
+            id,
+            StructuralTypeShape::FixedArray {
+                element: word.id,
+                length: ArrayExtent::Literal(length),
+            },
+        )
+    };
+    let backing = array(2, 4);
+    let pair = array(3, 2);
+    let types = [&word, &backing, &pair];
+    let at = (semantic_vocabulary::BlockId::new(1).unwrap(), 0);
+    let (start, end) = (ValueId::new(1).unwrap(), ValueId::new(2).unwrap());
+    let view = Projection::new(&[StructuralPathSegment::RepresentationView {
+        structural_type: pair.id,
+        stored_scalar: None,
+    }]);
+    let elements = Projection::window(start, end, at);
+    for (range, expected) in [
+        (elements.clone(), Some((start, end))),
+        (elements.with_window(start, end, (at.0, 1)), None),
+        (
+            Projection::new(&[]).with_presented_window(start, end, at, Some(pair.id)),
+            None,
+        ),
+    ] {
+        let projection = range.then(&view);
+        let offsets = projection
+            .captured_array_window(types.into_iter(), backing.id, |position| {
+                position.0 == at.0 && position.1 <= 1
+            })
+            .and_then(|window| window.element_offsets);
+        assert_eq!(offsets, expected);
+    }
+}
