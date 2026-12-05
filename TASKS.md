@@ -98,10 +98,9 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 1 samples: "not supported yet: type data with an erased field that is not a plain scalar while reading the record application … while reading the record applicati". Families: `erased_witness` 1.
 
 - **SAMPLE-SECTOR-UNCLAIMED-HEAD.** 261 failing samples. A session claimed this sector (unclaimed part 1: the larger half of the unclaimed groups, re-measured at `a6ad2d70`) on 2026-12-04. The split and gate report are in the project files under `samples-unclaimed/`. Groups whose family another sector already works (`named_const_callable_family`, `reference_recast_backing_footprint`, the `checked_asm_*` families) stay with that sector.
-  - 8 samples: "cannot prove the value of this cast is in the domain it adds". Families: `fixed_layout_bit_observation` 8.
   - 8 samples: "not supported yet: machine a named default has no complete storage predicate theory". Families: `foreign_retained_shared_borrow` 8.
   - 5 samples: "this value's type carries no domain and the local it initializes declares …: a type gains or loses a domain only through a cast that names the domain…". Families: `opaque_closed_carrier_exchange` 2, `probes/borrowed_ascii_array_param` 1, `probes/derived_content_partition` 1, `probes/derived_content_partition/repeated` 1.
   - 3 samples: "not supported yet: expression const". Families: `domain_carrier_identity` 2, `checked_asm_nominal_predicate` 1.
   - Run the remaining C-backed `foreign_retained_shared_borrow` programs with their matching-host fixture: `borrowed_slot_swap`, `persistent_restore`, `persistent_retention`, `raw_same_carrier_borrow` and `released_write`.
   - Resolve [which fields an issuer endorses](OWNER_QUESTIONS.md#issued-membership-after-field-write) for the direct writes in `released_write` and `live_write`. Verify that completion observes 37 before the released write stores 91, and that the earlier write identifies `buffer.value` and `pending`.
-  - 2 smaller-group samples from families above: `foreign_retained_shared_borrow` 1, `fixed_layout_bit_observation` 1.
+  - 1 smaller-group sample from the families above: `foreign_retained_shared_borrow` 1.
