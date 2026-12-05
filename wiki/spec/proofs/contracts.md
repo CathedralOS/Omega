@@ -14,15 +14,11 @@ the callee's `requires` under exact argument substitution before importing its
 `ensures`. Writing a condition does not prove it, and failed proof search never
 proves its negation.
 
-Ordinary calls also follow
-[local call summaries](../language/state_contracts.md#local-call-summaries): an
-exact checked call inside the same verification unit may expose extra facts
-proved from its body. Across verification units, every guarantee must appear in
-the published contract. A written `ensures` remains both an obligation and a
-minimum guarantee—local precision neither rewrites it nor strengthens an
-abstract requirement. Published operational and ownership information keeps its
-own rules. Under [entry inference](../language/state_contracts.md#private-entry-inference),
-a written `requires` is complete even on private helpers.
+Ordinary calls follow
+[explicit call contracts](../language/state_contracts.md#explicit-call-contracts):
+every machine's written `requires` and `ensures` are complete, whether public
+or private, within one file or across packages. Published operational and
+ownership information keeps its own rules.
 
 The [call-precondition rule](../language/machines.md#call-preconditions) also
 governs forming a mathematical result term, even when the caller ignores the

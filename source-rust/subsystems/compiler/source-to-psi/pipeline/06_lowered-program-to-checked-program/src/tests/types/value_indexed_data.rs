@@ -766,13 +766,19 @@ data Interval<const Bound: u64> [copy]
     case Empty;
     case Range(lo: u64, hi: u64);
 }
-machine touch_hi(span: @mutable Interval<32>) -> u64 requires span in Interval::Range {
+machine touch_hi(span: @mutable Interval<32>) -> u64
+requires span in Interval::Range
+ensures result <= 32
+{
     let saved: u64 = span.hi;
     span.hi = 0;
     span.hi = saved;
     span.hi - span.lo
 }
-machine read_hi(span: @mutable Interval<32>) -> u64 requires span in Interval::Range {
+machine read_hi(span: @mutable Interval<32>) -> u64
+requires span in Interval::Range
+ensures result <= 32
+{
     span.hi - span.lo
 }
 machine both(span: @mutable Interval<32>) -> u64 requires span in Interval::Range {

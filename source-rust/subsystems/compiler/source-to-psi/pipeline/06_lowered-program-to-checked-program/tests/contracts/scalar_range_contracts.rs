@@ -321,7 +321,9 @@ machine consume(span: Interval) -> u64 {
         Interval::Empty -> 0
     }
 }
-machine supply() -> Interval { Interval::Range { lo: 1, hi: 2 } }
+machine supply() -> Interval
+ensures result in Interval::Range, result.lo == 1, result.hi == 2
+{ Interval::Range { lo: 1, hi: 2 } }
 machine main() crashes? Trap {
     mutable span: Interval = supply();
     span.hi = 3;
@@ -334,16 +336,10 @@ machine main() crashes? Trap {
     machine bad() crashes Trap { crash Trap; }
 }
 "#;
-    Program::of(positive_call_result)
-        .judged(|elab| {
-            elab.local_results = elab.module.machines.iter().map(|m| m.id).collect();
-        })
-        .accepted();
+    Program::of(positive_call_result).judged(|_| {}).accepted();
 
     let negative_call_result = positive_call_result.replace("span.hi = 3;", "span.hi = 9;");
-    let verdict = Program::of(&negative_call_result).judged(|elab| {
-        elab.local_results = elab.module.machines.iter().map(|m| m.id).collect();
-    });
+    let verdict = Program::of(&negative_call_result).judged(|_| {});
     let Verdict::Rejected(rejection) = verdict else {
         panic!(
             "expected rejection for sum payload write violating default domain, got {verdict:?}"

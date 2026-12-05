@@ -275,12 +275,11 @@ Enclosing static generic bindings stay in lexical scope, with resolution and
 specialization tracking their exact identities and creating no implicit runtime
 environment. Nested contracts may reference that static context and their own
 parameters, never another invocation's locals or live facts by lexical ancestry.
-[Private entry inference](state_contracts.md#private-entry-inference) may infer
-conditions for a private helper only when it omits `requires`, and every call
-must prove them; an authored `requires` stays complete even if all visible
-callers establish stronger facts. Exact checked calls may use
-[local summaries](state_contracts.md#local-call-summaries) within the fixed
-verification unit through argument substitution, never implicit runtime capture.
+Every nested helper is checked against its own written contract under
+[explicit call contracts](state_contracts.md#explicit-call-contracts): callers
+prove its written `requires` and import only its written `ensures` and
+`crashes` / `crashes?` clauses through argument substitution, never implicit
+runtime capture or body-derived summaries.
 
 An ordinary call resumes its continuation on normal return. A call in a terminal
 `transition` arm forwards its normal result directly as the current invocation's

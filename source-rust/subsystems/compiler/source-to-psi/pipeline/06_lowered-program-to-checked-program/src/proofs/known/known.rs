@@ -20,9 +20,7 @@ use std::sync::{Arc, OnceLock};
 pub(crate) use value_rows::{ValueFamily, ValueRows};
 
 use arena::IdTable;
-use proof_admission::{
-    ProofNode, ProofRule, check_value_equality_denotation, check_value_equality_substitution,
-};
+use proof_admission::{ProofNode, ProofRule, check_value_equality_denotation};
 use semantic_vocabulary::{
     IntegerMathTerm, Proposition, PropositionContext, ScalarApplicationId, ScalarTerm, ScalarType,
     ValueId,
@@ -654,34 +652,6 @@ impl<'source> Known<'source> {
         Self::finish(context, facts, assumption_count, conjuncts, values, branch)
     }
 
-    /// The machine arena has already split conjunctions in declaration order.
-    pub(crate) fn from_leaves(
-        context: &PropositionContext,
-        assumptions: Vec<Proposition>,
-        axioms: Vec<Proposition>,
-        values: &dyn ProofValues,
-    ) -> Self {
-        let assumption_count = assumptions.len();
-        let mut facts = Vec::with_capacity(assumption_count + axioms.len());
-        for (index, proposition) in assumptions.into_iter().enumerate() {
-            facts.push(Fact {
-                proposition: Cow::Owned(proposition),
-                origin: Origin::Assumption(index),
-                cached_proof: Arc::new(OnceLock::new()),
-                axiom: None,
-            });
-        }
-        for (index, proposition) in axioms.into_iter().enumerate() {
-            facts.push(Fact {
-                proposition: Cow::Owned(proposition),
-                origin: Origin::SemanticAxiom(index),
-                cached_proof: Arc::new(OnceLock::new()),
-                axiom: Some(index),
-            });
-        }
-        Self::finish(context, facts, assumption_count, Vec::new(), values, None)
-    }
-
     fn finish(
         context: &PropositionContext,
         mut facts: Vec<Fact<'source>>,
@@ -1247,82 +1217,6 @@ impl<'source> Known<'source> {
         *defined.get_mut(id)? = Some(self.equations.len());
         self.equations.push(fact);
         Some(id)
-    }
-
-    /// Use the proof kernel's expansion budget for a shared computation
-    /// graph. If it cannot be expanded, keep the original checked value.
-    pub(crate) fn expand_value(
-        &self,
-        context: &PropositionContext,
-        value: ValueId,
-        scalar_type: ScalarType,
-        transport: &mut TransportInputs,
-    ) -> ScalarTerm {
-        let actual = ScalarTerm::value(value, scalar_type);
-        if self.definitions.get(value).is_none_or(Option::is_none) {
-            return actual;
-        }
-        let identity = Proposition::Equal(actual.clone(), actual.clone());
-        Self::transport_inputs(
-            &self.facts,
-            &self.equations,
-            &identity,
-            &self.definitions,
-            transport,
-        );
-        match check_value_equality_substitution(
-            context,
-            &identity,
-            transport
-                .selected
-                .iter()
-                .map(|&index| self.facts[self.equations[index]].proposition()),
-        ) {
-            Ok(mut substituted) => {
-                if let Proposition::Equal(definition, _) = &mut substituted {
-                    std::mem::replace(definition, ScalarTerm::Boolean(false))
-                } else {
-                    actual
-                }
-            }
-            _ => actual,
-        }
-    }
-
-    /// Compare a read and the contents it denotes at this program point.
-    pub(crate) fn same_denotation(
-        &self,
-        context: &PropositionContext,
-        left: ScalarTerm,
-        right: ScalarTerm,
-        transport: &mut TransportInputs,
-    ) -> bool {
-        if left == right {
-            return true;
-        }
-        let equality = Proposition::Equal(left, right);
-        Self::transport_inputs(
-            &self.facts,
-            &self.equations,
-            &equality,
-            &self.definitions,
-            transport,
-        );
-        match check_value_equality_denotation(
-            context,
-            &equality,
-            transport
-                .selected
-                .iter()
-                .map(|&index| self.facts[self.equations[index]].proposition()),
-        ) {
-            Ok(ref prop) => match prop {
-                Proposition::Equal(left, right) => left == right,
-                Proposition::Truth => true,
-                _ => false,
-            },
-            _ => false,
-        }
     }
 
     /// Cite the first definition of each value or application the predicate

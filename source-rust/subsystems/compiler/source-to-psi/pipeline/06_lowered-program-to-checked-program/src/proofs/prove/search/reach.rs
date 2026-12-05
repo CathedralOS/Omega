@@ -54,23 +54,6 @@ impl Prover<'_> {
         self.any_beyond_rules(pending, &exposed, unreached)
     }
 
-    /// `beyond_rules` for one value: whether its interval is one the rules
-    /// do not reach.
-    pub(crate) fn value_beyond_rules(&mut self, value: ValueId, unreached: &[ValueId]) -> bool {
-        self.any_beyond_rules(vec![value], &[value], unreached)
-    }
-
-    /// `beyond_rules` for one crossing value when `exposed` lists every value
-    /// crossing the same boundary.
-    pub(crate) fn crossing_beyond_rules(
-        &mut self,
-        value: ValueId,
-        exposed: &[ValueId],
-        unreached: &[ValueId],
-    ) -> bool {
-        self.any_beyond_rules(vec![value], exposed, unreached)
-    }
-
     /// Whether the prover already derives a single exact literal for `value`
     /// (`lower == upper`). Once an operation's result lands on a concrete
     /// literal, there is no interval-approximation loss on that value.

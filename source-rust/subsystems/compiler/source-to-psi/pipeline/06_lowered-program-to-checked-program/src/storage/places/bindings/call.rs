@@ -1,5 +1,5 @@
 use super::super::*;
-use super::call_observations::canonical_segment;
+use super::canonical_segment;
 
 /// See `Storage::at_call`.
 pub(crate) struct AtCall<'s, 'a> {
@@ -262,40 +262,6 @@ impl<'a> AtCall<'_, 'a> {
             ))
     }
 
-    pub(crate) fn observations(&mut self) -> CallObservations<'_, 'a> {
-        let mut readable = Vec::new();
-        for (position, formal) in self.callee_formals.iter().enumerate() {
-            let Ok(actual) = self.readable_actual(formal) else {
-                continue;
-            };
-            let mut place = actual.clone();
-            for _ in 0..=self.storage.lowered.structural_places.len() {
-                let source = self.transfer_source(&place);
-                readable.push((place, position));
-                let Some(source) = source else {
-                    break;
-                };
-                place = source;
-            }
-        }
-        readable.sort_unstable();
-        CallObservations {
-            storage: self.storage,
-            references: self.references,
-            tables: self.tables,
-            callee_formals: self.callee_formals,
-            block: self.block,
-            up_to: self.up_to,
-            concerns: self.concerns,
-            readable,
-            places: &self.places,
-            extents: None,
-            contents: BTreeMap::new(),
-            projections: None,
-            terms: Vec::new(),
-        }
-    }
-
     /// Trace the whole value at a root through copies and incoming edges
     /// to the input or operation that established it.
     pub(in crate::storage::places) fn reaching_whole_root(
@@ -366,39 +332,6 @@ impl<'a> AtCall<'_, 'a> {
         Ok(self
             .storage
             .entry_read(self.tables, &source, path, ty, contents))
-    }
-
-    /// Find the source named by the operation that established this actual.
-    /// This only nominates a formal path. Its current contents are still
-    /// checked at the actual, so copies do not carry facts across overwrites.
-    pub(in crate::storage::places) fn transfer_source(&self, place: &Lineage) -> Option<Lineage> {
-        let storage = self.storage;
-        let StructuralPlaceKind::OperationResult { producer, .. } =
-            storage.root_kind(place.root, self.concerns).ok()?
-        else {
-            return None;
-        };
-        let point = storage
-            .graph
-            .locate(ProgramPoint::AfterOperation(producer))
-            .ok()?;
-        let start = storage
-            .log
-            .partition_point(|row| (row.block, row.position) < point);
-        storage.log[start..]
-            .iter()
-            .take_while(|row| (row.block, row.position) == point)
-            .find_map(|row| {
-                if row.backing.place.root != place.root || !row.backing.place.segments.is_empty() {
-                    return None;
-                }
-                let Stored::Moved(source) = &row.stored else {
-                    return None;
-                };
-                let mut source = source.clone();
-                source.segments.extend_from_slice(&place.segments);
-                (source != *place).then_some(source)
-            })
     }
 
     pub(in crate::storage::places) fn held_at<'p>(

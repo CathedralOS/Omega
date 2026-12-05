@@ -410,7 +410,7 @@ fn a_subject_with_no_judgments_cannot_be_accepted() {
 #[test]
 fn a_subject_without_entries_checks_every_machine_without_picking_one_as_entry() {
     let result = judged(
-        "machine helper(value: u32) -> u32 { value - 1 }\n\
+        "machine helper(value: u32) -> u32 requires value >= 1 { value - 1 }\n\
          machine caller() -> u32 { helper(1) }\n",
         false,
     );
@@ -420,9 +420,6 @@ fn a_subject_without_entries_checks_every_machine_without_picking_one_as_entry()
     let elaboration = &accepted.elaboration;
     assert_eq!(elaboration.module.entry, None);
     assert_eq!(elaboration.module.machines.len(), 2);
-    // Machine 1 is an ordinary private helper. Making it an invented entry
-    // would forbid the closed-subject input inference this body needs.
-    assert!(elaboration.private_inputs.contains(&id(1)));
 }
 
 #[test]

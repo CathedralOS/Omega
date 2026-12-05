@@ -315,32 +315,6 @@ machine build_entry(flag: bool) -> Attempt {
     assert!(rejected.starts_with("rejected"), "{rejected}");
 }
 
-/// Private helper structural return summaries with multiple field bounds
-/// publish in canonical conjunction order and pass seal + wire validation.
-#[test]
-fn structural_return_summary_conjunctions_publish_in_canonical_order() {
-    let program = |limit: u64| {
-        format!(
-            r#"
-data Triple {{ a: u64; b: u64; c: u64; }}
-machine make_triple(x: u64, y: u64, z: u64) -> Triple
-requires x <= 10u64, y <= 20u64, z <= 30u64
-{{ Triple {{ a: x, b: y, c: z }} }}
-machine consume(total: u64) -> u64 requires total <= {limit}u64 {{ total }}
-machine build_entry(x: u64, y: u64, z: u64) -> u64
-requires x <= 10u64, y <= 20u64, z <= 30u64
-{{
-    let t: Triple = make_triple(x, y, z);
-    consume(t.a + t.b + t.c)
-}}
-"#
-        )
-    };
-    assert_eq!(verdict_with_wire(&program(60)), "accepted");
-    let rejected = verdict_with_wire(&program(59));
-    assert!(rejected.starts_with("rejected"), "{rejected}");
-}
-
 /// Moving a linear element through a `@mutable` alias formed with a proved
 /// runtime index restores its exact slot when refilled through the same index
 /// and rejects when refilled at a different slot.

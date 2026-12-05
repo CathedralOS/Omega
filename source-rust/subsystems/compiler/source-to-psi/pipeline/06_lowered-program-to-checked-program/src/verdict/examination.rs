@@ -255,7 +255,7 @@ pub(super) fn conclude(
     let Examined {
         mut elaboration,
         opaque_storage,
-        mut discharged,
+        discharged,
         affine_unestablished,
     } = examined;
     let mut unsupported = Unsupported::default();
@@ -729,37 +729,6 @@ pub(super) fn conclude(
                 reason,
             )
         })?;
-    if elaboration.module.identities.invocation_scope().is_some() {
-        let inferred = std::mem::take(&mut discharged.inferred_results);
-        let results =
-            crate::result_summaries::checked_results(inferred, &elaboration, &discharged)?;
-        elaboration
-            .module
-            .identities
-            .retain_checked_private_results(results)
-            .map_err(|detail| {
-                refusal(
-                    RefusalReason::ForeignIdentity,
-                    MachineId::new(1).expect("one is nonzero"),
-                    Construct::Machine,
-                    detail,
-                )
-            })?;
-        let inferred = std::mem::take(&mut discharged.inferred_calls);
-        let receipts = inferred.checked(&elaboration, &discharged)?;
-        elaboration
-            .module
-            .identities
-            .retain_checked_private_inputs(receipts)
-            .map_err(|detail| {
-                refusal(
-                    RefusalReason::ForeignIdentity,
-                    MachineId::new(1).expect("one is nonzero"),
-                    Construct::Machine,
-                    detail,
-                )
-            })?;
-    }
     Ok(RouteVerdict::Accepted(Box::new(AcceptedClosure {
         elaboration,
         discharge: discharged,

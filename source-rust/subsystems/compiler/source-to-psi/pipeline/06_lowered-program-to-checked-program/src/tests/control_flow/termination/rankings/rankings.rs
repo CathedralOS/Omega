@@ -622,29 +622,28 @@ machine entry() -> u32 {{
         );
         crate::tests::boundary_calls::compilation_results_of(&typed_with_ranking_catalog(&source))
     };
-    for requires in ["", "requires index < Count"] {
-        let results = run("index < Count", requires);
-        assert!(
-            !results.is_empty()
-                && results
-                    .iter()
-                    .all(|result| matches!(result, Ok(RouteVerdict::Accepted(_)))),
-            "`{requires}`: {:?}",
-            observed_verdicts(&results)
-        );
-        // One step past the extent: the read and the descent both lose
-        // their proof, so the program is refused.
-        let past = run("index <= Count", &requires.replace('<', "<="));
-        assert!(
-            past.iter().any(|result| matches!(result,
-                Ok(RouteVerdict::Rejected { unproved, .. }) if unproved.iter().any(|row|
-                    matches!(row.kind, ObligationKind::CollectionRequirement { .. })
-                )
-            )),
-            "`{requires}` one past the extent: {:?}",
-            observed_verdicts(&past)
-        );
-    }
+    let requires = "requires index < Count";
+    let results = run("index < Count", requires);
+    assert!(
+        !results.is_empty()
+            && results
+                .iter()
+                .all(|result| matches!(result, Ok(RouteVerdict::Accepted(_)))),
+        "`{requires}`: {:?}",
+        observed_verdicts(&results)
+    );
+    // One step past the extent: the read and the descent both lose
+    // their proof, so the program is refused.
+    let past = run("index <= Count", &requires.replace('<', "<="));
+    assert!(
+        past.iter().any(|result| matches!(result,
+            Ok(RouteVerdict::Rejected { unproved, .. }) if unproved.iter().any(|row|
+                matches!(row.kind, ObligationKind::CollectionRequirement { .. })
+            )
+        )),
+        "`{requires}` one past the extent: {:?}",
+        observed_verdicts(&past)
+    );
 }
 
 #[test]
@@ -667,6 +666,7 @@ machine amplitude<const Count: u64>(weights: @[u32; Count]) -> u32 {{
         }}
     }}
     machine step(weights: @[u32; Count], index: u64, total: u32) -> u32
+    requires {guard}
     terminates by index -> |nat|::Nat::IncreasingTo(Count) {{
         let next: u32 = weights[index];
         transition {{ _ -> walk(weights, index + 1, next) }}

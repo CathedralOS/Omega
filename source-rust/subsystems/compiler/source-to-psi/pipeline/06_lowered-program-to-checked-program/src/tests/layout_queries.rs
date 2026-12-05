@@ -554,30 +554,65 @@ fn exact_arithmetic_keeps_the_selected_layout_as_a_target_prerequisite() {
 
 #[test]
 fn record_geometry_carries_layout_values_through_copies_calls_and_arrivals() {
-    let source =
-        include_str!("../../../../../../../../samples/spec/layouts/record_geometry/main.omg");
-    let typed = super::boundary_calls::typed(source);
-    let typed = crate::preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
-    let result = super::entryless::judged_typed_result(typed.trees(), false).unwrap();
-    assert!(matches!(result, RouteVerdict::Accepted(_)), "{result:?}");
+    let source = r#"
+data Row { tag: u8; count: u64; }
+data Geometry { bytes: u64; alignment: u64; }
+
+machine identity(value: u64) -> u64 ensures result == value { value }
+machine row_bytes() -> u64 ensures result == size_of::<Row>() { size_of::<Row>() }
+machine choose_bytes(large: bool) -> u64
+ensures result == size_of::<Row>() || result == 8u64
+{
+    transition large {
+        true -> selected(),
+        _ -> small()
+    }
+    machine selected() -> u64 ensures result == size_of::<Row>() { size_of::<Row>() }
+    machine small() -> u64 ensures result == 8u64 { 8u64 }
 }
 
-/// The guard bounds `bytes`, a read the layout application defines, and the
-/// callee's inferred input cites that bound. A supplied `bytes == size_of`
-/// beside the read's own definition must not stop the guard's sum from
-/// being restated over the values the bound search follows.
-#[test]
-fn a_guard_over_a_layout_read_bounds_it_at_the_call_the_guard_selects() {
-    let sample =
-        include_str!("../../../../../../../../samples/spec/layouts/record_geometry/main.omg");
-    let start = sample.find("    transition extent == 24").unwrap();
-    let end = start + sample[start..].find(" {\n        true -> finish").unwrap();
-    let source = format!(
-        "{}    transition extent == 24{}",
-        &sample[..start],
-        &sample[end..]
-    );
-    let typed = super::boundary_calls::typed(&source);
+machine main() crashes? Trap {
+    let bytes: u64 = size_of::<Row>();
+    let alignment: u64 = align_of::<Row>();
+    let extent: u64 = bytes + alignment;
+    mutable geometry: Geometry = Geometry { bytes: bytes, alignment: alignment };
+    let saved: u64 = geometry.bytes;
+    geometry.bytes = 0;
+    let detached_extent: u64 = saved + alignment;
+    let forwarded_extent: u64 = identity(bytes) + alignment;
+    let returned_extent: u64 = row_bytes() + alignment;
+    let cast_extent: u64 = (bytes as u64) + alignment;
+    let selected: u64 = match bytes == 16 { true -> bytes, _ -> 8u64 };
+    let selected_extent: u64 = selected + alignment;
+    let copied: Geometry = Geometry { bytes: bytes, alignment: alignment };
+    let forwarded: Geometry = copied;
+    let field_extent: u64 = forwarded.bytes + forwarded.alignment;
+    let pages: [u64; 2] = [bytes, alignment];
+    let array_extent: u64 = pages[0] + pages[1];
+    let double_extent: u64 = bytes * 2;
+    let chosen_extent: u64 = choose_bytes(true) + alignment;
+    transition extent == 24 && detached_extent == 24
+        && forwarded_extent == 24 && returned_extent == 24
+        && cast_extent == 24 && selected_extent == 24
+        && field_extent == 24 && array_extent == 24 && double_extent == 32
+        && chosen_extent == 24 {
+        true -> finish(bytes, alignment),
+        _ -> bad()
+    }
+    machine finish(bytes: u64, alignment: u64)
+    requires bytes == size_of::<Row>() && alignment == align_of::<Row>()
+    crashes? Trap {
+        let padding_extent: u64 = bytes - alignment;
+        transition padding_extent == 8 {
+            true -> done(),
+            _ -> bad()
+        }
+    }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    let typed = super::boundary_calls::typed(source);
     let typed = crate::preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
     let result = super::entryless::judged_typed_result(typed.trees(), false).unwrap();
     assert!(matches!(result, RouteVerdict::Accepted(_)), "{result:?}");
@@ -789,142 +824,6 @@ fn view_location_alignment_bounds_support_arithmetic_and_fresh_slice_views() {
         ),
     ] {
         let typed = super::boundary_calls::typed(invalid);
-        let prepared = crate::preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
-        let verdict = super::entryless::judged_typed_result(prepared.trees(), false).unwrap();
-        assert!(
-            matches!(&verdict, RouteVerdict::Rejected { unproved, .. } if !unproved.is_empty()),
-            "{name} must reject: {verdict:?}"
-        );
-    }
-}
-
-#[test]
-fn layout_arithmetic_summaries_carry_through_private_calls_and_states() {
-    use bignum::BigInt;
-    use terminal_psi::{LayoutMeasurement, ScalarApplication, ScalarRangeObservation};
-
-    let source = r#"
-        data Row { tag: u8; word: u64; }
-        machine produce() -> u64 {
-            let s: u64 = size_of::<Row>();
-            let a: u64 = align_of::<Row>();
-            s + a
-        }
-        machine caller() -> u64 {
-            let total: u64 = produce();
-            transition true {
-                true -> step(total),
-                _ -> step(total)
-            }
-            machine step(forwarded: u64) -> u64 {
-                forwarded - 24u64
-            }
-        }
-    "#;
-    let typed = super::boundary_calls::typed(source);
-    let prepared = crate::preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
-    let verdict = super::entryless::judged_typed_result(prepared.trees(), false).unwrap();
-    let RouteVerdict::Accepted(closure) = verdict else {
-        panic!("expected portable acceptance with target range prerequisites: {verdict:?}");
-    };
-    let module = &closure.elaboration.module;
-    let conditions = &module.scalars.scalar_applications.conditions;
-    assert!(
-        !conditions.ranges().is_empty(),
-        "expected retained target range prerequisites for layout arithmetic across call and state boundaries"
-    );
-    let eval_with = |row_size: u64| -> Vec<(BigInt, BigInt)> {
-        conditions
-            .ranges()
-            .iter()
-            .map(|range| {
-                numerics::integer_bounds::evaluate(
-                    conditions.steps(range).unwrap(),
-                    &mut |observation| match observation {
-                        ScalarRangeObservation::Literal(value) => Ok(value.clone()),
-                        ScalarRangeObservation::Application(app) => {
-                            let Some(ScalarApplication::LayoutObservation { measurement, .. }) =
-                                module.scalars.scalar_applications.declaration(*app)
-                            else {
-                                return Err("unexpected application".to_owned());
-                            };
-                            let val = match measurement {
-                                LayoutMeasurement::Size => row_size,
-                                LayoutMeasurement::Alignment => 8,
-                            };
-                            Ok(BigInt::from_u64(val))
-                        }
-                        _ => Err("unexpected observation".to_owned()),
-                    },
-                )
-                .unwrap()
-            })
-            .collect()
-    };
-    // Positive twin: Row size 16 + align 8 = 24, so forwarded - 24 evaluates to [0, 0].
-    let positive_bounds = eval_with(16);
-    assert!(
-        positive_bounds
-            .iter()
-            .any(|(lo, hi)| *lo == BigInt::from_u64(0) && *hi == BigInt::from_u64(0)),
-        "expected exact 0 subtraction bound under size 16, got {positive_bounds:?}"
-    );
-    // Negative twin: Row size 8 + align 8 = 16, so forwarded - 24 underflows to [-8, -8].
-    let negative_bounds = eval_with(8);
-    assert!(
-        negative_bounds
-            .iter()
-            .any(|(lo, hi)| *lo == BigInt::from_i64(-8) && *hi == BigInt::from_i64(-8)),
-        "expected [-8, -8] underflow bound under size 8, got {negative_bounds:?}"
-    );
-}
-
-#[test]
-fn private_borrowed_alignment_summaries_carry_through_calls_and_parameters() {
-    let valid_call_result = r#"
-        machine observe(value: @u64) -> u64 {
-            align_of(value)
-        }
-        machine caller() -> u64 {
-            let cell: u64 = 41u64;
-            let alignment: u64 = observe(@cell);
-            alignment - 8u64
-        }
-    "#;
-    let valid_parameter = r#"
-        machine slack_of(value: @u64) -> u64 {
-            let alignment: u64 = align_of(value);
-            alignment - 8u64
-        }
-        machine caller() -> u64 {
-            let cell: u64 = 41u64;
-            slack_of(@cell)
-        }
-    "#;
-    for (name, source) in [
-        ("private call result alignment", valid_call_result),
-        ("private parameter alignment", valid_parameter),
-    ] {
-        let typed = super::boundary_calls::typed(source);
-        let prepared = crate::preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
-        let verdict = super::entryless::judged_typed_result(prepared.trees(), false).unwrap();
-        assert!(
-            matches!(verdict, RouteVerdict::Accepted(_)),
-            "{name} should accept: {verdict:?}"
-        );
-    }
-
-    let invalid_call_result = valid_call_result
-        .replace("@u64", "@u32")
-        .replace("cell: u64 = 41u64", "cell: u32 = 41u32");
-    let invalid_parameter = valid_parameter
-        .replace("@u64", "@u32")
-        .replace("cell: u64 = 41u64", "cell: u32 = 41u32");
-    for (name, source) in [
-        ("invalid call result alignment", invalid_call_result),
-        ("invalid parameter alignment", invalid_parameter),
-    ] {
-        let typed = super::boundary_calls::typed(&source);
         let prepared = crate::preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
         let verdict = super::entryless::judged_typed_result(prepared.trees(), false).unwrap();
         assert!(

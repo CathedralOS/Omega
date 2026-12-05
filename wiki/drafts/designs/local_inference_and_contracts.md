@@ -6,7 +6,7 @@ publish. A written precondition binds the implementation; inference must never
 tighten it to make an unsafe body pass.
 
 Named decisions: `callee-result-body-summary` and `nested-helper-caller-facts`.
-Rules live in [invocation contracts](../../spec/language/state_contracts.md#local-call-summaries).
+Rules live in [explicit call contracts](../../spec/language/state_contracts.md#explicit-call-contracts).
 Implementation and migration belong to **NESTED-MACHINE-UNIFICATION** in
 [TASKS.md](../../../TASKS.md), with the [lowered checker](check_on_lowered_form.md)
 enforcing the same policy. This note claims no implementation, migration, or

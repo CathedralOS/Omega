@@ -122,14 +122,11 @@ govern block entry and exit:
 The enclosing checked control point proves initial entry obligations. Lexical
 nesting imports neither unproved parent predicates nor stale facts. Instruction
 requirements generate proof goals; writing an instruction never establishes its
-own premises. Flow facts and private contract inference can discharge those
-goals without repeated annotations, provided every incoming edge justifies each
-inferred requirement. Public contracts never strengthen from a body. Under the
-[ordinary entry-inference rule](state_contracts.md#private-entry-inference), an
-authored private `requires` is complete: omitted private requirements may be
-inferred, while written ones never silently gain conditions. An instruction
-unsafe for any input allowed by the written contract rejects rather than
-rewriting that contract from incoming facts.
+own premises. Flow facts inside the same body can discharge those goals, while
+every machine's written `requires` is complete under
+[explicit call contracts](state_contracts.md#explicit-call-contracts). An
+instruction unsafe for any input allowed by the written contract rejects rather
+than inferring extra conditions from callers.
 
 Block propositions observe symbolic assembly state, emitting no instructions and
 granting no runtime access. A modeled memory proposition like `[eax] == 1` is a

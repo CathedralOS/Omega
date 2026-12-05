@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use semantic_vocabulary::{MachineId, Proposition};
+use semantic_vocabulary::MachineId;
 use terminal_check_tables::{Checked, Construct, Refusal, RefusalReason};
 use terminal_psi::TerminalModule;
 
@@ -12,19 +12,10 @@ use super::clause_applications;
 
 /// An explicit formation entrance may search; replay itself must not. The
 /// exclusive borrow prevents callers from editing declarations while this
-/// scope is live. Replay mutates checking scratch only. Normal inference
-/// uses the two private publishers that form a proposed contract before
-/// changing it; no admission token is persisted.
+/// scope is live. Replay mutates checking scratch only.
 pub struct ReplayScope<'a> {
-    pub(crate) changed_contracts: arena::IdSet<MachineId>,
-    callers: arena::IdTable<MachineId, Vec<MachineId>>,
-    pub(crate) private_call_sites: Option<std::sync::Arc<crate::entry_inputs::CallSites>>,
     structures: Option<crate::MachineStructures>,
-    reusable_analyses: Option<terminal_semantics::ReusableModuleAnalyses>,
-    invalidated_analyses: Vec<usize>,
     elaboration: &'a mut terminal_check_tables::program::Elaboration,
-    pub(crate) inferred_calls: crate::entry_inputs::InferredCalls,
-    pub(crate) inferred_results: Vec<(MachineId, u32, terminal_psi::ContractClause)>,
 }
 
 fn denied_domain_cast(
@@ -77,7 +68,6 @@ pub fn prepare_replay<'source>(
     activity: &mut crate::ProofSearchActivity,
 ) -> Checked<ReplayScope<'source>> {
     crate::nominal_calls::validate(elaboration)?;
-    crate::calls::content_summaries::infer(elaboration)?;
     crate::theorems::validate_parameters(&elaboration.module)?;
     crate::theorems::finalize_citations(&mut elaboration.module, activity)?;
     crate::theorems::check_evidence_field_citations(
@@ -394,37 +384,25 @@ pub fn prepare_replay<'source>(
     } else {
         tables.map(form)
     };
-    let mut callers = tables.map(|_, _| Vec::new());
     for (id, machine) in tables.iter() {
         for invocation in machine.invocations.values() {
             if let terminal_check_tables::edges::Callee::Declared(
                 semantic_vocabulary::TargetMachineCallable::Machine(callee),
             ) = invocation.callee
+                && tables.get(callee).is_none()
             {
-                let row = callers.get_mut(callee).ok_or_else(|| {
-                    crate::refusal(
-                        RefusalReason::ForeignIdentity,
-                        id,
-                        Construct::Machine,
-                        "a call names a machine past the module",
-                    )
-                })?;
-                if row.last() != Some(&id) {
-                    row.push(id);
-                }
+                return Err(crate::refusal(
+                    RefusalReason::ForeignIdentity,
+                    id,
+                    Construct::Machine,
+                    "a call names a machine past the module",
+                ));
             }
         }
     }
     Ok(ReplayScope {
-        private_call_sites: None,
-        callers,
-        changed_contracts: arena::IdSet::new(),
         structures: Some(structures),
-        reusable_analyses: None,
-        invalidated_analyses: Vec::new(),
         elaboration,
-        inferred_calls: Default::default(),
-        inferred_results: Vec::new(),
     })
 }
 
@@ -433,7 +411,6 @@ pub fn prepare_replay<'source>(
 /// while a view is borrowed.
 #[derive(Clone, Copy)]
 pub(crate) struct FormedModule<'a> {
-    pub(crate) private_call_sites: Option<&'a crate::entry_inputs::CallSites>,
     pub(crate) structures: Option<&'a crate::MachineStructures>,
     module: &'a TerminalModule,
     nominal_calls: &'a [terminal_psi::generic_calls::NominalCallType],
@@ -447,7 +424,6 @@ impl<'a> FormedModule<'a> {
         schemas: &'a [terminal_check_tables::contracts::StaticSchemaQuestion],
     ) -> Self {
         Self {
-            private_call_sites: None,
             structures: None,
             module,
             nominal_calls,
@@ -456,7 +432,7 @@ impl<'a> FormedModule<'a> {
     }
 
     pub(crate) fn analyses(self) -> crate::InferenceAnalyses<'a> {
-        ReplayScope::build_analyses(self.module, self.nominal_calls, None, &[])
+        ReplayScope::build_analyses(self.module, self.nominal_calls)
     }
 
     pub(crate) fn nominal_calls(self) -> &'a [terminal_psi::generic_calls::NominalCallType] {
@@ -469,20 +445,6 @@ impl<'a> FormedModule<'a> {
 }
 
 impl ReplayScope<'_> {
-    pub(crate) fn callers_of(&self, machine: MachineId) -> &[MachineId] {
-        self.callers.get(machine).map_or(&[], Vec::as_slice)
-    }
-
-    fn machine_slot(&self, id: MachineId) -> Option<usize> {
-        let machines = &self.elaboration.module.machines;
-        if let Ok(slot) = usize::try_from(id.get() - 1)
-            && machines.get(slot).is_some_and(|machine| machine.id == id)
-        {
-            return Some(slot);
-        }
-        machines.iter().position(|machine| machine.id == id)
-    }
-
     fn discard_contract_facts_for_machine(&mut self, id: MachineId) {
         if let Some(structures) = &mut self.structures
             && let Some(Ok(row)) = structures.get_mut(id)
@@ -490,216 +452,22 @@ impl ReplayScope<'_> {
             row.inputs.take();
             row.structure.join_plan.discard_checked();
         }
-        if self.reusable_analyses.is_some()
-            && let Some(slot) = self.machine_slot(id)
-        {
-            self.invalidated_analyses.push(slot);
-        }
-    }
-
-    pub(crate) fn take_reusable_analyses(
-        &mut self,
-    ) -> (
-        Option<terminal_semantics::ReusableModuleAnalyses>,
-        Vec<usize>,
-    ) {
-        let reusable = self.reusable_analyses.take();
-        let mut invalidated = std::mem::take(&mut self.invalidated_analyses);
-        invalidated.sort_unstable();
-        invalidated.dedup();
-        (reusable, invalidated)
-    }
-
-    pub(crate) fn put_reusable_analyses(
-        &mut self,
-        reusable: terminal_semantics::ReusableModuleAnalyses,
-    ) {
-        self.reusable_analyses = Some(reusable);
-    }
-
-    pub(crate) fn restore_reusable_analyses(
-        &mut self,
-        reusable: Option<terminal_semantics::ReusableModuleAnalyses>,
-        invalidated: Vec<usize>,
-    ) {
-        self.reusable_analyses = reusable;
-        self.invalidated_analyses.extend(invalidated);
     }
 
     pub(crate) fn build_analyses<'m>(
         module: &'m TerminalModule,
         nominal_calls: &'m [terminal_psi::generic_calls::NominalCallType],
-        reusable: Option<terminal_semantics::ReusableModuleAnalyses>,
-        invalidated: &[usize],
     ) -> crate::InferenceAnalyses<'m> {
-        match reusable {
-            Some(reusable) => {
-                terminal_semantics::ModuleAnalyses::from_reusable(module, reusable, invalidated)
-            }
-            None => terminal_semantics::ModuleAnalyses::new(module),
-        }
-        .map(|analyses| analyses.with_nominal_calls(nominal_calls))
+        terminal_semantics::ModuleAnalyses::new(module)
+            .map(|analyses| analyses.with_nominal_calls(nominal_calls))
     }
 
     pub(crate) fn source(&self) -> &terminal_check_tables::program::Elaboration {
         self.elaboration
     }
-    pub(crate) fn formed(&self) -> FormedModule<'_> {
-        FormedModule {
-            private_call_sites: self.private_call_sites.as_deref(),
-            structures: self.structures.as_ref(),
-            module: &self.elaboration.module,
-            nominal_calls: &self.elaboration.nominal_calls,
-            schemas: &self.elaboration.static_schemas,
-        }
-    }
 
-    pub(crate) fn infer_inputs(
-        &mut self,
-        unreached: &mut crate::Unreached,
-        inhabitation: &terminal_semantics::inhabitation::Inhabitation,
-        activity: &mut crate::ProofSearchActivity,
-    ) -> Checked<()> {
-        crate::entry_inputs::infer(self, unreached, inhabitation, activity)
-    }
-
-    pub(crate) fn infer_results(
-        &mut self,
-        unreached: &mut crate::Unreached,
-        inhabitation: &terminal_semantics::inhabitation::Inhabitation,
-        activity: &mut crate::ProofSearchActivity,
-    ) -> Checked<()> {
-        crate::result_summaries::infer(self, unreached, inhabitation, activity, false)
-    }
-
-    pub(crate) fn infer_crash_routes(
-        &mut self,
-        unreached: &mut crate::Unreached,
-        inhabitation: &terminal_semantics::inhabitation::Inhabitation,
-        activity: &mut crate::ProofSearchActivity,
-    ) -> Checked<()> {
-        crate::crashes::infer(self, unreached, inhabitation, activity)
-    }
-
-    pub(crate) fn publish_crash_routes(
-        &mut self,
-        machine: MachineId,
-        narrowing: crate::crashes::Narrowing,
-        routes: Vec<terminal_psi::CrashRouteBucket>,
-        incoming: &crate::crashes::IncomingCalls,
-        activity: &mut crate::ProofSearchActivity,
-    ) -> Checked<()> {
-        // Crash route publication only updates `contract.crash_routes` and
-        // caller `crash_continuations`. None of `MachineProofInputs`,
-        // `JoinPlan`, or `ModuleAnalyses` depend on crash routes.
-        crate::crashes::publish(
-            self.elaboration,
-            machine,
-            narrowing,
-            routes,
-            incoming,
-            activity,
-        )
-    }
-
-    pub(crate) fn require(
-        &mut self,
-        callee: MachineId,
-        predicate: Proposition,
-        sites: &crate::entry_inputs::CallSites,
-        activity: &mut crate::ProofSearchActivity,
-    ) -> Checked<()> {
-        // Adding a callee `requires` clause only changes the callee's entry
-        // knowledge and any copied loop head that receives a new
-        // `ScalarBlockInvariant`. Ordinary callers only gain a `CallRequirement`
-        // obligation and keep their cached `MachineProofInputs` and `JoinPlan`.
-        let changed = crate::entry_inputs::require(
-            self.elaboration,
-            &mut self.inferred_calls,
-            &mut self.changed_contracts,
-            callee,
-            predicate,
-            sites,
-            activity,
-        )?;
-        for id in changed {
-            self.discard_contract_facts_for_machine(id);
-        }
-        Ok(())
-    }
-
-    pub(crate) fn summarize_batch(
-        &mut self,
-        proposals: Vec<crate::result_summaries::ResultProposal>,
-    ) -> Checked<()> {
-        if proposals.is_empty() {
-            return Ok(());
-        }
-        // This publisher also forms the complete replacement before use.
-        // A machine's new result summary is observed only by its callers
-        // (including itself if it is directly recursive). Deduplicate callers
-        // across the wave so shared callers are invalidated once.
-        let mut invalidated_callers: Vec<MachineId> = proposals
-            .iter()
-            .flat_map(|proposal| self.callers.get(proposal.machine).into_iter().flatten())
-            .copied()
-            .collect();
-        invalidated_callers.sort_unstable();
-        invalidated_callers.dedup();
-        for caller in invalidated_callers {
-            self.discard_contract_facts_for_machine(caller);
-        }
-        for proposal in proposals {
-            let machine = proposal.machine;
-            crate::result_summaries::publish(self.elaboration, proposal)?;
-            if self
-                .elaboration
-                .module
-                .identities
-                .invocation_scope()
-                .is_some()
-            {
-                let declaration =
-                    crate::terminal_machine(&self.elaboration.module.machines, machine, machine)?;
-                let (ordinal, added) = declaration
-                    .ensures
-                    .iter()
-                    .enumerate()
-                    .next_back()
-                    .ok_or_else(|| {
-                        crate::refusal(
-                            terminal_check_tables::RefusalReason::ForeignIdentity,
-                            machine,
-                            terminal_check_tables::Construct::Machine,
-                            "the checked result summary was not installed",
-                        )
-                    })?;
-                self.inferred_results.push((
-                    machine,
-                    crate::position(ordinal, machine)?,
-                    added.clone(),
-                ));
-            }
-        }
-        Ok(())
-    }
-
-    pub(crate) fn into_inferred(
-        self,
-    ) -> (
-        crate::entry_inputs::InferredCalls,
-        Vec<(MachineId, u32, terminal_psi::ContractClause)>,
-        Option<crate::MachineStructures>,
-        Option<terminal_semantics::ReusableModuleAnalyses>,
-        Vec<usize>,
-    ) {
-        (
-            self.inferred_calls,
-            self.inferred_results,
-            self.structures,
-            self.reusable_analyses,
-            self.invalidated_analyses,
-        )
+    pub(crate) fn into_structures(self) -> Option<crate::MachineStructures> {
+        self.structures
     }
 
     pub(crate) fn finalize_callable_refinements(
@@ -742,7 +510,6 @@ impl ReplayScope<'_> {
         self.structures = None;
         (
             FormedModule {
-                private_call_sites: None,
                 structures: None,
                 module: &self.elaboration.module,
                 nominal_calls: &self.elaboration.nominal_calls,

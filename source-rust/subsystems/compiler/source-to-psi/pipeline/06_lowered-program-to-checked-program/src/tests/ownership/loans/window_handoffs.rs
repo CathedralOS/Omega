@@ -24,7 +24,7 @@ machine walk(s: @mutable State) terminates? {{
         let length: u64 = look(@s.row[..]);
         transition s.y < 3 {{ true -> blocks? step(s), _ -> done(s) }}
     }}
-    machine step(s: @mutable State) terminates? {{
+    machine step(s: @mutable State) requires s.y < 3 terminates? {{
         s.y = s.y + 1;
         s.a = s.y;
         {restore}

@@ -1,7 +1,7 @@
 //! Shared module replays, machine structure and checked-machine preparation.
 
 use super::machine::{fill_contract_facts, form_body_facts};
-use super::{Discharged, Unreached, refusal, terminal_machine};
+use super::{Discharged, refusal, terminal_machine};
 use crate::ProofSearchActivity;
 use crate::control_flow::{graph::Graph, joins, rankings};
 use crate::obligations::{formation, minted};
@@ -219,40 +219,6 @@ impl PreparedMachine<'_, '_> {
             activity,
             self.references,
         )
-    }
-
-    /// A replay on a copy of the machine's tables needs the knowledge its
-    /// joins admit, not their verdicts. Returns the values the integer rules
-    /// do not reach in that copy (`Unreached`).
-    pub(crate) fn replay_joins(
-        &mut self,
-        tables: &mut MachineTables,
-        unreached: &Unreached,
-        activity: &mut ProofSearchActivity,
-    ) -> Checked<Vec<ValueId>> {
-        let beyond = unreached.values(self.lowered, tables);
-        if !self.join_plan.has_work()
-            && !self
-                .module
-                .proofs
-                .scalar_block_invariants
-                .iter()
-                .any(|row| row.machine == self.id)
-        {
-            return Ok(beyond);
-        }
-        self.check_joins(
-            tables,
-            None,
-            None,
-            &beyond,
-            equality::LawScope {
-                instances: &[],
-                identities: None,
-            },
-            activity,
-        )?;
-        Ok(beyond)
     }
 }
 

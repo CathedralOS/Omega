@@ -217,24 +217,28 @@ fn unsigned_unbounded_subtraction_negation_and_negative_conversions_require_proo
         "
         machine safe_sub(a: u, b: u) -> u
         requires b <= a
+        ensures result <= a
         {
             a - b
         }
 
         machine safe_neg_zero(x: u) -> u
         requires x == 0u
+        ensures result == 0u
         {
             -x
         }
 
         machine safe_to_u(x: i) -> u
-        requires x >= 0i
+        requires x >= 0i, x <= 10i
+        ensures result <= 10u
         {
             x as u
         }
 
         machine safe_narrow(x: i) -> i32
         requires x >= -10i, x <= 10i
+        ensures result >= -10i32, result <= 10i32
         {
             x as i32
         }
@@ -410,7 +414,10 @@ fn generic_specialization_preserves_unbounded_carriers() {
         machine build_entry() -> i32 {
             let a: i = identity::<i>(7i);
             let b: u = identity::<u>(2u);
-            (a + (b as i)) as i32
+            match a >= 0i && a <= 100i && b <= 100u {
+                true -> (a + (b as i)) as i32,
+                false -> 0i32
+            }
         }
         ",
         9,

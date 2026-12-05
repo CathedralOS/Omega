@@ -1990,6 +1990,7 @@ fn match_joined_exclusive_loan_ends_at_last_use() {
     let valid = r#"
 machine compute(counter: @mutable u64) -> u64
 requires $counter == 0
+ensures result == 0
 {
     $counter = $counter + 1;
     0
@@ -2016,6 +2017,7 @@ machine build_entry() -> bool {
     let conflicting = r#"
 machine compute(counter: @mutable u64) -> u64
 requires $counter == 0
+ensures result == 0
 {
     $counter = $counter + 1;
     0
@@ -2084,73 +2086,5 @@ machine build_entry(flag: bool) -> bool {
         matches!(&negative, RouteVerdict::Rejected { conflicts, .. }
             if conflicts.iter().any(|row| row.conflict == LoanConflict::ChangeWhileBorrowed)),
         "mutating backing while a match-joined child reference is still live must reject: {negative:?}"
-    );
-}
-
-#[test]
-fn private_helper_infers_facts_through_borrowed_scalar_formal() {
-    let valid = r#"
-machine compute(counter: @mutable u64) -> u64
-requires $counter == 0
-{
-    $counter = $counter + 1;
-    0
-}
-
-machine apply(chosen: @mutable [i64; 2], other: @mutable [i64; 2], visits: @mutable u64) -> i64 {
-    let selected: @mutable i64 = match chosen[compute(visits)] {
-        17 -> @mutable chosen[0],
-        _ -> @mutable other[0]
-    };
-    $selected = 41;
-    $selected
-}
-
-machine forward(chosen: @mutable [i64; 2], other: @mutable [i64; 2], visits: @mutable u64) -> i64 {
-    apply(chosen, other, visits)
-}
-
-machine build_entry() -> bool {
-    mutable chosen: [i64; 2] = [17, 5];
-    mutable other: [i64; 2] = [0, 8];
-    mutable visits: u64 = 0;
-    let written: i64 = forward(@mutable chosen, @mutable other, @mutable visits);
-    written == 41 && chosen[0] == 41 && visits == 1
-}
-"#;
-    let accepted = crate::tests::build_purpose::judge_build(valid).unwrap();
-    assert!(
-        matches!(accepted, RouteVerdict::Accepted(_)),
-        "private helpers forwarding a borrowed scalar must infer its caller value: {accepted:?}"
-    );
-
-    let invalid = r#"
-machine compute(counter: @mutable u64) -> u64
-requires $counter == 0
-{
-    $counter = $counter + 1;
-    0
-}
-
-machine apply(chosen: @mutable [i64; 2], other: @mutable [i64; 2], visits: @mutable u64) -> i64 {
-    let selected: @mutable i64 = match chosen[compute(visits)] {
-        17 -> @mutable chosen[0],
-        _ -> @mutable other[0]
-    };
-    $selected = 41;
-    $selected
-}
-
-machine build_entry() -> i64 {
-    mutable chosen: [i64; 2] = [17, 5];
-    mutable other: [i64; 2] = [0, 8];
-    mutable visits: u64 = 1;
-    apply(@mutable chosen, @mutable other, @mutable visits)
-}
-"#;
-    let negative = crate::tests::build_purpose::judge_build(invalid).unwrap();
-    assert!(
-        matches!(negative, RouteVerdict::Rejected { .. }),
-        "violated borrowed scalar precondition in private helper must reject: {negative:?}"
     );
 }

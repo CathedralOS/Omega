@@ -6,8 +6,8 @@ use crate::obligations::minted;
 use crate::storage::places;
 use arena::IdTable;
 use semantic_vocabulary::{
-    CanonicalStructuralPathSegment, IntegerMathTerm, InvocationSite, MachineId, ObligationId,
-    OperationId, PlaceId, Proposition, ScalarTerm, ScalarType, StructuralCaseId, ValueId,
+    CanonicalStructuralPathSegment, InvocationSite, MachineId, ObligationId, OperationId, PlaceId,
+    Proposition, ScalarTerm, ScalarType, StructuralCaseId, ValueId,
 };
 use terminal_check_tables::edges::{Actual, Destination};
 use terminal_check_tables::values::{Justification, KnowledgeRow};
@@ -219,7 +219,6 @@ impl Unbound {
 use terminal_semantics::substitution::clauses::substitute_sufficient_clause;
 pub(crate) use terminal_semantics::substitution::clauses::{
     CaseAnswer, ClauseBindings as Bindings, substitute_clause as substitute,
-    substitute_clause_term as bound,
 };
 
 /// A callee must prove every guarantee. A caller can use a guarantee as
@@ -888,80 +887,4 @@ pub(crate) fn operation_result(
             terminal_psi::OperationResult::Scalar(declaration) => Some(declaration.id),
             _ => None,
         })
-}
-
-/// `clause` with the result pseudo-value `result` replaced by `value`, in
-/// the comparison and connective forms a clause over scalars or mathematical
-/// integers has. Any other form is left as it is: it then still names the pseudo-value, which no
-/// knowledge row describes, so it is unproved and never wrongly accepted.
-pub(crate) fn returned_for_result(
-    clause: &Proposition,
-    result: ValueId,
-    value: ValueId,
-) -> Proposition {
-    let term = |term: &ScalarTerm| match term {
-        ScalarTerm::Value { id, scalar_type } if *id == result => {
-            ScalarTerm::value(value, *scalar_type)
-        }
-        other => other.clone(),
-    };
-    let parts = |parts: &[Proposition]| {
-        parts
-            .iter()
-            .map(|part| returned_for_result(part, result, value))
-            .collect()
-    };
-    // An embedded `result` is the returned value embedded: the embedding
-    // keeps the carrier, and the two have the same one.
-    fn mathematical(term: &IntegerMathTerm, result: ValueId, value: ValueId) -> IntegerMathTerm {
-        let mut returned = term.clone();
-        match &mut returned {
-            IntegerMathTerm::MathValue { value: id, .. } if *id == result => *id = value,
-            other => {
-                for operand in other.operands_mut() {
-                    *operand = mathematical(operand, result, value);
-                }
-            }
-        }
-        returned
-    }
-    let math = |term: &IntegerMathTerm| mathematical(term, result, value);
-    match clause {
-        Proposition::Equal(left, right) => Proposition::Equal(term(left), term(right)),
-        Proposition::LessThan(left, right) => Proposition::LessThan(term(left), term(right)),
-        Proposition::LessOrEqual(left, right) => Proposition::LessOrEqual(term(left), term(right)),
-        Proposition::IntegerMathEqual(left, right) => {
-            Proposition::IntegerMathEqual(math(left), math(right))
-        }
-        Proposition::IntegerMathLessThan(left, right) => {
-            Proposition::IntegerMathLessThan(math(left), math(right))
-        }
-        Proposition::IntegerMathLessOrEqual(left, right) => {
-            Proposition::IntegerMathLessOrEqual(math(left), math(right))
-        }
-        Proposition::ScalarIeeeFloatComparison {
-            kind,
-            format,
-            left,
-            right,
-        } => Proposition::ScalarIeeeFloatComparison {
-            kind: *kind,
-            format: *format,
-            left: term(left),
-            right: term(right),
-        },
-        Proposition::DeclarationIdentity(identity) if identity.is_float_meaning() => {
-            Proposition::DeclarationIdentity(identity.map_float_sources_or_invalid(term))
-        }
-        Proposition::Implication {
-            premise,
-            conclusion,
-        } => Proposition::Implication {
-            premise: Box::new(returned_for_result(premise, result, value)),
-            conclusion: Box::new(returned_for_result(conclusion, result, value)),
-        },
-        Proposition::Conjunction(conjuncts) => Proposition::Conjunction(parts(conjuncts)),
-        Proposition::Disjunction(disjuncts) => Proposition::Disjunction(parts(disjuncts)),
-        other => other.clone(),
-    }
 }
