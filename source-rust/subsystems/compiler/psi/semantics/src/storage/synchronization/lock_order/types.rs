@@ -502,6 +502,9 @@ pub struct LockOrderSummary {
     /// (e.g. `OwnedActivation::Step` or host service call); promotes to
     /// `unknown_while_holding` if invoked by a caller holding an exclusive lock.
     pub(in crate::storage::synchronization) opaque_boundary_call: Option<(MachineId, OperationId)>,
+    /// Whether this machine (or a callee/cleanup/callback) may crash or abort
+    /// without returning normally, which would leak any lock held by a caller.
+    pub(in crate::storage::synchronization) may_crash: bool,
 }
 
 impl LockOrderSummary {
@@ -517,14 +520,15 @@ impl LockOrderSummary {
     }
 
     /// Whether this summary has any synchronization, interrupt, divergence,
-    /// worker-preparation, or unknown-call effect that must not be downgraded
-    /// to an inert closed import.
+    /// crash, worker-preparation, or unknown-call effect that must not be
+    /// downgraded to an inert closed import.
     pub fn has_nontrivial_summary(&self) -> bool {
         self.has_lock_behavior()
             || self.enables_interrupts
             || self.unknown_call.is_some()
             || self.unknown_while_holding.is_some()
             || self.may_diverge
+            || self.may_crash
             || self.prepares_workers
             || self.nonformal_wait.is_some()
             || self.opaque_boundary_call.is_some()

@@ -355,6 +355,12 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         let mut unknown_call: Option<(MachineId, OperationId)> = None;
         let mut opaque_boundary_call: Option<(MachineId, OperationId)> = None;
         let mut callee_may_diverge = false;
+        let mut machine_may_crash = !machine.contract.crash_routes.is_empty()
+            || machine
+                .contract
+                .declared_crash_routes
+                .as_ref()
+                .is_some_and(|routes| !routes.is_empty());
         let mut callee_prepares_workers = false;
         let mut block_workers = vec![Vec::new(); block_count];
         let mut block_may_crash = vec![false; block_count];
@@ -393,7 +399,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             )
                         });
                     let held_before_call = !held.is_empty();
-                    let call_may_diverge = self.step_declared_call(
+                    let (call_may_diverge, call_may_crash) = self.step_declared_call(
                         machine,
                         op,
                         &call,
@@ -421,20 +427,22 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             }
                         }
                     }
-                    let callee_may_crash = declared_callee_may_crash(self.module, call.callee);
+                    let callee_may_crash =
+                        call_may_crash || declared_callee_may_crash(self.module, call.callee);
                     if callee_may_crash || call_may_diverge {
                         may_have_crashed = true;
                         block_may_crash[b_idx] = true;
                     }
-                    let local_callee_may_crash =
-                        matches!(call.callee, TargetMachineCallable::Machine(_))
-                            && callee_may_crash;
-                    if (local_callee_may_crash || call_may_diverge)
+                    let known_callee_may_crash = call_may_crash
+                        || (matches!(call.callee, TargetMachineCallable::Machine(_))
+                            && callee_may_crash);
+                    if (known_callee_may_crash || call_may_diverge)
                         && (held_before_call || !held.is_empty())
                     {
                         unknown_while_holding.get_or_insert((machine.id, op.id));
                     }
                     callee_may_diverge |= call_may_diverge;
+                    machine_may_crash |= known_callee_may_crash;
                     continue;
                 }
 
@@ -494,12 +502,13 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                     }
                                 }
                                 if callee.summary.unknown_while_holding.is_some()
-                                    || (callee.summary.may_diverge
+                                    || ((callee.summary.may_diverge || callee.summary.may_crash)
                                         && (!held.is_empty() || !arm_held.is_empty()))
                                 {
                                     unknown_while_holding.get_or_insert((machine.id, op.id));
                                 }
                                 callee_may_diverge |= callee.summary.may_diverge;
+                                machine_may_crash |= callee.summary.may_crash;
                                 callee_prepares_workers |= callee.summary.prepares_workers;
                                 if !callee.prepared_workers.is_empty() {
                                     let caller_args: Vec<Option<LockBinding>> = call
@@ -539,6 +548,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                 merged_mask = merged_mask.join(arm_mask);
                             } else {
                                 callee_may_diverge = true;
+                                machine_may_crash = true;
                                 unknown_call.get_or_insert((machine.id, op.id));
                                 if !held.is_empty() {
                                     unknown_while_holding.get_or_insert((machine.id, op.id));
@@ -563,6 +573,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         }
                     } else {
                         callee_may_diverge = true;
+                        machine_may_crash = true;
                         unknown_call.get_or_insert((machine.id, op.id));
                         if !held.is_empty() {
                             unknown_while_holding.get_or_insert((machine.id, op.id));
@@ -803,6 +814,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     OperationKind::TrappingInteger { .. } => {
                         may_have_crashed = true;
                         block_may_crash[b_idx] = true;
+                        machine_may_crash = true;
                         if !held.is_empty() {
                             unknown_while_holding.get_or_insert((machine.id, op.id));
                         }
@@ -857,6 +869,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     if cleanup_may_fail {
                         block_may_crash[b_idx] = true;
                         callee_may_diverge = true;
+                        machine_may_crash = true;
                     }
                     union_held(&mut exit_held, &held);
                     intersect_stores(&mut exit_stores, &def_stores);
@@ -907,6 +920,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             if cleanup_may_fail {
                                 block_may_crash[b_idx] = true;
                                 callee_may_diverge = true;
+                                machine_may_crash = true;
                             }
                             (&cleaned_held, &cleaned_stores, cleaned_mask)
                         };
@@ -956,6 +970,8 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     ..
                 } => {
                     callee_may_diverge = true;
+                    block_may_crash[b_idx] = true;
+                    machine_may_crash = true;
                     if !held.is_empty() {
                         unknown_while_holding.get_or_insert((machine.id, cleanup_op));
                     }
@@ -1094,6 +1110,8 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     }
                 }
                 Terminator::Crash { .. } => {
+                    block_may_crash[b_idx] = true;
+                    machine_may_crash = true;
                     if !held.is_empty() {
                         unknown_while_holding.get_or_insert((machine.id, cleanup_op));
                     }
@@ -1334,6 +1352,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 prepares_workers,
                 nonformal_wait,
                 opaque_boundary_call,
+                may_crash: machine_may_crash,
             },
             all_constraints,
             all_protocol_events,
@@ -1364,7 +1383,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         prepared_workers: &mut Vec<PreparedWorker>,
         callee_prepares_workers: &mut bool,
         preceded_by_crash_or_wait: bool,
-    ) -> bool {
+    ) -> (bool, bool) {
         if let TargetMachineCallable::Boundary(slot) = call.callee {
             // `OwnedActivation::Prepare`: record worker entry and actual structural arguments.
             if let Some(&worker_entry) = self.prepared_by_boundary.get(&slot) {
@@ -1385,7 +1404,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     },
                     guaranteed,
                 });
-                return false;
+                return (false, false);
             }
             // `view_static_interrupt_context`: binds the handler's returned `@Context`
             // borrow to parameter 0 (the installation's shared `@Context`).
@@ -1406,7 +1425,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         ))),
                     );
                 }
-                return false;
+                return (false, false);
             }
         }
 
@@ -1514,7 +1533,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             });
                         }
                     }
-                    return callee.summary.may_diverge;
+                    return (callee.summary.may_diverge, callee.summary.may_crash);
                 } else {
                     unknown_call.get_or_insert((machine.id, op.id));
                     if !held.is_empty() {
@@ -1526,7 +1545,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     def_stores.clear();
                     *mask = MaskState::MayUnmasked;
                     *enables_interrupts = true;
-                    return true;
+                    return (true, true);
                 }
             }
             Some(SelectedCall::ImportedWait(wait)) => {
@@ -1601,7 +1620,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         }
                     }
                     def_stores.clear();
-                    return true;
+                    return (true, true);
                 }
             }
             Some(SelectedCall::ImportedLockOrder(summary))
@@ -1641,7 +1660,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     unknown_while_holding.get_or_insert((machine.id, op.id));
                 }
                 bind_returned_value(&summary, op, call.structural_arguments, places);
-                return summary.may_diverge;
+                return (summary.may_diverge, summary.may_crash);
             }
             Some(SelectedCall::ImportedEffects(_, None)) => {
                 // Imported NormalEffects without lock-order or protocol events.
@@ -1677,16 +1696,19 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 def_stores.clear();
                 *mask = MaskState::MayUnmasked;
                 *enables_interrupts = true;
-                return true;
+                return (true, true);
             }
             None => {
-                // Ignore inert boundary calls that cannot touch any lock or mask state.
+                // Ignore inert boundary calls that cannot touch any lock, crash, or mask state.
                 let is_inert = match call.callee {
                     TargetMachineCallable::Boundary(slot) => {
                         self.module.boundary_machine(slot).is_some_and(|row| {
                             call.structural_arguments.is_empty()
                                 && row.published_service_ceiling.is_empty()
                                 && row.published_synchronous_entries.is_empty()
+                                && row.crash_routes.is_empty()
+                                && row.completion
+                                    == semantic_vocabulary::BoundaryCompletion::NormalReturn
                         })
                     }
                     TargetMachineCallable::Machine(_) => false,
@@ -1703,17 +1725,24 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         }
                     }
                 }
-                let may_diverge = match call.callee {
-                    TargetMachineCallable::Boundary(slot) => self
-                        .module
-                        .boundary_machine(slot)
-                        .is_none_or(|row| !row.unconditional_termination),
-                    TargetMachineCallable::Machine(_) => true,
+                let (may_diverge, may_crash) = match call.callee {
+                    TargetMachineCallable::Boundary(slot) => {
+                        match self.module.boundary_machine(slot) {
+                            Some(row) => (
+                                !row.unconditional_termination,
+                                !row.crash_routes.is_empty()
+                                    || row.completion
+                                        != semantic_vocabulary::BoundaryCompletion::NormalReturn,
+                            ),
+                            None => (true, true),
+                        }
+                    }
+                    TargetMachineCallable::Machine(_) => (true, true),
                 };
-                return may_diverge;
+                return (may_diverge, may_crash);
             }
         }
-        false
+        (false, false)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1750,7 +1779,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             let Some(binding) = places.get(&invocation.subject.place) else {
                 if let Some(destructor) = self.summarize_machine(invocation.cleanup_machine, *mask)
                 {
-                    this_may_fail |= destructor.summary.may_diverge;
+                    this_may_fail |= destructor.summary.may_diverge || destructor.summary.may_crash;
                     if destructor.summary.enables_interrupts {
                         *enables_interrupts = true;
                         *mask = MaskState::MayUnmasked;
@@ -1789,7 +1818,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         }
                     }
                     if destructor.summary.unknown_while_holding.is_some()
-                        || (destructor.summary.may_diverge && !held.is_empty())
+                        || (this_may_fail && !held.is_empty())
                     {
                         unknown_while_holding.get_or_insert((caller_machine, caller_operation));
                     }
@@ -1819,6 +1848,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             } = binding
                 && guard.cleanup == invocation.cleanup_machine
             {
+                let held_before_call = !held.is_empty();
                 for (resource, scalar) in &guard.cleanup_stores {
                     apply_store_to_targets(resource, *scalar, held, def_stores);
                     for lock in resource.resources() {
@@ -1829,11 +1859,14 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         });
                     }
                 }
+                if this_may_fail && (held_before_call || !held.is_empty()) {
+                    unknown_while_holding.get_or_insert((caller_machine, caller_operation));
+                }
             } else if let Some(destructor) =
                 self.summarize_machine(invocation.cleanup_machine, *mask)
             {
                 let held_before_call = !held.is_empty();
-                this_may_fail |= destructor.summary.may_diverge;
+                this_may_fail |= destructor.summary.may_diverge || destructor.summary.may_crash;
                 let subject_arg = [StructuralArgument {
                     place: invocation.subject.place,
                     path: invocation.subject.path.clone(),
@@ -1877,7 +1910,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     }
                 }
                 if destructor.summary.unknown_while_holding.is_some()
-                    || (destructor.summary.may_diverge && (held_before_call || !held.is_empty()))
+                    || (this_may_fail && (held_before_call || !held.is_empty()))
                 {
                     unknown_while_holding.get_or_insert((caller_machine, caller_operation));
                 }

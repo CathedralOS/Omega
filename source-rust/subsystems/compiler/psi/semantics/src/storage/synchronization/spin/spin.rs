@@ -804,14 +804,28 @@ pub(super) fn may_any_machine_spin(
 
 pub(super) fn may_spin(module: &TerminalModule, machine: &TerminalMachine) -> bool {
     has_control_cycle(machine)
-        && machine.operations().any(|op| {
+        && (machine.operations().any(|op| {
             matches!(op.kind, OperationKind::AtomicAccess { event, .. }
                 if !matches!(event, AtomicAccessEvent::Store { .. }))
                 || op.declared_invocation().is_some_and(|call| {
                     !call.structural_arguments.is_empty()
                         && returned::may_observe(module, call.callee)
                 })
-        })
+                || op.kind.callable_invocation().is_some()
+        }) || machine.blocks.iter().any(|block| {
+            block.terminator.cleanup_rosters().any(|(_, roster)| {
+                roster.iter().any(|action| {
+                    matches!(
+                        action,
+                        terminal_psi::TerminalAffineCleanupAction::InvokeOwned(invocation)
+                            if returned::may_observe(
+                                module,
+                                TargetMachineCallable::Machine(invocation.cleanup_machine),
+                            )
+                    )
+                })
+            })
+        }))
 }
 
 /// Returns true when `machine` is not proved `Termination::Terminates` and has
@@ -857,9 +871,7 @@ pub(super) fn has_atomic_dependent_same_arg_cycle(
                 if let Some(dest) = machine.block(target) {
                     for (formal, arg) in dest.structural_parameters.iter().zip(structural_arguments)
                     {
-                        if arg.access != terminal_psi::StructuralAccess::Owned {
-                            add_parent(formal.place, arg.place);
-                        }
+                        add_parent(formal.place, arg.place);
                     }
                 }
             };
@@ -981,18 +993,14 @@ pub(super) fn has_atomic_dependent_same_arg_cycle(
                     }
                     if let Some(call) = op.declared_invocation() {
                         for arg in call.structural_arguments {
-                            if arg.access != terminal_psi::StructuralAccess::Owned
-                                && taint_place(arg.place, &mut tainted_places)
-                            {
+                            if taint_place(arg.place, &mut tainted_places) {
                                 changed = true;
                             }
                         }
                     }
                     if let Some(call) = op.kind.callable_invocation() {
                         for arg in call.structural_arguments {
-                            if arg.access != terminal_psi::StructuralAccess::Owned
-                                && taint_place(arg.place, &mut tainted_places)
-                            {
+                            if taint_place(arg.place, &mut tainted_places) {
                                 changed = true;
                             }
                         }

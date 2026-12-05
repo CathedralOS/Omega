@@ -207,6 +207,15 @@ pub(super) fn may_observe(module: &TerminalModule, entry: TargetMachineCallable)
                     pending.push(call.callee);
                 }
             }
+            for (_, roster) in block.terminator.cleanup_rosters() {
+                for action in roster {
+                    if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(invocation) =
+                        action
+                    {
+                        pending.push(TargetMachineCallable::Machine(invocation.cleanup_machine));
+                    }
+                }
+            }
         }
     }
     false
