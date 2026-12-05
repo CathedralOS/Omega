@@ -7097,7 +7097,8 @@ machine lower_atomic_path_call(
             _ -> err_expr_d(ir, 152, pos)
         }
     }
-    machine lower_swap_or_rmw(src: @[u8], ts: @|lex|::TokenStream, op: u8, rmw_op: u64, arg_i: u64, pos: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
+    machine lower_swap_or_rmw(src: @[u8], ts: @|lex|::TokenStream, op: u8, rmw_op: u64, arg_i: u64, pos: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult
+    requires rmw_op <= 4 terminates? {
         let ptr: AtomicPtrRes = parse_atomic_ptr_arg(src, ts, arg_i, base, ir);
         let has_c1: bool = ptr.pid > 0 && ptr.next_tok < 4094 && tok_kind(ts, ptr.next_tok) == |lex|::TOK_COMMA;
         let val: ExprResult = match has_c1 { true -> lower_arg_expr(src, ts, ptr.next_tok + 1, base, ptr.elem_ty, ir), _ -> ExprResult { val_id: 0, type_id: 0, next_tok: 0 } };
@@ -7110,7 +7111,8 @@ machine lower_atomic_path_call(
             _ -> err_expr_d(ir, 152, pos)
         }
     }
-    machine lower_cas(src: @[u8], ts: @|lex|::TokenStream, cas_kind: u64, arg_i: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
+    machine lower_cas(src: @[u8], ts: @|lex|::TokenStream, cas_kind: u64, arg_i: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
+    requires cas_kind <= 3 terminates? {
         let ptr: AtomicPtrRes = parse_atomic_ptr_arg(src, ts, arg_i, base, ir);
         let has_c1: bool = ptr.pid > 0 && ptr.next_tok < 4094 && tok_kind(ts, ptr.next_tok) == |lex|::TOK_COMMA;
         let exp: ExprResult = match has_c1 { true -> lower_arg_expr(src, ts, ptr.next_tok + 1, base, ptr.elem_ty, ir), _ -> ExprResult { val_id: 0, type_id: 0, next_tok: 0 } };
@@ -7126,7 +7128,8 @@ machine lower_atomic_path_call(
             _ -> err_expr_d(ir, 152, pos)
         }
     }
-    machine emit_cas(pid: u64, ty: u16, exp_v: u64, des_v: u64, cas_kind: u64, succ: u64, fail: u64, next_i: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
+    machine emit_cas(pid: u64, ty: u16, exp_v: u64, des_v: u64, cas_kind: u64, succ: u64, fail: u64, next_i: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
+    requires cas_kind <= 3 terminates? {
         let first_a: u64 = |fir|::push_call_arg(ir, exp_v, pos);
         let second_a: u64 = match first_a > 0 { true -> |fir|::push_call_arg(ir, des_v, pos), _ -> 0 };
         let imm: u64 = (cas_kind << 8) | ((fail & 15) << 4) | (succ & 15);
@@ -7232,7 +7235,8 @@ machine lower_simd_path_call(
         }
     }
 
-    machine do_load(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, arg_i: u64, aligned: u64, pos: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
+    machine do_load(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, arg_i: u64, aligned: u64, pos: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult
+    requires aligned <= 1 terminates? {
         let is_id: bool = arg_i < 4092 && tok_kind(ts, arg_i) == |lex|::TOK_IDENT && tok_kind(ts, arg_i + 1) == |lex|::TOK_COMMA;
         let pid: u64 = match is_id { true -> lookup_place(src, ir, tok_abs_start(ts, arg_i, base), tok_len(ts, arg_i)), _ -> 0 };
         let off: ExprResult = match pid > 0 { true -> lower_arg_expr(src, ts, arg_i + 2, base, |fir|::TY_U64, ir), _ -> ExprResult { val_id: 0, type_id: 0, next_tok: 0 } };
@@ -7246,7 +7250,8 @@ machine lower_simd_path_call(
         }
     }
 
-    machine do_store(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, arg_i: u64, aligned: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
+    machine do_store(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, arg_i: u64, aligned: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
+    requires aligned <= 1 terminates? {
         let is_id: bool = arg_i < 4090 && tok_kind(ts, arg_i) == |lex|::TOK_IDENT && tok_kind(ts, arg_i + 1) == |lex|::TOK_COMMA;
         let pid: u64 = match is_id { true -> lookup_place(src, ir, tok_abs_start(ts, arg_i, base), tok_len(ts, arg_i)), _ -> 0 };
         let off: ExprResult = match pid > 0 { true -> lower_arg_expr(src, ts, arg_i + 2, base, |fir|::TY_U64, ir), _ -> ExprResult { val_id: 0, type_id: 0, next_tok: 0 } };
@@ -7291,7 +7296,8 @@ machine lower_simd_path_call(
         }
     }
 
-    machine do_un1(src: @[u8], prog: @mutable |arena|::ProgramArena, ts: @|lex|::TokenStream, arg_i: u64, subop: u64, pos: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
+    machine do_un1(src: @[u8], prog: @mutable |arena|::ProgramArena, ts: @|lex|::TokenStream, arg_i: u64, subop: u64, pos: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult
+    requires subop < 256 terminates? {
         let a: ExprResult = lower_arg_expr(src, ts, arg_i, base, |fir|::TY_NONE, ir);
         let ok_rp: bool = a.val_id > 0 && a.next_tok < |lex|::TOK_LAST && tok_kind(ts, a.next_tok) == |lex|::TOK_RPAREN && |fir|::is_simd_type(a.type_id);
         let lanes: u64 = |fir|::simd_lane_count_of(a.type_id);
@@ -9642,7 +9648,8 @@ requires i < 4089 terminates? {
         }
     }
 
-    machine q_call_has_dot_after(ts: @|lex|::TokenStream, lp_i: u64) -> bool terminates? {
+    machine q_call_has_dot_after(ts: @|lex|::TokenStream, lp_i: u64) -> bool
+    requires lp_i < |lex|::TOK_LAST terminates? {
         walk_qp(ts, lp_i + 1, 1)
         machine walk_qp(ts: @|lex|::TokenStream, cur: u64, depth: u64) -> bool terminates? {
             let k: u16 = tok_kind(ts, cur);
@@ -11319,7 +11326,8 @@ machine lower_simple_atom(src: @[u8], prog: @mutable |arena|::ProgramArena, mono
             _ -> err_expr_d(ir, 170, pos)
         }
     }
-    machine call_has_dot_after(ts: @|lex|::TokenStream, lp_i: u64) -> bool terminates? {
+    machine call_has_dot_after(ts: @|lex|::TokenStream, lp_i: u64) -> bool
+    requires lp_i < 4095 terminates? {
         walk_p(ts, lp_i + 1, 1)
         machine walk_p(ts: @|lex|::TokenStream, cur: u64, depth: u64) -> bool terminates? {
             let k: u16 = tok_kind(ts, cur);

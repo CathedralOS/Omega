@@ -106,13 +106,15 @@ machine u64_mul_wide(a: u64, b: u64) -> Mul64Pair terminates? {
     Mul64Pair { lo: lo, hi: hi }
 }
 
-machine clz64(x: u64) -> u64 terminates? {
+machine clz64(x: u64) -> u64
+ensures result <= 64 terminates? {
     transition x == 0 {
         true -> 64,
         _ -> count(x, 63, 0)
     }
     machine count(x: u64, bit: u64, acc: u64) -> u64
-    requires bit < 64, acc < 64 terminates? {
+    requires bit < 64, acc < 64
+    ensures result <= 64 terminates? {
         let m: u64 = 1u64 << (bit as u8);
         transition (x & m) != 0 {
             true -> acc,
@@ -120,7 +122,8 @@ machine clz64(x: u64) -> u64 terminates? {
         }
     }
     machine next(x: u64, bit: u64, acc: u64) -> u64
-    requires bit < 64, acc < 64 terminates? {
+    requires bit < 64, acc < 64
+    ensures result <= 64 terminates? {
         transition bit == 0 || acc >= 63 {
             true -> (acc + 1),
             _ -> count(x, bit - 1, acc + 1)
@@ -998,7 +1001,8 @@ machine rounded_scaled_quotient(num: BigInt, den: BigInt, bin_shift: i64, negati
 }
 
 // Compute floor(log2(|num| / den)) as i64 for positive num, den.
-machine br_floor_log2(num: BigInt, den: BigInt) -> i64 terminates? {
+machine br_floor_log2(num: BigInt, den: BigInt) -> i64
+ensures result >= -2048, result <= 2048 terminates? {
     let nb0: u64 = bi_bit_length(num);
     let db0: u64 = bi_bit_length(den);
     let nb: i64 = (match nb0 <= 1024 { true -> nb0, _ -> 1024 }) as i64;

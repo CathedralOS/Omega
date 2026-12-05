@@ -876,13 +876,13 @@ public machine append_checked_ir_to_psi(prog: @|arena|::ProgramArena, ir: @|fir|
         }
         machine check_i(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, m: @mutable PsiModule, bslot: u64, first_i: u64, cnt: u64, off: u64) -> bool
         requires bslot < PSI_MAX_BLKS, first_i < |fir|::MAX_INSTS terminates? {
-            transition off < |fir|::MAX_INSTS - first_i {
+            transition off < |fir|::MAX_INSTS && off < |fir|::MAX_INSTS - first_i {
                 true -> step_i(prog, ir, m, bslot, first_i, cnt, off),
                 _ -> true
             }
         }
         machine step_i(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, m: @mutable PsiModule, bslot: u64, first_i: u64, cnt: u64, off: u64) -> bool
-        requires bslot < PSI_MAX_BLKS, first_i < |fir|::MAX_INSTS, off < |fir|::MAX_INSTS - first_i terminates? {
+        requires bslot < PSI_MAX_BLKS, first_i < |fir|::MAX_INSTS, off < |fir|::MAX_INSTS, off < |fir|::MAX_INSTS - first_i terminates? {
             transition process_one_inst(prog, ir, m, bslot, first_i + off) {
                 true -> walk_i(prog, ir, m, bslot, first_i, cnt, off + 1),
                 _ -> false
@@ -1180,13 +1180,13 @@ requires bidx < 512 terminates? {
     }
     machine step_op(prog: @|arena|::ProgramArena, m: @PsiModule, bidx: u64, fop: u64, ocnt: u64, k: u64, out: @mutable PsiBuffer) -> bool
     requires bidx < 512 terminates? {
-        transition fop < 2048 && k < 2048 - fop {
+        transition fop < 2048 && k < 2048 && k < 2048 - fop {
             true -> do_op(prog, m, bidx, fop, ocnt, k, out),
             _ -> false
         }
     }
     machine do_op(prog: @|arena|::ProgramArena, m: @PsiModule, bidx: u64, fop: u64, ocnt: u64, k: u64, out: @mutable PsiBuffer) -> bool
-    requires bidx < 512, fop < 2048, k < 2048 - fop terminates? {
+    requires bidx < 512, fop < 2048, k < 2048, k < 2048 - fop terminates? {
         transition encode_op_row(prog, m, fop + k, out) {
             true -> walk_ops(prog, m, bidx, fop, ocnt, k + 1, out),
             _ -> false
@@ -1216,7 +1216,8 @@ public machine encode_psi_module(prog: @|arena|::ProgramArena, m: @PsiModule, ou
         true -> write_hdr(prog, m, out),
         _ -> fail_enc(out)
     }
-    machine write_hdr(prog: @|arena|::ProgramArena, m: @PsiModule, out: @mutable PsiBuffer) -> bool terminates? {
+    machine write_hdr(prog: @|arena|::ProgramArena, m: @PsiModule, out: @mutable PsiBuffer) -> bool
+    requires m.machine_count <= 127 terminates? {
         // Magic "PSITERM\0" + FORMAT_MARKER (315) + VOCABULARY_MARKER (143)
         let ok: bool = w_u8(out, 80) && w_u8(out, 83) && w_u8(out, 73) && w_u8(out, 84)
             && w_u8(out, 69) && w_u8(out, 82) && w_u8(out, 77) && w_u8(out, 0)
@@ -1281,7 +1282,8 @@ public machine encode_psi_module(prog: @|arena|::ProgramArena, m: @PsiModule, ou
             _ -> true
         }
     }
-    machine step_p(pcnt: u64, k: u64, out: @mutable PsiBuffer) -> bool terminates? {
+    machine step_p(pcnt: u64, k: u64, out: @mutable PsiBuffer) -> bool
+    requires k < 64 terminates? {
         let ok: bool = w_u64(out, k + 1) && w_scalar_type(out, |fir|::TY_U64) && w_u64(out, 0);
         transition ok {
             true -> write_params(pcnt, k + 1, out),
@@ -1295,13 +1297,13 @@ public machine encode_psi_module(prog: @|arena|::ProgramArena, m: @PsiModule, ou
         }
     }
     machine step_b(prog: @|arena|::ProgramArena, m: @PsiModule, fblk: u64, bcnt: u64, k: u64, out: @mutable PsiBuffer) -> bool terminates? {
-        transition fblk < 512 && k < 512 - fblk {
+        transition fblk < 512 && k < 512 && k < 512 - fblk {
             true -> do_b(prog, m, fblk, bcnt, k, out),
             _ -> false
         }
     }
     machine do_b(prog: @|arena|::ProgramArena, m: @PsiModule, fblk: u64, bcnt: u64, k: u64, out: @mutable PsiBuffer) -> bool
-    requires fblk < 512, k < 512 - fblk terminates? {
+    requires fblk < 512, k < 512, k < 512 - fblk terminates? {
         transition encode_blk_row(prog, m, fblk + k, out) {
             true -> walk_blks(prog, m, fblk, bcnt, k + 1, out),
             _ -> false
@@ -1567,7 +1569,8 @@ machine decode_blk_row(buf: @mutable PsiBuffer, m: @mutable PsiModule, prev_bid:
             _ -> true
         }
     }
-    machine step_op(buf: @mutable PsiBuffer, m: @mutable PsiModule, ocnt: u64, k: u64) -> bool terminates? {
+    machine step_op(buf: @mutable PsiBuffer, m: @mutable PsiModule, ocnt: u64, k: u64) -> bool
+    requires k < ocnt terminates? {
         transition decode_op_row(buf, m) {
             true -> walk_ops(buf, m, ocnt, k + 1),
             _ -> false
@@ -1787,7 +1790,8 @@ machine decode_psi_module_core(buf: @mutable PsiBuffer, max_input_bytes: u64, ou
             _ -> check_trailing(buf, out)
         }
     }
-    machine step_machine(buf: @mutable PsiBuffer, out: @mutable PsiModule, mc: u64, k: u64, prev_mid: u64) -> bool terminates? {
+    machine step_machine(buf: @mutable PsiBuffer, out: @mutable PsiModule, mc: u64, k: u64, prev_mid: u64) -> bool
+    requires k < mc terminates? {
         let next_mid: u64 = decode_one_machine(buf, out, prev_mid);
         transition next_mid > 0 {
             true -> walk_machines(buf, out, mc, k + 1, next_mid),
@@ -1827,7 +1831,8 @@ machine decode_psi_module_core(buf: @mutable PsiBuffer, max_input_bytes: u64, ou
             _ -> true
         }
     }
-    machine step_sp(buf: @mutable PsiBuffer, pcnt: u64, pi: u64) -> bool terminates? {
+    machine step_sp(buf: @mutable PsiBuffer, pcnt: u64, pi: u64) -> bool
+    requires pi < pcnt terminates? {
         let vid: ReadU64 = r_u64(buf);
         let pty: ReadTy = r_scalar_type(buf);
         let qs: ReadU64 = r_u64(buf);
@@ -1882,7 +1887,8 @@ machine decode_psi_module_core(buf: @mutable PsiBuffer, max_input_bytes: u64, ou
             _ -> true
         }
     }
-    machine step_bd(buf: @mutable PsiBuffer, out: @mutable PsiModule, bcnt: u64, bi: u64, prev_bid: u64) -> bool terminates? {
+    machine step_bd(buf: @mutable PsiBuffer, out: @mutable PsiModule, bcnt: u64, bi: u64, prev_bid: u64) -> bool
+    requires bi < bcnt terminates? {
         let got_bid: u64 = decode_blk_row(buf, out, prev_bid);
         transition got_bid > 0 {
             true -> walk_blks_d(buf, out, bcnt, bi + 1, got_bid),
@@ -2477,7 +2483,8 @@ public machine ieee_f64_div(a: u64, b: u64) -> u64 terminates? {
             _ -> pack_f64_rne(sr, er, shl_w(q, 8), 0, rem != 0)
         }
     }
-    machine step_d(sr: u64, er: i64, rem: u64, den: u64, q: u64, i: u64) -> u64 terminates? {
+    machine step_d(sr: u64, er: i64, rem: u64, den: u64, q: u64, i: u64) -> u64
+    requires i < 56 terminates? {
         let bit: u64 = match rem >= den { true -> 1, _ -> 0 };
         let nrem: u64 = match rem >= den { true -> shl_w(rem - den, 1), _ -> shl_w(rem, 1) };
         div_loop(sr, er, nrem, den, shl_w(q, 1) | bit, i + 1)
@@ -3890,7 +3897,8 @@ public machine encode_psi_with_summary(
         true -> append_sec6(summary, out),
         _ -> fail_s6(out)
     }
-    machine append_sec6(summary: @PsiInterfaceSummary, out: @mutable PsiBuffer) -> bool terminates? {
+    machine append_sec6(summary: @PsiInterfaceSummary, out: @mutable PsiBuffer) -> bool
+    requires summary.decl_count <= PSI_MAX_SUMMARY_DECLS terminates? {
         let hdr_ok: bool = w_u8(out, PSI_SEC6_MARKER)
             && w_u64(out, summary.pkg_name_hash)
             && w_u64(out, summary.abi_hash)

@@ -873,7 +873,8 @@ public machine plan_regalloc(
         plan.val_flags[vid] = plan.val_flags[vid] | fl;
         true
     }
-    machine rec_frame_and_clobbers(arch: u8, idx: u64, ins: |fir|::Inst, is_st: bool, reg_ok: bool, plan: @mutable RegAllocPlan) -> bool terminates? {
+    machine rec_frame_and_clobbers(arch: u8, idx: u64, ins: |fir|::Inst, is_st: bool, reg_ok: bool, plan: @mutable RegAllocPlan) -> bool
+    requires idx < 1024 terminates? {
         let op: u8 = ins.op;
         let is_real_call: bool = (op == |fir|::OP_CALL && !is_st)
             || op == |fir|::OP_CALL_INDIRECT
@@ -1132,7 +1133,8 @@ public machine plan_regalloc(
         pin_val_stack(plan, vid);
         true
     }
-    machine rec_backedge(bi: u64, idx: u64, ins: |fir|::Inst, is_st: bool, plan: @mutable RegAllocPlan) -> bool terminates? {
+    machine rec_backedge(bi: u64, idx: u64, ins: |fir|::Inst, is_st: bool, plan: @mutable RegAllocPlan) -> bool
+    requires idx < 65536 terminates? {
         transition {
             is_st -> push_be(idx as u16, 1, plan),
             ins.op == |fir|::OP_JUMP && ins.arg0 > 0 && ins.arg0 <= bi && ins.arg0 < 256

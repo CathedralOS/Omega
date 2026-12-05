@@ -2529,7 +2529,8 @@ requires cur < 4092 terminates? {
         _ -> ContractStepRes { next_tok: 0, next_kind: 0, add_req: 0, add_con: 0, add_grp: 0, eff: eff, term: term, se_s: se_s, se_l: se_l }
     }
 
-    machine do_req_machine(ts: @|lex|::TokenStream, start_i: u64, eff: EffectClauseData, term: TermClauseData, se_s: u64, se_l: u64) -> ContractStepRes terminates? {
+    machine do_req_machine(ts: @|lex|::TokenStream, start_i: u64, eff: EffectClauseData, term: TermClauseData, se_s: u64, se_l: u64) -> ContractStepRes
+    requires start_i < 4092 terminates? {
         let next_i: u64 = skip_semi(ts, start_i + 1, 0);
         ContractStepRes { next_tok: next_i, next_kind: |arena|::CONTRACT_NONE, add_req: 0, add_con: 0, add_grp: 0, eff: eff, term: term, se_s: se_s, se_l: se_l }
         machine skip_semi(ts: @|lex|::TokenStream, cur: u64, depth: u64) -> u64 terminates? {
@@ -8000,7 +8001,8 @@ requires i < 4094 terminates? {
         k == |lex|::TOK_IDENT && k1 == |lex|::TOK_COLON2 && i < 4091 -> do_colon2(src, bts, i, base, caller, prog),
         _ -> (i + 1)
     }
-    machine do_skip_nested(bts: @|lex|::TokenStream, i: u64, prog: @mutable |arena|::ProgramArena) -> u64 terminates? {
+    machine do_skip_nested(bts: @|lex|::TokenStream, i: u64, prog: @mutable |arena|::ProgramArena) -> u64
+    requires i < 4094 terminates? {
         let ni: u64 = skip_nested_machine_in_body(bts, i, prog);
         match ni > i { true -> ni, _ -> i + 1 }
     }
@@ -8027,7 +8029,7 @@ requires i < 4094 terminates? {
     machine do_qual_tf(src: @[u8], bts: @|lex|::TokenStream, p_i: u64, o_i: u64, base: u64, caller: u64, prog: @mutable |arena|::ProgramArena) -> u64
     requires p_i < 4089, o_i < 4091 terminates? {
         let after_gt: u64 = skip_turbofish_to_lparen(bts, p_i + 4);
-        transition after_gt > 0 && tok_kind(bts, after_gt) == |lex|::TOK_LPAREN {
+        transition after_gt > 0 && after_gt < |lex|::TOK_CAP && tok_kind(bts, after_gt) == |lex|::TOK_LPAREN {
             true -> do_qual(src, bts, p_i, o_i, after_gt + 1, base, caller, prog),
             _ -> (p_i + 1)
         }
@@ -8035,7 +8037,7 @@ requires i < 4094 terminates? {
     machine do_tf(src: @[u8], bts: @|lex|::TokenStream, i: u64, base: u64, caller: u64, prog: @mutable |arena|::ProgramArena) -> u64
     requires i < 4091 terminates? {
         let after_gt: u64 = skip_turbofish_to_lparen(bts, i + 2);
-        transition after_gt > 0 && tok_kind(bts, after_gt) == |lex|::TOK_LPAREN {
+        transition after_gt > 0 && after_gt < |lex|::TOK_CAP && tok_kind(bts, after_gt) == |lex|::TOK_LPAREN {
             true -> do_unqual(src, bts, i, after_gt + 1, base, caller, prog),
             _ -> (i + 1)
         }
@@ -8810,7 +8812,8 @@ machine resolve_proof_decls(src: @[u8], prog: @mutable |arena|::ProgramArena) ->
         let b1: u8 = match is_er_fl || is_er_ty { true -> 2, _ -> 0 };
         transition { _ -> walk_p(src, prog, fp, pc, k + 1, acc | b0 | b1) }
     }
-    machine find_mut_in_span(src: @[u8], s: u64, l: u64) -> bool terminates? {
+    machine find_mut_in_span(src: @[u8], s: u64, l: u64) -> bool
+    requires s < src.length terminates? {
         let k_mut: [u8; 7] = "mutable";
         transition s <= src.length && l <= src.length - s && l >= 8 {
             true -> span_eq_lit(src, s + 1, 7, @k_mut[..]),
@@ -9306,7 +9309,8 @@ machine check_m18_retired_tokens(src: @[u8], ts: @|lex|::TokenStream, prog: @mut
             _ -> walk(src, ts, prog, k_via, k_ext, k_asm_c, i + 1)
         }
     }
-    machine chk_id(src: @[u8], ts: @|lex|::TokenStream, prog: @mutable |arena|::ProgramArena, k_via: @[u8], k_ext: @[u8], k_asm_c: @[u8], i: u64, s: u64, l: u64) -> bool terminates? {
+    machine chk_id(src: @[u8], ts: @|lex|::TokenStream, prog: @mutable |arena|::ProgramArena, k_via: @[u8], k_ext: @[u8], k_asm_c: @[u8], i: u64, s: u64, l: u64) -> bool
+    requires i < |lex|::TOK_CAP terminates? {
         transition {
             l == 3  && span_eq_lit_m18(src, s, l, k_via)   -> fail_m18(prog, |arena|::CHK_FOREIGN_RETIRED_VIA, s),
             l == 15 && span_eq_lit_m18(src, s, l, k_ext)   -> fail_m18(prog, |arena|::CHK_FOREIGN_RETIRED_VIA, s),

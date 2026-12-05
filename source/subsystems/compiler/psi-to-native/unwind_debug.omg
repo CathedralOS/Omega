@@ -920,7 +920,8 @@ public machine write_pe_codeview_debug(
             _ -> 0
         }
     }
-    machine write_dir(dst: @mutable [u8], base: u64, cap: u64, drva: u32, dfoff: u32, sz_data: u32, total_len: u64) -> u64 terminates? {
+    machine write_dir(dst: @mutable [u8], base: u64, cap: u64, drva: u32, dfoff: u32, sz_data: u32, total_len: u64) -> u64
+    requires base <= 1000000 terminates? {
         // 28-byte IMAGE_DEBUG_DIRECTORY:
         let _d0: u64 = s_put_u32(dst, base,      cap, 0);          // Characteristics
         let _d1: u64 = s_put_u32(dst, base + 4,  cap, 0);          // TimeDateStamp (deterministic 0)

@@ -2084,13 +2084,15 @@ public machine emit_pe64_linked(
             _ -> write_exit_entry(lay, f, main_off, img, b)
         }
     }
-    machine write_dll_entry(f: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool terminates? {
+    machine write_dll_entry(f: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool
+    requires f <= 4294967295 terminates? {
         // DllMain: mov eax, 1; ret (B8 01 00 00 00 C3)
         |slab|::img_view_put_u8(img, b, f, 184)
             && |slab|::img_view_put_u32_le(img, b, f + 1, 1)
             && |slab|::img_view_put_u8(img, b, f + 5, 195)
     }
-    machine write_ret_entry(lay: Pe64LinkedLayout, f: u64, main_off: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool terminates? {
+    machine write_ret_entry(lay: Pe64LinkedLayout, f: u64, main_off: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool
+    requires f <= 4294967295 terminates? {
         let tgt: u64 = match main_off <= PE_MAX_LINKED_CODE { true -> (lay.user_code_rva as u64) + main_off, _ -> 0 };
         let next_ip: u64 = (lay.text_rva as u64) + 9;
         let rel: u32 = match tgt >= next_ip && tgt <= PE_MAX_LINKED_RVA { true -> (tgt - next_ip) as u32, _ -> 0 };
@@ -2101,7 +2103,8 @@ public machine emit_pe64_linked(
             && |slab|::img_view_put_u8(img, b, f + 11, 196) && |slab|::img_view_put_u8(img, b, f + 12, 40)
             && |slab|::img_view_put_u8(img, b, f + 13, 195)
     }
-    machine write_exit_entry(lay: Pe64LinkedLayout, f: u64, main_off: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool terminates? {
+    machine write_exit_entry(lay: Pe64LinkedLayout, f: u64, main_off: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool
+    requires f <= 4294967295 terminates? {
         let tgt: u64 = match main_off <= PE_MAX_LINKED_CODE { true -> (lay.user_code_rva as u64) + main_off, _ -> 0 };
         let next_ip: u64 = (lay.text_rva as u64) + 9;
         let rel: u32 = match tgt >= next_ip && tgt <= PE_MAX_LINKED_RVA { true -> (tgt - next_ip) as u32, _ -> 0 };
