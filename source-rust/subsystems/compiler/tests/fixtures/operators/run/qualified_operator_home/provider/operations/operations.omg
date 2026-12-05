@@ -13,7 +13,7 @@ public machine + |units|::Ticket::Stamped::combine(
     left: |units|::Ticket in |units|::Ticket::Stamped,
     right: |units|::Ticket in |units|::Ticket::Stamped
 ) -> i32 {
-    let mutable merged: |units|::Ticket in |units|::Ticket::Stamped =
+    mutable merged: |units|::Ticket in |units|::Ticket::Stamped =
         |units|::Ticket { number: left.number } as + |units|::Ticket::Stamped;
     merged.number = right.number;
     merged.number

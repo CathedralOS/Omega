@@ -59,11 +59,11 @@ machine fixed_second(problem: @|model|::Problem, normal: @Normal, fit: @mutable 
     machine flat(problem: @|model|::Problem, fit: @mutable |model|::Fit, second: f64) { consider(problem, fit, problem.low_first, second); }
 }
 public machine solve(problem: @|model|::Problem) -> |model|::Fit {
-    let mutable normal: Normal;
+    mutable normal: Normal;
     accumulate(@mutable normal, @problem.rays[0]);
     accumulate(@mutable normal, @problem.rays[1]);
     accumulate(@mutable normal, @problem.rays[2]);
-    let mutable fit: |model|::Fit;
+    mutable fit: |model|::Fit;
     fit.first = problem.low_first; fit.second = problem.low_second;
     fit.objective = |model|::objective(problem, fit.first, fit.second);
     let determinant: f64 = normal.aa * normal.bb - normal.ab * normal.ab;

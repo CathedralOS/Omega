@@ -16,7 +16,7 @@ requires i < view.length {
     }
 }
 machine main() crashes? Trap {
-    let mutable data: [u8; 3] = [23u8, 47u8, 0u8];
+    mutable data: [u8; 3] = [23u8, 47u8, 0u8];
     match guarded(@mutable data[..], 1u64) == 47u8 {
         true -> {},
         false -> { crash Trap; },
@@ -93,7 +93,7 @@ requires len > 0u64 && len <= 4u64 {
     }
 }
 machine main() crashes? Trap {
-    let mutable buf: [u8; 4] = [65u8, 66u8, 67u8, 0u8];
+    mutable buf: [u8; 4] = [65u8, 66u8, 67u8, 0u8];
     let fixed: u8 = send_prefix(@buf, 4u64);
     let runtime: u8 = guarded_prefix(@mutable buf, 4u64);
     let slice: u8 = match buf[3u64] == 0u8 {

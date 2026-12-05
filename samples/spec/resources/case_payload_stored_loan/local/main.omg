@@ -22,7 +22,7 @@ machine store_code(source: @Cell) -> i64 ensures result == 41 {
     transition observation == 19 { true -> 41, false -> 41 }
 }
 machine main() crashes? Trap {
-    let mutable backing: Cell = Cell { value: 17 };
+    mutable backing: Cell = Cell { value: 17 };
     let sibling: Cell = Cell { value: 19 };
     let loan: Loan = lend(@mutable backing);
     let written: bool = consume(loan, store_code(@sibling));

@@ -34,11 +34,39 @@ fn refused(body: &str, detail: &str) {
 }
 
 #[test]
+fn a_deferred_recast_can_test_its_field_before_passing_the_whole_value() {
+    let source = r#"
+data Packet [copy] requires self.count >= 42u32 { count: u32; }
+machine consume(packet: @Packet) -> u32 { packet.count }
+machine read_count(word: @mutable [u32; 1]) -> u32 {
+    let view: @mutable Packet = @mutable word as @mutable Packet;
+    transition view.count >= 42u32 {
+        true -> consume(view),
+        false -> 0u32
+    }
+}
+"#;
+    assert_eq!(verdict(source), "accepted");
+    for guard in ["true", "view.count >= 41u32"] {
+        let unchecked = source.replace("view.count >= 42u32", guard);
+        let unchecked = crate::tests::entryless::judged(&unchecked, false);
+        assert!(
+            matches!(&unchecked, RouteVerdict::Rejected { unestablished, .. }
+                if unestablished.iter().any(|failure| failure.detail.contains("unestablished recast target"))),
+            "the reference escaped with guard {guard}: {unchecked:?}"
+        );
+    }
+    let overwritten = source.replace("consume(view)", "{ view.count = 41u32; consume(view) }");
+    assert_eq!(verdict(&overwritten), "rejected");
+}
+
+#[test]
 fn scalar_reference_recasts_keep_their_backing_and_presented_fields() {
     let source = r#"
 data Envelope [copy] { before: u64; bits: u64; after: u64; }
 data SignedWord [copy] { value: i64; }
-machine signed(mutable bits: u64) -> i64 {
+machine signed(initial: u64) -> i64 {
+    mutable bits: u64 = initial;
     let value: @i64 = @bits as @i64;
     $value
 }
@@ -176,7 +204,7 @@ data Cell [copy] { head: u8; other: u8; }
 machine view_field(cell: @Cell) -> @i8 { @cell.other as @i8 }
 machine clobber(cell: @mutable Cell) { cell.other = 0u8; }
 machine entry() -> i8 {
-    let mutable cell: Cell = Cell { head: 1u8, other: 255u8 };
+    mutable cell: Cell = Cell { head: 1u8, other: 255u8 };
     let view: @i8 = view_field(@cell);
     clobber(@mutable cell);
     $view
@@ -564,7 +592,7 @@ fn a_literal_window_of_an_owned_array_recasts_to_a_record_of_its_size() {
             r#"
 data Pair [copy] {{ first: u8; second: u8; }}
 machine probe() -> bool {{
-    let mutable bytes: [u8; 4] = [11u8, 23u8, 37u8, 41u8];
+    mutable bytes: [u8; 4] = [11u8, 23u8, 37u8, 41u8];
     let view: @Pair = @bytes[{window}] as @Pair;
     {write}
     view.first == 23u8 && view.second == 37u8
@@ -584,7 +612,7 @@ machine probe() -> bool {{
 fn recasting_a_fixed_array_window_retains_its_extent_and_exclusive_loan() {
     let source = r#"
 machine probe() -> u8 {
-    let mutable words: [u32; 3] = [11u32, 23u32, 37u32];
+    mutable words: [u32; 3] = [11u32, 23u32, 37u32];
     let bytes: @mutable [u8; 4] = @mutable words[1..2] as @mutable [u8; 4];
     bytes[0]
 }"#;
@@ -595,7 +623,7 @@ machine probe() -> u8 {
         "rejected"
     );
     assert_eq!(
-        verdict(&source.replace("let mutable words", "let words")),
+        verdict(&source.replace("mutable words:", "let words:")),
         "rejected"
     );
 }

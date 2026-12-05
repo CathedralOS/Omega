@@ -391,23 +391,44 @@ pub(crate) fn discharge(
         // A cited theorem or helper whose requirements were already proved at
         // the call site supplies the same field or value identity premise as
         // an entry requirement (`contracts.md#record-identity-from-field-identities`),
-        // provided every local place it names is unmodified since the call.
-        // A repeated comparison relates the values the call read, which are
-        // the entry values only if nothing in the machine writes them, a
-        // structural parameter declared `mutable` included.
-        let fresh = actual.values.iter().all(|value| {
-            let root = match &value.operand {
-                ClauseOperand::Input(subject) => subject.root(),
-                ClauseOperand::ProjectedInput(subject) => subject.root,
-                _ => return true,
+        // provided its observations still describe the storage at this use.
+        let mut fresh = true;
+        for value in &actual.values {
+            let subject = match &value.operand {
+                ClauseOperand::Input(subject) => subject.clone().into(),
+                ClauseOperand::ProjectedInput(subject) => subject.clone(),
+                _ => continue,
             };
-            (!congruence && machine.structural_parameter(root).is_some())
-                || matches!(
-                    call.site,
-                    terminal_check_tables::InvocationSite::Operation(operation)
-                        if storage.unmodified_since(root, operation)
-                )
-        });
+            let formal = machine.structural_parameter(subject.root);
+            let invocation = match call.site {
+                terminal_check_tables::InvocationSite::Operation(operation) => Some(operation),
+                _ => None,
+            };
+            // A borrowed scalar names its exact place. A call with a shared
+            // borrow observes that place at invocation, even if another field
+            // or element of the same formal changes.
+            let selected_borrow = !subject.path.is_empty()
+                && formal.is_some_and(|formal| {
+                    matches!(
+                        value.carrier,
+                        ClauseCarrier::Structural(leaf)
+                            if terminal_semantics::indexed_borrowed_scalar_declaration(
+                                module.types.structural_types.iter(),
+                                formal.structural_type,
+                                &subject.path,
+                            ) == Some(leaf)
+                    )
+                });
+            fresh = if selected_borrow && invocation.is_some() {
+                storage.borrowed_payload_is_current(&subject, invocation, point)?
+            } else {
+                (!congruence && formal.is_some())
+                    || invocation.is_some_and(|op| storage.unmodified_since(subject.root, op))
+            };
+            if !fresh {
+                break;
+            }
+        }
         if !fresh {
             continue;
         }
@@ -575,7 +596,17 @@ pub(crate) fn discharge(
         SearchError::Budget(limit) => crate::unproved(
             machine.id,
             obligation,
-            UnprovedCause::BudgetExhausted,
+            match limit {
+                BudgetLimit::IndexExpansionTerms { limit, summands } => {
+                    UnprovedCause::IndexExpansionTermsExhausted {
+                        limit: limit as u64,
+                        requested: summands.map_or(u64::MAX, |count| count as u64),
+                    }
+                }
+                BudgetLimit::SearchSteps | BudgetLimit::KernelSteps => {
+                    UnprovedCause::BudgetExhausted
+                }
+            },
             limit.describe(),
         ),
         SearchError::NoProof => crate::unproved(

@@ -1,7 +1,7 @@
 data Table { cells:[u8;3]; }
         machine found(table:@Table,i:u32)->bool { i>=3 || table.cells[i]==42 }
         machine main()->u8 {
-            let mutable table:Table;
+            mutable table:Table;
             table.cells[2]=42;
             match found(@table,2) {true->42,_->7}
         }

@@ -10,7 +10,7 @@ requires Kind == u32
 machine main() crashes? Trap {
     let packet: Packet = Packet { first: 1u32, second: 2u32, third: 3u32 };
     let bytes: [u8; 3] = [4u8, 5u8, 6u8];
-    let mutable context: Context = Context { bytes: @bytes[..], calls: 0u64 };
+    mutable context: Context = Context { bytes: @bytes[..], calls: 0u64 };
     |reflect|::visit_runtime_fields::<Packet, observe>(@packet, @mutable context);
     transition context.calls == 3u64 && context.bytes.length == 3u64 {
         true -> done(),

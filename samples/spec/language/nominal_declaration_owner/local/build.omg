@@ -3,7 +3,7 @@ use {omega}/build/dependency.omg;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "owner_local" };
-    let mutable shared_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../library" });
+    mutable shared_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../library" });
     |dependency|::with_alias(@mutable shared_dependency, "shared");
     let shared_registration: DependencyRegistration = Build::dependency(builder, shared_dependency);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);

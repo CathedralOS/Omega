@@ -1,4 +1,4 @@
 machine head(view:@[u16])->u16 requires view.length>0 {view[0]}
 machine inspect(view:@mutable [u16])->u16 requires view.length>0 {head(view)}
-machine main()->u8 {let mutable array:[u16;2]; array[1]=513;
+machine main()->u8 {mutable array:[u16;2]; array[1]=513;
     match inspect(@mutable array[1..])==513u16 {true->42,_->7}}

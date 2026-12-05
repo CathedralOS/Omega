@@ -11,9 +11,9 @@ requires $counter == 0
 }
 
 machine main() crashes? Trap {
-    let mutable chosen: [i64; 2] = [17, 5];
-    let mutable other: [i64; 2] = [0, 8];
-    let mutable visits: u64 = 0;
+    mutable chosen: [i64; 2] = [17, 5];
+    mutable other: [i64; 2] = [0, 8];
+    mutable visits: u64 = 0;
     let selected: @mutable i64 = match chosen[compute(@mutable visits)] {
         17 -> @mutable chosen[0],
         _ -> @mutable other[0]

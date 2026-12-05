@@ -346,7 +346,7 @@ public CheckedPolicy satisfies |abi|::CallingPolicy {{
         )
     };
     let custom = with_policy(
-        "let mutable empty: |abi|::BoundaryEntryPlan;
+        "mutable empty: |abi|::BoundaryEntryPlan;
         transition { _ -> |abi|::BoundaryPlanResult::Accepted { plan: empty } }",
     );
     fs::write(&main, &custom).unwrap();
@@ -611,7 +611,7 @@ public machine main() crashes? Trap {{
     };
     let plan_body = |second_location: &str| {
         format!(
-            r#"        let mutable plan: |abi|::BoundaryEntryPlan;
+            r#"        mutable plan: |abi|::BoundaryEntryPlan;
         plan.call.parameter_count = 2;
         plan.call.parameters[0].shape = |abi|::AbiValueShape {{
             class: |abi|::AbiValueClass::Integer, byte_size: 8, alignment: 8
@@ -973,7 +973,7 @@ fn independently_authored_windows_x86_64_r10_stack_policy_executes_and_duplicate
 
 public R10StackPolicy satisfies |abi|::CallingPolicy {{
     machine plan(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {{
-        let mutable plan: |abi|::BoundaryEntryPlan;
+        mutable plan: |abi|::BoundaryEntryPlan;
         plan.call.parameter_count = 2;
         plan.call.parameters[0].shape = |abi|::AbiValueShape {{
             class: |abi|::AbiValueClass::Integer, byte_size: 8, alignment: 8
@@ -1255,7 +1255,7 @@ reaches none invokes |timer|::Registrar crashes? Trap {
 use {{omega}}/build/dependency.omg;
 machine build(plan: @mutable BuildPlan) {{
     plan.product = BuildProduct::Application {{ name: "timer_app" }};
-    let mutable dep: DependencyDescription = |dependency|::from_source(Source::Path {{ location: "../timer_pkg" }});
+    mutable dep: DependencyDescription = |dependency|::from_source(Source::Path {{ location: "../timer_pkg" }});
     |dependency|::with_alias(@mutable dep, "timer");
     _ = Build::dependency(plan, dep);
     Build::bind(plan, {target}::ProgramEntry, |app|::main);

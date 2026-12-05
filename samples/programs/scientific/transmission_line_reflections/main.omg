@@ -20,7 +20,7 @@ machine main(main: @mutable Main) crashes? Trap blocks? terminates? reaches |pro
     }
     machine start(identifier: u64 in |numeric_policy|::Saturating, horizon: u64 in |numeric_policy|::Saturating) terminates? {
         let model: |model|::LineModel = |model|::preset(identifier as - |numeric_policy|::Saturating);
-        let mutable tree: |model|::ReflectionTree;
+        mutable tree: |model|::ReflectionTree;
         |console|::Console::write_line("transmission_line_reflections v1 micro-units");
         transition { _ -> simulate(@mutable tree, @model, 0 as + |numeric_policy|::Saturating, horizon) }
     }
@@ -56,6 +56,6 @@ machine main(main: @mutable Main) crashes? Trap blocks? terminates? reaches |pro
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() crashes? Trap blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

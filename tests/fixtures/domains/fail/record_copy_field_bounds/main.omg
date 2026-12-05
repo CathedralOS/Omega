@@ -9,8 +9,8 @@ machine inspect(p: Player) requires p in Player::Alive {}
 machine inspect_field(p: Player) requires p.health > 0 {}
 
 machine forward(p: Player) requires p.health > 0 {
-    let mutable source: Player = p;
-    let mutable copy: Player = source;
+    mutable source: Player = p;
+    mutable copy: Player = source;
     source.health = 0;
     copy.health = 0;
     inspect(copy);

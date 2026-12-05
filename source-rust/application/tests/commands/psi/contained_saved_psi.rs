@@ -76,27 +76,27 @@ public boundary trait Streams: |abi|::Calling<|byte_views|::LinuxX86ByteViewCall
 }
 
 public machine main() reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |process_authority|::StandardOutput {
-    let mutable input: [u8; 4096];
+    mutable input: [u8; 4096];
     input[0] = 47u8;
     input[1] = 105u8;
     input[2] = 110u8;
-    let mutable read: [u8; 1];
+    mutable read: [u8; 1];
     let fd: i32 = Files::openat(-100i32, @input, 0i32, 0i32);
     _ = Files::read(fd, @mutable read, 1u64);
     _ = Files::close(fd);
 
-    let mutable link: [u8; 4096];
+    mutable link: [u8; 4096];
     link[0] = 47u8;
     link[1] = 108u8;
     link[2] = 105u8;
     link[3] = 110u8;
     link[4] = 107u8;
-    let mutable escaped: [u8; 1];
+    mutable escaped: [u8; 1];
     let linked: i32 = Files::openat(-100i32, @link, 0i32, 0i32);
     _ = Files::read(linked, @mutable escaped, 1u64);
     _ = Files::close(linked);
 
-    let mutable output: [u8; 4096];
+    mutable output: [u8; 4096];
     output[0] = 47u8;
     output[1] = 111u8;
     output[2] = 117u8;

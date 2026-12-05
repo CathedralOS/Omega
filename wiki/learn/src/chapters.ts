@@ -165,7 +165,7 @@ machine rename(level: @mutable Level) {
 }
 
 machine main() {
-    let mutable level: Level = Level {
+    mutable level: Level = Level {
         rooms: [
             Room { label: "room" },
             Room { label: "hall" }
@@ -182,7 +182,7 @@ machine main() {
           { for: 7, text: "`i32 in Wrapping` qualifies the field with modular two's-complement arithmetic, allowing `level.ticks + 1` without an upper-bound proof. A plain literal never picks up a domain by itself, so the initial value is written `0 as +Wrapping` (line 21)." },
           { for: 10, text: "`@mutable Level` lends mutable access to `level` for the duration of the call. There is no implicit `self` parameter, and the data is always an ordinary parameter." },
           { for: 11, text: "Constant indices `1` and `0` are statically in bounds against `[Room; 2]` and `[u8; 4]`, so the checker discharges both array bounds automatically." },
-          { for: 16, text: "Record construction names every field. `let mutable` is required here: writing a local's fields or lending it with `@mutable` or `@write` both need a `mutable` binding, and without it the call on line 23 is rejected (spec: owned local mutability)." },
+          { for: 16, text: "Record construction names every field. `mutable` is required here: writing a local's fields or lending it with `@mutable` or `@write` both need a `mutable` binding, and without it the call on line 23 is rejected (spec: owned local mutability)." },
           { text: "If an agent starts threading five loose parameters through every nested machine, stop and have it group that state into a `data` record with explicit field types." },
         ],
       },
@@ -519,7 +519,7 @@ machine clear(line: @mutable [u8; 28]) {
 }
 
 machine main() reaches |process_authority|::StandardOutput + |process_exit|::ProcessExit {
-    let mutable line: [u8; 28] =
+    mutable line: [u8; 28] =
         "this text is about to vanish";
     clear(@mutable line);
     |console|::Console::write_line(@line[..]);

@@ -10,7 +10,7 @@ machine drop_mark(mark: Mark) requires mark.code == 7 {
 machine settle(mark: @Mark) {}
 machine start(unprovided: @mutable Unprovided) crashes? Trap {
     let code: u64 = 7;
-    let mutable tally: Tally = Tally { total: 0 };
+    mutable tally: Tally = Tally { total: 0 };
     settle(@Mark { slot: @mutable tally, code: code });
     transition tally.total == 7 { true -> done(), _ -> bad() }
     machine done() {}

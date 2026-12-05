@@ -32,6 +32,6 @@ machine run_main(main: @mutable Main) {
 
 // The entry owns ordinary local state; selection supplies no context.
 public machine entry_start() {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     run_main(@mutable entry_storage);
 }

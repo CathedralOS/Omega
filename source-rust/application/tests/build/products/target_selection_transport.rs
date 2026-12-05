@@ -281,7 +281,7 @@ machine entry() reaches Selector invokes Selector crashes? Trap {
     let first: u32 = 41u32;
     let second: u32 = 99u32;
     let chosen: @u32 = Selector::choose(@first, @second);
-    let mutable counter: u32 = 10u32;
+    mutable counter: u32 = 10u32;
     Selector::bump(@mutable counter);
     transition $chosen == 41u32 && counter == 11u32 {
         true -> ok(),

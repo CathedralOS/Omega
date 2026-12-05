@@ -21,7 +21,7 @@ domain Boxed::Tracked;";
         declaration,
         r#"
 machine main() crashes? Trap {
-    let mutable local: u64 = 5;
+    mutable local: u64 = 5;
     let view: Boxed in Tracked = Boxed { number: @mutable local } as +Tracked;
     $view.number = 73;
     transition local == 73 { true -> {}, false -> { crash Trap; } }
@@ -33,7 +33,7 @@ machine main() crashes? Trap {
         declaration,
         r#"
 machine choose<'a>(long: @'a mutable u64) -> Boxed<'a> in Tracked {
-    let mutable local: u64 = 5;
+    mutable local: u64 = 5;
     Boxed { number: @mutable local } as +Tracked
 }
 machine main() {}"#,

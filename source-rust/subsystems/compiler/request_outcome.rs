@@ -1,6 +1,6 @@
 //! The four outcomes of a compiler request and their specified halt values.
 
-use diagnostics::{Diagnostic, ExceededProvision};
+use diagnostics::{CheckingRefusalKind, Diagnostic, ExceededProvision, RefusalKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompilerRequestOutcome {
@@ -18,6 +18,17 @@ impl CompilerRequestOutcome {
         let mut errors = diagnostics
             .iter()
             .filter(|diagnostic| diagnostic.is_error());
+        if errors.clone().any(|error| {
+            matches!(
+                error.refusal_kind,
+                Some(RefusalKind::Checking(
+                    CheckingRefusalKind::CheckerDefect
+                        | CheckingRefusalKind::OptimizationPublicationFailed
+                ))
+            )
+        }) {
+            return Self::InternalFailure;
+        }
         let Some(first) = errors.next().and_then(|error| error.exceeded_provision) else {
             return Self::Reject;
         };
@@ -82,6 +93,35 @@ mod tests {
         ] {
             assert_eq!(
                 CompilerRequestOutcome::of_refusal(&diagnostics),
+                CompilerRequestOutcome::Reject
+            );
+        }
+    }
+
+    #[test]
+    fn a_checker_or_optimization_publication_defect_halts_as_internal_failure() {
+        let limit =
+            Diagnostic::incomplete("proof budget", CoverageForm::EntrySignature.exceeded(13));
+        let source = Diagnostic::error("caller violates its contract")
+            .with_refusal_kind(CheckingRefusalKind::RuleViolation);
+        for kind in [
+            CheckingRefusalKind::CheckerDefect,
+            CheckingRefusalKind::OptimizationPublicationFailed,
+        ] {
+            let defect = Diagnostic::error("cannot publish accepted Psi").with_refusal_kind(kind);
+            for findings in [
+                vec![defect.clone()],
+                vec![source.clone(), limit.clone(), defect.clone()],
+                vec![defect, limit.clone(), source.clone()],
+            ] {
+                assert_eq!(
+                    CompilerRequestOutcome::of_refusal(&findings).halt_value(),
+                    3
+                );
+            }
+            let note = Diagnostic::note("while checking the caller").with_refusal_kind(kind);
+            assert_eq!(
+                CompilerRequestOutcome::of_refusal(&[note, source.clone()]),
                 CompilerRequestOutcome::Reject
             );
         }

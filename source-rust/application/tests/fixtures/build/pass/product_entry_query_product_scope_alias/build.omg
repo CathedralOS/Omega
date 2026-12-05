@@ -4,7 +4,7 @@ use {support}/setup/setup.omg;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "product_entry_query_scope" };
-    let mutable support_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "helper" });
+    mutable support_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "helper" });
     |dependency|::with_alias(@mutable support_dependency, "support");
     let support_registration: DependencyRegistration = Build::dependency(builder, support_dependency);
     Build::bind(builder, windows_x86_64::ProgramEntry, entry(builder, "windows_x86_64::ProgramEntry"));

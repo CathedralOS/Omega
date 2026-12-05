@@ -3,5 +3,5 @@ machine read(items:@[u16;3])->u16 { items[1] }
             let old:u16=read(items); items[1]=42;
             match old==513u16 {true->read(items),_->0}
         }
-        machine main()->u8 { let mutable handles:[u16;3]=[9,513,8];
+        machine main()->u8 { mutable handles:[u16;3]=[9,513,8];
             match run(@mutable handles)==42 {true->42,_->7} }

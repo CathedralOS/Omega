@@ -142,6 +142,6 @@ machine main(application: @mutable Application) blocks? terminates? reaches |pro
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
-    let mutable entry_storage: Application;
+    mutable entry_storage: Application;
     blocks? main(@mutable entry_storage);
 }

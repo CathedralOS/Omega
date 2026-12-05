@@ -836,9 +836,9 @@ OtherTarget satisfies ComputedRootWrite {{
     }}
 }}
 machine entry() {{
-    let mutable chosen: [i64; 2] = [17, 5];
-    let mutable other: [i64; 2] = [0, 8];
-    let mutable visits: u64 = 0;
+    mutable chosen: [i64; 2] = [17, 5];
+    mutable other: [i64; 2] = [0, 8];
+    mutable visits: u64 = 0;
     let _written: i64 = ComputedRootWrite::write(@mutable chosen, @mutable other, @mutable visits);
 }}
 "#

@@ -418,6 +418,11 @@ path = "pipeline/06_lowered-program-to-checked-program/tests/proofs/forwarded_bo
 required-features = ["test-support"]
 
 [[test]]
+name = "checking_refinement_results"
+path = "pipeline/06_lowered-program-to-checked-program/tests/proofs/refinement_results.rs"
+required-features = ["test-support"]
+
+[[test]]
 name = "checking_generic_shared_requests"
 path = "pipeline/06_lowered-program-to-checked-program/tests/proofs/generic_shared_requests.rs"
 required-features = ["test-support"]

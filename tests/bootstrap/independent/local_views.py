@@ -9,7 +9,7 @@ def construction_views():
     packet_type = declaration((directory / "input.omg").read_bytes(), b"public data ConstructionInput")
     byte_slice = declaration((directory / "build_sources.omg").read_bytes(), b"machine byte_slice(")
     driver = (b"use input.omg as input_packet; machine main()->u8{"
-              b"let mutable input:|input_packet|::ConstructionInput;"
+              b"mutable input:|input_packet|::ConstructionInput;"
               b"input.buffer_length=3;input.bytes[0]=71;input.bytes[1]=42;inspect(@input)}"
               b"machine inspect(input:@|input_packet|::ConstructionInput)->u8{"
               b"let left:@[u8]=byte_slice(input,0,1);let right:@[u8]=byte_slice(input,1,3);"

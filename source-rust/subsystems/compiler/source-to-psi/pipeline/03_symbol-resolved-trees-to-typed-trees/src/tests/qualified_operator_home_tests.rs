@@ -49,8 +49,8 @@ fn compound_assignment_retains_the_written_integer_operator() {
         AuthoredDeclarationSelectionTarget as Target,
     };
     let source = "use {omega}/language/core/numeric_policy/numeric_policy.omg;\n\
-                  machine increment() { let mutable value: i32 in |numeric_policy|::Wrapping = 0 as + |numeric_policy|::Wrapping; value += 1; }\n\
-                  machine plain() { let mutable value: i32 = 0; value += 1; }";
+                  machine increment() { mutable value: i32 in |numeric_policy|::Wrapping = 0 as + |numeric_policy|::Wrapping; value += 1; }\n\
+                  machine plain() { mutable value: i32 = 0; value += 1; }";
     let program = typed(&[("app.omg", source)]);
     let collect = |at: usize| {
         program

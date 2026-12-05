@@ -3,7 +3,7 @@
 // Expected exit: 0
 use {producer}/main.omg as producer;
 machine entry(token: |producer|::Token) -> u64 reaches |producer|::Lending |producer|::Reading |producer|::Observation suspends? crashes? Trap {
-    let mutable value: |producer|::Word = |producer|::Word { before: 11, count: 0, after: 29 };
+    mutable value: |producer|::Word = |producer|::Word { before: 11, count: 0, after: 29 };
     let original: address = address_of(@value);
     let member: address = address_of(@value.count);
     let reported: u64 = suspends? |producer|::Lending::write(@mutable value, @token, original, member);

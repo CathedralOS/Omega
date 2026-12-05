@@ -4,7 +4,7 @@
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Choice { case Cell(counter: AtomicU32); case Empty; }
 machine make() -> Choice ensures result in Choice::Cell {
-    let mutable choice: Choice = Choice::Cell { .. };
+    mutable choice: Choice = Choice::Cell { .. };
     choice.counter.store(3u32, NoOrdering);
     move choice
 }
@@ -40,6 +40,6 @@ machine main(main: @mutable Main) {
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     main(@mutable entry_storage);
 }

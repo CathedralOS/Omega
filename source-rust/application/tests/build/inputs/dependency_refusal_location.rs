@@ -33,7 +33,7 @@ fn a_refusal_inside_a_dependency_names_its_machine_and_file_position() {
                 "use {omega}/build/dependency.omg;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: \"consumer\" };
-    let mutable description: DependencyDescription = |dependency|::from_source(Source::Path { location: \"dep\" });
+    mutable description: DependencyDescription = |dependency|::from_source(Source::Path { location: \"dep\" });
     |dependency|::with_alias(@mutable description, \"kit\");
     let registered: DependencyRegistration = Build::dependency(builder, description);
 }

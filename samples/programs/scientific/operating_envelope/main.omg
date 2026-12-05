@@ -11,11 +11,11 @@ use {system}/console.omg;
 
 data Main { }
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
-    let mutable bytes: [u8; 256];
+    mutable bytes: [u8; 256];
     _ = blocks? |console|::Console::read_line(@mutable bytes[..]);
-    let mutable packet: |mod|::Packet;
+    mutable packet: |mod|::Packet;
     |mod|::parse(@mutable packet, @bytes);
-    let mutable envelope: |geometry_mod|::Envelope;
+    mutable envelope: |geometry_mod|::Envelope;
     let admitted: bool = |geometry_mod|::load(@mutable envelope, @packet);
     transition admitted {
         true -> calculate(main, @mutable envelope),
@@ -44,6 +44,6 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

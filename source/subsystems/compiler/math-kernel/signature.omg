@@ -58,7 +58,7 @@ public machine extend_signature(
     }
     machine build_combined(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable |typ|::TypingScratch, inf: @mutable |typ|::InferredTypes, added: @[|tm|::Declaration], start: u32, alen: u32, tot: u32, budget: @mutable |lvl|::Budget) -> SigCheckRes
     requires start <= 64, alen <= 64, tot <= 64 terminates? {
-        let mutable all: [|tm|::Declaration; 64];
+        mutable all: [|tm|::Declaration; 64];
         cp_existing(sa, @mutable all, 0, start);
         cp_added(added, @mutable all, start, 0, alen);
         check_from(la, ta, sa, rs, ws, ts, inf, @all[0..(tot as u64)], start, budget)
@@ -181,8 +181,8 @@ machine check_from(
 
 // Collect all declaration indices referenced by `term` into a 64-bit bitmask.
 public machine collect_term_decl_refs(ta: @|tm|::TermArena, root: u32) -> u64 terminates? {
-    let mutable st: [u32; 256];
-    let mutable seen: [u8; 256]; // bitset for 16384 terms (256 * 8 = 16384)
+    mutable st: [u32; 256];
+    mutable seen: [u8; 256]; // bitset for 16384 terms (256 * 8 = 16384)
     st[0] = root;
     walk(ta, @mutable st, @mutable seen, 1, 0)
 

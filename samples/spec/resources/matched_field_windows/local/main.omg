@@ -21,7 +21,7 @@ machine write_pair(window: @mutable [u8])
 }
 
 machine main() crashes? Trap {
-    let mutable bytes: [u8; 4] = [1, 2, 3, 4];
+    mutable bytes: [u8; 4] = [1, 2, 3, 4];
     let window: @mutable [u8] = from_local(@mutable bytes, 0);
     write_pair(window);
     transition bytes[0] == 9 && bytes[1] == 8 && bytes[2] == 3 {

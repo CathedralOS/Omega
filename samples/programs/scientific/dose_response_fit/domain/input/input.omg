@@ -164,7 +164,7 @@ terminates? {
         }
     }
     machine begin(reader: @mutable InputReader, observations: @mutable |model|::Observations) -> bool blocks? terminates? {
-        let mutable row: Row;
+        mutable row: Row;
         transition { _ -> blocks? rows(reader, observations, @mutable row, 0, 0 as + |numeric_policy|::Wrapping) }
     }
     machine rows(reader: @mutable InputReader, observations: @mutable |model|::Observations, row: @mutable Row,

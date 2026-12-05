@@ -5,7 +5,7 @@ requires (index as u64) < levels.length {
     levels[index as u64]
 }
 machine main()->u8 {
-    let mutable levels:Levels;
+    mutable levels:Levels;
     levels.values[0]=7; levels.values[1]=513; levels.values[2]=1;
     match read(@levels.values[..],1) { 513 -> 42, _ -> 1 }
 }

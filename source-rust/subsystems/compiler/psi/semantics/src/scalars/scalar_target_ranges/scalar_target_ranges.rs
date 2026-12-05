@@ -97,6 +97,8 @@ fn target_scalar_ranges_from(
     if !machine.requires.iter().any(&observes)
         && !machine.operations().any(|operation| {
             matches!(operation.kind, OperationKind::ReadScalarApplication { .. })
+                || matches!(&operation.kind, OperationKind::BoundaryCall { boundary, .. }
+                    if module.boundary_machine(*boundary).is_some_and(|header| header.scalar_ensures.iter().any(&observes)))
                 || operation
                     .kind
                     .direct_callee()
@@ -198,7 +200,7 @@ fn target_scalar_ranges_from(
                 }
                 CanonicalScalarGoal::ExactShiftLeftRepresentable { .. } => continue,
             };
-            let mut ground = GroundRange {
+            let ground_range = |boundary_results| GroundRange {
                 module,
                 rows,
                 index: &index,
@@ -206,17 +208,31 @@ fn target_scalar_ranges_from(
                 dominators: &dominators,
                 branches: &branches,
                 allow_interval_bounds: true,
+                boundary_results,
                 active: Default::default(),
                 steps: Vec::new(),
                 remaining: 4096,
             };
-            if ground.term(expression, (block.id, position), 0).is_none()
+            let before = (block.id, position);
+            let mut ground = ground_range(BoundaryResults::Available);
+            if ground.term(expression, before, 0).is_none()
                 || !ground.steps.iter().any(|step| {
                     matches!(
                         step,
                         Step::Observation(ScalarRangeObservation::Application(_))
                     )
                 })
+            {
+                continue;
+            }
+            // A target-dependent promise is optional when the caller already
+            // proves its operation using a dominating test or ordinary bounds.
+            if ground.boundary_results == BoundaryResults::Used
+                && ground_range(BoundaryResults::Ignored).proves_fixed_range(
+                    expression,
+                    before,
+                    &requirement,
+                )
             {
                 continue;
             }
@@ -259,6 +275,13 @@ fn target_scalar_ranges_from(
 
 type Point = (BlockId, usize);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BoundaryResults {
+    Ignored,
+    Available,
+    Used,
+}
+
 struct GroundRange<'a, 'machine, 'm> {
     module: &'machine TerminalModule,
     /// Where the machine's borrowed-storage rows come from when a read
@@ -269,12 +292,31 @@ struct GroundRange<'a, 'machine, 'm> {
     dominators: &'a OnceCell<Option<crate::control_graph::DominatorTree>>,
     branches: &'a OnceCell<Vec<guards::Branch>>,
     allow_interval_bounds: bool,
+    boundary_results: BoundaryResults,
     active: Vec<ValueId>,
     steps: Vec<Step>,
     remaining: usize,
 }
 
 impl<'machine> GroundRange<'_, 'machine, '_> {
+    fn proves_fixed_range(
+        &mut self,
+        expression: &ScalarTerm,
+        before: Point,
+        requirement: &ScalarRangeRequirement,
+    ) -> bool {
+        let ScalarRangeRequirement::Fixed { minimum, maximum } = requirement else {
+            return false;
+        };
+        self.term(expression, before, 0).is_some()
+            && numerics::integer_bounds::evaluate(&self.steps, &mut |observation| match observation
+            {
+                ScalarRangeObservation::Literal(value) => Ok(value.clone()),
+                _ => Err("the ordinary bound still needs target evaluation".into()),
+            })
+            .is_ok_and(|(low, high)| low >= *minimum && high <= *maximum)
+    }
+
     fn visit(&mut self, depth: usize) -> Option<()> {
         self.remaining = self.remaining.checked_sub(1)?;
         (depth < 64).then_some(())
@@ -755,6 +797,26 @@ impl<'machine> GroundRange<'_, 'machine, '_> {
                 }
                 Some(())
             }
+            OperationKind::BoundaryCall {
+                boundary,
+                arguments,
+                ..
+            } if operation.static_reach_binding.is_none()
+                && self.boundary_results != BoundaryResults::Ignored =>
+            {
+                let header = self.module.boundary_machine(*boundary)?;
+                self.call_result(
+                    header.scalar_contract_result()?,
+                    &header.scalar_contract_parameters()?,
+                    arguments,
+                    header.scalar_ensures.iter(),
+                    ty,
+                    before,
+                    depth,
+                )?;
+                self.boundary_results = BoundaryResults::Used;
+                Some(())
+            }
             _ if operation.module_invocation().is_some() => {
                 let invocation = operation.module_invocation()?;
                 if invocation.required_contract.is_some()
@@ -763,58 +825,15 @@ impl<'machine> GroundRange<'_, 'machine, '_> {
                     return None;
                 }
                 let callee = self.module.machine(invocation.callee)?;
-                let result = callee.result.scalar()?;
-                if result.scalar_type != ty || callee.parameters.len() != invocation.arguments.len()
-                {
-                    return None;
-                }
-                let rename = |expression: &ScalarTerm| {
-                    let mut complete = true;
-                    let mut expression = expression.clone();
-                    expression.remap_value_ids(|id| {
-                        let actual = callee
-                            .parameters
-                            .iter()
-                            .position(|formal| formal.id == id)
-                            .and_then(|index| invocation.arguments.get(index));
-                        if actual.is_none() {
-                            complete = false;
-                        }
-                        actual.copied().unwrap_or(id)
-                    });
-                    complete.then_some(expression)
-                };
-                let name = ScalarTerm::value(result.id, ty);
-                if callee
-                    .ensures
-                    .iter()
-                    .find_map(|clause| {
-                        self.equated(&clause.proposition, &name, &rename, before, depth + 1)
-                    })
-                    .is_some()
-                {
-                    return Some(());
-                }
-                if !self.allow_interval_bounds {
-                    return None;
-                }
-                let (min, max) = carrier_bounds(ty)?;
-                self.steps.push(Step::Bounds {
-                    low: min.clone(),
-                    high: max.clone(),
-                });
-                for clause in &callee.ensures {
-                    self.apply_inequalities(
-                        &clause.proposition,
-                        &name,
-                        &rename,
-                        before,
-                        &min,
-                        &max,
-                        depth + 1,
-                    );
-                }
-                Some(())
+                self.call_result(
+                    callee.result.scalar()?,
+                    &callee.parameters,
+                    invocation.arguments,
+                    callee.ensures.iter().map(|clause| &clause.proposition),
+                    ty,
+                    before,
+                    depth,
+                )
             }
             _ => {
                 let semantics =
@@ -822,6 +841,59 @@ impl<'machine> GroundRange<'_, 'machine, '_> {
                 self.term(semantics.denotation(), before, depth + 1)
             }
         }
+    }
+
+    /// A boundary contributes its public normal-result contract. A private
+    /// provider body is never authority for the caller's bounds.
+    #[allow(clippy::too_many_arguments)]
+    fn call_result<'c>(
+        &mut self,
+        result: terminal_psi::ValueDeclaration,
+        parameters: &[terminal_psi::ValueDeclaration],
+        arguments: &[ValueId],
+        clauses: impl Iterator<Item = &'c Proposition> + Clone,
+        ty: ScalarType,
+        before: Point,
+        depth: usize,
+    ) -> Option<()> {
+        if result.scalar_type != ty || parameters.len() != arguments.len() {
+            return None;
+        }
+        let rename = |expression: &ScalarTerm| {
+            let mut complete = true;
+            let mut expression = expression.clone();
+            expression.remap_value_ids(|id| {
+                let actual = parameters
+                    .iter()
+                    .position(|formal| formal.id == id)
+                    .and_then(|index| arguments.get(index));
+                if actual.is_none() {
+                    complete = false;
+                }
+                actual.copied().unwrap_or(id)
+            });
+            complete.then_some(expression)
+        };
+        let name = ScalarTerm::value(result.id, ty);
+        if clauses
+            .clone()
+            .find_map(|clause| self.equated(clause, &name, &rename, before, depth + 1))
+            .is_some()
+        {
+            return Some(());
+        }
+        if !self.allow_interval_bounds {
+            return None;
+        }
+        let (min, max) = carrier_bounds(ty)?;
+        self.steps.push(Step::Bounds {
+            low: min.clone(),
+            high: max.clone(),
+        });
+        for clause in clauses {
+            self.apply_inequalities(clause, &name, &rename, before, &min, &max, depth + 1);
+        }
+        Some(())
     }
 
     // A checked input or normal-result clause can name a ground expression.

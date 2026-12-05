@@ -12,7 +12,7 @@ machine write(storage: @write Storage in Issued) {
     view.value = 73;
 }
 machine main() crashes? Trap {
-    let mutable storage: Storage in Issued = issue(0);
+    mutable storage: Storage in Issued = issue(0);
     write(@write storage);
     transition storage.value == 73 && storage.left_canary == 17 && storage.right_canary == 23 { true -> done(), _ -> bad() }
     machine done() {}

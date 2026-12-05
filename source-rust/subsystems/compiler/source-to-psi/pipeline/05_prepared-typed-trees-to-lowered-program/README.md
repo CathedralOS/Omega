@@ -1248,8 +1248,8 @@ serves:
 - a store into a field of a `mutable` local, `r.a = x` and `r.a.b = x`, and the
   replacement of a record field by a record, `l.from = p`;
 - whole assignment to a `mutable` local, `r = R { ... }` and `r = other;`;
-- a local declared without an initializer: `let mutable r: R;` holds the zero
-  value of `R`, and `let mutable x: u32;` holds zero;
+- a local declared without an initializer: `mutable r: R;` holds the zero
+  value of `R`, and `mutable x: u32;` holds zero;
 - the record pattern `let { a, b as c, d as _ } = r;` over a place: each
   bound field is the ordinary local that follows the pattern's marker, a
   field read of the subject, and the marker itself lowers to nothing. The
@@ -1358,41 +1358,14 @@ a machine's lifetime into data applied at it, since data applied at lifetimes
 is still the declaration's one record whose stored views name the data's own
 binders.
 
-A `mutable` formal that holds its own value (`mutable x: u32`, `mutable p: R`) is the
-callee's own storage, initialised from the argument, and is written as a
-`mutable` local is ([ownership](../../../../../../wiki/spec/language/ownership.md#owned-local-mutability):
-"the recipient may bind its own value mutably"). Nothing a caller sees
-changes: the signature, the contract and the argument are those of the same
-formal without `mutable`.
+### Parameter storage and writable locals
 
-- A scalar is assigned by rebinding its slot to the assigned value. The
-  formal's entry value keeps its identity, so an entry `requires` stays a
-  fact about that value and proves nothing about the formal after
-  `x = x + 1`
-  ([fact validity](../../../../../../wiki/spec/terminal-psi/fact_validity.md#entry-facts-and-crash-coverage):
-  "Current body values are not entry snapshots").
-- A record is stored into by field in the formal's own parameter place,
-  which holds the copy the call passed; the store logs the new content on
-  that exact field, and its siblings keep what they held at entry. A whole
-  assignment rebinds the slot to a fresh root.
-- `@mutable x` and `@mutable p.a` lend the formal as owned storage
-  (`Lender::Owner`), as they lend a `mutable` local.
-
-An assignment to an immutable owned formal or local rejects at the written
-target, including a field or element of that binding. Writes through an
-existing reference follow that reference's access.
-
-Refused by name:
-
-| Construct | Refusal detail |
-| --- | --- |
-| an `ensures` clause or a crash route guard that names a `mutable` formal: the name denotes the original input under [contract inputs](../../../../../../wiki/spec/language/state_contracts.md#contract-inputs-and-working-values); retaining that identity separately from working storage is implementation work (`MUTABLE-PARAMETER-CONTRACT-NAME` in `TASKS.md`) | `contract clause that names a mutable parameter outside requires` |
-| a `mutable` formal of a type parameter, whose replaced value no slice disposes of | `parameter mutable parameter of a type parameter` |
-| a `mutable` formal marked `[erased]` | `parameter mutable erased parameter` |
-
-A `mutable` formal of plain data without `[copy]` is refused as that data is
-anywhere (`type data with custody`). A formal passed by reference is
-[References](#references).
+An owned parameter keeps its supplied value throughout the invocation. Source
+that changes an owned value first binds it to a writable local, for example
+`mutable updated: Pair = input;`. The body can assign to the local, write its
+fields, or lend it with `@mutable`. The parameter name in a contract still
+denotes the original argument. A reference parameter grants the access written
+in its type. [Contract inputs and working values](../../../../../../wiki/spec/language/state_contracts.md#contract-inputs-and-working-values)
 
 ### References
 
@@ -1936,8 +1909,8 @@ root a local names ("A whole, unqualified, claim-free owned record home
 (entry, block parameter, or completed establishment/call result) supplies
 write authority directly").
 
-**Locals with no initializer.** `let mutable r: R;` emits
-`EstablishZeroedStructural` and `let mutable x: u32;` a zero constant and
+**Locals with no initializer.** `mutable r: R;` emits
+`EstablishZeroedStructural` and `mutable x: u32;` a zero constant and
 `EstablishPrimitiveLocal`, which the interpreter runs.
 
 A data local is zero-established. Its declaration logs one row for the
@@ -1955,7 +1928,7 @@ established value or the type is gated
 ([terminal-psi-to-terminal-psi](../06_lowered-program-to-checked-program/README.md#zero-establishment)).
 
 A scalar local is zero-constructed by the same rule
-(`local-without-initializer`): `let mutable x: u32; f(x)` reads zero.
+(`local-without-initializer`): `mutable x: u32; f(x)` reads zero.
 Lowering logs `Content::Value(zero)` on the scalar
 home at its `EstablishPrimitiveLocal`, naming the zero constant emitted just
 before it

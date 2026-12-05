@@ -6,4 +6,4 @@ machine step(record: @mutable Record) {
         _ -> {}
     }
 }
-machine main() -> u8 { let mutable record: Record; step(@mutable record); 42 }
+machine main() -> u8 { mutable record: Record; step(@mutable record); 42 }

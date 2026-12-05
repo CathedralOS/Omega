@@ -49,10 +49,10 @@ machine run_main(main: @mutable Main) reaches Reader crashes? Trap {
     let buffer: Buffer in Buffer::Owned = BufferRoots::grant(Buffer { value: 37 }) as +Buffer::Owned;
     let first: Pending = Reader::register(capacity, @buffer);
     let second: Pending = Reader::register(second_capacity, @buffer);
-    let mutable first_value: u64 = 0;
+    mutable first_value: u64 = 0;
     let returned: Capacity in Capacity::Available = Reader::complete(first as +Pending::Retained, @mutable first_value) as +Capacity::Available;
     Reader::release(returned);
-    let mutable second_value: u64 = 0;
+    mutable second_value: u64 = 0;
     let second_returned: Capacity in Capacity::Available = Reader::complete(second as +Pending::Retained, @mutable second_value) as +Capacity::Available;
     Reader::release(second_returned);
     |drop|::drop(buffer);
@@ -63,6 +63,6 @@ machine run_main(main: @mutable Main) reaches Reader crashes? Trap {
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches Reader crashes? Trap {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     run_main(@mutable entry_storage);
 }

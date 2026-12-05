@@ -138,10 +138,10 @@ public machine reset_output(out: @mutable OutputBuffer) terminates? {
 }
 
 public machine lifecycle_example() -> bool terminates? {
-    let mutable prog: |arena|::ProgramArena;
-    let mutable ir: |fir|::FlatIR;
-    let mutable cs: |chk|::CheckState;
-    let mutable out: OutputBuffer;
+    mutable prog: |arena|::ProgramArena;
+    mutable ir: |fir|::FlatIR;
+    mutable cs: |chk|::CheckState;
+    mutable out: OutputBuffer;
     ir.ret_type = |fir|::TY_U8;
     _ = |fir|::push_val(@mutable ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: |fir|::TY_U8, def_inst: 1, src_tok: 0 }, 0);
     _ = |fir|::push_inst(@mutable ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U8, dst: 1, arg0: 0, arg1: 0, imm: 42, src_tok: 0 }, 0);
@@ -2954,7 +2954,7 @@ machine emit_parallel_copy_gpr_x64(pc: @mutable ParCopySet, out: @mutable Output
         _ -> run_pc_gpr(pc, out)
     }
     machine run_pc_gpr(pc: @mutable ParCopySet, out: @mutable OutputBuffer) -> bool terminates? {
-        let mutable done: [u8; 8];
+        mutable done: [u8; 8];
         init_done(pc, 0, @mutable done);
         let ok1: bool = resolve_reg_moves(pc, @mutable done, 0, out);
         ok1 && emit_nonreg_moves(pc, @done, 0, out)
@@ -3092,7 +3092,7 @@ machine emit_parallel_copy_fp_x64(pc: @mutable ParCopySet, out: @mutable OutputB
         _ -> run_pc_fp(pc, out)
     }
     machine run_pc_fp(pc: @mutable ParCopySet, out: @mutable OutputBuffer) -> bool terminates? {
-        let mutable done: [u8; 8];
+        mutable done: [u8; 8];
         init_d(pc, 0, @mutable done);
         let ok1: bool = res_fp(pc, @mutable done, 0, out);
         ok1 && nonreg_fp(pc, @done, 0, out)
@@ -3224,7 +3224,7 @@ machine emit_param_setup_plan(
         _ -> true
     };
     let start_rk: u64 = match sret_save_off > 0 { true -> 1, _ -> 0 };
-    let mutable pc: ParCopySet;
+    mutable pc: ParCopySet;
     pc.count = 0;
     let ok_w: bool = ok_sret && walk_p(prog, ir, plan, abi, 1, start_rk, 0, @mutable pc, out);
     ok_w && emit_parallel_copy_gpr_x64(@mutable pc, out)
@@ -3297,8 +3297,8 @@ machine emit_self_tail_loop_x64(
     ins: |fir|::Inst,
     out: @mutable OutputBuffer
 ) -> bool terminates? {
-    let mutable gpc: ParCopySet;
-    let mutable fpc: ParCopySet;
+    mutable gpc: ParCopySet;
+    mutable fpc: ParCopySet;
     gpc.count = 0;
     fpc.count = 0;
     transition vb <= 16777216 && ins.arg1 <= 1024 && ins.imm <= 8 && ins.arg1 + ins.imm <= 512 {
@@ -3848,7 +3848,7 @@ machine emit_call_plan(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @
     let ret_sz: u64 = type_byte_size(prog, ins.type_id);
     let use_sret: bool = needs_sret(abi, ins.type_id, ret_sz);
     let start_rk: u64 = match use_sret { true -> 1, _ -> 0 };
-    let mutable pc: ParCopySet;
+    mutable pc: ParCopySet;
     pc.count = 0;
     transition vb <= 16777216 && ins.arg0 > 0 && ins.arg0 < 1024 && first_a <= 512 && argc <= 512 && first_a + argc <= 512 {
         true -> pass1_stk_and_collect(prog, ir, plan, vb, ins, abi, first_a, 0, argc, start_rk, 0, @mutable pc, call_sret_off, ret_sz, use_sret, out),
@@ -4050,7 +4050,7 @@ machine emit_tail_call_plan(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, pl
     let first_a: u64 = ins.arg1;
     let argc: u64 = ins.imm;
     let reg_cnt: u64 = abi_reg_count(abi);
-    let mutable pc: ParCopySet;
+    mutable pc: ParCopySet;
     pc.count = 0;
     transition vb <= 16777216 && ins.arg0 > 0 && ins.arg0 < 1024 && argc <= reg_cnt && first_a <= 512 && first_a + argc <= 512 {
         true -> load_a(prog, ir, plan, vb, ins, first_a, 0, 0, argc, @mutable pc, cs_base_off, out),
@@ -4155,7 +4155,7 @@ public machine emit_x64_append(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR,
         let ret_sz: u64 = type_byte_size(prog, ir.ret_type);
         let self_sret: bool = needs_sret(abi, ir.ret_type, ret_sz);
         let arch: u8 = match abi == ABI_WIN64 { true -> |ra|::ARCH_X64_WIN, _ -> |ra|::ARCH_X64_SYSV };
-        let mutable plan: |ra|::RegAllocPlan;
+        mutable plan: |ra|::RegAllocPlan;
         |ra|::plan_regalloc(prog, ir, arch, self_sret, @mutable plan);
         let vals_end: u64 = vb + ir.val_count * 8;
         let sret_save_off: u64 = match self_sret { true -> (vals_end + 8), _ -> 0 };
@@ -5599,7 +5599,7 @@ public machine emit_x64_append_debug(
         let ret_sz: u64 = type_byte_size(prog, ir.ret_type);
         let self_sret: bool = needs_sret(abi, ir.ret_type, ret_sz);
         let arch: u8 = match abi == ABI_WIN64 { true -> |ra|::ARCH_X64_WIN, _ -> |ra|::ARCH_X64_SYSV };
-        let mutable plan: |ra|::RegAllocPlan;
+        mutable plan: |ra|::RegAllocPlan;
         |ra|::plan_regalloc(prog, ir, arch, self_sret, @mutable plan);
         let vals_end: u64 = vb + ir.val_count * 8;
         let after_self_sret: u64 = match self_sret { true -> (vals_end + 8), _ -> vals_end };

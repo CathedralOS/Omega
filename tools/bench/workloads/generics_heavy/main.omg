@@ -182,13 +182,13 @@ terminates? {
 }
 
 public machine main() terminates? {
-    let mutable r8: Ring8<u64>;
+    mutable r8: Ring8<u64>;
     ring8_push::<u64>(@mutable r8, 11);
     ring8_push::<u64>(@mutable r8, 22);
     ring8_push::<u64>(@mutable r8, 33);
     ring8_push::<u64>(@mutable r8, 44);
 
-    let mutable r16: Ring16<u64>;
+    mutable r16: Ring16<u64>;
     ring16_push::<u64>(@mutable r16, 101);
     ring16_push::<u64>(@mutable r16, 202);
     ring16_push::<u64>(@mutable r16, 303);
@@ -198,13 +198,13 @@ public machine main() terminates? {
     let p1: Pair<u64, u32> = Pair { first: 100, second: 5 };
     let sw1: Pair<u32, u64> = pair_swap::<u64, u32>(p1);
     let back1: Pair<u64, u32> = pair_swap::<u32, u64>(sw1);
-    let mutable rp: Ring8<Pair<u64, u32>>;
+    mutable rp: Ring8<Pair<u64, u32>>;
     ring8_push::<Pair<u64, u32>>(@mutable rp, back1);
 
     let t1: Triple<u64, u32, bool> = Triple { a: 50, b: 6, c: true };
     let t2: Triple<u32, bool, u64> = triple_rotate::<u64, u32, bool>(t1);
     let t3: Triple<bool, u64, u32> = triple_rotate::<u32, bool, u64>(t2);
-    let mutable rt: Ring16<Triple<bool, u64, u32>>;
+    mutable rt: Ring16<Triple<bool, u64, u32>>;
     ring16_push::<Triple<bool, u64, u32>>(@mutable rt, t3);
 
     // 18 distinct (container x MixPolicy x StepPolicy) monomorphizations.

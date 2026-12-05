@@ -9,7 +9,7 @@ machine consume(values: [u16; 4] in ZeroTail) -> u16 {
     65535u16 + (values as -ZeroTail)[3]
 }
 machine main() crashes? Trap {
-    let mutable values: [u16; 4];
+    mutable values: [u16; 4];
     initialize(@mutable values);
     values[3] = 0;
     let captured: [u16; 4] in ZeroTail = values as +ZeroTail;

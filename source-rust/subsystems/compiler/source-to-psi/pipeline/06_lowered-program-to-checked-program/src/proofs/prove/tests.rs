@@ -24,27 +24,74 @@ fn result_searches_carry_the_spent_proof_allowance_forward_once() {
     assert_eq!(activity.exhausted_steps, EXHAUSTED_SCOPE_ALLOWANCE);
 }
 
-// A case branch restarts bound searches its parent still has open, so the
-// nesting, not only the step count, needs a limit. A goal opened at that
-// limit is a resource limit: it is not proved and not reported as false.
+// A client forwards a known lower bound to a callee whose contract has
+// alternating conjunctions and disjunctions. Both sides of the former
+// 128-frame cutoff must produce a certificate on an ordinary worker stack.
 #[test]
-fn a_goal_opened_at_the_search_depth_limit_is_a_resource_limit() {
+fn nested_contract_goals_use_their_counted_steps() {
+    std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            let integer = IntegerType::new(IntegerSign::Signed, 64).unwrap();
+            let scalar_type = ScalarType::Integer(integer);
+            let level = ValueId::new(1).unwrap();
+            let values = IdTable::from_rows([(
+                level,
+                ValueRow {
+                    scalar_type,
+                    origin: ValueOrigin::MachineParameter { position: 0 },
+                    rigid: None,
+                },
+            )])
+            .unwrap();
+            let context = PropositionContext::from_value_types([(level, scalar_type)]).unwrap();
+            let term = ScalarTerm::value(level, scalar_type);
+            let literal = |n| ScalarTerm::integer(integer, IntegerValue::Signed(n)).unwrap();
+            let at_least = |n| Proposition::LessOrEqual(literal(n), term.clone());
+            for pairs in [63, 64] {
+                let known = [at_least(pairs)];
+                let mut goal = known[0].clone();
+                for n in (0..pairs).rev() {
+                    goal = Proposition::Conjunction(vec![
+                        at_least(n),
+                        Proposition::Disjunction(vec![
+                            Proposition::LessThan(term.clone(), literal(-(n + 1))),
+                            goal,
+                        ]),
+                    ]);
+                }
+                let mut activity = ProofSearchActivity::default();
+                let mut prover = Prover::new(&context, &known, &[], &values, &mut activity);
+                let proof = prover.prove(&goal).unwrap();
+                assert!(!prover.steps_exhausted());
+                assert!(prover.remaining_steps < PROOF_STEP_BUDGET);
+                assert!(prover.remaining_steps > 0);
+                proof_admission::accept_certificate(&context, &goal, &known, &[], &proof).unwrap();
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+// A branch shares its parent's remaining allowance. The last counted step
+// can prove a goal; starting one more goal publishes exhaustion.
+#[test]
+fn a_branch_exhausts_its_steps_only_after_spending_the_last_one() {
     let context = PropositionContext::default();
     let values = IdTable::<ValueId, ValueRow>::default();
     let mut activity = ProofSearchActivity::default();
     let mut prover = Prover::new(&context, &[], &[], &values, &mut activity);
-    prover.search_depth = SEARCH_DEPTH_LIMIT;
+    prover.branch = true;
+    prover.remaining_steps = 1;
+    prover.prove(&Proposition::Truth).unwrap();
+    assert_eq!(prover.remaining_steps, 0);
+    assert!(!prover.steps_exhausted());
     assert!(matches!(
         prover.prove(&Proposition::Truth),
-        Err(reason) if reason == SEARCH_DEPTH_EXHAUSTED
+        Err(STEPS_EXHAUSTED)
     ));
     assert!(prover.steps_exhausted());
-    assert_eq!(prover.search_depth, SEARCH_DEPTH_LIMIT);
-
-    prover.search_depth = 0;
-    prover.prove(&Proposition::Truth).unwrap();
-    assert!(!prover.steps_exhausted());
-    assert_eq!(prover.search_depth, 0);
 }
 
 mod exact_fact_index {

@@ -27,7 +27,7 @@ public LinuxX8664TimeHost satisfies |time_host|::TimeHost {
     machine monotonic_ticks() -> u64
     reaches |time_host|::TimeHost
     {
-        let mutable instant: LinuxX64TimeHostInstant = LinuxX64TimeHostInstant { seconds: 0, nanoseconds: 0 };
+        mutable instant: LinuxX64TimeHostInstant = LinuxX64TimeHostInstant { seconds: 0, nanoseconds: 0 };
         let status: i64 = |raw_time|::LinuxX64TimeRead::clock_gettime(1, @mutable instant);
         transition status == 0 {
             true -> measured(instant.seconds, instant.nanoseconds),
@@ -49,7 +49,7 @@ public LinuxX8664TimeHost satisfies |time_host|::TimeHost {
     machine wall_clock_raw() -> u64
     reaches |time_host|::TimeHost
     {
-        let mutable instant: LinuxX64TimeHostInstant = LinuxX64TimeHostInstant { seconds: 0, nanoseconds: 0 };
+        mutable instant: LinuxX64TimeHostInstant = LinuxX64TimeHostInstant { seconds: 0, nanoseconds: 0 };
         let status: i64 = |raw_time|::LinuxX64TimeRead::clock_gettime(0, @mutable instant);
         transition status == 0 {
             true -> measured(instant.seconds, instant.nanoseconds),

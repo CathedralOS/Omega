@@ -68,7 +68,18 @@ pub fn display_type(identity: &str) -> String {
                 _ => text.to_owned(),
             }
         }
-        "mut-ref" => format!("@mutable {}", display_type(body)),
+        "ref-mut" | "mut-ref" | "ref-write" => {
+            let args = split_top_level(body);
+            let ([referent] | [referent, _]) = args.as_slice() else {
+                return text.to_owned();
+            };
+            let access = if tag == "ref-write" {
+                "write"
+            } else {
+                "mutable"
+            };
+            format!("@{access} {}", display_type(referent))
+        }
         "array" => {
             let args = split_top_level(body);
             if let [element, length] = args.as_slice() {
@@ -80,13 +91,11 @@ pub fn display_type(identity: &str) -> String {
         "slice" => format!("[{}]", display_type(body)),
         "parameter" => {
             let args = split_top_level(body);
-            let mut is_mutable = false;
             let mut is_const = false;
             let mut ty = None;
             for arg in args {
                 match parse_call(arg) {
-                    Some(("mutable", "yes")) => is_mutable = true,
-                    Some(("mutable", "no")) => {}
+                    Some(("mutable", "yes" | "no")) => {}
                     Some(("const", "yes")) => is_const = true,
                     Some(("const", "no")) => {}
                     _ => ty = Some(display_type(arg)),
@@ -95,12 +104,7 @@ pub fn display_type(identity: &str) -> String {
             let Some(ty) = ty else {
                 return text.to_owned();
             };
-            match (is_mutable, is_const) {
-                (true, true) => format!("mutable const {ty}"),
-                (true, false) => format!("mutable {ty}"),
-                (false, true) => format!("const {ty}"),
-                (false, false) => ty,
-            }
+            if is_const { format!("const {ty}") } else { ty }
         }
         _ => text.to_owned(),
     }

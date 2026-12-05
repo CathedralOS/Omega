@@ -37,6 +37,6 @@ reaches Scheduler
 public machine entry_start()
 reaches Scheduler
 {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     run_main(@mutable entry_storage);
 }

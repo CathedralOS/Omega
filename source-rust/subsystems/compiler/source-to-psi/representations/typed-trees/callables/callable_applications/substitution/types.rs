@@ -223,12 +223,23 @@ impl TypedTrees {
             .iter()
             .map(|reference| application.type_reference(self, *reference))
             .collect::<Result<Vec<_>, _>>()?;
-        application
-            .invocation_elision
-            .as_ref()
-            .unwrap()
-            .2
-            .enter_result(declared.len(), 0);
+        let (_, _, elision) = application.invocation_elision.as_ref().unwrap();
+        for &parameter in &parameters {
+            for site in super::super::specialization_regions::operand_regions(
+                self,
+                parameter,
+                caller.symbol,
+            )? {
+                use crate::source_state::type_identity::identity_context::SignatureRegion;
+                let region = if site.region.declaration == caller.symbol {
+                    SignatureRegion::Bound(site.region.ordinal)
+                } else {
+                    SignatureRegion::Captured(site.region)
+                };
+                elision.observe(region);
+            }
+        }
+        elision.enter_result();
         let result = application.type_reference(self, result)?;
         caller.lifetime_parameters = self
             .machine_by_symbol(caller.symbol)

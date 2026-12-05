@@ -386,7 +386,7 @@ DarwinX86ConsoleBytes satisfies ConsoleByteOperations {
 // count also leaves this operation without a valid byte.
 machine posix_console_read_byte<const Raw: PosixConsoleRawOperations>() -> ByteRead
 reaches |process|::StandardInput blocks? {
-    let mutable cell: i32 = 0;
+    mutable cell: i32 = 0;
     let count: i64 = blocks? Raw::read(0, @mutable cell, 1);
     transition count {
         1 -> byte(cell),
@@ -403,7 +403,7 @@ reaches |process|::StandardInput blocks? {
 
 machine posix_console_write_byte<const Raw: PosixConsoleRawOperations>(byte: i32)
 reaches |process|::StandardOutput {
-    let mutable cell: i32 = byte;
+    mutable cell: i32 = byte;
     let written: i64 = Raw::write(1, @mutable cell, 1);
 }
 
@@ -458,7 +458,7 @@ reaches
 
     machine emit(byte: u8, bytes: @[u8], newline: bool)
     terminates by bytes -> Slice::Length {
-        let mutable output: u8 = byte;
+        mutable output: u8 = byte;
         Bytes::write_byte(output as i32);
         transition bytes.length > 0 {
             true -> emit(bytes[0], bytes[1..], newline),
@@ -474,7 +474,7 @@ reaches
     }
 
     machine emit_newline(byte: u8) {
-        let mutable output: u8 = byte;
+        mutable output: u8 = byte;
         Bytes::write_byte(output as i32);
     }
 

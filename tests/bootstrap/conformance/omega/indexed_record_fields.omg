@@ -2,8 +2,8 @@ data Marker [copy] { copy: u8; }
 data Markers { rows: [Marker; 1]; }
 
 machine indexed_record_fields() -> u8 {
-    let mutable sources: SourceSet;
-    let mutable selected: Markers;
+    mutable sources: SourceSet;
+    mutable selected: Markers;
     selected.rows[0] = Marker { copy: 42 };
     store_unit_count(@mutable sources, 511 as +Trapping);
     let last_count: u64 = sources.unit_count;
@@ -18,8 +18,8 @@ machine indexed_record_fields() -> u8 {
     sources.unit_packages[0] = 73;
     sources.byte_count = 4194262;
     sources.path_byte_count = 16382;
-    let mutable unit: SourceUnit;
-    let mutable path: ModulePath;
+    mutable unit: SourceUnit;
+    mutable path: ModulePath;
     unit.length = 42;
     path.length = 2;
     let fits: bool = has_room(@sources, @unit, @path);

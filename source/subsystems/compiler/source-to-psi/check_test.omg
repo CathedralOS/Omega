@@ -29,7 +29,7 @@ machine test_check_pos_const_add(ts: @mutable |lex|::TokenStream, prog: @mutable
 
 machine test_check_pos_mutable_flow(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
     // Tracks exact values across Store -> Read -> SubTrap -> Store -> Read -> AddTrap!
-    let src: [u8; 63] = "machine f() -> u8 { let mutable x: u8 = 50; x = x - 10; x + 2 }";
+    let src: [u8; 59] = "machine f() -> u8 { mutable x: u8 = 50; x = x - 10; x + 2 }";
     let ok: bool = compile_and_check(@src[..], ts, prog, mono, ir, cs);
     ok && cs.ok && cs.val_lo[7] == 42 && cs.val_hi[7] == 42
 }
@@ -151,7 +151,7 @@ machine test_check_calls_and_requires(ts: @mutable |lex|::TokenStream, prog: @mu
 
 machine test_check_data_records(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
     // Positive twin: field-sensitive mutation (writing p.x preserves p.y == 20, proves 50 + 20 = 70 <= 255)!
-    let pos: [u8; 120] = "data Point { x: u8; y: u8; } machine main() -> u8 { let mutable p: Point = Point { x: 10, y: 20 }; p.x = 50; p.x + p.y }";
+    let pos: [u8; 116] = "data Point { x: u8; y: u8; } machine main() -> u8 { mutable p: Point = Point { x: 10, y: 20 }; p.x = 50; p.x + p.y }";
     let ok_p: bool = |index|::scan_file(@pos[..], ts, prog)
         && prog.decls[1].byte_size == 2
         && prog.decls[1].align == 1
@@ -178,11 +178,11 @@ machine test_check_data_records(ts: @mutable |lex|::TokenStream, prog: @mutable 
 
 machine test_check_arrays_and_borrows(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
     // Array positive twin: `requires i < 4` proves a[i] in-bounds!
-    let a_pos: [u8; 84] = "machine get(i: u64) -> u8 requires i < 4 { let mutable a: [u8; 4]; a[i] = 42; a[i] }";
+    let a_pos: [u8; 80] = "machine get(i: u64) -> u8 requires i < 4 { mutable a: [u8; 4]; a[i] = 42; a[i] }";
     let ok_ap: bool = compile_and_check(@a_pos[..], ts, prog, mono, ir, cs) && cs.ok;
 
     // Array negative twin: `requires i < 5` on `[u8; 4]` -> CHK_INDEX_OOB!
-    let a_neg: [u8; 73] = "machine get(i: u64) -> u8 requires i < 5 { let mutable a: [u8; 4]; a[i] }";
+    let a_neg: [u8; 69] = "machine get(i: u64) -> u8 requires i < 5 { mutable a: [u8; 4]; a[i] }";
     let ok_an: bool = !compile_and_check(@a_neg[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_INDEX_OOB;
 
     // Borrow positive twin: multiple shared borrows + reading x is allowed!
@@ -190,11 +190,11 @@ machine test_check_arrays_and_borrows(ts: @mutable |lex|::TokenStream, prog: @mu
     let ok_bp: bool = compile_and_check(@b_pos[..], ts, prog, mono, ir, cs) && cs.ok;
 
     // Borrow negative twin 1: mutating x while shared-borrowed -> CHK_BORROW_CONFLICT!
-    let b_neg1: [u8; 74] = "machine bad() -> u8 { let mutable x: u8 = 10; let r: @u8 = @x; x = 20; x }";
+    let b_neg1: [u8; 70] = "machine bad() -> u8 { mutable x: u8 = 10; let r: @u8 = @x; x = 20; x }";
     let ok_bn1: bool = !compile_and_check(@b_neg1[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_BORROW_CONFLICT;
 
     // Borrow negative twin 2: two `@mutable` borrows of x -> CHK_BORROW_CONFLICT!
-    let b_neg2: [u8; 117] = "machine bad() -> u8 { let mutable x: u8 = 10; let r1: @mutable u8 = @mutable x; let r2: @mutable u8 = @mutable x; 0 }";
+    let b_neg2: [u8; 113] = "machine bad() -> u8 { mutable x: u8 = 10; let r1: @mutable u8 = @mutable x; let r2: @mutable u8 = @mutable x; 0 }";
     let ok_bn2: bool = !compile_and_check(@b_neg2[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_BORROW_CONFLICT;
 
     ok_ap && ok_an && ok_bp && ok_bn1 && ok_bn2
@@ -331,7 +331,7 @@ machine test_check_bitwise_layout_and_nested_data(ts: @mutable |lex|::TokenStrea
         && cs.ok;
 
     // Positive 2: bitwise `~` and `^` + nested `data` read/write (`o.inner.x`).
-    let pos2: [u8; 222] = "data Inner { x: u8; y: u16; } data Outer { tag: u8; inner: Inner; } machine f() -> u8 { let mutable o: Outer = Outer { tag: 10, inner: Inner { x: 20, y: 30 } }; o.inner.x = 40; ((~0u8 ^ 255u8) & 15u8) + o.inner.x + o.tag }";
+    let pos2: [u8; 218] = "data Inner { x: u8; y: u16; } data Outer { tag: u8; inner: Inner; } machine f() -> u8 { mutable o: Outer = Outer { tag: 10, inner: Inner { x: 20, y: 30 } }; o.inner.x = 40; ((~0u8 ^ 255u8) & 15u8) + o.inner.x + o.tag }";
     let ok_p2: bool = |index|::scan_file(@pos2[..], ts, prog)
         && prog.decls[1].byte_size == 4 && prog.decls[1].align == 2
         && prog.decls[2].byte_size == 6 && prog.decls[2].align == 2
@@ -340,7 +340,7 @@ machine test_check_bitwise_layout_and_nested_data(ts: @mutable |lex|::TokenStrea
         && cs.ok;
 
     // Negative: nested `data` field overflow (200 + 100 > 255 -> CHK_ADD_OVERFLOW).
-    let neg: [u8; 183] = "data Inner { x: u8; y: u16; } data Outer { tag: u8; inner: Inner; } machine bad() -> u8 { let mutable o: Outer = Outer { tag: 100, inner: Inner { x: 200, y: 1 } }; o.inner.x + o.tag }";
+    let neg: [u8; 179] = "data Inner { x: u8; y: u16; } data Outer { tag: u8; inner: Inner; } machine bad() -> u8 { mutable o: Outer = Outer { tag: 100, inner: Inner { x: 200, y: 1 } }; o.inner.x + o.tag }";
     let ok_n: bool = |index|::scan_file(@neg[..], ts, prog)
         && lower_plain(@neg[..], prog, mono, 3, ts, ir)
         && !|chk|::check_machine(prog, ir, cs)
@@ -355,7 +355,7 @@ machine test_check_mut_slices_and_subslices(ts: @mutable |lex|::TokenStream, pro
     let ok_p1: bool = compile_and_check(@pos1[..], ts, prog, mono, ir, cs) && cs.ok;
 
     // Positive 2: subslice `@a[1..4]` on `[u8; 5]`.
-    let pos2: [u8; 148] = "machine main() -> u8 { let mutable a: [u8; 5] = \"hello\"; let s: @mutable [u8] = @mutable a[1..4]; transition 0 < s.length { true -> s[0], _ -> 0 } }";
+    let pos2: [u8; 144] = "machine main() -> u8 { mutable a: [u8; 5] = \"hello\"; let s: @mutable [u8] = @mutable a[1..4]; transition 0 < s.length { true -> s[0], _ -> 0 } }";
     let ok_p2: bool = compile_and_check(@pos2[..], ts, prog, mono, ir, cs) && cs.ok;
 
     // Negative 1: unguarded `@mutable [u8]` slice write `s[i] = v` -> CHK_INDEX_OOB!
@@ -554,11 +554,11 @@ machine test_check_m5_partial_move_and_restore(ts: @mutable |lex|::TokenStream, 
     let ok5n: bool = !check_decl_id(@t5_n[..], 4, ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_USE_AFTER_MOVE;
 
     // T6 Positive: move `p.a`, restore `p.a = make_b()`, then move whole `p`.
-    let t6_p: [u8; 335] = "data Box { x: u64; } data Pair { a: Box; b: Box; } machine take(b: Box) -> u64 { b.x } machine take_p(p: Pair) -> u64 { p.b.x } machine make_b() -> Box { let b: Box = Box { x: 9 }; b } machine main() -> u64 { let mutable p: Pair = Pair { a: Box { x: 1 }, b: Box { x: 2 } }; let x: u64 = take(move p.a); p.a = make_b(); take_p(move p) }";
+    let t6_p: [u8; 331] = "data Box { x: u64; } data Pair { a: Box; b: Box; } machine take(b: Box) -> u64 { b.x } machine take_p(p: Pair) -> u64 { p.b.x } machine make_b() -> Box { let b: Box = Box { x: 9 }; b } machine main() -> u64 { mutable p: Pair = Pair { a: Box { x: 1 }, b: Box { x: 2 } }; let x: u64 = take(move p.a); p.a = make_b(); take_p(move p) }";
     let ok6p: bool = check_decl_id(@t6_p[..], 6, ts, prog, mono, ir, cs) && cs.ok;
 
     // T6 Negative: move `p.a`, then move whole `p` without restoring -> CHK_USE_AFTER_MOVE!
-    let t6_n: [u8; 262] = "data Box { x: u64; } data Pair { a: Box; b: Box; } machine take(b: Box) -> u64 { b.x } machine take_p(p: Pair) -> u64 { p.b.x } machine main() -> u64 { let mutable p: Pair = Pair { a: Box { x: 1 }, b: Box { x: 2 } }; let x: u64 = take(move p.a); take_p(move p) }";
+    let t6_n: [u8; 258] = "data Box { x: u64; } data Pair { a: Box; b: Box; } machine take(b: Box) -> u64 { b.x } machine take_p(p: Pair) -> u64 { p.b.x } machine main() -> u64 { mutable p: Pair = Pair { a: Box { x: 1 }, b: Box { x: 2 } }; let x: u64 = take(move p.a); take_p(move p) }";
     let ok6n: bool = !check_decl_id(@t6_n[..], 5, ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_USE_AFTER_MOVE;
 
     ok5p && ok5n && ok6p && ok6n
@@ -566,27 +566,27 @@ machine test_check_m5_partial_move_and_restore(ts: @mutable |lex|::TokenStream, 
 
 machine test_check_m5_per_field_nll_and_reborrow(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
     // T7 Positive: disjoint per-field `@mutable p.x` and `@mutable p.y`.
-    let t7_p: [u8; 219] = "data Pt [copy] { x: u64; y: u64; } machine main() -> u64 { let mutable p: Pt = Pt { x: 1, y: 2 }; let rx: @mutable u64 = @mutable p.x; let ry: @mutable u64 = @mutable p.y; $rx = 10; $ry = 20; (p.x & 255) + (p.y & 255) }";
+    let t7_p: [u8; 215] = "data Pt [copy] { x: u64; y: u64; } machine main() -> u64 { mutable p: Pt = Pt { x: 1, y: 2 }; let rx: @mutable u64 = @mutable p.x; let ry: @mutable u64 = @mutable p.y; $rx = 10; $ry = 20; (p.x & 255) + (p.y & 255) }";
     let ok7p: bool = check_decl_id(@t7_p[..], 2, ts, prog, mono, ir, cs) && cs.ok;
 
     // T7 Negative: overlapping `@mutable p.x` and `@p.x` -> CHK_BORROW_CONFLICT!
-    let t7_n: [u8; 173] = "data Pt [copy] { x: u64; y: u64; } machine main() -> u64 { let mutable p: Pt = Pt { x: 1, y: 2 }; let rx: @mutable u64 = @mutable p.x; let rx2: @u64 = @p.x; $rx = 10; $rx2 }";
+    let t7_n: [u8; 169] = "data Pt [copy] { x: u64; y: u64; } machine main() -> u64 { mutable p: Pt = Pt { x: 1, y: 2 }; let rx: @mutable u64 = @mutable p.x; let rx2: @u64 = @p.x; $rx = 10; $rx2 }";
     let ok7n: bool = !check_decl_id(@t7_n[..], 2, ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_BORROW_CONFLICT;
 
     // T8 Positive: NLL last-use loan release (`r` unused after `$r = 10`, so `x = 20` allowed).
-    let t8_p: [u8; 102] = "machine main() -> u64 { let mutable x: u64 = 1; let r: @mutable u64 = @mutable x; $r = 10; x = 20; x }";
+    let t8_p: [u8; 98] = "machine main() -> u64 { mutable x: u64 = 1; let r: @mutable u64 = @mutable x; $r = 10; x = 20; x }";
     let ok8p: bool = check_decl_id(@t8_p[..], 1, ts, prog, mono, ir, cs) && cs.ok;
 
     // T8 Negative: `r` still live across `x = 20` -> CHK_BORROW_CONFLICT!
-    let t8_n: [u8; 103] = "machine main() -> u64 { let mutable x: u64 = 1; let r: @mutable u64 = @mutable x; $r = 10; x = 20; $r }";
+    let t8_n: [u8; 99] = "machine main() -> u64 { mutable x: u64 = 1; let r: @mutable u64 = @mutable x; $r = 10; x = 20; $r }";
     let ok8n: bool = !check_decl_id(@t8_n[..], 1, ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_BORROW_CONFLICT;
 
     // T9 Positive: reborrow `r2 = @mutable $r1` ends before `$r1 = 6`.
-    let t9_p: [u8; 141] = "machine main() -> u64 { let mutable x: u64 = 1; let r1: @mutable u64 = @mutable x; let r2: @mutable u64 = @mutable $r1; $r2 = 5; $r1 = 6; x }";
+    let t9_p: [u8; 137] = "machine main() -> u64 { mutable x: u64 = 1; let r1: @mutable u64 = @mutable x; let r2: @mutable u64 = @mutable $r1; $r2 = 5; $r1 = 6; x }";
     let ok9p: bool = check_decl_id(@t9_p[..], 1, ts, prog, mono, ir, cs) && cs.ok;
 
     // T9 Negative: `$r1 = 6` while child `r2` still live -> CHK_BORROW_CONFLICT!
-    let t9_n: [u8; 141] = "machine main() -> u64 { let mutable x: u64 = 1; let r1: @mutable u64 = @mutable x; let r2: @mutable u64 = @mutable $r1; $r1 = 6; $r2 = 5; x }";
+    let t9_n: [u8; 137] = "machine main() -> u64 { mutable x: u64 = 1; let r1: @mutable u64 = @mutable x; let r2: @mutable u64 = @mutable $r1; $r1 = 6; $r2 = 5; x }";
     let ok9n: bool = !check_decl_id(@t9_n[..], 1, ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_BORROW_CONFLICT;
 
     // T10 Positive: borrowed-storage restoration window opened by `move r.b` and closed by `r.b = make_b()`.
@@ -602,7 +602,7 @@ machine test_check_m5_per_field_nll_and_reborrow(ts: @mutable |lex|::TokenStream
 
 machine test_check_m5_write_and_lifetimes(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
     // T11 Positive: `@write u64` reborrow `@write $w` + `$w2 = 42` + caller `@write x`.
-    let t11_p: [u8; 145] = "machine init_w(w: @write u64) { let w2: @write u64 = @write $w; $w2 = 42; } machine main() -> u64 { let mutable x: u64 = 1; init_w(@write x); x }";
+    let t11_p: [u8; 141] = "machine init_w(w: @write u64) { let w2: @write u64 = @write $w; $w2 = 42; } machine main() -> u64 { mutable x: u64 = 1; init_w(@write x); x }";
     let ok11p: bool = check_decl_id(@t11_p[..], 1, ts, prog, mono, ir, cs) && cs.ok
         && check_decl_id(@t11_p[..], 2, ts, prog, mono, ir, cs) && cs.ok;
 
@@ -742,7 +742,7 @@ machine compile_and_check_mono_ex(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
 ) -> bool terminates? {
-    let mutable prov: |arena|::ProviderTable;
+    mutable prov: |arena|::ProviderTable;
     |arena|::reset_providers(@mutable prov, 1);
     compile_and_check_mono_prov(src, run_chk, false, @prov, ts, prog, mono, ir, cs)
 }
@@ -940,7 +940,7 @@ machine test_check_m7_inheritance_boundaries_and_encapsulation(
     // T5 + T6 + T7 + T8 + T9 Positive: `boundary trait CS: BS` with explicit `reaches`, target-keyed ProviderTable swap (`MS` on target 1, `TS` on target 2), and `CS` passed as static impl to `cs::<CS>(7)`.
     let g33_p: [u8; 360] = "trait BS{machine put(v:u64)->u64 requires v<=50;} boundary trait CS:BS{machine ping()->u64 reaches CS;} MS satisfies CS{machine put(v:u64)->u64 requires v<=100{v+1} machine ping()->u64{1}} TS satisfies CS{machine put(v:u64)->u64{v} machine ping()->u64{2}} machine cs<const S:BS>(v:u64)->u64 requires v<=50{S::put(v)} machine main()->u64{CS::ping()^cs::<CS>(7)}";
     let scan_ok: bool = |index|::scan_file(@g33_p[..], ts, prog);
-    let mutable prov: |arena|::ProviderTable;
+    mutable prov: |arena|::ProviderTable;
     |arena|::reset_providers(@mutable prov, 1);
     let b1: bool = scan_ok && |arena|::bind_provider(@mutable prov, 3, 0, 1, |arena|::PROV_CHECKED, 5)
         && |arena|::bind_provider(@mutable prov, 3, 0, 2, |arena|::PROV_CHECKED, 8);
@@ -988,7 +988,7 @@ machine test_check_m8_reaches_and_crashes(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
 ) -> bool terminates? {
-    let mutable prov: |arena|::ProviderTable;
+    mutable prov: |arena|::ProviderTable;
 
     // T1 + T2 + T3 + T4 Positive: boundary-parent inheritance (`NetSend: Net`), `reaches none` (`Rd::tot`), slot name != op reach (`WC::now` -> `TO`), `crashes Trap` (Must).
     let g34_p: [u8; 637] = "boundary trait Net{} boundary trait NetSend:Net{machine send()->u64 reaches NetSend;} S satisfies NetSend{machine send()->u64{1}} boundary trait Rd{machine tot()->u64 reaches none;} R satisfies Rd{machine tot()->u64{7}} boundary trait TO{} boundary trait WC{machine now()->u64 reaches TO;} W satisfies WC{machine now()->u64{9}} public machine may_trap()->Never crashes Trap{crash(Trap);} machine priv_trap()->Never crashes Trap{crash(Trap);} machine f()->u64 reaches NetSend{NetSend::send()} machine pure()->u64 reaches none{Rd::tot()} machine clk()->u64 reaches TO{WC::now()} machine main()->u64 reaches Net+NetSend+TO{f()^pure()^clk()}";
@@ -1177,13 +1177,13 @@ machine test_check_m9_user_domains_refinement_and_casts(
     let ok7nb: bool = !compile_and_check_mono(@t7_nb[..], ts, prog, mono, ir, cs) && ir.err_kind == |chk|::CHK_DOMAIN_MISMATCH;
 
     // Local type annotations: typed copy retains carried domain; plain value with `requires x > 0` rejects.
-    let loc_p: [u8; 145] = "domain i32::Positive requires self>0; machine keep(x:i32 in Positive)->i32 in Positive{let y:i32 in Positive=x;let mutable z:i32 in Positive=y;z}";
+    let loc_p: [u8; 141] = "domain i32::Positive requires self>0; machine keep(x:i32 in Positive)->i32 in Positive{let y:i32 in Positive=x;mutable z:i32 in Positive=y;z}";
     let ok_loc_p: bool = compile_and_check_mono(@loc_p[..], ts, prog, mono, ir, cs);
 
     let loc_na: [u8; 113] = "domain i32::Positive requires self>0; machine bad(x:i32)->i32 in Positive requires x>0{let y:i32 in Positive=x;y}";
     let ok_loc_na: bool = !compile_and_check_mono(@loc_na[..], ts, prog, mono, ir, cs) && ir.err_kind == |chk|::CHK_DOMAIN_MISMATCH;
 
-    let loc_nb: [u8; 121] = "domain i32::Positive requires self>0; machine bad(x:i32)->i32 in Positive requires x>0{let mutable y:i32 in Positive=x;y}";
+    let loc_nb: [u8; 117] = "domain i32::Positive requires self>0; machine bad(x:i32)->i32 in Positive requires x>0{mutable y:i32 in Positive=x;y}";
     let ok_loc_nb: bool = !compile_and_check_mono(@loc_nb[..], ts, prog, mono, ir, cs) && ir.err_kind == |chk|::CHK_DOMAIN_MISMATCH;
 
     // Implicit ancestor retention (`p as +P::S`), conflict (`p as -P +P::S`), grouping, and retired whole-type targets.
@@ -1527,10 +1527,10 @@ machine test_check_m12_domain_access_allowlists(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
 ) -> u64 terminates? {
-    let t3_p: [u8; 253] = "data Acc{balance:u64;} const AccPolicy:AccessPolicy=AccessPolicy{issuance:Unrestricted,allow_writers:[deposit]}; domain Acc::Guarded access AccPolicy; machine deposit()->u64{let mutable a:Acc in Guarded=Acc{balance:0} as +Guarded;a.balance=10;a.balance}";
+    let t3_p: [u8; 249] = "data Acc{balance:u64;} const AccPolicy:AccessPolicy=AccessPolicy{issuance:Unrestricted,allow_writers:[deposit]}; domain Acc::Guarded access AccPolicy; machine deposit()->u64{mutable a:Acc in Guarded=Acc{balance:0} as +Guarded;a.balance=10;a.balance}";
     let ok3p: bool = compile_and_check_mono(@t3_p[..], ts, prog, mono, ir, cs);
 
-    let t3_n: [u8; 358] = "data Acc{balance:u64;} const AccPolicy:AccessPolicy=AccessPolicy{issuance:Unrestricted,allow_writers:[deposit]}; domain Acc::Guarded access AccPolicy; machine deposit()->u64{let mutable a:Acc in Guarded=Acc{balance:0} as +Guarded;a.balance=10;a.balance} machine rogue_set()->u64{let mutable a:Acc in Guarded=Acc{balance:0} as +Guarded;a.balance=99;a.balance}";
+    let t3_n: [u8; 350] = "data Acc{balance:u64;} const AccPolicy:AccessPolicy=AccessPolicy{issuance:Unrestricted,allow_writers:[deposit]}; domain Acc::Guarded access AccPolicy; machine deposit()->u64{mutable a:Acc in Guarded=Acc{balance:0} as +Guarded;a.balance=10;a.balance} machine rogue_set()->u64{mutable a:Acc in Guarded=Acc{balance:0} as +Guarded;a.balance=99;a.balance}";
     let ok3n: bool = !compile_and_check_mono(@t3_n[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_ACCESS_POLICY_DENIED;
 
     transition {
@@ -1597,7 +1597,7 @@ machine test_check_m12_native_borrows_and_admission(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
 ) -> u64 terminates? {
-    let mutable prov: |arena|::ProviderTable;
+    mutable prov: |arena|::ProviderTable;
 
     // T7 positive: borrow_mutable_at with RawMemoryRead + RawMemoryWrite allowed
     let t7_p: [u8; 178] = "use {omega}/language/core/unsafe.omg as unsafe; machine raw_ok(a:address)->u8 reaches RawMemoryRead+RawMemoryWrite{let m:@mutable u8=|unsafe|::borrow_mutable_at::<u8>(a);$m=5;$m}";
@@ -1654,7 +1654,7 @@ machine test_check_m12_logical_work_and_wcsu(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
 ) -> u64 terminates? {
-    let mutable prov: |arena|::ProviderTable;
+    mutable prov: |arena|::ProviderTable;
 
     // T9 positive: acyclic branching machine proved WORK_BOUNDED <= 32 and wcsu_bytes <= 256
     let t9_p: [u8; 58] = "machine work_ok(x:u8)->u8{transition x<10{true->x+1,_->x}}";
@@ -1769,7 +1769,7 @@ machine test_check_m13_recast_padding_and_bit_validity(ts: @mutable |lex|::Token
 
 // Group 56 (T4 + T5 + T6): recast alignment/size, slice<->array, access rules & mutable handback.
 machine test_check_m13_recast_geometry_slices_and_authority(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 terminates? {
-    let t4_p: [u8; 214] = "data A8{x:u64;}data A4{a:u32;b:u32;}machine ok_g(a8:A8)->u64{let arr:[u8;16];let mutable x:u32=1;let r1:@A4=@a8 as @A4;let r2:@[u8;16]=@arr[0..16] as @[u8;16];let r3:@mutable [u8;4]=@mutable x as @mutable [u8;4];1}";
+    let t4_p: [u8; 210] = "data A8{x:u64;}data A4{a:u32;b:u32;}machine ok_g(a8:A8)->u64{let arr:[u8;16];mutable x:u32=1;let r1:@A4=@a8 as @A4;let r2:@[u8;16]=@arr[0..16] as @[u8;16];let r3:@mutable [u8;4]=@mutable x as @mutable [u8;4];1}";
     let ok4p: bool = |index|::scan_file(@t4_p[..], ts, prog)
         && lower_plain(@t4_p[..], prog, mono, 3, ts, ir)
         && |chk|::check_machine(prog, ir, cs);
@@ -1789,7 +1789,7 @@ machine test_check_m13_recast_geometry_slices_and_authority(ts: @mutable |lex|::
         && lower_plain(@t6_na[..], prog, mono, 1, ts, ir)
         && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_RECAST_AUTHORITY;
 
-    let t6_nb: [u8; 103] = "machine bad_mbool()->u64{let mutable b:bool=true;let r:@mutable [u8;1]=@mutable b as @mutable [u8;1];0}";
+    let t6_nb: [u8; 99] = "machine bad_mbool()->u64{mutable b:bool=true;let r:@mutable [u8;1]=@mutable b as @mutable [u8;1];0}";
     let ok6nb: bool = |index|::scan_file(@t6_nb[..], ts, prog)
         && lower_plain(@t6_nb[..], prog, mono, 1, ts, ir)
         && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_RECAST_INVALID_BITS;
@@ -1806,7 +1806,7 @@ machine test_check_m13_recast_geometry_slices_and_authority(ts: @mutable |lex|::
 
 // Group 57 (T7 + T8): byte_view shared read vs padding exposure; mutable write vs invalid bits.
 machine test_check_m13_byte_views(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 terminates? {
-    let t7_p: [u8; 200] = "machine ok_bv()->u8{let arr:[u32;4];let mutable m:[u32;2];let s:@[u8]=@arr as @[u8];let n:u64=s.length;let b:u8=s[15];let ms:@mutable [u8]=@mutable m as @mutable [u8];let mn:u64=ms.length;ms[0]=127;b}";
+    let t7_p: [u8; 196] = "machine ok_bv()->u8{let arr:[u32;4];mutable m:[u32;2];let s:@[u8]=@arr as @[u8];let n:u64=s.length;let b:u8=s[15];let ms:@mutable [u8]=@mutable m as @mutable [u8];let mn:u64=ms.length;ms[0]=127;b}";
     let ok7p: bool = |index|::scan_file(@t7_p[..], ts, prog)
         && lower_plain(@t7_p[..], prog, mono, 1, ts, ir)
         && |chk|::check_machine(prog, ir, cs);
@@ -1816,7 +1816,7 @@ machine test_check_m13_byte_views(ts: @mutable |lex|::TokenStream, prog: @mutabl
         && lower_plain(@t7_n[..], prog, mono, 2, ts, ir)
         && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_RECAST_PADDING;
 
-    let t8_n: [u8; 100] = "machine bad_bv_bool()->u64{let mutable f:[bool;4];let s:@mutable [u8]=@mutable f as @mutable [u8];0}";
+    let t8_n: [u8; 96] = "machine bad_bv_bool()->u64{mutable f:[bool;4];let s:@mutable [u8]=@mutable f as @mutable [u8];0}";
     let ok8n: bool = |index|::scan_file(@t8_n[..], ts, prog)
         && lower_plain(@t8_n[..], prog, mono, 1, ts, ir)
         && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_RECAST_INVALID_BITS;
@@ -1831,7 +1831,7 @@ machine test_check_m13_byte_views(ts: @mutable |lex|::TokenStream, prog: @mutabl
 
 // Group 58 (T9): wire codec LE/BE encode/decode, out-of-bounds read, and narrowing wire integer totality.
 machine test_check_m13_wire_codecs_and_bounds(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 terminates? {
-    let t9_p: [u8; 286] = "machine ok_wire()->u64{let mutable buf:[u8;16];let s:@mutable [u8]=@mutable buf as @mutable [u8];let n:u64=s.length;write_u16_be(s,0,4660);write_u32_be(s,2,305419896);write_u64_be(s,6,72623859790382856);let a:u16=read_u16_be(s,0);let b:u32=read_u32_be(s,2);let c:u64=read_u64_be(s,6);c}";
+    let t9_p: [u8; 282] = "machine ok_wire()->u64{mutable buf:[u8;16];let s:@mutable [u8]=@mutable buf as @mutable [u8];let n:u64=s.length;write_u16_be(s,0,4660);write_u32_be(s,2,305419896);write_u64_be(s,6,72623859790382856);let a:u16=read_u16_be(s,0);let b:u32=read_u32_be(s,2);let c:u64=read_u64_be(s,6);c}";
     let ok9p: bool = |index|::scan_file(@t9_p[..], ts, prog)
         && lower_plain(@t9_p[..], prog, mono, 1, ts, ir)
         && |chk|::check_machine(prog, ir, cs);
@@ -1841,7 +1841,7 @@ machine test_check_m13_wire_codecs_and_bounds(ts: @mutable |lex|::TokenStream, p
         && lower_plain(@t9_na[..], prog, mono, 1, ts, ir)
         && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_BYTE_VIEW_BOUNDS;
 
-    let t9_nb: [u8; 150] = "machine bad_wire_nar(x:u64)->u64{let mutable buf:[u8;16];let s:@mutable [u8]=@mutable buf as @mutable [u8];let n:u64=s.length;write_int_at(s,0,x,2);0}";
+    let t9_nb: [u8; 146] = "machine bad_wire_nar(x:u64)->u64{mutable buf:[u8;16];let s:@mutable [u8]=@mutable buf as @mutable [u8];let n:u64=s.length;write_int_at(s,0,x,2);0}";
     let ok9nb: bool = |index|::scan_file(@t9_nb[..], ts, prog)
         && lower_plain(@t9_nb[..], prog, mono, 1, ts, ir)
         && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_WIRE_DECODE_TOTALITY;

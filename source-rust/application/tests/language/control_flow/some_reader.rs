@@ -69,9 +69,9 @@ machine read_first(readers: @mutable [Reader; 2]) -> u8 {
 }
 
 machine main() crashes? Trap {
-    let mutable file: File = File { byte: 17u8, unused: 91u8 };
-    let mutable socket: Socket = Socket { unused: 93u8, byte: 41u8 };
-    let mutable readers: [Reader; 2] = [
+    mutable file: File = File { byte: 17u8, unused: 91u8 };
+    mutable socket: Socket = Socket { unused: 93u8, byte: 41u8 };
+    mutable readers: [Reader; 2] = [
         Reader { state: @mutable file, read: read_file },
         Reader { state: @mutable socket, read: read_socket }
     ];
@@ -221,13 +221,13 @@ ensures result <= output.length
 machine check_index(i: u64, expected: u8) crashes? Trap
 requires i < 2u64
 {
-    let mutable file: File = File { byte: 17u8, unused: 91u8 };
-    let mutable socket: Socket = Socket { unused: 93u8, byte: 41u8 };
-    let mutable readers: [Reader; 2] = [
+    mutable file: File = File { byte: 17u8, unused: 91u8 };
+    mutable socket: Socket = Socket { unused: 93u8, byte: 41u8 };
+    mutable readers: [Reader; 2] = [
         Reader { state: @mutable file, read: read_file },
         Reader { state: @mutable socket, read: read_socket }
     ];
-    let mutable output: [u8; 2] = [0u8, 0u8];
+    mutable output: [u8; 2] = [0u8, 0u8];
     let count: u64 = read_at(@mutable readers[..], i, @mutable output[..]);
     let byte: u8 = output[0];
     transition count == 1u64 && byte == expected {

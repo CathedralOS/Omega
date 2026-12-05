@@ -4,7 +4,7 @@ use {omega}/build/dependency.omg;
 use {omega}/language/core/reflect/reflect.omg;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "build_parameter_description" };
-    let mutable description: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../run/build_parameter_description/library" });
+    mutable description: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../run/build_parameter_description/library" });
     |dependency|::with_alias(@mutable description, "api");
     let registration: DependencyRegistration = Build::dependency(builder, description);
     let parameter: |reflect|::ParameterInfo = |reflect|::parameter(|api|::Table::invoke);

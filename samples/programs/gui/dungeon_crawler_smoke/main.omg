@@ -121,6 +121,6 @@ machine smoke_main(smoke: @mutable Smoke) reaches |process_exit|::ProcessExit + 
 }
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
-    let mutable entry_storage: Smoke;
+    mutable entry_storage: Smoke;
     smoke_main(@mutable entry_storage);
 }

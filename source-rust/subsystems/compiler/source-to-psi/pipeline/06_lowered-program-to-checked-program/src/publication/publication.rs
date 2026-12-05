@@ -41,13 +41,7 @@ pub fn judge_publication<Input: CompilationForPublication>(
     let mut accepted = accept_compilation(judge_compilation_with_policy(program, policy))?;
     let mut original_for_diagnostics = None;
     if let Some(candidate) = candidate {
-        let input = terminal_codec::terminal_psi_identity(&accepted.closure.elaboration.module)
-            .map_err(|error| {
-                vec![
-                    Diagnostic::error(error.to_string())
-                        .with_refusal_kind(CheckingRefusalKind::OptimizationPublicationFailed),
-                ]
-            })?;
+        let input = accepted_optimization_identity(&accepted.closure.elaboration.module)?;
         // Seals for the original closure are not published and advisories only
         // read deferred branch-warning inputs, so drop all proved certificates
         // before running optimization and the second checker pass.
@@ -56,32 +50,12 @@ pub fn judge_publication<Input: CompilationForPublication>(
         original_for_diagnostics = Some(accepted.closure);
         drop(accepted.additional);
         let optimized = optimization::apply(candidate, &selections)?;
-        accepted = accept_compilation(judge_compilation_with_policy(optimized, policy)).map_err(
-            |mut findings| {
-                for finding in &mut findings {
-                    finding.message = format!(
-                        "compiler defect: optimized Psi failed the lowered-form check: {}",
-                        finding.message
-                    );
-                }
-                findings
-            },
-        )?;
-        let output = terminal_codec::terminal_psi_identity(&accepted.closure.elaboration.module)
-            .map_err(|error| {
-                vec![
-                    Diagnostic::error(error.to_string())
-                        .with_refusal_kind(CheckingRefusalKind::OptimizationPublicationFailed),
-                ]
-            })?;
+        accepted = accept_compilation(judge_compilation_with_policy(optimized, policy))
+            .map_err(optimization_recheck_errors)?;
+        let output = accepted_optimization_identity(&accepted.closure.elaboration.module)?;
         accepted.closure.optimization = Some(
             terminal_codec::PsiOptimizationExecutionRecord::new(selections, input, output)
-                .map_err(|error| {
-                    vec![
-                        Diagnostic::error(error.to_string())
-                            .with_refusal_kind(CheckingRefusalKind::OptimizationPublicationFailed),
-                    ]
-                })?,
+                .map_err(optimization_publication_failure)?,
         );
     }
     let AcceptedCompilation {
@@ -270,10 +244,15 @@ fn accept_compilation(
 }
 
 fn incomplete_diagnostic(entry: &crate::UnprovedObligation) -> Diagnostic {
-    let mut diagnostic = entry.reject_diagnostic();
+    let mut diagnostic = entry
+        .reject_diagnostic()
+        .with_refusal_kind(CheckingRefusalKind::IncompleteProof);
     let note = match entry.cause {
         UnprovedCause::BudgetExhausted | UnprovedCause::GoalStepsExhausted { .. } => {
             "proof search ran out of steps, so the checker could not judge it either way"
+        }
+        UnprovedCause::IndexExpansionTermsExhausted { .. } => {
+            "the attempted expansion exceeds the summand allowance"
         }
         _ => "the checker could not judge it either way",
     };
@@ -285,14 +264,8 @@ fn incomplete_diagnostic(entry: &crate::UnprovedObligation) -> Diagnostic {
     goal_form_provision(diagnostic, entry.cause, row)
 }
 
-/// A goal whose form the prover has no rule for, or whose search ran out of
-/// its step budget, leaves the request `Incomplete` at its resource code,
-/// naming the obligation: code 36, `coverage_proof_goal_forms`, or code 37,
-/// `proof_search_goal_steps`, with the limit that goal was given
-/// (`wiki/spec/build/compiler_request.md`, "Unproved goal form
-/// publication"). Every other cause keeps its diagnostic as it is. Without
-/// an obligation identity the provision cannot be named, so the diagnostic
-/// stays a refusal rather than an `Incomplete` with an invented coordinate.
+/// Name the missing proof rule or exhausted allowance at the actual lowered
+/// obligation. A refusal without a row cannot publish an internal-row coordinate.
 fn goal_form_provision(
     diagnostic: Diagnostic,
     cause: UnprovedCause,
@@ -311,6 +284,10 @@ fn goal_form_provision(
             CoverageForm::ProofGoalSteps,
             CoverageForm::ProofGoalSteps.exceeded_at(obligation.get(), u64::from(limit)),
         ),
+        UnprovedCause::IndexExpansionTermsExhausted { limit, requested } => (
+            CoverageForm::ProofIndexExpansionTerms,
+            CoverageForm::ProofIndexExpansionTerms.requested_at(obligation.get(), limit, requested),
+        ),
         _ => return diagnostic,
     };
     Diagnostic {
@@ -324,6 +301,45 @@ fn goal_form_provision(
         exceeded_provision: Some(provision),
         ..diagnostic
     }
+}
+
+fn accepted_optimization_identity(
+    module: &terminal_psi::TerminalModule,
+) -> Result<terminal_codec::TerminalPsiIdentity, Vec<Diagnostic>> {
+    terminal_codec::terminal_psi_identity(module).map_err(optimization_publication_failure)
+}
+
+fn optimization_publication_failure(error: impl std::fmt::Display) -> Vec<Diagnostic> {
+    vec![
+        Diagnostic::error(format!(
+            "compiler defect: could not publish accepted Psi optimization: {error}"
+        ))
+        .with_refusal_kind(CheckingRefusalKind::OptimizationPublicationFailed),
+    ]
+}
+
+/// The original program already passed. A failed check of the rewrite belongs
+/// to the compiler. An unfinished proof still reports its own search limit.
+fn optimization_recheck_errors(mut findings: Vec<Diagnostic>) -> Vec<Diagnostic> {
+    for finding in &mut findings {
+        if !finding.is_error()
+            || finding.exceeded_provision.is_some()
+            || matches!(
+                finding.refusal_kind,
+                Some(diagnostics::RefusalKind::Checking(
+                    CheckingRefusalKind::IncompleteLawProof | CheckingRefusalKind::IncompleteProof
+                ))
+            )
+        {
+            continue;
+        }
+        finding.refusal_kind = Some(CheckingRefusalKind::CheckerDefect.into());
+        finding.message = format!(
+            "compiler defect: optimized Psi failed the lowered-form check: {}",
+            finding.message
+        );
+    }
+    findings
 }
 
 fn route_defect(detail: &str) -> Diagnostic {
@@ -387,6 +403,77 @@ mod tests {
             "{}",
             diagnostic.message
         );
+        assert_eq!(
+            optimization_recheck_errors(diagnostics.clone()),
+            diagnostics
+        );
+    }
+
+    #[test]
+    fn incomplete_lowered_goals_keep_their_provision_and_authored_span() {
+        use diagnostics::{CoverageForm, RefusalKind};
+        use semantic_vocabulary::{MachineId, ObligationId};
+        use source_text::{SourceId, SourceSpan, Span};
+        use terminal_check_tables::{obligations::ObligationKind, program::SourceOrigin};
+
+        let row = ObligationId::new(7).unwrap();
+        let span = SourceSpan::new(SourceId(2), Span::new(10, 15));
+        for (cause, provision) in [
+            (
+                UnprovedCause::NoRuleForGoalForm,
+                CoverageForm::ProofGoalForm.exceeded(row.get()),
+            ),
+            (
+                UnprovedCause::GoalStepsExhausted { limit: 8192 },
+                CoverageForm::ProofGoalSteps.exceeded_at(row.get(), 8192),
+            ),
+        ] {
+            let obligation = crate::UnprovedObligation {
+                machine: MachineId::new(1).unwrap(),
+                source: crate::ObligationSource::Lowered(row),
+                site: SourceOrigin::Authored(span),
+                kind: ObligationKind::RecordIndexCompatibility { index: 0 },
+                cause,
+                statement: "cannot prove same-family record indices are equal".to_owned(),
+                detail: cause.describe().to_owned(),
+                consumed: None,
+            };
+            let diagnostics =
+                accept_compilation(vec![Ok(RouteVerdict::Incomplete(vec![obligation]))])
+                    .unwrap_err();
+            let [diagnostic] = diagnostics.as_slice() else {
+                panic!("expected one unfinished proof")
+            };
+            assert_eq!(
+                diagnostic.refusal_kind,
+                Some(RefusalKind::Checking(CheckingRefusalKind::IncompleteProof))
+            );
+            assert_eq!(diagnostic.source_span, Some(span));
+            assert_eq!(diagnostic.exceeded_provision, Some(provision));
+            assert!(diagnostic.message.contains("same-family record indices"));
+        }
+    }
+
+    #[test]
+    fn an_index_expansion_reports_its_summands_at_the_unproved_row() {
+        let diagnostic = goal_form_provision(
+            Diagnostic::error("record indices could not be proved equal"),
+            UnprovedCause::IndexExpansionTermsExhausted {
+                limit: 1,
+                requested: 4,
+            },
+            semantic_vocabulary::ObligationId::new(7),
+        );
+        assert_eq!(
+            diagnostic.exceeded_provision,
+            Some(diagnostics::ExceededProvision {
+                resource: "proof_index_expansion_terms",
+                coordinate: 7,
+                limit: 1,
+                requested: 4,
+            })
+        );
+        assert!(diagnostic.message.contains("Incomplete code 38"));
     }
 
     /// A goal of a form the prover has rules for, left unproved, is a
@@ -423,6 +510,19 @@ mod tests {
         );
         assert_eq!(diagnostic.exceeded_provision, None);
         assert!(!diagnostic.message.contains("coverage_proof_goal_forms"));
+
+        let optimized = optimization_recheck_errors(diagnostics.clone());
+        assert_eq!(
+            optimized[0].refusal_kind,
+            Some(CheckingRefusalKind::CheckerDefect.into())
+        );
+        assert!(optimized[0].message.ends_with(&diagnostic.message));
+        assert!(
+            optimized[0]
+                .message
+                .starts_with("compiler defect: optimized Psi")
+        );
+        assert_eq!(optimized[0].source_span, diagnostic.source_span);
     }
 
     #[test]
@@ -521,6 +621,26 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_machine_in_accepted_psi_is_an_optimization_publication_defect() {
+        let mut accepted = accept_compilation(vec![Ok(accepted())]).unwrap().closure;
+        let module = &mut accepted.elaboration.module;
+        accepted_optimization_identity(module).unwrap();
+        module.machines.push(module.machines[0].clone());
+        let findings = accepted_optimization_identity(module).unwrap_err();
+        assert_eq!(findings.len(), 1);
+        assert_eq!(
+            findings[0].refusal_kind,
+            Some(CheckingRefusalKind::OptimizationPublicationFailed.into())
+        );
+        assert!(findings[0].message.starts_with("compiler defect:"));
+        assert!(
+            findings[0].message.contains("machines by MachineId"),
+            "{}",
+            findings[0].message
+        );
+    }
+
+    #[test]
     fn invocation_publication_keeps_the_judged_module_and_scope() {
         let stated = elaboration(terminal_codec::TerminalPublication::Invocation);
         let closure = accept_compilation(vec![
@@ -588,7 +708,7 @@ mod tests {
     fn a_field_borrow_used_after_suspension_excludes_conflicting_reads() {
         let source = r"
 machine entry() suspends? {
-    let mutable gauge: Gauge = Gauge { amount: 3, neighbor: 19 };
+    mutable gauge: Gauge = Gauge { amount: 3, neighbor: 19 };
     let held: @mutable i32 = @mutable gauge.amount;
     OBSERVE
     suspends? pause();

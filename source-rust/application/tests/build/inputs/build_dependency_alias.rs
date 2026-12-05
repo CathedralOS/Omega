@@ -30,7 +30,7 @@ fn a_build_that_aliases_a_path_dependency_compiles() {
 use {{omega}}/build/dependency.omg;
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Application {{ name: "consumer" }};
-    let mutable description: DependencyDescription = |dependency|::from_source(Source::Path {{ location: "dep" }});
+    mutable description: DependencyDescription = |dependency|::from_source(Source::Path {{ location: "dep" }});
     |dependency|::with_alias(@mutable description, "kit");
     _ = Build::dependency(builder, description);
     Build::bind(builder, {}::ProgramEntry, |app|::main);

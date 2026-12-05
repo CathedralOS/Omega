@@ -107,7 +107,7 @@ impl From<SearchError> for Unproved {
 pub(super) struct FiniteSum {
     pub(super) record: StructuralTypeId,
     pub(super) cases: Vec<semantic_vocabulary::StructuralCaseId>,
-    pub(super) reconstruction: finite_sum::Reconstruction,
+    pub(super) terms: finite_sum::Sum,
 }
 
 pub(super) struct Declarations<'a> {
@@ -466,8 +466,7 @@ impl<'a> Declarations<'a> {
     /// unproved fields fail by name
     /// ([record identity](wiki/spec/proofs/contracts.md#record-identity-from-field-identities)).
     pub(super) fn product_fields(&self, record: StructuralTypeId) -> Option<Vec<Field>> {
-        use semantic_vocabulary::ScalarType;
-        use terminal_psi::{StructuralFieldType, StructuralTypeShape};
+        use terminal_psi::StructuralTypeShape;
         let declaration = self.module.structural_type(record)?;
         if declaration.quotient_carrier.is_some() || declaration.scalar_restriction.is_some() {
             return None;
@@ -481,51 +480,53 @@ impl<'a> Declarations<'a> {
         Some(
             fields
                 .iter()
-                .map(|field| {
-                    let carrier = match &field.field_type {
-                        StructuralFieldType::Scalar(scalar) => {
-                            FieldCarrier::Clause(ClauseCarrier::Scalar(*scalar))
-                        }
-                        StructuralFieldType::IeeeFloat(format) => FieldCarrier::Clause(
-                            ClauseCarrier::Scalar(ScalarType::IeeeFloat(*format)),
-                        ),
-                        StructuralFieldType::BoundedInteger(integer) => FieldCarrier::Clause(
-                            ClauseCarrier::Scalar(ScalarType::Integer(integer.integer_type())),
-                        ),
-                        StructuralFieldType::RefinedScalar(refinement) => {
-                            FieldCarrier::Clause(ClauseCarrier::Scalar(refinement.carrier()))
-                        }
-                        StructuralFieldType::Structural(inner) => {
-                            FieldCarrier::Clause(ClauseCarrier::Structural(*inner))
-                        }
-                        StructuralFieldType::Atomic(scalar) => FieldCarrier::Atomic(*scalar),
-                        StructuralFieldType::AtomicBoundedInteger(integer) => {
-                            FieldCarrier::Atomic(ScalarType::Integer(integer.integer_type()))
-                        }
-                        StructuralFieldType::ByteSequence(_)
-                        | StructuralFieldType::PredicateByteSequence { .. } => {
-                            FieldCarrier::ByteSequence(record, field.id)
-                        }
-                        StructuralFieldType::Erased { type_identity, .. } => {
-                            FieldCarrier::Erased(*type_identity)
-                        }
-                    };
-                    Field {
-                        id: field.id,
-                        identity: field.identity,
-                        carrier,
-                    }
-                })
+                .map(|field| Self::field(record, field))
                 .collect(),
         )
+    }
+
+    fn field(record: StructuralTypeId, field: &terminal_psi::StructuralFieldDeclaration) -> Field {
+        use terminal_psi::StructuralFieldType;
+        let carrier = match &field.field_type {
+            StructuralFieldType::Scalar(scalar) => {
+                FieldCarrier::Clause(ClauseCarrier::Scalar(*scalar))
+            }
+            StructuralFieldType::IeeeFloat(format) => {
+                FieldCarrier::Clause(ClauseCarrier::Scalar(ScalarType::IeeeFloat(*format)))
+            }
+            StructuralFieldType::BoundedInteger(integer) => FieldCarrier::Clause(
+                ClauseCarrier::Scalar(ScalarType::Integer(integer.integer_type())),
+            ),
+            StructuralFieldType::RefinedScalar(refinement) => {
+                FieldCarrier::Clause(ClauseCarrier::Scalar(refinement.carrier()))
+            }
+            StructuralFieldType::Structural(inner) => {
+                FieldCarrier::Clause(ClauseCarrier::Structural(*inner))
+            }
+            StructuralFieldType::Atomic(scalar) => FieldCarrier::Atomic(*scalar),
+            StructuralFieldType::AtomicBoundedInteger(integer) => {
+                FieldCarrier::Atomic(ScalarType::Integer(integer.integer_type()))
+            }
+            StructuralFieldType::ByteSequence(_)
+            | StructuralFieldType::PredicateByteSequence { .. } => {
+                FieldCarrier::ByteSequence(record, field.id)
+            }
+            StructuralFieldType::Erased { type_identity, .. } => {
+                FieldCarrier::Erased(*type_identity)
+            }
+        };
+        Field {
+            id: field.id,
+            identity: field.identity,
+            carrier,
+        }
     }
 
     pub(super) fn carrier(&mut self, carrier: ClauseCarrier) -> Result<TermHandle, &'static str> {
         self.field_carrier(FieldCarrier::Clause(carrier))
     }
 
-    /// Records lower to field products; nullary-only sums lower to nominal
-    /// inductive types. Other structural types (including payload sums) stay opaque.
+    /// Records lower to field products and sums without common fields to nominal inductive types.
     pub(super) fn field_carrier(
         &mut self,
         carrier: FieldCarrier,
@@ -549,14 +550,28 @@ impl<'a> Declarations<'a> {
             (common.is_empty()
                 && declaration.quotient_carrier.is_none()
                 && declaration.scalar_restriction.is_none()
-                && !cases.is_empty()
-                && cases.iter().all(|case| case.fields.is_empty()))
+                && !cases.is_empty())
             .then_some(cases)
         }) {
+            if self.declaring.contains(&record) {
+                return Err("a structural type that contains itself by value");
+            }
+            self.declaring.push(record);
+            let mut payloads = Vec::with_capacity(cases.len());
+            for case in cases {
+                let mut fields = Vec::with_capacity(case.fields.len());
+                for field in &case.fields {
+                    let carrier = Self::field(record, field).carrier;
+                    fields.push(proof_admission::PlainField::Payload(
+                        self.field_carrier(carrier)?,
+                    ));
+                }
+                payloads.push(fields);
+            }
+            self.declaring.pop();
+            let data = PlainData::new(payloads).ok_or("the sum has no constructors")?;
             let first = u32::try_from(self.signature.len())
                 .map_err(|_| "sum declaration exceeds the signature")?;
-            let data = PlainData::new(vec![Vec::new(); cases.len()])
-                .ok_or("the sum has no constructors")?;
             self.signature
                 .extend(data.declarations(&mut self.arena, first));
             let ty = self.arena.insert(Term::Constant {
@@ -564,12 +579,11 @@ impl<'a> Declarations<'a> {
                 levels: Vec::new(),
             });
             self.entries.push((key, ty));
-            let reconstruction = finite_sum::Reconstruction::of(&mut self.arena, data, first, ty)
-                .ok_or("the finite sum has a constructor with fields")?;
+            let terms = finite_sum::Sum::of(&mut self.arena, data, first, ty);
             self.sums.push(FiniteSum {
                 record,
                 cases: cases.iter().map(|case| case.id).collect(),
-                reconstruction,
+                terms,
             });
             return Ok(ty);
         }
@@ -768,11 +782,11 @@ impl<'a> Declarations<'a> {
             if let Some(entry) = self.entry.as_deref_mut() {
                 for (position, &case) in sum.cases.iter().enumerate() {
                     match entry.case(root, path, case) {
-                        Ok(crate::CaseAnswer::Holds(true)) => {
-                            return Ok(Some(sum.reconstruction.constructor(position)));
+                        Ok(crate::CaseAnswer::Holds(true)) if sum.terms.arity(position) == 0 => {
+                            return Ok(Some(sum.terms.constructor(position)));
                         }
                         Ok(crate::CaseAnswer::Named(id)) => {
-                            named.push((id, sum.reconstruction.tests[position]))
+                            named.push((id, sum.terms.tests[position]))
                         }
                         _ => {}
                     }
@@ -1125,9 +1139,6 @@ impl<'a> Declarations<'a> {
                         .tuple(&components)
                         .ok_or("a construction of a record without fields")?
                 }
-                // A payload sum has an opaque kernel type, so its case is an
-                // uninterpreted function of the payload: two equal payloads
-                // build equal values, and nothing else is assumed.
                 ClauseOperand::Construction {
                     case: Some(case),
                     arguments,
@@ -1135,19 +1146,21 @@ impl<'a> Declarations<'a> {
                     let ClauseCarrier::Structural(record) = value.carrier else {
                         return Err("a case construction of data that is not a sum");
                     };
-                    // A payload-free sum is an inductive type with its own
-                    // constructors.
                     if let Some(sum) = self.sums.iter().find(|known| known.record == record) {
-                        if !arguments.is_empty() {
-                            return Err("a payload-free case built with a payload");
-                        }
                         let position = sum
                             .cases
                             .iter()
                             .position(|known| known == case)
                             .ok_or("a case outside its sum")?;
-                        let constructor = sum.reconstruction.constructor(position);
-                        terms.push(constructor);
+                        let constructor = sum.terms.constructor(position);
+                        if arguments.len() != sum.terms.arity(position) as usize {
+                            return Err("a case construction has the wrong number of fields");
+                        }
+                        let fields = arguments
+                            .iter()
+                            .map(|&argument| terms[argument as usize])
+                            .collect::<Vec<_>>();
+                        terms.push(self.arena.apply_arguments(constructor, &fields));
                         continue;
                     }
                     let mut function_type = ty;
@@ -1173,14 +1186,14 @@ impl<'a> Declarations<'a> {
                         return Err("a case test of a value that is not a sum");
                     };
                     let domain = self.carrier(ClauseCarrier::Structural(record))?;
-                    // A payload-free sum's case test computes from its value.
+                    // The recursor observes only the constructor and ignores its fields.
                     if let Some(sum) = self.sums.iter().find(|known| known.record == record) {
                         let position = sum
                             .cases
                             .iter()
                             .position(|known| known == case)
                             .ok_or("a case outside its sum")?;
-                        let test = sum.reconstruction.tests[position];
+                        let test = sum.terms.tests[position];
                         terms.push(
                             self.arena
                                 .apply_arguments(test, &[terms[*subject as usize]]),
@@ -1378,7 +1391,7 @@ impl<'a> Declarations<'a> {
             && let Some(sum) = self.sums.iter().find(|sum| sum.record == record)
         {
             return sum
-                .reconstruction
+                .terms
                 .prove_from_case_tests(&mut self.arena, context, left, right, citations, budget)
                 .map_err(Unproved::from);
         }

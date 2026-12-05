@@ -20,12 +20,12 @@ machine add(first: u64 in |numeric_policy|::Wrapping, second: u64 in |numeric_po
 }
 
 machine main() crashes? Trap {
-    let mutable chosen: u64 = 0;
-    let mutable other: u64 = 1;
+    mutable chosen: u64 = 0;
+    mutable other: u64 = 1;
     let items: [u8; 4] = [4, 7, 8, 9];
     let zero: u64 in |numeric_policy|::Wrapping = 0u64 as + |numeric_policy|::Wrapping;
-    let mutable scratch: u64 = 3;
-    let mutable referent: @mutable u64 = @mutable scratch;
+    mutable scratch: u64 = 3;
+    mutable referent: @mutable u64 = @mutable scratch;
     referent = choose(@mutable chosen, @mutable other, true);
     let loaded: @mutable u64 = referent;
     let marker: u64 in |numeric_policy|::Wrapping = add(overwrite(loaded), zero);

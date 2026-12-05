@@ -2,8 +2,8 @@
 // Expected exit: 0
 data Seed [copy] { ready: bool; }
 data Token dropped by drop_token { ready: bool; value: u64; }
-machine drop_token(mutable token: Token)
-requires token.ready { token.ready = false; let Token { ready as _, value as _ } = move token; }
+machine drop_token(token: Token)
+requires token.ready { mutable updated_token: Token = token; updated_token.ready = false; let Token { ready as _, value as _ } = move updated_token; }
 machine make_token(seed: @Seed) -> Token
 ensures result.ready == seed.ready { Token { ready: seed.ready, value: 7 } }
 machine read(token: @Token) -> u64 { token.value }

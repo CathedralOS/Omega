@@ -10,7 +10,7 @@ requires bytes.length >= 1024
     view[view.length - 4] = saved;
 }
 machine main() crashes? Trap {
-    let mutable bytes: [u8; 1024];
+    mutable bytes: [u8; 1024];
     bytes[1020] = 73;
     preserve_suffix(@mutable bytes[..]);
     transition bytes[0] == 41 && bytes[1020] == 73 { true -> done(), _ -> bad() }

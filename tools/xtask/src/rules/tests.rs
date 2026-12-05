@@ -524,3 +524,66 @@ fn gate_line_must_name_a_gate_and_what_the_change_makes_work() {
     assert!(!check("No gate line\n").is_empty());
     assert!(gate_violations("docs: explain", "No gate line\n").is_empty());
 }
+
+#[test]
+fn bootstrap_subset_allows_live_self_host_closure_and_rejects_disallowed_constructs() {
+    use super::bootstrap_subset::{
+        SELF_HOST_SUBSET_ROOTS, bootstrap_subset_violations, check_source_text,
+    };
+
+    // Live repository self-host compiler closure must stay clean.
+    let root = repo_root().expect("test runs in the Omega workspace");
+    let live = bootstrap_subset_violations(&root);
+    assert!(live.is_empty(), "live repo subset violations: {live:?}");
+
+    // Comments and string literals mentioning full-Omega constructs are allowed.
+    let clean_src = r##"
+// public trait Foo {} domain u16::Small; machine id<'a>() {}
+/* nested /* boundary data Secret; */ conformance X */
+public data Pair [copy] { a: u64; b: u64; }
+public machine demo(x: @[u8]) -> u64 requires x.length > 0 terminates? {
+    let s: [u8; 40] = "trait Foo {} machine id<'a>() {} Unsafe";
+    let r: [u8; 30] = r#"domain Bar::Baz; assembly {}"#;
+    x.length
+}
+"##;
+    assert!(check_source_text("demo.omg", clean_src).is_empty());
+
+    // Every disallowed construct outside bootstrap/omega/SUBSET.md must be flagged.
+    let cases = [
+        ("public trait Reader { machine read() -> u8; }", "trait"),
+        ("public boundary trait HostIo {}", "boundary trait"),
+        ("public boundary data Handle;", "boundary data"),
+        ("public domain u16::Small requires self <= 10;", "domain"),
+        ("conformance Foo for Bar {}", "conformance"),
+        ("Seven satisfies Reading {}", "satisfies"),
+        ("public alias Word = u64;", "alias"),
+        ("public data Box<T> { value: T; }", "data Box<...>"),
+        (
+            "public machine id<'a>(x: @'a u64) -> @'a u64 { x }",
+            "machine id<...>",
+        ),
+        ("public data Cb = machine(x: u8) -> u8;", "callable alias"),
+        ("public lemma triv() {}", "lemma"),
+        ("machine low() { assembly { nop } }", "assembly"),
+        (
+            "machine b() { Build::enable_unsafe::<Unsafe>(builder); }",
+            "enable_unsafe",
+        ),
+        ("machine u() reaches Unsafe {}", "Unsafe"),
+    ];
+    for (src, needle) in cases {
+        let found = check_source_text("bad.omg", src);
+        assert!(
+            found
+                .iter()
+                .any(|v| v.contains(needle) && v.contains("bootstrap/omega/SUBSET.md")),
+            "expected violation containing `{needle}` for `{src}`, got {found:?}"
+        );
+    }
+
+    // Missing configured root directory must fail explicitly rather than pass silently.
+    let empty = ScratchRepository::new();
+    let missing = bootstrap_subset_violations(&empty.root);
+    assert_eq!(missing.len(), SELF_HOST_SUBSET_ROOTS.len());
+}

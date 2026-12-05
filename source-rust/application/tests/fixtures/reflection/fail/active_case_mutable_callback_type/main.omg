@@ -28,7 +28,7 @@ requires Kind == u64
 }
 
 machine observe(choice: @Choice, calls: u64, order: u64) crashes? Trap {
-    let mutable trace: Trace = Trace { calls: 0u64, order: 0u64 };
+    mutable trace: Trace = Trace { calls: 0u64, order: 0u64 };
     |reflect|::visit_active_fields::<Choice, report_case, report_field>(choice, @mutable trace);
     transition trace.calls == calls && trace.order == order {
         true -> done(),
@@ -59,12 +59,12 @@ requires Kind == u32
 }
 
 machine mutable_case() crashes? Trap {
-    let mutable envelope: Envelope = Envelope {
+    mutable envelope: Envelope = Envelope {
         before: 27u64,
         choice: Choice::Pair { first: 37u64, second: 81u64 },
         after: 41u64,
     };
-    let mutable trace: Trace = Trace { calls: 0u64, order: 0u64 };
+    mutable trace: Trace = Trace { calls: 0u64, order: 0u64 };
     |reflect|::visit_active_fields_mut::<Choice, report_case, edit_field>(@mutable envelope.choice, @mutable trace);
     transition envelope.choice {
         Choice::Pair { first, second } ->

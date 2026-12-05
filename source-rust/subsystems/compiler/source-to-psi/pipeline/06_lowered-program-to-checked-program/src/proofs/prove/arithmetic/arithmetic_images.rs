@@ -153,12 +153,7 @@ impl<'a> Prover<'a> {
         direction: Direction,
         preferred: Option<&IntegerMathTerm>,
     ) -> Result<(Result<ProofNode, Unproven>, Option<ProofNode>), Unproven> {
-        if !self.enter_search() {
-            return Err(SEARCH_DEPTH_EXHAUSTED);
-        }
-        let result = self.arithmetic_images_entered(term, direction, preferred);
-        self.leave_search();
-        result
+        with_search_stack(|| self.arithmetic_images_entered(term, direction, preferred))
     }
 
     fn arithmetic_images_entered(

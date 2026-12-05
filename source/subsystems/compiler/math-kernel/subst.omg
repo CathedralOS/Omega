@@ -193,10 +193,10 @@ machine shift_isolated(ta: @mutable |tm|::TermArena, root: u32, cutoff: u32, amo
         }
     }
     machine run(ta: @mutable |tm|::TermArena, root: u32, cutoff: u32, amount: u32) -> u32 terminates? {
-        let mutable wt: [u32; 128];
-        let mutable ws: [u32; 128];
-        let mutable wf: [u8; 128];
-        let mutable vs: [u32; 128];
+        mutable wt: [u32; 128];
+        mutable ws: [u32; 128];
+        mutable wf: [u8; 128];
+        mutable vs: [u32; 128];
         wt[0] = root;
         ws[0] = cutoff;
         wf[0] = 0;
@@ -680,7 +680,7 @@ machine remap_leaf(
         n: u32
     ) -> TermRes
     requires n <= 8 terminates? {
-        let mutable buf: [u16; 8];
+        mutable buf: [u16; 8];
         let err: u8 = inst_loop(la, ta, lvl_args, @mutable buf, start, 0, n);
         transition err == |lvl|::ERR_OK {
             true -> TermRes { handle: |tm|::term_const(la, ta, decl, @buf[0..(n as u64)]), err: |lvl|::ERR_OK },

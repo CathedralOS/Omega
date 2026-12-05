@@ -190,18 +190,10 @@ impl Program<'_> {
         }
         // The statement says when a Boolean result is true; a member that
         // computes another value keeps its interface contract.
-        let saved_elision = std::mem::replace(
-            &mut self.elision,
-            crate::read::regions::Elision::Result(member),
-        );
-        let saved_lifetime_owner = std::mem::replace(&mut self.lifetime_owner, member);
-        let result_type = self.result_type(id, state.return_type);
-        self.elision = saved_elision;
-        self.lifetime_owner = saved_lifetime_owner;
-        if !matches!(
-            result_type?,
-            Some(ValueType::Scalar(ScalarType::Boolean, _))
-        ) {
+        let parameters = typed.state_parameters(state);
+        let (formals, result_type) =
+            self.clause_signature_types(id, member, parameters.iter(), state.return_type)?;
+        if !matches!(result_type, Some(ValueType::Scalar(ScalarType::Boolean, _))) {
             return Ok(());
         }
         // Scalar formals are the member's input values, in order. A record
@@ -209,8 +201,7 @@ impl Program<'_> {
         // the member's own clauses read it (`formal_place`).
         let mut bound = Vec::new();
         let mut slots = Vec::new();
-        for parameter in typed.state_parameters(state) {
-            let (value_type, erased, borrowed) = self.formal(id, parameter)?;
+        for (parameter, (value_type, erased, borrowed)) in parameters.iter().zip(formals) {
             if erased || borrowed.is_some() || parameter.is_mutable {
                 return Ok(());
             }

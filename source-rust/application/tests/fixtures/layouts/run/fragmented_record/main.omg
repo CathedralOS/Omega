@@ -8,7 +8,7 @@ public data Header [copy] {
 
 WireHeader satisfies |layout|::FixedLayout<Header> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
-        let mutable entries: [|layout|::FieldEntry; 64];
+        mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[2].key, representation: |layout|::FieldPlan::At { offset: 1 } };
         entries[1] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::Bits { container: 0, container_width: 8, destination_lsb: 5, source_lsb: 1, width: 2 } };
         entries[2] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::Bits { container: 0, container_width: 8, destination_lsb: 0, source_lsb: 0, width: 5 } };
@@ -18,7 +18,7 @@ WireHeader satisfies |layout|::FixedLayout<Header> {
 }
 
 public machine main() crashes? Trap {
-    let mutable header: |layout|::LayoutStorage<Header, WireHeader>;
+    mutable header: |layout|::LayoutStorage<Header, WireHeader>;
     header.marker = 166u8;
     header.mode = 5u3;
     header.channel = 27u5;

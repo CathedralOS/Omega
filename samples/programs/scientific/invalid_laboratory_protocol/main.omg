@@ -9,12 +9,12 @@ requires lease.owner == actor
     lease.owner = 0;
 }
 machine main(main: @mutable Main) {
-    let mutable lease: Lease = Lease { owner: 1 };
+    mutable lease: Lease = Lease { owner: 1 };
     release(@mutable lease, 2);
 }
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     main(@mutable entry_storage);
 }

@@ -16,7 +16,7 @@ machine check(output: @Counter) crashes? Trap {
 }
 machine main() crashes? Trap {
     let seed: Seed = Seed { code: 7 };
-    let mutable output: Counter = Counter { value: 0 };
+    mutable output: Counter = Counter { value: 0 };
     observe(@Keeper { output: @mutable output, code: seed.code });
     check(@output);
 }

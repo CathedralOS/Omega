@@ -77,7 +77,7 @@ fn a_value_that_is_no_view_is_not_assigned_to_a_view_field() {
 
 #[test]
 fn the_returned_plan_requires_invocation_backing_for_a_computed_name() {
-    let source = "let mutable bytes: [u8; 3] = [0, 105, 116];
+    let source = "mutable bytes: [u8; 3] = [0, 105, 116];
     bytes[0] = 107u8;
     builder.product = BuildProduct::Application { name: |storage|::copy(builder, @bytes[..]) };
     bytes[0] = 0u8;";

@@ -53,7 +53,7 @@ def programs():
             "domain Player::Alive requires self.health > 0; "
             f"machine change(player: @mutable Player) -> u8 {{ player.health = {after}; 0 }} "
             "machine inspect(player: Player, marker: u8) requires player in Player::Alive {} "
-            f"machine main() {{ let mutable player: Player = Player {{ health: {before} }}; "
+            f"machine main() {{ mutable player: Player = Player {{ health: {before} }}; "
             "inspect(player, change(@mutable player)); }"
         ), accepted
     for value, accepted in ((4, True), (14, False)):

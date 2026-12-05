@@ -8,7 +8,7 @@ public domain DeviceRegs::Mmio access DevicePolicy;
 public data DeviceStorage = |layout|::LayoutStorage<DeviceRegs, DeviceLayout>;
 public DeviceLayout satisfies |layout|::FixedLayout<DeviceRegs> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
-        let mutable entries: [|layout|::FieldEntry; 64];
+        mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
         entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 4 } };
         |layout|::LayoutPlan { entries: entries, entry_count: 2, size_fixed: 8, size_is_dynamic: false, align: 4 }
@@ -16,7 +16,7 @@ public DeviceLayout satisfies |layout|::FixedLayout<DeviceRegs> {
 }
 public DevicePolicy satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
-        let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         |access|::observe(@mutable plan, |reflect|::field(DeviceRegs::status),
             |layout|::FieldAccess::External { read: |layout|::ExternalRead::Read, write: false, exposure: |layout|::Exposure::Exported });
         |access|::observe(@mutable plan, |reflect|::field(DeviceRegs::command),
@@ -25,7 +25,7 @@ public DevicePolicy satisfies |layout|::AccessPolicy {
     }
 }
 machine main() crashes? Trap {
-    let mutable regs: DeviceRegs = DeviceRegs { status: 41u32, command: 0u8 };
+    mutable regs: DeviceRegs = DeviceRegs { status: 41u32, command: 0u8 };
     let view: @mutable DeviceStorage in DeviceRegs::Mmio = |access|::view_mut::<DeviceRegs, DeviceStorage in DeviceRegs::Mmio>(@mutable regs);
     let s: u32 = |layout|::read::<|layout|::Accessor<u32>, u32>(@view.status);
     |layout|::write::<|layout|::Accessor<u8>, u8>(@mutable view.command, 7u8);

@@ -84,7 +84,7 @@ data Application {
 }
 
 machine start() {
-    let mutable application: Application; // zero-initialized
+    mutable application: Application; // zero-initialized
     run(@mutable application);
 }
 ```

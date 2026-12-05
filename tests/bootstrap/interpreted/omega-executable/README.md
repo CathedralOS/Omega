@@ -182,7 +182,7 @@ never part of its source manifest.
 | `controls_g.epsilon` | 3,201 | `74a92e41fca2c8c7faf5b593752ed276fa25434058fcd4bfcf9f591bf637c97a` |
 | `controls_h.epsilon` | 7,850 | `6dcb5b62b52096646664e1762e23052061c70e63fd4c704a93dc9a69cd636ba9` |
 | `controls_i.epsilon` | 3,780 | `8db11826d19b81e865a0be017c65ab986608152fa3c502ab0bb16147c1238f8a` |
-| `controls_j.epsilon` | 5,611 | `42f1efcdf9f86ac7432e7ee8da79410ae3cdfe04304c57a0f164c37354acc145` |
+| `controls_j.epsilon` | 5,607 | `5a003291395b9138a33b0dd491f5fbed88966b9ebdc7aa823a800c5ec5f952f2` |
 
 `tools/bootstrap/omega/compiler_env.sh` verifies each entry's hash before
 packing, and `tests/bootstrap/interpreted/omega-identity.sh` tests failure cases.

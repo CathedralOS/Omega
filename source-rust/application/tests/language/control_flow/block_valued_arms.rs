@@ -100,7 +100,7 @@ fn selected_block_writes_survive_the_join() {
     let source = fixture("run", "block_assignment");
     program::assert_silent_return(&source);
 
-    let immutable = source.replacen("let mutable other:", "let other:", 1);
+    let immutable = source.replacen("mutable other:", "let other:", 1);
     let (output, report) = invoke(&immutable, &["--check"]);
     assert!(!output.status.success(), "{report}");
     assert!(

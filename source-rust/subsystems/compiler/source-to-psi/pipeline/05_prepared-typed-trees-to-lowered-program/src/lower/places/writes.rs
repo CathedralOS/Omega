@@ -54,7 +54,7 @@ impl<'a> Lowering<'a> {
         Ok((root, exact))
     }
 
-    /// The home of `let mutable x: T;` for a linear `T`. Zero is not a
+    /// The home of `mutable x: T;` for a linear `T`. Zero is not a
     /// linear value: a linear value exists only once something establishes
     /// it, and uninitialized storage has no inferred zero or initialization
     /// (state_contracts.md). The home starts vacant, as a moved-from home
@@ -181,13 +181,7 @@ impl<'a> Lowering<'a> {
         let opened_type = projected.as_ref().and(destination.result);
         let (root, steps, place, expected) =
             continuing!(self.capture_place_as(destination, opened_type));
-        let (root, steps, place) = self.capture_stored_referent(
-            root,
-            steps,
-            place,
-            StructuralAccess::MutableBorrow,
-            source,
-        )?;
+        let (root, steps, place) = self.capture_stored_referent(root, steps, place, source)?;
         let (root, steps, place) =
             self.capture_view_element(root, steps, place, StructuralAccess::MutableBorrow, source)?;
         self.name_passed_clauses(root, &steps)?;
@@ -398,12 +392,11 @@ impl<'a> Lowering<'a> {
     /// redirect the store (expressions.md: "Mutating a selector or reference
     /// binding while evaluating the right-hand side does not redirect the
     /// store"). A reference at the root is the binding itself and stays.
-    pub(super) fn capture_stored_referent(
+    fn capture_stored_referent(
         &mut self,
         root: PlaceId,
         steps: Vec<Step>,
         exact: ExactPlaceId,
-        access: StructuralAccess,
         source: SourceOrigin,
     ) -> Checked<(PlaceId, Vec<Step>, ExactPlaceId)> {
         let Some(position) = steps
@@ -416,7 +409,7 @@ impl<'a> Lowering<'a> {
         let Step::Referent { owner } = steps[position] else {
             return Err(self.internal("a captured referent lost its reference step"));
         };
-        let StorageShape::Reference { referent, .. } = self.record_type(owner)?.shape else {
+        let StorageShape::Reference { referent, access } = self.record_type(owner)?.shape else {
             return Err(self.internal("a captured referent has no reference type"));
         };
         let block = self.block(source);
@@ -444,7 +437,7 @@ impl<'a> Lowering<'a> {
             }
             exact = self.step(exact, *step)?;
         }
-        self.capture_stored_referent(captured, suffix, exact, access, source)
+        self.capture_stored_referent(captured, suffix, exact, source)
     }
 
     /// The jump reborrows the same storage with the permission of the actual

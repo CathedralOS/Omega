@@ -1,7 +1,7 @@
 use {kernel}/levels.omg;
 
 machine main()->u8 {
-    let mutable arena:|levels|::LevelArena;
+    mutable arena:|levels|::LevelArena;
     arena.dirty=true; arena.count=13;
     arena.const_has[0]=1; arena.param_has[7]=1; arena.val[12]=513;
     |levels|::level_arena_reset(@mutable arena);

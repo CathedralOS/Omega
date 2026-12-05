@@ -77,7 +77,7 @@ blocks? reaches |auth|::FilesystemContentWrite terminates? {
 // Sequentially copy just the linked bytes; reaching an unexpected EOF is an error.
 public machine copy_to(file: |fs|::File, code: |fs|::File, length: u64) -> bool
 blocks? reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite terminates? {
-    let mutable page: [u8; 65536];
+    mutable page: [u8; 65536];
     blocks? pages(file, code, length, 0, @mutable page)
     machine pages(file: |fs|::File, code: |fs|::File, length: u64, base: u64, page: @mutable [u8; 65536]) -> bool
     blocks? reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite terminates? {
@@ -131,7 +131,7 @@ blocks? reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite t
 public machine patch_calls(file: |fs|::File, view: @|slab|::OutputView, x64: bool,
     kinds: @[u8], positions: @[u32], targets: @[u32], offsets: @[u64], emitted: @[u8]) -> bool
 blocks? reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite terminates? {
-    let mutable page: Window;
+    mutable page: Window;
     let count: u64 = view.fixup_count;
     transition view.ok && view.len <= |slab|::SLAB_MAX_IMAGE_BYTES && (x64 || (view.len & 3) == 0)
         && count <= kinds.length && count <= positions.length && count <= targets.length {
@@ -175,7 +175,7 @@ blocks? reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite t
 public machine patch_imports(file: |fs|::File, view: @|slab|::OutputView,
     layout: @|pe|::Pe64LinkedLayout, imports: @[u8; 32], kinds: @[u8], positions: @[u32], targets: @[u32]) -> bool
 blocks? reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite terminates? {
-    let mutable page: Window;
+    mutable page: Window;
     let count: u64 = view.fixup_count;
     transition view.ok && layout.ok && view.len <= |pe|::PE_MAX_LINKED_CODE
         && count <= kinds.length && count <= positions.length && count <= targets.length {

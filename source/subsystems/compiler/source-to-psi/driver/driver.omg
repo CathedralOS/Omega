@@ -38,7 +38,7 @@ machine check_program(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
 ) -> bool terminates? {
-    let mutable mt: |mono|::MonoTable;
+    mutable mt: |mono|::MonoTable;
     |mono|::reset_mono(@mutable mt);
     transition prog.has_atomic_types {
         true -> {
@@ -205,8 +205,8 @@ machine private_progress(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
 ) -> bool terminates? {
-    let mutable bodies: |progress|::Bodies;
-    let mutable mt: |mono|::MonoTable;
+    mutable bodies: |progress|::Bodies;
+    mutable mt: |mono|::MonoTable;
     |mono|::reset_mono(@mutable mt);
     walk(src, efid, ens, enl, project, ts, prog, ir, cs, @mutable bodies, @mutable mt, 1, 0)
     machine walk(

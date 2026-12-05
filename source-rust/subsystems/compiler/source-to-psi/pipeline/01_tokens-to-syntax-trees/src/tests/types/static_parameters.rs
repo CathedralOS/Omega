@@ -88,9 +88,9 @@ fn reference_introduction_uses_at_and_leaves_ampersand_as_an_operator() {
     ] {
         crate::tests::parse_error(source);
     }
-    let source = "machine f(mutable state: u8, mask: u8) -> u8 {
+    let source = "machine f(state: u8, mask: u8) -> u8 {
         let read: @u8 = @state;
-        let mutable owned: u8 = state & mask;
+        mutable owned: u8 = state & mask;
         owned
     }";
     crate::tests::parse_source(source);

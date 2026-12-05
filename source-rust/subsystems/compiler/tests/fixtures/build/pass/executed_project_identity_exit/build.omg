@@ -20,7 +20,7 @@ machine declare_project(builder: @mutable BuildPlan) {
 
 machine unselected(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "wrong_branch" };
-    let mutable missing_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "never_acquired" });
+    mutable missing_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "never_acquired" });
     |dependency|::with_alias(@mutable missing_dependency, "missing");
     let missing_registration: DependencyRegistration = Build::dependency(builder, missing_dependency);
 }

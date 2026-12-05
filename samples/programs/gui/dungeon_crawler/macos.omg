@@ -16,11 +16,12 @@ terminates? {
     |app|::advance_pacer(pacer, true, |macos_gui|::macos_perf_counter());
     transition { _ -> pump(main, pacer, window) }
 
-    machine pump(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, mutable window: |macos_gui|::Window) terminates? {
-        let available: u32 = |macos_gui|::macos_window_msg_peek(@mutable window, [0, 0, 0, 0, 0, 0]);
+    machine pump(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: |macos_gui|::Window) terminates? {
+        mutable updated_window: |macos_gui|::Window = window;
+        let available: u32 = |macos_gui|::macos_window_msg_peek(@mutable updated_window, [0, 0, 0, 0, 0, 0]);
         transition available > 0 && main.pumped < |configuration|::EVENT_BUDGET {
-            true -> dispatch(main, pacer, window),
-            _ -> visible(main, pacer, window)
+            true -> dispatch(main, pacer, updated_window),
+            _ -> visible(main, pacer, updated_window)
         }
     }
     machine dispatch(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: |macos_gui|::Window)
@@ -119,7 +120,7 @@ public machine entry_start() reaches
     DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
     |process_authority|::StandardOutput + |process_exit|::ProcessExit
 terminates? {
-    let mutable main: |app|::Main;
+    mutable main: |app|::Main;
     let ready: bool = |app|::prepare(@mutable main);
     transition ready { true -> open(@mutable main), _ -> fail() }
 
@@ -137,7 +138,7 @@ terminates? {
     }
 
     machine start_loop(main: @mutable |app|::Main, window: |macos_gui|::Window) terminates? {
-        let mutable pacer: |app|::FramePacer = |app|::init_pacer(true, |macos_gui|::macos_perf_frequency(), |macos_gui|::macos_perf_counter());
+        mutable pacer: |app|::FramePacer = |app|::init_pacer(true, |macos_gui|::macos_perf_frequency(), |macos_gui|::macos_perf_counter());
         macos_loop(main, @mutable pacer, window);
     }
 

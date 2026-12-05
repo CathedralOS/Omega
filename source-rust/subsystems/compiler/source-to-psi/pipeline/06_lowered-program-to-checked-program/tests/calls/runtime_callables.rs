@@ -63,13 +63,13 @@ machine read_socket(state: @mutable Socket, output: @mutable [u8]) -> u64
     write_byte(output, state.status)
 }
 machine main() crashes? Trap {
-    let mutable file: File = File { byte: 17u8 };
-    let mutable socket: Socket = Socket { port: 80u64, status: 41u8 };
-    let mutable readers: [Reader; 2] = [
+    mutable file: File = File { byte: 17u8 };
+    mutable socket: Socket = Socket { port: 80u64, status: 41u8 };
+    mutable readers: [Reader; 2] = [
         Reader { state: @mutable file, read: read_file },
         Reader { state: @mutable socket, read: read_socket }
     ];
-    let mutable bytes: [u8; 2] = [0u8, 0u8];
+    mutable bytes: [u8; 2] = [0u8, 0u8];
     let first: u64 = read_one(@mutable readers[0], @mutable bytes[..]);
     let first_byte: u8 = bytes[0];
     let second: u64 = read_one(@mutable readers[1], @mutable bytes[..]);
@@ -106,9 +106,9 @@ machine read_socket(state: @mutable Socket) -> u8 reaches none {
 }
 
 machine main() crashes? Trap {
-    let mutable file: File = File { byte: 17u8, unused: 91u8 };
-    let mutable socket: Socket = Socket { port: 80u64, byte: 41u8 };
-    let mutable readers: [Reader; 2] = [
+    mutable file: File = File { byte: 17u8, unused: 91u8 };
+    mutable socket: Socket = Socket { port: 80u64, byte: 41u8 };
+    mutable readers: [Reader; 2] = [
         Reader { state: @mutable file, read: read_file },
         Reader { state: @mutable socket, read: read_socket }
     ];

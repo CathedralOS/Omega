@@ -34,7 +34,7 @@ data Phantom<'a> { marker: u64; }
 machine make<'a>(buffer: @'a Buffer) -> Phantom<'a> { Phantom { marker: 37 } }
 data Main {}
 machine run_main(main: @mutable Main) crashes? Trap {
-    let mutable buffer: Buffer in Buffer::Owned = Buffer { value: 37 } as +Buffer::Owned;
+    mutable buffer: Buffer in Buffer::Owned = Buffer { value: 37 } as +Buffer::Owned;
     let phantom: Phantom = make(@buffer);
     buffer.value = 91;
     let marker: u64 = phantom.marker;
@@ -47,6 +47,6 @@ machine run_main(main: @mutable Main) crashes? Trap {
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() crashes? Trap {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     run_main(@mutable entry_storage);
 }

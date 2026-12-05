@@ -70,7 +70,7 @@ public machine retain(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, bodies: 
     }
     machine instruction(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, b: @mutable Bodies, base: u64, args: u64, i: u64) -> bool
     requires i < 1024, base < 2048, i < 2048 - base, args < 1024 terminates? {
-        let mutable op: |fir|::Inst = ir.insts[i];
+        mutable op: |fir|::Inst = ir.insts[i];
         // Erased proof operations cannot supply a runtime value or release.
         match (ir.inst_flags[i] & |fir|::INST_ERASED) != 0 { true -> { op.op = |fir|::OP_NOP; }, _ -> {} };
         match {
@@ -267,7 +267,7 @@ machine bind_args(b: @Bodies, op: |fir|::Inst, caller: @Frame, callee: @mutable 
     requires i < 127 terminates? {
         // A scalar argument is a snapshot. Only a fresh observation in this
         // activation can establish that its recursive call waits for a change.
-        let mutable input: Value = value;
+        mutable input: Value = value;
         input.observed = false;
         callee.places[i + 1] = input;
         callee.inputs[i + 1] = input;
@@ -344,7 +344,7 @@ requires depth < 8192, did < 512, pc < 2048 terminates? {
 }
 
 machine restore(stack: @mutable Frames, call: SavedCall) -> bool terminates? {
-    let mutable caller: Frame;
+    mutable caller: Frame;
     caller.at_entry = call.at_entry;
     caller.wait_branch = call.wait_branch;
     let first: u64 = call.first as u64;
@@ -436,7 +436,7 @@ machine path(b: @Bodies, did: u64, pc: u64, stack: @mutable Frames, mem: @mutabl
     }
     machine enter(b: @Bodies, did: u64, pc: u64, op: |fir|::Inst, stack: @mutable Frames, mem: @mutable Memory, depth: u64, tail: bool) -> bool
     requires pc < 2048, did < 512, depth < 8192 terminates? {
-        let mutable child: Frame;
+        mutable child: Frame;
         child.at_entry = mem.changed;
         let bound: bool = bind_args(b, op, @stack.current, @mutable child, 0);
         // Compare the new arguments and observation before replacing the caller.
@@ -458,8 +458,8 @@ public machine verify(b: @Bodies, entry: u64) -> Result terminates? {
         _ -> Result { error: UNPROVED, pos: 0 }
     }
     machine run(b: @Bodies, did: u64) -> Result requires did < 512 terminates? {
-        let mutable frames: Frames;
-        let mutable mem: Memory;
+        mutable frames: Frames;
+        mutable mem: Memory;
         let ok: bool = path(b, did, b.entry[did], @mutable frames, @mutable mem, 0);
         Result { error: match ok { true -> 0, _ -> match mem.err != 0 { true -> mem.err, _ -> UNPROVED } }, pos: mem.pos }
     }

@@ -8,7 +8,7 @@ machine width() -> u64 { WIDTH }
 machine last(values: @[u8; 4]) -> u8 { values[3u64] }
 
 machine main() crashes? Trap {
-    let mutable values: [u8; width()];
+    mutable values: [u8; width()];
     values[0u64] = 7u8;
     values[1u64] = 8u8;
     values[2u64] = 9u8;

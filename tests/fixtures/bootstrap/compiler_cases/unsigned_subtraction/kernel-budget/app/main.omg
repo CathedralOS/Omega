@@ -1,7 +1,7 @@
 use {kernel}/levels.omg;
 
 machine main()->u8 {
-    let mutable budget:|levels|::Budget=|levels|::budget_new(1);
+    mutable budget:|levels|::Budget=|levels|::budget_new(1);
     let first:u8=|levels|::budget_consume(@mutable budget);
     let second:u8=|levels|::budget_consume(@mutable budget);
     match first==|levels|::ERR_OK && second==|levels|::ERR_STEP_CEILING {true->42,_->7}

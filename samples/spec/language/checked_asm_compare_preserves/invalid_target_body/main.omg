@@ -30,7 +30,7 @@ X86Compare satisfies SelectedCompare {
         reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires seed == 37 ensures result == 37
     {
         SelectedBodyCheck::require_tag(17u64);
-        let mutable output: u32 = 0;
+        mutable output: u32 = 0;
         asm clobbers rax, rflags {
             mov eax, seed;
             cmp eax, eax;
@@ -57,7 +57,7 @@ ArmCompare satisfies SelectedCompare {
         reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires seed == 37 ensures result == 37
     {
         SelectedBodyCheck::require_tag(29u64);
-        let mutable output: u32 = 0;
+        mutable output: u32 = 0;
         asm clobbers x0, nzcv {
             mov w0, seed;
             cmp w0, w0;

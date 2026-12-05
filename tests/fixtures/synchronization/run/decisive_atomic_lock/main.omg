@@ -14,7 +14,7 @@ machine acquire(flag: @Flag) terminates? {
 }
 
 machine main() terminates? {
-    let mutable flag: Flag;
+    mutable flag: Flag;
     acquire(@flag);
     flag.held.store(0, Publish);
     acquire(@flag);

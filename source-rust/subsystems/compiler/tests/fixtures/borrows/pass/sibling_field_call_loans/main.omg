@@ -24,7 +24,7 @@ machine look(table: @Table) -> u64 requires table.count < 4 {
 }
 
 machine main() crashes? Trap {
-    let mutable handle: Handle = Handle { fd: 3, status: Status { size: 0, mode: 5 } };
+    mutable handle: Handle = Handle { fd: 3, status: Status { size: 0, mode: 5 } };
     let table: Table = Table { count: 2, items: [10, 20, 30, 40] };
     let filled: bool = inspect(@mutable handle);
     let picked: u64 = look(@table);

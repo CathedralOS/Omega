@@ -18,7 +18,7 @@ machine run(main: @mutable Main) crashes? Trap {
     machine fail(main: @mutable Main) crashes? Trap { crash Trap; }
 }
 machine entry_start() crashes? Trap {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     replace(@mutable entry_storage.counter.value, 60);
     run(@mutable entry_storage);
     transition entry_storage.hits == 1 {

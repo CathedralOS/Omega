@@ -74,7 +74,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
     packet_encode(@msg, @mutable main.buffer, @mutable main.written);
 
-    let mutable decoded: SensorPacketValue = SensorPacketValue {
+    mutable decoded: SensorPacketValue = SensorPacketValue {
         header: RoomHeaderValue {
             room_id: 0
         },
@@ -213,7 +213,7 @@ machine field_plan(kind: @FieldKind, tag: i64) -> FieldPlan {
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }
 
@@ -232,8 +232,8 @@ requires Kind == u32 || Kind == i32 || Kind == |fixed_vec|::FixedVec<i32, 4> || 
     }
 }
 machine packet_encode<const N: u64>(value: @SensorPacketValue, out: @mutable [u8; N], written: @mutable u64) {
-    let mutable scratch: [u8; N];
-    let mutable fields: [|wire|::EncodedField; 3];
+    mutable scratch: [u8; N];
+    mutable fields: [|wire|::EncodedField; 3];
     transition |compact_binary|::encode::<SensorPacketValue, packet_fields>(value, @mutable out[..], @mutable scratch[..], @mutable fields[..], 10000u64) {
         |wire|::EncodeResult::Encoded { next } -> finish(written, next),
         _ -> finish(written, 0u64)
@@ -245,9 +245,9 @@ machine packet_header_fields(value: @RoomHeaderValue, context: @mutable |wire|::
     |reflect|::visit_runtime_fields::<RoomHeaderValue, |compact_binary|::scalar_field>(value, context);
 }
 machine packet_header(context: @mutable |wire|::EncodeContext, info: @|reflect|::FieldInfo, value: @RoomHeaderValue) {
-    let mutable bytes: [u8; 16];
-    let mutable scratch: [u8; 16];
-    let mutable fields: [|wire|::EncodedField; 1];
+    mutable bytes: [u8; 16];
+    mutable scratch: [u8; 16];
+    mutable fields: [|wire|::EncodedField; 1];
     transition |compact_binary|::encode::<RoomHeaderValue, packet_header_fields>(value, @mutable bytes[..], @mutable scratch[..], @mutable fields[..], 100u64) {
         |wire|::EncodeResult::Encoded { next } -> bounded(context, info, @bytes[..], next),
         _ -> invalid(context)
@@ -291,7 +291,7 @@ machine packet_construct(bytes: @[u8], fields: @[|wire|::ScalarSlot]) -> |wire|:
     machine packed(bytes: @[u8], fields: @[|wire|::ScalarSlot], start: u64, end: u64) -> |wire|::DecodeResult<SensorPacketValue>
     requires fields.length == 3u64, start <= end, end <= bytes.length
     {
-        let mutable words: [u64; 4];
+        mutable words: [u64; 4];
         transition |compact_binary|::read_packed(@bytes[start..end], @mutable words[..], 100u64) {
             |wire|::PackedRead::Read { count } -> root(bytes, fields, @words[..], count),
             _ -> |wire|::DecodeResult::Invalid
@@ -314,8 +314,8 @@ machine packet_construct(bytes: @[u8], fields: @[|wire|::ScalarSlot]) -> |wire|:
     requires words.length == 4u64, start <= end, end <= bytes.length
     {
         let header_bytes: @[u8] = @bytes[start..end];
-        let mutable header_fields: [|wire|::ScalarSlot; 1];
-        let mutable plan: |wire|::ScalarPlanContext = |wire|::ScalarPlanContext { slots: @mutable header_fields[..], count: 0u64, valid: true };
+        mutable header_fields: [|wire|::ScalarSlot; 1];
+        mutable plan: |wire|::ScalarPlanContext = |wire|::ScalarPlanContext { slots: @mutable header_fields[..], count: 0u64, valid: true };
         plan_room_header(@mutable plan);
         transition plan.valid && plan.count == 1u64 && plan.slots.length == 1u64 {
             true -> read_header(header_bytes, depth, words, count, @mutable plan.slots[..]),
@@ -365,7 +365,7 @@ machine packet_construct(bytes: @[u8], fields: @[|wire|::ScalarSlot]) -> |wire|:
     }
 }
 machine packet_decode<const N: u64>(value: @mutable SensorPacketValue, bytes: @[u8; N], read: @mutable u64, verdict: @mutable PacketVerdict) {
-    let mutable fields: [|wire|::ScalarSlot; 3];
+    mutable fields: [|wire|::ScalarSlot; 3];
     transition |compact_binary|::decode_record::<SensorPacketValue, packet_plan, packet_construct>(@bytes[..], @mutable fields[..], read, 10000u64) {
         |wire|::DecodeResult::Sound { value as decoded } -> commit(value, decoded, verdict),
         _ -> invalid(verdict)
@@ -399,10 +399,10 @@ machine describe_policy_member<Kind>(capture: @mutable PolicyCapture, info: @|re
     machine invalid(capture: @mutable PolicyCapture) { capture.valid = false; }
 }
 machine selected_policy_is_valid() -> bool {
-    let mutable capture: PolicyCapture;
+    mutable capture: PolicyCapture;
     capture.valid = true;
     |reflect|::inspect_record_fields::<SensorPacket, describe_policy_member>(@mutable capture);
-    let mutable policy: AuthoredCompactBinary;
+    mutable policy: AuthoredCompactBinary;
     let selected: Plan = authored_compact_binary_plan(@mutable policy, capture.schema);
     capture.valid && selected.entry_count == capture.schema.field_count && policy_matches(@capture.schema, @selected, 0u64, 100u64)
 }

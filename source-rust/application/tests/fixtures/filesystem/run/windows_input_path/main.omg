@@ -1,7 +1,7 @@
 use windows_filesystem_paths.omg as codec;
 
 machine main() crashes? Trap terminates? {
-    let mutable input: [u8; 32770];
+    mutable input: [u8; 32770];
     input[0] = 92;
     input[1] = 92;
     input[2] = 63;
@@ -15,7 +15,7 @@ machine main() crashes? Trap terminates? {
     input[32767] = 153;
     input[32768] = 130;
     input[32769] = 97;
-    let mutable output: [u16; 32768];
+    mutable output: [u16; 32768];
     let encoded: i64 = |codec|::windows_wide_path(@input[0..32769], @mutable output);
     transition encoded == 32768 && output[0] == 92 && output[2] == 63
         && output[4096] == 92 && output[4097] == 97

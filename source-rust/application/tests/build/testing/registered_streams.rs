@@ -40,7 +40,7 @@ machine build(builder: @mutable BuildPlan) {
 
     _ = builder.tests.group::<|app|::Checks::empty_input>();
     let echo: TestGroup = builder.tests.group::<|app|::Checks::echo>();
-    let mutable bytes: [u8; 2] = [57, 57];
+    mutable bytes: [u8; 2] = [57, 57];
     TestGroup::stdin(echo, @bytes[..]);
     bytes[0] = 52;
     TestGroup::expect(echo, TestOutput::Stdout, "99");
@@ -63,7 +63,7 @@ trait Checks {
 }
 
 machine default_input_is_empty() satisfies Checks::empty_input {
-    let mutable byte: u8 = 17;
+    mutable byte: u8 = 17;
     _ = Streams::setmode(0, 32768);
     let read: i32 = Streams::read(0, @mutable byte, 1);
     transition read == 0 && byte == 17u8 {
@@ -81,7 +81,7 @@ machine echo() reaches |process_authority|::StandardInput + |process_authority|:
     _ = Streams::setmode(0, 32768);
     _ = Streams::setmode(1, 32768);
     _ = Streams::setmode(2, 32768);
-    let mutable byte: u8 = 0;
+    mutable byte: u8 = 0;
     let first: i32 = Streams::read(0, @mutable byte, 1);
     let written_first: i32 = Streams::write(1, @byte, 1);
     let second: i32 = Streams::read(0, @mutable byte, 1);

@@ -1,7 +1,7 @@
 // A literal is not a saved-flags place.
 
 machine main() reaches MachineControl crashes? Trap {
-    let mutable saved: u64 = 0;
+    mutable saved: u64 = 0;
     asm clobbers rax, rflags, r10, r15 {
         mov eax, 1;
         sub eax, 1;

@@ -73,7 +73,7 @@ blocks? terminates?
         transition meta.length == 5 { true -> blocks? oversized_read_all(context), _ -> done(5) }
     }
     machine oversized_read_all(context: @mutable Main) blocks? terminates? {
-        let mutable buffer: [u8; 4];
+        mutable buffer: [u8; 4];
         let read: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::read_all("omega_fs_rules/keep.txt" as + |paths|::Path, @mutable buffer[..], 8);
         transition read {
             |filesystem|::IoResult::Error { kind } -> blocks? oversized_read_all_kind(context, kind),
@@ -84,7 +84,7 @@ blocks? terminates?
         transition kind { |filesystem|::ErrorKind::InvalidInput -> blocks? oversized_copy(context), _ -> done(6) }
     }
     machine oversized_copy(context: @mutable Main) blocks? terminates? {
-        let mutable buffer: [u8; 4];
+        mutable buffer: [u8; 4];
         let copied: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::copy("omega_fs_rules/keep.txt" as + |paths|::Path, "omega_fs_rules/copy.txt" as + |paths|::Path, @mutable buffer[..], 8);
         transition copied {
             |filesystem|::IoResult::Error { kind } -> blocks? oversized_copy_kind(context, kind),
@@ -102,7 +102,7 @@ blocks? terminates?
         }
     }
     machine oversized_read_file(context: @mutable Main, file: |filesystem|::File) blocks? terminates? {
-        let mutable buffer: [u8; 4];
+        mutable buffer: [u8; 4];
         let read: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::read(file, @mutable buffer[..], 8);
         let closed: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::close(file);
         transition read {
@@ -179,6 +179,6 @@ reaches |process_exit|::ProcessExit
     + |authority|::FilesystemNamespaceMutation
 blocks? terminates?
 {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }
