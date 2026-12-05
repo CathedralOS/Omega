@@ -100,9 +100,10 @@ fn record_predicate_arguments_keep_the_callers_result_scope() {
     let wrong = source.replace("code: input.code", "code: 7");
     let verdicts = judged_source(&wrong);
     assert!(
-        verdicts.iter().any(|verdict| !matches!(
+        verdicts.iter().any(|verdict| matches!(
             verdict,
-            Ok(RouteVerdict::Accepted(_) | RouteVerdict::Laws(_))
+            Ok(RouteVerdict::Rejected { unproved, .. }) if unproved.iter().any(|obligation|
+                obligation.statement.contains("ensures") && obligation.statement.contains("`copy`"))
         )),
         "{verdicts:?}"
     );
