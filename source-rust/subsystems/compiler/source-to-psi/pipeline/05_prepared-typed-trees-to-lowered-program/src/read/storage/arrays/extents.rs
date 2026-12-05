@@ -260,13 +260,15 @@ impl Program<'_> {
     /// Check the length expression at its declared integer width. When every
     /// binder names an input of this signature, retain the expression over
     /// those exact inputs. Otherwise the signature can use only the length.
-    pub(in crate::read) fn open_extent_length(
+    pub(in crate::read) fn open_extent_requirements(
         &mut self,
         machine: MachineId,
         owner: SymbolHandle,
         argument: TypeReferenceHandle,
         witness_inputs: Option<&[ConstBinding]>,
-    ) -> Checked<Option<semantic_vocabulary::ScalarTerm>> {
+        value: semantic_vocabulary::ValueId,
+        definitions: &mut Vec<semantic_vocabulary::Proposition>,
+    ) -> Checked<()> {
         use crate::read::clause_terms::ClauseUse;
         use crate::read::contracts::{ClauseScope, ResultTerm};
         use crate::source_state::data::TypeParameterKind;
@@ -340,16 +342,38 @@ impl Program<'_> {
             ));
         }
         if !supplied {
-            return Ok(None);
+            return Ok(());
         }
         let extent = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 extent");
-        let term = if integer == extent {
+        let length = if integer == extent {
             term
         } else {
             ScalarTerm::integer_widen(integer, extent, term)
                 .map_err(|_| unavailable("array extent cannot be widened to u64"))?
         };
-        Ok(Some(term))
+        // A valid array type already requires its length to be defined.
+        // Callers owe each operand's formation before the enclosing
+        // operation, at the integer width written in the type.
+        let mut terms = vec![&length];
+        let mut next = 0;
+        while next < terms.len() {
+            let term = terms[next];
+            term.append_operands(&mut terms);
+            next += 1;
+        }
+        let invalid = |_| unavailable("array length has invalid scalar arithmetic");
+        for term in terms.into_iter().rev() {
+            if let Some(goal) =
+                terminal_semantics::CanonicalScalarGoal::for_term(term).map_err(invalid)?
+            {
+                definitions.push(goal.kernel_proposition().map_err(invalid)?);
+            }
+        }
+        definitions.push(semantic_vocabulary::Proposition::Equal(
+            ScalarTerm::value(value, length.scalar_type()),
+            length,
+        ));
+        Ok(())
     }
 
     /// Read a named extent where its static argument was supplied. A forwarded

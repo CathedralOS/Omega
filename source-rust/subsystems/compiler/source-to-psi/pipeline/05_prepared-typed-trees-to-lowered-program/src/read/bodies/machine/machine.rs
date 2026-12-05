@@ -50,35 +50,14 @@ impl<'t> Program<'t> {
                     Unserved::Parameter("open array length without an input identity"),
                 )
             })?;
-            if let Some(length) = self.open_extent_length(id, owner, argument, witness_inputs)? {
-                // A valid array type already requires its length to be defined.
-                // Callers owe each operand's formation before the enclosing
-                // operation, at the integer width written in the type.
-                let mut terms = vec![&length];
-                let mut next = 0;
-                while next < terms.len() {
-                    let term = terms[next];
-                    term.append_operands(&mut terms);
-                    next += 1;
-                }
-                let invalid = |_| {
-                    refuse_at(
-                        id,
-                        Unserved::Type("array length has invalid scalar arithmetic"),
-                    )
-                };
-                for term in terms.into_iter().rev() {
-                    if let Some(goal) =
-                        terminal_semantics::CanonicalScalarGoal::for_term(term).map_err(invalid)?
-                    {
-                        definitions.push(goal.kernel_proposition().map_err(invalid)?);
-                    }
-                }
-                definitions.push(semantic_vocabulary::Proposition::Equal(
-                    semantic_vocabulary::ScalarTerm::value(value, length.scalar_type()),
-                    length,
-                ));
-            }
+            self.open_extent_requirements(
+                id,
+                owner,
+                argument,
+                witness_inputs,
+                value,
+                &mut definitions,
+            )?;
             binders.push(open_extent_binder(index));
             self.open_extents.push(crate::read::OpenExtent {
                 identity,
