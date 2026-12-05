@@ -67,6 +67,7 @@ machine test_lower_borrowed_assignment(ts: @mutable |lex|::TokenStream, prog: @m
     let frozen: [u8; 79] = "machine f(a: @mutable u32, b: @mutable u32) { let r: @mutable u32 = a; r = b; }";
     let rebind: [u8; 83] = "machine f(a: @mutable u32, b: @mutable u32) { mutable r: @mutable u32 = a; r = b; }";
     let through_frozen: [u8; 63] = "machine f(a: @mutable u32) { let r: @mutable u32 = a; $r = 7; }";
+    let payload: [u8; 69] = "machine f(a: @mutable u32) { mutable r: @mutable u32 = a; r = 7u32; }";
     let explicit_ok: bool = |index|::scan_file(@explicit[..], ts, prog)
         && lower_plain(@explicit[..], prog, mono, 2, ts, ir) && ir.ok
         && last_write(ir, |fir|::OP_DEREF_WRITE, 1);
@@ -82,7 +83,9 @@ machine test_lower_borrowed_assignment(ts: @mutable |lex|::TokenStream, prog: @m
     let write_ok: bool = |index|::scan_file(@through_frozen[..], ts, prog)
         && lower_plain(@through_frozen[..], prog, mono, 1, ts, ir) && ir.ok
         && last_write(ir, |fir|::OP_DEREF_WRITE, 2);
-    explicit_ok && bare_ok && frozen_ok && rebind_ok && write_ok
+    let payload_refused: bool = |index|::scan_file(@payload[..], ts, prog)
+        && !lower_plain(@payload[..], prog, mono, 1, ts, ir) && !ir.ok;
+    explicit_ok && bare_ok && frozen_ok && rebind_ok && write_ok && payload_refused
 
     machine last_write(ir: @|fir|::FlatIR, op: u8, dst: u64) -> bool terminates? {
         let count: u64 = ir.inst_count;
