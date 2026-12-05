@@ -48,7 +48,7 @@ Start at [`judge_compilation`](src/verdict/verdict.rs) to follow the checks in o
 - [Proofs](src/proofs/) derives and reuses evidence and judges laws. The kernel decides the certificates submitted to it.
 - [Reports](src/reports/) explains refusals and unreachable branches.
 
-The law checker reports the summands needed when expansion exceeds the root Build’s allowance. Publishing a structured incomplete result for a standalone law depends on the [scope of the root expansion limit](../../../../../../OWNER_QUESTIONS.md#standalone-law-expansion-limit).
+The law checker applies the root Build’s `index_expansion_terms` allowance to automatic distributive product expansion in standalone mathematical laws as well as record-index compatibility proofs, reporting exhaustion under [proof-work policy](../../../../../../wiki/spec/build/configuration.md#proof-work-policy) as [code 38 (`proof_index_expansion_terms`)](../../../../../../wiki/spec/build/compiler_request.md#outcomes).
 
 An abstract algebra can cite a law of its supplied record to prove identity of
 two operation results. The checker instantiates the law's signature and records

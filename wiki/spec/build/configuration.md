@@ -22,7 +22,7 @@ The selected target profile determines hosted or freestanding environment, defau
 
 ## Proof-work policy
 
-This policy governs automatic compatibility proofs under [stable index identity and compatibility](../proofs/contracts.md#licensed-normalization).
+This policy governs automatic distributive product expansion in record-index compatibility proofs under [stable index identity and compatibility](../proofs/contracts.md#licensed-normalization) and in standalone mathematical laws.
 
 The root `build.omg` may set `builder.proof.index_expansion_terms` to a positive `u64` (default `64`):
 
@@ -32,7 +32,7 @@ builder.proof.index_expansion_terms = 128;
 
 The [required automatic discharge](../proofs/contracts.md#required-automatic-discharge) sits outside this budget—it has no configurable allowance and cannot be reduced.
 
-This field is ordinary Build data, not a generic argument, source annotation, or keyword. It caps the resulting summands per attempted automatic compatibility-proof product expansion, not normalization steps, integer magnitude, or total proof cost; other sponsor work and storage limits stay separate. Zero rejects rather than meaning unlimited.
+This field is ordinary Build data, not a generic argument, source annotation, or keyword. It caps the resulting summands per attempted automatic product expansion—for both record-index compatibility proofs and standalone mathematical laws—not normalization steps, integer magnitude, or total proof cost; other sponsor work and storage limits stay separate. Zero rejects rather than meaning unlimited. Exhaustion in either case reports [code 38 (`proof_index_expansion_terms`)](compiler_request.md#outcomes) as `Incomplete` with the effective allowance, the required summand count, and the internal row of the unproved obligation.
 
 Only the root may set or raise the effective allowance. Dependencies can publish expected discovery costs and mathematical claims, but cannot increase the root's grant. Normalize and record the effective value even when defaulted. Product discovery uses the admitted policy, while preflight and Build-stage checking use their already granted policy and never rely on a later setting to admit themselves. Record the effective policy on each sponsored discovery request under [staged execution](execution.md#admission-before-execution).
 

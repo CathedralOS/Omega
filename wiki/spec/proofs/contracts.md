@@ -567,7 +567,10 @@ or total proof work). Count prospectively before allocating under the licensed
 operations, and record the measure and limit when curtailed. Root Build may
 configure this limit via
 [recorded proof-work policy](../build/configuration.md#proof-work-policy); it is
-neither a type argument nor an expression annotation.
+neither a type argument nor an expression annotation. The same allowance and
+[code 38 (`proof_index_expansion_terms`)](../build/compiler_request.md#outcomes)
+exhaustion reporting govern automatic product expansion in standalone
+mathematical laws as well as record-index compatibility proofs.
 
 Curtailing expansion does not reject a well-formed index by itself. When a
 required compatibility claim stays unproved, report that equality was not
