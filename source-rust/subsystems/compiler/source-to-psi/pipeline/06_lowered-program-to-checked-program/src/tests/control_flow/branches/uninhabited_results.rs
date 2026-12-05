@@ -657,9 +657,9 @@ machine main() crashes? Trap {
         assert!(
             verdicts.iter().any(|verdict| matches!(
                 verdict,
-                Ok(RouteVerdict::Rejected { unestablished, .. })
-                    if unestablished.iter().any(|refusal|
-                        refusal.detail == "a dispatch selects no arm for a declared case")
+                Ok(RouteVerdict::Rejected { violations, .. })
+                    if violations.iter().any(|violation| violation.site.is_some()
+                        && violation.statement == "this dispatch does not cover case `Err`")
             )),
             "an unknown payload still needs its own coverage: {verdicts:?}",
         );
