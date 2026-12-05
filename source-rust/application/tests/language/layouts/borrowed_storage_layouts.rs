@@ -339,6 +339,19 @@ machine main() crashes? Trap {
 
     let cases = [
         (
+            "qualified_view_to_unqualified_parameter",
+            r#"data Cell { value: u32; }
+domain Cell::Marked;
+machine store(view: @write Cell) { view.value = 73; }
+machine overwrite(cell: @write Cell in Marked) { store(cell as @write Cell in Marked); }
+machine main() {
+    mutable cell: Cell in Marked = Cell { value: 0 } as +Marked;
+    overwrite(@write cell);
+}
+"#,
+            "carries `Cell::Marked` and the parameter it is passed for declares no domain",
+        ),
+        (
             "widen_write_to_mutable",
             r#"data Original { value: u32; }
 data Viewed { value: u32; }
