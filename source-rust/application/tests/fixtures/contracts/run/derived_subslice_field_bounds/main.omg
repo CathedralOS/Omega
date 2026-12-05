@@ -1,0 +1,18 @@
+// Expected exit: 0. The guarded slice contains two of the four prefix bytes.
+data Span { start: u64; len: u64; }
+machine measure(buf: @[u8; 6], len: u64, s: Span) -> u64
+requires len <= 6 {
+    let data: @[u8] = @buf[0..len];
+    let selected: @[u8] = match s.start <= data.length && s.len <= data.length - s.start {
+        true -> @data[s.start..s.start + s.len],
+        false -> @data[0..0]
+    };
+    selected.length
+}
+machine main() crashes? Trap {
+    let bytes: [u8; 6] = [10, 20, 30, 40, 50, 60];
+    let count: u64 = measure(@bytes, 4, Span { start: 1, len: 2 });
+    transition count == 2 { true -> done(), _ -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}

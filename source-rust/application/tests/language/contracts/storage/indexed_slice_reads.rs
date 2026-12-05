@@ -245,3 +245,15 @@ invokes |gui|::ObjectiveC
         "non-NUL std send_string::<4> must be refused: {report}"
     );
 }
+
+#[test]
+fn record_field_bounds_prove_a_range_within_a_derived_slice() {
+    let guarded =
+        include_str!("../../../fixtures/contracts/run/derived_subslice_field_bounds/main.omg");
+    program::assert_silent_return(guarded);
+
+    let unchecked = guarded.replace(" && s.len <= data.length - s.start", "");
+    let (output, report) = program::invoke(&unchecked, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(report.contains("cannot prove subslice range"), "{report}");
+}

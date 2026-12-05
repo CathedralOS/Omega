@@ -1,7 +1,7 @@
 use super::dispatched_rule;
 use super::integer_math_normalization::{
-    lift_exact_integer_order, lift_fixed_integer_relation, lower_integer_math_relation,
-    propositions_match_under_integer_math_normalization,
+    lift_exact_integer_order, lift_fixed_integer_relation,
+    lower_integer_math_relation_with_carrier, propositions_match_under_integer_math_normalization,
 };
 use super::{AcceptanceBuilder, AcceptedProofRule, ProofError, mathematical_order, scalar_order};
 use semantic_vocabulary::{IntegerMathTerm, Proposition, ScalarType};
@@ -233,9 +233,11 @@ pub(crate) fn endpoint_substitution(
             "integer order substitution equality",
         ));
     };
-    let normalized_conclusion =
-        lower_integer_math_relation(conclusion).unwrap_or_else(|| conclusion.clone());
-    let conclusion = scalar_order(&normalized_conclusion).ok_or(
+    // Two mathematical literals carry no width. The fixed-width premise
+    // supplies it so that both endpoints must still fit and match exactly.
+    let normalized =
+        lower_integer_math_relation_with_carrier(conclusion, relation.1.scalar_type().as_integer());
+    let conclusion = scalar_order(normalized.as_ref().unwrap_or(conclusion)).ok_or(
         ProofError::RuleConclusionMismatch("integer order substitution"),
     )?;
     check_endpoints(

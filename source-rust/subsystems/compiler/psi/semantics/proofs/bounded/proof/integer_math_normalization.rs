@@ -51,6 +51,13 @@ pub fn lower_integer_math_literal(
 }
 
 pub fn lower_integer_math_relation(proposition: &Proposition) -> Option<Proposition> {
+    lower_integer_math_relation_with_carrier(proposition, None)
+}
+
+pub(super) fn lower_integer_math_relation_with_carrier(
+    proposition: &Proposition,
+    premise_carrier: Option<IntegerType>,
+) -> Option<Proposition> {
     let (kind, left, right) = match proposition {
         Proposition::IntegerMathEqual(left, right) => (0, left, right),
         Proposition::IntegerMathLessThan(left, right) => (1, left, right),
@@ -58,14 +65,17 @@ pub fn lower_integer_math_relation(proposition: &Proposition) -> Option<Proposit
         _ => return None,
     };
     crate::check_predicate_evaluation_size([proposition]).ok()?;
-    let source_type = [left, right].into_iter().find_map(|term| match term {
-        IntegerMathTerm::MathValue { source_type, .. } => Some(*source_type),
-        IntegerMathTerm::Embed(term) => match term.scalar_type() {
-            ScalarType::Integer(integer) if exact_ring_carrier(&integer) => Some(integer),
+    let source_type = [left, right]
+        .into_iter()
+        .find_map(|term| match term {
+            IntegerMathTerm::MathValue { source_type, .. } => Some(*source_type),
+            IntegerMathTerm::Embed(term) => match term.scalar_type() {
+                ScalarType::Integer(integer) if exact_ring_carrier(&integer) => Some(integer),
+                _ => None,
+            },
             _ => None,
-        },
-        _ => None,
-    })?;
+        })
+        .or(premise_carrier)?;
     let lower = |term: &IntegerMathTerm| match term {
         IntegerMathTerm::MathValue {
             source_type: actual,
