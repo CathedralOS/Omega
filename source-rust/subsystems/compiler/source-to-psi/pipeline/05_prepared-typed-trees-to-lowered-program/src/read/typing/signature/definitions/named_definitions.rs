@@ -296,16 +296,15 @@ impl Converter<'_, '_> {
                 .value_ty(id, ValueType::plain(scalar))
                 .map(|(ty, _)| ty);
         }
-        if self
-            .program
-            .typed
-            .unique_data_definition_by_symbol(symbol)
-            .is_some()
-        {
-            if let Some((record, _)) =
-                self.program.record_sources.iter().find(|(_, source)| {
-                    source.declaration == symbol && source.application.is_none()
-                })
+        if let Some(data) = self.program.typed.unique_data_definition_by_symbol(symbol) {
+            // Even a declaration with no type parameters can retain its source
+            // application. Its declaration tells us whether arguments are due.
+            if data.type_parameters.is_empty()
+                && let Some((record, _)) = self
+                    .program
+                    .record_sources
+                    .iter()
+                    .find(|(_, source)| source.declaration == symbol)
             {
                 let entry = self.data(id, record)?;
                 return Ok(self.constant(entry));
