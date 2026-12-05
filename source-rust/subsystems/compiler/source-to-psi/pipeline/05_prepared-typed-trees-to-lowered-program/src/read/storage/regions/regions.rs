@@ -795,13 +795,50 @@ pub(crate) enum Elision {
     /// is no unambiguous input and the result is refused; with none the
     /// result is a fresh lifetime no input relates, which each caller
     /// chooses (`call_of`) and the body knows nothing about.
-    Result(SymbolHandle),
+    Result(SymbolHandle, InputLifetimes),
     /// On a local's type annotation: a region variable, which the first
     /// value that meets it decides (`agrees`).
     Variables,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InputLifetimes {
+    None,
+    One(Region),
+    Several,
+    Unresolved,
+}
+
 impl Program<'_> {
+    /// Only regions actually present in an input type or in the borrow of
+    /// that input participate. Multiple occurrences of one region agree.
+    pub(in crate::read) fn result_elision(
+        &self,
+        owner: SymbolHandle,
+        formals: impl IntoIterator<Item = (ValueType, Regions)>,
+    ) -> Elision {
+        let mut inputs = InputLifetimes::None;
+        for (value, outer) in formals {
+            if matches!(value, ValueType::Rigid(_)) {
+                return Elision::Result(owner, InputLifetimes::Unresolved);
+            }
+            for &region in self
+                .region_tuple(value.regions())
+                .iter()
+                .chain(self.region_tuple(outer))
+            {
+                let region = self.resolved(region);
+                if let InputLifetimes::One(previous) = inputs
+                    && previous != region
+                {
+                    return Elision::Result(owner, InputLifetimes::Several);
+                }
+                inputs = InputLifetimes::One(region);
+            }
+        }
+        Elision::Result(owner, inputs)
+    }
+
     /// The region one elided position stands for here, or `None` where an
     /// elided lifetime keeps the region its own declaration names
     /// (`Elision::Declaration`).
@@ -813,16 +850,27 @@ impl Program<'_> {
                 Unserved::Typing("data field that elides a view's lifetime"),
             )),
             Elision::Inputs(owner) => Ok(Some(self.mint_lifetime(owner))),
-            Elision::Result(owner) => match self.machine_lifetimes(owner).as_slice() {
-                [only] => Ok(Some(Region::Parameter(*only))),
-                [] => Ok(Some(self.mint_lifetime(owner))),
-                _ => Err(refuse_at(
-                    id,
-                    Unserved::Typing(
-                        "result without a lifetime of a signature with several input lifetimes",
-                    ),
-                )),
-            },
+            Elision::Result(_, InputLifetimes::One(region)) => Ok(Some(region)),
+            Elision::Result(owner, InputLifetimes::None) => {
+                let region = self.mint_lifetime(owner);
+                self.elision = Elision::Result(owner, InputLifetimes::One(region));
+                Ok(Some(region))
+            }
+            Elision::Result(
+                owner,
+                inputs @ (InputLifetimes::Several | InputLifetimes::Unresolved),
+            ) => {
+                let reason = if inputs == InputLifetimes::Several {
+                    "the elided result lifetime is ambiguous because the inputs carry distinct lifetimes. Name the source lifetime in the input and the result"
+                } else {
+                    "the result lifetime cannot be elided when the reference lifetimes of an input type are unknown. Write the result lifetime explicitly"
+                };
+                let at = self.typed.symbols.symbol_source_span(owner).map_or(
+                    crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                    crate::SourceOrigin::of,
+                );
+                Err(crate::reject(id, at, reason))
+            }
             Elision::Variables => Ok(Some(self.fresh_region())),
         }
     }
