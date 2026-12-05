@@ -1,12 +1,12 @@
 # Benchmarks
 
-<p align="center">
-  <img alt="Omega Compiler and Runtime Benchmarks Dashboard" src="../assets/readme/bench-dashboard-dark.svg#gh-dark-mode-only" width="900"><img alt="Omega Compiler and Runtime Benchmarks Dashboard" src="../assets/readme/bench-dashboard-light.svg#gh-light-mode-only" width="900">
-</p>
+**Live dashboard:** <https://cathedralos.github.io/Omega/benchmarks/> (published
+from `wiki/benchmarks/` by `.github/workflows/pages.yml`, matching `/status/`).
 
 Canonical compiler and runtime benchmarks for Omega, organized by host and
 compiler rung. Refresh a host's scorecard **in place** when new measurements
-land — Git history preserves the timeline so old dated reports do not accumulate.
+land — append a summary point to `history` in `wiki/benchmarks/data/<host>.json`
+and let Git history preserve full diffs.
 
 ## Cost vs. Payoff
 
@@ -69,13 +69,11 @@ hardware, release binary SHA-256, and exact replay commands.
    - **Payoff:** build the five `tools/bench/runtime/<kernel>/build.omg` native
      binaries (and optionally Rust `Psi 00`'s `lexing_lexer_timing`), then run
      `tools/bench/build.omg -- runtime --runs 3 --out /out/runtime.tsv`.
-3. Update `wiki/benchmarks/<host>.md`, `wiki/benchmarks/data/<host>.json`, and
-   the table above in place with the measured revision, hardware, binary
-   SHA-256, and headline tables. Keep raw build artifacts and large logs in
-   ignored `build/bench-out/`.
-4. Regenerate the README dashboard SVGs with `mbx xtask bench-render` (use
-   `mbx xtask bench-render --check` to verify the SVGs match the JSON data).
-5. Use `tools/bench/build.omg -- diff` and `runtime-diff` on saved TSVs for
+3. Update `wiki/benchmarks/<host>.md`, `wiki/benchmarks/data/<host>.json`
+   (appending a new entry to `history`), and the table above in place. Enable
+   newly measured hosts in `wiki/benchmarks/data/index.json`. Keep raw build
+   artifacts and large logs in ignored `build/bench-out/`.
+4. Use `tools/bench/build.omg -- diff` and `runtime-diff` on saved TSVs for
    stage-by-stage and kernel-by-kernel A/B comparisons. For paired A/B process
    journals and HTML stage flamecharts, see
    [tools/benchmark/README.md](../../tools/benchmark/README.md).
