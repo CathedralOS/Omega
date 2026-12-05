@@ -107,6 +107,38 @@ fn a_chosen_dependency_default_with_an_invalid_layout_is_refused() {
     );
 }
 
+#[test]
+fn a_selected_provider_method_uses_only_the_layout_for_its_called_arguments() {
+    let sample = repository()
+        .join("samples/spec/layouts/fixed_layout_storage/compositions/semantic_only_policy");
+    let build = std::fs::read_to_string(sample.join("build.omg")).unwrap();
+    let source = std::fs::read_to_string(sample.join("main.omg")).unwrap();
+    // The second field ends at byte 16. Argument 11 leaves only eight bytes.
+    let source = source.replace("true -> 24u64", "true -> 8u64");
+    let unused = "machine unused() -> u64 reaches ReadValue { ReadValue::read::<11u64>() }";
+    let source = format!("{source}\n{unused}\n");
+    let root = project::stage(
+        "called-provider-layout",
+        &[("build.omg", &build), ("main.omg", &source)],
+    );
+    let run = || {
+        project::omega(
+            root.path(),
+            &["run", "--target", "linux_x86_64", "build.omg"],
+        )
+    };
+    let (accepted, report) = project::status(&run());
+    assert!(accepted, "{report}");
+
+    let reached = source.replace("ReadValue::read::<7u64>()", "ReadValue::read::<11u64>()");
+    std::fs::write(root.path().join("main.omg"), reached).unwrap();
+    let (accepted, report) = project::status(&run());
+    assert!(
+        !accepted && report.contains("extends past the fixed storage size"),
+        "{report}"
+    );
+}
+
 /// Saves `module` and reopens the saved bytes. Encoding trusts its producer;
 /// the reader is the boundary that validates a program it did not produce,
 /// so an altered table has to be refused there.

@@ -90,6 +90,7 @@ pub(crate) fn from_supplied_roots(
     supplies: impl IntoIterator<Item = Supply>,
 ) -> Result<DeclarationSelection, &'static str> {
     let mut headers = Vec::new();
+    let mut supplied_methods = Vec::new();
     for supply in supplies {
         roots.push(supply.slot);
         if !program.symbols.symbols().nodes().is_valid(supply.slot) {
@@ -108,10 +109,18 @@ pub(crate) fn from_supplied_roots(
             // The structural reader diagnoses missing or ambiguous realizations.
             if let Ok(machine) = supply.realization(program, requirement) {
                 roots.push(machine.symbol);
+                if !machine.type_parameters.is_empty() || !machine.conformance_bounds.is_empty() {
+                    supplied_methods.push((requirement, machine.symbol));
+                }
             }
         }
     }
-    let mut selected = DeclarationSelection::from_computation_roots(program, dependencies, roots)?;
+    let mut selected = DeclarationSelection::from_supplied_computation_roots(
+        program,
+        dependencies,
+        roots,
+        &supplied_methods,
+    )?;
     for header in headers {
         // Const arguments and layout occurrences belong to this header. Following
         // its ordinary declaration edges would also request every member body.

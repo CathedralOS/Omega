@@ -71,7 +71,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 - **SAMPLE-SECTOR-SINGLE-FAMILY-A.** The original audit counted 111 failing samples in this sector. A session claimed this sector (single-family rows 19-32) on 2026-12-04.
   - 1 sample: "not supported yet: contract clause application needs an unconditional pure and total operation". Families: `denotational_self_requirement` 1. Its trait requirement `value` omits `reaches`, so no member is vouched for; adding `reaches none` then stops at "contract called machine in a clause has a non-expression precondition while reading the trait".
   - 1 sample: "not supported yet: machine declared requirement with external supply or an alias". Families: `ring_law_trait` 1.
-  - 1 sample: "not supported yet: the checker could not judge this program (reference formation changes its captured referent type". Families: `fixed_layout_storage` 1. The reference-descriptor composition now returns normally under Psi on macOS ARM64, and its twin rejects the unbounded conversion to `u8`. Check the remaining layout policies against their expected results.
 
 - **SAMPLE-SECTOR-REPRESENTATION-AGREEMENT.** 18 failing samples (`representation_agreement`, row 30). A session claimed this sector on 2026-12-04.
   - The family binds named implementations to binders bounded by transparent refinements (`ValueConversion = TryFrom { machine * reaches none; }` and the library's `RepresentationEncoding`/`RepresentationDecoding`), forwards those binders through generic machines and trait arguments, and cites laws whose clauses call through them (conformances.md, "Transparent refinements").
@@ -142,7 +141,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 2 samples: "not supported yet: call storage view target differs from its borrowed destination". Families: `non_owning_reference_erasure` 2.
   - 2 samples: "not supported yet: machine reference descriptor has no current origin account". Families: `reference_arrival_handoff` 2.
   - 2 samples: "not supported yet: machine service is outside the retained canonical closure". Families: `guarded_call_entry` 2.
-  - 4 smaller-group samples from families above: `foreign_retained_shared_borrow` 1, `fixed_layout_bit_observation` 1, `fixed_layout_storage` 1, `selected_crash_formal` 1.
+  - 3 smaller-group samples from families above: `foreign_retained_shared_borrow` 1, `fixed_layout_bit_observation` 1, `selected_crash_formal` 1.
 
 - **SAMPLE-SECTOR-UNJUDGED-SITES.** 2 failing samples. A session claimed this sector (top unclaimed "not supported yet" checker sites) on 2026-12-04.
   - 2 samples: `borrowed_result_field_domains/target_body` and its invalid twin stop at "not supported yet: call a writable provider borrow needs its exact payload region" when the selected `Probe::get` provider returns `@mutable Cell` borrowed from its `table` input.
