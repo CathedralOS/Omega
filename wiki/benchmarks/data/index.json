@@ -1,0 +1,10 @@
+{
+  "targets": [
+    { "id": "macos_arm64", "file": "macos_arm64.json" },
+    { "id": "linux_x86_64", "file": null },
+    { "id": "linux_arm64", "file": null },
+    { "id": "macos_x86_64", "file": null },
+    { "id": "windows_x86_64", "file": null },
+    { "id": "windows_arm64", "file": null }
+  ]
+}

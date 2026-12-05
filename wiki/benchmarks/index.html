@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Omega — Benchmarks</title>
+  <meta name="description" content="Compiler throughput (Cost) and generated-code native speed (Payoff) benchmarks for Omega across hosted targets and bootstrap rungs." />
+  <link rel="stylesheet" href="benchmarks.css" />
+</head>
+<body>
+  <div class="page">
+    <nav class="topbar" aria-label="Site navigation">
+      <div class="brand-group">
+        <a class="brand" href="../">OMEGA</a>
+        <span class="sep">/</span>
+        <span class="section-crumb">BENCHMARKS</span>
+      </div>
+      <div class="nav-links">
+        <a href="../">← Learn Omega</a>
+        <a href="../status/">Compiler Status</a>
+        <a href="https://github.com/CathedralOS/Omega/blob/main/tools/bench/README.md" target="_blank" rel="noopener">Runner Docs ↗</a>
+        <a href="https://github.com/CathedralOS/Omega" target="_blank" rel="noopener">GitHub ↗</a>
+      </div>
+    </nav>
+
+    <header class="hero">
+      <div class="hero-top">
+        <div>
+          <p class="eyebrow" id="metaLine">Loading benchmark data…</p>
+          <h1>Compiler &amp; Runtime Benchmarks</h1>
+          <p class="lede">
+            Standardized <code>suite/v1</code> (compile-time <strong>Cost</strong>) and <code>runtime/v1</code>
+            (emitted native <strong>Payoff</strong>) measurements across hosted targets and self-hosting rungs.
+            Optimizations are judged on cost vs. payoff—a slower compile is fine when it wins back more on generated runtime speed.
+          </p>
+        </div>
+        <div class="repro-box">
+          <button id="copyReproBtn" class="repro-btn" type="button">
+            <span class="prompt">$</span>
+            <span>tools/bench/build.omg -- run --mode build --runs 3</span>
+            <span id="copyReproLabel" class="copy-tag">Copy</span>
+          </button>
+          <p class="repro-hint" id="hostHint">Select a host tab below to inspect its latest scorecard.</p>
+        </div>
+      </div>
+
+      <div class="host-tabs" id="hostTabs" role="tablist" aria-label="Hosted target"></div>
+      <div class="kpi-strip" id="kpiStrip"></div>
+    </header>
+
+    <div class="empty-state" id="emptyState" hidden></div>
+
+    <main class="content" id="mainContent">
+      <section class="block" id="rungs">
+        <div class="block-head">
+          <div>
+            <p class="kicker">01 · Compiler-Chain Matrix</p>
+            <h2>Five Rungs: Rust Baseline to Zero-Rust Self-Hosting</h2>
+            <p class="subcopy">
+              Once <code>O</code> compiles itself deterministically, Stage-2 <code>O(O(R))</code> and <code>O(O(E))</code>
+              produce byte-identical binaries; <code>O(O(E))</code> provides zero-Rust provenance.
+            </p>
+          </div>
+        </div>
+        <div class="rung-grid" id="rungGrid"></div>
+      </section>
+
+      <section class="block" id="cost">
+        <div class="block-head">
+          <div>
+            <p class="kicker">02 · Cost (suite/v1 --mode build)</p>
+            <h2>Time to Compile &amp; Peak Memory</h2>
+            <p class="subcopy">Median uninstrumented wall time over 3 runs (lower is better). Stage bottlenecks come from the separate <code>--timings-tsv</code> pass.</p>
+          </div>
+          <div class="legend" id="costLegend"></div>
+        </div>
+
+        <div class="panel-card" id="costChart"></div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Workload</th>
+                <th>Rung</th>
+                <th>Status</th>
+                <th class="num">Wall (ms)</th>
+                <th class="num">CPU (ms)</th>
+                <th class="num">Peak RSS</th>
+                <th>Top stage / diagnostic</th>
+              </tr>
+            </thead>
+            <tbody id="costBody"></tbody>
+          </table>
+        </div>
+        <div class="flags-box" id="scalingFlags"></div>
+      </section>
+
+      <section class="block" id="payoff">
+        <div class="block-head">
+          <div>
+            <p class="kicker">03 · Payoff (runtime/v1)</p>
+            <h2>Generated Native Speed &amp; Rust Lexer Parity</h2>
+            <p class="subcopy">Every Omega-emitted kernel verifies exact byte-for-byte native/Psi agreement before timing (higher throughput is better).</p>
+          </div>
+        </div>
+
+        <div class="panel-card" id="parityCard"></div>
+        <div class="panel-card" id="kernelChart"></div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Kernel</th>
+                <th>Rung</th>
+                <th>Verify</th>
+                <th class="num">Throughput</th>
+                <th class="num">Kernel (ms)</th>
+                <th class="num">Binary</th>
+              </tr>
+            </thead>
+            <tbody id="payoffBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="block" id="history">
+        <div class="block-head">
+          <div>
+            <p class="kicker">04 · History</p>
+            <h2>Cost &amp; Payoff Over Revisions</h2>
+            <p class="subcopy">Appended per recorded refresh in <code>wiki/benchmarks/data/&lt;host&gt;.json</code>.</p>
+          </div>
+        </div>
+
+        <div class="history-charts" id="historyCharts"></div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Revision</th>
+                <th>Rung</th>
+                <th class="num">floor</th>
+                <th class="num">compiler_snapshot</th>
+                <th class="num">filesystem</th>
+                <th class="num">omega_lexer</th>
+                <th class="num">Rust parity</th>
+              </tr>
+            </thead>
+            <tbody id="historyBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="benchmarks.js"></script>
+</body>
+</html>

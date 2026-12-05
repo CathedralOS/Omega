@@ -1,9 +1,10 @@
 {
   "target": "macos_arm64",
   "host": "Apple M4 Pro · 14 CPUs · 48 GiB",
-  "os": "macOS 27.0.1 (arm64)",
+  "os": "macOS 27.0.1 (Build 26A434, arm64)",
   "revision": "3568fb396f8",
   "date": "2026-12-05",
+  "omega_sha256": "aa39ed34824ce897744ce817646da2dfc3061650ae2fd182bc82b72ec437bcd1",
   "rungs": [
     {
       "id": "R",
@@ -12,13 +13,25 @@
         "passed": 11,
         "total": 13,
         "workloads": [
-          { "name": "floor", "status": "PASS", "wall_ms": 889.7, "rss_mib": 533.4 },
-          { "name": "compiler_snapshot", "status": "PASS", "wall_ms": 1098.8, "rss_mib": 641.5 },
-          { "name": "generics_heavy", "status": "PASS", "wall_ms": 1122.2, "rss_mib": 567.5 },
-          { "name": "numerical", "status": "PASS", "wall_ms": 5394.0, "rss_mib": 1263.1 },
-          { "name": "filesystem", "status": "PASS", "wall_ms": 14550.5, "rss_mib": 2197.7 },
-          { "name": "proof_heavy", "status": "FAIL", "wall_ms": null, "rss_mib": null },
-          { "name": "codegen_heavy", "status": "FAIL", "wall_ms": null, "rss_mib": null }
+          { "name": "floor", "status": "PASS", "wall_ms": 889.7, "cpu_ms": 2791.8, "rss_mib": 533.4, "top_stage": "Psi 04 (405.2 ms, 47.0%)" },
+          { "name": "compiler_snapshot", "status": "PASS", "wall_ms": 1098.8, "cpu_ms": 3811.7, "rss_mib": 641.5, "top_stage": "Psi 06 (254.0 ms, 23.3%)" },
+          { "name": "generics_heavy", "status": "PASS", "wall_ms": 1122.2, "cpu_ms": 3347.0, "rss_mib": 567.5, "top_stage": "Psi 04 (529.9 ms, 49.0%)" },
+          { "name": "numerical", "status": "PASS", "wall_ms": 5394.0, "cpu_ms": 12447.2, "rss_mib": 1263.1, "top_stage": "Psi 06 (1393.4 ms, 21.3%)" },
+          { "name": "filesystem", "status": "PASS", "wall_ms": 14550.5, "cpu_ms": 31442.2, "rss_mib": 2197.7, "top_stage": "Psi 06 (7752.3 ms, 52.8%)" },
+          { "name": "proof_heavy", "status": "FAIL", "wall_ms": null, "cpu_ms": null, "rss_mib": null, "top_stage": "Exit 1 in good: exact i32 cast unproved (code = 2147483648)" },
+          { "name": "codegen_heavy", "status": "FAIL", "wall_ms": null, "cpu_ms": null, "rss_mib": null, "top_stage": "Exit 1 in check_limb/clear: cannot prove index < 8" },
+          { "name": "scale_files_1x", "status": "PASS", "wall_ms": 944.6, "cpu_ms": 2962.8, "rss_mib": 554.2, "top_stage": "Psi 04 (417.0 ms, 45.0%)" },
+          { "name": "scale_files_4x", "status": "PASS", "wall_ms": 1049.1, "cpu_ms": 3159.8, "rss_mib": 524.1, "top_stage": "Psi 04 (646.8 ms, 41.1%)" },
+          { "name": "scale_files_16x", "status": "PASS", "wall_ms": 1206.7, "cpu_ms": 3301.4, "rss_mib": 547.2, "top_stage": "Psi 04 (672.2 ms, 48.1%)" },
+          { "name": "scale_joins_1x", "status": "PASS", "wall_ms": 1145.2, "cpu_ms": 3095.5, "rss_mib": 539.9, "top_stage": "Psi 04 (451.1 ms, 48.4%)" },
+          { "name": "scale_joins_4x", "status": "PASS", "wall_ms": 923.6, "cpu_ms": 2945.7, "rss_mib": 554.9, "top_stage": "Psi 04 (406.5 ms, 45.8%)" },
+          { "name": "scale_joins_16x", "status": "PASS", "wall_ms": 1086.1, "cpu_ms": 3750.7, "rss_mib": 588.7, "top_stage": "Psi 04 (411.3 ms, 38.3%)" }
+        ],
+        "scaling_flags": [
+          "scale_joins (4x → 16x): Native 07 allocate 11.2x (1.5 → 17.9 ms)",
+          "scale_joins (4x → 16x): Native 04 legalize 8.0x (6.2 → 50.8 ms)",
+          "scale_joins (4x → 16x): Native/emit 6.6x (14.2 → 94.7 ms)",
+          "scale_joins (4x → 16x): Native 02 lower 6.0x (1.6 → 9.8 ms)"
         ]
       },
       "payoff": {
@@ -26,18 +39,35 @@
         "total": 6,
         "lexer_parity": {
           "omega_mibs": 157.1,
-          "rust_mibs": 251.3,
+          "omega_mtok_s": 31.4,
+          "omega_kernel_ms": 394.9,
           "omega_rss_mib": 2.3,
+          "omega_bin_kib": 224.6,
+          "rust_mibs": 251.3,
+          "rust_mtok_s": 80.9,
+          "rust_kernel_ms": 246.8,
           "rust_rss_mib": 6.2,
           "verify": "AGREE"
         },
         "kernels": [
-          { "name": "call_heavy", "rate": 51.0, "unit": "M/s", "kernel_ms": 100.3, "verify": "AGREE" },
-          { "name": "simd", "rate": 35.7, "unit": "M/s", "kernel_ms": 286.8, "verify": "AGREE" },
-          { "name": "aggregate_memory", "rate": 27.5, "unit": "M/s", "kernel_ms": 93.0, "verify": "AGREE" },
-          { "name": "numerical", "rate": 18.5, "unit": "M/s", "kernel_ms": 344.9, "verify": "AGREE" }
+          { "name": "call_heavy", "rate": 51.0, "unit": "M dispatches/s", "kernel_ms": 100.3, "bin_kib": 80.3, "verify": "AGREE" },
+          { "name": "simd", "rate": 35.7, "unit": "M lanes/s", "kernel_ms": 286.8, "bin_kib": 80.3, "verify": "AGREE" },
+          { "name": "aggregate_memory", "rate": 27.5, "unit": "M records/s", "kernel_ms": 93.0, "bin_kib": 80.3, "verify": "AGREE" },
+          { "name": "numerical", "rate": 18.5, "unit": "M steps/s", "kernel_ms": 344.9, "bin_kib": 80.3, "verify": "AGREE" }
         ]
       }
+    }
+  ],
+  "history": [
+    {
+      "date": "2026-12-05",
+      "revision": "3568fb396f8",
+      "rung": "R",
+      "floor_ms": 889.7,
+      "compiler_snapshot_ms": 1098.8,
+      "filesystem_ms": 14550.5,
+      "lexer_mibs": 157.1,
+      "lexer_parity_pct": 62.5
     }
   ]
 }
