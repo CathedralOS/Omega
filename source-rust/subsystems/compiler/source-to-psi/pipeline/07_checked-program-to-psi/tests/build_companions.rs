@@ -1498,6 +1498,36 @@ fn boundary_declaration_facts_do_not_admit_pure_execution() {
 mod frontend_fixture;
 
 #[test]
+fn package_review_keeps_the_requirement_of_a_const_generic_trait() {
+    let source = typed(
+        r#"
+public boundary trait Reading<const Tag: u64> {
+    machine total() -> u64 reaches none ensures result >= 1000u64;
+    machine tagged<const Limit: u64>(value: u64) -> u64 reaches none requires value >= Limit ensures result >= Tag;
+}
+machine build() {}
+"#,
+    );
+    let owner = source
+        .traits()
+        .iter()
+        .find(|row| row.name.as_str() == "Reading")
+        .unwrap();
+    let requirements = source.trait_machine_signatures(owner);
+    assert_eq!(requirements.len(), 2);
+    let declarations = [(requirements[0].symbol, 0), (requirements[1].symbol, 1)];
+    let accepted = accepted_frontier(source, terminal_codec::TerminalPublication::Portable)
+        .expect("check the unapplied trait");
+    for (declaration, parameter_count) in declarations {
+        let review = accepted
+            .requirement_review(declaration)
+            .expect("review the public declaration");
+        assert_eq!(review.parameter_types.len(), parameter_count);
+        assert_eq!(review.service_reach.as_deref(), Some([].as_slice()));
+    }
+}
+
+#[test]
 fn public_requirement_borrows_keep_their_source_parameter_positions() {
     let source = typed(
         r#"

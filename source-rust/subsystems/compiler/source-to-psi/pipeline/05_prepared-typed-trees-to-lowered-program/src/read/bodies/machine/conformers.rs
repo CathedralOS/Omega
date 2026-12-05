@@ -521,6 +521,23 @@ impl<'t> Program<'t> {
             );
         }
         parameters.extend(own);
+        // The declaration check form quantifies its trait's constants too. Keep
+        // them after the method's own binders when lowering and reviewing the header.
+        if self.rigid
+            && !self.reading_schema
+            && self.signature_view_owner.is_none()
+            && let Some((owner, _)) = typed.trait_machine_signature(requirement.symbol)
+        {
+            parameters.extend(
+                typed
+                    .trait_type_parameters(owner)
+                    .iter()
+                    .filter(|parameter| {
+                        parameter.kind.is_const_or_value()
+                            && self.generic_binders.contains(&parameter.symbol)
+                    }),
+            );
+        }
         Ok(parameters)
     }
 

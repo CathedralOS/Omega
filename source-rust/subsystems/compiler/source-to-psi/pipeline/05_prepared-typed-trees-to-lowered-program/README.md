@@ -624,6 +624,12 @@ is then elided, and no type argument can name it. A closed application such as
 `last<3, @'a Ticket>` keeps its template's record. Any other template result
 with a place parameter is refused. Each closed use still forms its own frontier.
 
+For a trait such as `Reading<const Tag: u64>`, a requirement can promise
+`result >= Tag` before any caller chooses a tag. The requirement's own
+check form reads the trait constant after its method binders. Package review
+can then report the public contract even when a Build selects several
+implementations with different results.
+
 The base subset is machines with one state and a complete body whose
 formals, locals and result are builtin integers (`i8` to `u64`) or `bool`.
 Such a body may use:
