@@ -105,21 +105,10 @@ pub(super) fn check_affine(
             };
             let detail = if unavailable.reason
                 == terminal_semantics::plain_affine::UnavailableReason::Use
-                && let Some((home, _)) = analyses
-                    .machine(machine)
-                    .and_then(|body| body.producing_operation(unavailable.place))
-                && matches!(
-                    home.kind,
-                    terminal_psi::OperationKind::EstablishStructuralLocal {}
-                )
-                && let Some(span) = sources
-                    .operations
-                    .get(home.id)
-                    .and_then(|source| source.span())
-                && let Some(terminal_check_tables::names::Binder::Local(name)) = elaboration
-                    .names
-                    .get(machine)
-                    .and_then(|names| names.binder(span))
+                && let Some(body) = analyses.machine(machine)
+                && let Some(names) = elaboration.names.get(machine)
+                && let Some(name) =
+                    super::diagnostics::owned_local_name(body, sources, names, unavailable.place)
             {
                 format!("cannot use `{name}`: {}", unavailable.message())
             } else {
