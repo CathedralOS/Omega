@@ -383,6 +383,7 @@ impl Lowering<'_> {
                         Bound::Home(_)
                         | Bound::Record(_)
                         | Bound::Observed(_)
+                        | Bound::ErasedFormal(_)
                         | Bound::ErasedRecord(_),
                     )
                     | None => Err(refuse(
@@ -968,7 +969,7 @@ impl Lowering<'_> {
                         Err(self.internal("a record slot has a scalar type"))
                     }
                     // The reader rejects runtime reads of erased bindings, so this indicates a malformed body.
-                    Some(Bound::Erased(_) | Bound::ErasedRecord(_)) => {
+                    Some(Bound::Erased(_) | Bound::ErasedFormal(_) | Bound::ErasedRecord(_)) => {
                         Err(self.internal("an erased binding is read as a runtime value"))
                     }
                     Some(Bound::UninitializedRegister) => {

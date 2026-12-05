@@ -434,3 +434,64 @@ fn an_erased_field_of_data_without_one_nullary_constructor_needs_its_term() {
         "{foreign}"
     );
 }
+
+#[test]
+fn erased_record_proofs_bind_the_array_length_field_and_forwarded_type() {
+    use semantic_vocabulary::ProofTerm;
+    use terminal_semantics::aggregate_proof_matches;
+    let source = "
+        data Evidence { tag: i32; values: [i32; 2]; }
+        machine keep(e [erased]: Evidence, value: i32) -> i32 { value }
+        machine build_entry() { _ = keep(Evidence { values: [1, 2], tag: 3 }, 7); }";
+    let verdict = judge_build(source).unwrap();
+    let RouteVerdict::Accepted(accepted) = verdict else {
+        panic!("{verdict:?}");
+    };
+    let publication = accepted.publish_invocation().unwrap();
+    let module = publication.artifact.view().module();
+    let (caller, target, term) = module
+        .machines
+        .iter()
+        .find_map(|caller| {
+            caller
+                .operations()
+                .find_map(|operation| match &operation.kind {
+                    terminal_psi::OperationKind::Call {
+                        callee,
+                        arguments,
+                        erased_proof_arguments,
+                        ..
+                    } if erased_proof_arguments.len() == 1 => {
+                        assert_eq!(arguments.len(), 1);
+                        Some((
+                            caller,
+                            module.machine(*callee).unwrap(),
+                            &erased_proof_arguments[0],
+                        ))
+                    }
+                    _ => None,
+                })
+        })
+        .unwrap();
+    assert_eq!(target.parameter_order.len(), 1);
+    assert!(target.structural_parameters.is_empty());
+    let formal = &target.contract.erased_proof_formals[0];
+    let check = |actual| aggregate_proof_matches(module, caller.id, formal, actual);
+    assert!(check(term));
+    let mut shortened = term.clone();
+    let ProofTerm::Construction { fields, .. } = &mut shortened else {
+        panic!("record proof");
+    };
+    let ProofTerm::Array { elements, .. } = &mut fields[1].term else {
+        panic!("array proof");
+    };
+    elements.pop();
+    assert!(!check(&shortened));
+    let mut renamed = term.clone();
+    let ProofTerm::Construction { fields, .. } = &mut renamed else {
+        panic!("record proof");
+    };
+    fields[1].field_identity = fields[0].field_identity.clone();
+    assert!(!check(&renamed));
+    assert!(!check(&ProofTerm::InvocationFormal { position: 0 }));
+}

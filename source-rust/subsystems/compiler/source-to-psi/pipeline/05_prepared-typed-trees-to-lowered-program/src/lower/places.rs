@@ -140,6 +140,7 @@ pub(super) enum Bound {
     Erased(Witness),
     /// The first scalar observation of a proof-only record in declaration order.
     ErasedRecord(ValueId),
+    ErasedFormal(u32),
 }
 
 /// The term an erased binding names, with its operands already formed.

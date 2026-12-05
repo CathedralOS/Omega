@@ -583,7 +583,11 @@ impl<'t> Program<'t> {
                     _ => false,
                 };
             let (expr, emitted_result) = if *erased && borrowed.is_none() && !proof_subject {
-                let expr = self.erased_term(id, slots, *argument, formal.scalar())?;
+                let expr = if matches!(formal, ValueType::Record(..)) {
+                    self.erased_aggregate(id, slots, *argument, *formal)?
+                } else {
+                    self.erased_term(id, slots, *argument, formal.scalar())?
+                };
                 let result = expr.result;
                 (expr, result)
             } else if let Some(borrowed) = borrowed {
