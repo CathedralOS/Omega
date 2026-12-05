@@ -798,8 +798,18 @@ pub(super) fn analyze_observations(
             let writes = storage
                 .storage_writes(machine.id, position)
                 .map_err(|detail| unavailable(machine.id, detail))?;
-            after.invalidate(writes.as_deref());
-            after.invalidate(Some(&step.definitions));
+            if let Some(writes) = writes.as_deref() {
+                after.invalidate(writes);
+            } else {
+                let private_call = graph.private_storage.typed_memory
+                    && graph.private_storage.no_native_write_reach
+                    && graph.direct_call(position).is_some();
+                after.invalidate_unknown_writes(|location| {
+                    private_call
+                        && graph.is_unexposed_local_image(&module.types.structural_types, location)
+                });
+            }
+            after.invalidate(&step.definitions);
             if let Some(defined) = graph.payload_scalar_definitions.get(&position) {
                 after.0.retain(|fact, _| !matches!(fact.subject, Subject::Value(value) if defined.contains(&value)));
             }
@@ -833,7 +843,7 @@ pub(super) fn analyze_observations(
                 };
                 let mut defined = edge.definitions.clone();
                 defined.extend(edge.parameters.iter().cloned());
-                next.invalidate(Some(&defined));
+                next.invalidate(&defined);
                 if let Some(parameters) = (edge.target.1 == 0)
                     .then(|| graph.payload_scalar_parameters.get(&edge.target.0))
                     .flatten()

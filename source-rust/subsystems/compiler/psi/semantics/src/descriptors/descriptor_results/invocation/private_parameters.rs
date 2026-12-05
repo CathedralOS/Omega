@@ -32,6 +32,33 @@ pub struct PrivateStorage {
         std::collections::BTreeMap<DescriptorPosition, Vec<RestoredMutableArgument>>,
 }
 
+impl super::DescriptorMachine {
+    /// Calls cannot reach the inline bytes of a local whose address never escapes.
+    pub(crate) fn is_unexposed_local_image(
+        &self,
+        types: &[terminal_psi::StructuralTypeDeclaration],
+        location: &DescriptorLocation,
+    ) -> bool {
+        if self
+            .private_storage
+            .unexposed_locals
+            .binary_search(&location.root)
+            .is_err()
+        {
+            return false;
+        }
+        location.path.is_empty()
+            || self
+                .place_types
+                .get(&location.root)
+                .is_some_and(|root_type| {
+                    super::DescriptorContentsQuery::from_location(location)
+                        .inline_steps(types, *root_type)
+                        .is_some_and(|steps| !steps.contains(&false))
+                })
+    }
+}
+
 impl PrivateStorage {
     pub(super) fn at(&self, position: DescriptorPosition) -> &[PlaceId] {
         if self.observations.binary_search(&position).is_ok() {

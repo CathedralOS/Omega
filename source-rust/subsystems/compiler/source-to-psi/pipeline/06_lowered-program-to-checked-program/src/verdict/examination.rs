@@ -136,8 +136,8 @@ pub(super) fn examine(
             let analyses = terminal_semantics::ModuleAnalyses::new(&elaboration.module)
                 .map(|analyses| analyses.with_nominal_calls(&elaboration.nominal_calls))
                 .map_err(|error| no_shared_analyses(&elaboration, error))?;
-            let _ = check_affine(&elaboration, &analyses, further)?;
-            return Err(discharge_refusal(&elaboration, refused));
+            let (unavailable, _) = check_affine(&elaboration, &analyses, further)?;
+            return Err(discharge_refusal(&elaboration, refused, unavailable));
         }
     };
     // `prepare_discharge` made the last module edit before publishing rankings.
@@ -173,13 +173,31 @@ pub(super) fn examine(
             discharged,
             affine_unestablished,
         }),
-        Err(refused) => Err(discharge_refusal(&elaboration, refused)),
+        Err(refused) => Err(discharge_refusal(
+            &elaboration,
+            refused,
+            affine_unestablished,
+        )),
     }
+}
+
+/// Proof checking can stop at a cast whose operand was already consumed.
+/// Preserve the ownership check's located errors alongside the proof refusal.
+fn discharge_refusal(
+    elaboration: &Elaboration,
+    refused: Refusal,
+    unavailable: Vec<UnestablishedUse>,
+) -> Checked<RouteVerdict> {
+    let mut verdict = located_discharge_refusal(elaboration, refused)?;
+    if let RouteVerdict::Rejected { unestablished, .. } = &mut verdict {
+        unestablished.extend(unavailable);
+    }
+    Ok(verdict)
 }
 
 /// Content replay can reject a published guarantee before machine verdicts
 /// exist. Resolve its contract coordinate against this machine's minted row.
-fn discharge_refusal(elaboration: &Elaboration, refused: Refusal) -> Checked<RouteVerdict> {
+fn located_discharge_refusal(elaboration: &Elaboration, refused: Refusal) -> Checked<RouteVerdict> {
     if refused.reason == RefusalReason::Unproved(UnprovedCause::NoDerivation)
         && let terminal_check_tables::RefusalSite::Machine(machine, Construct::Obligation(id)) =
             refused.site

@@ -301,30 +301,45 @@ impl Facts {
             .any(|(fact, _)| domain_supplies(module, fact.domain, query.domain))
     }
 
-    pub(super) fn invalidate(&mut self, writes: Option<&[DescriptorLocation]>) {
-        self.0.retain(|fact, dependencies| match &fact.subject {
+    fn retain_current_if(&mut self, keep: impl Fn(&Dependencies) -> bool) {
+        self.0.retain(|fact, dependencies| match fact.subject {
             Subject::Storage {
                 version: ContentPlaceVersion::Current,
                 ..
-            } => {
-                dependencies.as_ref().is_some_and(BTreeSet::is_empty)
-                    || writes.is_some_and(|writes| {
-                        writes.is_empty()
-                            || dependencies.as_ref().is_some_and(|dependencies| {
-                                writes.iter().all(|written| {
-                                    dependencies
-                                        .iter()
-                                        .all(|dependency| !dependency.location().overlaps(written))
-                                })
-                            })
-                    })
-            }
+            } => keep(dependencies),
             Subject::Storage {
                 version: ContentPlaceVersion::Entry,
                 ..
             }
             | Subject::Value(_) => true,
         });
+    }
+
+    pub(super) fn invalidate_unknown_writes(
+        &mut self,
+        private_image: impl Fn(&DescriptorLocation) -> bool,
+    ) {
+        self.retain_current_if(|dependencies| {
+            dependencies.as_ref().is_some_and(|deps| {
+                deps.iter().all(|dep| {
+                matches!(dep, Dependency::ValueImage(location) if private_image(location))
+            })
+            })
+        });
+    }
+
+    pub(super) fn invalidate(&mut self, writes: &[DescriptorLocation]) {
+        if !writes.is_empty() {
+            self.retain_current_if(|dependencies| {
+                dependencies.as_ref().is_some_and(|deps| {
+                    deps.iter().all(|dep| {
+                        writes
+                            .iter()
+                            .all(|written| !dep.location().overlaps(written))
+                    })
+                })
+            });
+        }
     }
 
     pub(super) fn intersect(&mut self, incoming: &Self) -> bool {
