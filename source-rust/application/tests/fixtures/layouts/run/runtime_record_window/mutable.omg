@@ -1,0 +1,38 @@
+use {omega}/language/core/layout.omg;
+
+data Entry { kind: u32; pages: u64; }
+data Bytes
+requires self.stride <= 16
+{
+    buf: [u8; 48];
+    stride: u32;
+}
+data Map = |layout|::LayoutStorage<Bytes, MapLayout>;
+
+MapLayout satisfies |layout|::FixedLayout<Bytes> {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
+        mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
+        entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 48 } };
+        |layout|::LayoutPlan { entries: entries, entry_count: 2, size_fixed: 56, size_is_dynamic: false, align: 8 }
+    }
+}
+
+machine update(map: @mutable Map, off: u32)
+    requires off <= 32 && off % 8 == 0 {
+    let entry: @mutable Entry = @mutable map.buf[off..off + 16] as @mutable Entry;
+    entry.kind = 7;
+}
+
+public machine main() crashes? Trap {
+    mutable map: Map;
+    map.stride = 16;
+    update(@mutable map, 0);
+    update(@mutable map, 16);
+    update(@mutable map, 32);
+    transition map.buf[0] == 7 && map.buf[16] == 7 && map.buf[32] == 7 && map.stride == 16 {
+        true -> done(), false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}

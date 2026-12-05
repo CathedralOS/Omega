@@ -679,9 +679,10 @@ machine main() {
     }
 }
 
-#[test]
-fn runtime_record_borrows_require_the_selected_bytes_and_their_alignment() {
-    let source = include_str!("../../fixtures/layouts/run/runtime_record_window/main.omg");
+fn stage_record_window(
+    name: &str,
+    source: &str,
+) -> platform_custody::temporary_directory::TemporaryDirectory {
     let build = format!(
         r#"use main.omg as app;
 machine build(builder: @mutable BuildPlan) {{
@@ -690,10 +691,16 @@ machine build(builder: @mutable BuildPlan) {{
 }}"#,
         TargetProfile::host().target_name()
     );
-    let stage = |name, text: &str| {
-        project::stage(name, &[("build.omg", build.as_str()), ("main.omg", text)])
-    };
-    observations::assert_silent_return(|| stage("runtime-record-window", source), &["build.omg"]);
+    project::stage(name, &[("build.omg", build.as_str()), ("main.omg", source)])
+}
+
+#[test]
+fn runtime_record_borrows_require_the_selected_bytes_and_their_alignment() {
+    let source = include_str!("../../fixtures/layouts/run/runtime_record_window/main.omg");
+    observations::assert_silent_return(
+        || stage_record_window("runtime-record-window", source),
+        &["build.omg"],
+    );
     for (name, program, expected) in [
         (
             "unproved-start",
@@ -728,9 +735,37 @@ machine build(builder: @mutable BuildPlan) {{
             "conflicting reference remains live",
         ),
     ] {
-        let scratch = stage(name, &program);
+        let scratch = stage_record_window(name, &program);
         let (output, report) = observations::run(&scratch, &["run"], &["build.omg"]);
         assert!(!output.status.success(), "{name}: {report}");
         assert!(report.contains(expected), "{name}: {report}");
+    }
+}
+
+#[test]
+fn record_window_writes_restore_the_enclosing_maps_invariants() {
+    let direct = include_str!("../../fixtures/layouts/run/runtime_record_window/mutable.omg");
+    let delegated = direct
+        .replace("    entry.kind = 7;", "    set_kind(entry);")
+        .replace(
+            "machine update(",
+            "machine set_kind(entry: @mutable Entry) { entry.kind = 7; }\n\nmachine update(",
+        );
+    for (label, source) in [("store", direct), ("call", delegated.as_str())] {
+        observations::assert_silent_return(
+            || stage_record_window(&format!("record-owner-{label}"), source),
+            &["build.omg"],
+        );
+        let protected = source.replace(
+            "requires self.stride <= 16",
+            "requires self.stride <= 16\nrequires self.buf[0] == 0",
+        );
+        let scratch = stage_record_window(&format!("record-owner-{label}-overlap"), &protected);
+        let (output, report) = observations::run(&scratch, &["--check"], &["build.omg"]);
+        assert!(!output.status.success(), "{report}");
+        assert!(
+            report.contains("cannot prove requires clause 2 of a data type in machine `update`"),
+            "{report}"
+        );
     }
 }
