@@ -186,49 +186,15 @@ fn check_prepared_machine(
         analyses,
         tables,
         borrow_ends,
-        &mut |point, relation, left, right| {
-            let statement = match relation {
-                places::IndexRelation::Distinct => {
-                    let Some(a) = super::goals::captured_index_term(tables, graph, left)? else {
-                        return Ok(false);
-                    };
-                    let Some(b) = super::goals::captured_index_term(tables, graph, right)? else {
-                        return Ok(false);
-                    };
-                    Proposition::Disjunction(vec![
-                        Proposition::LessThan(a.clone(), b.clone()),
-                        Proposition::LessThan(b, a),
-                    ])
-                }
-                places::IndexRelation::Equal => {
-                    let Some(equal) = super::goals::equal_index_proposition(tables, left, right)
-                    else {
-                        return Ok(false);
-                    };
-                    equal
-                }
-                places::IndexRelation::LessOrEqual => {
-                    let Some(a) = super::goals::captured_index_term(tables, graph, left)? else {
-                        return Ok(false);
-                    };
-                    let Some(b) = super::goals::captured_index_term(tables, graph, right)? else {
-                        return Ok(false);
-                    };
-                    Proposition::LessOrEqual(a, b)
-                }
-            };
-            super::goals::decide_storage_predicate(
-                context,
-                graph,
-                tables,
-                &mut knowledge,
-                id,
-                Construct::Machine,
-                point,
-                &statement,
-                activity,
-            )
-        },
+        &mut super::goals::index_proof(
+            context,
+            graph,
+            tables,
+            &mut knowledge,
+            id,
+            Construct::Machine,
+            activity,
+        ),
     )?;
     for (obligation, verdict) in lent {
         let slot = decided
@@ -968,7 +934,23 @@ fn check_prepared_machine(
                     && (stores || origin != WindowOrigin::Mutation) =>
             {
                 let owner = storage.owner(operation, clause, concerns)?;
-                if stores && storage.untouched(references, operation, &owner, concerns)? {
+                if stores
+                    && storage.untouched(
+                        references,
+                        operation,
+                        &owner,
+                        concerns,
+                        &mut super::goals::index_proof(
+                            context,
+                            graph,
+                            tables,
+                            &mut knowledge,
+                            id,
+                            concerns,
+                            activity,
+                        ),
+                    )?
+                {
                     Ok(Discharged::Preserved)
                 } else {
                     storage.open_domain_window(

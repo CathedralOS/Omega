@@ -4,6 +4,7 @@
 
 use super::super::*;
 use terminal_semantics::descriptor_results::DescriptorCallOrigin;
+use terminal_semantics::plain_affine::IndexSelector;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct CapturedRegion {
@@ -1675,6 +1676,77 @@ impl<'a> Storage<'a> {
         }
         array.segments.push(Segment::FixedIndex(*position));
         Ok(Some((array, element)))
+    }
+
+    /// Compare a write through a byte recast with an observation of one byte
+    /// in the same array. A second reference crossing can leave the window.
+    pub(in crate::storage::places) fn byte_window_and_element(
+        &self,
+        written: &Backing,
+        watched: &Backing,
+        concerns: Construct,
+    ) -> Checked<Option<(IndexSelector, IndexSelector, IndexSelector)>> {
+        let ([region], [cell]) = (written.regions.as_slice(), watched.regions.as_slice()) else {
+            return Ok(None);
+        };
+        if written.native_operand.is_some()
+            || watched.native_operand.is_some()
+            || region.native_storage
+            || cell.native_storage
+            || !cell.place_is_exact
+            || region.index_can_change_on_reentry
+            || cell.index_can_change_on_reentry
+            || written
+                .place
+                .segments
+                .iter()
+                .filter(|step| **step == Segment::Referent)
+                .count()
+                > 1
+        {
+            return Ok(None);
+        }
+        let Some(DescriptorCallOrigin::Argument { source, projection }) = written.single_window()
+        else {
+            return Ok(None);
+        };
+        let Some((index, prefix)) = cell.place.segments.split_last() else {
+            return Ok(None);
+        };
+        let Some(element) = backing_index_selector(index) else {
+            return Ok(None);
+        };
+        if *source != cell.place.root {
+            return Ok(None);
+        }
+        let root = self.root_type(*source, concerns)?;
+        let Some(window) =
+            projection.captured_array_window(self.types.iter(), root, |(block, index)| {
+                self.block(block)
+                    .is_ok_and(|block| (index as usize) < block.operations.len())
+            })
+        else {
+            return Ok(None);
+        };
+        let Some((start, end)) = window.byte_offsets else {
+            return Ok(None);
+        };
+        let array = self.stored_at(*source, window.backing(), concerns)?;
+        if array.segments != prefix
+            || !prefix.iter().all(|step| {
+                matches!(
+                    step,
+                    Segment::Field(_) | Segment::FixedIndex(_) | Segment::Case(_)
+                )
+            })
+        {
+            return Ok(None);
+        }
+        Ok(Some((
+            IndexSelector::Runtime(start),
+            IndexSelector::Runtime(end),
+            element,
+        )))
     }
 
     /// Ordinary uses and cleanup actions interpret the same authenticated

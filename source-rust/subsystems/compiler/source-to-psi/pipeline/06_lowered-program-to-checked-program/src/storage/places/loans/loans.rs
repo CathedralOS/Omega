@@ -519,11 +519,13 @@ pub(crate) enum IndexRelation {
     Distinct,
     /// Two index selectors evaluate to the same element at this prestate.
     Equal,
+    /// A selected element precedes the first element of a window.
+    LessThan,
     /// Left captured endpoint is less than or equal to right captured endpoint.
     LessOrEqual,
 }
 
-type IndexProof<'p> =
+pub(super) type IndexProof<'p> =
     dyn FnMut(ProgramPoint, IndexRelation, IndexSelector, IndexSelector) -> Checked<bool> + 'p;
 
 impl<'a> super::Storage<'a> {

@@ -23,6 +23,7 @@ use terminal_check_tables::{
     Checked, Construct, MachineTables, ProgramPoint, Refusal, RefusalReason, UnprovedCause,
 };
 use terminal_psi::{TerminalMachine, TerminalModule};
+use terminal_semantics::plain_affine::IndexSelector;
 
 /// Builds the concrete proof goal for one obligation in this machine.
 #[allow(clippy::too_many_arguments)]
@@ -802,59 +803,60 @@ pub(super) fn decide_storage_predicate(
     )
 }
 
-/// Converts an index selector to a `ScalarTerm` only if its SSA value cannot
-/// be re-executed (parameters, fixed indices, and values defined outside loops).
-pub(super) fn captured_index_term(
-    tables: &MachineTables,
+/// Loan conflicts and invariant preservation compare addresses using the
+/// same checked facts available at the operation.
+pub(super) fn index_proof(
+    context: &PropositionContext,
     graph: &Graph,
-    selector: terminal_semantics::plain_affine::IndexSelector,
-) -> Checked<Option<ScalarTerm>> {
-    use terminal_check_tables::values::ValueOrigin;
-    use terminal_semantics::plain_affine::IndexSelector;
-    let value = match selector {
-        IndexSelector::Fixed(index) => {
-            let ty = semantic_vocabulary::IntegerType::new(
-                semantic_vocabulary::IntegerSign::Unsigned,
-                64,
-            )
-            .expect("u64 is a supported carrier");
-            return Ok(ScalarTerm::integer(
-                ty,
-                semantic_vocabulary::IntegerValue::Unsigned(u128::from(index)),
-            )
-            .ok());
-        }
-        IndexSelector::Runtime(value) => value,
-    };
-    let Some(row) = tables.values.get(value) else {
-        return Ok(None);
-    };
-    if row.rigid.is_some() || !matches!(row.scalar_type, ScalarType::Integer(_)) {
-        return Ok(None);
+    tables: &MachineTables,
+    knowledge: &mut KnowledgeIndex<'_>,
+    machine: MachineId,
+    concerns: Construct,
+    activity: &mut ProofSearchActivity,
+) -> impl FnMut(ProgramPoint, places::IndexRelation, IndexSelector, IndexSelector) -> Checked<bool>
+{
+    move |point, relation, left, right| {
+        let Some(statement) = index_relation(tables, graph, relation, left, right)? else {
+            return Ok(false);
+        };
+        decide_storage_predicate(
+            context, graph, tables, knowledge, machine, concerns, point, &statement, activity,
+        )
     }
-    let definition = match row.origin {
-        ValueOrigin::MachineParameter { .. } => None,
-        ValueOrigin::BlockParameter { block, .. } => Some(block),
-        ValueOrigin::Operation(op) => Some(graph.locate(ProgramPoint::AfterOperation(op))?.0),
-        _ => return Ok(None),
-    };
-    if let Some(block) = definition
-        && graph.in_cycle(block)?
-    {
-        return Ok(None);
-    }
-    Ok(Some(ScalarTerm::value(value, row.scalar_type)))
 }
 
-/// Builds `left == right` at the current operation's prestate; unlike
-/// `captured_index_term`, loop-defined values stay usable at the same point.
-pub(super) fn equal_index_proposition(
+/// Use a representable index literal in the other operand's carrier. An
+/// earlier capture can name a runtime value only if it cannot be redefined
+/// by a loop between capture and comparison.
+fn index_relation(
     tables: &MachineTables,
-    left: terminal_semantics::plain_affine::IndexSelector,
-    right: terminal_semantics::plain_affine::IndexSelector,
-) -> Option<Proposition> {
+    graph: &Graph,
+    relation: places::IndexRelation,
+    left: IndexSelector,
+    right: IndexSelector,
+) -> Checked<Option<Proposition>> {
+    use places::IndexRelation;
     use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
-    use terminal_semantics::plain_affine::IndexSelector;
+    use terminal_check_tables::values::ValueOrigin;
+    if relation != IndexRelation::Equal {
+        for selector in [left, right] {
+            let IndexSelector::Runtime(id) = selector else {
+                continue;
+            };
+            let Some(row) = tables.values.get(id) else {
+                return Ok(None);
+            };
+            let block = match row.origin {
+                ValueOrigin::MachineParameter { .. } => continue,
+                ValueOrigin::BlockParameter { block, .. } => block,
+                ValueOrigin::Operation(op) => graph.locate(ProgramPoint::AfterOperation(op))?.0,
+                _ => return Ok(None),
+            };
+            if graph.in_cycle(block)? {
+                return Ok(None);
+            }
+        }
+    }
     let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is a supported carrier");
     let fixed_term = |ty: IntegerType, index: u64| {
         let value = match ty.sign() {
@@ -862,6 +864,13 @@ pub(super) fn equal_index_proposition(
             IntegerSign::Signed => IntegerValue::Signed(i128::from(index)),
         };
         ScalarTerm::integer(ty, value).ok()
+    };
+    let fixed_with = |ty, index| {
+        fixed_term(ty, index).or_else(|| {
+            (relation != IndexRelation::Equal)
+                .then(|| fixed_term(u64_ty, index))
+                .flatten()
+        })
     };
     let runtime_term = |value: ValueId| {
         let row = tables.values.get(value)?;
@@ -873,26 +882,39 @@ pub(super) fn equal_index_proposition(
         };
         Some((ty, ScalarTerm::value(value, row.scalar_type)))
     };
-    let (a, b) = match (left, right) {
-        (IndexSelector::Fixed(a), IndexSelector::Fixed(b)) => {
-            (fixed_term(u64_ty, a)?, fixed_term(u64_ty, b)?)
-        }
-        (IndexSelector::Runtime(v), IndexSelector::Fixed(k)) => {
-            let (ty, a) = runtime_term(v)?;
-            (a, fixed_term(ty, k)?)
-        }
-        (IndexSelector::Fixed(k), IndexSelector::Runtime(v)) => {
-            let (ty, b) = runtime_term(v)?;
-            (fixed_term(ty, k)?, b)
-        }
-        (IndexSelector::Runtime(l), IndexSelector::Runtime(r)) => {
-            let (lty, a) = runtime_term(l)?;
-            let (rty, b) = runtime_term(r)?;
-            if lty != rty {
-                return None;
+    let terms = || {
+        Some(match (left, right) {
+            (IndexSelector::Fixed(a), IndexSelector::Fixed(b)) => {
+                (fixed_term(u64_ty, a)?, fixed_term(u64_ty, b)?)
             }
-            (a, b)
-        }
+            (IndexSelector::Runtime(v), IndexSelector::Fixed(k)) => {
+                let (ty, a) = runtime_term(v)?;
+                (a, fixed_with(ty, k)?)
+            }
+            (IndexSelector::Fixed(k), IndexSelector::Runtime(v)) => {
+                let (ty, b) = runtime_term(v)?;
+                (fixed_with(ty, k)?, b)
+            }
+            (IndexSelector::Runtime(l), IndexSelector::Runtime(r)) => {
+                let (lty, a) = runtime_term(l)?;
+                let (rty, b) = runtime_term(r)?;
+                if relation == IndexRelation::Equal && lty != rty {
+                    return None;
+                }
+                (a, b)
+            }
+        })
     };
-    Some(Proposition::Equal(a, b))
+    let Some((a, b)) = terms() else {
+        return Ok(None);
+    };
+    Ok(Some(match relation {
+        IndexRelation::Equal => Proposition::Equal(a, b),
+        IndexRelation::Distinct => Proposition::Disjunction(vec![
+            Proposition::LessThan(a.clone(), b.clone()),
+            Proposition::LessThan(b, a),
+        ]),
+        IndexRelation::LessThan => Proposition::LessThan(a, b),
+        IndexRelation::LessOrEqual => Proposition::LessOrEqual(a, b),
+    }))
 }
