@@ -1,7 +1,7 @@
 //! Prepare the selected implementation of a generic boundary method for each
 //! argument tuple used by that method's callers.
 
-use super::application::specialize_application;
+use super::application::specialize_application_with_mode;
 use super::{GeneratedMachines, symbol_order};
 use crate::source_state::TypedTrees;
 use crate::source_state::trait_definition::AppliedTraitScope;
@@ -12,6 +12,7 @@ use typed_trees::static_operand_binding::Stop;
 
 pub(super) struct SelectedMethods {
     providers: Vec<(SymbolHandle, SymbolHandle, SymbolHandle)>,
+    scanned_conformances: usize,
     prepared: HashSet<(SymbolHandle, SymbolHandle)>,
 }
 
@@ -59,7 +60,53 @@ impl SelectedMethods {
         providers.sort_unstable_by_key(|&(requirement, _, _)| symbol_order(requirement));
         Self {
             providers,
+            scanned_conformances: program.conformances().len(),
             prepared: HashSet::new(),
+        }
+    }
+
+    fn refresh_conformances(&mut self, program: &TypedTrees) {
+        let total = program.conformances().len();
+        if total <= self.scanned_conformances {
+            return;
+        }
+        let mut added = false;
+        for conformance in program
+            .conformances()
+            .iter()
+            .skip(self.scanned_conformances)
+        {
+            if !conformance.type_parameters.is_empty()
+                || !conformance.lifetime_parameters.is_empty()
+                || !program
+                    .trait_definition_by_symbol(conformance.trait_symbol)
+                    .is_some_and(|declaration| !declaration.is_boundary)
+            {
+                continue;
+            }
+            let symbol = program.implementation_value_head(conformance.symbol);
+            let Some(provider) = program.conformance_by_symbol(symbol) else {
+                continue;
+            };
+            for row in &provider.rows {
+                if program
+                    .machine_by_symbol(row.realization_machine)
+                    .is_some_and(|machine| {
+                        !machine.type_parameters.is_empty()
+                            || !machine.conformance_bounds.is_empty()
+                    })
+                {
+                    self.providers
+                        .push((row.requirement, symbol, row.realization_machine));
+                    added = true;
+                }
+            }
+        }
+        self.scanned_conformances = total;
+        if added {
+            self.providers
+                .sort_unstable_by_key(|&(requirement, _, _)| symbol_order(requirement));
+            self.providers.dedup();
         }
     }
 
@@ -68,6 +115,7 @@ impl SelectedMethods {
         program: &mut TypedTrees,
         generated: &mut GeneratedMachines,
     ) -> Result<(), Vec<Diagnostic>> {
+        self.refresh_conformances(program);
         if self.providers.is_empty() {
             return Ok(());
         }
@@ -127,13 +175,14 @@ impl SelectedMethods {
                 .expression_table
                 .static_machine_application_mut(application)
                 .lexical_owner = owner;
-            specialize_application(
+            specialize_application_with_mode(
                 program,
                 member,
                 &parameters,
                 application,
                 &mut arguments,
                 generated,
+                true,
             )
             .map_err(|reason| {
                 let detail = match reason {

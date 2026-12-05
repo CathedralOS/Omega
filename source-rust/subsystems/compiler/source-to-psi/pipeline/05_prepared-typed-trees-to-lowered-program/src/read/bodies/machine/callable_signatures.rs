@@ -354,7 +354,7 @@ impl<'t> Program<'t> {
                 requirement.name.as_str(),
             ));
         }
-        let (rigid, bound) = match arguments {
+        let (rigid, mut bound) = match arguments {
             RequirementValues::Bound(arguments) => {
                 let binders = self.requirement_binders(id, requirement)?;
                 if binders.len() != arguments.len()
@@ -531,6 +531,42 @@ impl<'t> Program<'t> {
                 inputs = self
                     .const_inputs(id, formals, requirement.return_type, &binders, 0)?
                     .1;
+                if !bound.is_empty() && !self.const_scope.is_empty() {
+                    let remap = self
+                        .const_scope
+                        .iter()
+                        .filter_map(|outer| {
+                            inputs
+                                .iter()
+                                .find(|inner| inner.symbol == outer.symbol)
+                                .map(|inner| (outer.value, inner.value))
+                        })
+                        .collect::<Vec<_>>();
+                    if !remap.is_empty() {
+                        fn remap_term(
+                            term: &mut semantic_vocabulary::ScalarTerm,
+                            remap: &[(
+                                semantic_vocabulary::ValueId,
+                                semantic_vocabulary::ValueId,
+                            )],
+                        ) {
+                            if let semantic_vocabulary::ScalarTerm::Value { id, .. } = term {
+                                if let Some(&(_, mapped)) =
+                                    remap.iter().find(|&&(from, _)| from == *id)
+                                {
+                                    *id = mapped;
+                                }
+                                return;
+                            }
+                            for operand in term.operands_mut() {
+                                remap_term(operand, remap);
+                            }
+                        }
+                        for (_, term) in &mut bound {
+                            remap_term(term, &remap);
+                        }
+                    }
+                }
             }
         }
         // A requirement read rigidly at a supplied type with an open computed

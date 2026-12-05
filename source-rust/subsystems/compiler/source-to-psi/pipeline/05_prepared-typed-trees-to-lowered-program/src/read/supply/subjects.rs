@@ -1249,7 +1249,13 @@ impl Program<'_> {
                     FixedArrayLength::ConstParameter { symbol, .. }
                         if own(*symbol, const_binder) => {}
                     FixedArrayLength::Expression(argument) => {
-                        self.template_array_extent(entry, declaration, parameters, *argument)?;
+                        self.template_array_extent(
+                            entry,
+                            declaration,
+                            parameters,
+                            reference,
+                            *argument,
+                        )?;
                     }
                     _ => return Err(unserved()),
                 }
