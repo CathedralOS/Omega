@@ -244,6 +244,7 @@ impl<'t> Program<'t> {
                 expected,
                 &operands,
                 &applied.const_sources,
+                &applied.lifetimes,
             )
         } else {
             let boundary_provider = selection.and_then(|selected| {

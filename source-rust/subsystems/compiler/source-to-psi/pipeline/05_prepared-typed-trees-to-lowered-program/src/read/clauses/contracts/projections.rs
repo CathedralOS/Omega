@@ -427,7 +427,7 @@ impl Program<'_> {
     /// fact about it holds for as long as the reference does. Storage behind
     /// an exclusive reference can be written through it, so a clause there is
     /// refused by name. Anything that is not a reference is `record` itself.
-    pub(super) fn through_shared_referent(
+    pub(in crate::read) fn through_shared_referent(
         &mut self,
         id: MachineId,
         path: &mut Vec<ScalarReadProjection>,

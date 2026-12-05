@@ -772,7 +772,17 @@ impl crate::source_state::TypedTrees {
                         };
                         selected_lifetime_binders.push((formal, index));
                     }
-                    let same = identity(&actual, frame.argument_owner, &actual_lifetime_binders)?
+                    // A record forwarded through a generic machine keeps the
+                    // lifetimes of the caller that wrote it (`Write<'value>` in
+                    // `first`, reaching `observe` through `agree`), and the
+                    // region map names that caller's regions.
+                    let written_owner = self.type_reference_table.operand_lifetime_owner(reference);
+                    let actual_supplier = if written_owner.is_valid() {
+                        written_owner
+                    } else {
+                        frame.argument_owner
+                    };
+                    let same = identity(&actual, actual_supplier, &actual_lifetime_binders)?
                         == identity(selected, selected_supplier, &selected_lifetime_binders)?;
                     (schema, same)
                 } else {
