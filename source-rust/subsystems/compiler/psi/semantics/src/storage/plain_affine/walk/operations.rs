@@ -1155,52 +1155,67 @@ impl<'a> Analysis<'a> {
             // retirement of the storage that held the opened wrapper.
             // Whole-value nominal cleanup transfers the intact root to its
             // declared `dropped by` machine rather than decomposing components.
-            match &info.decomposition {
-                Decomposition::QualifiedRoot
-                    if region.mode != Mode::Components && !whole_nominal_cleanup =>
-                {
-                    return Err(Error::unsupported(
-                        "component cleanup cannot settle qualifications or independent content custody",
-                    ));
-                }
-                Decomposition::QualifiedFields(fields) if !whole_nominal_cleanup => {
-                    for field in fields.iter() {
-                        let survives = region.qualification_survives(field, |prefix| {
-                            let mut path = Vec::with_capacity(prefix.len());
-                            let sum = crate::structural::static_path::canonical_projection_type(
-                                self.types.iter(),
-                                info.structural_type,
-                                prefix,
-                                Some(&mut path),
-                            )
-                            .ok_or(Error::malformed(
-                                "qualification has no typed sum projection",
-                            ))?;
-                            self.components(place, sum, &path)?
-                                .and_then(|components| components.case)
-                                .map(|case| case.id)
-                                .ok_or(Error::malformed("qualification names a case outside a sum"))
-                        })?;
-                        if survives {
-                            return Err(Error::unsupported(
-                                "component cleanup cannot settle a surviving qualified field",
-                            ));
-                        }
-                    }
-                    if region.mode != Mode::Components && self.vacant_region(place, region, &[])? {
-                        return Ok(vec![TerminalAffineCleanupAction::RetireHome(place)]);
-                    }
-                }
-                _ => {}
+            if matches!(info.decomposition, Decomposition::QualifiedRoot)
+                && region.mode != Mode::Components
+                && !whole_nominal_cleanup
+            {
+                return Err(Error::unsupported(
+                    "component cleanup cannot settle qualifications or independent content custody",
+                ));
             }
-            self.dispose_components(
-                place,
-                info.structural_type,
-                region,
-                Vec::new(),
-                max_residuals,
-                &mut actions,
-            )?;
+            let protected_fields = match &info.decomposition {
+                Decomposition::QualifiedFields(fields) if !whole_nominal_cleanup => Some(fields),
+                _ => None,
+            };
+            let vacant = protected_fields.is_some()
+                && region.mode != Mode::Components
+                && self.vacant_region(place, region, &[])?;
+            if !vacant {
+                self.dispose_components(
+                    place,
+                    info.structural_type,
+                    region,
+                    Vec::new(),
+                    max_residuals,
+                    &mut actions,
+                )?;
+            }
+            if let Some(fields) = protected_fields {
+                // A selected cleanup receives its whole subject, including any
+                // qualified descendants. A sibling's cleanup cannot settle them.
+                let mut delegated = BTreeSet::new();
+                for action in &actions {
+                    if let TerminalAffineCleanupAction::InvokeOwned(cleanup) = action {
+                        delegated.insert(self.canonical(place, &cleanup.subject.path)?);
+                    }
+                }
+                for field in fields.iter() {
+                    if (0..=field.len()).any(|end| delegated.contains(&field[..end])) {
+                        continue;
+                    }
+                    let survives = region.qualification_survives(field, |prefix| {
+                        let mut path = Vec::with_capacity(prefix.len());
+                        let sum = crate::structural::static_path::canonical_projection_type(
+                            self.types.iter(),
+                            info.structural_type,
+                            prefix,
+                            Some(&mut path),
+                        )
+                        .ok_or(Error::malformed(
+                            "qualification has no typed sum projection",
+                        ))?;
+                        self.components(place, sum, &path)?
+                            .and_then(|components| components.case)
+                            .map(|case| case.id)
+                            .ok_or(Error::malformed("qualification names a case outside a sum"))
+                    })?;
+                    if survives {
+                        return Err(Error::unsupported(
+                            "component cleanup cannot settle a surviving qualified field",
+                        ));
+                    }
+                }
+            }
             if !matches!(actions.as_slice(), [TerminalAffineCleanupAction::InvokeOwned(cleanup)] if cleanup.subject.path.is_empty())
             {
                 actions.push(TerminalAffineCleanupAction::RetireHome(place));

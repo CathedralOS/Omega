@@ -1,17 +1,27 @@
 //! The matching-host library and Psi embedding executable used by retained-storage samples.
 use super::{GateMode, SampleProject, execution, host_target, producer};
 use std::{
+    collections::{BTreeMap, BTreeSet},
     ffi::OsStr,
     fs,
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 
-const FAMILY: &str = "samples/spec/build/foreign_nested_record_backing";
-#[derive(Clone, Copy, Debug, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum HostFixture {
     NestedRecordBacking,
+    RetainedSharedBorrow,
+}
+
+impl HostFixture {
+    fn family(self) -> &'static str {
+        match self {
+            Self::NestedRecordBacking => "foreign_nested_record_backing",
+            Self::RetainedSharedBorrow => "foreign_retained_shared_borrow",
+        }
+    }
 }
 
 pub(super) struct Fixture {
@@ -21,37 +31,63 @@ pub(super) struct Fixture {
     pub library_digest: String,
 }
 
+pub(super) fn prepare(
+    root: &Path,
+    evidence: &Path,
+    projects: &[SampleProject],
+    target: &str,
+    mode: GateMode,
+) -> Result<BTreeMap<HostFixture, Fixture>, String> {
+    let mut fixtures = BTreeMap::new();
+    if mode != GateMode::Full
+        || target != host_target()
+        || !matches!(
+            target,
+            "macos_arm64" | "linux_x86_64" | "linux_arm64" | "windows_x86_64"
+        )
+    {
+        return Ok(fixtures);
+    }
+    let selected: BTreeSet<_> = projects
+        .iter()
+        .filter_map(|project| project.host_fixture)
+        .collect();
+    if selected.is_empty() {
+        return Ok(fixtures);
+    }
+    fs::create_dir_all(evidence).map_err(|e| e.to_string())?;
+    let directory = evidence.canonicalize().map_err(|e| e.to_string())?;
+    let host = producer::fixture_host(root, &directory)?;
+    let host_digest = execution::digest(&host)?;
+    for kind in selected {
+        let output = directory.join(kind.family());
+        fs::create_dir_all(&output).map_err(|e| e.to_string())?;
+        let fixture = Fixture::build_library(root, kind, &output, &host, &host_digest)?;
+        fixtures.insert(kind, fixture);
+    }
+    Ok(fixtures)
+}
+
 impl Fixture {
-    pub fn prepare(
+    fn build_library(
         root: &Path,
-        evidence: &Path,
-        projects: &[SampleProject],
-        target: &str,
-        mode: GateMode,
-    ) -> Result<Option<Self>, String> {
-        if mode != GateMode::Full
-            || target != host_target()
-            || !matches!(
-                target,
-                "macos_arm64" | "linux_x86_64" | "linux_arm64" | "windows_x86_64"
-            )
-            || !projects.iter().any(|project| {
-                matches!(project.host_fixture, Some(HostFixture::NestedRecordBacking))
-            })
-        {
-            return Ok(None);
-        }
-        fs::create_dir_all(evidence).map_err(|e| e.to_string())?;
-        let directory = evidence.canonicalize().map_err(|e| e.to_string())?;
-        let host = producer::fixture_host(root, &directory)?;
+        kind: HostFixture,
+        directory: &Path,
+        host: &Path,
+        host_digest: &str,
+    ) -> Result<Self, String> {
         let output = execution::output(
             Command::new(if cfg!(windows) { "python" } else { "python3" })
-                .arg(root.join(FAMILY).join("fixture/prepare.py"))
+                .arg(
+                    root.join("samples/spec/build")
+                        .join(kind.family())
+                        .join("fixture/prepare.py"),
+                )
                 .arg("--output")
-                .arg(&directory)
-                .current_dir(&directory)
+                .arg(directory)
+                .current_dir(directory)
                 .stdin(Stdio::null()),
-            &directory,
+            directory,
             "prepare-library",
         )?;
         if !output.status.success() {
@@ -69,12 +105,12 @@ impl Fixture {
                 .ok_or("C fixture omitted library path")?,
         );
         let library = library.canonicalize().map_err(|e| e.to_string())?;
-        if library.parent() != Some(directory.as_path()) {
+        if library.parent() != Some(directory) {
             return Err("C fixture library is outside its output directory".into());
         }
         let fixture = Self {
-            host_digest: execution::digest(&host)?,
-            host,
+            host_digest: host_digest.to_owned(),
+            host: host.to_owned(),
             library,
             library_digest: receipt["library_sha256"]
                 .as_str()
@@ -82,7 +118,7 @@ impl Fixture {
                 .into(),
         };
         fixture.verify()?;
-        Ok(Some(fixture))
+        Ok(fixture)
     }
 
     pub fn verify(&self) -> Result<(), String> {

@@ -3573,3 +3573,65 @@ fn silent_retirement_preserves_an_erased_source_only_on_every_arrival() {
         assert!(joined.regions[0].is_none());
     }
 }
+
+#[test]
+fn component_cleanup_transfers_only_the_qualifications_inside_its_owned_subject() {
+    let mut types = reconvergence_types();
+    let StructuralTypeShape::Record { fields, .. } = &mut types[0].shape else {
+        unreachable!()
+    };
+    fields[1].field_type = terminal_psi::StructuralFieldType::Structural(id(3));
+    let first = fields[0].identity;
+    let payload = types[1].shape.direct_fields().unwrap()[0].clone();
+    types[1].shape = StructuralTypeShape::Sum {
+        cases: vec![terminal_psi::StructuralCaseDeclaration {
+            id: id(1),
+            identity: terminal_psi::TerminalIdentityIndex(8),
+            fields: vec![payload],
+            declaration_identity: Default::default(),
+        }],
+    };
+    types[1].nominal_cleanup = Some(terminal_psi::NominalCleanupSelection {
+        declaration: terminal_psi::NominalDeclarationIdentity::new(types[1].identity),
+        cleanup_machine: id(9),
+    });
+    types[1].no_code_affine_cleanup = false;
+    types[1].descriptor_cleanup = false;
+    let mut module = terminal_psi::TerminalModule::for_entry(id(1));
+    let mut cleanup = transferring(&[id(2)], &[], Vec::new());
+    cleanup.id = id(9);
+    module.machines.push(cleanup);
+    module.types.structural_types = types.to_vec();
+
+    let mut analysis = owned_analysis(&types);
+    analysis.module = Some(&module);
+    let mut opened = Region::new(true);
+    opened.partition(&[]);
+    let protection = &mut analysis.roots[0].as_mut().unwrap().decomposition;
+    protection.protect(Some(vec![Segment::Field(id(1))]));
+    protection.protect(Some(vec![
+        Segment::Field(id(1)),
+        Segment::Case(id(1)),
+        Segment::Field(id(3)),
+    ]));
+    let actions = analysis.dispose(id(1), &opened, 2).unwrap();
+    assert!(matches!(actions.as_slice(), [
+        TerminalAffineCleanupAction::DiscardResidual(_),
+        TerminalAffineCleanupAction::InvokeOwned(cleanup),
+        TerminalAffineCleanupAction::RetireHome(_),
+    ] if cleanup.cleanup_machine == id(9) && cleanup.subject.path == [StructuralPathSegment::Field(first)]));
+
+    // The second field has no cleanup accepting it by value.
+    analysis.roots[0]
+        .as_mut()
+        .unwrap()
+        .decomposition
+        .protect(Some(vec![Segment::Field(id(2))]));
+    assert!(matches!(
+        analysis.dispose(id(1), &opened, 2),
+        Err(Error::Unsupported {
+            detail: "component cleanup cannot settle a surviving qualified field",
+            ..
+        })
+    ));
+}
