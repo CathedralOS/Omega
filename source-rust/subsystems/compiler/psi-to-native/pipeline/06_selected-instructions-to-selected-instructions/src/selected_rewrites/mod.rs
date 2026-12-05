@@ -106,5 +106,6 @@ pub use rewrites::{
 };
 
 pub(crate) use rewrites::{
-    StoredLoadForwardingError, ValidatedStoredLoadForwarding, forward_selected_stored_load,
+    ForwardingIndex, StoredLoadForwardingError, ValidatedStoredLoadForwarding,
+    forward_selected_stored_load,
 };

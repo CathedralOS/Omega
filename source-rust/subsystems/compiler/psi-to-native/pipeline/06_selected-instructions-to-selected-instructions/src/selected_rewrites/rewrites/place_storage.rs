@@ -1,12 +1,8 @@
 use selected_instructions::{
-    LocalStorageSlotId, SelectedCasePayloadTransport, SelectedFunction, SelectedMemoryAccess,
-    SelectedMemoryAccessRole, SelectedValueTransport, VirtualRegisterId, VirtualRegisterOrigin,
+    LocalStorageSlotId, SelectedFunction, SelectedMemoryAccess, SelectedMemoryAccessRole,
 };
 use semantic_vocabulary::{PlaceId, StructuralPlaceKind};
 use terminal_psi::StructuralPlaceDeclaration;
-
-use crate::selected_rewrites::rewrites::block_edges::terminator_successors;
-use crate::selected_rewrites::rewrites::condition_state::materialized_bits;
 
 pub(crate) fn structural_place_declarations(
     function: &SelectedFunction,
@@ -67,27 +63,22 @@ pub(crate) fn extent_intersects(
         && u64::from(byte_offset) < u64::from(access.byte_offset) + u64::from(access.byte_count)
 }
 
-pub(crate) fn resolved_sequence_position(
+fn resolved_sequence_position<'a>(
     access: &SelectedMemoryAccess,
-    function: &SelectedFunction,
+    constant: impl Fn(semantic_vocabulary::ValueId) -> Option<u64>,
+    instruction_rows: impl Iterator<Item = &'a SelectedMemoryAccess>,
 ) -> Option<u64> {
     match access.role {
         SelectedMemoryAccessRole::ReadByteSequence { index, .. }
         | SelectedMemoryAccessRole::WriteByteSequence { index, .. } => {
-            return constant_index(function, index)
+            return constant(index)
                 .and_then(|landed| u64::from(access.byte_offset).checked_add(landed));
         }
         SelectedMemoryAccessRole::ReadIndexedPrimitive { .. }
         | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
         | SelectedMemoryAccessRole::WriteIndexedStructural { .. } => {
-            return function
-                .memory_accesses
-                .iter()
-                .filter(|element| {
-                    element.instruction == access.instruction
-                        && element.origin == access.origin
-                        && element.place == access.place
-                })
+            return instruction_rows
+                .filter(|element| element.origin == access.origin && element.place == access.place)
                 .filter_map(|element| match element.role {
                     SelectedMemoryAccessRole::ReadIndexedPrimitive { index, stride, .. }
                     | SelectedMemoryAccessRole::WriteIndexedPrimitive { index, stride, .. }
@@ -97,9 +88,7 @@ pub(crate) fn resolved_sequence_position(
                     _ => None,
                 })
                 .try_fold(u64::from(access.byte_offset), |landed, (index, stride)| {
-                    landed.checked_add(
-                        constant_index(function, index)?.checked_mul(u64::from(stride))?,
-                    )
+                    landed.checked_add(constant(index)?.checked_mul(u64::from(stride))?)
                 });
         }
         _ => {}
@@ -107,14 +96,15 @@ pub(crate) fn resolved_sequence_position(
     None
 }
 
-pub(crate) fn extent_reached_by(
+pub(crate) fn extent_reached_by<'a>(
     byte_offset: u32,
     byte_count: u32,
     dynamic_reach: bool,
     access: &SelectedMemoryAccess,
-    function: &SelectedFunction,
+    constant: impl Fn(semantic_vocabulary::ValueId) -> Option<u64>,
+    instruction_rows: impl Iterator<Item = &'a SelectedMemoryAccess>,
 ) -> bool {
-    if let Some(position) = resolved_sequence_position(access, function) {
+    if let Some(position) = resolved_sequence_position(access, constant, instruction_rows) {
         let start = u64::from(byte_offset);
         return if dynamic_reach {
             position >= start
@@ -126,53 +116,4 @@ pub(crate) fn extent_reached_by(
         return true;
     }
     u64::from(access.byte_offset) < u64::from(byte_offset) + u64::from(byte_count)
-}
-
-pub(crate) fn constant_index(
-    function: &SelectedFunction,
-    index: semantic_vocabulary::ValueId,
-) -> Option<u64> {
-    let mut carriers = function.virtual_registers.iter().filter(|register| {
-        matches!(
-            register.origin,
-            VirtualRegisterOrigin::InstructionResult { source_value, .. } if source_value == index
-        )
-    });
-    let carrier = carriers.next()?;
-    if carriers.next().is_some() {
-        return None;
-    }
-    let landed = materialized_bits(function, carrier.id).ok()?;
-    if transport_defines(function, carrier.id) {
-        return None;
-    }
-    Some(landed)
-}
-
-pub(crate) fn transport_defines(function: &SelectedFunction, register: VirtualRegisterId) -> bool {
-    for block in &function.blocks {
-        for successor in terminator_successors(&block.terminator) {
-            if successor.bindings.iter().any(|binding| {
-                matches!(
-                    binding.transport,
-                    SelectedValueTransport::Registers { parameter, .. } if parameter == register
-                )
-            }) {
-                return true;
-            }
-            if let Some(case) = &successor.structural_case
-                && case.payloads.iter().any(|payload| {
-                    matches!(
-                        payload.transport,
-                        SelectedCasePayloadTransport::Unmaterialized { parameter }
-                            | SelectedCasePayloadTransport::Registers { parameter, .. }
-                            if parameter == register
-                    )
-                })
-            {
-                return true;
-            }
-        }
-    }
-    false
 }
