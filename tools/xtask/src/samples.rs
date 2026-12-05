@@ -1282,8 +1282,8 @@ pub fn verify_sample(
     target: &str,
     evidence: &Path,
 ) -> Result<String, String> {
-    let fixture = if project.host_fixture.is_some() {
-        foreign_fixture::Fixture::prepare(
+    let fixtures = if project.host_fixture.is_some() {
+        foreign_fixture::prepare(
             &repo_root().map_err(|_| "missing repository")?,
             &evidence.join("fixture"),
             std::slice::from_ref(project),
@@ -1291,11 +1291,11 @@ pub fn verify_sample(
             GateMode::Full,
         )?
     } else {
-        None
+        Default::default()
     };
     verify_sample_in_mode(
         SampleCompiler {
-            fixture: fixture.as_ref(),
+            fixture: project.host_fixture.and_then(|kind| fixtures.get(&kind)),
             path: cli,
             library,
             workers: None,
@@ -1666,19 +1666,14 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         .and_then(|s| s.parse::<std::num::NonZeroUsize>().ok())
         .map_or(share, |limit| share.min(limit.get()));
     let library = repo.join("source/library");
-    let fixture = foreign_fixture::Fixture::prepare(
-        &repo,
-        &evidence.join("fixture"),
-        &projects,
-        &target,
-        mode,
-    )
-    .map_err(|e| {
-        eprintln!("sample-gate: {e}");
-        4u8
-    })?;
+    let fixtures =
+        foreign_fixture::prepare(&repo, &evidence.join("fixture"), &projects, &target, mode)
+            .map_err(|e| {
+                eprintln!("sample-gate: {e}");
+                4u8
+            })?;
     let cli = SampleCompiler {
-        fixture: fixture.as_ref(),
+        fixture: None,
         path: &producer.cli,
         library: &library,
         workers: Some(workers),
@@ -1707,7 +1702,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
                 while let Some((index, _claim)) = schedule.claim() {
                     let proj = &projects[index];
                     let cli = SampleCompiler {
-                        fixture: cli.fixture.filter(|_| proj.host_fixture.is_some()),
+                        fixture: proj.host_fixture.and_then(|kind| fixtures.get(&kind)),
                         ..cli
                     };
                     let cache_key = cache.and_then(|c| c.key_for(proj, cli.fixture));
@@ -1753,7 +1748,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
     let failed = results.iter().filter(|result| result.is_err()).count();
     producer
         .verify()
-        .and_then(|()| fixture.as_ref().map_or(Ok(()), |f| f.verify()))
+        .and_then(|()| fixtures.values().try_for_each(|fixture| fixture.verify()))
         .and_then(|()| {
             if producer::source_identity(&repo)? != producer.source {
                 return Err("sample or compiler sources changed during verification".to_owned());
