@@ -16,7 +16,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 ## Lowering, checker, and data-flow
 
 - **PROOF-INDEX-EXPANSION-TERMS-PROVISION.** Publish record-index proof exhaustion through the [standalone compiler request](source/application/ocreq). A sealed request with `build.omg` and `main.omg` currently rejects at byte zero of the Build for all three grants below. The entry selects the first `.omg` file and expects a constant-returning `main`. Route the staged package through its root Build and the record-index checker. For a conversion requiring four summands, grants of one and three must return `Incomplete` (halt tag 2) with code 38 (`proof_index_expansion_terms`), the effective `builder.proof.index_expansion_terms` as `limit`, four as `requested` and the obligation's internal row as coordinate. Grant four must complete. [Wire outcomes](wiki/spec/build/compiler_request.md#outcomes)
-  - The neighboring [generic distributivity test](source-rust/subsystems/compiler/source-to-psi/pipeline/06_lowered-program-to-checked-program/tests/proofs/index_identity_compatibility.rs) also checks conversion of an owned `Boxed<N>` through named operations. The Linux compilers at `0595803340d` and `36e2941b1eb` both refuse the record assignment even with the distributivity law, reporting “no available equality proves the stated Identity”. Reproduce with `generic_distributivity_transport_carries_through_specialization_and_refuses_without_law`. The declared law must admit that assignment, and removing it must still produce a proof refusal. [Proved index compatibility](wiki/spec/proofs/contracts.md#proved-index-compatibility)
 
 - **NEGATIVE-TWIN-REASONS.** (covers **REQUIRES-UNIFICATION**) Make each maintained negative program reach its pinned obligation and reject there. Start with a failing positive/negative pair and preserve its input difference and expected diagnostic.
 
@@ -35,10 +34,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **SAMPLE-CORPUS.** (covers **CANARY-CORPUS**, **SQUALR-HEADLESS**, **MACOS-APPLICATION-PUBLICATION**) Run the release programs, [Squalr](samples/apps/README.md) and [macOS application bundles](wiki/spec/build/macos_application.md) under the [release matrix](wiki/drafts/reference/rust_compiler_completion.md#release-matrix).
   - Build [Hollow](samples/programs/gui/dungeon_crawler/README.md) on Windows x86-64. With the game window focused, capture the player’s position or framebuffer pixels before and after a movement key and verify that they change. [Earlier Windows build and desktop checks](https://github.com/CathedralOS/Omega/pull/7785)
-
-- **FREESTANDING-TABLE-VIEWS.** Implement the ratified [freestanding table views](wiki/spec/build/foreign_storage.md#freestanding-table-views) and [UEFI handoff](wiki/spec/build/uefi_entry.md) contracts without `PointerFieldBinding`, target builtins, or `Unsafe` in `system`.
-  - Enforce non-bypassable `EfiBootSession` (`Active`/`ExitRetry` -> `BootServicesExited`) with a private `ExitBootServices` `FunctionFieldBinding` leaf and the checked `GetMemoryMap` -> `EfiMemoryMapSnapshot` -> `ExitBootServices` -> `BootServicesExited` -> post-exit RAM `Extent in Granted` chain in `source/library/system/targets/uefi_x86_64/`.
-  - Model `EfiSystemTable` and `EfiRuntimeServicesTable` (`EfiRuntimeServicesData`) survival across `ExitBootServices` up to the one-shot linear `RuntimeServices::SetVirtualAddressMap` phase boundary, and verify an end-to-end `uefi_x86_64::PhysicalEntry` image invoking `UefiBootServices` through `view_extent` views.
 
 ## Rust compiler release closure
 

@@ -34,6 +34,59 @@ pub struct CarriedForm<'a> {
 }
 
 impl Carried<'_> {
+    /// An index equality over static arguments has the same proof after exact
+    /// substitution even when specialization folds calls out of the body.
+    /// Local hypotheses would need their own proofs at the destination.
+    pub(crate) fn index_identity(
+        &self,
+        tables: &MachineTables,
+        kind: &ObligationKind,
+        goal: &semantic_vocabulary::ClauseIdentity,
+        lowered: &TerminalMachine,
+        module: &terminal_psi::TerminalModule,
+    ) -> Option<Discharged> {
+        let entry = MachineId::new(1)?;
+        let closed = tables.index_arguments.as_deref()?;
+        self.forms.iter().find_map(|form| {
+            let template = form.generic.tables.machines.get(entry)?;
+            let open = template.index_arguments.as_deref()?;
+            crate::generic_storage::declared(form.generic).ok()?;
+            Instantiation::of(
+                form.generic.module.machine(entry)?,
+                template,
+                form.generic
+                    .value_parameters
+                    .get(entry)
+                    .copied()
+                    .unwrap_or(0),
+                lowered,
+                tables,
+                self.specialization,
+                form.generic,
+                module,
+            )
+            .ok()?;
+            let checked = &form.found.machines.get(entry)?.verdicts;
+            template.obligations.iter().find_map(|(id, row)| {
+                if row.kind != *kind {
+                    return None;
+                }
+                let Ok(Discharged::Identity(proof)) = checked.get(id)? else {
+                    return None;
+                };
+                if !proof.citations.is_empty()
+                    || !specialized_index(&proof.goal, open, goal, closed)
+                {
+                    return None;
+                }
+                Some(Discharged::SpecializedIndex {
+                    generic: Box::new(proof.clone()),
+                    goal: goal.clone(),
+                })
+            })
+        })
+    }
+
     /// Builds a proof carrier from the first matching form, or returns `None`
     /// so the checker proves this specialization from scratch.
     pub(crate) fn carrier<'s>(
@@ -57,6 +110,60 @@ impl Carried<'_> {
             .ok()
         })
     }
+}
+
+fn specialized_index(
+    template: &semantic_vocabulary::ClauseIdentity,
+    open: &terminal_check_tables::IndexArguments,
+    goal: &semantic_vocabulary::ClauseIdentity,
+    closed: &terminal_check_tables::IndexArguments,
+) -> bool {
+    use semantic_vocabulary::{ClauseCarrier, ClauseOperand};
+
+    template.left == goal.left
+        && template.right == goal.right
+        && template.values.len() == goal.values.len()
+        && template
+            .values
+            .iter()
+            .zip(&goal.values)
+            .all(|(before, after)| {
+                if before.carrier != after.carrier
+                    || !matches!(before.carrier, ClauseCarrier::Scalar(_))
+                {
+                    return false;
+                }
+                match (&before.operand, &after.operand) {
+                    (
+                        ClauseOperand::Application {
+                            declaration: required,
+                            arguments: inputs,
+                        },
+                        ClauseOperand::Application {
+                            declaration: selected,
+                            arguments: actuals,
+                        },
+                    ) => inputs == actuals && closed.operations.contains(&(*required, *selected)),
+                    (
+                        ClauseOperand::Scalar(term @ ScalarTerm::Value { .. }),
+                        ClauseOperand::Scalar(actual),
+                    ) => open.scalars.iter().any(|(symbol, value)| {
+                        value == term
+                            && closed
+                                .scalars
+                                .iter()
+                                .any(|(binder, literal)| binder == symbol && literal == actual)
+                    }),
+                    (
+                        ClauseOperand::Scalar(
+                            term @ (ScalarTerm::Boolean(_)
+                            | semantic_vocabulary::scalar_integer_literal!()),
+                        ),
+                        ClauseOperand::Scalar(actual),
+                    ) => term == actual,
+                    _ => false,
+                }
+            })
 }
 
 /// Replays proofs from a generic body onto one specialization and rechecks

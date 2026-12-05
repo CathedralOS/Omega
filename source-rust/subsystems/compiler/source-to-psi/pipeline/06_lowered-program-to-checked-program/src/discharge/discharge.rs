@@ -112,6 +112,12 @@ pub enum Discharged {
     RetainedMembership,
     /// Typed source `Identity` checked against its mathematical term.
     Identity(equality::Judgment),
+    /// The certificate proves the generic equality. The checker verified that
+    /// substituting this machine's static arguments yields the concrete goal.
+    SpecializedIndex {
+        generic: Box<equality::Judgment>,
+        goal: semantic_vocabulary::ClauseIdentity,
+    },
     /// Conjunction of same-type integer comparisons proved by operand identity.
     Identities(Vec<equality::Judgment>),
     /// Conjunction combining typed declaration identities with scalar or
@@ -184,7 +190,8 @@ impl Discharged {
                 [first, ..] => Some(first),
                 [] => None,
             },
-            Self::Identity(_)
+            Self::SpecializedIndex { .. }
+            | Self::Identity(_)
             | Self::Identities(_)
             | Self::Law(_)
             | Self::ConservedContent(_)

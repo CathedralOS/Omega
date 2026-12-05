@@ -2036,6 +2036,13 @@ requirement is found by what it says once moved, not by its position. The
 kernel decides the result against the specialization's own goal and
 hypotheses; a literal that did not fit would yield a certificate it refuses.
 
+A record assignment can use an index equality already proved in its generic
+body even when its concrete indices take fewer calls to compute. The checker
+compares both sides of the equality after replacing each static scalar argument
+and operation with its selected value. A proof that cites local hypotheses
+requires fresh checking. A successful reuse keeps the original judgment and
+the concrete equality it proves.
+
 **A requirement with value parameters.** A call through an implementation
 parameter with a static argument, `Implementation::value::<7>(7)`, is held in
 the generic form to the requirement's contract at 7, and in the generated

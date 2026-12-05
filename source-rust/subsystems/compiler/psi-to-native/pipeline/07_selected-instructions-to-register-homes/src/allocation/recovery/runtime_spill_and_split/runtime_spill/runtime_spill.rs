@@ -20,7 +20,9 @@ use selected_instructions::{
 };
 use semantic_vocabulary::{EdgeId, PlaceId, ValueId, WorkScheduleIdentity};
 
-pub(crate) use derivation::{RuntimeSpillDerivation, derive_runtime_spill};
+pub(crate) use derivation::{
+    RuntimeSpillDerivation, derive_runtime_spill, is_foreign_call_return_transport,
+};
 pub(crate) use dominance::{BlockDominance, require_dominated_uses};
 pub use rewrite::{
     spill_selected_runtime_value, spill_selected_runtime_value_with_crossing_status,

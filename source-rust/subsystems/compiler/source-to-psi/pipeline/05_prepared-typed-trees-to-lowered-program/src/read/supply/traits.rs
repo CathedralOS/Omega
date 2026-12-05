@@ -621,7 +621,7 @@ impl<'program> Program<'program> {
 
     /// A schema can check its inheritance with open parameters. Calling
     /// policies are issued for the receiving application when it is supplied.
-    fn check_boundary_parents(
+    pub(in crate::read) fn check_boundary_parents(
         typed: &crate::source_state::TypedTrees,
         context: MachineId,
         scope: &AppliedTraitScope<'_>,

@@ -402,6 +402,18 @@ pub struct RealizedGuarantee {
     pub statement: semantic_vocabulary::Proposition,
 }
 
+/// Static operands of a record index equality. A generic form names scalar inputs
+/// by their binders. Its specialization binds those same binders to literals and
+/// each abstract requirement to the operation selected by the supplied record.
+#[derive(Debug, Clone, Default)]
+pub struct IndexArguments {
+    pub scalars: Vec<(symbols::SymbolHandle, semantic_vocabulary::ScalarTerm)>,
+    pub operations: Vec<(
+        semantic_vocabulary::ClauseDeclaration,
+        semantic_vocabulary::ClauseDeclaration,
+    )>,
+}
+
 /// Checker tables for one machine. Value, place, claim, and edge IDs are
 /// machine-local in the lowered form (ownership.md: "Claim identities stay
 /// machine-local"), so these tables are machine-local too.
@@ -453,6 +465,7 @@ pub struct MachineTables {
     /// Index equalities required by same-family record transport
     /// (`wiki/spec/proofs/contracts.md#exact-matching-and-evidence-transport`).
     pub record_index_equalities: Vec<semantic_vocabulary::Proposition>,
+    pub index_arguments: Option<Box<IndexArguments>>,
     /// Crash routes proved from the bodies of machines in this verification
     /// unit that are narrower than their authored ceilings, sorted by machine:
     /// this machine's own, which its crash sites must stay within, and those

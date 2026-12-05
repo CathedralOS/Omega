@@ -153,17 +153,43 @@ impl<'t> Program<'t> {
         caller: MachineId,
         scope: AppliedTraitScope<'t>,
     ) -> Checked<ServiceId> {
+        self.service_with_parent_contract(caller, scope, true)
+    }
+
+    /// Registers a boundary service designated as Build metadata (for example
+    /// `Build::service::<S>` or `Build::provider_ready::<S>`). Validates the
+    /// service lineage and ordinary parent contracts without lowering the
+    /// trait's Product `Calling` ABI headers in target-neutral Build
+    /// compilation, where target `FixedLayout` plans do not exist yet.
+    pub(in crate::read) fn designated_service(
+        &mut self,
+        caller: MachineId,
+        scope: AppliedTraitScope<'t>,
+    ) -> Checked<ServiceId> {
+        self.service_with_parent_contract(caller, scope, false)
+    }
+
+    fn service_with_parent_contract(
+        &mut self,
+        caller: MachineId,
+        scope: AppliedTraitScope<'t>,
+        require_calling_contract: bool,
+    ) -> Checked<ServiceId> {
         let unavailable = |reason| refuse_at(caller, Unserved::Declaration(reason));
         if !scope.declaration.is_boundary {
             return Err(unavailable(
                 "ordinary trait cannot declare a service identity",
             ));
         }
-        if let Some((service, _)) = self
-            .services
-            .iter()
-            .find(|(_, (known, _))| known.same_application(self.typed, &scope))
-        {
+        let existing = self.services.iter().find_map(|(service, (known, _))| {
+            known
+                .same_application(self.typed, &scope)
+                .then_some(service)
+        });
+        if let Some(service) = existing {
+            if require_calling_contract {
+                self.require_boundary_parent_contract(caller, &scope)?;
+            }
             return Ok(service);
         }
         if self.resolving_services.contains(&scope.declaration.symbol) {
@@ -181,13 +207,21 @@ impl<'t> Program<'t> {
             let mut has_ordinary_parent = false;
             for parent in declared {
                 if parent.declaration.is_boundary {
-                    services.push(self.service(caller, parent)?);
+                    services.push(self.service_with_parent_contract(
+                        caller,
+                        parent,
+                        require_calling_contract,
+                    )?);
                 } else {
                     has_ordinary_parent = true;
                 }
             }
             if has_ordinary_parent {
-                self.require_boundary_parent_contract(caller, &scope)?;
+                if require_calling_contract {
+                    self.require_boundary_parent_contract(caller, &scope)?;
+                } else {
+                    Self::check_boundary_parents(self.typed, caller, &scope)?;
+                }
             }
             Ok(services)
         })();

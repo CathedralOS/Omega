@@ -639,9 +639,12 @@ impl Program<'_> {
         let ValueType::Record(record, ..) = actual else {
             return Ok(false);
         };
+        let layout_record = self
+            .access_view_for_carrier(record)
+            .map_or(record, |view| view.layout_record);
         let Some(layout) = self
             .record_sources
-            .get(record)
+            .get(layout_record)
             .and_then(|source| source.application.as_ref())
             .and_then(|application| typed.layout_storage_arguments(application.reference))
         else {

@@ -352,6 +352,54 @@ pub fn validate_access_view_content(
     visit(module, plan.schema, &mut Vec::new())
 }
 
+struct LifecycleTargetStorage<'module> {
+    module: &'module TerminalModule,
+    target: Option<&'module terminal_psi::TargetLayoutInput>,
+}
+
+impl crate::RecordStorageResolver for LifecycleTargetStorage<'_> {
+    fn realization(
+        &self,
+        record: semantic_vocabulary::StructuralTypeId,
+        id: terminal_psi::LayoutApplicationId,
+    ) -> Result<&terminal_psi::TargetLayoutRealization, crate::StorageGeometryError> {
+        let application = self
+            .module
+            .layouts
+            .target_layout_applications
+            .iter()
+            .find(|application| application.id == id && application.record == record)
+            .ok_or(crate::StorageGeometryError::UnresolvedLayout(record))?;
+        if let Some(target) = self.target {
+            application
+                .realizations
+                .iter()
+                .find(|row| {
+                    row.target == target.target
+                        && row.pointer_size == target.pointer_size
+                        && row.pointer_alignment == target.pointer_alignment
+                        && row.case_tag_size == target.case_tag_size
+                        && row.case_tag_alignment == target.case_tag_alignment
+                        && row.little_endian == target.little_endian
+                })
+                .ok_or(crate::StorageGeometryError::UnresolvedLayout(record))
+        } else {
+            let first = application
+                .realizations
+                .first()
+                .ok_or(crate::StorageGeometryError::UnresolvedLayout(record))?;
+            if application.realizations[1..].iter().all(|row| {
+                row.storage.byte_size == first.storage.byte_size
+                    && row.storage.byte_alignment == first.storage.byte_alignment
+            }) {
+                Ok(first)
+            } else {
+                Err(crate::StorageGeometryError::UnresolvedLayout(record))
+            }
+        }
+    }
+}
+
 fn validate_image_fields(
     module: &TerminalModule,
     plan: &terminal_psi::TerminalAccessLifecyclePlan,
@@ -386,10 +434,22 @@ fn validate_image_fields(
         crate::ReferenceStorageGeometry::new(module.types.structural_types.iter(), |application| {
             Err(crate::StorageGeometryError::UnresolvedExtent(application))
         })
-        .with_target_carriers(carriers);
+        .with_target_carriers(carriers)
+        .with_record_storage(LifecycleTargetStorage {
+            module,
+            target: plan.target.as_ref(),
+        });
     for field in fields.iter().filter(|field| !field.relevance.is_erased()) {
         let size = if let Some(scalar) = field.field_type.scalar_type() {
-            crate::reference_storage_byte_width(scalar).map(u64::from)
+            crate::reference_storage_byte_width(scalar)
+                .map(u64::from)
+                .or_else(|| {
+                    matches!(
+                        scalar,
+                        semantic_vocabulary::ScalarType::Integer(integer) if integer.is_address()
+                    )
+                    .then(|| carriers.map_or(1, |layout| layout.pointer_byte_size))
+                })
         } else {
             let child = field
                 .field_type

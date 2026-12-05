@@ -30,9 +30,39 @@ pub fn validate_access_policy(
     if let StructuralTypeShape::PrimitiveScalar(scalar_carrier) = carrier.shape {
         return validate_scalar_access_plan(module, scalar_carrier, plan);
     }
+    // Placed `AccessView` carriers are synthesized from a `LayoutStorage`
+    // record and an observation-backed policy; validate additional access
+    // policies (such as sealed provenance domains) against the view's exact
+    // source schema declaration.
+    let schema_carrier = if matches!(
+        carrier.shape,
+        StructuralTypeShape::Record {
+            storage: terminal_psi::StructuralRecordStorage::AccessView(_),
+            ..
+        }
+    ) {
+        let mut views = module
+            .access
+            .access_view_plans
+            .iter()
+            .filter(|view| view.carrier == domain.carrier);
+        let view = views
+            .next()
+            .ok_or_else(|| error("access-view domain access rules have no view plan"))?;
+        if views.next().is_some() {
+            return Err(error(
+                "access-view domain access rules have multiple view plans",
+            ));
+        }
+        module
+            .structural_type(view.schema)
+            .ok_or_else(|| error("access-view domain access rules have no schema carrier"))?
+    } else {
+        carrier
+    };
     let owner = module
         .identities
-        .text(carrier.declaration_identity)
+        .text(schema_carrier.declaration_identity)
         .filter(|identity| !identity.is_empty())
         .ok_or_else(|| error("domain access subject has no exact source declaration"))?;
     let subject = module
@@ -52,7 +82,11 @@ pub fn validate_access_policy(
     // the shape of whichever representation the Build selected, which no
     // access rule may name, so the policy governs the whole subject only.
     let opaque = plan.schema.declaration().supply == "BoundaryOpaque";
-    let source_cases: &[_] = if opaque { &[] } else { carrier.shape.cases() };
+    let source_cases: &[_] = if opaque {
+        &[]
+    } else {
+        schema_carrier.shape.cases()
+    };
     let mut cases = source_cases
         .iter()
         .map(|case| {
@@ -91,7 +125,7 @@ pub fn validate_access_policy(
             "domain access schema differs from its carrier's source cases",
         ));
     }
-    let mut fields = carrier
+    let mut fields = schema_carrier
         .shape
         .fields_with_case()
         .filter(|_| !opaque)

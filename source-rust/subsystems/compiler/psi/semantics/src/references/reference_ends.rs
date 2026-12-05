@@ -1453,6 +1453,24 @@ fn machine_candidates(
                 },
             );
         }
+        // Never release a parent descriptor inline at `at` while any dependent
+        // child surviving at `at` is not itself being released here (for
+        // example, a child whose sum case is not established at a join, or a
+        // retained call loan without direct must-authorization).
+        if let Some(at_deps) = dependencies.get(&at) {
+            loop {
+                let mut removed = false;
+                for (child, parent) in at_deps {
+                    if selected.contains_key(parent) && !selected.contains_key(child) {
+                        selected.remove(parent);
+                        removed = true;
+                    }
+                }
+                if !removed {
+                    break;
+                }
+            }
+        }
         // End descriptors that borrow another carrier's storage before
         // ending that carrier. Arena or block order is not ancestry.
         let dependencies: Vec<_> = dependencies
@@ -1641,6 +1659,17 @@ fn record_parent_homes(
             && let Some(parents) = parents_at(at)
         {
             live.entry(*at).or_default().extend(parents.iter().cloned());
+        }
+    }
+    // A live child loan that has no direct must-authorized slot at `at` (for
+    // example, a retained call lifetime whose `authorized` map is empty, or a
+    // borrow surviving inside one arm of a branch-joined sum) still forbids
+    // releasing its parent loan at `at`.
+    for &at in &child.live {
+        if child.authorized.get(&at).is_none_or(BTreeSet::is_empty)
+            && let Some(parents) = parents_at(&at)
+        {
+            live.entry(at).or_default().extend(parents.iter().cloned());
         }
     }
     let mut record = |at: DescriptorPosition, children: &BTreeSet<DescriptorLocation>| {

@@ -1,10 +1,9 @@
 use {omega}/language/core/never.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
 use {omega}/language/core/uefi_handoff_termination.omg as handoff_termination;
 use calling.omg as abi;
 use targets/uefi_x86_64/calling.omg as uefi_calling;
-use targets/uefi_x86_64/tables.omg;
-use targets/uefi_x86_64/handoff.omg as legs;
+use targets/uefi_x86_64/tables.omg as tables;
+use targets/uefi_x86_64/table_views.omg as table_views;
 
 // UEFI `EFI_STATUS` codes handled by the handoff loop. UEFI sets bit 63 on
 // error codes, so they are outside the signed `i64` range.
@@ -26,26 +25,36 @@ public const EFI_MEMORY_DESCRIPTOR_MINIMUM_SIZE: u64 = 40;
 // status code returned to firmware if all retries fail.
 public const UEFI_OS_HANDOFF_ATTEMPT_BOUND: u64 = 4;
 public const UEFI_OS_HANDOFF_EXHAUSTION_STATUS: u64 = EFI_INVALID_PARAMETER;
-// Subset of UEFI Boot Services functions called during OS handoff.
-// `this` borrows the firmware Boot Services table. `UefiBootServicesCalling`
-// marks `this` as dispatch-only so firmware receives only the remaining
-// arguments; `system/build.omg` binds each method to its table field via
-// `FunctionFieldBinding`.
+
+// UEFI Memory Allocation Boot Services bound to `EfiBootServicesFields` via
+// `FunctionFieldBinding`. `this` must be a checked firmware table view produced
+// through `|table_views|::view_boot_services_table` over a sealed
+// `EfiBootServicesTableExtent`. `UefiBootServicesCalling` marks `this` as
+// dispatch-only so firmware receives only the remaining arguments.
+//
+// `ExitBootServices` is intentionally absent from this public trait: its raw
+// `FunctionFieldBinding` leaf stays package-private in
+// `targets/uefi_x86_64/handoff.omg` behind the linear `EfiBootSession` +
+// `EfiMemoryMapSnapshot` transition boundary.
 public boundary trait UefiBootServices: |abi|::Calling<|uefi_calling|::UefiBootServicesCalling> {
     machine allocate_pages(
-        this: @|tables|::EfiBootServicesTable,
+        this: @|tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable & |table_views|::EfiBootServicesTableProvenance,
         allocate_type: u32,
         memory_type: u32,
         pages: u64,
         memory: @mutable u64
     ) -> u64
         reaches UefiBootServices
-;
-    machine free_pages(this: @|tables|::EfiBootServicesTable, memory: u64, pages: u64) -> u64
+        stack 4096 bytes;
+    machine free_pages(
+        this: @|tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable & |table_views|::EfiBootServicesTableProvenance,
+        memory: u64,
+        pages: u64
+    ) -> u64
         reaches UefiBootServices
-;
+        stack 4096 bytes;
     machine get_memory_map(
-        this: @|tables|::EfiBootServicesTable,
+        this: @|tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable & |table_views|::EfiBootServicesTableProvenance,
         map_size: @mutable u64,
         map: u64,
         key: @mutable u64,
@@ -53,264 +62,44 @@ public boundary trait UefiBootServices: |abi|::Calling<|uefi_calling|::UefiBootS
         descriptor_version: @mutable u32
     ) -> u64
         reaches UefiBootServices
-;
+        stack 4096 bytes;
     machine allocate_pool(
-        this: @|tables|::EfiBootServicesTable,
+        this: @|tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable & |table_views|::EfiBootServicesTableProvenance,
         pool_type: u32,
         size: u64,
         buffer: @mutable u64
     ) -> u64
         reaches UefiBootServices
-;
-    machine free_pool(this: @|tables|::EfiBootServicesTable, buffer: u64) -> u64
+        stack 4096 bytes;
+    machine free_pool(
+        this: @|tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable & |table_views|::EfiBootServicesTableProvenance,
+        buffer: u64
+    ) -> u64
         reaches UefiBootServices
-;
-    machine exit_boot_services(this: @|tables|::EfiBootServicesTable, image: u64, map_key: u64) -> u64
-        reaches UefiBootServices
-;
+        stack 4096 bytes;
 }
-// State held across UEFI Boot Services calls during OS handoff.
-// The compiler-provided terminal operations (`transfer` and `firmware_return`)
-// live in core `uefi_handoff_termination.omg`.
-// `table` and `image` hold the Boot Services table borrow and firmware image
-// handle. `map`, `map_capacity`, and `map_pages` track the active memory-map
-// buffer; `next_map` and `pages` stage a larger replacement buffer until it
-// takes over; `map_size`, `key`, `descriptor_size`, and `descriptor_version`
-// record the latest `GetMemoryMap` output; and `status` holds the last
-// `EFI_STATUS` returned by firmware.
-public data UefiOsHandoffLegs<'table> {
-    table: @'table |tables|::EfiBootServicesTable;
-    image: u64;
-    map: u64;
-    next_map: u64;
-    map_capacity: u64;
-    map_pages: u64;
-    pages: u64;
-    map_size: u64;
-    key: u64;
-    descriptor_size: u64;
-    descriptor_version: u32;
-    status: u64;
-}
+
+// Reach service for UEFI Runtime Services calls (including one-shot
+// `SetVirtualAddressMap`).
+public boundary trait UefiRuntimeServices {}
+
 // Marker type for the handoff's non-returning exit steps, which call
 // `UefiOsHandoffTermination::firmware_return` or `transfer`.
 public data UefiOsHandoffTerminal { }
-public machine uefi_os_handoff_terminal_firmware_return(uefi_os_handoff_terminal: @mutable UefiOsHandoffTerminal, status: u64) -> |never|::Never
+
+public machine uefi_os_handoff_terminal_firmware_return(
+    uefi_os_handoff_terminal: @mutable UefiOsHandoffTerminal,
+    status: u64
+) -> |never|::Never
     reaches |handoff_termination|::UefiOsHandoffTermination
 {
     |handoff_termination|::UefiOsHandoffTermination::firmware_return(status);
 }
-public machine uefi_os_handoff_terminal_transfer(uefi_os_handoff_terminal: @mutable UefiOsHandoffTerminal) -> |never|::Never
+
+public machine uefi_os_handoff_terminal_transfer(
+    uefi_os_handoff_terminal: @mutable UefiOsHandoffTerminal
+) -> |never|::Never
     reaches |handoff_termination|::UefiOsHandoffTermination
 {
     |handoff_termination|::UefiOsHandoffTermination::transfer();
-}
-// State for the full UEFI OS handoff loop: `legs` makes the Boot Services
-// calls, `remaining` bounds stale-key retries, `exhaustion` is the status
-// returned if retries run out, and `terminal` invokes the final transfer or
-// firmware return.
-//
-// Helper machines in `targets/uefi_x86_64/handoff.omg` accept the whole cycle
-// and project `legs` or `terminal` locally because the current lowering passes
-// whole-context arguments on cyclic call edges.
-public data UefiOsHandoffCycle<'table> {
-    legs: UefiOsHandoffLegs<'table>;
-    terminal: UefiOsHandoffTerminal;
-    remaining: u64;
-    exhaustion: u64;
-    started: bool;
-}
-// Outcome of the Boot Services retry loop before the final transfer or
-// firmware return runs. The caller still owns the live cycle record.
-public data UefiOsHandoffDisposition {
-    case Ready;
-    case Rejected(status: u64);
-}
-public machine uefi_os_handoff_cycle_complete_boot_services(uefi_os_handoff_cycle: @mutable UefiOsHandoffCycle) -> UefiOsHandoffDisposition
-    reaches UefiBootServices
-    terminates?
-{
-    // Reject repeat runs so callers cannot restart Boot Services after a
-    // finished or failed attempt; preserves any unreleased buffers and spent budget.
-    transition uefi_os_handoff_cycle.started {
-        false -> initialize(uefi_os_handoff_cycle),
-        true -> (UefiOsHandoffDisposition::Rejected { status: EFI_INVALID_PARAMETER })
-    }
-
-    // Load the target's stale-key retry limit and exhaustion status before
-    // the first `GetMemoryMap` call.
-    machine initialize(uefi_os_handoff_cycle: @mutable UefiOsHandoffCycle) -> UefiOsHandoffDisposition terminates? {
-        uefi_os_handoff_cycle.started = true;
-        uefi_os_handoff_cycle.remaining = UEFI_OS_HANDOFF_ATTEMPT_BOUND;
-        uefi_os_handoff_cycle.exhaustion = UEFI_OS_HANDOFF_EXHAUSTION_STATUS;
-        transition { _ -> acquire(uefi_os_handoff_cycle) }
-    }
-
-    machine acquire(uefi_os_handoff_cycle: @mutable UefiOsHandoffCycle) -> UefiOsHandoffDisposition terminates? {
-        |legs|::uefi_os_handoff_cycle_acquire(uefi_os_handoff_cycle);
-        transition { _ -> acquired(uefi_os_handoff_cycle) }
-    }
-
-    // If `GetMemoryMap` succeeded, validate the map and pass its key to
-    // `ExitBootServices`. If it returned `EFI_BUFFER_TOO_SMALL` with a larger
-    // required size, grow the buffer without spending a stale-key retry.
-    machine acquired(uefi_os_handoff_cycle: @mutable UefiOsHandoffCycle) -> UefiOsHandoffDisposition terminates? {
-        transition uefi_os_handoff_cycle.legs.status == EFI_SUCCESS {
-            true -> validate_map(uefi_os_handoff_cycle),
-            _ -> map_too_small(uefi_os_handoff_cycle)
-        }
-    }
-
-    machine validate_map(uefi_os_handoff_cycle: @mutable UefiOsHandoffCycle) -> UefiOsHandoffDisposition terminates? {
-        let valid: bool = |legs|::valid_map_geometry(
-            uefi_os_handoff_cycle.legs.map_size,
-            uefi_os_handoff_cycle.legs.map_capacity,
-            uefi_os_handoff_cycle.legs.descriptor_size,
-            uefi_os_handoff_cycle.legs.descriptor_version
-        );
-        transition valid {
-            true -> attempt_exit(uefi_os_handoff_cycle),
-            _ -> invalid_map(uefi_os_handoff_cycle)
-        }
-    }
-
-    machine invalid_map(uefi_os_handoff_cycle: @mutable UefiOsHandoffCycle) -> UefiOsHandoffDisposition {
-        uefi_os_handoff_cycle.legs.status = EFI_INVALID_PARAMETER;
-        UefiOsHandoffDisposition::Rejected { status: EFI_INVALID_PARAMETER }
-    }
-
-    machine map_too_small(uefi_os_handoff_cycle: @mutable UefiOsHandoffCycle) -> UefiOsHandoffDisposition terminates? {
-        transition uefi_os_handoff_cycle.legs.status == EFI_BUFFER_TOO_SMALL
-            && uefi_os_handoff_cycle.legs.map_size > uefi_os_handoff_cycle.legs.map_capacity {
-            true -> check_growth(uefi_os_handoff_cycle),
-            _ -> reject_status(uefi_os_handoff_cycle)
-        }
-    }
-
-    // Grow the memory-map buffer without spending a stale-key retry. Allocate
-    // the new buffer first so the old one remains valid if allocation fails.
-    machine check_growth(uefi_os_handoff_cycle: @mutable UefiOsHandoffCycle) -> UefiOsHandoffDisposition terminates? {
-        transition uefi_os_handoff_cycle.legs.map_size < 0xFFFFFFFFFFFFF000 {
-            true -> grow(uefi_os_handoff_cycle),
-            _ -> capacity_exhausted(uefi_os_handoff_cycle)
-        }
-    }
-
-    machine capacity_exhausted(uefi_os_handoff_cycle: @mutable UefiOsHandoffCycle) -> UefiOsHandoffDisposition {
-        uefi_os_handoff_cycle.legs.status = EFI_OUT_OF_RESOURCES;
-        UefiOsHandoffDisposition::Rejected { status: EFI_OUT_OF_RESOURCES }
-    }
-
-    machine grow(uefi_os_handoff_cycle: @mutable UefiOsHandoffCycle) -> UefiOsHandoffDisposition terminates? {
-        // Allocation can itself grow the memory map, so allocate at least one
-        // extra page beyond the reported size even when already page-aligned.
-        uefi_os_handoff_cycle.legs.pages = (((uefi_os_handoff_cycle.legs.map_size
-            as u64 + |numeric_policy|::Saturating) / EFI_PAGE_BYTES) + 1) as - |numeric_policy|::Saturating;
-        |legs|::uefi_os_handoff_cycle_grow(uefi_os_handoff_cycle);
-        transition { _ -> release(uefi_os_handoff_cycle) }
-    }
-
-    machine release(uefi_os_handoff_cycle: @mutable UefiOsHandoffCycle) -> UefiOsHandoffDisposition terminates? {
-        transition uefi_os_handoff_cycle.legs.status == EFI_SUCCESS {
-            true -> release_allocated(uefi_os_handoff_cycle),
-            _ -> reject_status(uefi_os_handoff_cycle)
-        }
-    }
-
-    machine release_allocated(uefi_os_handoff_cycle: @mutable UefiOsHandoffCycle) -> UefiOsHandoffDisposition terminates? {
-        transition uefi_os_handoff_cycle.legs.map_pages > 0 {
-            true -> free(uefi_os_handoff_cycle),
-            _ -> adopt(uefi_os_handoff_cycle)
-        }
-    }
-
-    machine free(uefi_os_handoff_cycle: @mutable UefiOsHandoffCycle) -> UefiOsHandoffDisposition terminates? {
-        |legs|::uefi_os_handoff_cycle_free_map(uefi_os_handoff_cycle);
-        transition uefi_os_handoff_cycle.legs.status == EFI_SUCCESS {
-            true -> adopt(uefi_os_handoff_cycle),
-            _ -> reject_status(uefi_os_handoff_cycle)
-        }
-    }
-
-    machine adopt(uefi_os_handoff_cycle: @mutable UefiOsHandoffCycle) -> UefiOsHandoffDisposition terminates? {
-        uefi_os_handoff_cycle.legs.map = uefi_os_handoff_cycle.legs.next_map;
-        uefi_os_handoff_cycle.legs.map_pages = uefi_os_handoff_cycle.legs.pages;
-        uefi_os_handoff_cycle.legs.map_capacity = ((uefi_os_handoff_cycle.legs.pages as u64 + |numeric_policy|::Saturating)
-            * EFI_PAGE_BYTES) as - |numeric_policy|::Saturating;
-        // Clear the staging fields now that `map` owns the new buffer.
-        uefi_os_handoff_cycle.legs.next_map = 0;
-        uefi_os_handoff_cycle.legs.pages = 0;
-        transition { _ -> acquire(uefi_os_handoff_cycle) }
-    }
-
-    // Call `ExitBootServices` with the latest memory-map `key`.
-    machine attempt_exit(uefi_os_handoff_cycle: @mutable UefiOsHandoffCycle) -> UefiOsHandoffDisposition terminates? {
-        |legs|::uefi_os_handoff_cycle_attempt_exit(uefi_os_handoff_cycle);
-        transition { _ -> exit_rejected(uefi_os_handoff_cycle) }
-    }
-
-    machine exit_rejected(uefi_os_handoff_cycle: @mutable UefiOsHandoffCycle) -> UefiOsHandoffDisposition terminates? {
-        transition uefi_os_handoff_cycle.legs.status == EFI_SUCCESS {
-            true -> complete(uefi_os_handoff_cycle),
-            _ -> split_rejection(uefi_os_handoff_cycle)
-        }
-    }
-
-    // Only `EFI_INVALID_PARAMETER` (stale map key) triggers a retry while
-    // `remaining > 1`. Once retries are exhausted, return `exhaustion`.
-    machine split_rejection(uefi_os_handoff_cycle: @mutable UefiOsHandoffCycle) -> UefiOsHandoffDisposition terminates? {
-        transition uefi_os_handoff_cycle.legs.status == EFI_INVALID_PARAMETER && uefi_os_handoff_cycle.remaining > 1 {
-            true -> retry(uefi_os_handoff_cycle),
-            _ -> split_exhaustion(uefi_os_handoff_cycle)
-        }
-    }
-
-    machine split_exhaustion(uefi_os_handoff_cycle: @mutable UefiOsHandoffCycle) -> UefiOsHandoffDisposition {
-        transition uefi_os_handoff_cycle.legs.status == EFI_INVALID_PARAMETER {
-            true -> exhausted(uefi_os_handoff_cycle),
-            _ -> reject_status(uefi_os_handoff_cycle)
-        }
-    }
-
-    machine retry(uefi_os_handoff_cycle: @mutable UefiOsHandoffCycle) -> UefiOsHandoffDisposition terminates? {
-        uefi_os_handoff_cycle.remaining = ((uefi_os_handoff_cycle.remaining as u64 + |numeric_policy|::Saturating) - 1) as - |numeric_policy|::Saturating;
-        transition { _ -> acquire(uefi_os_handoff_cycle) }
-    }
-
-    // Keep all buffer allocations intact and return the exact firmware status.
-    machine reject_status(uefi_os_handoff_cycle: @mutable UefiOsHandoffCycle) -> UefiOsHandoffDisposition {
-        // Copy `status` out before returning.
-        let status: u64 = uefi_os_handoff_cycle.legs.status;
-        UefiOsHandoffDisposition::Rejected { status: status }
-    }
-
-    // Retries ran out; report the configured exhaustion status.
-    machine exhausted(uefi_os_handoff_cycle: @mutable UefiOsHandoffCycle) -> UefiOsHandoffDisposition {
-        let status: u64 = uefi_os_handoff_cycle.exhaustion;
-        UefiOsHandoffDisposition::Rejected { status: status }
-    }
-
-    // `ExitBootServices` succeeded; the caller now transfers control to the OS.
-    machine complete(uefi_os_handoff_cycle: @mutable UefiOsHandoffCycle) -> UefiOsHandoffDisposition {
-        UefiOsHandoffDisposition::Ready
-    }
-}
-// Run the full handoff loop and invoke the final non-returning transfer or
-// firmware return. Tests can call `uefi_os_handoff_cycle_complete_boot_services`
-// directly with a fake provider without triggering an OS transfer or firmware return.
-public machine uefi_os_handoff_cycle_run(uefi_os_handoff_cycle: @mutable UefiOsHandoffCycle) -> |never|::Never
-    reaches UefiBootServices + |handoff_termination|::UefiOsHandoffTermination
-    terminates?
-{
-    let disposition: UefiOsHandoffDisposition = uefi_os_handoff_cycle_complete_boot_services(uefi_os_handoff_cycle);
-    transition disposition {
-        UefiOsHandoffDisposition::Ready -> complete(uefi_os_handoff_cycle),
-        UefiOsHandoffDisposition::Rejected { status } -> returned(uefi_os_handoff_cycle, status)
-    }
-    machine complete(uefi_os_handoff_cycle: @mutable UefiOsHandoffCycle) -> |never|::Never {
-        |legs|::uefi_os_handoff_cycle_transfer(uefi_os_handoff_cycle);
-    }
-    machine returned(uefi_os_handoff_cycle: @mutable UefiOsHandoffCycle, status: u64) -> |never|::Never {
-        |legs|::uefi_os_handoff_cycle_firmware_return(uefi_os_handoff_cycle, status);
-    }
 }
