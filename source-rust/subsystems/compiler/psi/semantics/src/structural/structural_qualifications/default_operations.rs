@@ -541,14 +541,10 @@ impl<'a> DefaultRequirements<'a> {
                                 .is_some_and(|block| (index as usize) < block.operations.len())
                         },
                     )
-                    && matches!(
-                        crate::structural_shape(self.types.iter(), window.presentation),
-                        Some(StructuralTypeShape::Record { .. })
-                    )
+                    && window.byte_recast
                 {
-                    // A record field occupies bytes inside the captured array.
-                    // The write changes part of the array even when its index
-                    // cannot be recovered as one structural field path.
+                    // Writing through the view changes part of the captured array.
+                    // Its enclosing value must still satisfy its declared invariants.
                     let mut fields = window.selection().to_vec();
                     fields.extend_from_slice(suffix);
                     if let WindowWrite::Store(path) = write {

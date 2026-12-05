@@ -600,6 +600,7 @@ pub fn precise_call_write_regions(
 
 /// An inline read through a fixed-array reference to a captured window.
 pub struct CapturedArrayWindow {
+    pub(crate) byte_recast: bool,
     path: Vec<StructuralPathSegment>,
     depth: usize,
     pub presentation: semantic_vocabulary::StructuralTypeId,
@@ -997,6 +998,7 @@ impl Projection {
             return None;
         }
         Some(CapturedArrayWindow {
+            byte_recast,
             presentation: *structural_type,
             path,
             depth,
