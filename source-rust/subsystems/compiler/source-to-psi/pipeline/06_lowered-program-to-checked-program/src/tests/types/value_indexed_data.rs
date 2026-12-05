@@ -630,7 +630,7 @@ data Value<T> [copy]
     case Integer(value: i32);
     case Boolean(value: bool);
 }
-machine extract<T>(v: Value<T>) -> T {
+public machine extract<T>(v: Value<T>) -> T {
     match v {
         Value::Integer { value } -> value,
         Value::Boolean { value } -> value
@@ -642,6 +642,24 @@ machine main() -> i32 {
 }
 "#;
     let (declarations, _) = default_eq_neg.split_once("machine main()").unwrap();
+    let (value_declaration, _) = declarations.split_once("public machine extract").unwrap();
+    let flag = format!(
+        "{value_declaration}
+         public machine flag<T>(item: Value<T>) -> bool {{
+             match item {{ Value::Integer {{ .. }} -> false, Value::Boolean {{ value }} -> value }}
+         }}"
+    );
+    // A record type outside the listed equation can still inhabit the Boolean case.
+    for caller in [
+        "machine main() {}",
+        "data Reading { byte: u8; }
+         machine main() -> bool {
+             let reading: Value<Reading> = Value::Boolean { value: true };
+             flag(reading)
+         }",
+    ] {
+        assert_eq!(verdict(&format!("{flag}\n{caller}")), "accepted");
+    }
     // Every admitted type must support the return, even when no caller chooses i32.
     let unused = format!("{declarations}machine main() {{}}");
     let bool_only = format!(
