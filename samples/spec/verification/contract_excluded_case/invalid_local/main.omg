@@ -1,5 +1,5 @@
-// A generic extractor whose contract states `T == i32` (or `T == bool`) owes no arm for the case whose default domain states the other type, so `extract_int` lists only `Integer` and `extract_flag` only `Boolean`: they return `7` and `9` from `Value<i32>`, `true` and `false` from `Value<bool>`.
-// Expected exit: 0.
+// The generic match in extract_int must cover Boolean because its contract
+// allows T == bool. The integer-only calls in main still require that check.
 data Value<T> [copy]
     requires ((self in Value::Integer) && T == i32)
        || ((self in Value::Boolean) && T == bool)
