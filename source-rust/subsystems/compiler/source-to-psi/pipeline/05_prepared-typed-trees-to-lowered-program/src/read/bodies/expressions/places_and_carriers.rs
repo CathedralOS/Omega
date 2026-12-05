@@ -198,16 +198,14 @@ impl<'t> Program<'t> {
                     self.held(id, slots, target, value, expected, source)
                 }
                 ExpressionNode::Indexed(indexed) => {
-                    if let Some(expected) = expected
-                        && let Some(view) = self.borrowed_array_range(
-                            id,
-                            slots,
-                            target,
-                            expected,
-                            SourceOrigin::of(self.typed.expression_table.source_span(target)),
-                            None,
-                        )?
-                    {
+                    if let Some(view) = self.borrowed_array_range(
+                        id,
+                        slots,
+                        target,
+                        expected,
+                        SourceOrigin::of(self.typed.expression_table.source_span(target)),
+                        None,
+                    )? {
                         return Ok(view);
                     }
                     let value = self.indexed(
@@ -283,15 +281,29 @@ impl<'t> Program<'t> {
                 let source = SourceOrigin::of(self.typed.expression_table.source_span(target));
                 self.member(id, slots, target, member, source, projection)?
             }
-            ExpressionNode::Indexed(indexed) => self.indexed(
-                id,
-                slots,
-                indexed,
-                target,
-                expected,
-                projection,
-                crate::read::arrays::ElementRead::Whole,
-            )?,
+            ExpressionNode::Indexed(indexed) => {
+                if access == Access::Borrow
+                    && let Some(view) = self.borrowed_array_range(
+                        id,
+                        slots,
+                        target,
+                        expected,
+                        SourceOrigin::of(self.typed.expression_table.source_span(target)),
+                        None,
+                    )?
+                {
+                    return Ok(view);
+                }
+                self.indexed(
+                    id,
+                    slots,
+                    indexed,
+                    target,
+                    expected,
+                    projection,
+                    crate::read::arrays::ElementRead::Whole,
+                )?
+            }
             _ => return self.expression(id, slots, target, expected),
         };
         self.complete_formed_operator(id, target, &value)?;
