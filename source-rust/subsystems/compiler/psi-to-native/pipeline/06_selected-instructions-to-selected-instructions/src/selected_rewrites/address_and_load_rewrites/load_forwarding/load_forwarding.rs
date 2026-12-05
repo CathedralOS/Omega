@@ -1,18 +1,36 @@
-pub(crate) mod admission;
+mod admission;
+mod work;
+use work::ForwardingWork;
+
 pub(crate) fn forward_selected_stored_load(
     source: &impl ValidatedSelectedAnalysis,
     function_index: usize,
-    load: SelectedInstructionId,
+    block_index: usize,
+    position: usize,
     environment: &ValidatedTargetRegisterEnvironment,
     budget: OptimizationWorkBudget,
-) -> Result<ValidatedStoredLoadForwarding, StoredLoadForwardingError> {
-    let admitted = admission::admit(source, function_index, load, environment, budget)?;
-    let mut transformed = source.selected_plan().clone();
-    let function = &mut transformed.functions[function_index];
-    function.blocks[admitted.block_index].instructions[admitted.load_index] =
-        admission::forwarded(&admitted);
-    function.memory_accesses.remove(admitted.load_access);
-    seal_stored_load_forwarding(source, function_index, load, transformed)
+) -> (
+    Result<ValidatedStoredLoadForwarding, StoredLoadForwardingError>,
+    u64,
+) {
+    let mut work = ForwardingWork::new(budget);
+    let result = admission::admit(
+        source,
+        function_index,
+        block_index,
+        position,
+        environment,
+        &mut work,
+    )
+    .and_then(|admitted| {
+        let mut transformed = source.selected_plan().clone();
+        let function = &mut transformed.functions[function_index];
+        function.blocks[admitted.block_index].instructions[admitted.load_index] =
+            admission::forwarded(&admitted);
+        function.memory_accesses.remove(admitted.load_access);
+        seal_stored_load_forwarding(source, function_index, admitted.load_id, transformed)
+    });
+    (result, work.used())
 }
 
 pub(crate) fn seal_stored_load_forwarding(

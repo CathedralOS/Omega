@@ -889,41 +889,18 @@ pub(crate) fn stored_load_forwarding_candidate(
     context: &PreAllocationAdmissionContext<'_>,
 ) -> Result<CandidateAttempt, OptimizedPreAllocationCustodyError> {
     let function_index = site.function_index;
-    let instruction = site.instruction(current.selected_plan())?;
-    let surface = current
-        .selected_plan()
-        .functions
-        .iter()
-        .try_fold(1u64, |total, function| {
-            let members = function.blocks.iter().try_fold(0u64, |total, block| {
-                total
-                    .checked_add(block.instructions.len() as u64)?
-                    .checked_add(1)
-            })?;
-            total
-                .checked_add(members)?
-                .checked_add(function.memory_accesses.len() as u64)?
-                .checked_add(function.virtual_registers.len() as u64)
-        })
-        .ok_or(OptimizedPreAllocationCustodyError::WorkOverflow)?;
-    let audit_cost = surface
-        .checked_mul(surface)
-        .and_then(|value| value.checked_mul(surface))
-        .and_then(|value| value.checked_mul(2))
-        .ok_or(OptimizedPreAllocationCustodyError::WorkOverflow)?;
-    let charged = charge(0, audit_cost)?;
-    if charged > context.budget.validation_steps() {
-        return Err(OptimizedPreAllocationCustodyError::StoredLoadForwarding(
-            StoredLoadForwardingError::WorkBudgetExceeded,
-        ));
-    }
-    match forward_selected_stored_load(
+    let CandidatePosition::Body(position) = site.position else {
+        return Err(OptimizedPreAllocationCustodyError::CandidateFrontierMismatch);
+    };
+    let (result, charged) = forward_selected_stored_load(
         &current,
         function_index,
-        instruction.id,
+        site.block_index,
+        position,
         context.environment,
         context.budget,
-    ) {
+    );
+    match result {
         Ok(forwarding) => Ok(CandidateAttempt::applied(
             ValidatedPreAllocationTransformation::StoredLoadForwarding(forwarding),
             0,

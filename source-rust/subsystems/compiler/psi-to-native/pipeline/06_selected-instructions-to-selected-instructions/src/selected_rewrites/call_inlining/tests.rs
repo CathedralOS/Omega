@@ -1885,16 +1885,18 @@ fn inlines_non_leaf_callee_with_recursive_call_and_remaps_owner_and_outgoing_arg
     )
     .unwrap();
     wrapper.blocks[0].instructions.insert(0, fa_inst);
-    wrapper.memory_accesses.push(selected_instructions::SelectedMemoryAccess {
-        instruction: fa_inst_id,
-        origin: selected_instructions::SelectedMemoryAccessOrigin::Operation(wrapper_op),
-        place: semantic_vocabulary::PlaceId::new(1).unwrap(),
-        role: selected_instructions::SelectedMemoryAccessRole::AddressOutgoing {
-            slot: wrapper_out_slot,
-        },
-        byte_offset: 0,
-        byte_count: 8,
-    });
+    wrapper
+        .memory_accesses
+        .push(selected_instructions::SelectedMemoryAccess {
+            instruction: fa_inst_id,
+            origin: selected_instructions::SelectedMemoryAccessOrigin::Operation(wrapper_op),
+            place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+            role: selected_instructions::SelectedMemoryAccessRole::AddressOutgoing {
+                slot: wrapper_out_slot,
+            },
+            byte_offset: 0,
+            byte_count: 8,
+        });
     selected_instructions::compaction::renumber_function(&mut wrapper);
 
     // Caller calls `wrapper`.

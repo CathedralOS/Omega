@@ -44,10 +44,9 @@ pub(crate) fn consumer_shape(
         | PackedLoad64ZeroExtend { .. }
         | PackedLoad128 { .. }
         | AddressOffset { .. } => RegisterOperandAccess::Def,
-        Store { .. }
-        | PackedStore32 { .. }
-        | PackedStore64 { .. }
-        | PackedStore128 { .. } => RegisterOperandAccess::Use,
+        Store { .. } | PackedStore32 { .. } | PackedStore64 { .. } | PackedStore128 { .. } => {
+            RegisterOperandAccess::Use
+        }
         _ => return None,
     };
     Some((scale, second))

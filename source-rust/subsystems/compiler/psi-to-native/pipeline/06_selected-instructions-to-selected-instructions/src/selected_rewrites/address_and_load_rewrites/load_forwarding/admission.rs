@@ -1,4 +1,4 @@
-use optimization_core::OptimizationWorkBudget;
+use super::work::ForwardingWork;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{RegisterInstructionConstraint, RegisterOperandAccess};
 use selected_instructions::{
@@ -12,7 +12,7 @@ use terminal_psi::StructuralPlaceDeclaration;
 
 use super::StoredLoadForwardingError;
 use crate::selected_rewrites::ValidatedSelectedAnalysis;
-use crate::selected_rewrites::rewrites::block_edges::{member_position, terminator_successors};
+use crate::selected_rewrites::rewrites::block_edges::{edge_surface, terminator_successors};
 use crate::selected_rewrites::rewrites::place_storage::{
     constant_index, extent_intersects, extent_reached_by, local_slot_is_place_storage,
     structural_place_declarations,
@@ -62,20 +62,24 @@ impl Forwarded {
 pub(crate) fn admit<'source>(
     source: &'source impl ValidatedSelectedAnalysis,
     function_index: usize,
-    load: SelectedInstructionId,
+    block_index: usize,
+    load_index: usize,
     environment: &'source ValidatedTargetRegisterEnvironment,
-    budget: OptimizationWorkBudget,
+    work: &mut ForwardingWork,
 ) -> Result<Admission<'source>, StoredLoadForwardingError> {
+    work.scan(1)?;
     let (plan, function) = crate::selected_rewrites::rewrites::plan_function(
         source,
         function_index,
         environment,
         || StoredLoadForwardingError::SourceMismatch,
     )?;
-    let (block_index, load_index) =
-        member_position(function, load).ok_or(StoredLoadForwardingError::SourceMismatch)?;
-    let block = &function.blocks[block_index];
-    let forwarded_load = &block.instructions[load_index];
+    let forwarded_load = function
+        .blocks
+        .get(block_index)
+        .and_then(|block| block.instructions.get(load_index))
+        .ok_or(StoredLoadForwardingError::SourceMismatch)?;
+    let load = forwarded_load.id;
     let indexed = matches!(forwarded_load.kind, SelectedInstructionKind::Load8Indexed);
     let (encoded_offset, width): (u32, u32) = match forwarded_load.kind {
         SelectedInstructionKind::Load8 { byte_offset } => (byte_offset, 1),
@@ -85,6 +89,7 @@ pub(crate) fn admit<'source>(
         SelectedInstructionKind::Load8Indexed => (0, 1),
         _ => return Err(StoredLoadForwardingError::UnsupportedInstruction),
     };
+    work.scan(function.memory_accesses.len())?;
     let mut rows = function
         .memory_accesses
         .iter()
@@ -115,6 +120,9 @@ pub(crate) fn admit<'source>(
         byte_count: width,
         sequence_index,
     };
+    if forwarded.sequence_index.is_some() {
+        work.constant_lookup(function)?;
+    }
     if let Some(index) = forwarded.sequence_index
         && let Some(landed) = constant_index(function, index)
         && let Some(position) = u64::from(forwarded.byte_offset).checked_add(landed)
@@ -124,6 +132,7 @@ pub(crate) fn admit<'source>(
         forwarded.byte_count = 1;
         forwarded.sequence_index = None;
     }
+    work.scan(forwarded_load.operands.len())?;
     let output = single_def(forwarded_load)?;
     let output_register = function
         .virtual_register(output)
@@ -161,6 +170,7 @@ pub(crate) fn admit<'source>(
     if !load_shape {
         return Err(StoredLoadForwardingError::ConstraintMismatch);
     }
+    work.scan(function.blocks.len())?;
     let structural_places = structural_place_declarations(function);
     let mut visited = vec![false; function.blocks.len()];
     let mut resolved = vec![None; function.blocks.len()];
@@ -170,6 +180,7 @@ pub(crate) fn admit<'source>(
     let mut crossed = Vec::new();
     let mut pending = vec![(block_index, load_index)];
     while let Some((cursor, cursor_end)) = pending.pop() {
+        work.scan(1)?;
         if visited[cursor] {
             continue;
         }
@@ -179,18 +190,27 @@ pub(crate) fn admit<'source>(
         let mut found = None;
         for candidate_index in (0..cursor_end).rev() {
             let candidate = &current.instructions[candidate_index];
+            work.scan(1)?;
             reject_barrier(candidate)?;
             let (has_row, interfered) =
-                candidate_accesses(function, &forwarded, candidate, structural_places);
+                candidate_accesses(function, &forwarded, candidate, structural_places, work)?;
             if interfered {
                 found = Some(forwarding_source(
                     candidate,
                     &forwarded,
                     function,
                     environment,
+                    work,
                 )?);
                 between.push((cursor, candidate_index + 1, cursor_end));
                 break;
+            }
+            if has_row {
+                work.scan(function.memory_accesses.len())?;
+                work.scan(candidate.operands.len())?;
+                if matches!(candidate.kind, SelectedInstructionKind::Load8Indexed) {
+                    work.constant_lookup(function)?;
+                }
             }
             if has_row
                 && let Some(reused) =
@@ -212,9 +232,12 @@ pub(crate) fn admit<'source>(
         if current.id == function.entry_block {
             return Err(StoredLoadForwardingError::UnsupportedPair);
         }
+        work.scan(function.blocks.len())?;
         let mut predecessors = Vec::new();
         for (predecessor_index, predecessor) in function.blocks.iter().enumerate() {
-            let edges: Vec<&SelectedSuccessor> = terminator_successors(&predecessor.terminator)
+            let successors = terminator_successors(&predecessor.terminator);
+            work.scan(successors.len())?;
+            let edges: Vec<&SelectedSuccessor> = successors
                 .into_iter()
                 .filter(|successor| successor.block == current.id)
                 .collect();
@@ -222,10 +245,9 @@ pub(crate) fn admit<'source>(
                 continue;
             }
             let terminator = terminator_instruction(&predecessor.terminator);
-            if function.memory_accesses.iter().any(|access| {
-                access.instruction == terminator.id
-                    && interferes(&forwarded, access, structural_places, function)
-            }) {
+            let (_, interfered) =
+                candidate_accesses(function, &forwarded, terminator, structural_places, work)?;
+            if interfered {
                 return Err(StoredLoadForwardingError::AliasingWrite);
             }
             crossed.extend(edges.iter().map(|edge| (predecessor_index, cursor, *edge)));
@@ -240,16 +262,18 @@ pub(crate) fn admit<'source>(
         deferred.push((cursor, predecessors));
     }
     let mut merged = vec![None; function.blocks.len()];
-    let mut merge_work = 0usize;
+
     loop {
         if resolved[block_index].is_some() {
             break;
         }
         let mut progressed = false;
         for (block, predecessors) in &deferred {
+            work.scan(1)?;
             if resolved[*block].is_some() {
                 continue;
             }
+            work.scan(predecessors.len())?;
             let mut values = predecessors
                 .iter()
                 .map(|predecessor| resolved[*predecessor]);
@@ -272,9 +296,12 @@ pub(crate) fn admit<'source>(
     loop {
         let mut progressed = false;
         for (block, predecessors) in &deferred {
+            work.scan(1)?;
             if !open[*block] || conflicted[*block] {
                 continue;
             }
+            work.scan(predecessors.len())?;
+            work.scan(predecessors.len())?;
             if predecessors
                 .iter()
                 .all(|predecessor| resolved[*predecessor].is_some())
@@ -290,7 +317,7 @@ pub(crate) fn admit<'source>(
                     }
                     merged[*block] = None;
                 } else if let Some(parameter) =
-                    merged_parameter(*block, predecessors, &resolved, function, &mut merge_work)
+                    merged_parameter(*block, predecessors, &resolved, function, work)?
                 {
                     if resolved[*block] != Some(parameter) {
                         resolved[*block] = Some(parameter);
@@ -344,6 +371,7 @@ pub(crate) fn admit<'source>(
         for (block, _) in &deferred {
             deferred_block[*block] = true;
         }
+        work.scan(deferred.len())?;
         let mut seen = vec![false; function.blocks.len()];
         let mut stack: Vec<usize> = deferred
             .iter()
@@ -358,6 +386,7 @@ pub(crate) fn admit<'source>(
             .unwrap_or_default();
         let mut loops = false;
         while let Some(block) = stack.pop() {
+            work.scan(1)?;
             if block == block_index {
                 loops = true;
                 break;
@@ -366,7 +395,9 @@ pub(crate) fn admit<'source>(
                 continue;
             }
             seen[block] = true;
+            work.scan(deferred.len())?;
             if let Some((_, predecessors)) = deferred.iter().find(|(entry, _)| *entry == block) {
+                work.scan(predecessors.len())?;
                 stack.extend(
                     predecessors
                         .iter()
@@ -380,11 +411,12 @@ pub(crate) fn admit<'source>(
     if head_looped {
         let tail = &function.blocks[block_index].instructions[load_index + 1..];
         for candidate in tail {
+            work.scan(1)?;
             reject_barrier(candidate)?;
             let (has_row, interfered) =
-                candidate_accesses(function, &forwarded, candidate, structural_places);
+                candidate_accesses(function, &forwarded, candidate, structural_places, work)?;
             if interfered {
-                if forwarding_source(candidate, &forwarded, function, environment)? != value {
+                if forwarding_source(candidate, &forwarded, function, environment, work)? != value {
                     return Err(StoredLoadForwardingError::AliasingWrite);
                 }
                 continue;
@@ -406,6 +438,8 @@ pub(crate) fn admit<'source>(
         .virtual_register(value)
         .ok_or(StoredLoadForwardingError::UnsupportedPair)?;
     for (predecessor, target, successor) in &crossed {
+        work.scan(1)?;
+        work.scan(edge_surface(successor))?;
         edge_preserves(
             successor,
             &forwarded,
@@ -416,16 +450,16 @@ pub(crate) fn admit<'source>(
     }
     for (walked_block, start, end) in &between {
         for instruction in &function.blocks[*walked_block].instructions[*start..*end] {
+            work.scan(1)?;
+            work.scan(instruction.operands.len())?;
             registers_untouched(instruction, resolved[*walked_block], output)?;
         }
     }
     for walked_block in &walked {
         if *walked_block != block_index || head_looped {
-            registers_untouched(
-                terminator_instruction(&function.blocks[*walked_block].terminator),
-                resolved[*walked_block],
-                output,
-            )?;
+            let terminator = terminator_instruction(&function.blocks[*walked_block].terminator);
+            work.scan(terminator.operands.len())?;
+            registers_untouched(terminator, resolved[*walked_block], output)?;
         }
     }
     let copy = crate::selected_rewrites::rewrites::integer_copy_row(
@@ -440,24 +474,12 @@ pub(crate) fn admit<'source>(
         2 => SelectedInstructionKind::ZeroExtendU16,
         _ => SelectedInstructionKind::ZeroExtendU8,
     };
-    let interval = between
-        .iter()
-        .try_fold(0usize, |distance, (_, start, end)| {
-            distance.checked_add(end - start)
-        })
-        .and_then(|total| total.checked_add(crossed.len()))
-        .and_then(|total| total.checked_add(merge_work))
-        .ok_or(StoredLoadForwardingError::IdentityOverflow)?;
-    let steps = crate::selected_rewrites::rewrites::rewrite_scan(plan, function)
-        .and_then(|total| total.checked_add(interval))
-        .and_then(|total| total.checked_add(function.memory_accesses.len()))
-        .ok_or(StoredLoadForwardingError::IdentityOverflow)?;
-    crate::selected_rewrites::rewrites::charge_steps(
-        steps,
-        budget,
-        || StoredLoadForwardingError::IdentityOverflow,
-        || StoredLoadForwardingError::WorkBudgetExceeded,
-    )?;
+    // A successful edit detaches the selected function and removes its load row.
+    work.scan(plan.functions.len())?;
+    work.scan(function.blocks.len())?;
+    work.scan(function.blocks[block_index].instructions.len())?;
+    work.scan(function.memory_accesses.len())?;
+    work.scan(function.virtual_registers.len())?;
     Ok(Admission {
         block_index,
         load_index,
@@ -623,7 +645,10 @@ fn forwarding_source(
     forwarded: &Forwarded,
     function: &SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
+    work: &mut ForwardingWork,
 ) -> Result<VirtualRegisterId, StoredLoadForwardingError> {
+    work.scan(function.memory_accesses.len())?;
+    work.scan(instruction.operands.len())?;
     let reject = || StoredLoadForwardingError::AliasingWrite;
     let structural_places = structural_place_declarations(function);
     let mut rows = function
@@ -637,8 +662,15 @@ fn forwarding_source(
         return Err(reject());
     }
     if let SelectedMemoryAccessRole::WriteByteSequence { index, .. } = row.role {
+        if forwarded.sequence_index != Some(index) {
+            work.constant_lookup(function)?;
+            if forwarded.sequence_index.is_some() {
+                work.constant_lookup(function)?;
+            }
+        }
         return sequence_source(instruction, forwarded, row, index, function, environment);
     }
+    work.scan(structural_places.len())?;
     if row.byte_offset != forwarded.byte_offset || row.byte_count != forwarded.byte_count {
         return Err(reject());
     }
@@ -847,9 +879,10 @@ fn merged_parameter(
     predecessors: &[usize],
     resolved: &[Option<VirtualRegisterId>],
     function: &SelectedFunction,
-    work: &mut usize,
-) -> Option<VirtualRegisterId> {
+    work: &mut ForwardingWork,
+) -> Result<Option<VirtualRegisterId>, StoredLoadForwardingError> {
     let block_id = function.blocks[block].id;
+    work.scan(function.virtual_registers.len())?;
     for register in &function.virtual_registers {
         let VirtualRegisterOrigin::BlockParameter {
             block: parameter_block,
@@ -863,11 +896,14 @@ fn merged_parameter(
         }
         let mut binds = true;
         for predecessor in predecessors {
-            for edge in terminator_successors(&function.blocks[*predecessor].terminator) {
+            work.scan(1)?;
+            let successors = terminator_successors(&function.blocks[*predecessor].terminator);
+            work.scan(successors.len())?;
+            for edge in successors {
                 if edge.block != block_id {
                     continue;
                 }
-                *work += 1;
+                work.scan(edge.bindings.len())?;
                 let mut arguments =
                     edge.bindings
                         .iter()
@@ -892,10 +928,10 @@ fn merged_parameter(
             }
         }
         if binds {
-            return Some(register.id);
+            return Ok(Some(register.id));
         }
     }
-    None
+    Ok(None)
 }
 
 fn candidate_accesses(
@@ -903,7 +939,9 @@ fn candidate_accesses(
     forwarded: &Forwarded,
     candidate: &SelectedInstruction,
     structural_places: &[StructuralPlaceDeclaration],
-) -> (bool, bool) {
+    work: &mut ForwardingWork,
+) -> Result<(bool, bool), StoredLoadForwardingError> {
+    work.scan(function.memory_accesses.len())?;
     let mut has_row = false;
     let mut interfered = false;
     for access in function
@@ -912,9 +950,43 @@ fn candidate_accesses(
         .filter(|access| access.instruction == candidate.id)
     {
         has_row = true;
+        match access.role {
+            SelectedMemoryAccessRole::WriteLocal { .. }
+            | SelectedMemoryAccessRole::AddressLocal { .. } => {
+                work.scan(structural_places.len())?;
+                work.scan(structural_places.len())?;
+            }
+            SelectedMemoryAccessRole::WriteByteSequence { .. }
+                if access.place == forwarded.place =>
+            {
+                work.constant_lookup(function)?;
+            }
+            SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
+            | SelectedMemoryAccessRole::WriteIndexedStructural { .. }
+                if access.place == forwarded.place =>
+            {
+                work.scan(function.memory_accesses.len())?;
+                for projection in function.memory_accesses.iter().filter(|row| {
+                    row.instruction == access.instruction
+                        && row.origin == access.origin
+                        && row.place == access.place
+                }) {
+                    if matches!(
+                        projection.role,
+                        SelectedMemoryAccessRole::ReadIndexedPrimitive { .. }
+                            | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
+                            | SelectedMemoryAccessRole::ReadIndexedStructural { .. }
+                            | SelectedMemoryAccessRole::WriteIndexedStructural { .. }
+                    ) {
+                        work.constant_lookup(function)?;
+                    }
+                }
+            }
+            _ => {}
+        }
         interfered |= interferes(forwarded, access, structural_places, function);
     }
-    (has_row, interfered)
+    Ok((has_row, interfered))
 }
 
 fn reject_barrier(instruction: &SelectedInstruction) -> Result<(), StoredLoadForwardingError> {
