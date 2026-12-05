@@ -1,0 +1,14 @@
+use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
+
+machine main() crashes? Trap {
+    let ascii: [u8; 1] = [65];
+    let invalid: [u8; 1] = [255];
+    let a: @[u8] = @ascii[..];
+    let b: @[u8] = @invalid[..];
+    transition |bytes|::valid_utf8(a) && !|bytes|::valid_utf8(b) {
+        true -> done(),
+        _ -> wrong_verdict()
+    }
+    machine done() {}
+    machine wrong_verdict() crashes Trap { crash Trap; }
+}
