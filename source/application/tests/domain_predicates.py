@@ -10,6 +10,18 @@ INSPECT = "machine inspect(v: u16) requires v in Small {} "
 
 
 def programs():
+    for condition, value, accepted in (
+        ("v != 0 && 10u16 / v > 0", 2, True),
+        ("v != 0 && 10u16 / v > 0", 0, False),
+        ("v != 0 && 10u16 / v > 0", 11, False),
+        ("(v != 0 && (10u16 / v > 0 && v < 10))", 2, True),
+        ("v == 0 && v == 1 || v == 2", 2, True),
+        ("!(v == 0 && v == 1)", 0, True),
+    ):
+        yield f"clause {condition} at {value}", (
+            f"machine inspect(v: u16) requires {condition} {{}} "
+            f"machine main() {{ inspect({value}u16); }}"
+        ), accepted
     for value, accepted in ((7, True), (10, True), (11, False)):
         yield f"literal {value}", SMALL + INSPECT + f"machine main() {{ inspect({value}u16); }}", accepted
     for guard, accepted in (("requires v <= 10", True), ("", False)):
