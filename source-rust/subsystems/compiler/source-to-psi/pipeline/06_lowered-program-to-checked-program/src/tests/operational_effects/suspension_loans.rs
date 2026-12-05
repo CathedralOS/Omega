@@ -604,11 +604,12 @@ machine main() -> u32 suspends? {
     let forbidden_callback =
         callback_source.replace("machine main() -> u32 suspends?", "machine main() -> u32");
     match crate::judge(prepared_invocation(&forbidden_callback)).unwrap() {
-        RouteVerdict::Rejected { violations, .. } => assert!(
-            violations
-                .iter()
-                .any(|v| v.message().contains("suspends ceiling is false")),
-            "{violations:?}"
+        RouteVerdict::Rejected { exceeded, .. } => assert!(
+            exceeded.iter().any(|ceiling| {
+                ceiling.axis == crate::ceilings::Axis::Suspension
+                    && ceiling.message().contains("suspends ceiling is false")
+            }),
+            "{exceeded:?}"
         ),
         other => panic!("expected suspends ceiling rejection, got: {other:?}"),
     }

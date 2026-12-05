@@ -91,9 +91,9 @@ public machine decode(tokens: @Tokens, problem: @mutable |model|::Problem) -> bo
     problem.capacity_a = tokens.values[1];
     problem.capacity_b = tokens.values[2];
     problem.durations = [0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping];
-    problem.demand_a = [0, 0, 0, 0];
-    problem.demand_b = [0, 0, 0, 0];
-    problem.predecessors = [0, 0, 0, 0];
+    problem.demand_a = [0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping];
+    problem.demand_b = [0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping];
+    problem.predecessors = [0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping];
     transition tokens.count >= 3 && problem.count >= 0 && problem.count <= 4
         && problem.capacity_a >= 0 && problem.capacity_a <= 4
         && problem.capacity_b >= 0 && problem.capacity_b <= 4 {

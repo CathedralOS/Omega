@@ -51,31 +51,20 @@ owns serialization. `build.omg` binds the exact entry machine for Linux x86-64,
 Linux ARM64, Windows x86-64 and macOS ARM64 using existing system providers. Only the
 available Linux x86-64 executor is validated here.
 
-From the repository root, with an exact compiler binary chosen as `OMEGA`:
+From the repository root, run the emitted Linux executable and the Psi
+interpreter on the same image:
 
 ```sh
-export OMEGA_LIBRARY_ROOT="$PWD/source/library"
-SAMPLE=samples/cli/scientific/micrograph_regions
-"$OMEGA" update --project "$SAMPLE"
-# If a review is required, inspect the proposal and accept its local system/entry
-# decisions, then resume the normal documented review flow:
-"$OMEGA" update --resume --project "$SAMPLE"
-"$OMEGA" --check "$SAMPLE/main.omg"
-"$OMEGA" run "$SAMPLE/main.omg" < "$SAMPLE/data/synthetic4.txt"
-"$OMEGA" run "$SAMPLE/main.omg" < "$SAMPLE/data/synthetic8.txt"
-# To compile once and reuse the emitted executable for all native inputs:
-"$OMEGA" --build-dir "$SAMPLE/build/native" "$SAMPLE/main.omg"
-# Set NATIVE_EXE to the exact emitted executable named in that report.
+sample=samples/programs/scientific/micrograph_regions
+omega --target linux_x86_64 --build-dir build/micrograph-native "$sample/build.omg" < /dev/null
+build/micrograph-native/omega-program < "$sample/data/synthetic4.txt"
+omega run --target linux_x86_64 "$sample/build.omg" < "$sample/data/synthetic4.txt"
 ```
 
-Run one compiler execution at a time. `--mode both` compiles once with
-`omega run --input ...` over every frozen case, which runs each case
-natively and through the produced Terminal artifact; it checks both engines'
-stdout, stderr and exact exit, so agreement on termination alone does not pass.
-The checker and native/Terminal validation are separate requirements.
-
-`expected/frozen.json` freezes input and stdout SHA-256 identities before Omega
-execution. Do not regenerate expected files to resolve an application mismatch.
+`expected/frozen.json` pins the input and stdout SHA-256 for each case.
+`expected/cases.tsv` lists the expected exits. For each successful case,
+the complete stream is the corresponding `.pgm` file followed by the
+`.regions.txt` file.
 
 The suite has 19 valid cases: exact synthetic grayscale images under both
 connectivities, touching lobes, an empty foreground, threshold ties at 128 and
@@ -84,22 +73,8 @@ checkerboards, opposite row edges, a width-one image, and six deterministic
 random variants. Twelve invalid runtime cases exercise bounds, truncation,
 trailing input, lexical failures and the token limit. Reports compare every
 label, area, centroid numerator/denominator and bounding-box coordinate.
-Artifacts and receipts go under ignored `build/validation/{native,both}/`.
 
-The repository generic native sample gate supplies EOF and checks the documented
-empty-input rejection (exit 2). The private validator above supplies the full
-valid-image oracles; the generic gate does not replace them.
-
-The separate complete intended-invalid control deliberately stores past the
-64-label capacity. It has its own build and entry binding; it is not used by the
-application and is named `control.omg` so ordinary sample discovery does not
-mistake it for a runnable positive sample.
-
-```sh
-"$OMEGA" update --project "$SAMPLE/intended_invalid"
-"$OMEGA" --check "$SAMPLE/intended_invalid/control.omg"
-```
-
-The control must reject specifically on `labels[64]`'s unsatisfied bound,
-not on a package, provider or unrelated source error. Record its diagnostics
-and nonzero status separately from runtime input rejection.
+The separate [invalid control](intended_invalid/control.omg) writes to
+`labels[64]` in a 64-element array. Its Build selects the entry point.
+Check it using `omega --check "$sample/intended_invalid/build.omg"` and
+expect a bounds diagnostic naming index 64 and length 64.

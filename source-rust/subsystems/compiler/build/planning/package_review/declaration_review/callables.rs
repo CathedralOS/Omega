@@ -632,7 +632,6 @@ impl PolicySource<'_> {
                     kind,
                     result_case: result_case.clone(),
                     binding: clause.binding.as_ref().map(|name| name.as_str().to_owned()),
-                    evidence_lane_position: None,
                     fact,
                 });
             }

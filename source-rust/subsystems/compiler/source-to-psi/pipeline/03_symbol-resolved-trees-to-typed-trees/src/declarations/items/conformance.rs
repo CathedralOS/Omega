@@ -28,12 +28,17 @@ pub(crate) fn lower_conformance(
         crate::declaration_selection::AuthoredDeclarationSelectionKind::TypeReference,
     )?;
     let source_type_parameters = conformance.type_parameters;
-    let operands = lowerer.with_type_reference_exposure(conformance_exposure, |lowerer| {
-        crate::types::type_reference::lower_trait_arguments(
-            lowerer,
-            conformance.trait_symbol,
-            conformance.arguments,
-        )
+    // The conformance declares the lifetimes its trait arguments name, as in
+    // `Write<'value> satisfies TryFrom<Request<@'value Pair>, ...>`, so it owns
+    // their regions.
+    let operands = lowerer.with_source_owner(conformance.symbol, |lowerer| {
+        lowerer.with_type_reference_exposure(conformance_exposure, |lowerer| {
+            crate::types::type_reference::lower_trait_arguments(
+                lowerer,
+                conformance.trait_symbol,
+                conformance.arguments,
+            )
+        })
     })?;
     let arguments = lowerer
         .typed_trees

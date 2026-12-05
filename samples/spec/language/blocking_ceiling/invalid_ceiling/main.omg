@@ -1,11 +1,10 @@
-// Expected rejection: caller omits blocks? but calls a blocks? helper.
 machine may_block(x: u32) -> u32 requires x < 100 blocks? { x + 1 }
 machine caller(x: u32) -> u32 requires x < 100 {
     let v: u32 = blocks? may_block(x);
     v
 }
-machine main() crashes? Trap {
-    let v: u32 = caller(41);
+machine main() crashes? Trap blocks? {
+    let v: u32 = blocks? caller(41);
     transition v == 42 { true -> done(), false -> bad() }
     machine done() {}
     machine bad() crashes Trap { crash Trap; }

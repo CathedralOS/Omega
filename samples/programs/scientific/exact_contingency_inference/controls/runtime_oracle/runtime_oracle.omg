@@ -20,63 +20,84 @@ invokes |console|::Console terminates?
 {
     transition { _ -> case_0() }
     machine case_0() terminates? {
+        let w0: u64 in |numeric_policy|::Wrapping = 0 as + |numeric_policy|::Wrapping;
+        let w1: u64 in |numeric_policy|::Wrapping = 1 as + |numeric_policy|::Wrapping;
         let model: |tables|::Model = |tables|::Model { rows: [3 as + |numeric_policy|::Wrapping, 3 as + |numeric_policy|::Wrapping], columns: [2 as + |numeric_policy|::Wrapping, 2 as + |numeric_policy|::Wrapping, 2 as + |numeric_policy|::Wrapping],
-            observed: |tables|::Table { cells: [1, 1, 1, 1, 1, 1] }, zeros: [0, 0, 0, 0, 0, 0] };
-        let expected: |tables|::Inference = |tables|::Inference { status: 0, count: 7, partition: 1800, observed_weight: 720, score: 0, denominator: 432, probability_tail: 1800, association_tail: 1800, ties: 1 };
+            observed: |tables|::Table { cells: [w1, w1, w1, w1, w1, w1] }, zeros: [w0, w0, w0, w0, w0, w0] };
+        let expected: |tables|::Inference = |tables|::Inference { status: 0, count: 7 as + |numeric_policy|::Wrapping, partition: 1800 as + |numeric_policy|::Wrapping, observed_weight: 720 as + |numeric_policy|::Wrapping, score: 0 as + |numeric_policy|::Wrapping, denominator: 432 as + |numeric_policy|::Wrapping, probability_tail: 1800 as + |numeric_policy|::Wrapping, association_tail: 1800 as + |numeric_policy|::Wrapping, ties: 1 as + |numeric_policy|::Wrapping };
         transition snapshot(@model, @expected) {
             true -> case_1(),
             false -> failed()
         }
     }
     machine case_1() terminates? {
+        let w0: u64 in |numeric_policy|::Wrapping = 0 as + |numeric_policy|::Wrapping;
+        let w1: u64 in |numeric_policy|::Wrapping = 1 as + |numeric_policy|::Wrapping;
+        let w2: u64 in |numeric_policy|::Wrapping = 2 as + |numeric_policy|::Wrapping;
         let model: |tables|::Model = |tables|::Model { rows: [3 as + |numeric_policy|::Wrapping, 3 as + |numeric_policy|::Wrapping], columns: [2 as + |numeric_policy|::Wrapping, 2 as + |numeric_policy|::Wrapping, 2 as + |numeric_policy|::Wrapping],
-            observed: |tables|::Table { cells: [2, 1, 0, 0, 1, 2] }, zeros: [0, 0, 0, 0, 0, 0] };
-        let expected: |tables|::Inference = |tables|::Inference { status: 0, count: 7, partition: 1800, observed_weight: 180, score: 1728, denominator: 432, probability_tail: 1080, association_tail: 1080, ties: 6 };
+            observed: |tables|::Table { cells: [w2, w1, w0, w0, w1, w2] }, zeros: [w0, w0, w0, w0, w0, w0] };
+        let expected: |tables|::Inference = |tables|::Inference { status: 0, count: 7 as + |numeric_policy|::Wrapping, partition: 1800 as + |numeric_policy|::Wrapping, observed_weight: 180 as + |numeric_policy|::Wrapping, score: 1728 as + |numeric_policy|::Wrapping, denominator: 432 as + |numeric_policy|::Wrapping, probability_tail: 1080 as + |numeric_policy|::Wrapping, association_tail: 1080 as + |numeric_policy|::Wrapping, ties: 6 as + |numeric_policy|::Wrapping };
         transition snapshot(@model, @expected) {
             true -> case_2(),
             false -> failed()
         }
     }
     machine case_2() terminates? {
+        let w0: u64 in |numeric_policy|::Wrapping = 0 as + |numeric_policy|::Wrapping;
+        let w1: u64 in |numeric_policy|::Wrapping = 1 as + |numeric_policy|::Wrapping;
+        let w2: u64 in |numeric_policy|::Wrapping = 2 as + |numeric_policy|::Wrapping;
+        let w3: u64 in |numeric_policy|::Wrapping = 3 as + |numeric_policy|::Wrapping;
         let model: |tables|::Model = |tables|::Model { rows: [2 as + |numeric_policy|::Wrapping, 6 as + |numeric_policy|::Wrapping], columns: [1 as + |numeric_policy|::Wrapping, 2 as + |numeric_policy|::Wrapping, 5 as + |numeric_policy|::Wrapping],
-            observed: |tables|::Table { cells: [0, 0, 2, 1, 2, 3] }, zeros: [0, 0, 0, 0, 0, 0] };
-        let expected: |tables|::Inference = |tables|::Inference { status: 0, count: 5, partition: 4704, observed_weight: 1680, score: 1536, denominator: 960, probability_tail: 4704, association_tail: 3024, ties: 1 };
+            observed: |tables|::Table { cells: [w0, w0, w2, w1, w2, w3] }, zeros: [w0, w0, w0, w0, w0, w0] };
+        let expected: |tables|::Inference = |tables|::Inference { status: 0, count: 5 as + |numeric_policy|::Wrapping, partition: 4704 as + |numeric_policy|::Wrapping, observed_weight: 1680 as + |numeric_policy|::Wrapping, score: 1536 as + |numeric_policy|::Wrapping, denominator: 960 as + |numeric_policy|::Wrapping, probability_tail: 4704 as + |numeric_policy|::Wrapping, association_tail: 3024 as + |numeric_policy|::Wrapping, ties: 1 as + |numeric_policy|::Wrapping };
         transition snapshot(@model, @expected) {
             true -> case_3(),
             false -> failed()
         }
     }
     machine case_3() terminates? {
+        let w0: u64 in |numeric_policy|::Wrapping = 0 as + |numeric_policy|::Wrapping;
+        let w1: u64 in |numeric_policy|::Wrapping = 1 as + |numeric_policy|::Wrapping;
+        let w2: u64 in |numeric_policy|::Wrapping = 2 as + |numeric_policy|::Wrapping;
+        let w3: u64 in |numeric_policy|::Wrapping = 3 as + |numeric_policy|::Wrapping;
         let model: |tables|::Model = |tables|::Model { rows: [3 as + |numeric_policy|::Wrapping, 5 as + |numeric_policy|::Wrapping], columns: [3 as + |numeric_policy|::Wrapping, 3 as + |numeric_policy|::Wrapping, 2 as + |numeric_policy|::Wrapping],
-            observed: |tables|::Table { cells: [2, 0, 1, 1, 3, 1] }, zeros: [0, 0, 0, 0, 0, 0] };
-        let expected: |tables|::Inference = |tables|::Inference { status: 0, count: 9, partition: 31360, observed_weight: 3360, score: 6528, denominator: 2160, probability_tail: 11200, association_tail: 11200, ties: 2 };
+            observed: |tables|::Table { cells: [w2, w0, w1, w1, w3, w1] }, zeros: [w0, w0, w0, w0, w0, w0] };
+        let expected: |tables|::Inference = |tables|::Inference { status: 0, count: 9 as + |numeric_policy|::Wrapping, partition: 31360 as + |numeric_policy|::Wrapping, observed_weight: 3360 as + |numeric_policy|::Wrapping, score: 6528 as + |numeric_policy|::Wrapping, denominator: 2160 as + |numeric_policy|::Wrapping, probability_tail: 11200 as + |numeric_policy|::Wrapping, association_tail: 11200 as + |numeric_policy|::Wrapping, ties: 2 as + |numeric_policy|::Wrapping };
         transition snapshot(@model, @expected) {
             true -> case_4(),
             false -> failed()
         }
     }
     machine case_4() terminates? {
+        let w0: u64 in |numeric_policy|::Wrapping = 0 as + |numeric_policy|::Wrapping;
+        let w1: u64 in |numeric_policy|::Wrapping = 1 as + |numeric_policy|::Wrapping;
+        let w2: u64 in |numeric_policy|::Wrapping = 2 as + |numeric_policy|::Wrapping;
         let model: |tables|::Model = |tables|::Model { rows: [3 as + |numeric_policy|::Wrapping, 3 as + |numeric_policy|::Wrapping], columns: [2 as + |numeric_policy|::Wrapping, 2 as + |numeric_policy|::Wrapping, 2 as + |numeric_policy|::Wrapping],
-            observed: |tables|::Table { cells: [0, 1, 2, 2, 1, 0] }, zeros: [1, 0, 0, 0, 0, 0] };
-        let expected: |tables|::Inference = |tables|::Inference { status: 0, count: 2, partition: 360, observed_weight: 180, score: 1728, denominator: 432, probability_tail: 360, association_tail: 360, ties: 2 };
+            observed: |tables|::Table { cells: [w0, w1, w2, w2, w1, w0] }, zeros: [w1, w0, w0, w0, w0, w0] };
+        let expected: |tables|::Inference = |tables|::Inference { status: 0, count: 2 as + |numeric_policy|::Wrapping, partition: 360 as + |numeric_policy|::Wrapping, observed_weight: 180 as + |numeric_policy|::Wrapping, score: 1728 as + |numeric_policy|::Wrapping, denominator: 432 as + |numeric_policy|::Wrapping, probability_tail: 360 as + |numeric_policy|::Wrapping, association_tail: 360 as + |numeric_policy|::Wrapping, ties: 2 as + |numeric_policy|::Wrapping };
         transition snapshot(@model, @expected) {
             true -> case_5(),
             false -> failed()
         }
     }
     machine case_5() terminates? {
+        let w0: u64 in |numeric_policy|::Wrapping = 0 as + |numeric_policy|::Wrapping;
+        let w1: u64 in |numeric_policy|::Wrapping = 1 as + |numeric_policy|::Wrapping;
         let model: |tables|::Model = |tables|::Model { rows: [1 as + |numeric_policy|::Wrapping, 2 as + |numeric_policy|::Wrapping], columns: [1 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping],
-            observed: |tables|::Table { cells: [1, 0, 0, 0, 1, 1] }, zeros: [0, 1, 1, 1, 0, 0] };
-        let expected: |tables|::Inference = |tables|::Inference { status: 0, count: 1, partition: 6, observed_weight: 6, score: 18, denominator: 6, probability_tail: 6, association_tail: 6, ties: 1 };
+            observed: |tables|::Table { cells: [w1, w0, w0, w0, w1, w1] }, zeros: [w0, w1, w1, w1, w0, w0] };
+        let expected: |tables|::Inference = |tables|::Inference { status: 0, count: 1 as + |numeric_policy|::Wrapping, partition: 6 as + |numeric_policy|::Wrapping, observed_weight: 6 as + |numeric_policy|::Wrapping, score: 18 as + |numeric_policy|::Wrapping, denominator: 6 as + |numeric_policy|::Wrapping, probability_tail: 6 as + |numeric_policy|::Wrapping, association_tail: 6 as + |numeric_policy|::Wrapping, ties: 1 as + |numeric_policy|::Wrapping };
         transition snapshot(@model, @expected) {
             true -> case_6(),
             false -> failed()
         }
     }
     machine case_6() terminates? {
+        let w0: u64 in |numeric_policy|::Wrapping = 0 as + |numeric_policy|::Wrapping;
+        let w1: u64 in |numeric_policy|::Wrapping = 1 as + |numeric_policy|::Wrapping;
+        let w2: u64 in |numeric_policy|::Wrapping = 2 as + |numeric_policy|::Wrapping;
         let model: |tables|::Model = |tables|::Model { rows: [3 as + |numeric_policy|::Wrapping, 3 as + |numeric_policy|::Wrapping], columns: [2 as + |numeric_policy|::Wrapping, 2 as + |numeric_policy|::Wrapping, 2 as + |numeric_policy|::Wrapping],
-            observed: |tables|::Table { cells: [2, 1, 0, 0, 1, 2] }, zeros: [0, 0, 0, 0, 0, 0] };
-        let expected: |tables|::Inference = |tables|::Inference { status: 0, count: 7, partition: 1800, observed_weight: 180, score: 1728, denominator: 432, probability_tail: 1080, association_tail: 1080, ties: 6 };
+            observed: |tables|::Table { cells: [w2, w1, w0, w0, w1, w2] }, zeros: [w0, w0, w0, w0, w0, w0] };
+        let expected: |tables|::Inference = |tables|::Inference { status: 0, count: 7 as + |numeric_policy|::Wrapping, partition: 1800 as + |numeric_policy|::Wrapping, observed_weight: 180 as + |numeric_policy|::Wrapping, score: 1728 as + |numeric_policy|::Wrapping, denominator: 432 as + |numeric_policy|::Wrapping, probability_tail: 1080 as + |numeric_policy|::Wrapping, association_tail: 1080 as + |numeric_policy|::Wrapping, ties: 6 as + |numeric_policy|::Wrapping };
         transition snapshot(@model, @expected) {
             true -> passed(),
             false -> failed()

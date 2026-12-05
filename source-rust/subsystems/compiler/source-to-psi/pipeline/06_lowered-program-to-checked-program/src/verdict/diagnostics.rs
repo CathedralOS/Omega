@@ -649,6 +649,23 @@ pub(super) fn fall_back_or_defect(refused: Refusal) -> Checked<RouteVerdict> {
             exceeded: Vec::new(),
         }),
         // A language rule failed at the span recorded by the reader or checker.
+        (
+            RefusalReason::ExceededCeiling(axis),
+            terminal_check_tables::RefusalSite::Machine(machine, at),
+        ) => Ok(RouteVerdict::Rejected {
+            formations: Vec::new(),
+            violations: Vec::new(),
+            unproved: Vec::new(),
+            unestablished: Vec::new(),
+            conflicts: Vec::new(),
+            exceeded: vec![ExceededReach {
+                axis,
+                machine,
+                at,
+                site: refused.source_span.map(SourceOrigin::Authored),
+                statement: refused.detail,
+            }],
+        }),
         (RefusalReason::Violation, terminal_check_tables::RefusalSite::Machine(machine, _)) => {
             Ok(RouteVerdict::Rejected {
                 formations: Vec::new(),

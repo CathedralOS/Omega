@@ -92,7 +92,7 @@ pub(super) fn resume_inferred_frame<'a>(
         }
         Pending::ApplyFunction { function, argument } => {
             let head = weak_head_normalize(arena, context.signature(), inferred, budget)?;
-            let Term::Pi { domain, codomain } = arena.get(head) else {
+            let Term::Pi { domain, codomain } = *arena.node(head) else {
                 return Err(CoreError::NotAFunction {
                     function,
                     actual_type: head,
@@ -133,6 +133,11 @@ pub(super) fn resume_inferred_frame<'a>(
             argument_type,
         } => {
             let domain_sort = inferred_sort(arena, context, domain, inferred, budget)?;
+            if argument_type == domain {
+                return Ok(StepOutcome::Value(JudgmentValue::Inferred(substitute(
+                    arena, codomain, argument,
+                ))));
+            }
             let shared_type = arena.insert(Term::Sort(domain_sort));
             let query = comparison::Query::ordinary(argument_type, domain, shared_type);
             pending.push(Pending::Compared(Compared::Argument {
@@ -145,7 +150,7 @@ pub(super) fn resume_inferred_frame<'a>(
         }
         Pending::Projection { is_first, pair } => {
             let head = weak_head_normalize(arena, context.signature(), inferred, budget)?;
-            let Term::Sigma { domain, codomain } = arena.get(head) else {
+            let Term::Sigma { domain, codomain } = *arena.node(head) else {
                 return Err(CoreError::NotAPair {
                     pair,
                     actual_type: head,
@@ -169,7 +174,7 @@ pub(super) fn resume_inferred_frame<'a>(
                 ty,
                 left: fixed,
                 right: recorded,
-            } = arena.get(head)
+            } = *arena.node(head)
             else {
                 return Err(CoreError::NotAnIdentity {
                     proof,
@@ -218,7 +223,7 @@ pub(super) fn resume_inferred_frame<'a>(
             use_kind,
         } => {
             let head = weak_head_normalize(arena, context.signature(), inferred, budget)?;
-            let Term::Pi { domain, codomain } = arena.get(head) else {
+            let Term::Pi { domain, codomain } = *arena.node(head) else {
                 return Err(CoreError::NotAFunction {
                     function: motive,
                     actual_type: head,
@@ -258,7 +263,7 @@ pub(super) fn resume_inferred_frame<'a>(
             scrutinee,
         } => {
             let head = weak_head_normalize(arena, context.signature(), inferred, budget)?;
-            let Term::Box { ty: payload } = arena.get(head) else {
+            let Term::Box { ty: payload } = *arena.node(head) else {
                 return Err(CoreError::NotABox {
                     scrutinee,
                     actual_type: head,
@@ -281,7 +286,7 @@ pub(super) fn resume_inferred_frame<'a>(
             scrutinee,
         } => {
             let head = weak_head_normalize(arena, context.signature(), inferred, budget)?;
-            let Term::Squash { ty: carrier } = arena.get(head) else {
+            let Term::Squash { ty: carrier } = *arena.node(head) else {
                 return Err(CoreError::NotASquash {
                     scrutinee,
                     actual_type: head,
@@ -377,6 +382,13 @@ pub(super) fn resume_inferred_frame<'a>(
             codomain,
         } => {
             let domain_sort = inferred_sort(arena, context, expected_domain, inferred, budget)?;
+            if domain == expected_domain {
+                context.bindings.push(domain);
+                return Ok(StepOutcome::Next(Operation::Check {
+                    term: body,
+                    expected: codomain,
+                }));
+            }
             let shared_domain = arena.insert(Term::Sort(domain_sort));
             pending.push(Pending::CheckLambdaAnnotation {
                 domain,
@@ -398,8 +410,12 @@ pub(super) fn resume_inferred_frame<'a>(
         }
         Pending::CheckActual {
             expected,
-            shared_type,
+            expected_sort,
         } => {
+            if inferred == expected {
+                return Ok(StepOutcome::Value(JudgmentValue::Checked));
+            }
+            let shared_type = arena.insert(Term::Sort(expected_sort));
             let query = comparison::Query::ordinary(inferred, expected, shared_type);
             pending.push(Pending::Compared(Compared::Check {
                 expected,

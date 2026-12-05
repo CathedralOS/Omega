@@ -880,6 +880,7 @@ fn call(
     target_symbol: SymbolHandle,
 ) -> crate::source_state::expression::TableCallExpression {
     crate::source_state::expression::TableCallExpression {
+        authored_operator: None,
         runtime_call: None,
         authored_call_selection: None,
         authored_call_binding: None,

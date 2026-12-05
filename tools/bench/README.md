@@ -154,7 +154,7 @@ target/release/omega run --psi-work-budget 100000000 \
   - A repeated-stage report appends the instrumented build count to each `W` row after the existing counters. A row ending at the counters represents one instrumented build. The `measurements` field on an `S` row counts stage calls within one compiler invocation.
   - Any failing workload prints its stderr excerpt, records `FAIL` in `results.tsv`, and exits non-zero.
 - `diff </out/baseline.tsv> </out/candidate.tsv>`
-  - Compares two `# omega-bench-results/1` files stage-by-stage (`Δ wall%`, `Δ input%`, `Δ rate%`, `Δ RSS`) and classifies slowdowns as `MORE INPUT`, `SLOWER RATE`, or `MORE INPUT + SLOWER`, plus scaling-ratio regression checks.
+  - Compares two `# omega-bench-results/1` files stage-by-stage (`Δ wall%`, `Δ input%`, `Δ rate%`, `Δ RSS`) and shows whether a slower stage had more input or processed it at a slower rate. For a faster stage, `LESS INPUT`, `FASTER RATE`, or `LESS INPUT + FASTER RATE` distinguish the two effects. Input and rate deltas require the same named input unit in both files. The report also checks scaling ratios for regressions.
 - `runtime-list`: prints the frozen `runtime/v1` generated-code kernel roster.
 - `runtime [--only <kernel>] [--runs <1..15>] [--iters <N>] [--out </out/runtime.tsv>] [--skip-verify] [--skip-rust-lexer]`
   - Verifies exact byte-for-byte native/Psi agreement on small runtime-supplied inputs before timing (unless `--skip-verify`), so zero wrong-code can look fast.

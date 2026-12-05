@@ -52,8 +52,10 @@ machine emit_run(job: @mutable |model|::Job, layer: i32 in |numeric_policy|::Wra
     }
     machine move(job: @mutable |model|::Job, x: i32 in |numeric_policy|::Wrapping, y: i32 in |numeric_policy|::Wrapping, z: i32 in |numeric_policy|::Wrapping,
         end_x: i32 in |numeric_policy|::Wrapping, end_y: i32 in |numeric_policy|::Wrapping) {
-        let distance: i32 in |numeric_policy|::Wrapping = magnitude(x - job.previous_x)
-            + magnitude(y - job.previous_y) + magnitude(z - job.previous_z);
+        let dx: i32 in |numeric_policy|::Wrapping = magnitude(x - job.previous_x);
+        let dy: i32 in |numeric_policy|::Wrapping = magnitude(y - job.previous_y);
+        let dz: i32 in |numeric_policy|::Wrapping = magnitude(z - job.previous_z);
+        let distance: i32 in |numeric_policy|::Wrapping = dx + dy + dz;
         transition distance > 0 {
             true -> travel(job, x, y, z, end_x, end_y, distance),
             _ -> deposit(job, x, y, z, end_x, end_y)

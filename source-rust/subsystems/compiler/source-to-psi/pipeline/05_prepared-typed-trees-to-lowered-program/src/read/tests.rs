@@ -488,6 +488,7 @@ fn a_call_bound_to_no_declaration_is_refused_before_its_target_is_read() {
     let (typed, [served, _]) = unit_machines();
     let call = |target_symbol| {
         ExpressionNode::Call(TableCallExpression {
+            authored_operator: None,
             operational_acknowledgement: Default::default(),
             runtime_call: None,
             authored_call_selection: None,
@@ -551,6 +552,7 @@ fn a_call_bound_to_no_declaration_is_refused_before_its_target_is_read() {
             &typed,
             None,
             ExpressionNode::Call(TableCallExpression {
+                authored_operator: None,
                 runtime_call,
                 ..Default::default()
             }),
@@ -681,6 +683,7 @@ fn targetless_runtime_calls_keep_their_actual_authored_caller() {
             let handle = typed
                 .expression_table
                 .insert(ExpressionNode::Call(TableCallExpression {
+                    authored_operator: None,
                     runtime_call,
                     ..Default::default()
                 }));
@@ -1183,6 +1186,7 @@ fn old_retains_the_existing_scalar_or_storage_input_and_its_policy() {
         typed
             .expression_table
             .insert(ExpressionNode::Call(TableCallExpression {
+                authored_operator: None,
                 operational_acknowledgement: Default::default(),
                 runtime_call: None,
                 authored_call_selection: None,
@@ -2552,6 +2556,7 @@ fn a_comparison_of_embedded_integers_is_a_mathematical_proposition() {
         typed
             .expression_table
             .insert(ExpressionNode::Call(TableCallExpression {
+                authored_operator: None,
                 operational_acknowledgement: Default::default(),
                 runtime_call: None,
                 authored_call_selection: None,

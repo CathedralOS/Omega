@@ -3,8 +3,8 @@
 See [scientific validation](../README.md) for the current status of this sample’s Rust execution driver.
 
 This complete stdin application calculates PCA for 3–16 observations and 2–4
-features. `build.omg` explicitly binds the Linux x86-64, Windows x86-64 and macOS
-arm64 entries. Numerical qualification in this directory is on Linux x86-64.
+features. `build.omg` binds entries for Linux, Windows and macOS on x86-64 and
+arm64. The numerical results below were checked on Linux x86-64.
 
 Input is whitespace-separated ASCII: `mode observations features`, followed by
 exactly `observations * features` finite decimal measurements in row-major order.
@@ -47,41 +47,23 @@ checked against centered data times the actual emitted basis; reconstruction
 is checked in original measurement units. These checks run on captured
 numerical output, independently of exit parity.
 
-From the repository root, use the compiler from a recorded build:
+From the repository root, compile the native executable and run the same
+frozen inputs through Psi. Choose a fresh output directory for the Psi run.
 
 ```sh
-omega packages update --project samples/cli/scientific/principal_component_analysis --target linux_x86_64 < /dev/null
-omega --check samples/cli/scientific/principal_component_analysis/main.omg < /dev/null
-omega run samples/cli/scientific/principal_component_analysis/main.omg < samples/cli/scientific/principal_component_analysis/input.txt
+pca=samples/programs/scientific/principal_component_analysis
+omega --check --target linux_x86_64 "$pca/main.omg" < /dev/null
+omega --target linux_x86_64 --build-dir build/pca-native "$pca/build.omg" < /dev/null
+build/pca-native/omega-program < "$pca/input.txt"
+omega run --target linux_x86_64 --inputs "$pca/data" --outputs build/pca-psi "$pca/build.omg" < /dev/null
 ```
 
-Review normal package decisions before resuming any pending update. System source
-risk disclosures do not grant host access, and no validation script edits those
-gates. Use the platform-approved host command route when cloud filesystem UID
-mapping prevents Omega from establishing cache custody; retain the checks.
-
-The frozen cases cover both modes, translation, column permutation, rank
-deficiency, zero covariance, repeated eigenvalues, minimum/maximum dimensions and
-small/large measurement scales. Refusal streams cover malformed/nonfinite data,
-dimensions, byte/token limits and constants. The separate `controls/feature_bound`
-source must reject a fifth feature index with its authored diagnostic and never
-enter execution.
-
-The Terminal sponsor uses the public package preparation, compilation,
-publication and runtime APIs with the exact retained Terminal artifact and
-provisions of the produced native image. Its isolated ProcessExit delegation
-and finite input stream are explicit; no checked-tree interpreter or alternative
-application numerics exist. Link it to the exact successful CLI build artifacts:
-
-```sh
-mbx build --release -p omega --message-format=json > build/pca-build.jsonl
-# CASE_NAMES lists frozen case names, one per line.
-build/pca-terminal samples/cli/independent/principal_component_analysis CASE_NAMES build/pca-capture
-```
-
-Python 3 with NumPy is required for the numerical verifier. Python, rustc and
-mbx/Cargo are available on both supported development hosts; sponsor compilation
-requires the same toolchain as the CLI build. The example sponsor currently
-selects Linux x86-64 explicitly. Changing its target needs an actual host
-qualification; the declarations alone do not establish cross-host numerical
-acceptance.
+The [frozen oracle](validation/frozen.json) contains the independent NumPy SVD
+results and input hashes. Its 15 valid cases cover both modes, translation,
+column permutation, rank deficiency, zero covariance, repeated eigenvalues,
+minimum and maximum dimensions, and small and large scales. Another 19 inputs
+check malformed data, dimensions, byte and token limits, constant columns and
+numerical range errors. The [numerical verifier](https://github.com/CathedralOS/Omega/blob/63d9f24b24780f4b9868b39c718bd2ec5da194b5/samples/cli/scientific/principal_component_analysis/validation/verify.py)
+checks the reported basis and reconstruction against the frozen values.
+The [feature bound control](controls/feature_bound/main.omg) must reject index
+4 into a four-element array during source checking.

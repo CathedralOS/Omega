@@ -11,8 +11,7 @@ use crate::record::{
     PackageReviewPropositionApplication, PackageReviewPropositionBinder,
     PackageReviewPropositionBinderArgument, PackageReviewPropositionBinderArgumentKind,
     PackageReviewPropositionBinderKind, PackageReviewPropositionBinderValue,
-    PackageReviewPropositionEvidence, PackageReviewPropositionParameterApplication,
-    PackageReviewResultCaseIdentity,
+    PackageReviewPropositionParameterApplication, PackageReviewResultCaseIdentity,
 };
 
 pub(in crate::encoding::recovery) fn callable_contract(
@@ -29,11 +28,16 @@ pub(in crate::encoding::recovery) fn callable_contract(
             }),
         ),
     });
+    let binding = reader.option(|reader| reader.string())?;
+    if reader.option(|reader| reader.u32())?.is_some()
+        || (kind == PackageReviewContractKind::Requires && binding.is_some())
+    {
+        return Err(Error::RetiredVocabulary);
+    }
     Ok(PackageReviewCallableContract {
         kind,
         result_case,
-        binding: reader.option(|reader| reader.string())?,
-        evidence_lane_position: reader.option(|reader| reader.u32())?,
+        binding,
         fact: contract_fact(reader)?,
     })
 }
@@ -62,17 +66,18 @@ pub(in crate::encoding::recovery) fn contract_fact(
 pub(in crate::encoding::recovery) fn proposition_application(
     reader: &mut Reader<'_>,
 ) -> Result<PackageReviewPropositionApplication, Error> {
-    Ok(PackageReviewPropositionApplication {
+    let application = PackageReviewPropositionApplication {
         declaration: nominal(reader)?,
         binders: reader.sequence(3, proposition_binder)?,
         parameter_types: reader.sequence(8, type_identity)?,
         binder_arguments: reader.sequence(2, binder_argument)?,
         arguments: reader.sequence(1, expression)?,
-        evidence: super::tag!(reader => {
-            0 => PackageReviewPropositionEvidence::FactOnly,
-            1 => PackageReviewPropositionEvidence::Witness(evidence_interface(reader)?),
-        }),
-    })
+    };
+    super::tag!(reader => {
+        0 => (),
+        1 => return Err(Error::RetiredVocabulary),
+    });
+    Ok(application)
 }
 
 pub(in crate::encoding::recovery) fn binder_argument(
@@ -87,16 +92,7 @@ pub(in crate::encoding::recovery) fn binder_argument(
         0 => PackageReviewPropositionBinderValue::Type(type_identity(reader)?),
         1 => PackageReviewPropositionBinderValue::GenericBinder(reader.u32()?),
         2 => PackageReviewPropositionBinderValue::Integer(reader.string()?),
-        3 => PackageReviewPropositionBinderValue::EvidenceProjection {
-            source_kind: super::tag!(reader => {
-                0 => PackageReviewContractKind::Requires,
-                1 => PackageReviewContractKind::Ensures,
-            }),
-            source_lane_position: reader.u32()?,
-            declaring_trait: nominal(reader)?,
-            declaring_trait_arguments: reader.sequence(8, type_identity)?,
-            requirement: nominal(reader)?,
-        },
+        3 => return Err(Error::RetiredVocabulary),
         4 => PackageReviewPropositionBinderValue::Machine(nominal(reader)?),
     });
     Ok(PackageReviewPropositionBinderArgument { kind, value })
@@ -173,6 +169,48 @@ mod codec_tests {
             );
             previous = Some(bytes);
         }
+    }
+
+    #[test]
+    fn saved_witness_propositions_and_projection_lanes_are_retired() {
+        use crate::encoding::encode::{encode_contract_fact, encoder::Encoder};
+        use crate::record::{PackageReviewNominalIdentity, PackageReviewNominalOwner};
+        let fact = PackageReviewContractFact::Proposition(PackageReviewPropositionApplication {
+            declaration: PackageReviewNominalIdentity {
+                owner: PackageReviewNominalOwner::Package(
+                    semantic_vocabulary::PackageKeyIdentity::from_digest([7; 32]).unwrap(),
+                ),
+                path: "Predicate".into(),
+            },
+            binders: Vec::new(),
+            parameter_types: Vec::new(),
+            binder_arguments: Vec::new(),
+            arguments: Vec::new(),
+        });
+        let mut encoder = Encoder::bounded(4096);
+        encode_contract_fact(&mut encoder, &fact).unwrap();
+        let mut bytes = encoder.finish().unwrap();
+        let mut reader = Reader::new(&bytes, PackagePolicyRecoveryLimits::default()).unwrap();
+        assert_eq!(contract_fact(&mut reader).unwrap(), fact);
+        reader.finish().unwrap();
+        assert_eq!(bytes.last(), Some(&0));
+        *bytes.last_mut().unwrap() = 1;
+        let mut reader = Reader::new(&bytes, PackagePolicyRecoveryLimits::default()).unwrap();
+        assert_eq!(contract_fact(&mut reader), Err(Error::RetiredVocabulary));
+
+        // Machine argument kind followed by the retired evidence projection tag.
+        let mut reader = Reader::new(&[2, 3], PackagePolicyRecoveryLimits::default()).unwrap();
+        assert_eq!(binder_argument(&mut reader), Err(Error::RetiredVocabulary));
+        // Requires, absent selector, and a present witness lane at position zero.
+        let mut reader = Reader::new(
+            &[0, 0, 1, 0, 0, 0, 0],
+            PackagePolicyRecoveryLimits::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            callable_contract(&mut reader),
+            Err(Error::RetiredVocabulary)
+        );
     }
 
     #[test]
