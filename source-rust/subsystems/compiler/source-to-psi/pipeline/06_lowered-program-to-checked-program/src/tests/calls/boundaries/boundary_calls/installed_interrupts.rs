@@ -1505,3 +1505,328 @@ invokes Registrar
         "ordinary trait replacing boundary callback must refuse: {mismatched:?}"
     );
 }
+
+#[test]
+fn x86_static_interrupt_scope_propagates_work_interrupt_control_reach() {
+    use crate::RouteVerdict;
+    use crate::tests::build_purpose::symbol;
+    use terminal_psi::CheckedBoundaryExecution;
+
+    macro_rules! core {
+        ($file:literal) => {
+            (
+                $file,
+                "",
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../../../../source/library/core/",
+                    $file
+                )),
+            )
+        };
+    }
+    let core = [
+        core!("access/access.omg"),
+        core!("algebra.omg"),
+        core!("assembly.omg"),
+        core!("assembly_model.omg"),
+        core!("content.omg"),
+        core!("conversion.omg"),
+        core!("device.omg"),
+        core!("extent.omg"),
+        core!("interrupt.omg"),
+        core!("layout.omg"),
+        core!("nat.omg"),
+        core!("never.omg"),
+        core!("option.omg"),
+        core!("reflect/reflect.omg"),
+        core!("representation.omg"),
+        core!("run.omg"),
+        core!("static_interrupt.omg"),
+    ];
+
+    let make_source = |work_reach: &str, work_body: &str, caller_reach: &str| {
+        format!(
+            r#"use {{omega}}/language/core/assembly.omg;
+use {{omega}}/language/core/interrupt.omg;
+use {{omega}}/language/core/layout.omg;
+use {{omega}}/language/core/never.omg;
+use {{omega}}/language/core/static_interrupt.omg;
+use {{omega}}/language/core/reflect/reflect.omg as reflect;
+
+public data InterruptContext {{ value: u64; }}
+public boundary trait FatalVector {{
+    machine enter(context: @InterruptContext) reaches none crashes? Abort ensures false;
+}}
+public boundary trait TimerVector {{
+    machine enter(
+        acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
+    )
+    reaches |assembly|::MachineControl + |assembly|::PortIo
+    crashes? Trap;
+}}
+FatalHandler satisfies FatalVector {{
+    machine enter(context: @InterruptContext) reaches none crashes? Abort ensures false {{
+        crash Abort;
+    }}
+}}
+TimerHandler satisfies TimerVector {{
+    machine enter(
+        acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
+    )
+    reaches |assembly|::MachineControl + |assembly|::PortIo
+    crashes? Trap
+    {{
+        |static_interrupt|::complete_installed_interrupt::<Ack::complete>(acknowledgement);
+    }}
+}}
+Ack satisfies |interrupt|::InterruptAcknowledgementCompletion {{
+    machine complete(
+        acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
+    )
+    reaches |assembly|::PortIo
+    {{
+        asm {{ out 0x20, 0x20 }}
+    }}
+}}
+public data InterruptTable {{ value: u64; }}
+TableLayout satisfies |layout|::FixedLayout<InterruptTable> {{
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
+    reaches none
+    {{
+        mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry {{ key: schema.fields[0].key, representation: |layout|::FieldPlan::At {{ offset: 0 }} }};
+        let base: |layout|::LayoutPlan = |layout|::LayoutPlan {{
+            entries: entries, entry_count: 1, size_fixed: 16, size_is_dynamic: false, align: 8
+        }};
+        |layout|::layout_plan_place_private::<TimerSlot>(base, 8)
+    }}
+}}
+TimerSlot satisfies |layout|::PrivateCallbackSlot<InterruptTable, TableLayout, |reflect|::callable(TimerVector::enter)> {{}}
+public machine valid_table(accepted: bool, table: @InterruptTable) -> bool reaches none {{
+    !accepted || table.value == 1u64
+}}
+Validator satisfies |static_interrupt|::StaticInterruptTableValidation<InterruptTable, valid_table> {{
+    machine validate(table: @InterruptTable) -> bool reaches none ensures valid_table(result, table) {{
+        transition table.value == 1u64 {{
+            true -> true,
+            false -> false
+        }}
+    }}
+}}
+machine loop_forever() -> |never|::Never {work_reach} crashes? Trap terminates? {{
+    {work_body}
+    loop_forever()
+}}
+Work satisfies |static_interrupt|::StaticInterruptWork<InterruptContext> {{
+    machine run(context: @InterruptContext) -> |never|::Never
+    {work_reach}
+    crashes? Trap
+    terminates?
+    {{
+        loop_forever()
+    }}
+}}
+public boundary trait Registrar {{
+    machine install<
+        const Fatal: FatalVector::enter,
+        const Timer: TimerVector::enter
+    >(
+        table: @mutable InterruptTable,
+        gdt: @mutable [u64; 2],
+        task_state: @[u8; 104],
+        stacks: @mutable [|static_interrupt|::StaticInterruptStack],
+        arrivals: @[|static_interrupt|::StaticInterruptArrival],
+        context: @InterruptContext
+    ) -> bool
+    {caller_reach}
+    invokes |static_interrupt|::StaticInterruptTableValidation<InterruptTable, valid_table>
+    invokes |static_interrupt|::StaticInterruptWork<InterruptContext>
+    crashes? Trap
+    terminates?
+    ensures result == false;
+}}
+public CheckedRegistrar satisfies Registrar {{
+    machine install<
+        const Fatal: FatalVector::enter,
+        const Timer: TimerVector::enter
+    >(
+        table: @mutable InterruptTable,
+        gdt: @mutable [u64; 2],
+        task_state: @[u8; 104],
+        stacks: @mutable [|static_interrupt|::StaticInterruptStack],
+        arrivals: @[|static_interrupt|::StaticInterruptArrival],
+        context: @InterruptContext
+    ) -> bool
+    {caller_reach}
+    invokes |static_interrupt|::StaticInterruptTableValidation<InterruptTable, valid_table>
+    invokes |static_interrupt|::StaticInterruptWork<InterruptContext>
+    crashes? Trap
+    terminates?
+    ensures result == false
+    {{
+        |static_interrupt|::X86StaticInterruptScope::run::<
+            Registrar::install<Fatal, Timer>,
+            TimerSlot,
+            InterruptTable,
+            InterruptContext,
+            valid_table,
+            Validator::validate,
+            Work::run,
+            Ack::complete,
+            2
+        >(table, gdt, task_state, stacks, arrivals, context)
+    }}
+}}
+machine main(
+    table: @mutable InterruptTable,
+    gdt: @mutable [u64; 2],
+    task_state: @[u8; 104],
+    stacks: @mutable [|static_interrupt|::StaticInterruptStack],
+    arrivals: @[|static_interrupt|::StaticInterruptArrival],
+    context: @InterruptContext
+) -> bool
+{caller_reach} + Registrar
+invokes Registrar
+invokes |static_interrupt|::StaticInterruptTableValidation<InterruptTable, valid_table>
+invokes |static_interrupt|::StaticInterruptWork<InterruptContext>
+crashes? Trap
+terminates?
+{{
+    Registrar::install::<FatalHandler::enter, TimerHandler::enter>(
+        table, gdt, task_state, stacks, arrivals, context
+    )
+}}
+"#
+        )
+    };
+
+    let lower_and_judge = |text: &str| {
+        let program = frontier_with_core(text, "", DependencyScope::Product, &core);
+        let slot = program
+            .traits
+            .iter()
+            .find(|(_, t)| program.symbols.name(t.symbol) == "Registrar")
+            .unwrap()
+            .1
+            .symbol;
+        let provider = program
+            .conformances
+            .iter()
+            .find(|(_, c)| program.symbols.name(c.symbol) == "CheckedRegistrar")
+            .unwrap()
+            .1
+            .symbol;
+        let prepared = crate::preparation::prepare_typed_trees(
+            program,
+            &[],
+            &[crate::preparation::SelectedDeclaration::Provider(
+                crate::preparation::SelectedProvider {
+                    declaration: provider,
+                    application: None,
+                },
+            )],
+        )
+        .expect("fixture must prepare");
+        let entry = symbol(prepared.trees(), "main");
+        let lowered = crate::lowering::prepare_compilation(
+            &prepared,
+            crate::lowering::Compilation {
+                calling: None,
+                providers: None,
+                declaration_metadata: &[],
+                entries: &[entry],
+                subjects: &[],
+                purpose: DependencyScope::Product,
+                selected: &[],
+                bindings: &[],
+                supplies: &[crate::lowering::Supply { slot, provider }],
+            },
+            terminal_codec::TerminalPublication::Portable,
+        )
+        .expect("fixture must lower");
+        crate::judge_compilation(lowered.program)
+    };
+
+    let canonical_ic = terminal_psi::core_marker_service_application("InterruptControl");
+    let installer_has_ic =
+        |verdicts: &[Result<RouteVerdict, crate::CompilationRefusal>]| -> Option<bool> {
+            for verdict in verdicts {
+                let Ok(RouteVerdict::Accepted(accepted)) = verdict else {
+                    continue;
+                };
+                let module = &accepted.elaboration().module;
+                let Some(installer) = module.interfaces.boundary_machines.iter().find(|b| {
+                    b.declaration.as_ref().is_some_and(|d| {
+                        d.execution == CheckedBoundaryExecution::StaticInterruptInstall
+                    })
+                }) else {
+                    continue;
+                };
+                let ic_id = module
+                    .interfaces
+                    .services
+                    .iter()
+                    .find(|svc| module.identities.text(svc.identity) == Some(canonical_ic.as_str()))
+                    .map(|svc| svc.id);
+                return Some(
+                    ic_id.is_some_and(|id| installer.published_service_ceiling.contains(&id)),
+                );
+            }
+            None
+        };
+
+    // Positive 1: Work reaches InterruptControl -> propagated onto X86StaticInterruptScope::run.
+    let unmasking = make_source(
+        "reaches |assembly|::MachineControl + |assembly|::PortIo + |assembly|::InterruptControl",
+        "asm { sti; hlt }",
+        "reaches |assembly|::MachineControl + |assembly|::PortIo + |assembly|::InterruptControl",
+    );
+    let unmasking_verdicts = lower_and_judge(&unmasking);
+    assert!(
+        unmasking_verdicts
+            .iter()
+            .all(|v| matches!(v, Ok(RouteVerdict::Accepted(_)))),
+        "unmasking Work with InterruptControl authority must accept: {unmasking_verdicts:?}"
+    );
+    assert_eq!(
+        installer_has_ic(&unmasking_verdicts),
+        Some(true),
+        "X86StaticInterruptScope::run must receive propagated InterruptControl from Work"
+    );
+
+    // Positive 2: Masked Work adds no InterruptControl requirement to X86StaticInterruptScope::run.
+    let masked = make_source(
+        "reaches |assembly|::MachineControl + |assembly|::PortIo",
+        "asm { hlt }",
+        "reaches |assembly|::MachineControl + |assembly|::PortIo",
+    );
+    let masked_verdicts = lower_and_judge(&masked);
+    assert!(
+        masked_verdicts
+            .iter()
+            .all(|v| matches!(v, Ok(RouteVerdict::Accepted(_)))),
+        "masked Work without InterruptControl must accept: {masked_verdicts:?}"
+    );
+    assert_eq!(
+        installer_has_ic(&masked_verdicts),
+        Some(false),
+        "masked Work must not add InterruptControl to X86StaticInterruptScope::run"
+    );
+
+    // Negative twin: unmasking Work called from an installer lacking InterruptControl
+    // must be rejected by Stage 06 reach ceiling checks.
+    let missing_caller_ic = make_source(
+        "reaches |assembly|::MachineControl + |assembly|::PortIo + |assembly|::InterruptControl",
+        "asm { sti; hlt }",
+        "reaches |assembly|::MachineControl + |assembly|::PortIo",
+    );
+    let missing_verdicts = lower_and_judge(&missing_caller_ic);
+    assert!(
+        missing_verdicts.iter().any(|v| matches!(
+            v,
+            Ok(RouteVerdict::Rejected { exceeded, .. }) if !exceeded.is_empty()
+        )),
+        "caller omitting InterruptControl when Work enables interrupts must reject: {missing_verdicts:?}"
+    );
+}
