@@ -164,7 +164,13 @@ fn load_reuse_matches_identical_read_and_rejects_mismatched_place_or_offset() {
         sequence_index: None,
     };
     assert_eq!(
-        load_reuse_source(&load_inst, &same, &function, &environment),
+        load_reuse_source(
+            &load_inst,
+            &function.memory_accesses[0],
+            &same,
+            &function,
+            &environment
+        ),
         Some(first_load_vreg)
     );
 
@@ -175,7 +181,13 @@ fn load_reuse_matches_identical_read_and_rejects_mismatched_place_or_offset() {
         sequence_index: None,
     };
     assert_eq!(
-        load_reuse_source(&load_inst, &wrong_offset, &function, &environment),
+        load_reuse_source(
+            &load_inst,
+            &function.memory_accesses[0],
+            &wrong_offset,
+            &function,
+            &environment
+        ),
         None
     );
 
@@ -186,7 +198,13 @@ fn load_reuse_matches_identical_read_and_rejects_mismatched_place_or_offset() {
         sequence_index: None,
     };
     assert_eq!(
-        load_reuse_source(&load_inst, &wrong_place, &function, &environment),
+        load_reuse_source(
+            &load_inst,
+            &function.memory_accesses[0],
+            &wrong_place,
+            &function,
+            &environment
+        ),
         None
     );
 }
