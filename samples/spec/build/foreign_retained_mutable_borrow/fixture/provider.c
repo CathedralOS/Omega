@@ -16,6 +16,10 @@ static struct slot *lookup(uint64_t token, enum state state) {
     if (slot->state != state || generation != (token >> 2)) invalid();
     return slot;
 }
+/* The writer accepts the caller's initialized buffer as a content root. */
+RETENTION_EXPORT void mutretain_adopt(uint64_t *root) {
+    if (root == NULL) invalid();
+}
 RETENTION_EXPORT uint64_t mutretain_acquire(void) {
     for (size_t i = 0; i < 2; i++) {
         struct slot *slot = &slots[i];
@@ -99,6 +103,8 @@ int main(int argc, char **argv) {
     uint64_t a = mutretain_acquire(), b = mutretain_acquire();
     assert(a != b);
     uint64_t x = 37, y = 91, observed = 0;
+    mutretain_adopt(&x);
+    assert(x == 37);
     assert(mutretain_same(&x, &x) == 0 && mutretain_same(&x, &y) == 1);
     uint64_t first = mutretain_register(a, &x), second = mutretain_register(b, &y);
     assert(mutretain_complete(first, &observed) == a && observed == 73);

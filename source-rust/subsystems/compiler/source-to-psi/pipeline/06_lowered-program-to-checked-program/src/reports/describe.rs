@@ -885,26 +885,6 @@ pub(crate) fn named_path(
     )
 }
 
-pub(crate) fn named_projection(
-    module: &TerminalModule,
-    ty: semantic_vocabulary::StructuralTypeId,
-    root_name: &str,
-    projection: terminal_psi::OperationProjection<'_>,
-) -> Option<String> {
-    let types = module.types.structural_types.iter();
-    let path = if let Some(field) = projection.field {
-        let (mut path, field) =
-            terminal_semantics::static_field_projection(types, ty, projection.path, field)?;
-        path.push(semantic_vocabulary::CanonicalStructuralPathSegment::Field(
-            field.id,
-        ));
-        path
-    } else {
-        terminal_semantics::canonical_static_projection(types, ty, projection.path)?.0
-    };
-    Some(named_path(module, ty, root_name, path))
-}
-
 /// Formats an order counterexample using parameter and local names when available.
 pub(crate) fn counterexample(
     elaboration: &Elaboration,

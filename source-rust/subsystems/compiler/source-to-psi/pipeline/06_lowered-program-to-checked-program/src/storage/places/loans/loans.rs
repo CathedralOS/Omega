@@ -148,6 +148,14 @@ impl LoanOccurrences {
 
 pub use terminal_check_tables::LoanConflict;
 
+/// A retained loan has one known holder at the conflicting operation. An
+/// address with a dynamic path may have no printable static field location.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RetainedAccess {
+    pub(crate) holder: DescriptorLocation,
+    pub(crate) target: Option<DescriptorLocation>,
+}
+
 /// A loan that may not be formed: its row, optional call invocation and
 /// argument position. A persistent reference has its own formation operation
 /// and no fabricated invocation. `with` names an earlier conflicting position.
@@ -158,8 +166,7 @@ pub struct ConflictingLoan {
     pub position: usize,
     pub with: Option<usize>,
     pub earlier_loan: Option<ObligationId>,
-    /// The one stored location still carrying the loan when this operation changed its backing.
-    pub(crate) borrow_holder: Option<DescriptorLocation>,
+    pub(crate) retained_access: Option<RetainedAccess>,
     pub conflict: LoanConflict,
     pub at: Construct,
 }
@@ -887,13 +894,13 @@ impl<'a> super::Storage<'a> {
                     }
                 }
             }
-            let mut borrow_holder = None;
+            let mut retained_access = None;
             let mut site = Construct::Obligation(loan.obligation);
             if found.is_none()
-                && let Some((at, conflict, holder)) = used
+                && let Some((at, conflict, access)) = used
             {
                 site = at;
-                borrow_holder = holder;
+                retained_access = access;
                 found = Some((None, conflict));
             }
             let verdict = match found {
@@ -905,7 +912,7 @@ impl<'a> super::Storage<'a> {
                         position: loan.position,
                         with,
                         earlier_loan,
-                        borrow_holder,
+                        retained_access,
                         conflict,
                         at: site,
                     });
