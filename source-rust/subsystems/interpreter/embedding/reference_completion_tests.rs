@@ -2836,17 +2836,21 @@ fn repeated_zeroed_primitive_and_atomic_cells_keep_their_backing() {
     }
 }
 
-#[test]
-fn mutable_host_borrow_preserves_only_the_promised_original_membership() {
-    use crate::TerminalStructuralValue;
-    use semantic_vocabulary::{ContentPlaceVersion, DomainSemanticId, StructuralDomainId};
+fn qualification_borrow_fixture(
+    collections: Vec<StructuralTypeDeclaration>,
+) -> (
+    TerminalExecution<'static>,
+    StructuralParameterDeclaration,
+    semantic_vocabulary::StructuralDomainId,
+) {
+    use semantic_vocabulary::{DomainSemanticId, StructuralDomainId};
 
     let carrier = ty(1, StructuralTypeShape::PrimitiveScalar(scalar()));
     let domain = StructuralDomainId::new(1).unwrap();
     let parameter = StructuralParameterDeclaration {
         place: PlaceId::new(1).unwrap(),
         position: 0,
-        structural_type: carrier.id,
+        structural_type: collections.last().unwrap_or(&carrier).id,
         multiplicity: StructuralMultiplicity::Unrestricted,
         access: StructuralAccess::MutableBorrow,
         qualifications: Vec::new(),
@@ -2873,9 +2877,18 @@ fn mutable_host_borrow_preserves_only_the_promised_original_membership() {
         establishment_routes: None,
     });
     types.structural_types.push(carrier);
+    types.structural_types.extend(collections);
     let execution =
         TerminalExecution::start_with_program(program, &[], Default::default(), None, None)
             .unwrap();
+    (execution, parameter, domain)
+}
+
+#[test]
+fn mutable_host_borrow_preserves_only_the_promised_original_membership() {
+    use crate::TerminalStructuralValue;
+    use semantic_vocabulary::ContentPlaceVersion;
+    let (execution, parameter, domain) = qualification_borrow_fixture(vec![]);
     let original = TerminalStructuralValue::minted(1, parameter.structural_type, vec![domain]);
     let sibling = TerminalStructuralValue::minted(2, parameter.structural_type, vec![domain]);
     let fresh = TerminalStructuralValue::minted(1, parameter.structural_type, Vec::new());
@@ -2926,4 +2939,53 @@ fn mutable_host_borrow_preserves_only_the_promised_original_membership() {
             .capture_normal_qualifications(&fresh, &parameter, &boundary, 0)
             .is_err()
     );
+}
+
+#[test]
+fn array_borrow_checks_each_declared_element_on_its_original_storage() {
+    use crate::TerminalStructuralValue;
+    use StructuralPathSegment::{AllElements, FixedIndex};
+    let array = |id, element, length: u64| {
+        ty(
+            id,
+            StructuralTypeShape::FixedArray {
+                element: StructuralTypeId::new(element).unwrap(),
+                length: length.into(),
+            },
+        )
+    };
+    let (execution, mut parameter, domain) =
+        qualification_borrow_fixture(vec![array(2, 1, 2), array(3, 2, 2)]);
+    let qualification = |path| StructuralPathQualification { path, domain };
+    let all = qualification(vec![AllElements, AllElements]);
+    parameter.projected_qualifications.push(all.clone());
+    let mut owner = TerminalStructuralValue::minted(1, parameter.structural_type, vec![]);
+    owner.projected_qualifications = [0, 1]
+        .into_iter()
+        .flat_map(|outer| {
+            [0, 1].map(|inner| qualification(vec![FixedIndex(outer), FixedIndex(inner)]))
+        })
+        .collect();
+    let boundary = idle_boundary();
+    let capture = |value: &TerminalStructuralValue, formal: &StructuralParameterDeclaration| {
+        execution.capture_normal_qualifications(value, formal, &boundary, 0)
+    };
+    let covers = |value, capture: &[_]| {
+        execution
+            .normal_qualifications_cover(value, &[], std::slice::from_ref(&all), capture)
+            .unwrap()
+    };
+    let captured = capture(&owner, &parameter).unwrap();
+    assert!(covers(&owner, &captured));
+    let mut sibling = owner.clone();
+    sibling.opaque_identity += 1;
+    assert!(!covers(&sibling, &captured));
+    let mut partial = owner.clone();
+    partial.projected_qualifications.pop();
+    assert!(capture(&partial, &parameter).is_err());
+    parameter.projected_qualifications = vec![qualification(vec![FixedIndex(0), AllElements])];
+    assert!(!covers(&owner, &capture(&owner, &parameter).unwrap()));
+    parameter.additional_input_qualifications =
+        std::mem::take(&mut parameter.projected_qualifications);
+    assert!(capture(&owner, &parameter).unwrap().is_empty());
 }

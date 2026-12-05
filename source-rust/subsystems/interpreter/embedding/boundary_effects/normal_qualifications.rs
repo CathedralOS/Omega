@@ -12,7 +12,19 @@ pub(crate) struct CapturedNormalQualification {
     domain: StructuralDomainId,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+impl CapturedNormalQualification {
+    fn key(
+        &self,
+    ) -> (
+        StructuralDomainId,
+        StructuralTypeId,
+        &CapturedQualificationSubject,
+    ) {
+        (self.domain, self.carrier, &self.subject)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum CapturedQualificationSubject {
     Active(StructuralRuntimePlace),
     Inactive {
@@ -85,33 +97,19 @@ impl TerminalExecution<'_> {
             {
                 return Err(malformed());
             }
-            if self.normal_qualification_is_intrinsic(owner, path, domain) {
-                return Ok(());
-            }
-            let subject = self.normal_qualification_subject(owner, path)?;
-            if let NormalQualificationSubject::Active(value) = &subject {
-                if value.structural_type != carrier {
-                    return Err(malformed());
+            self.every_qualification_path(owner, path, domain, &mut |exact| {
+                if let Some(row) = self.existing_normal_qualification(
+                    owner,
+                    exact,
+                    domain,
+                    carrier,
+                    required_on_entry,
+                )? {
+                    captured.push(row);
                 }
-                if !value.qualifications.contains(&domain) {
-                    // A normal-return guarantee may establish a new membership.
-                    // Only an existing membership can cover storage lent to the host.
-                    return if required_on_entry {
-                        Err(TerminalInterpretError::UnsupportedSemanticVariant(
-                            "normal host preservation lacks the exact original input membership",
-                        ))
-                    } else {
-                        Ok(())
-                    };
-                }
-            }
-            captured.push(CapturedNormalQualification {
-                path: path.to_vec(),
-                subject: subject.captured(),
-                carrier,
-                domain,
-            });
-            Ok(())
+                Ok(true)
+            })
+            .map(|_| ())
         };
         for guarantee in &boundary.normal_qualifications {
             if guarantee.argument_index as usize == argument_index {
@@ -119,6 +117,11 @@ impl TerminalExecution<'_> {
             }
         }
         if parameter.access == StructuralAccess::MutableBorrow {
+            // The borrowed type declares these descendant memberships on entry and
+            // handback. Extra input qualifications have no such guarantee.
+            for row in &parameter.projected_qualifications {
+                capture(&row.path, row.domain, true)?;
+            }
             for membership in &boundary.membership_ensures {
                 if let terminal_psi::RuntimeDomainMembership::Structural {
                     root,
@@ -138,7 +141,41 @@ impl TerminalExecution<'_> {
                 }
             }
         }
+        captured.sort_unstable_by(|left, right| left.key().cmp(&right.key()));
         Ok(captured)
+    }
+
+    fn existing_normal_qualification(
+        &self,
+        owner: &TerminalStructuralValue,
+        path: &[StructuralPathSegment],
+        domain: StructuralDomainId,
+        carrier: StructuralTypeId,
+        required_on_entry: bool,
+    ) -> Result<Option<CapturedNormalQualification>, TerminalInterpretError> {
+        let subject = self.normal_qualification_subject(owner, path)?;
+        if let NormalQualificationSubject::Active(value) = &subject {
+            if value.structural_type != carrier {
+                return Err(malformed());
+            }
+            if !value.qualifications.contains(&domain) {
+                // A normal-return guarantee may establish a new membership.
+                // Only an existing membership can cover storage lent to the host.
+                return if required_on_entry {
+                    Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                        "normal host preservation lacks the exact original input membership",
+                    ))
+                } else {
+                    Ok(None)
+                };
+            }
+        }
+        Ok(Some(CapturedNormalQualification {
+            path: path.to_vec(),
+            subject: subject.captured(),
+            carrier,
+            domain,
+        }))
     }
 
     pub(crate) fn normal_qualification_is_covered(
@@ -148,20 +185,68 @@ impl TerminalExecution<'_> {
         domain: StructuralDomainId,
         captured: &[CapturedNormalQualification],
     ) -> Result<bool, TerminalInterpretError> {
+        self.every_qualification_path(value, path, domain, &mut |path| {
+            let subject = self.normal_qualification_subject(value, path)?;
+            let carrier = terminal_semantics::qualification_path_carrier(
+                self.structural_types(),
+                value.structural_type,
+                path,
+            )
+            .ok_or(malformed())?;
+            let subject = subject.captured();
+            Ok(captured
+                .binary_search_by(|row| row.key().cmp(&(domain, carrier, &subject)))
+                .is_ok())
+        })
+    }
+
+    fn every_qualification_path(
+        &self,
+        value: &TerminalStructuralValue,
+        path: &[StructuralPathSegment],
+        domain: StructuralDomainId,
+        visit: &mut impl FnMut(&[StructuralPathSegment]) -> Result<bool, TerminalInterpretError>,
+    ) -> Result<bool, TerminalInterpretError> {
         if self.normal_qualification_is_intrinsic(value, path, domain) {
             return Ok(true);
         }
-        let subject = self.normal_qualification_subject(value, path)?;
+        let Some(position) = path
+            .iter()
+            .position(|step| *step == StructuralPathSegment::AllElements)
+        else {
+            return visit(path);
+        };
+        let NormalQualificationSubject::Active(collection) =
+            self.normal_qualification_subject(value, &path[..position])?
+        else {
+            // The inactive case guards the entire suffix, including this collection.
+            return visit(path);
+        };
         let carrier = terminal_semantics::qualification_path_carrier(
             self.structural_types(),
             value.structural_type,
-            path,
+            &path[..position],
         )
         .ok_or(malformed())?;
-        let subject = subject.captured();
-        Ok(captured
-            .iter()
-            .any(|row| row.domain == domain && row.carrier == carrier && row.subject == subject))
+        let length = match self.structural_declaration(carrier)?.shape {
+            terminal_psi::StructuralTypeShape::FixedArray {
+                length: terminal_psi::ArrayExtent::Literal(length),
+                ..
+            } => length,
+            terminal_psi::StructuralTypeShape::ElementView { .. } => {
+                u64::try_from(self.element_view_at_resolved_home(&collection)?.len())
+                    .map_err(|_| malformed())?
+            }
+            _ => return Err(malformed()),
+        };
+        let mut exact = path.to_vec();
+        for index in 0..length {
+            exact[position] = StructuralPathSegment::FixedIndex(index);
+            if !self.every_qualification_path(value, &exact, domain, visit)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     pub(crate) fn validate_normal_case_preservation(
