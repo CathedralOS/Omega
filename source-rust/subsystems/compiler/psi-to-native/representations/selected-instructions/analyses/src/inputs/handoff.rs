@@ -2,9 +2,11 @@
 //! Allocation computes legality when absent or when required register availability differs.
 use crate::{
     AllocatorAvailabilityRequirement, OptimizedAllocationLegalityCustodyError,
-    SelectedOptimizationInput, StagedOptimizedAllocationLegality, StagedOptimizedLiveRanges,
-    StagedOptimizedLiveness, ValidatedAllocationLegality, ValidatedAllocatorAvailability,
-    ValidatedLiveRanges, ValidatedLiveness, stage_optimized_allocation_legality,
+    PreparedAllocationLegality, SelectedOptimizationInput, StagedOptimizedAllocationLegality,
+    StagedOptimizedLiveRanges, StagedOptimizedLiveness, ValidatedAllocationLegality,
+    ValidatedAllocatorAvailability, ValidatedLiveRanges, ValidatedLiveness,
+    legality::stage_optimized_allocation_legality_for_recovery,
+    stage_optimized_allocation_legality,
 };
 use selected_analysis_facts::{
     AllocationLegalityFacts, LiveRangeFacts, LivenessFacts, SelectedFacts, SelectedFactsParts,
@@ -46,12 +48,14 @@ pub fn publish_legality(legality: StagedOptimizedAllocationLegality) -> Selected
     parts
 }
 
-/// Allocation chooses the availability policy. Reuse issued legality only when
-/// it names that policy; otherwise derive it from the issued live ranges.
-pub fn prepare_allocation_legality(
+fn decompose_facts(
     facts: SelectedFacts,
     required: Option<AllocatorAvailabilityRequirement>,
-) -> Result<StagedOptimizedAllocationLegality, OptimizedAllocationLegalityCustodyError> {
+) -> (
+    StagedOptimizedLiveRanges,
+    Option<AllocationLegalityFacts>,
+    AllocatorAvailabilityRequirement,
+) {
     let parts = facts.into_parts();
     let selected = SelectedOptimizationInput {
         program: parts.selected,
@@ -78,7 +82,17 @@ pub fn prepare_allocation_legality(
     );
     let required =
         required.unwrap_or(AllocatorAvailabilityRequirement::AllEnvironmentAllocatableViews);
-    match parts.legality {
+    (ranges, parts.legality, required)
+}
+
+/// Allocation chooses the availability policy. Reuse issued legality only when
+/// it names that policy; otherwise derive it from the issued live ranges.
+pub fn prepare_allocation_legality(
+    facts: SelectedFacts,
+    required: Option<AllocatorAvailabilityRequirement>,
+) -> Result<StagedOptimizedAllocationLegality, OptimizedAllocationLegalityCustodyError> {
+    let (ranges, legality, required) = decompose_facts(facts, required);
+    match legality {
         None => stage_optimized_allocation_legality(ranges, required),
         Some(legality) => StagedOptimizedAllocationLegality::from_published(
             ranges,
@@ -93,5 +107,31 @@ pub fn prepare_allocation_legality(
             },
         )
         .for_availability(required),
+    }
+}
+
+/// Like [`prepare_allocation_legality`], but returns live ranges and allocator
+/// availability when allocation legality fails only because a live range has
+/// `NoCandidateViews`, allowing Stage 07 runtime recovery to spill or split it.
+pub fn prepare_allocation_legality_for_recovery(
+    facts: SelectedFacts,
+    required: Option<AllocatorAvailabilityRequirement>,
+) -> Result<PreparedAllocationLegality, OptimizedAllocationLegalityCustodyError> {
+    let (ranges, legality, required) = decompose_facts(facts, required);
+    match legality {
+        None => stage_optimized_allocation_legality_for_recovery(ranges, required),
+        Some(legality) => StagedOptimizedAllocationLegality::from_published(
+            ranges,
+            ValidatedAllocatorAvailability {
+                plan: legality.availability,
+                receipt: legality.availability_receipt,
+            },
+            ValidatedAllocationLegality {
+                plan: legality.plan,
+                receipt: legality.receipt,
+                function_counts: legality.function_counts,
+            },
+        )
+        .for_availability_for_recovery(required),
     }
 }

@@ -14,7 +14,19 @@ use crate::allocation::{
     stage_optimized_fixed_view_copies, stage_optimized_selected_reanalysis,
 };
 use register_homes::{RecoveryClassificationPolicy, SpillChoicePolicy};
-use selected_instruction_analyses::StagedOptimizedAllocationLegality;
+use selected_instruction_analyses::{
+    StagedOptimizedAllocationLegality, StagedOptimizedLiveRanges, ValidatedAllocatorAvailability,
+};
+
+pub(crate) fn recover_without_candidate_views(
+    ranges: StagedOptimizedLiveRanges,
+    availability: ValidatedAllocatorAvailability,
+) -> Result<StagedAllocation, RegisterAllocationError> {
+    Ok(StagedAllocation::RuntimeSpill(
+        crate::allocation::assignment::runtime_spill::recover_before_legality(ranges, availability)
+            .map_err(RegisterAllocationError::RuntimeSpill)?,
+    ))
+}
 
 /// Assign homes directly; spill and split at run time when pressure
 /// leaves values without a register.
@@ -122,12 +134,20 @@ pub(crate) fn pressure_rematerialization_allocation(
             // The rule's legality sees only the two views it reasons about.
             // Plain assignment uses every allocatable view, as it would
             // with no recovery rule selected.
-            let legality = legality
-                .for_availability(
+            return match legality
+                .for_availability_for_recovery(
                     selected_instruction_analyses::AllocatorAvailabilityRequirement::AllEnvironmentAllocatableViews,
                 )
-                .map_err(RegisterAllocationError::Legality)?;
-            return assign_with_runtime_recovery(legality);
+                .map_err(RegisterAllocationError::Legality)?
+            {
+                selected_instruction_analyses::PreparedAllocationLegality::Ready(legality) => {
+                    assign_with_runtime_recovery(legality)
+                }
+                selected_instruction_analyses::PreparedAllocationLegality::NoCandidateViews {
+                    ranges,
+                    availability,
+                } => recover_without_candidate_views(ranges, availability),
+            };
         }
     };
     let environment = pressure.source().register_environment();

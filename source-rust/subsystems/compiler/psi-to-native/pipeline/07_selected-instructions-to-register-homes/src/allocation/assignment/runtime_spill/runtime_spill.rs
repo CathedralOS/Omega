@@ -12,15 +12,17 @@ use crate::allocation::{
 };
 pub(crate) use recovery::{
     assign_source_reusing, recover_after_active_resident_rematerialization,
-    recover_after_declined_fixed_view_probe, recover_after_fixed_view_copies, recover_with_reuse,
+    recover_after_declined_fixed_view_probe, recover_after_fixed_view_copies,
+    recover_before_legality, recover_with_reuse,
 };
 use register_homes::{
     PostAllocationOptimizationManifestError, PostAllocationSelectedTransformation,
 };
 use selected_instruction_analyses::{
     AllocationLegalityError, LiveRangeError, LivenessError, SelectedOptimizationRecord,
-    SelectedProgramRef, StagedOptimizedAllocationLegality, ValidatedAllocationLegality,
-    ValidatedLiveRanges, ValidatedLiveness,
+    SelectedProgramRef, StagedOptimizedAllocationLegality, StagedOptimizedLiveRanges,
+    ValidatedAllocationLegality, ValidatedAllocatorAvailability, ValidatedLiveRanges,
+    ValidatedLiveness,
 };
 use selected_instructions::{SelectedInstructionPlan, StagedOptimizedCustodyCore};
 
@@ -41,6 +43,10 @@ pub(crate) enum RuntimeSpillSource {
     ActiveResidentRematerialization(
         crate::allocation::StagedOptimizedActiveResidentRematerializationPressure,
     ),
+    PreLegalityLiveRanges {
+        ranges: StagedOptimizedLiveRanges,
+        availability: ValidatedAllocatorAvailability,
+    },
 }
 
 /// What every runtime-spill manifest starts from: the legality stage's
@@ -55,64 +61,135 @@ pub(crate) struct RuntimeSpillManifestBase {
 }
 
 pub(crate) struct ResolvedSpillSource<'source> {
-    pub(crate) legality_stage: &'source StagedOptimizedAllocationLegality,
+    pub(crate) environment: &'source register_environment::ValidatedTargetRegisterEnvironment,
+    pub(crate) availability: &'source ValidatedAllocatorAvailability,
+    pub(crate) budget: optimization_core::OptimizationWorkBudget,
     pub(crate) base: SelectedProgramRef<'source>,
     pub(crate) liveness: &'source ValidatedLiveness,
     pub(crate) ranges: &'source ValidatedLiveRanges,
-    pub(crate) legality: &'source ValidatedAllocationLegality,
+    pub(crate) legality: Option<&'source ValidatedAllocationLegality>,
     pub(crate) manifest: RuntimeSpillManifestBase,
 }
 
 impl RuntimeSpillSource {
-    fn legality_stage(&self) -> &StagedOptimizedAllocationLegality {
+    fn legality_stage(&self) -> Option<&StagedOptimizedAllocationLegality> {
         match self {
-            Self::Legality(source) | Self::DeclinedFixedView(source) => source,
+            Self::Legality(source) | Self::DeclinedFixedView(source) => Some(source),
             Self::FixedViewCopies(reanalysis) => {
-                reanalysis.transformation_stage().source_legality_stage()
+                Some(reanalysis.transformation_stage().source_legality_stage())
             }
-            Self::ActiveResidentRematerialization(pressure) => pressure.source(),
+            Self::ActiveResidentRematerialization(pressure) => Some(pressure.source()),
+            Self::PreLegalityLiveRanges { .. } => None,
         }
     }
 
-    admitted_stage_accessors!(fn pub(crate), legality_stage);
+    pub(crate) fn register_environment(
+        &self,
+    ) -> &register_environment::ValidatedTargetRegisterEnvironment {
+        match self {
+            Self::PreLegalityLiveRanges { ranges, .. } => ranges.register_environment(),
+            _ => self
+                .legality_stage()
+                .expect("legality-backed spill source")
+                .register_environment(),
+        }
+    }
+
+    pub(crate) fn selections(&self) -> &optimization_core::OptimizationSelections {
+        match self {
+            Self::PreLegalityLiveRanges { ranges, .. } => ranges.selections(),
+            _ => self
+                .legality_stage()
+                .expect("legality-backed spill source")
+                .selections(),
+        }
+    }
+
+    pub(crate) fn budget_per_pass(&self) -> optimization_core::OptimizationWorkBudget {
+        match self {
+            Self::PreLegalityLiveRanges { ranges, .. } => ranges.budget_per_pass(),
+            _ => self
+                .legality_stage()
+                .expect("legality-backed spill source")
+                .budget_per_pass(),
+        }
+    }
 
     pub(crate) fn history(&self) -> &SelectedOptimizationRecord {
-        self.legality_stage().record()
+        match self {
+            Self::PreLegalityLiveRanges { ranges, .. } => ranges.record(),
+            _ => self
+                .legality_stage()
+                .expect("legality-backed spill source")
+                .record(),
+        }
     }
 
     pub(crate) fn resolve(&self) -> ResolvedSpillSource<'_> {
-        let legality_stage = self.legality_stage();
-        let manifest = |prefix| RuntimeSpillManifestBase {
-            upstream: legality_stage.custody().core(),
-            history: legality_stage.record().clone(),
+        let manifest = |upstream: StagedOptimizedCustodyCore,
+                        history: &SelectedOptimizationRecord,
+                        prefix| RuntimeSpillManifestBase {
+            upstream,
+            history: history.clone(),
             prefix,
         };
         match self {
             Self::Legality(legality) | Self::DeclinedFixedView(legality) => ResolvedSpillSource {
-                legality_stage,
+                environment: legality.register_environment(),
+                availability: legality.allocator_availability(),
+                budget: legality.budget_per_pass(),
                 base: SelectedProgramRef::new(legality.selected()),
                 liveness: legality.liveness(),
                 ranges: legality.ranges(),
-                legality: legality.legality(),
-                manifest: manifest(Vec::new()),
+                legality: Some(legality.legality()),
+                manifest: manifest(legality.custody().core(), legality.record(), Vec::new()),
             },
-            Self::FixedViewCopies(reanalysis) => ResolvedSpillSource {
-                legality_stage,
-                base: SelectedProgramRef::new(reanalysis.transformation_stage().copies()),
-                liveness: reanalysis.liveness(),
-                ranges: reanalysis.ranges(),
-                legality: reanalysis.legality(),
-                manifest: manifest(vec![PostAllocationSelectedTransformation::FixedViewCopy]),
-            },
-            Self::ActiveResidentRematerialization(pressure) => ResolvedSpillSource {
-                legality_stage,
-                base: SelectedProgramRef::new(pressure.rematerialization()),
-                liveness: pressure.liveness(),
-                ranges: pressure.ranges(),
-                legality: pressure.legality(),
-                manifest: manifest(vec![
-                    PostAllocationSelectedTransformation::PressureRematerialization,
-                ]),
+            Self::FixedViewCopies(reanalysis) => {
+                let legality_stage = reanalysis.transformation_stage().source_legality_stage();
+                ResolvedSpillSource {
+                    environment: legality_stage.register_environment(),
+                    availability: legality_stage.allocator_availability(),
+                    budget: legality_stage.budget_per_pass(),
+                    base: SelectedProgramRef::new(reanalysis.transformation_stage().copies()),
+                    liveness: reanalysis.liveness(),
+                    ranges: reanalysis.ranges(),
+                    legality: Some(reanalysis.legality()),
+                    manifest: manifest(
+                        legality_stage.custody().core(),
+                        legality_stage.record(),
+                        vec![PostAllocationSelectedTransformation::FixedViewCopy],
+                    ),
+                }
+            }
+            Self::ActiveResidentRematerialization(pressure) => {
+                let legality_stage = pressure.source();
+                ResolvedSpillSource {
+                    environment: legality_stage.register_environment(),
+                    availability: legality_stage.allocator_availability(),
+                    budget: legality_stage.budget_per_pass(),
+                    base: SelectedProgramRef::new(pressure.rematerialization()),
+                    liveness: pressure.liveness(),
+                    ranges: pressure.ranges(),
+                    legality: Some(pressure.legality()),
+                    manifest: manifest(
+                        legality_stage.custody().core(),
+                        legality_stage.record(),
+                        vec![PostAllocationSelectedTransformation::PressureRematerialization],
+                    ),
+                }
+            }
+            Self::PreLegalityLiveRanges {
+                ranges,
+                availability,
+            } => ResolvedSpillSource {
+                environment: ranges.register_environment(),
+                availability,
+                budget: ranges.budget_per_pass(),
+                base: SelectedProgramRef::new(ranges.selected()),
+                liveness: ranges.liveness(),
+                ranges: ranges.ranges(),
+                legality: None,
+                manifest: manifest(ranges.custody().core(), ranges.record(), Vec::new()),
             },
         }
     }

@@ -64,11 +64,15 @@ pub use fixed_precolored_split_requirements::{
     FixedPrecoloredSplitRequirementError, ValidatedFixedPrecoloredSplitRequirements,
     analyze_fixed_precolored_split_requirements,
 };
-pub use handoff::{prepare_allocation_legality, publish_legality, publish_live_ranges};
+pub use handoff::{
+    prepare_allocation_legality, prepare_allocation_legality_for_recovery, publish_legality,
+    publish_live_ranges,
+};
 pub use legality::{
     AllocatorAvailabilityRequirement, OptimizedAllocationLegalityCustodyError,
-    StagedOptimizedAllocationLegality, StagedOptimizedAllocationLegalityCustodyReceipt,
-    admit_optimized_allocation_legality, stage_optimized_allocation_legality,
+    PreparedAllocationLegality, StagedOptimizedAllocationLegality,
+    StagedOptimizedAllocationLegalityCustodyReceipt, admit_optimized_allocation_legality,
+    stage_optimized_allocation_legality,
 };
 pub use live_ranges::{
     LiveRangeError, LiveRangeValidationReceipt, OptimizedLiveRangeCustodyError,
@@ -90,7 +94,8 @@ pub use recovery_classification::{
     RecoveryClassificationError, ValidatedRecoveryClassifications, classify_pressure_recovery,
 };
 pub use recovery_reanalysis::{
-    RecoveryReanalysisError, UnsealedRecoveryFacts, reanalyze_rewritten_functions,
+    NoCandidateViewsSite, PartialLegalityRecoveryFacts, RecoveryReanalysisError,
+    UnsealedRecoveryFacts, reanalyze_rewritten_functions, reanalyze_single_function_legality,
 };
 pub use selected_analysis_facts::SelectedOptimizationRecord;
 pub use selected_input::{

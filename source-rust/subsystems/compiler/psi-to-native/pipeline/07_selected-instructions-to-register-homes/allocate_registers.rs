@@ -31,12 +31,13 @@ use crate::allocation::{
 use allocation::AllocationAdmissionError;
 use allocation::{
     assign_with_runtime_recovery, fixed_view_allocation, pressure_rematerialization_allocation,
+    recover_without_candidate_views,
 };
 use optimization_core::OptimizationExecutionPhase;
 use selected_instruction_analyses::{
     AllocationRecoveryRule, AllocationRecoveryRuleCatalogError,
-    OptimizedAllocationLegalityCustodyError, prepare_allocation_legality,
-    selected_allocation_recovery_entry,
+    OptimizedAllocationLegalityCustodyError, PreparedAllocationLegality,
+    prepare_allocation_legality_for_recovery, selected_allocation_recovery_entry,
 };
 
 /// Allocation consumes the completed rewrite, including an identity rewrite.
@@ -57,24 +58,34 @@ pub fn stage_register_allocation(
             .project_phase(OptimizationExecutionPhase::AllocationRecovery),
     )
     .map_err(RegisterAllocationError::RecoveryCatalog)?;
-    let legality =
-        prepare_allocation_legality(facts, recovery.map(|entry| entry.payload().availability()))
-            .map_err(RegisterAllocationError::Legality)?;
-    let staged = match recovery.map(|entry| entry.payload().rule()) {
-        None => assign_with_runtime_recovery(legality)?,
-        Some(AllocationRecoveryRule::FixedViewCopies(policy)) => {
-            fixed_view_allocation(legality, policy)?
+    let prepared = prepare_allocation_legality_for_recovery(
+        facts,
+        recovery.map(|entry| entry.payload().availability()),
+    )
+    .map_err(RegisterAllocationError::Legality)?;
+    let staged = match prepared {
+        PreparedAllocationLegality::Ready(legality) => {
+            match recovery.map(|entry| entry.payload().rule()) {
+                None => assign_with_runtime_recovery(legality)?,
+                Some(AllocationRecoveryRule::FixedViewCopies(policy)) => {
+                    fixed_view_allocation(legality, policy)?
+                }
+                Some(AllocationRecoveryRule::PressureRematerialization {
+                    choice,
+                    classification,
+                    rematerialization,
+                }) => pressure_rematerialization_allocation(
+                    legality,
+                    choice,
+                    classification,
+                    rematerialization,
+                )?,
+            }
         }
-        Some(AllocationRecoveryRule::PressureRematerialization {
-            choice,
-            classification,
-            rematerialization,
-        }) => pressure_rematerialization_allocation(
-            legality,
-            choice,
-            classification,
-            rematerialization,
-        )?,
+        PreparedAllocationLegality::NoCandidateViews {
+            ranges,
+            availability,
+        } => recover_without_candidate_views(ranges, availability)?,
     };
     RetainedAllocation::admit(staged, recovery.map(|entry| entry.optimization()), body)
         .map(RetainedAllocation::publish)

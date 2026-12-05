@@ -1515,3 +1515,184 @@ fn flag_only_clobbers_preserve_gpr_shared_reload_while_gpr_clobber_closes_span()
         "intervening GPR unit clobber must close shared reload span under UnitWriteBounded"
     );
 }
+
+#[test]
+fn pre_legality_no_candidate_views_recovers_packed_vector_and_refuses_unspillable_scratch() {
+    use crate::RegisterAllocationError;
+    use crate::allocation::analyses::{
+        AllocationLegalityError, AllocatorAvailabilityRequirement,
+        OptimizedAllocationLegalityCustodyError, SelectedOptimizationInput,
+        SelectedOptimizationRecord, stage_optimized_allocation_legality,
+        stage_optimized_live_ranges, stage_optimized_liveness,
+    };
+    use crate::allocation::assignment::recovery::recover_without_candidate_views;
+    use crate::allocation::assignment::runtime_spill::RuntimeSpillAllocationError;
+    use crate::allocation::output::StagedAllocation;
+    use crate::allocation::publication_validation;
+    use optimization_core::OptimizationSelections;
+    use selected_instructions::{SelectedCallTarget, StagedOptimizedCustodyCore};
+
+    let build_ranges = |vector_type: ScalarType| {
+        let environment = environment();
+        let keys = environment.selected_keys();
+        let zero = keys.packed_materialize_zero.unwrap();
+        let store = keys.packed_store_128.unwrap();
+        let frame_address = keys.frame_address.unwrap();
+        let call_unit = keys.call_unit[0];
+        let vector_class = environment.constraint(zero).unwrap().operands[0].class;
+        let pointer_class = environment.constraint(frame_address).unwrap().operands[0].class;
+        let array = LocalStorageSlotId::Inlined {
+            call_site: 0,
+            slot_index: 0,
+        };
+        let mut body = Body {
+            environment: &environment,
+            instructions: Vec::new(),
+        };
+        body.push(SelectedInstructionKind::PackedMaterializeZero, zero, &[0]);
+        body.push(
+            SelectedInstructionKind::FrameAddress {
+                slot: slot_of(array),
+                byte_offset: 0,
+            },
+            frame_address,
+            &[1],
+        );
+        body.push(
+            SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+            store,
+            &[1, 0],
+        );
+        body.push(
+            SelectedInstructionKind::CallUnit {
+                target: SelectedCallTarget::Machine(MachineId::new(1).unwrap()),
+            },
+            call_unit,
+            &[],
+        );
+        body.push(
+            SelectedInstructionKind::FrameAddress {
+                slot: slot_of(array),
+                byte_offset: 16,
+            },
+            frame_address,
+            &[2],
+        );
+        body.push(
+            SelectedInstructionKind::PackedStore128 { byte_offset: 16 },
+            store,
+            &[2, 0],
+        );
+        let registers = vec![
+            scratch(0, vector_class, vector_type),
+            scratch(1, pointer_class, unsigned(64)),
+            VirtualRegister {
+                id: VirtualRegisterId(2),
+                scalar_type: unsigned(64),
+                class: pointer_class,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(4),
+                    operand: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+        ];
+        let selected = program(
+            &environment,
+            vec![SelectedLocalStorageSlot {
+                id: array,
+                byte_size: 32,
+                alignment: 16,
+            }],
+            registers,
+            body,
+            Vec::new(),
+        );
+        let selections = OptimizationSelections::default();
+        let custody = StagedOptimizedCustodyCore {
+            psi: selected.plan().psi,
+            target: selected.plan().target,
+            entry: selected.plan().entry,
+            selection: selections.identity(),
+            budget_per_pass: budget(),
+            optimization_unit: selected.optimization_unit,
+            work_schedule: selected.work_schedule,
+            register_environment: environment.identity(),
+        };
+        let input = SelectedOptimizationInput {
+            program: selected,
+            custody,
+            register_environment: environment.clone(),
+            selections,
+            budget_per_pass: budget(),
+            record: SelectedOptimizationRecord::default(),
+        };
+        let liveness = stage_optimized_liveness(input).unwrap();
+        let ranges = stage_optimized_live_ranges(liveness).unwrap();
+        let availability = materialize_allocator_availability(
+            environment.identity(),
+            environment.target(),
+            environment.physical(),
+            environment.constraints(),
+            environment.reservations(),
+            &environment.allocation_constraint_keys(),
+            AllocatorAvailabilityPolicy::AllEnvironmentAllocatableViewsV1,
+        )
+        .unwrap();
+        (ranges, availability)
+    };
+
+    // Pin that plain AllocationLegality remains strict when a vector crosses a clobbering call.
+    let (strict_ranges, _) = build_ranges(unsigned(128));
+    assert!(matches!(
+        stage_optimized_allocation_legality(
+            strict_ranges,
+            AllocatorAvailabilityRequirement::AllEnvironmentAllocatableViews,
+        ),
+        Err(OptimizedAllocationLegalityCustodyError::Analysis(
+            AllocationLegalityError::NoCandidateViews {
+                function: 0,
+                register: 0,
+                ..
+            }
+        ))
+    ));
+
+    // Positive: Stage 07 pre-legality recovery spills the 128-bit vector across the call and passes audit.
+    let (pos_ranges, pos_availability) = build_ranges(unsigned(128));
+    let staged = recover_without_candidate_views(pos_ranges, pos_availability).unwrap();
+    let StagedAllocation::RuntimeSpill(alloc) = staged else {
+        panic!("expected RuntimeSpill allocation");
+    };
+    assert_eq!(
+        publication_validation::validate(&alloc.project_allocation(), None),
+        Ok(())
+    );
+    let recovered_fn = &alloc.last.rewrite.transformed().functions[0];
+    assert!(recovered_fn.local_storage_slots.iter().any(|slot| {
+        matches!(slot.id, LocalStorageSlotId::Spill { register } if register == VirtualRegisterId(0))
+    }));
+    assert!(
+        recovered_fn.blocks[0]
+            .instructions
+            .iter()
+            .any(|inst| inst.kind == SelectedInstructionKind::PackedLoad128 { byte_offset: 0 }),
+        "expected PackedLoad128 reload after clobbering CallUnit"
+    );
+
+    // Negative twin: unspillable non-integer, non-128-bit InstructionScratch fails closed without looping.
+    let (neg_ranges, neg_availability) =
+        build_ranges(ScalarType::IeeeFloat(IeeeFloatFormat::Binary64));
+    let err = recover_without_candidate_views(neg_ranges, neg_availability).unwrap_err();
+    assert!(matches!(
+        err,
+        RegisterAllocationError::RuntimeSpill(RuntimeSpillAllocationError::Legality(
+            AllocationLegalityError::NoCandidateViews {
+                function: 0,
+                register: 0,
+                ..
+            }
+        ))
+    ));
+}

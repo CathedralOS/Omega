@@ -2,6 +2,155 @@
 
 use super::*;
 
+pub(super) struct SingleFunctionNoCandidateRecovered {
+    pub(super) func_idx: usize,
+    pub(super) function: std::sync::Arc<selected_instructions::SelectedFunction>,
+    pub(super) liveness: std::sync::Arc<selected_instructions::FunctionLiveness>,
+    pub(super) materialized: bool,
+    pub(super) ranges: std::sync::Arc<selected_instructions::FunctionLiveRanges>,
+    pub(super) legality: std::sync::Arc<register_homes::FunctionAllocationLegality>,
+    pub(super) recorded: Vec<PostAllocationSelectedTransformation>,
+}
+
+pub(super) fn recover_single_function_no_candidate_views(
+    func_idx: usize,
+    initial_program: selected_instructions::SelectedProgram,
+    initial_site: NoCandidateViewsSite,
+    environment: &register_environment::ValidatedTargetRegisterEnvironment,
+    availability: &ValidatedAllocatorAvailability,
+    budget: OptimizationWorkBudget,
+) -> Result<SingleFunctionNoCandidateRecovered, RuntimeSpillAllocationError> {
+    let mut current = RuntimeSpillStepRewrite::Merged(initial_program);
+    let mut recorded = Vec::new();
+    let mut dominance = None;
+    let mut attempted_standard = std::collections::BTreeSet::new();
+    let mut attempted_per_use = std::collections::BTreeSet::new();
+    let mut current_site = initial_site;
+    let mut first_iteration = true;
+    loop {
+        if !first_iteration {
+            match reanalyze_single_function_legality(
+                &current.selected(),
+                availability,
+                environment.physical(),
+                environment.reservations(),
+            ) {
+                Ok(Ok(unsealed)) => {
+                    let function = current
+                        .transformed()
+                        .functions
+                        .shared_at(0)
+                        .expect("single-function recovery plan holds one function");
+                    let (liveness, materialized, ranges, legality) =
+                        unsealed.into_single_function();
+                    return Ok(SingleFunctionNoCandidateRecovered {
+                        func_idx,
+                        function,
+                        liveness,
+                        materialized,
+                        ranges,
+                        legality,
+                        recorded,
+                    });
+                }
+                Ok(Err(site)) => {
+                    current_site = site;
+                }
+                Err(error) => {
+                    return Err(map_reanalysis_error(error));
+                }
+            }
+        }
+        first_iteration = false;
+        let selected = current.selected();
+        let register = VirtualRegisterId(current_site.register);
+        let step = if !attempted_standard.contains(&register) {
+            attempted_standard.insert(register);
+            let step_dom = step_dominance(&mut dominance, &selected, 0)?;
+            match rematerialize_selected_runtime_value(
+                &selected,
+                0,
+                register,
+                environment,
+                budget,
+                step_dom,
+            ) {
+                Ok(rewrite) => Some(RuntimeSpillStepRewrite::Rematerialization(rewrite)),
+                Err(_) => match spill_selected_runtime_value_with_crossing_status(
+                    &selected,
+                    0,
+                    register,
+                    environment,
+                    budget,
+                    RuntimeSpillSpanPolicy::UnitWriteCrossing,
+                    step_dom,
+                ) {
+                    Ok((rewrite, _)) => Some(RuntimeSpillStepRewrite::Spill(rewrite)),
+                    Err(error) if inadmissible(&error) => {
+                        match ValidatedRuntimeSplit::before_fixed_use(
+                            &selected,
+                            0,
+                            register,
+                            environment,
+                            budget,
+                        ) {
+                            Ok(split) => Some(RuntimeSpillStepRewrite::Split(split)),
+                            Err(error) if error.is_inadmissible() => {
+                                match split_selected_runtime_value(
+                                    &selected,
+                                    0,
+                                    register,
+                                    environment,
+                                    budget,
+                                    step_dom,
+                                ) {
+                                    Ok(split) => Some(RuntimeSpillStepRewrite::Split(split)),
+                                    Err(error) if error.is_inadmissible() => None,
+                                    Err(error) => {
+                                        return Err(RuntimeSpillAllocationError::Split(error));
+                                    }
+                                }
+                            }
+                            Err(error) => return Err(RuntimeSpillAllocationError::Split(error)),
+                        }
+                    }
+                    Err(error) => return Err(RuntimeSpillAllocationError::Rewrite(error)),
+                },
+            }
+        } else if !attempted_per_use.contains(&register) {
+            attempted_per_use.insert(register);
+            let step_dom = step_dominance(&mut dominance, &selected, 0)?;
+            match spill_selected_runtime_value_with_crossing_status(
+                &selected,
+                0,
+                register,
+                environment,
+                budget,
+                RuntimeSpillSpanPolicy::PerUse,
+                step_dom,
+            ) {
+                Ok((rewrite, _)) => Some(RuntimeSpillStepRewrite::Spill(rewrite)),
+                Err(error) if inadmissible(&error) => None,
+                Err(error) => return Err(RuntimeSpillAllocationError::Rewrite(error)),
+            }
+        } else {
+            None
+        };
+        let Some(rewrite) = step else {
+            return Err(RuntimeSpillAllocationError::Legality(
+                selected_instruction_analyses::AllocationLegalityError::NoCandidateViews {
+                    function: func_idx,
+                    register: current_site.register,
+                    block: current_site.block,
+                    point: current_site.point,
+                },
+            ));
+        };
+        recorded.push(rewrite.transformation());
+        current = rewrite;
+    }
+}
+
 pub(crate) struct SingleFunctionRecovered {
     pub(super) func_idx: usize,
     pub(super) function: std::sync::Arc<selected_instructions::SelectedFunction>,

@@ -5,7 +5,7 @@ mod candidates;
 mod selection;
 mod single_function;
 
-use batch_loop::recover_over;
+use batch_loop::{recover_before_legality as recover_before_legality_loop, recover_over};
 use candidates::is_recovery_candidate;
 pub(crate) use candidates::{BatchFunctionIndex, candidates, transformations};
 pub(crate) use selection::FailedDomain;
@@ -15,11 +15,14 @@ use selection::{
     FunctionRoster, admissible_rematerialization_indexed, admissible_split_indexed,
     select_roster_candidate, step_dominance,
 };
-use single_function::SingleFunctionRecovered;
 #[cfg(test)]
 pub(crate) use single_function::recover_single_function;
 #[cfg(not(test))]
 use single_function::recover_single_function;
+use single_function::{
+    SingleFunctionNoCandidateRecovered, SingleFunctionRecovered,
+    recover_single_function_no_candidate_views,
+};
 
 use super::{
     RuntimeSpillAllocation, RuntimeSpillAllocationError, RuntimeSpillFacts,
@@ -40,9 +43,10 @@ use optimization_core::OptimizationWorkBudget;
 use register_homes::PostAllocationSelectedTransformation;
 use selected_instruction_analyses::SelectedProgramView;
 use selected_instruction_analyses::{
-    RecoveryReanalysisError, SelectedProgramRef, StagedOptimizedAllocationLegality,
+    NoCandidateViewsSite, PartialLegalityRecoveryFacts, RecoveryReanalysisError,
+    SelectedProgramRef, StagedOptimizedAllocationLegality, StagedOptimizedLiveRanges,
     UnsealedRecoveryFacts, ValidatedAllocationLegality, ValidatedAllocatorAvailability,
-    ValidatedLiveRanges,
+    ValidatedLiveRanges, reanalyze_single_function_legality,
 };
 use selected_instructions::{FunctionLiveRanges, SelectedInstructionPlan, VirtualRegisterId};
 
@@ -72,6 +76,14 @@ fn assign_reusing(
     )
 }
 
+pub(super) fn map_reanalysis_error(error: RecoveryReanalysisError) -> RuntimeSpillAllocationError {
+    match error {
+        RecoveryReanalysisError::Liveness(error) => RuntimeSpillAllocationError::Liveness(error),
+        RecoveryReanalysisError::Ranges(error) => RuntimeSpillAllocationError::Ranges(error),
+        RecoveryReanalysisError::Legality(error) => RuntimeSpillAllocationError::Legality(error),
+    }
+}
+
 fn reanalyze_unsealed(
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
     availability: &ValidatedAllocatorAvailability,
@@ -87,15 +99,7 @@ fn reanalyze_unsealed(
             environment.physical(),
             environment.reservations(),
         )
-        .map_err(|error| match error {
-            RecoveryReanalysisError::Liveness(error) => {
-                RuntimeSpillAllocationError::Liveness(error)
-            }
-            RecoveryReanalysisError::Ranges(error) => RuntimeSpillAllocationError::Ranges(error),
-            RecoveryReanalysisError::Legality(error) => {
-                RuntimeSpillAllocationError::Legality(error)
-            }
-        })
+        .map_err(map_reanalysis_error)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -104,20 +108,28 @@ fn seal_recovery_facts(
     availability: &ValidatedAllocatorAvailability,
     anchor_selected: &impl ValidatedSelectedAnalysis,
     anchor_ranges: &ValidatedLiveRanges,
-    anchor_legality: &ValidatedAllocationLegality,
+    anchor_legality: Option<&ValidatedAllocationLegality>,
     unsealed: UnsealedRecoveryFacts,
     selected: &impl ValidatedSelectedAnalysis,
 ) -> Result<RuntimeSpillFacts, RuntimeSpillAllocationError> {
-    let (liveness, ranges, legality) = unsealed
-        .seal(
+    let (liveness, ranges, legality) = match anchor_legality {
+        Some(anchor_legality) => unsealed.seal(
             anchor_selected,
             anchor_ranges,
             anchor_legality,
             selected,
             availability,
             environment.identity(),
-        )
-        .map_err(RuntimeSpillAllocationError::Legality)?;
+        ),
+        None => unsealed.seal_from_live_ranges(
+            anchor_selected,
+            anchor_ranges,
+            selected,
+            availability,
+            environment.identity(),
+        ),
+    }
+    .map_err(RuntimeSpillAllocationError::Legality)?;
     Ok(RuntimeSpillFacts {
         liveness,
         ranges,
@@ -176,6 +188,13 @@ pub(crate) fn recover_after_active_resident_rematerialization(
     )
 }
 
+pub(crate) fn recover_before_legality(
+    ranges: StagedOptimizedLiveRanges,
+    availability: ValidatedAllocatorAvailability,
+) -> Result<RuntimeSpillAllocation, RuntimeSpillAllocationError> {
+    recover_before_legality_loop(ranges, availability)
+}
+
 fn project_recovery_manifest(
     base: &RuntimeSpillManifestBase,
     recorded: &[PostAllocationSelectedTransformation],
@@ -205,8 +224,8 @@ fn publish_recovery(
     recorded: &[PostAllocationSelectedTransformation],
 ) -> Result<RuntimeSpillAllocation, RuntimeSpillAllocationError> {
     let resolved = source.resolve();
-    let environment = resolved.legality_stage.register_environment();
-    let availability = resolved.legality_stage.allocator_availability();
+    let environment = resolved.environment;
+    let availability = resolved.availability;
     let facts = seal_recovery_facts(
         environment,
         availability,

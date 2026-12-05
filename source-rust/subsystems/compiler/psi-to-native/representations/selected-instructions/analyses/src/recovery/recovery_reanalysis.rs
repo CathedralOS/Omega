@@ -15,6 +15,251 @@ pub enum RecoveryReanalysisError {
     Legality(AllocationLegalityError),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NoCandidateViewsSite {
+    pub function: usize,
+    pub register: u32,
+    pub block: u32,
+    pub point: u32,
+}
+
+#[derive(Clone)]
+pub struct PartialLegalityRecoveryFacts {
+    selected: Arc<selected_instructions::SelectedInstructionPlan>,
+    availability: register_homes::AllocatorAvailabilityIdentity,
+    liveness_functions: Vec<Arc<selected_instructions::FunctionLiveness>>,
+    liveness_materialized: Vec<bool>,
+    range_functions: Vec<Arc<selected_instructions::FunctionLiveRanges>>,
+    legality_functions: Vec<Option<Arc<register_homes::FunctionAllocationLegality>>>,
+    no_candidate_views: Vec<NoCandidateViewsSite>,
+}
+
+impl PartialLegalityRecoveryFacts {
+    pub fn analyze_from_live_ranges(
+        base_liveness: &ValidatedLiveness,
+        base_ranges: &ValidatedLiveRanges,
+        previous: &impl SelectedProgramView,
+        selected: &impl SelectedProgramView,
+        availability: &ValidatedAllocatorAvailability,
+        physical: &register_model::ValidatedPhysicalRegisterModel,
+        reservations: &register_model::ValidatedRegisterReservationProfile,
+    ) -> Result<Self, RecoveryReanalysisError> {
+        let prev_plan = previous.selected_plan();
+        let next_plan = selected.selected_plan();
+        let prev_shared = previous.shared_selected_plan();
+        if availability.receipt().physical() != physical.identity()
+            || availability.receipt().reservations != reservations.identity()
+            || next_plan.target != reservations.target()
+            || !(Arc::ptr_eq(&base_liveness.plan().selected, &prev_shared)
+                || *base_liveness.plan().selected == *prev_plan)
+            || !(Arc::ptr_eq(&base_ranges.plan().selected, &prev_shared)
+                || *base_ranges.plan().selected == *prev_plan)
+        {
+            return Err(RecoveryReanalysisError::Legality(
+                AllocationLegalityError::RootMismatch,
+            ));
+        }
+        let count = next_plan.functions.len();
+        let base_liveness_functions = &base_liveness.plan().functions;
+        let base_range_functions = &base_ranges.plan().functions;
+        let analyze = |index: usize| {
+            let function = &next_plan.functions[index];
+            let abi = next_plan.contracts.function_abi(function.machine);
+            let function_unchanged = (prev_plan
+                .functions
+                .shares_function_storage(&next_plan.functions, index)
+                || prev_plan.functions.get(index) == Some(function))
+                && (Arc::ptr_eq(&prev_plan.contracts, &next_plan.contracts)
+                    || prev_plan.contracts.function_abi(function.machine) == abi);
+            let (liveness, materialized, ranges) = if function_unchanged {
+                (
+                    Arc::clone(&base_liveness_functions[index]),
+                    true,
+                    Arc::clone(&base_range_functions[index]),
+                )
+            } else {
+                let flow = liveness::compute::compute_function_flow_compact(index, function)
+                    .map_err(RecoveryReanalysisError::Liveness)?;
+                let ranges =
+                    live_ranges::compute::compute_function_from_flow(index, function, &flow, abi)
+                        .map_err(RecoveryReanalysisError::Ranges)?;
+                let placeholder = selected_instructions::FunctionLiveness {
+                    machine: function.machine,
+                    entry_definitions: Vec::new(),
+                    operand_positions: arena::Arena::new(),
+                    blocks: Vec::new(),
+                };
+                (Arc::new(placeholder), false, Arc::new(ranges))
+            };
+            let legality = match allocation_legality::compute::compute_function_reusing(
+                index,
+                &ranges,
+                availability,
+                physical,
+                reservations,
+                None,
+            ) {
+                Ok(legality) => {
+                    allocation_legality::validate::count_function(&legality, index)
+                        .map_err(RecoveryReanalysisError::Legality)?;
+                    (Some(Arc::new(legality)), None)
+                }
+                Err(AllocationLegalityError::NoCandidateViews {
+                    function: func_index,
+                    register,
+                    block,
+                    point,
+                }) => (
+                    None,
+                    Some(NoCandidateViewsSite {
+                        function: func_index,
+                        register,
+                        block,
+                        point,
+                    }),
+                ),
+                Err(error) => return Err(RecoveryReanalysisError::Legality(error)),
+            };
+            Ok::<_, RecoveryReanalysisError>((liveness, materialized, ranges, legality))
+        };
+        let functions: Vec<_> = if count > 1 && worker_budget::current_workers() > 1 {
+            use rayon::prelude::*;
+            (0..count).into_par_iter().map(analyze).collect()
+        } else {
+            (0..count).map(analyze).collect()
+        };
+        let mut liveness_functions = Vec::with_capacity(count);
+        let mut liveness_materialized = Vec::with_capacity(count);
+        let mut range_functions = Vec::with_capacity(count);
+        let mut legality_functions = Vec::with_capacity(count);
+        let mut no_candidate_views = Vec::new();
+        for result in functions {
+            let (liveness, materialized, ranges, (legality, missing)) = result?;
+            liveness_functions.push(liveness);
+            liveness_materialized.push(materialized);
+            range_functions.push(ranges);
+            legality_functions.push(legality);
+            if let Some(site) = missing {
+                no_candidate_views.push(site);
+            }
+        }
+        Ok(Self {
+            selected: selected.shared_selected_plan(),
+            availability: availability.receipt().identity(),
+            liveness_functions,
+            liveness_materialized,
+            range_functions,
+            legality_functions,
+            no_candidate_views,
+        })
+    }
+
+    pub fn no_candidate_views(&self) -> &[NoCandidateViewsSite] {
+        &self.no_candidate_views
+    }
+
+    pub fn into_unsealed(
+        mut self,
+        selected: Arc<selected_instructions::SelectedInstructionPlan>,
+        updates: impl IntoIterator<
+            Item = (
+                usize,
+                Arc<selected_instructions::FunctionLiveness>,
+                bool,
+                Arc<selected_instructions::FunctionLiveRanges>,
+                Arc<register_homes::FunctionAllocationLegality>,
+            ),
+        >,
+    ) -> Result<UnsealedRecoveryFacts, AllocationLegalityError> {
+        self.selected = selected;
+        for (index, liveness, materialized, ranges, legality) in updates {
+            if index >= self.legality_functions.len() {
+                return Err(AllocationLegalityError::RootMismatch);
+            }
+            self.liveness_functions[index] = liveness;
+            self.liveness_materialized[index] = materialized;
+            self.range_functions[index] = ranges;
+            self.legality_functions[index] = Some(legality);
+        }
+        let legality_functions = self
+            .legality_functions
+            .into_iter()
+            .collect::<Option<Vec<_>>>()
+            .ok_or(AllocationLegalityError::RootMismatch)?;
+        Ok(UnsealedRecoveryFacts {
+            selected: self.selected,
+            availability: self.availability,
+            liveness_functions: self.liveness_functions,
+            liveness_materialized: self.liveness_materialized,
+            range_functions: self.range_functions,
+            legality_functions,
+        })
+    }
+}
+
+pub fn reanalyze_single_function_legality(
+    selected: &impl SelectedProgramView,
+    availability: &ValidatedAllocatorAvailability,
+    physical: &register_model::ValidatedPhysicalRegisterModel,
+    reservations: &register_model::ValidatedRegisterReservationProfile,
+) -> Result<Result<UnsealedRecoveryFacts, NoCandidateViewsSite>, RecoveryReanalysisError> {
+    let plan = selected.selected_plan();
+    if plan.functions.len() != 1
+        || availability.receipt().physical() != physical.identity()
+        || availability.receipt().reservations != reservations.identity()
+        || plan.target != reservations.target()
+    {
+        return Err(RecoveryReanalysisError::Legality(
+            AllocationLegalityError::RootMismatch,
+        ));
+    }
+    let function = &plan.functions[0];
+    let abi = plan.contracts.function_abi(function.machine);
+    let flow = liveness::compute::compute_function_flow_compact(0, function)
+        .map_err(RecoveryReanalysisError::Liveness)?;
+    let ranges = live_ranges::compute::compute_function_from_flow(0, function, &flow, abi)
+        .map_err(RecoveryReanalysisError::Ranges)?;
+    match allocation_legality::compute::compute_function_reusing(
+        0,
+        &ranges,
+        availability,
+        physical,
+        reservations,
+        None,
+    ) {
+        Ok(legality) => {
+            allocation_legality::validate::count_function(&legality, 0)
+                .map_err(RecoveryReanalysisError::Legality)?;
+            let placeholder = selected_instructions::FunctionLiveness {
+                machine: function.machine,
+                entry_definitions: Vec::new(),
+                operand_positions: arena::Arena::new(),
+                blocks: Vec::new(),
+            };
+            Ok(Ok(UnsealedRecoveryFacts {
+                selected: selected.shared_selected_plan(),
+                availability: availability.receipt().identity(),
+                liveness_functions: vec![Arc::new(placeholder)],
+                liveness_materialized: vec![false],
+                range_functions: vec![Arc::new(ranges)],
+                legality_functions: vec![Arc::new(legality)],
+            }))
+        }
+        Err(AllocationLegalityError::NoCandidateViews {
+            function: func_index,
+            register,
+            block,
+            point,
+        }) => Ok(Err(NoCandidateViewsSite {
+            function: func_index,
+            register,
+            block,
+            point,
+        })),
+        Err(error) => Err(RecoveryReanalysisError::Legality(error)),
+    }
+}
+
 #[derive(Clone)]
 pub struct UnsealedRecoveryFacts {
     selected: Arc<selected_instructions::SelectedInstructionPlan>,
@@ -241,6 +486,57 @@ impl UnsealedRecoveryFacts {
         ),
         AllocationLegalityError,
     > {
+        self.seal_inner(
+            anchor_selected,
+            anchor_ranges,
+            Some(anchor_legality),
+            selected,
+            availability,
+            register_environment,
+        )
+    }
+
+    pub fn seal_from_live_ranges(
+        self,
+        anchor_selected: &impl SelectedProgramView,
+        anchor_ranges: &ValidatedLiveRanges,
+        selected: &impl SelectedProgramView,
+        availability: &ValidatedAllocatorAvailability,
+        register_environment: register_model::TargetRegisterEnvironmentIdentity,
+    ) -> Result<
+        (
+            ValidatedLiveness,
+            ValidatedLiveRanges,
+            ValidatedAllocationLegality,
+        ),
+        AllocationLegalityError,
+    > {
+        self.seal_inner(
+            anchor_selected,
+            anchor_ranges,
+            None,
+            selected,
+            availability,
+            register_environment,
+        )
+    }
+
+    fn seal_inner(
+        self,
+        anchor_selected: &impl SelectedProgramView,
+        anchor_ranges: &ValidatedLiveRanges,
+        anchor_legality: Option<&ValidatedAllocationLegality>,
+        selected: &impl SelectedProgramView,
+        availability: &ValidatedAllocatorAvailability,
+        register_environment: register_model::TargetRegisterEnvironmentIdentity,
+    ) -> Result<
+        (
+            ValidatedLiveness,
+            ValidatedLiveRanges,
+            ValidatedAllocationLegality,
+        ),
+        AllocationLegalityError,
+    > {
         if !self.belongs_to(selected)
             || self.availability != availability.receipt().identity()
             || availability.receipt().register_environment() != register_environment
@@ -273,9 +569,10 @@ impl UnsealedRecoveryFacts {
                 liveness_functions[index] = live;
             }
         }
-        // A function whose body and range and legality rows are unchanged
-        // keeps the anchor's counts instead of counting its rows again.
-        let carried: Vec<bool> = next_plan
+        // A function whose body and range rows are unchanged keeps the
+        // anchor's range counts; legality rows are carried only when an
+        // anchor legality analysis is available.
+        let range_carried: Vec<bool> = next_plan
             .functions
             .iter()
             .enumerate()
@@ -289,15 +586,6 @@ impl UnsealedRecoveryFacts {
                             .get(index)
                             .is_some_and(|b| Arc::ptr_eq(a, b) || a == b)
                     })
-                    && anchor_legality
-                        .plan()
-                        .functions
-                        .get(index)
-                        .is_some_and(|a| {
-                            self.legality_functions
-                                .get(index)
-                                .is_some_and(|b| Arc::ptr_eq(a, b) || a == b)
-                        })
             })
             .collect();
         let liveness_plan = selected_instructions::LivenessPlan {
@@ -315,19 +603,42 @@ impl UnsealedRecoveryFacts {
             target: next_plan.target,
             functions: self.range_functions,
         };
-        let validated_ranges =
-            live_ranges::validate::admit(range_plan, &carried, &anchor_ranges.function_counts);
+        let validated_ranges = live_ranges::validate::admit(
+            range_plan,
+            &range_carried,
+            &anchor_ranges.function_counts,
+        );
         let legality_plan = register_homes::AllocationLegalityPlan {
             selected: selected.shared_selected_plan(),
             register_environment,
             allocator_availability: availability.receipt().identity(),
             functions: self.legality_functions,
         };
-        let validated_legality = allocation_legality::validate::admit(
-            legality_plan,
-            &carried,
-            &anchor_legality.function_counts,
-        )?;
+        let (legality_carried, anchor_counts) = match anchor_legality {
+            Some(anchor_legality) => {
+                let carried = range_carried
+                    .iter()
+                    .enumerate()
+                    .map(|(index, &range_ok)| {
+                        range_ok
+                            && anchor_legality
+                                .plan()
+                                .functions
+                                .get(index)
+                                .is_some_and(|a| {
+                                    legality_plan
+                                        .functions
+                                        .get(index)
+                                        .is_some_and(|b| Arc::ptr_eq(a, b) || a == b)
+                                })
+                    })
+                    .collect();
+                (carried, anchor_legality.function_counts.as_ref())
+            }
+            None => (vec![false; next_plan.functions.len()], &[][..]),
+        };
+        let validated_legality =
+            allocation_legality::validate::admit(legality_plan, &legality_carried, anchor_counts)?;
         Ok((validated_liveness, validated_ranges, validated_legality))
     }
 }

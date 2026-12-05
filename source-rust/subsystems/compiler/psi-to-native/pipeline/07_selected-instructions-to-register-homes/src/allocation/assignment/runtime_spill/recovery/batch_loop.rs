@@ -2,32 +2,206 @@
 
 use super::*;
 
-pub(super) fn recover_over(
-    source: RuntimeSpillSource,
-    mut home_reuse: FunctionHomeReuse,
+fn single_function_program(
+    base_plan: &SelectedInstructionPlan,
+    opt_unit: optimization_core::OptimizationUnitIdentity,
+    work_sched: semantic_vocabulary::WorkScheduleIdentity,
+    func_idx: usize,
+) -> selected_instructions::SelectedProgram {
+    let func_arc = base_plan
+        .functions
+        .shared_at(func_idx)
+        .expect("failing function index in bounds");
+    let single_plan = std::sync::Arc::new(SelectedInstructionPlan {
+        contracts: std::sync::Arc::clone(&base_plan.contracts),
+        psi: base_plan.psi,
+        work_schedule: base_plan.work_schedule,
+        target: base_plan.target,
+        entry: base_plan.entry,
+        functions: selected_instructions::SelectedFunctions::from_single_shared(func_arc),
+    });
+    selected_instructions::SelectedProgram {
+        plan: single_plan,
+        optimization_unit: opt_unit,
+        work_schedule: work_sched,
+    }
+}
+
+pub(super) fn recover_before_legality(
+    ranges: StagedOptimizedLiveRanges,
+    availability: ValidatedAllocatorAvailability,
 ) -> Result<RuntimeSpillAllocation, RuntimeSpillAllocationError> {
-    let resolved = source.resolve();
-    let environment = resolved.legality_stage.register_environment();
-    let availability = resolved.legality_stage.allocator_availability();
-    let budget = resolved.legality_stage.budget_per_pass();
-    let rewrite = materialize_selected_fixed_occurrences(&resolved.base, environment, budget)
-        .map(RuntimeSpillStepRewrite::FixedOccurrences)
-        .map_err(RuntimeSpillAllocationError::FixedOccurrences)?;
-    let initial_facts = {
-        let base_facts = UnsealedRecoveryFacts::from_validated(
+    let source = RuntimeSpillSource::PreLegalityLiveRanges {
+        ranges,
+        availability,
+    };
+    let (rewrite, partial, recorded) = {
+        let resolved = source.resolve();
+        let environment = resolved.environment;
+        let availability = resolved.availability;
+        let budget = resolved.budget;
+        let rewrite = materialize_selected_fixed_occurrences(&resolved.base, environment, budget)
+            .map(RuntimeSpillStepRewrite::FixedOccurrences)
+            .map_err(RuntimeSpillAllocationError::FixedOccurrences)?;
+        let recorded = vec![rewrite.transformation()];
+        let partial = PartialLegalityRecoveryFacts::analyze_from_live_ranges(
             resolved.liveness,
             resolved.ranges,
-            resolved.legality,
-        );
-        reanalyze_unsealed(
-            environment,
-            availability,
             &resolved.base,
-            &base_facts,
             &rewrite.selected(),
+            availability,
+            environment.physical(),
+            environment.reservations(),
         )
-    }?;
-    let mut recorded = vec![rewrite.transformation()];
+        .map_err(map_reanalysis_error)?;
+        (rewrite, partial, recorded)
+    };
+    let sites = partial.no_candidate_views().to_vec();
+    if sites.is_empty() {
+        let initial_facts = partial
+            .into_unsealed(
+                rewrite.selected().shared_selected_plan(),
+                std::iter::empty(),
+            )
+            .map_err(RuntimeSpillAllocationError::Legality)?;
+        return recover_over_unsealed(
+            source,
+            rewrite,
+            initial_facts,
+            FunctionHomeReuse::default(),
+            recorded,
+        );
+    }
+    let environment = source.register_environment();
+    let availability = source.resolve().availability;
+    let budget = source.budget_per_pass();
+    let base_selected = rewrite.selected();
+    let base_plan = base_selected.selected_plan();
+    let opt_unit = base_selected.optimization_unit_identity();
+    let work_sched = base_selected.work_schedule_identity();
+    let recovered_sites: Vec<
+        Result<SingleFunctionNoCandidateRecovered, RuntimeSpillAllocationError>,
+    > = if worker_budget::current_workers() > 1 && sites.len() >= 2 {
+        use rayon::prelude::*;
+        let jobs: Vec<_> = sites
+            .into_iter()
+            .map(|site| {
+                (
+                    site,
+                    single_function_program(base_plan, opt_unit, work_sched, site.function),
+                )
+            })
+            .collect();
+        jobs.into_par_iter()
+            .with_max_len(1)
+            .map(|(site, prog)| {
+                recover_single_function_no_candidate_views(
+                    site.function,
+                    prog,
+                    site,
+                    environment,
+                    availability,
+                    budget,
+                )
+            })
+            .collect()
+    } else {
+        sites
+            .into_iter()
+            .map(|site| {
+                let prog = single_function_program(base_plan, opt_unit, work_sched, site.function);
+                recover_single_function_no_candidate_views(
+                    site.function,
+                    prog,
+                    site,
+                    environment,
+                    availability,
+                    budget,
+                )
+            })
+            .collect()
+    };
+    let mut merged_plan = base_plan.clone();
+    let mut recorded = recorded;
+    let mut fact_updates = Vec::with_capacity(recovered_sites.len());
+    for item in recovered_sites {
+        let item = item?;
+        merged_plan
+            .functions
+            .replace_shared(item.func_idx, item.function);
+        recorded.extend(item.recorded);
+        fact_updates.push((
+            item.func_idx,
+            item.liveness,
+            item.materialized,
+            item.ranges,
+            item.legality,
+        ));
+    }
+    let merged_plan_arc = std::sync::Arc::new(merged_plan);
+    let merged_facts = partial
+        .into_unsealed(std::sync::Arc::clone(&merged_plan_arc), fact_updates)
+        .map_err(RuntimeSpillAllocationError::Legality)?;
+    let merged_program = selected_instructions::SelectedProgram {
+        plan: merged_plan_arc,
+        optimization_unit: opt_unit,
+        work_schedule: work_sched,
+    };
+    recover_over_unsealed(
+        source,
+        RuntimeSpillStepRewrite::Merged(merged_program),
+        merged_facts,
+        FunctionHomeReuse::default(),
+        recorded,
+    )
+}
+
+pub(super) fn recover_over(
+    source: RuntimeSpillSource,
+    home_reuse: FunctionHomeReuse,
+) -> Result<RuntimeSpillAllocation, RuntimeSpillAllocationError> {
+    let (rewrite, initial_facts, recorded) = {
+        let resolved = source.resolve();
+        let environment = resolved.environment;
+        let availability = resolved.availability;
+        let budget = resolved.budget;
+        let rewrite = materialize_selected_fixed_occurrences(&resolved.base, environment, budget)
+            .map(RuntimeSpillStepRewrite::FixedOccurrences)
+            .map_err(RuntimeSpillAllocationError::FixedOccurrences)?;
+        let anchor_legality = resolved
+            .legality
+            .expect("recover_over requires legality-backed spill source");
+        let initial_facts = {
+            let base_facts = UnsealedRecoveryFacts::from_validated(
+                resolved.liveness,
+                resolved.ranges,
+                anchor_legality,
+            );
+            reanalyze_unsealed(
+                environment,
+                availability,
+                &resolved.base,
+                &base_facts,
+                &rewrite.selected(),
+            )
+        }?;
+        let recorded = vec![rewrite.transformation()];
+        (rewrite, initial_facts, recorded)
+    };
+    recover_over_unsealed(source, rewrite, initial_facts, home_reuse, recorded)
+}
+
+fn recover_over_unsealed(
+    source: RuntimeSpillSource,
+    rewrite: RuntimeSpillStepRewrite,
+    initial_facts: UnsealedRecoveryFacts,
+    mut home_reuse: FunctionHomeReuse,
+    mut recorded: Vec<PostAllocationSelectedTransformation>,
+) -> Result<RuntimeSpillAllocation, RuntimeSpillAllocationError> {
+    let (environment, availability, budget) = {
+        let resolved = source.resolve();
+        (resolved.environment, resolved.availability, resolved.budget)
+    };
     let count = initial_facts.legality_functions().len();
     if count >= 2 {
         let legality_functions = initial_facts.legality_functions();
@@ -125,26 +299,10 @@ pub(super) fn recover_over(
             crate::allocation::RegisterHomeError,
             Vec<crate::allocation::RegisterHomeError>,
         )| {
-            let func_arc = base_plan
-                .functions
-                .shared_at(func_idx)
-                .expect("failing function index in bounds");
-            let single_plan = std::sync::Arc::new(SelectedInstructionPlan {
-                contracts: std::sync::Arc::clone(&base_plan.contracts),
-                psi: base_plan.psi,
-                work_schedule: base_plan.work_schedule,
-                target: base_plan.target,
-                entry: base_plan.entry,
-                functions: selected_instructions::SelectedFunctions::from_single_shared(func_arc),
-            });
+            let prog = single_function_program(base_plan, opt_unit, work_sched, func_idx);
             let single_facts =
-                initial_facts.single_function(std::sync::Arc::clone(&single_plan), func_idx);
-            let single_program = selected_instructions::SelectedProgram {
-                plan: single_plan,
-                optimization_unit: opt_unit,
-                work_schedule: work_sched,
-            };
-            (func_idx, single_program, single_facts, err, pending)
+                initial_facts.single_function(std::sync::Arc::clone(&prog.plan), func_idx);
+            (func_idx, prog, single_facts, err, pending)
         };
         let mut recovered: Vec<(
             usize,
