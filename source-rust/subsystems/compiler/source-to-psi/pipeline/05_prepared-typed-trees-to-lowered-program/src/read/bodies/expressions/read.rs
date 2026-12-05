@@ -211,7 +211,7 @@ impl<'t> Program<'t> {
                 if literal.landing().is_some()
                     && let Some(expected) = expected_scalar
                 {
-                    let (_, landed) = self.integer_literal_expression(id, literal, None)?;
+                    let (_, landed) = self.integer_literal_expression(id, literal, None, source)?;
                     if ScalarType::Integer(landed) != expected {
                         return Err(reject(
                             id,
@@ -226,7 +226,7 @@ impl<'t> Program<'t> {
                     }
                 }
                 let (kind, integer) =
-                    self.integer_literal_expression(id, literal, expected_scalar)?;
+                    self.integer_literal_expression(id, literal, expected_scalar, source)?;
                 let scalar = ScalarType::Integer(integer);
                 if let Some(policy) = literal
                     .landing()

@@ -265,8 +265,10 @@ impl<'t> Program<'t> {
                 return unserved("erased runtime machine construction");
             }
             ExpressionNode::Integer(literal) => {
-                let (value, integer) = self.literal(id, literal, expected)?;
-                (ExpressionKind::Integer(value), ScalarType::Integer(integer))
+                Self::require_exact_integer_literal(id, literal)?;
+                let (kind, integer) =
+                    self.integer_literal_expression(id, literal, expected, source)?;
+                (kind, ScalarType::Integer(integer))
             }
             ExpressionNode::Boolean(value) => {
                 (ExpressionKind::Boolean(*value), ScalarType::Boolean)

@@ -1013,7 +1013,8 @@ impl Program<'_> {
                     }
                     ExpressionNode::Integer(literal) => {
                         Self::require_exact_integer_literal(id, literal)?;
-                        let integer = self.literal_carrier(id, literal, expected)?;
+                        let source = SourceOrigin::of(table.source_span(read));
+                        let integer = self.literal_carrier(id, literal, expected, source)?;
                         let value = literal
                             .value_bignum()
                             .ok_or_else(|| unavailable("invalid integer literal"))?;
@@ -1032,8 +1033,9 @@ impl Program<'_> {
                                 operand: Box::new(formed),
                             }
                         } else {
-                            ScalarTerm::integer_literal(integer, value)
-                                .map_err(|_| unavailable("integer literal outside its type"))?
+                            ScalarTerm::integer_literal(integer, value).map_err(|_| {
+                                Self::literal_out_of_range(id, source, integer, literal)
+                            })?
                         };
                         (term, ValueType::plain(ScalarType::Integer(integer)))
                     }

@@ -4,12 +4,12 @@ use semantic_vocabulary::{IntegerType, IntegerValue, MachineId, ScalarType};
 use terminal_check_tables::Checked;
 
 use super::landed_type;
-use crate::Unserved;
 use crate::body::Policy;
 use crate::read::Program;
 use crate::read::refuse_at;
 use crate::source_state::closed_numeric;
 use crate::source_state::expression::{ExpressionHandle, ExpressionNode};
+use crate::{SourceOrigin, Unserved};
 
 pub(in crate::read) struct AnonymousValue {
     pub value: IntegerValue,
@@ -340,6 +340,7 @@ impl Program<'_> {
         id: MachineId,
         literal: &numeric_literals::IntegerLiteral,
         expected: Option<ScalarType>,
+        source: SourceOrigin,
     ) -> Checked<IntegerType> {
         let unserved = |what| Err(refuse_at(id, Unserved::Expression(what)));
         let landed = literal
@@ -353,6 +354,17 @@ impl Program<'_> {
             (Some(scalar_type), _) | (None, Some(scalar_type)) => scalar_type,
             (None, None) => return unserved("anonymous integer literal without an expected type"),
         };
+        if matches!(scalar_type, ScalarType::Boolean | ScalarType::Callable(_)) {
+            let destination = crate::read::rejections::scalar_named(scalar_type);
+            return Err(crate::reject(
+                id,
+                source,
+                format!(
+                    "integer literal `{}` cannot land in `{destination}`: a numeric literal requires a numeric destination",
+                    literal.canonical_spelling().as_str()
+                ),
+            ));
+        }
         let ScalarType::Integer(integer) = scalar_type else {
             return Err(refuse_at(
                 id,
@@ -393,9 +405,9 @@ impl Program<'_> {
         id: MachineId,
         literal: &numeric_literals::IntegerLiteral,
         expected: Option<ScalarType>,
+        source: SourceOrigin,
     ) -> Checked<(crate::body::ExpressionKind, IntegerType)> {
-        let unserved = |what| Err(refuse_at(id, Unserved::Expression(what)));
-        let integer = self.literal_carrier(id, literal, expected)?;
+        let integer = self.literal_carrier(id, literal, expected, source)?;
         let exact = literal
             .value_bignum()
             .ok_or_else(|| refuse_at(id, Unserved::Expression("invalid integer literal")))?;
@@ -408,7 +420,33 @@ impl Program<'_> {
                 integer,
             ));
         }
-        unserved("integer literal outside its type")
+        Err(Self::literal_out_of_range(id, source, integer, literal))
+    }
+
+    pub(in crate::read) fn literal_out_of_range(
+        id: MachineId,
+        source: SourceOrigin,
+        integer: IntegerType,
+        literal: &numeric_literals::IntegerLiteral,
+    ) -> terminal_check_tables::Refusal {
+        if matches!(
+            integer.width(),
+            Some(semantic_vocabulary::IntegerWidth::Parameter(_))
+        ) {
+            return refuse_at(
+                id,
+                Unserved::Expression("integer literal needs a proved parametric width"),
+            );
+        }
+        let destination = crate::read::rejections::scalar_named(ScalarType::Integer(integer));
+        crate::reject(
+            id,
+            source,
+            format!(
+                "integer literal `{}` is outside `{destination}`: the destination cannot represent this value",
+                literal.canonical_spelling().as_str()
+            ),
+        )
     }
 
     pub(in crate::read) fn integer_literal_value(
@@ -418,7 +456,12 @@ impl Program<'_> {
         expected: Option<ScalarType>,
     ) -> Checked<(IntegerValue, IntegerType)> {
         let unserved = |what| Err(refuse_at(id, Unserved::Expression(what)));
-        let integer = self.literal_carrier(id, literal, expected)?;
+        let integer = self.literal_carrier(
+            id,
+            literal,
+            expected,
+            SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+        )?;
         let exact = literal
             .value_bignum()
             .ok_or_else(|| refuse_at(id, Unserved::Expression("invalid integer literal")))?;

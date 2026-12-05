@@ -447,6 +447,33 @@ fn an_omitted_array_is_one_zeroing_and_an_omitted_float_is_its_formats_zero() {
 /// is refused at the literal, however it is grouped, as a pattern, a local's
 /// initializer, an argument or a result.
 #[test]
+fn an_integer_literal_lands_in_its_receiving_type_or_reports_the_exact_operand() {
+    for (program, operand, reason) in [
+        ("machine pick() -> u8 { 256 }", "256", "is outside `u8`"),
+        ("machine pick() -> i8 { 128 }", "128", "is outside `i8`"),
+        (
+            "machine take(x: u8) {} machine pick() { take(256); }",
+            "256",
+            "is outside `u8`",
+        ),
+        ("machine pick() -> bool { 7 }", "7", "cannot land in `bool`"),
+    ] {
+        let refusal = refused(program);
+        assert_eq!(
+            (refusal.stage, refusal.at.as_str()),
+            ("lowering", operand),
+            "{program}: {refusal:?}"
+        );
+        assert!(
+            refusal.message.starts_with("Violation:") && refusal.message.contains(reason),
+            "{refusal:?}"
+        );
+    }
+    Program::of("machine byte() -> u8 { 255 } machine signed() -> i8 { 127 } machine flag() -> bool { true }")
+        .judged(|_| {}).accepted();
+}
+
+#[test]
 fn a_literal_of_another_carrier_is_refused_at_the_literal() {
     for source in [
         "machine choose(x: u8) -> bool { match x { 1u16 -> true, _ -> false, } }",
