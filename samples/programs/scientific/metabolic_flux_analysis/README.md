@@ -64,19 +64,24 @@ carriers therefore never actually wrap on admitted input. Exact divisions check
 nonzero denominators and zero remainder before dividing. Only final decimal
 output uses binary64 conversion; feasible printed magnitudes remain <=1e13.
 
-From repository root, using the documented environment setup and its authorized
-execution route:
+From the repository root, run the bundled example on Linux x86-64. Use a
+new output directory for each Psi run.
 
-```
-omega packages update --project samples/cli/scientific/metabolic_flux_analysis --target linux_x86_64
-omega run samples/cli/scientific/metabolic_flux_analysis/main.omg < samples/cli/scientific/metabolic_flux_analysis/input.txt
+```sh
+sample=samples/programs/scientific/metabolic_flux_analysis
+export OMEGA_LIBRARY_ROOT="$PWD/source/library"
+omega --target linux_x86_64 --build-dir build/flux-native "$sample/build.omg"
+build/flux-native/omega-program < "$sample/input.txt"
+omega run --target linux_x86_64 --outputs build/flux-psi "$sample/build.omg" < "$sample/input.txt"
 ```
 
-Frozen expectations predate sample execution. It reads both actual native output
-and `terminal.stdout` retained by the native/Psi comparison from that run's exact
-Terminal product. It keeps source, compiler and oracle hashes, commands, exits and
-numerical output under `build/validation/all`. The separate
-`controls/reaction_access` project must reject a constant out-of-range access at
-source checking. Entry bindings are explicit for Linux x86-64, Windows x86-64 and
-macOS ARM64; execution evidence names the actual host, and does not claim
-cross-host execution.
+The frozen suite contains 15 feasible systems, one infeasible system and
+22 invalid inputs. On Linux x86-64, each feasible solution satisfied the
+recorded objective, bounds, optimal-face ranges and balance residuals within
+the frozen tolerances. The infeasible system exited 11 and all invalid inputs
+exited 10. Native and Psi agreed on stdout, stderr and exit status for all
+38 cases. The independent reference uses HiGHS and exact rational vertex
+enumeration. [Frozen reference](validation/FREEZE.md)
+
+The separate `controls/reaction_access` project rejects index 6 into a
+six-element array during source checking.
