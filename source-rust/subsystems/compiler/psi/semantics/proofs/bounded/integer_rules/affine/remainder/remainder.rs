@@ -366,7 +366,7 @@ pub(super) fn map_dividend_bound(
     }
 }
 
-type VariableKey = (bool, Option<u16>, u64);
+type VariableKey = (IntegerType, semantic_vocabulary::ValueId);
 type Polynomial = Vec<(Vec<VariableKey>, BigInt)>;
 
 const MAXIMUM_MULTIPLE_DEPTH: usize = 32;
@@ -449,7 +449,8 @@ fn push_carrier_bounds(
 /// Checks the integer-multiple remainder form: for `dividend % divisor` with a
 /// nonzero literal divisor (excluding signed `-1`), if `dividend` expands over
 /// exact add, subtract, multiply, widen, and exact cast into a polynomial whose
-/// coefficients are all divisible by `divisor`, then `result == 0`.
+/// terms each have a divisible coefficient or a provably divisible factor,
+/// then `result == 0`.
 ///
 /// Provisional (`AcceptedProofRule::IntegerMultipleRemainder`): trusted by the
 /// kernel without derivation. Operations in `definition_axioms` already ran in
@@ -644,7 +645,7 @@ pub(super) fn check_multiple_witness(
                         self.used[slot] = true;
                         return self.expand(rhs, true, index, depth + 1);
                     }
-                    let key = (ty.sign() == IntegerSign::Signed, ty.bits(), id.get());
+                    let key = (*ty, *id);
                     Some((
                         IntegerMathTerm::MathValue {
                             source_type: *ty,
@@ -754,19 +755,49 @@ pub(super) fn check_multiple_witness(
     let Some((_, poly)) = walk.expand(dividend, false, upper_axiom, 0) else {
         return Ok(None);
     };
-    let required_bounds = walk.required_bounds;
+    let mut required_bounds = walk.required_bounds;
     if let Some(slot) = used.iter().position(|used| !*used) {
         return Err(IntegerAffineWitnessError::DefinitionShapeMismatch(
             witness.definition_axioms[slot],
         ));
     }
-    let divisible = poly.iter().all(|(_, coefficient)| {
-        coefficient
+    for (mut factors, coefficient) in poly {
+        if coefficient
             .div_rem(&divisor_big)
             .is_some_and(|(_, remainder)| remainder.is_zero())
-    });
-    if !divisible {
-        return Ok(None);
+        {
+            continue;
+        }
+        // One divisible factor suffices for this monomial. Keep its proof
+        // alongside the carrier bounds so the receiver checks both.
+        factors.dedup();
+        let divisor_literal = ScalarTerm::Integer {
+            scalar_type,
+            value: divisor_value,
+        };
+        let zero = ScalarTerm::Integer {
+            scalar_type,
+            value: scalar_type.zero(),
+        };
+        let mut alternatives = Vec::new();
+        for (ty, id) in factors {
+            let factor = ScalarTerm::value(id, ScalarType::Integer(ty));
+            if ty != scalar_type || &factor == dividend {
+                continue;
+            }
+            let remainder =
+                ScalarTerm::exact_integer_remainder(ty, factor, divisor_literal.clone())
+                    .map_err(|_| IntegerAffineWitnessError::TargetTypeMismatch)?;
+            alternatives.push(Proposition::Equal(remainder, zero.clone()));
+        }
+        let premise = match alternatives.len() {
+            0 => return Ok(None),
+            1 => alternatives.pop().expect("one factor premise"),
+            _ => Proposition::Disjunction(alternatives),
+        };
+        if !required_bounds.contains(&premise) {
+            required_bounds.push(premise);
+        }
     }
     Ok(Some(CheckedIntegerAffineForm {
         root: witness.root.clone(),

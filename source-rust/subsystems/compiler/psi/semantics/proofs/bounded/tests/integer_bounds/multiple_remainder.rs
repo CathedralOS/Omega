@@ -454,3 +454,136 @@ fn near_misses_wrapping_saturating_and_unused_axioms_are_refused() {
         .is_err()
     );
 }
+
+#[test]
+fn aligned_sum_uses_both_addends_and_the_completed_exact_addition() {
+    let ty = carrier(IntegerSign::Unsigned, 32);
+    let context = PropositionContext::from_value_types(
+        [COUNT, PRODUCT, SUM].map(|id| (ValueId::new(id).unwrap(), ScalarType::Integer(ty))),
+    )
+    .unwrap();
+    let left = value(COUNT, ty);
+    let right = value(PRODUCT, ty);
+    let sum = value(SUM, ty);
+    let remainder = |term, divisor| {
+        ScalarTerm::exact_integer_remainder(ty, term, literal(ty, divisor)).unwrap()
+    };
+    let aligned = |term, divisor| Proposition::Equal(remainder(term, divisor), literal(ty, 0));
+    let sum_definition = |rhs| Proposition::Equal(sum.clone(), rhs);
+    let exact =
+        sum_definition(ScalarTerm::exact_integer_add(ty, left.clone(), right.clone()).unwrap());
+    let target = remainder(sum.clone(), 8);
+    let goal = Proposition::LessOrEqual(target.clone(), literal(ty, 0));
+    let premises = [aligned(left.clone(), 8), aligned(right.clone(), 8)];
+    let certificate = |parts: &[Proposition]| ProofNode {
+        conclusion: goal.clone(),
+        rule: ProofRule::IntegerAffineBound {
+            root_bound: Box::new(ProofNode {
+                conclusion: Proposition::Conjunction(parts.to_vec()),
+                rule: ProofRule::ConjunctionIntroduction(
+                    parts
+                        .iter()
+                        .enumerate()
+                        .map(|(i, p)| assumption(p.clone(), i))
+                        .collect(),
+                ),
+            }),
+            witness: IntegerAffineWitness {
+                root: target.clone(),
+                target: target.clone(),
+                definition_axioms: vec![0],
+                literal_axioms: vec![None],
+            },
+        },
+    };
+    let accepted = accept_certificate(
+        &context,
+        &goal,
+        &premises,
+        std::slice::from_ref(&exact),
+        &certificate(&premises),
+    )
+    .unwrap();
+    assert_eq!(accepted.assumptions.len(), 2);
+    assert_eq!(accepted.semantic_axioms.len(), 1);
+    assert!(
+        accepted
+            .rules
+            .contains(&AcceptedProofRule::IntegerMultipleRemainder)
+    );
+    assert!(
+        accept_certificate(
+            &context,
+            &goal,
+            &premises[..1],
+            std::slice::from_ref(&exact),
+            &certificate(&premises)
+        )
+        .is_err()
+    );
+    let wrong = [premises[0].clone(), aligned(right.clone(), 4)];
+    assert!(accept_certificate(&context, &goal, &wrong, &[exact], &certificate(&wrong)).is_err());
+    let wrapping = sum_definition(ScalarTerm::wrapping_integer_add(ty, left, right).unwrap());
+    assert!(
+        accept_certificate(
+            &context,
+            &goal,
+            &premises,
+            &[wrapping],
+            &certificate(&premises)
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn a_product_can_use_either_divisible_factor() {
+    let ty = carrier(IntegerSign::Unsigned, 16);
+    let context = PropositionContext::from_value_types(
+        [COUNT, SUM, PRODUCT].map(|id| (ValueId::new(id).unwrap(), ScalarType::Integer(ty))),
+    )
+    .unwrap();
+    let left = value(COUNT, ty);
+    let right = value(SUM, ty);
+    let product = value(PRODUCT, ty);
+    let definitions = [Proposition::Equal(
+        product.clone(),
+        ScalarTerm::exact_integer_multiply(ty, left.clone(), right.clone()).unwrap(),
+    )];
+    let remainder = |term| ScalarTerm::exact_integer_remainder(ty, term, literal(ty, 8)).unwrap();
+    let factors = [left, right].map(|term| Proposition::Equal(remainder(term), literal(ty, 0)));
+    let target = remainder(product);
+    let goal = Proposition::LessOrEqual(target.clone(), literal(ty, 0));
+    let witness = IntegerAffineWitness {
+        root: target.clone(),
+        target,
+        definition_axioms: vec![0],
+        literal_axioms: vec![None],
+    };
+    for (index, factor) in factors.iter().enumerate() {
+        let proof = ProofNode {
+            conclusion: goal.clone(),
+            rule: ProofRule::IntegerAffineBound {
+                witness: witness.clone(),
+                root_bound: Box::new(ProofNode {
+                    conclusion: Proposition::Disjunction(factors.to_vec()),
+                    rule: ProofRule::DisjunctionIntroduction {
+                        disjunct: Box::new(assumption(factor.clone(), 0)),
+                        index,
+                    },
+                }),
+            },
+        };
+        assert!(
+            accept_certificate(
+                &context,
+                &goal,
+                std::slice::from_ref(factor),
+                &definitions,
+                &proof
+            )
+            .is_ok()
+        );
+        assert!(accept_certificate(&context, &goal, &[], &definitions, &proof).is_err());
+    }
+}

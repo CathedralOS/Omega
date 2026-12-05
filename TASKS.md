@@ -19,7 +19,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **NEGATIVE-TWIN-REASONS.** (covers **REQUIRES-UNIFICATION**) Make each maintained negative program reach its pinned obligation and reject there. Start with a failing positive/negative pair and preserve its input difference and expected diagnostic.
 
-- **RETIRE-PROVISIONAL-ARITHMETIC-RULES.** Follow the owner ruling in [foundation.md](wiki/spec/proofs/foundation.md#admitting-an-arithmetic-rule): add no new provisional trusted integer certificate rules, extend the existing provisional [`IntegerMultipleRemainder`](wiki/spec/terminal-psi/integer_certificates.md#integeraffinebound) to accept checked `term % d == 0` premises so [descriptor_walk](samples/spec/language/descriptor_walk/main.omg) verifies aligned runtime strides without a runtime alignment guard (rejecting missing stride premises, mismatched divisors, and wrapping addition), and replace every `is_provisional()` row and unmarked `rule_instance` fallback in `bounded_denotation/elaboration.rs` with checked `mathematical-kernel` theorems or proved-sound reflected decision procedures—starting with `Nat`/`Int` order and Euclidean `div`/`mod`, then reflected affine/wrapping/bitwise checkers, then IEEE-754 float rules—before claiming the kernel verified.
+- **RETIRE-PROVISIONAL-ARITHMETIC-RULES.** Follow the owner ruling in [foundation.md](wiki/spec/proofs/foundation.md#admitting-an-arithmetic-rule): add no new provisional trusted integer certificate rules and replace every `is_provisional()` row and unmarked `rule_instance` fallback in `bounded_denotation/elaboration.rs` with checked `mathematical-kernel` theorems or proved-sound reflected decision procedures—starting with `Nat`/`Int` order and Euclidean `div`/`mod`, then reflected affine/wrapping/bitwise checkers, then IEEE-754 float rules—before claiming the kernel verified.
 
 ## Immediate product closure
 
@@ -81,7 +81,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 6 samples across five families: "cannot prove requires contract for call ...".
 
 - **SAMPLE-SECTOR-TERMINATION.** Prove termination for the remaining recursive calls.
-  - 14 samples: "recursive machine-call cycle has no ordinary termination proof: machine … guarantees termination and reaches the cycle through …; give each machine on". Families: `descriptor_walk` 1, `framed_payload` 1, `fused_count_residual` 1, `generic_element_amplitude` 1, and 10 more.
+  - 13 samples: "recursive machine-call cycle has no ordinary termination proof: machine … guarantees termination and reaches the cycle through …; give each machine on". Families: `framed_payload` 1, `fused_count_residual` 1, `generic_element_amplitude` 1, and 10 more.
 
 - **SAMPLE-SECTOR-UNCLAIMED-HEAD.** 261 failing samples. A session claimed this sector (unclaimed part 1: the larger half of the unclaimed groups, re-measured at `a6ad2d70`) on 2026-12-04. The split and gate report are in the project files under `samples-unclaimed/`. Groups whose family another sector already works (`named_const_callable_family`, `reference_recast_backing_footprint`, the `checked_asm_*` families) stay with that sector.
   - 8 samples: "not supported yet: machine a named default has no complete storage predicate theory". Families: `foreign_retained_shared_borrow` 8.
