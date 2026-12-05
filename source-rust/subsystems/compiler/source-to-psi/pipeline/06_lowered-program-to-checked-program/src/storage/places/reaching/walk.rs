@@ -252,7 +252,7 @@ impl<'a> Storage<'a> {
             )
             && (up_to != usize::MAX || budget.used.is_some())
             && let Some(at) = self.descriptor_position((block, up_to))
-            && let Some((referent, _, source)) =
+            && let Some((referent, terminal_psi::reading_borrow_pair_pattern!(), source)) =
                 self.external_referent(references, original, at, concerns)?
         {
             let tail = &original.segments[crossing + 1..];
@@ -328,7 +328,11 @@ impl<'a> Storage<'a> {
             && let Some(at) = self.descriptor_position((block, up_to))
             && matches!(
                 self.external_referent(references, original, at, concerns)?,
-                Some((_, _, loans::ExternalReferent::Provider))
+                Some((
+                    _,
+                    terminal_psi::reading_borrow_pair_pattern!(),
+                    loans::ExternalReferent::Provider
+                ))
             )
         {
             let address = budget.add_equation();

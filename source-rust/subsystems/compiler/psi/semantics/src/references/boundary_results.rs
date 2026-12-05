@@ -204,7 +204,7 @@ fn provider_reference_outputs(rows: &DescriptorRowSource<'_, '_>) -> Result<(), 
             candidates.iter().map(|(body, _)| *body),
         )
         .map_err(|_| "checked provider output has no complete descriptor graph")?;
-    let mut analysis = DescriptorAnalysis::new(types, &graph);
+    let mut analysis = DescriptorAnalysis::with_borrowed_storage_slots(types, &graph);
     for (body, boundary) in candidates {
         let implementation = graph
             .machine(body)
@@ -266,6 +266,13 @@ fn provider_reference_outputs(rows: &DescriptorRowSource<'_, '_>) -> Result<(), 
                 .ok_or("checked provider has no unique normal output effect")?;
             if effect.origins.is_empty()
                 || !effect.origins.iter().all(|origin| {
+                    // A provider can install the borrowed argument itself as well as a
+                    // reference stored inside one. Only the declared input may supply it.
+                    if let DescriptorStoredOrigin::Parameter { .. } = origin {
+                        return anchors.iter().any(|anchor| {
+                            anchor.origin == *origin && output.access.admits_referent(anchor.access)
+                        });
+                    }
                     let Some((position, path)) = origin.captured_entry_slot() else {
                         return false;
                     };

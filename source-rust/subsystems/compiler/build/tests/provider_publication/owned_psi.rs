@@ -817,3 +817,75 @@ machine main() reaches none crashes? Trap {
         vec![b"v2-staged-backing".to_vec()]
     );
 }
+
+#[test]
+fn a_provider_stores_a_borrow_from_its_declared_input() {
+    use terminal_psi::BoundaryLifetimeDependency;
+
+    let tmp =
+        platform_custody::temporary_directory::TemporaryDirectory::create("provider-store", false)
+            .unwrap();
+    let build = tmp.path().join("build.omg");
+    std::fs::write(
+        &build,
+        r#"use main.omg as app;
+machine build(b: @mutable BuildPlan) {
+    b.product = BuildProduct::Application { name: "store" };
+    Build::bind(b, linux_x86_64::ProgramEntry, |app|::main);
+    Build::accept_boundary::<|app|::Store>(b);
+    Build::select_provider::<|app|::Memory, |app|::Store>(b, linux_x86_64);
+}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        tmp.path().join("main.omg"),
+        r#"
+data Cell { value: i64; }
+data Held<'a> { target: @'a Cell; }
+boundary trait Memory {
+    machine install<'a, 'b>(slot: @write Held<'a>, src: @'a Cell, other: @'b Cell) reaches none;
+}
+Store satisfies Memory {
+    machine install<'a, 'b>(slot: @write Held<'a>, src: @'a Cell, other: @'b Cell) {
+        slot.target = src;
+    }
+}
+machine main() {
+    let left: Cell = Cell { value: 11 };
+    let right: Cell = Cell { value: 85 };
+    mutable held: Held = Held { target: @left };
+    Memory::install(@write held, @right, @left);
+}"#,
+    )
+    .unwrap();
+    let target = TargetProfile::LinuxX64;
+    let product = open_project(&build, &[target]);
+    let stage = product.product_stage(&[target]).unwrap();
+    let artifact = source_compiler::compile_for_target(stage.source(), target.target_name(), None)
+        .unwrap()
+        .into_parts()
+        .0;
+    let received = CanonicalTerminalArtifact::from_bytes(&artifact.to_bytes()).unwrap();
+    let mut module = received.semantic_module().clone();
+    let boundary = module
+        .interfaces
+        .boundary_machines
+        .iter_mut()
+        .find(|boundary| !boundary.reference_outputs.is_empty())
+        .unwrap();
+    let dependency = boundary.reference_outputs[0]
+        .dependencies
+        .iter_mut()
+        .find_map(|debt| match debt {
+            BoundaryLifetimeDependency::Referent { argument_index, .. } if *argument_index == 1 => {
+                Some(argument_index)
+            }
+            _ => None,
+        })
+        .expect("the stored reference borrows src");
+    *dependency = 2;
+    assert_eq!(
+        terminal_semantics::references::validate_provider_reference_outputs(&module),
+        Err("checked provider output exceeds its published lifetime anchors")
+    );
+}

@@ -501,8 +501,8 @@ impl<'a> super::super::Storage<'a> {
             }))
     }
 
-    /// A provider permission or a typed native formation can establish an initialized
-    /// referent. An ordinary alternative in the same join still needs its own proof.
+    /// Identify the external permission at this use. Its access determines whether
+    /// the caller can read existing contents or only write the destination.
     pub(in crate::storage::places) fn external_referent(
         &self,
         references: &mut super::super::DescriptorAnalysis<'a>,
@@ -519,14 +519,12 @@ impl<'a> super::super::Storage<'a> {
         use terminal_semantics::descriptor_results::{
             DescriptorCallOrigin, DescriptorSourceOrigin,
         };
-        let Ok(Some((
-            access @ (StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow),
-            referent,
-            descriptor,
-        ))) = self.reference_parent(raw, concerns)
-        else {
+        let Ok(Some((access, referent, descriptor))) = self.reference_parent(raw, concerns) else {
             return Ok(None);
         };
+        if access == StructuralAccess::Owned {
+            return Ok(None);
+        }
         let Some(origins) = references.symbolic_source_origins(self.machine, at, &descriptor)
         else {
             return Ok(None);
@@ -540,6 +538,9 @@ impl<'a> super::super::Storage<'a> {
         {
             self.provider_permission(references, at, &descriptor, access, concerns)?;
             return Ok(Some((referent, access, ExternalReferent::Provider)));
+        }
+        if !matches!(access, terminal_psi::reading_borrow_pair_pattern!()) {
+            return Ok(None);
         }
         let native = |source: &DescriptorSourceOrigin| {
             matches!(

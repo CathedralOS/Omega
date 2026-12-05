@@ -398,11 +398,11 @@ pub(crate) fn provider_loan_access(
     let reference_access =
         crate::runtime_structural_path_tip(module.types.structural_types.iter(), root, &path)
             .and_then(|row| match row.shape {
-                StructuralTypeShape::Reference {
-                    access:
-                        access @ (StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow),
-                    ..
-                } => Some(access),
+                StructuralTypeShape::Reference { access, .. }
+                    if access != StructuralAccess::Owned =>
+                {
+                    Some(access)
+                }
                 _ => None,
             });
     if reference_access.is_some() {
@@ -423,7 +423,7 @@ pub(crate) fn provider_loan_access(
     {
         return Err("a writable provider borrow needs its exact payload region");
     }
-    // A mutable reference can lend its provider's storage when every possible
+    // A writable reference can lend its provider's storage when every possible
     // result grants exclusive access. A writable input debt could be the
     // original storage, so the result reborrows it: the input stays frozen
     // while the result lives, and the call already forgot what it knew about
@@ -434,7 +434,7 @@ pub(crate) fn provider_loan_access(
     // the provider can leave that reference, narrow it, or install storage
     // of its own, so every write lands in the old referent or outside the
     // caller's storage, and the slot's own mutable loan stays its debt.
-    if access == StructuralAccess::MutableBorrow
+    if matches!(access, terminal_psi::exclusive_borrow_pair_pattern!())
         && !origins.iter().all(|origin| {
             use crate::descriptor_results::{DescriptorProviderOutput, DescriptorSourceOrigin};
             let DescriptorSourceOrigin::Provider(provider) = origin else {
@@ -446,7 +446,8 @@ pub(crate) fn provider_loan_access(
             let path = match &provider.output {
                 DescriptorProviderOutput::Result(path) => path,
                 DescriptorProviderOutput::Stored(index) => {
-                    return stored_output_replaces_its_anchor(boundary, *index);
+                    return access == StructuralAccess::MutableBorrow
+                        && stored_output_replaces_its_anchor(boundary, *index);
                 }
             };
             let terminal_psi::BoundaryMachineResult::Structural(result) = &boundary.result else {
@@ -470,10 +471,8 @@ pub(crate) fn provider_loan_access(
             // exact payload region.
             let reborrows_writable_input = path.is_empty()
                 && provider.lifetime_dependencies.iter().all(|debt| {
-                    matches!(
-                        debt.access,
-                        StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
-                    )
+                    debt.access == StructuralAccess::SharedBorrow
+                        || access.admits_referent(debt.access)
                 })
                 && boundary.scalar_ensures.is_empty()
                 && boundary.membership_ensures.is_empty()
@@ -490,9 +489,9 @@ pub(crate) fn provider_loan_access(
                     matches!(
                         row.shape,
                         StructuralTypeShape::Reference {
-                            access: StructuralAccess::MutableBorrow,
+                            access: granted,
                             ..
-                        }
+                        } if access.admits_referent(granted)
                     )
                 })
         })
