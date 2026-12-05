@@ -69,34 +69,6 @@ impl TypedTrees {
                 "selected provider arguments differ from its declared parameters",
             ));
         }
-        self.prepare_conformance_application_capture_with_arguments(
-            declaration,
-            owner,
-            scope,
-            arguments,
-            encoding,
-        )
-    }
-
-    /// Build and seal a `ClosedConformanceApplication` capture receipt for a
-    /// generic implementation applied to closed static arguments.
-    pub fn prepare_conformance_application_capture_with_arguments(
-        &mut self,
-        declaration: symbols::SymbolHandle,
-        owner: symbols::SymbolHandle,
-        scope: crate::source_state::trait_definition::RetainedTraitScope,
-        arguments: Box<[crate::source_state::expression::StaticMachineArgument]>,
-        encoding: String,
-    ) -> Result<ClosedConformanceApplication, Stop> {
-        let definition = self
-            .conformance_by_symbol(declaration)
-            .ok_or_else(|| unserved("selected provider lost its implementation declaration"))?;
-        let parameters = self.conformance_type_parameters(definition).to_vec();
-        if parameters.len() != arguments.len() {
-            return Err(unserved(
-                "selected provider arguments differ from its declared parameters",
-            ));
-        }
         let mut operands = Vec::with_capacity(parameters.len());
         let mut type_arguments = Vec::new();
         let mut const_arguments = Vec::new();

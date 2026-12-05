@@ -397,25 +397,40 @@ impl<'program> AppliedTraitScope<'program> {
         conformance: &super::Conformance,
         application: TraitApplicationArguments<'_>,
     ) -> Option<Self> {
+        Self::from_conformance(program, conformance)?.with_conformance_arguments(
+            program,
+            conformance,
+            application,
+        )
+    }
+
+    /// Preserve the implementation arguments supplied by the caller alongside
+    /// the target trait arguments already prepared for the member bodies.
+    pub fn with_conformance_arguments(
+        mut self,
+        program: &TypedTrees,
+        conformance: &super::Conformance,
+        application: TraitApplicationArguments<'_>,
+    ) -> Option<Self> {
         let parameters = program.conformance_type_parameters(conformance);
-        if parameters.len() != application.arguments.len()
+        if self.declaration.symbol != conformance.trait_symbol
+            || parameters.len() != application.arguments.len()
             || conformance.lifetime_parameters.len() != application.lifetimes.len()
         {
             return None;
         }
-        let mut scope = Self::from_conformance(program, conformance)?;
-        for start in &mut scope.substitution_scope_starts {
+        for start in &mut self.substitution_scope_starts {
             *start += parameters.len();
         }
-        scope.substitution_scope_starts.insert(0, 0);
-        scope.substitutions.splice(
+        self.substitution_scope_starts.insert(0, 0);
+        self.substitutions.splice(
             0..0,
             parameters
                 .iter()
                 .zip(application.arguments)
                 .map(|(parameter, actual)| (parameter.symbol, *actual)),
         );
-        scope.region_scopes.insert(
+        self.region_scopes.insert(
             0,
             AppliedDeclarationRegionScope::new(
                 conformance.symbol,
@@ -424,8 +439,8 @@ impl<'program> AppliedTraitScope<'program> {
                 application.lifetimes,
             ),
         );
-        scope.argument_owner = application.lexical_owner;
-        Some(scope)
+        self.argument_owner = application.lexical_owner;
+        Some(self)
     }
 
     /// Instantiate a conformance's trait scope from a type reference that

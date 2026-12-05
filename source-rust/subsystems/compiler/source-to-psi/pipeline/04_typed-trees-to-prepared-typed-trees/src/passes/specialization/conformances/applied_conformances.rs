@@ -13,9 +13,8 @@ use crate::source_state::expression::{
 use crate::source_state::name::Identifier;
 use crate::source_state::static_applications::StaticMachineBindingValue;
 use crate::source_state::trait_definition::{
-    AppliedTraitScope, Conformance, ImplementationValueIdentity,
+    AppliedTraitScope, Conformance, ImplementationValueIdentity, TraitApplicationArguments,
 };
-use crate::source_state::type_identity::{IndexIdentityArgument, applied_index_identity};
 use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
 use crate::source_state::{
     CapturedMachineApplication, CapturedMachineDeclaration, CapturedMachineState, TypedTrees,
@@ -445,35 +444,47 @@ pub(super) fn specialize_conformance(
                 })),
                 ..Default::default()
             };
-            let encoding = applied_index_identity(
-                program,
-                IndexIdentityArgument::StaticArgument(&whole_argument),
-                supplying_owner,
-                &[],
-            )
-            .and_then(|identity| program.type_identity_text(identity))
-            .ok_or_else(|| {
-                unserved("applied implementation has no complete application identity")
-            })?;
-            // Member headers and captures must name the same closed trait
-            // arguments, including any selected mathematical relation.
+            // The caller supplies the implementation's parameters. Keep that frame
+            // alongside the trait arguments so its members retain their selection.
+            let references = source_arguments
+                .iter()
+                .map(|argument| program.static_operand_type_reference(argument))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(unserved)?;
+            let template = program
+                .conformance_by_symbol(template_symbol)
+                .ok_or(Stop::Defect(
+                    "applied implementation lost its source declaration",
+                ))?;
             let closed = program
                 .conformance_by_symbol(closed_symbol)
                 .ok_or(Stop::Defect(
                     "applied implementation lost its closed declaration",
                 ))?;
-            let scope_env = AppliedTraitScope::from_conformance(program, closed)
+            let scope = AppliedTraitScope::from_conformance(program, closed)
+                .and_then(|scope| {
+                    scope.with_conformance_arguments(
+                        program,
+                        template,
+                        TraitApplicationArguments {
+                            lexical_owner: supplying_owner,
+                            enclosing_data_applications: &[],
+                            arguments: &references,
+                            lifetimes: &[],
+                        },
+                    )
+                })
                 .ok_or(unserved(
-                    "applied implementation lost its closed trait scope",
+                    "applied implementation lost its complete trait scope",
                 ))?
-                .environment();
-            let retained_scope = scope_env.retain(program).map_err(unserved)?;
-            let capture = program.prepare_conformance_application_capture_with_arguments(
+                .environment()
+                .retain(program)
+                .map_err(unserved)?;
+            let capture = program.prepare_conformance_argument_capture(
                 template_symbol,
                 supplying_owner,
-                retained_scope,
-                source_arguments.to_vec().into_boxed_slice(),
-                encoding,
+                scope,
+                &whole_argument,
             )?;
             let supplying_application = capture.callable_application;
             program
