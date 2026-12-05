@@ -447,7 +447,7 @@ impl<'program> Program<'program> {
             // once in its own check form, never in this module, whose uses are
             // requirement instances at their actual arguments and regions.
             // Likewise, a trait schema requirement whose clauses depend on
-            // the trait's own const/value/implementation parameters or rigid
+            // the trait's implementation parameters or rigid
             // type-parameter formals/results cannot be lowered uninstantiated
             // here (a law calling through an evidence binder names no
             // implementation until the trait is applied); its
@@ -459,7 +459,9 @@ impl<'program> Program<'program> {
             // declaration to compare against. When a formal or result itself
             // has a bare rigid carrier (such as `left: Value` with
             // `requires 0 <= left`), its clauses still wait for closed
-            // applications.
+            // applications. A requirement over its trait's value binders
+            // checks its clauses in its own bodyless form, which also supplies
+            // package review with the original, unapplied contract.
             let has_const_parameters = parameters.iter().any(|parameter| {
                 matches!(
                     parameter.kind,
@@ -502,7 +504,7 @@ impl<'program> Program<'program> {
                 || (!declaration.lifetime_parameters.is_empty() && !has_const_parameters)
             {
                 Some(signature.symbol)
-            } else if ((has_const_parameters || has_evidence_binders) && has_clauses)
+            } else if (has_evidence_binders && has_clauses)
                 || (formal_or_result_has_rigid_carrier && has_clauses)
                 || (formal_or_result_is_rigid && has_clauses && !(owns_binders && self.rigid))
                 || !declaration.lifetime_parameters.is_empty()
@@ -519,6 +521,8 @@ impl<'program> Program<'program> {
                         }))
             {
                 Some(declaration.symbol)
+            } else if has_const_parameters && has_clauses {
+                Some(signature.symbol)
             } else {
                 None
             };
