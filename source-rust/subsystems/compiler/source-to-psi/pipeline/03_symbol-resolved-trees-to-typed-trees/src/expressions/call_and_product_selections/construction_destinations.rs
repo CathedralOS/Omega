@@ -11,6 +11,9 @@ use symbols::SymbolHandle;
 
 struct ConstructionCall {
     target: SymbolHandle,
+    /// The static record binder the call goes through (`Decode::try_from`)
+    /// and the binder's declaring owner. Its formals are the bound's.
+    receiver: Option<(SymbolHandle, SymbolHandle)>,
     runtime_contract: Option<crate::source_state::callable_values::RuntimeCallableContractHandle>,
     static_arguments: Vec<StaticMachineArgument>,
     arguments: Vec<ExpressionHandle>,
@@ -171,6 +174,7 @@ fn prepare_inner(
                 collect_call_destinations(
                     program,
                     call.target_symbol,
+                    call.receiver,
                     call.runtime_call.map(|binding| binding.contract),
                     static_arguments,
                     arguments,
@@ -259,6 +263,7 @@ fn prepare_inner(
                         collect_call_destinations(
                             program,
                             call.target_symbol,
+                            ExpressionHandle::invalid(),
                             call.runtime_call.map(|binding| binding.contract),
                             static_arguments,
                             program.statement_table.expression_handles(call.arguments),
@@ -284,6 +289,7 @@ fn prepare_inner(
                                     collect_call_destinations(
                                         program,
                                         path.symbol,
+                                        Default::default(),
                                         None,
                                         &[],
                                         program.statement_table.expression_handles(*arguments),
@@ -367,7 +373,16 @@ fn prepare_inner(
         {
             continue;
         }
-        let parameters = if let Some(contract) = call.runtime_contract {
+        let bound = match call.receiver {
+            Some((binder, owner)) => program
+                .static_record_bound_requirement(owner, binder, call.target)
+                .ok()
+                .flatten(),
+            None => None,
+        };
+        let parameters = if let Some(bound) = &bound {
+            Some(program.state_signature_parameters(bound.signature))
+        } else if let Some(contract) = call.runtime_contract {
             Some(
                 program.state_signature_parameters(
                     &program
@@ -397,8 +412,14 @@ fn prepare_inner(
             .iter()
             .map(|parameter| parameter.type_reference)
             .collect();
+        let through_bound = bound.is_some();
         for (argument, reference) in call.arguments.into_iter().zip(required) {
             if !needs_destination(program, argument) {
+                continue;
+            }
+            // The bound's formals already name the binder owner's lifetimes.
+            if let (true, Some((_, owner))) = (through_bound, call.receiver) {
+                destinations.push((argument, reference, owner));
                 continue;
             }
             let reference = if !substitutions.is_empty() {
@@ -840,6 +861,7 @@ fn collect_const_argument_destinations(
 fn collect_call_destinations(
     program: &TypedTrees,
     target_symbol: SymbolHandle,
+    receiver_expression: ExpressionHandle,
     runtime_contract: Option<crate::source_state::callable_values::RuntimeCallableContractHandle>,
     static_arguments: &[StaticMachineArgument],
     arguments: &[ExpressionHandle],
@@ -862,8 +884,24 @@ fn collect_call_destinations(
     if !has_runtime_target && !has_static_const_target {
         return;
     }
+    // `Decode::try_from(...)` names its requirement through a static record
+    // binder of the enclosing machine.
+    let receiver = match program
+        .expression_table
+        .expression_is_valid(receiver_expression)
+        .then(|| program.expression_table.expression(receiver_expression))
+    {
+        Some(ExpressionNode::Name(path))
+            if path.symbol.is_valid()
+                && program.symbols.get(path.symbol).kind == symbols::SymbolKind::TypeParameter =>
+        {
+            Some((path.symbol, program.symbols.get(path.symbol).parent))
+        }
+        _ => None,
+    };
     calls.push(ConstructionCall {
         target: target_symbol,
+        receiver,
         runtime_contract,
         static_arguments: static_arguments.to_vec(),
         arguments: arguments.to_vec(),
