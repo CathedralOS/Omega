@@ -58,7 +58,7 @@ pub(super) fn unproved(
                 );
             }
             if let Some(body) = module.machine(id)
-                && super::super::spin::has_atomic_dependent_same_arg_cycle(module, body)
+                && super::super::spin::has_atomic_dependent_same_arg_cycle(module, body, boundary)
             {
                 return Some(PrivateWaitFailure {
                     machine: machine_id,

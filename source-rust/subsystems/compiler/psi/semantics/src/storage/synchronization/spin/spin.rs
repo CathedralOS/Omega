@@ -795,8 +795,11 @@ fn block_reaches(machine: &TerminalMachine, start: BlockId, goal: BlockId) -> bo
 }
 
 /// A local atomic retry both observes a cell and traverses a control cycle.
-pub(super) fn may_any_machine_spin(module: &TerminalModule) -> bool {
-    returned::may_any_machine_spin(module)
+pub(super) fn may_any_machine_spin(
+    module: &TerminalModule,
+    boundary: &impl Fn(semantic_vocabulary::BoundaryMachineId) -> Option<super::selected::SelectedCall>,
+) -> bool {
+    returned::may_any_machine_spin(module, boundary)
 }
 
 pub(super) fn may_spin(module: &TerminalModule, machine: &TerminalMachine) -> bool {
@@ -811,33 +814,80 @@ pub(super) fn may_spin(module: &TerminalModule, machine: &TerminalMachine) -> bo
         })
 }
 
-/// Returns true when `machine` has a control cycle whose branch decision
-/// depends transitively on an atomic observation (directly or through a helper
-/// returning a scalar or structural value) and whose back-edge passes unchanged
-/// structural arguments and unchanged branch-relevant scalar arguments back to
-/// the loop header.
-///
-/// Used as a fail-closed guard when symbolic execution bails out of an
-/// unmodeled atomic spin loop: pure loops with incidental atomic loads and
-/// retries that advance an index, cell, or branch-relevant scalar return false,
-/// while unused loop counters (e.g. `ticks +% 1`) cannot mask an infinite spin.
+/// Returns true when `machine` is not proved `Termination::Terminates` and has
+/// a control cycle containing a branch whose decision depends transitively on
+/// an atomic observation (directly or through a helper / boundary / callback).
 pub(super) fn has_atomic_dependent_same_arg_cycle(
     module: &TerminalModule,
     machine: &TerminalMachine,
+    boundary: &impl Fn(semantic_vocabulary::BoundaryMachineId) -> Option<super::selected::SelectedCall>,
 ) -> bool {
-    // 1. Collect scalar values and structural places tainted by an atomic
-    //    observation (directly or through a helper that may observe an atomic cell).
+    if machine.contract.termination == semantic_vocabulary::Termination::Terminates {
+        return false;
+    }
+    // 1. Build reverse alias map for derived references, views, and subslices
+    //    so writing tainted data through a derived place also taints its root.
+    let mut parent_places = Facts::<PlaceId, Vec<PlaceId>>::default();
+    for block in &machine.blocks {
+        for op in &block.operations {
+            let is_alias = matches!(
+                op.kind,
+                OperationKind::EstablishReference { .. }
+                    | OperationKind::EstablishAccessReference { .. }
+                    | OperationKind::EstablishElementView { .. }
+                    | OperationKind::EstablishMutableElementView { .. }
+                    | OperationKind::UpgradeMutability { .. }
+                    | OperationKind::ElementViewSubslice { .. }
+                    | OperationKind::ByteSequenceSubslice { .. }
+            );
+            if is_alias && let Some(res) = op.result.as_structural() {
+                let mut parents = Vec::new();
+                op.kind.clone().map_structural_uses(&mut |p| {
+                    if p != res.place && !parents.contains(&p) {
+                        parents.push(p);
+                    }
+                    p
+                });
+                if !parents.is_empty() {
+                    let entry = parent_places.get_or_insert_with(res.place, Vec::new);
+                    for p in parents {
+                        if !entry.contains(&p) {
+                            entry.push(p);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let taint_place = |root: PlaceId, tainted: &mut Facts<PlaceId, ()>| -> bool {
+        let mut added = false;
+        let mut stack = vec![root];
+        while let Some(place) = stack.pop() {
+            if tainted.insert(place, ()).is_none() {
+                added = true;
+                if let Some(parents) = parent_places.get(&place) {
+                    stack.extend(parents.iter().copied());
+                }
+            }
+        }
+        added
+    };
+
+    // 2. Collect scalar values and structural places tainted by an atomic
+    //    observation (directly or through a helper / boundary / callback).
     let mut observed_callees = Facts::<semantic_vocabulary::MachineId, bool>::default();
     let mut callee_may_observe = |callee: TargetMachineCallable| -> bool {
-        let TargetMachineCallable::Machine(id) = callee else {
-            return false;
-        };
-        if let Some(&known) = observed_callees.get(&id) {
-            return known;
+        match super::selected::SelectedCall::resolve(callee, boundary) {
+            Some(super::selected::SelectedCall::Local(id)) => {
+                if let Some(&known) = observed_callees.get(&id) {
+                    return known;
+                }
+                let observed = returned::may_observe(module, TargetMachineCallable::Machine(id));
+                observed_callees.insert(id, observed);
+                observed
+            }
+            _ => true,
         }
-        let observed = returned::may_observe(module, callee);
-        observed_callees.insert(id, observed);
-        observed
     };
     let mut tainted_values = Facts::<ValueId, ()>::default();
     let mut tainted_places = Facts::<PlaceId, ()>::default();
@@ -880,21 +930,42 @@ pub(super) fn has_atomic_dependent_same_arg_cycle(
                         changed = true;
                     }
                     if let Some(res) = op.result.as_structural()
-                        && tainted_places.insert(res.place, ()).is_none()
+                        && taint_place(res.place, &mut tainted_places)
                     {
                         changed = true;
                     }
                     for (use_kind, access) in op.kind.storage_uses() {
-                        if access == Some(access_vocabulary::AccessOperation::Write) {
+                        if access.is_some_and(|a| a.reads_and_writes().1) {
                             let dest = match use_kind {
                                 terminal_psi::StructuralStorageUse::Place(p) => Some(p),
                                 terminal_psi::StructuralStorageUse::Projection(proj) => {
                                     Some(proj.root)
                                 }
+                                terminal_psi::StructuralStorageUse::Element {
+                                    descriptor, ..
+                                } => Some(descriptor.root),
                                 _ => None,
                             };
                             if let Some(dest) = dest
-                                && tainted_places.insert(dest, ()).is_none()
+                                && taint_place(dest, &mut tainted_places)
+                            {
+                                changed = true;
+                            }
+                        }
+                    }
+                    if let Some(call) = op.declared_invocation() {
+                        for arg in call.structural_arguments {
+                            if arg.access != terminal_psi::StructuralAccess::Owned
+                                && taint_place(arg.place, &mut tainted_places)
+                            {
+                                changed = true;
+                            }
+                        }
+                    }
+                    if let Some(call) = op.kind.callable_invocation() {
+                        for arg in call.structural_arguments {
+                            if arg.access != terminal_psi::StructuralAccess::Owned
+                                && taint_place(arg.place, &mut tainted_places)
                             {
                                 changed = true;
                             }
@@ -919,7 +990,7 @@ pub(super) fn has_atomic_dependent_same_arg_cycle(
                             dest.structural_parameters.iter().zip(structural_arguments)
                         {
                             if tainted_places.get(&arg.place).is_some()
-                                && tainted_places.insert(formal.place, ()).is_none()
+                                && taint_place(formal.place, &mut tainted_places)
                             {
                                 changed = true;
                             }
