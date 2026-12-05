@@ -1,4 +1,5 @@
 {
   "role": "program",
-  "entry": "main.omg"
+  "entry": "main.omg",
+  "host_fixture": "retained_shared_borrow"
 }
