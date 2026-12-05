@@ -1492,6 +1492,9 @@ zero when its dividend expands over exact add, subtract, multiply, widen and
 exact cast into a polynomial whose every coefficient is divisible by that
 divisor (`multiple_remainder_bound`), resting on the provisional kernel rule
 `IntegerMultipleRemainder`.
+This rule cannot use separate zero-remainder facts for the two addends of a
+sum. The [aligned-stride question](../../../../../../OWNER_QUESTIONS.md#divisibility-through-exact-addition)
+asks how the checker may certify that step for a runtime descriptor walk.
 
 A bitwise and or or with a nonnegative literal takes a bound from both bounds
 of its operand together (`bitwise_within_prefix`): values between two
