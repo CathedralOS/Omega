@@ -9,7 +9,7 @@
   "profiles": [
     {
       "id": "omega-in-rust",
-      "name": "Omega in Rust",
+      "name": "Ω in Rust",
       "build_wall_s": 238.0,
       "compile": {
         "passed": 11,
@@ -114,7 +114,11 @@
       "numerical_ms": 5394.0,
       "filesystem_ms": 14550.5,
       "lexer_mibs": 157.1,
-      "rust_lexer_mibs": 251.3
+      "rust_lexer_mibs": 251.3,
+      "call_heavy_ms": 51.0,
+      "simd_ms": 35.7,
+      "aggregate_memory_ms": 27.5,
+      "numerical_rt_ms": 18.5
     }
   ]
 }
