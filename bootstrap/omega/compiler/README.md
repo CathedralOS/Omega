@@ -15,12 +15,17 @@ Epsilon execution + bootstrap compiler + Omega compiler source → first Omega c
 first Omega compiler + same Omega compiler source              → rebuilt Omega compiler
 ```
 
-The bootstrap compiler may support a subset sufficient for its successor, but
-every supported facility must preserve Omega semantics. Unsupported forms fail
-explicitly. The maintained Rust compiler is a development comparator, never a
-semantic stage hidden inside the bootstrap route. Formal bootstrap correctness
-certificates are outside current acceptance; ordinary language checks and
-contracts still apply.
+The bootstrap compiler supports the [documented self-host subset](../SUBSET.md)
+sufficient for its successor, and every supported facility preserves Omega
+semantics. Unsupported forms fail explicitly. Under
+[validation subjects](../../../wiki/spec/build/validation_subjects.md), unused
+files and bodies in dependency packages (`core`, `allocation`, `system`) are
+outside the subject closure; moving the Epsilon compiler from whole-packet
+checking to demand-driven dependency loading is tracked under `OMEGA-D` in
+[`../../../TASKS_BOOTSTRAP.md`](../../../TASKS_BOOTSTRAP.md). The maintained Rust
+compiler is a development comparator, never a semantic stage hidden inside the
+bootstrap route. Formal bootstrap correctness certificates are outside current
+acceptance; ordinary language checks and contracts still apply.
 
 The stable artifact names and task IDs `D` and `C` in older records identify the
 bootstrap compiler and Omega compiler respectively. Implementation and remaining
