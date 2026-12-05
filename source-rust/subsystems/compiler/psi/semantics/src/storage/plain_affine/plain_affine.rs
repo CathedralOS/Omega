@@ -296,6 +296,11 @@ enum Mode {
 enum AffineSegment {
     Static(Segment),
     RuntimeIndex(semantic_vocabulary::ValueId),
+    /// Read-only query over a half-open interval of fixed-array elements.
+    Window {
+        start: u64,
+        end: u64,
+    },
 }
 
 impl AffineSegment {
@@ -303,14 +308,22 @@ impl AffineSegment {
         match self {
             Self::Static(Segment::FixedIndex(index)) => Some(IndexSelector::Fixed(index)),
             Self::RuntimeIndex(value) => Some(IndexSelector::Runtime(value)),
-            Self::Static(_) => None,
+            Self::Static(_) | Self::Window { .. } => None,
+        }
+    }
+
+    fn may_select_window(self, start: u64, end: u64) -> bool {
+        match self.index_selector() {
+            Some(IndexSelector::Fixed(index)) => (start..end).contains(&index),
+            Some(IndexSelector::Runtime(_)) => start < end,
+            None => false,
         }
     }
 
     fn as_static(self) -> Option<Segment> {
         match self {
             Self::Static(segment) => Some(segment),
-            Self::RuntimeIndex(_) => None,
+            Self::RuntimeIndex(_) | Self::Window { .. } => None,
         }
     }
 }

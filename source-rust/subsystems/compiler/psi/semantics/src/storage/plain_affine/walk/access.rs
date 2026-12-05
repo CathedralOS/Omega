@@ -5,7 +5,7 @@ pub(super) enum Observation {
     Exact,
     ThroughDescriptor,
     RepresentationView,
-    EnclosingArray,
+    ArrayRegion,
 }
 
 impl<'a> Analysis<'a> {
@@ -415,6 +415,25 @@ impl<'a> Analysis<'a> {
         let declaration = self
             .root(root)?
             .ok_or(Error::malformed("untracked affine root"))?;
+        if let Some((StructuralPathSegment::FixedRange { start, end }, backing)) = path.split_last()
+        {
+            crate::runtime_structural_path_tip(
+                self.types.iter(),
+                declaration.structural_type,
+                backing,
+            )
+            .and_then(|array| array.shape.fixed_range_element(*start, *end))
+            .ok_or(outside)?;
+            let (mut region, observation) = self.observed_region(root, backing)?;
+            if observation == Observation::Exact {
+                region.push(AffineSegment::Window {
+                    start: *start,
+                    end: *end,
+                });
+                return Ok((region, Observation::ArrayRegion));
+            }
+            return Ok((region, observation));
+        }
         // Reads through borrowed descriptors need a live descriptor; loan checking checks backing.
         let descriptor = path.iter().enumerate().find_map(|(position, segment)| {
             if !matches!(
@@ -457,7 +476,7 @@ impl<'a> Analysis<'a> {
         }
         let array =
             runtime_array_region(self.types, declaration.structural_type, path).ok_or(outside)?;
-        Ok((static_path(&array), Observation::EnclosingArray))
+        Ok((static_path(&array), Observation::ArrayRegion))
     }
 
     pub(super) fn observed_field(
