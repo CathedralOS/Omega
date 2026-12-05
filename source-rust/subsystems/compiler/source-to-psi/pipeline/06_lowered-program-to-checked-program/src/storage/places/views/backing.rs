@@ -3,8 +3,17 @@
 //! not prove that two independently selected references choose the same one.
 
 use super::super::*;
+use terminal_semantics::borrowed_storage::Projection;
 use terminal_semantics::descriptor_results::DescriptorCallOrigin;
 use terminal_semantics::plain_affine::IndexSelector;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ViewWindow {
+    projection: Projection,
+    /// A direct subslice of the whole source collection counts its elements.
+    /// Offsets from a representation view can have different units.
+    indexes_source_collection: bool,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct CapturedRegion {
@@ -19,7 +28,7 @@ struct CapturedRegion {
     origin: Option<DescriptorCallOrigin>,
     /// Retained subslice window projection from a view payload or narrowed
     /// view loan, used to prove non-overlapping windows on the same base.
-    window_projection: Option<terminal_semantics::borrowed_storage::Projection>,
+    window_projection: Option<ViewWindow>,
     /// A later execution of this capture can select a different cell.
     index_can_change_on_reentry: bool,
 }
@@ -142,10 +151,14 @@ impl Backing {
         fn projection_of(
             region: &CapturedRegion,
         ) -> Option<&terminal_semantics::borrowed_storage::Projection> {
-            region.window_projection.as_ref().or(match &region.origin {
-                Some(DescriptorCallOrigin::Argument { projection, .. }) => Some(projection),
-                _ => None,
-            })
+            region
+                .window_projection
+                .as_ref()
+                .map(|window| &window.projection)
+                .or(match &region.origin {
+                    Some(DescriptorCallOrigin::Argument { projection, .. }) => Some(projection),
+                    _ => None,
+                })
         }
         let left = projection_of(a)?;
         let right = projection_of(b)?;
@@ -162,7 +175,10 @@ impl Backing {
         projection: terminal_semantics::borrowed_storage::Projection,
     ) -> Self {
         for region in &mut self.regions {
-            region.window_projection = Some(projection.clone());
+            region.window_projection = Some(ViewWindow {
+                projection: projection.clone(),
+                indexes_source_collection: false,
+            });
         }
         self
     }
@@ -172,11 +188,16 @@ impl Backing {
         start: ValueId,
         end: ValueId,
         position: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
+        collection: Option<&Lineage>,
     ) {
         for region in &mut self.regions {
+            let indexes_source_collection = region.place_is_exact
+                && collection == Some(&region.place)
+                && region.window_projection.is_none();
             let base = region
                 .window_projection
                 .take()
+                .map(|window| window.projection)
                 .or_else(|| match &region.origin {
                     Some(DescriptorCallOrigin::Argument { projection, .. }) => {
                         Some(projection.clone())
@@ -184,7 +205,10 @@ impl Backing {
                     _ => None,
                 })
                 .unwrap_or_else(|| terminal_semantics::borrowed_storage::Projection::new(&[]));
-            region.window_projection = Some(base.with_window(start, end, position));
+            region.window_projection = Some(ViewWindow {
+                projection: base.with_window(start, end, position),
+                indexes_source_collection,
+            });
         }
     }
 
@@ -1678,9 +1702,9 @@ impl<'a> Storage<'a> {
         Ok(Some((array, element)))
     }
 
-    /// Compare a write through a byte recast with an observation of one byte
-    /// in the same array. A second reference crossing can leave the window.
-    pub(in crate::storage::places) fn byte_window_and_element(
+    /// Compare offsets only when the range and the selected element use the
+    /// same array and units. A second reference crossing can leave the window.
+    pub(in crate::storage::places) fn array_window_and_element(
         &self,
         written: &Backing,
         watched: &Backing,
@@ -1706,42 +1730,57 @@ impl<'a> Storage<'a> {
         {
             return Ok(None);
         }
-        let Some(DescriptorCallOrigin::Argument { source, projection }) = written.single_window()
-        else {
-            return Ok(None);
-        };
         let Some((index, prefix)) = cell.place.segments.split_last() else {
             return Ok(None);
         };
         let Some(element) = backing_index_selector(index) else {
             return Ok(None);
         };
-        if *source != cell.place.root {
+        if !prefix.iter().all(|step| {
+            matches!(
+                step,
+                Segment::Field(_) | Segment::FixedIndex(_) | Segment::Case(_)
+            )
+        }) {
             return Ok(None);
         }
-        let root = self.root_type(*source, concerns)?;
-        let Some(window) =
-            projection.captured_array_window(self.types.iter(), root, |(block, index)| {
-                self.block(block)
-                    .is_ok_and(|block| (index as usize) < block.operations.len())
-            })
-        else {
-            return Ok(None);
-        };
-        let Some((start, end)) = window.byte_offsets else {
-            return Ok(None);
-        };
-        let array = self.stored_at(*source, window.backing(), concerns)?;
-        if array.segments != prefix
-            || !prefix.iter().all(|step| {
-                matches!(
-                    step,
-                    Segment::Field(_) | Segment::FixedIndex(_) | Segment::Case(_)
-                )
-            })
+        let (start, end) = if let Some(window) = &region.window_projection
+            && window.indexes_source_collection
         {
-            return Ok(None);
-        }
+            if region.place.root != cell.place.root || region.place.segments != prefix {
+                return Ok(None);
+            }
+            let Some(bounds) = window.projection.window else {
+                return Ok(None);
+            };
+            bounds
+        } else {
+            let Some(DescriptorCallOrigin::Argument { source, projection }) =
+                written.single_window()
+            else {
+                return Ok(None);
+            };
+            if *source != cell.place.root {
+                return Ok(None);
+            }
+            let root = self.root_type(*source, concerns)?;
+            let Some(window) =
+                projection.captured_array_window(self.types.iter(), root, |(block, index)| {
+                    self.block(block)
+                        .is_ok_and(|block| (index as usize) < block.operations.len())
+                })
+            else {
+                return Ok(None);
+            };
+            let array = self.stored_at(*source, window.backing(), concerns)?;
+            if array.segments != prefix {
+                return Ok(None);
+            }
+            let Some(bounds) = window.byte_offsets else {
+                return Ok(None);
+            };
+            bounds
+        };
         Ok(Some((
             IndexSelector::Runtime(start),
             IndexSelector::Runtime(end),

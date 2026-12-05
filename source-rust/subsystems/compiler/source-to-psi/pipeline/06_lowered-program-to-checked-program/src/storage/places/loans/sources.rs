@@ -1205,15 +1205,15 @@ impl<'a> super::super::Storage<'a> {
             ));
         }
 
-        if matches!(
-            operation.kind,
-            OperationKind::EstablishElementView { .. }
-                | OperationKind::EstablishMutableElementView { .. }
-        ) && let Some((start, end, sub_pos)) =
-            self.immediate_exclusive_subslice(result.place, at, flow)?
+        if let terminal_psi::element_view_establish_pair_pattern!(source, region, ..) =
+            &operation.kind
+            && let Some((start, end, sub_pos)) = self.immediate_subslice(result.place, at, flow)?
             && let LoanRegion::Storage(backing) = &mut lineage
         {
-            backing.narrow_window(start, end, (at.0, sub_pos));
+            let collection = (*region == terminal_psi::ElementViewRegion::WholeCollection)
+                .then(|| self.argument(source, concerns))
+                .transpose()?;
+            backing.narrow_window(start, end, (at.0, sub_pos), collection.as_ref());
         }
 
         formed.push(Formed {

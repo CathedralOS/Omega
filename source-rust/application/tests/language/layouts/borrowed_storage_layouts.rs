@@ -911,3 +911,46 @@ fn a_live_runtime_view_only_borrows_the_selected_bytes() {
         );
     }
 }
+
+#[test]
+fn subslices_borrow_the_selected_array_elements() {
+    let source = include_str!("../../fixtures/layouts/run/runtime_record_window/live_elements.omg");
+    for (name, program) in [
+        ("shared", source.to_owned()),
+        (
+            "mutable",
+            source
+                .replace("@[u16; 2]", "@mutable [u16; 2]")
+                .replace("= @row.words[off..", "= @mutable row.words[off..")
+                .replace("    address_of(@view[0])", "    let before: u16 = view[1];\n    view[1] = 1001;\n    address_of(@view[0])")
+                .replace("view[1] == expected", "before == expected && view[1] == 1001"),
+        ),
+    ] {
+        observations::assert_silent_return(
+            || stage_record_window(&format!("element-window-{name}"), &program),
+            &["build.omg"],
+        );
+    }
+    for (name, program) in [
+        (
+            "inside",
+            source.replace("row.words[0] = 701", "row.words[2] = 701"),
+        ),
+        ("unknown", source.replace("off >= 1 && ", "")),
+        (
+            "whole-view-still-live",
+            source
+                .replace("let view:", "let whole: @[u16] = @row.words[..];\n    let view:")
+                .replace("@row.words[off..off + 2]", "whole[off..off + 2]")
+                .replace("row.words[0] == 701", "whole[0] == 701"),
+        ),
+    ] {
+        let scratch = stage_record_window(&format!("element-window-{name}"), &program);
+        let (result, report) = observations::run(&scratch, &["--check"], &["build.omg"]);
+        assert!(!result.status.success(), "{report}");
+        assert!(
+            report.contains("storage is changed while a conflicting reference remains live"),
+            "{report}"
+        );
+    }
+}

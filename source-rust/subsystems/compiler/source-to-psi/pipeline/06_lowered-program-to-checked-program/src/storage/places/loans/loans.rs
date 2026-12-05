@@ -530,7 +530,7 @@ pub(super) type IndexProof<'p> =
 
 impl<'a> super::Storage<'a> {
     /// Use the checked relation between the selected indices or between a
-    /// captured byte window and one element of its backing array.
+    /// captured window and one element of its backing array.
     pub(super) fn selected_cells_are_disjoint(
         &self,
         a: &Backing,
@@ -544,7 +544,7 @@ impl<'a> super::Storage<'a> {
         }
         for (window, cell) in [(a, b), (b, a)] {
             if let Some((start, end, index)) =
-                self.byte_window_and_element(window, cell, concerns)?
+                self.array_window_and_element(window, cell, concerns)?
             {
                 return Ok(prove(point, IndexRelation::LessThan, index, start)?
                     || prove(point, IndexRelation::LessOrEqual, end, index)?);
