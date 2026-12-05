@@ -265,16 +265,15 @@ impl CandidateFrontier {
         frontier
     }
 
-    fn next(&self) -> Option<usize> {
-        self.pending
-            .iter()
-            .position(|candidate| match candidate.disposition {
-                CandidateDisposition::Ready => true,
-                CandidateDisposition::Declined { revision, .. } => {
-                    revision != self.function_revisions[candidate.site.function_index]
-                }
-                CandidateDisposition::Retired => false,
-            })
+    fn is_ready(&self, position: usize) -> bool {
+        let candidate = &self.pending[position];
+        match candidate.disposition {
+            CandidateDisposition::Ready => true,
+            CandidateDisposition::Declined { revision, .. } => {
+                revision != self.function_revisions[candidate.site.function_index]
+            }
+            CandidateDisposition::Retired => false,
+        }
     }
 
     fn committed(
@@ -1072,7 +1071,8 @@ fn run_passes(
     let mut previous_measure = iteration_bound;
     let mut current = SelectedProgramRef::new(source.selected());
     let mut frontier = CandidateFrontier::new(policy, current.selected_plan());
-    while let Some(position) = frontier.next() {
+    let mut positions = 0..frontier.pending.len();
+    while let Some(position) = positions.find(|&position| frontier.is_ready(position)) {
         let pending = &frontier.pending[position];
         let site = pending.site;
         let function_budget = function_budgets[site.function_index];
@@ -1148,6 +1148,8 @@ fn run_passes(
                 }
                 previous_measure = current_measure;
                 frontier.committed(site, previous_body_count, step.transformation.transformed())?;
+                // A commit can reopen an earlier site or change the ordered list.
+                positions = 0..frontier.pending.len();
                 steps.push(step);
                 current = SelectedProgramRef::new(
                     &steps
