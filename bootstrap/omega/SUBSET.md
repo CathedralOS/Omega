@@ -1,0 +1,94 @@
+# Self-host Omega subset contract
+
+This document defines the Omega language subset allowed in the self-hosted
+Omega compiler source closure (`source/`) and required from the Epsilon-written
+bootstrap compiler (`bootstrap/omega/compiler/`). It keeps the single language
+specification in [`wiki/spec/`](../../wiki/spec/) free of bootstrap annotations
+and keeps [`source/library/`](../../source/library/) designed for ordinary
+Omega users rather than contorted around bootstrap limits.
+
+Three nested sets govern bootstrap construction:
+
+```text
+used(Omega-in-Omega compiler closure)
+  ⊆ implemented(Omega-in-Epsilon bootstrap compiler)
+  ⊂ implemented(Omega-in-Omega product compiler) == Full Omega Spec (wiki/spec/)
+```
+
+Every construct admitted in this subset preserves its exact specified semantics
+in [`wiki/spec/`](../../wiki/spec/). Omitting a construct from the subset never
+weakens checking, proofs, ownership, or safety for constructs that remain; an
+unsupported construct in the bootstrap compiler fails explicitly as
+`Incomplete`.
+
+## Guarded self-host compiler roots
+
+`cargo xtask check-rules` enforces the construct ceiling below across the
+self-hosted compiler closure:
+
+- [`source/foundation/`](../../source/foundation/)
+- [`source/subsystems/source/`](../../source/subsystems/source/)
+- [`source/subsystems/compiler/`](../../source/subsystems/compiler/)
+- [`source/subsystems/interpreter/`](../../source/subsystems/interpreter/)
+- [`source/subsystems/package-manager/`](../../source/subsystems/package-manager/)
+- [`source/application/construction/`](../../source/application/construction/)
+
+Bundled libraries under [`source/library/`](../../source/library/) (`core`,
+`allocation`, `system`, and others) are **not** restricted to this subset.
+They belong to full Omega.
+
+## Dependency loading boundary
+
+Under [validation subjects](../../wiki/spec/build/validation_subjects.md), a
+dependency package (`core`, `allocation`, `system`, and any other imported
+library) is not a validation subject unless explicitly requested with
+`Build::validate`.
+
+The bootstrap compiler must load and check dependencies **demand-driven**:
+
+- Follow explicit file `use` edges from the subject's Build and Product roots.
+  Never lex, parse, or check unused files in dependency packages such as `core`
+  or `allocation`.
+- Check only the declarations demanded by the subject closure; defer unused
+  dependency bodies.
+- Do not add a duplicate compiler-sanctioned fork of `source/library/` for
+  bootstrap. Keep the real library contracts and narrow only what the bootstrap
+  closure actually imports and demands.
+
+## Construct table
+
+Each row links to its normative rule in [`wiki/spec/`](../../wiki/spec/).
+Columns distinguish what the self-host compiler closure may author from what
+the Epsilon bootstrap compiler implements.
+
+| Language area | Spec | Allowed in self-host closure | Bootstrap compiler status |
+| --- | --- | --- | --- |
+| File-explicit `use` imports & visibility | [modules.md](../../wiki/spec/language/modules.md) | **Yes** (`use file.omg;`, `use {pkg}/file.omg as alias;`, `public`) | Implemented (whole-set); demand-driven dependency deferral **Open** (`OMEGA-D`) |
+| Monomorphic `data` records, `[copy]`, sums (`case`) | [data_and_literals.md](../../wiki/spec/language/data_and_literals.md) | **Yes** (monomorphic records, copy records, sums, `..` zero omission) | Implemented for copy records/sums; affine local moves/matches **Open** |
+| Monomorphic `machine` & nested state machines | [machines.md](../../wiki/spec/language/machines.md) | **Yes** (free and nested `machine`, ordinary calls, terminal transfers) | Implemented for admitted scalar/record/view forms |
+| Integer & Boolean scalars, numeric policies, casts | [numeric_values.md](../../wiki/spec/language/numeric_values.md) | **Yes** (`bool`, `u1`..`u64`, `i8`..`i64`, `Unit`, `Never`, `in Wrapping`/`Trapping`, explicit `as`) | Implemented for admitted unsigned/signed families |
+| Floating-point (`f32`, `f64`) & SIMD | [numeric_values.md](../../wiki/spec/language/numeric_values.md), [simd.md](../../wiki/spec/language/simd.md) | **No** (compiler manipulates IEEE-754 bits as integer words) | Out -> `Incomplete` |
+| Fixed arrays `[T; N]` & borrowed views `@[T]`, `@mutable [T]` | [ownership.md](../../wiki/spec/language/ownership.md), [byte_views.md](../../wiki/spec/terminal-psi/byte_views.md) | **Yes** (fixed arrays, shared/exclusive whole & field borrows `@T`, `@mutable T`, `$param`, slices) | Implemented for scalar/byte/record slices & arrays; broader borrowing **Open** |
+| Expressions, `let`/`let mutable`, `transition`, `match`, `return` | [expressions.md](../../wiki/spec/language/expressions.md), [patterns.md](../../wiki/spec/language/patterns.md) | **Yes** (short-circuit `&&`/`||`, subjectless/Bool/int/case `transition` & `match`) | Implemented for admitted scalar & copy-sum cases |
+| Entry/exit contracts (`requires`, `ensures`) & `terminates`/`terminates?` | [state_contracts.md](../../wiki/spec/language/state_contracts.md), [termination.md](../../wiki/spec/language/termination.md) | **Yes** (checked integer/bound predicates, `requires`, `ensures`, `terminates`/`terminates?`) | Partially implemented; broader `ensures`/facts **Open** |
+| Service reach & operational ceilings (`reaches`, `blocks?`) | [effects.md](../../wiki/spec/language/effects.md), [process_exit.md](../../wiki/spec/language/process_exit.md) | **Yes** (for `StandardInput`, `StandardOutput`, `ProcessExit` on construction entries) | Partially implemented; `Console`/`ProcessExit` alpha lowering **Open** |
+| Ground `build.omg` & dependency registration | [declarations.md](../../wiki/spec/build/declarations.md), [provider_selection.md](../../wiki/spec/build/provider_selection.md) | **Yes** (`BuildProduct`, `Build::dependency`, `|dependency|::add`, `Build::service`, `Build::bind`) | Implemented for direct path/bundled deps; transitive edges & grants **Open** |
+| `trait` & `boundary trait` declarations | [conformances.md](../../wiki/spec/language/conformances.md), [effects.md](../../wiki/spec/language/effects.md) | **No** (consumed only from demanded `core`/`system` declarations; never declared in self-host closure) | Parser retains boundary-trait headers for demanded core/system files; general traits **Out -> `Incomplete`** |
+| `conformance` / `satisfies` declarations | [conformances.md](../../wiki/spec/language/conformances.md) | **No** (enforced by `xtask check-rules`) | Out -> `Incomplete` |
+| `domain` declarations & qualification policies | [domains.md](../../wiki/spec/language/domains.md) | **No** (enforced by `xtask check-rules`) | Out -> `Incomplete` |
+| `boundary data` opaque declarations | [opaque_representations.md](../../wiki/spec/build/opaque_representations.md) | **No** (enforced by `xtask check-rules`) | Out -> `Incomplete` |
+| Generic `data<...>` / `machine<...>` & explicit lifetime binders `<'a>` | [generics.md](../../wiki/spec/language/generics.md), [lifetimes.md](../../wiki/spec/language/lifetimes.md) | **No** (enforced by `xtask check-rules`) | Out -> `Incomplete` |
+| Type `alias` & structural callable aliases (`data H = machine(...)`) | [machine_values.md](../../wiki/spec/language/machine_values.md) | **No** (enforced by `xtask check-rules`) | Out -> `Incomplete` |
+| Mathematical `proof` / `lemma` / `axiom` / `theorem` declarations | [foundation.md](../../wiki/spec/proofs/foundation.md), [mathematical_bindings.md](../../wiki/spec/proofs/mathematical_bindings.md) | **No** (enforced by `xtask check-rules`) | Out -> `Incomplete` |
+| Inline `assembly` blocks | [assembly.md](../../wiki/spec/language/assembly.md) | **No** (enforced by `xtask check-rules`) | Out -> `Incomplete` |
+| `Unsafe` reach / `Build::enable_unsafe` / native borrow upgrades | [native_borrows.md](../../wiki/spec/resources/native_borrows.md) | **No** (enforced by `xtask check-rules`) | Out -> `Incomplete` |
+| Concurrency, atomics, reflection, recasts, codecs | [concurrency.md](../../wiki/spec/language/concurrency.md), [reflection.md](../../wiki/spec/language/reflection.md), [recasts.md](../../wiki/spec/layouts/recasts.md), [codecs.md](../../wiki/spec/layouts/codecs.md) | **No** | Out -> `Incomplete` |
+
+## Changing this subset
+
+Any change that widens what the self-host closure may use must pass the
+[retention test](../MINIMIZATION.md#retention-test): show that authoring the
+compiler with that construct removes more total complexity than implementing
+and auditing it in the bootstrap compiler adds. Update this table and the
+`cargo xtask check-rules` check in [`tools/xtask/src/rules/bootstrap_subset.rs`](../../tools/xtask/src/rules/bootstrap_subset.rs)
+in the same PR rather than drifting silently.
