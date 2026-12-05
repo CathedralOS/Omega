@@ -32,12 +32,20 @@ use crate::record::{
 
 impl PackagePolicyCallables {
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, PackageReviewEncodingError> {
+        if self.has_reach_members() {
+            return Encoder::policy_bytes(
+                CALLABLE_POLICY_MAGIC,
+                PACKAGE_CALLABLE_POLICY_VERSION,
+                self,
+                |encoder, rows| policy(encoder, rows, true),
+            );
+        }
         Encoder::versioned_policy_bytes(
             CALLABLE_POLICY_MAGIC,
             crate::encoding::CALLABLE_POLICY_WITH_NOMINAL_SERVICES,
-            PACKAGE_CALLABLE_POLICY_VERSION,
+            crate::encoding::CALLABLE_POLICY_WITH_APPLIED_SERVICES,
             self,
-            policy,
+            |encoder, rows| policy(encoder, rows, false),
         )
     }
 }
@@ -45,10 +53,13 @@ impl PackagePolicyCallables {
 pub(super) fn policy(
     encoder: &mut Encoder,
     policy: &PackagePolicyCallables,
+    with_members: bool,
 ) -> Result<(), PackageReviewEncodingError> {
     encoder.package_identity_field("package", policy.package)?;
     encoder.string_field("target", policy.target.identity().as_str())?;
-    encoder.sequence_field("callables", &policy.callables, encode_callable)
+    encoder.sequence_field("callables", &policy.callables, |encoder, row| {
+        encode_callable(encoder, row, with_members)
+    })
 }
 
 pub(super) fn encode_callable_conformance(
@@ -89,6 +100,7 @@ pub(super) fn encode_callable_conformance(
 pub(in crate::encoding) fn encode_callable(
     encoder: &mut Encoder,
     callable: &PackagePolicyCallable,
+    with_members: bool,
 ) -> Result<(), PackageReviewEncodingError> {
     encoder.field("role", |encoder| {
         match callable.role {
@@ -198,7 +210,28 @@ pub(in crate::encoding) fn encode_callable(
                     Ok(())
                 },
             )
-        })
+        })?;
+        let members = &callable.service_reach_dependency.members;
+        if with_members {
+            encoder.sequence_field("members", members, |encoder, member| {
+                encoder.field("parameter", |encoder| {
+                    encoder.u32(member.parameter);
+                    Ok(())
+                })?;
+                encoder.field_by("declaring_trait", &member.declaring_trait, encode_nominal)?;
+                encoder.observe_service_application(member.trait_application.canonical())?;
+                encoder.string_field("trait_application", member.trait_application.canonical())?;
+                encoder.field_by("requirement", &member.requirement, encode_nominal)?;
+                encoder.sequence_field("arguments", &member.arguments, |encoder, argument| {
+                    encoder.static_argument(argument)
+                })
+            })?;
+        } else if !members.is_empty() {
+            return Err(PackageReviewEncodingError::new(
+                "this policy version cannot record service reach through a member",
+            ));
+        }
+        Ok(())
     })?;
     encoder.field("checked_service_reach", |encoder| {
         match &callable.checked_service_reach {

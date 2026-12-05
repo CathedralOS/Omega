@@ -13,7 +13,7 @@ pub use boundary_policy::{
 pub(crate) use callable_policy::PackagePolicyCallableConformance;
 pub use callable_policy::{
     PackagePolicyCallable, PackagePolicyCallableRole, PackagePolicyCallables,
-    PackagePolicyServiceReachDependency,
+    PackagePolicyReachMember, PackagePolicyServiceReachDependency,
 };
 pub use provider_policy::{
     PackagePolicyProviderBinding, PackagePolicyProviderEvaluatedSyscall, PackagePolicyProviderPlan,

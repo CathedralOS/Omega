@@ -60,6 +60,7 @@ impl PackagePolicyBaseline {
                 | crate::encoding::BASELINE_WITH_PATH_PROGRAM_LAUNCH
                 | crate::encoding::BASELINE_WITH_DOMAIN_ACCESS_PLANS
                 | crate::encoding::BASELINE_WITH_DOMAIN_USES
+                | crate::encoding::BASELINE_WITH_PROJECTED_BORROWS
                 | PACKAGE_POLICY_BASELINE_VERSION
         ) {
             return Err(Error::UnsupportedVersion);
@@ -72,7 +73,10 @@ impl PackagePolicyBaseline {
             package: package(&mut reader)?,
             target: selected_providers::target(&mut reader)?,
             public_api: public_api::public_api(&mut reader, schema_version)?,
-            callables: callable_policy::policy(&mut reader)?,
+            callables: callable_policy::policy(
+                &mut reader,
+                schema_version >= crate::encoding::BASELINE_WITH_REACH_MEMBERS,
+            )?,
             selected_providers: selected_providers::policy(&mut reader)?,
             terminal_permissions: terminal_permissions::policy(&mut reader)?,
             representation: representation::policy(&mut reader)?,

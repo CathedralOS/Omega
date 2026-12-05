@@ -150,6 +150,40 @@ fn validate(callable: &PackagePolicyCallable) -> Result<(), &'static str> {
             return Err("callable service dependency does not select a named machine binder");
         }
     }
+    ordered(&dependency.members)?;
+    for member in &dependency.members {
+        if !matches!(
+            callable
+                .type_parameters
+                .get(member.parameter as usize)
+                .map(|p| &p.kind),
+            Some(
+                PackagePolicyTypeParameterKind::Const(_) | PackagePolicyTypeParameterKind::Value(_)
+            )
+        ) {
+            return Err("callable service dependency does not select a record binder");
+        }
+        member.declaring_trait.validate_resolved()?;
+        member.requirement.validate_resolved()?;
+        let application = member.trait_application.canonical();
+        let owner = &member.declaring_trait;
+        if !(owner.matches_unapplied_trait_declaration(application)
+            || owner.matches_applied_trait_declaration(application))
+            || member.requirement.owner != owner.owner
+            || member
+                .requirement
+                .path
+                .rsplit_once("::")
+                .map(|(parent, _)| parent)
+                != Some(owner.path())
+            || member.arguments.iter().any(|argument| {
+                application_identity::type_identity::validate_static_argument(argument.canonical())
+                    .is_err()
+            })
+        {
+            return Err("callable service dependency has an incomplete member application");
+        }
+    }
     if let Some(ceiling) = &callable.declared_service_reach
         && dependency
             .concrete

@@ -39,7 +39,7 @@ impl PackagePolicySelectedProviders {
                         | PACKAGE_SELECTED_PROVIDER_POLICY_VERSION
                 )
             },
-            policy,
+            |reader, _| policy(reader),
             |policy| {
                 policy
                     .validate_canonical_structure()

@@ -227,11 +227,6 @@ impl PolicySource<'_> {
             if form.entry_owner != Some(declaration) {
                 return Err(unavailable("the generic check form's exact source owner"));
             }
-            if form.entry_has_static_reach_parameters {
-                return Err(unavailable(
-                    "the generic callable's static reach projections",
-                ));
-            }
             validate_body_effect_inventory(module)?;
             let services = services::identities(
                 self.typed(),
@@ -242,7 +237,7 @@ impl PolicySource<'_> {
             let rigid_value_parameters = form
                 .entry_value_parameters
                 .ok_or_else(|| unavailable("the generic callable's checked value telescope"))?;
-            let row = self.callable(
+            let mut row = self.callable(
                 &CallableInventory {
                     source: self.typed(),
                     module,
@@ -256,6 +251,31 @@ impl PolicySource<'_> {
                 PackageReviewCallableSupply::CheckedBody,
                 Some(entry),
             )?;
+            if let Some(reach) = form.entry_reach.as_ref().map_err(unavailable)? {
+                let mut members = Vec::with_capacity(reach.members.len());
+                for member in &reach.members {
+                    members.push(review_evidence::record::PackagePolicyReachMember {
+                        parameter: member.parameter,
+                        declaring_trait: self.nominal(member.declaring_trait)?,
+                        trait_application: PackageReviewTypeIdentity {
+                            canonical: member.trait_application.clone(),
+                        },
+                        requirement: self.nominal(member.requirement)?,
+                        arguments: member
+                            .arguments
+                            .iter()
+                            .map(|canonical| PackageReviewTypeIdentity {
+                                canonical: canonical.clone(),
+                            })
+                            .collect(),
+                    });
+                }
+                members.sort_unstable();
+                members.dedup();
+                row.service_reach_dependency.concrete =
+                    reviewed_services(&services, &reach.concrete)?;
+                row.service_reach_dependency.members = members;
+            }
             if reviewed.as_ref().is_some_and(|known| *known != row) {
                 return Err(unavailable(
                     "the generic callable's differing static alternatives",
@@ -500,6 +520,7 @@ impl PolicySource<'_> {
                     reviewed_services(service_names, &header.published_service_ceiling)?
                 },
                 parameters: Vec::new(),
+                members: Vec::new(),
             },
             checked_service_reach: if body.is_some() {
                 PackageReviewCheckedServiceReach::CheckedBody {
@@ -1028,6 +1049,7 @@ impl PolicySource<'_> {
             service_reach_dependency: PackagePolicyServiceReachDependency {
                 concrete: Vec::new(),
                 parameters: Vec::new(),
+                members: Vec::new(),
             },
             checked_service_reach: PackageReviewCheckedServiceReach::NoCheckedBody,
             unresolved_installation_reaches: Vec::new(),

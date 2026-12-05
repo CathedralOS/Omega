@@ -187,15 +187,21 @@ pub(super) fn project(
                 | PackageReviewCallableSupply::ExternalRealization
         );
         let audit = callable.supply == PackageReviewCallableSupply::ExternalRealization;
-        builder.push(
-            PackagePolicyRowKind::Callable,
+        let with_members = !callable.service_reach_dependency.members.is_empty();
+        let schema = if with_members {
+            crate::encoding::BASELINE_WITH_REACH_MEMBERS
+        } else {
+            crate::encoding::BASELINE_WITHOUT_STRUCTURAL_PARAMETERS
+        };
+        builder.push_versioned(
+            (PackagePolicyRowKind::Callable, schema),
             initial,
             audit,
             |encoder| {
                 encode_nominal(encoder, &callable.identity)?;
                 values::identity::encode_target_context(encoder, &callable.target_context)
             },
-            |encoder| callable_policy::encode_callable(encoder, callable),
+            |encoder| callable_policy::encode_callable(encoder, callable, with_members),
         )?;
     }
     let PackagePolicyBoundaryApplications {

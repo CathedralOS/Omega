@@ -104,7 +104,18 @@ machine contract (keeping trait and requirement identities); structural binders
 stay fixed. Capture checks dependencies against independent inference; recovery
 validates scope and canonical re-encoding, not compiler derivations. Callable
 version 3 and baseline version 2 reject rather than inventing missing
-dependencies. Calling, terminal-permission, and representation components are
+dependencies.
+
+Callable version 23 and baseline version 77 add a sequence of selected record
+members after the machine parameter ordinals. Each member records its static
+parameter ordinal, declaring trait, portable trait application, requirement
+declaration and ordered method arguments. Changing which method a generic body
+invokes changes its callable comparison row even when both implementations
+currently reach the same services. Earlier baselines retain their layout.
+Standalone callable components and comparison rows use the earlier layout
+when they contain no selected record members.
+
+Calling, terminal-permission, and representation components are
 version 8; selected-provider is version 10; external-supply is version 7.
 Calling applications and service signatures keep a supplying-application
 lifetime count and the root trait's explicit lifetime coordinates, ordered as

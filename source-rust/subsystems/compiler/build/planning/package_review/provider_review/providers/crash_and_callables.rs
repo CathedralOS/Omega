@@ -214,6 +214,7 @@ pub(super) fn boundary_callable(boundary: BoundaryCallable) -> PackagePolicyCall
         service_reach_dependency: PackagePolicyServiceReachDependency {
             concrete: if installation { Vec::new() } else { reach },
             parameters: Vec::new(),
+            members: Vec::new(),
         },
         checked_service_reach: PackageReviewCheckedServiceReach::NoCheckedBody,
         declared_synchronous_invocations: Some(boundary.synchronous_invocations),
