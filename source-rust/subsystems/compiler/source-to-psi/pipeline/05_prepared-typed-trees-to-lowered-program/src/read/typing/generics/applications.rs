@@ -50,6 +50,12 @@ pub(in crate::read) struct ApplicationArguments<'source> {
         SymbolHandle,
         crate::source_state::types::TypeReferenceHandle,
     )>,
+    /// The callee's lifetimes its record actuals fix, as (callee, caller)
+    /// regions. The call's runtime arguments must agree with them.
+    pub(in crate::read) lifetimes: Vec<(
+        crate::source_state::type_identity::LifetimeParameterIdentity,
+        crate::source_state::type_identity::LifetimeParameterIdentity,
+    )>,
 }
 
 /// Source-only authentication is shared with static partition discovery,
@@ -348,6 +354,9 @@ impl<'source> Program<'source> {
         let mut values = Vec::new();
         let mut const_sources = Vec::new();
         let mut callables = Vec::new();
+        let mut lifetimes: Vec<
+            crate::source_state::static_applications::StaticMachineLifetimeBinding,
+        > = Vec::new();
         let mut records = Vec::new();
         let mut proofs = Vec::new();
         for parameter in parameters {
@@ -514,12 +523,55 @@ impl<'source> Program<'source> {
                         (identity, scope)
                     };
                 if actual != expected_application {
+                    // The callee's binder may name the callee's own lifetimes
+                    // (`observe<'value, const Encode: TryFrom<Request<@'value
+                    // Pair>, ...>>`). Typing bound them from the record actuals
+                    // when the call wrote none; bind them the same way here.
+                    let written_lifetimes = typed
+                        .expression_table
+                        .static_machine_application_lifetimes(application);
+                    if written_lifetimes.is_empty()
+                        && let (Some(raw_required), Some(actual)) = (
+                            typed.static_record_schema(type_reference, target),
+                            actual_scope.as_ref(),
+                        )
+                    {
+                        let inferred =
+                            typed_trees::static_operand_binding::infer_owner_lifetime_bindings(
+                                typed,
+                                target,
+                                caller,
+                                &raw_required,
+                                actual,
+                            )
+                            .ok_or_else(|| {
+                                unavailable("record actual has another exact schema application")
+                            })?;
+                        for binding in inferred {
+                            match lifetimes
+                                .iter()
+                                .find(|known: &&crate::source_state::static_applications::StaticMachineLifetimeBinding| {
+                                    known.parameter == binding.parameter
+                                }) {
+                                Some(known) if known.argument != binding.argument => {
+                                    return Err(unavailable(
+                                        "record actuals bind one lifetime to different regions",
+                                    ));
+                                }
+                                Some(_) => {}
+                                None => lifetimes.push(binding),
+                            }
+                        }
+                    } else if lifetimes.is_empty() {
+                        lifetimes.extend(written_lifetimes.iter().cloned());
+                    }
                     let required_scope = typed
                         .static_record_schema(type_reference, target)
                         .and_then(|scope| {
                             if type_sources.is_empty()
                                 && const_sources.is_empty()
                                 && records.is_empty()
+                                && lifetimes.is_empty()
                             {
                                 Some(scope)
                             } else {
@@ -535,7 +587,13 @@ impl<'source> Program<'source> {
                                         .iter()
                                         .map(|(parameter, _, actual)| (*parameter, *actual)),
                                 );
-                                scope.under_invocation(typed, target, caller, &substitutions, &[])
+                                scope.under_invocation(
+                                    typed,
+                                    target,
+                                    caller,
+                                    &substitutions,
+                                    &lifetimes,
+                                )
                             }
                         });
                     let admitted =
@@ -607,6 +665,19 @@ impl<'source> Program<'source> {
             const_sources,
             callables,
             records,
+            lifetimes: lifetimes
+                .iter()
+                .map(|binding| {
+                    let identity = |owner, name: &str| {
+                        crate::source_state::type_identity::lifetime_parameter_identity(
+                            typed, owner, name,
+                        )
+                    };
+                    identity(target, binding.parameter.as_str())
+                        .zip(identity(caller, binding.argument.as_str()))
+                        .ok_or_else(|| unavailable("record actual names an undeclared lifetime"))
+                })
+                .collect::<Checked<_>>()?,
         })
     }
 }

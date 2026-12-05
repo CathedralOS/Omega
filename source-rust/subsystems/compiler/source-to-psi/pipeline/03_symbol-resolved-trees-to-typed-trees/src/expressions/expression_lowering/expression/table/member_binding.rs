@@ -763,6 +763,29 @@ pub(crate) fn declared_symbol_type(
             .iter()
             .find_map(|(_, parameter)| {
                 (parameter.symbol == symbol).then_some(&parameter.type_reference)
+            })
+            .or_else(|| {
+                program
+                    .tables
+                    .declarations
+                    .mathematical_parameters
+                    .iter()
+                    .find_map(|(_, parameter)| {
+                        if parameter.symbol != symbol {
+                            return None;
+                        }
+                        match program
+                            .tables
+                            .declarations
+                            .mathematical_types
+                            .get(parameter.ty)
+                        {
+                            resolved::mathematical::MathematicalType::Ordinary(reference) => {
+                                Some(reference)
+                            }
+                            _ => None,
+                        }
+                    })
             }),
         SymbolKind::Local => {
             let state = program

@@ -33,8 +33,6 @@ samples/spec/language/integer_width_truncation_mask_bound/README.md INTEGER-TRUN
 samples/spec/resources/mutable_borrow_field_writeback/README.md STRUCTURAL-ACCESS
 samples/spec/language/narrow_to_narrow_truncation_64to8_mask_bound/README.md INTEGER-TRUNCATION-MASK
 samples/spec/language/narrow_to_wide_unsigned_8to64_extension/README.md NUMERIC-SCALARS
-samples/spec/language/nested_array_element_projection/README.md LAYOUT-PLANS
-samples/spec/language/nested_array_element_projection/README.md STRUCTURAL-ACCESS
 samples/spec/language/nominal_callback_reach/README.md STATIC-CALLBACK-REACH-RETENTION
 samples/spec/verification/predicate_type_formation/README.md DOMAIN-DEFAULT-PREDICATE-UNIFICATION
 samples/spec/language/range_fact_delivery/README.md ONE-INTEGER-BOUNDS-ENGINE

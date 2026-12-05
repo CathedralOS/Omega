@@ -67,10 +67,6 @@
     <clipPath id="fp-dark-side-wall-l"><polygon points="0,0 161.1,0 161.1,53.1 66.0,148 0,148"/></clipPath>
     <clipPath id="fp-dark-side-wall-r"><polygon points="900,0 738.9,0 738.9,53.1 834.0,148 900,148"/></clipPath>
     <clipPath id="fp-dark-hall-clip"><rect x="243.3" y="0" width="413.3" height="53.1"/></clipPath>
-    <filter id="fp-dark-flame-blur" x="-40%" y="-40%" width="180%" height="180%">
-      <feGaussianBlur stdDeviation="1.15" result="b"/>
-      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
-    </filter>
     <radialGradient id="fp-dark-wall-torch-l" cx="50%" cy="50%" r="50%">
       <stop offset="0%" stop-color="#ffb84d" stop-opacity="0.46"/>
       <stop offset="45%" stop-color="#e8741c" stop-opacity="0.18"/>
@@ -91,26 +87,18 @@
       <stop offset="55%" stop-color="#ffda66"/>
       <stop offset="100%" stop-color="#fff8d6"/>
     </linearGradient>
-
-    <!-- footer-dark-depth-v2 -->
-    <radialGradient id="footer-dark-torch-l" cx="15%" cy="38%" r="34%">
-      <stop offset="0%" stop-color="#ffb84d" stop-opacity="0.28"/>
-      <stop offset="55%" stop-color="#e87a1c" stop-opacity="0.10"/>
-      <stop offset="100%" stop-color="#e87a1c" stop-opacity="0"/>
+  
+    <clipPath id="fp-dark-interior-fx-clip"><rect x="66" y="0" width="768" height="144.5"/></clipPath>
+    <radialGradient id="fp-dark-ground-torch-l" cx="50%" cy="48%" r="50%">
+      <stop offset="0%" stop-color="#ffbe5c" stop-opacity="0.150"/>
+      <stop offset="48%" stop-color="#e6781e" stop-opacity="0.055"/>
+      <stop offset="100%" stop-color="#e6781e" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="footer-dark-torch-r" cx="85%" cy="38%" r="34%">
-      <stop offset="0%" stop-color="#ffb84d" stop-opacity="0.28"/>
-      <stop offset="55%" stop-color="#e87a1c" stop-opacity="0.10"/>
-      <stop offset="100%" stop-color="#e87a1c" stop-opacity="0"/>
+    <radialGradient id="fp-dark-ground-torch-r" cx="50%" cy="48%" r="50%">
+      <stop offset="0%" stop-color="#ffbe5c" stop-opacity="0.150"/>
+      <stop offset="48%" stop-color="#e6781e" stop-opacity="0.055"/>
+      <stop offset="100%" stop-color="#e6781e" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="footer-dark-hall-mist" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#162033" stop-opacity="0.32"/>
-      <stop offset="48%" stop-color="#162033" stop-opacity="0"/>
-    </linearGradient>
-    <linearGradient id="footer-dark-top-ao" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#020408" stop-opacity="0.62"/>
-      <stop offset="100%" stop-color="#020408" stop-opacity="0"/>
-    </linearGradient>
   </defs>
 <style>
   @keyframes flame-outer {
@@ -169,8 +157,15 @@
   .torch-r .ember-a { animation-delay: -2.0s; }
   .torch-r .ember-b { animation-delay: -1.2s; }
   .far-glow { animation: far-glow 8.0s ease-in-out infinite; }
+    @keyframes ground-torch-pulse {
+    0%, 100% { opacity: 0.78; transform: scale(0.98); }
+    38%      { opacity: 1.0;  transform: scale(1.04); }
+    72%      { opacity: 0.72; transform: scale(0.97); }
+  }
+  .ground-torch-l { transform-origin: 148px 96px; animation: ground-torch-pulse 3.8s ease-in-out infinite; }
+  .ground-torch-r { transform-origin: 752px 96px; animation: ground-torch-pulse 3.8s ease-in-out -1.55s infinite; }
   @media (prefers-reduced-motion: reduce) {
-    .flame-outer, .flame-mid, .flame-core, .torch-halo, .wall-flicker-l, .wall-flicker-r, .ember-a, .ember-b, .far-glow { animation: none; }
+    .flame-outer, .flame-mid, .flame-core, .torch-halo, .wall-flicker-l, .wall-flicker-r, .ember-a, .ember-b, .far-glow, .ground-torch-l, .ground-torch-r { animation: none; }
     .ember-a, .ember-b { opacity: 0; }
   }
 </style>
@@ -829,6 +824,11 @@
 <rect x="282.2" y="143.3" width="335.6" height="2.4" rx="1.2" fill="url(#fp-dark-rod)" stroke="#090c12" stroke-width="0.35"/>
 <ellipse cx="282.2" cy="144.5" rx="2.69" ry="1.76" fill="#ffd98a" stroke="#090c12" stroke-width="0.35"/>
 <ellipse cx="617.8" cy="144.5" rx="2.69" ry="1.76" fill="#ffd98a" stroke="#090c12" stroke-width="0.35"/>
+<!-- Soft pulsating torchlight ground glow (strictly clipped inside columns, no fog) -->
+<g clip-path="url(#fp-dark-interior-fx-clip)" pointer-events="none">
+  <ellipse cx="148" cy="96" rx="135" ry="56" fill="url(#fp-dark-ground-torch-l)" class="ground-torch-l"/>
+  <ellipse cx="752" cy="96" rx="135" ry="56" fill="url(#fp-dark-ground-torch-r)" class="ground-torch-r"/>
+</g>
 <g clip-path="url(#fp-dark-cols-clip)">
 <g>
 <rect x="18.0" y="-8.0" width="48.0" height="136.4" fill="url(#fp-dark-column)" stroke="#07090d" stroke-width="0.90"/>
@@ -861,10 +861,4 @@
 <line x1="832.0" y1="128.0" x2="884.0" y2="128.0" stroke="#e09f3e" stroke-width="0.85" opacity="0.82"/>
 </g>
 </g>
-
-<!-- Atmospheric hall depth mist + warm torchlight pools + top lintel shadow -->
-<rect x="66" y="0" width="768" height="125" fill="url(#footer-dark-hall-mist)" pointer-events="none"/>
-<rect x="0" y="0" width="900" height="22" fill="url(#footer-dark-top-ao)" pointer-events="none"/>
-<rect x="0" y="0" width="900" height="260" fill="url(#footer-dark-torch-l)" pointer-events="none"/>
-<rect x="0" y="0" width="900" height="260" fill="url(#footer-dark-torch-r)" pointer-events="none"/>
 </svg>

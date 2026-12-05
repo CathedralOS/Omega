@@ -56,7 +56,7 @@
 //! - [`requirements`]: requirement-application and callable-parameter binding.
 //! - [`copy`]: template validation, fresh symbol allocation, and body copying.
 //! - [`substitution`]: width, value, const-expression, record-receiver, and argument substitution.
-//! - [`callable_binder`], [`installed_interrupts`], [`named_conformances`], [`propositions`],
+//! - [`callable_binder`], [`installed_interrupts`], [`named_conformances`], [`mathematical_definitions`],
 //!   [`provider_methods`], [`quotients`], [`reflected_fields`], [`type_expressions`]:
 //!   specialized pass helpers for each construct kind.
 
@@ -79,9 +79,9 @@ mod callable_binder;
 mod copy;
 mod finite_families;
 mod installed_interrupts;
+mod mathematical_definitions;
 #[path = "conformances/named_conformances.rs"]
 mod named_conformances;
-mod propositions;
 #[path = "conformances/provider_methods.rs"]
 mod provider_methods;
 mod quotients;
@@ -110,7 +110,7 @@ pub(crate) fn prepare_selected(
 ) -> Result<Vec<(prepared_source::EntryApplication, SymbolHandle)>, Vec<Diagnostic>> {
     let first_type = program.type_reference_table.type_reference_count();
     let mut generated = GeneratedMachines::default();
-    let mut generated_propositions = propositions::GeneratedPropositions::default();
+    let mut generated_definitions = mathematical_definitions::GeneratedDefinitions::default();
     // Reflection creates one potential callback branch per declared case. Lowering
     // decides which branches exist on the exact applied record. Keep a rejection
     // with its branch, including machines specialized solely for that branch.
@@ -161,7 +161,7 @@ pub(crate) fn prepare_selected(
     named_conformances::prepare_applied_implementation_arguments(program)?;
     // Each closed quotient application selects its relation and conformance
     // first, so the rows generated for it are visited in turn below.
-    quotients::close(program, &mut generated_propositions);
+    quotients::close(program, &mut generated_definitions);
     applied_conformances::close_declared_applications(program, &mut generated).map_err(
         |reason| {
             let detail = match reason {
@@ -237,11 +237,11 @@ pub(crate) fn prepare_selected(
             report_static_request(program, holder, stop, span, conditional)?;
         }
         let mut sites = Vec::new();
-        match propositions::close(
+        match mathematical_definitions::close(
             program,
             position,
-            index.has_generic_propositions,
-            &mut generated_propositions,
+            index.has_generic_definitions,
+            &mut generated_definitions,
         ) {
             Ok(formulas) => {
                 for formula in formulas {
@@ -368,7 +368,7 @@ struct SpecializationIndex {
     closed_requirements_dirty: bool,
     has_generic_conformances: bool,
     reflection_targets: reflected_fields::ReflectionTargets,
-    has_generic_propositions: bool,
+    has_generic_definitions: bool,
 }
 
 const FLAG_BODYLESS_MACHINE: u8 = 1 << 0;
@@ -489,10 +489,10 @@ impl SpecializationIndex {
             }
         }
         let reflection_targets = reflected_fields::ReflectionTargets::collect(program);
-        let has_generic_propositions = program
-            .propositions()
+        let has_generic_definitions = program
+            .mathematical_definitions()
             .iter()
-            .any(|proposition| !proposition.binders.is_empty());
+            .any(|definition| !definition.binders.is_empty());
 
         let mut index = Self {
             machines_scanned: 0,
@@ -501,7 +501,7 @@ impl SpecializationIndex {
             closed_requirements_dirty: false,
             has_generic_conformances,
             reflection_targets,
-            has_generic_propositions,
+            has_generic_definitions,
         };
         index.sync_machines(program);
         index

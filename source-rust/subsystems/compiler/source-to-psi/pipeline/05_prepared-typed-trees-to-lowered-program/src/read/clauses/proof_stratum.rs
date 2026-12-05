@@ -445,6 +445,22 @@ impl Program<'_> {
         else {
             return false;
         };
+        // Recursive mathematical data has no executable record layout. All
+        // formulas over it, including strict squashes, are checked in the
+        // kernel signature that owns its inductive type.
+        if matches!(definition.body, MathematicalBody::Definition(_))
+            && self.typed.mathematical_sort_argument(*reference).is_some()
+            && self
+                .typed
+                .mathematical_parameters(definition.parameters)
+                .iter()
+                .any(|input| {
+                    matches!(self.typed.mathematical_type(input.ty),
+                    MathematicalType::Ordinary(reference) if self.proof_only_type(*reference))
+                })
+        {
+            return true;
+        }
         self.typed
             .mathematical_sort_argument(*reference)
             .is_some_and(|(sort, _)| sort == symbols::FixedCoreDeclaration::Type)
@@ -476,13 +492,24 @@ impl Program<'_> {
                     {
                         return false;
                     }
-                    if self.names_data(carrier.type_reference).is_some() {
-                        return true;
-                    }
                     let binders = self
                         .typed
                         .data_type_parameters
-                        .span_or_empty(definition.binders);
+                        .span_or_empty(definition.binders)
+                        .iter()
+                        .map(|binder| binder.symbol)
+                        .collect::<Vec<_>>();
+                    // A finite family such as Option<T> still depends on an
+                    // arbitrary carrier. Its identity is checked under T's
+                    // kernel binder, even though the family is not recursive.
+                    if self.proof_only_type(carrier.type_reference)
+                        || (!binders.is_empty()
+                            && self
+                                .typed
+                                .type_reference_mentions_any(carrier.type_reference, &binders))
+                    {
+                        return true;
+                    }
                     self.typed
                         .mathematical_parameters(definition.parameters)
                         .iter()
@@ -492,13 +519,9 @@ impl Program<'_> {
                             else {
                                 return false;
                             };
-                            self.names_data(*reference).is_some()
-                                || (reference.is_valid()
-                                    && matches!(
-                                        self.typed.type_reference_table.type_reference(*reference),
-                                        TypeReferenceNode::Named { symbol, .. }
-                                            if binders.iter().any(|binder| binder.symbol == *symbol)
-                                    ))
+                            self.proof_only_type(*reference)
+                                || (!binders.is_empty()
+                                    && self.typed.type_reference_mentions_any(*reference, &binders))
                         })
                 }
                 MathematicalBody::Assumption => false,

@@ -1023,7 +1023,7 @@ fn rejects_ambiguous_and_duplicate_outcome_specific_ensures_surfaces() {
 #[test]
 fn rejects_named_contract_with_multiple_propositions() {
     let source = r#"
-        proposition carries(value: i32) = value > 0;
+        let carries(value: i32): bool = value > 0;
         machine invalid(value: i32)
         ensures proof: carries(value), carries(value)
         {
@@ -1037,7 +1037,7 @@ fn rejects_named_contract_with_multiple_propositions() {
 fn preserves_bodyless_guarantee_selectors_without_requires_evidence() {
     let source = r#"
         trait Evidence { machine witness(); }
-        proposition ready() = true;
+        let ready(): bool = true;
         trait Worker {
             machine relay()
             requires ready()

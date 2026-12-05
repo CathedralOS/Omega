@@ -208,6 +208,7 @@ impl Program<'_> {
             bodies,
             satisfactions,
             named_definitions: vec![Read::Unread; self.typed.mathematical_definitions().len()],
+            named_machine_families: Vec::new(),
             signature: MathematicalSignature::default(),
             type_parameters: vec![None; self.mathematical_type_binders.len()],
             data: Vec::new(),
@@ -711,6 +712,7 @@ struct Converter<'p, 't> {
     satisfactions: &'p [Satisfaction],
     signature: MathematicalSignature,
     named_definitions: Vec<Read>,
+    named_machine_families: Vec<(MachineId, u32)>,
     /// Declared data records and their signature entries, in declaration order.
     data: Vec<(StructuralTypeId, u32)>,
     /// Signature entry of `bool`, added when a machine uses a Boolean formal or result.

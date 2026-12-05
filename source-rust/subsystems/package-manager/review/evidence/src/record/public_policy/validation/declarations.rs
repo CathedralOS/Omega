@@ -294,7 +294,6 @@ pub(super) fn proposition(value: &PackageReviewPropositionShape) -> Result {
     }
     match &value.body {
         PackageReviewPublicPropositionBody::Primitive => Ok(()),
-        PackageReviewPublicPropositionBody::Transparent(fact) => contracts::fact(fact, &scope, 0),
     }
 }
 

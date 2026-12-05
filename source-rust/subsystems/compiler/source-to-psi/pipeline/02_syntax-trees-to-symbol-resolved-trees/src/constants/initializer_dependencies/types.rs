@@ -239,7 +239,7 @@ impl<'program> Collector<'program, '_> {
 
     fn proposition_declaration(&mut self, symbol: SymbolHandle) -> Result<(), String> {
         let program = self.program;
-        use crate::source_resolved::proposition::{PropositionBinderKind, PropositionBody};
+        use crate::source_resolved::proposition::PropositionBinderKind;
         let declaration = program
             .propositions
             .iter()
@@ -261,10 +261,6 @@ impl<'program> Collector<'program, '_> {
             }
         }
         self.state_parameters(declaration.parameters)?;
-        match &declaration.body {
-            PropositionBody::Transparent { proposition } => self.queue_expression(*proposition),
-            PropositionBody::Primitive => {}
-        }
         Ok(())
     }
 

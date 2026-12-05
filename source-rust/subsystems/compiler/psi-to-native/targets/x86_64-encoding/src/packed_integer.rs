@@ -280,6 +280,41 @@ pub enum Instruction {
         source_xmm: u8,
         count: u8,
     },
+    VpslldqImm {
+        destination_xmm: u8,
+        source_xmm: u8,
+        count: u8,
+    },
+    VpsrldqImm {
+        destination_xmm: u8,
+        source_xmm: u8,
+        count: u8,
+    },
+    Vpextrw {
+        destination_gpr: u8,
+        source_xmm: u8,
+        lane: u8,
+    },
+    Vpinsrw {
+        destination_xmm: u8,
+        source_xmm: u8,
+        source_gpr: u8,
+        lane: u8,
+    },
+    MovabsGprImm64 {
+        destination_gpr: u8,
+        immediate: u64,
+    },
+    Vpunpcklbw {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vpunpckhbw {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
     Vpunpcklwd {
         destination_xmm: u8,
         left_xmm: u8,
@@ -694,6 +729,77 @@ impl Instruction {
                 mem_disp: None,
                 imm8: Some(count),
             }),
+            Self::VpslldqImm {
+                destination_xmm,
+                source_xmm,
+                count,
+            } => Some(VexSpec {
+                map: 1,
+                pp: 1,
+                w: false,
+                vvvv: destination_xmm,
+                opcode: 0x73,
+                reg: 7,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: Some(count),
+            }),
+            Self::VpsrldqImm {
+                destination_xmm,
+                source_xmm,
+                count,
+            } => Some(VexSpec {
+                map: 1,
+                pp: 1,
+                w: false,
+                vvvv: destination_xmm,
+                opcode: 0x73,
+                reg: 3,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: Some(count),
+            }),
+            Self::Vpextrw {
+                destination_gpr,
+                source_xmm,
+                lane,
+            } => Some(VexSpec {
+                map: 1,
+                pp: 1,
+                w: false,
+                vvvv: 0,
+                opcode: 0xc5,
+                reg: destination_gpr,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: Some(lane),
+            }),
+            Self::Vpinsrw {
+                destination_xmm,
+                source_xmm,
+                source_gpr,
+                lane,
+            } => Some(VexSpec {
+                map: 1,
+                pp: 1,
+                w: false,
+                vvvv: source_xmm,
+                opcode: 0xc4,
+                reg: destination_xmm,
+                rm: source_gpr,
+                mem_disp: None,
+                imm8: Some(lane),
+            }),
+            Self::Vpunpcklbw {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0x60, destination_xmm, left_xmm, right_xmm),
+            Self::Vpunpckhbw {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0x68, destination_xmm, left_xmm, right_xmm),
             Self::Vpunpcklwd {
                 destination_xmm,
                 left_xmm,
@@ -994,8 +1100,9 @@ impl Instruction {
             return None;
         }
         match spec.opcode {
-            0x71 if spec.imm8.is_some_and(|c| c >= 16) => return None,
+            0x71 | 0x73 if spec.imm8.is_some_and(|c| c >= 16) => return None,
             0x72 if spec.imm8.is_some_and(|c| c >= 32) => return None,
+            0xc4 | 0xc5 if spec.imm8.is_some_and(|l| l >= 8) => return None,
             0x22 if spec.imm8.is_some_and(|l| l >= 2) => return None,
             _ => {}
         }
@@ -1499,6 +1606,79 @@ impl Instruction {
                         tail,
                     )
                 }
+                (1, 1, false, 0x73) if reg == 7 => {
+                    let (&count, tail) = after_modrm.split_first()?;
+                    if count >= 16 {
+                        return None;
+                    }
+                    (
+                        Self::VpslldqImm {
+                            destination_xmm: vvvv,
+                            source_xmm: rm,
+                            count,
+                        },
+                        tail,
+                    )
+                }
+                (1, 1, false, 0x73) if reg == 3 => {
+                    let (&count, tail) = after_modrm.split_first()?;
+                    if count >= 16 {
+                        return None;
+                    }
+                    (
+                        Self::VpsrldqImm {
+                            destination_xmm: vvvv,
+                            source_xmm: rm,
+                            count,
+                        },
+                        tail,
+                    )
+                }
+                (1, 1, false, 0xc5) if vvvv == 0 => {
+                    let (&lane, tail) = after_modrm.split_first()?;
+                    if lane >= 8 {
+                        return None;
+                    }
+                    (
+                        Self::Vpextrw {
+                            destination_gpr: reg,
+                            source_xmm: rm,
+                            lane,
+                        },
+                        tail,
+                    )
+                }
+                (1, 1, false, 0xc4) => {
+                    let (&lane, tail) = after_modrm.split_first()?;
+                    if lane >= 8 {
+                        return None;
+                    }
+                    (
+                        Self::Vpinsrw {
+                            destination_xmm: reg,
+                            source_xmm: vvvv,
+                            source_gpr: rm,
+                            lane,
+                        },
+                        tail,
+                    )
+                }
+                (1, 1, false, 0x60) => (
+                    Self::Vpunpcklbw {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0x68) => (
+                    Self::Vpunpckhbw {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
                 (2, 1, false, 0x23) if vvvv == 0 => (
                     Self::Vpmovsxwd {
                         destination_xmm: reg,
@@ -1624,6 +1804,19 @@ impl Instruction {
     pub fn encode(self, output: &mut Vec<u8>) -> Option<()> {
         if matches!(self, Self::Vzeroupper) {
             output.extend([0xc5, 0xf8, 0x77]);
+            return Some(());
+        }
+        if let Self::MovabsGprImm64 {
+            destination_gpr,
+            immediate,
+        } = self
+        {
+            if destination_gpr >= 16 {
+                return None;
+            }
+            output.push(0x48 | (destination_gpr >> 3));
+            output.push(0xb8 | (destination_gpr & 7));
+            output.extend(immediate.to_le_bytes());
             return Some(());
         }
         if let Some(vex) = self.vex_spec() {
@@ -1848,6 +2041,20 @@ impl Instruction {
         let (&prefix, rest_after_prefix) = bytes.split_first()?;
         if matches!(prefix, 0xc4 | 0xc5) {
             return Self::decode_vex(bytes);
+        }
+        if matches!(prefix, 0x48 | 0x49) {
+            if let [rex @ (0x48 | 0x49), op @ 0xb8..=0xbf, imm @ ..] = bytes {
+                let (imm_bytes, tail) = imm.split_at_checked(8)?;
+                let immediate = u64::from_le_bytes(imm_bytes.try_into().ok()?);
+                return Some((
+                    Self::MovabsGprImm64 {
+                        destination_gpr: ((rex & 1) << 3) | (op & 7),
+                        immediate,
+                    },
+                    tail,
+                ));
+            }
+            return None;
         }
         if matches!(prefix, 0x41 | 0x44 | 0x45 | 0x89) {
             let (reg_high, rm_high, rest) = match bytes {
@@ -3016,6 +3223,93 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn byte_unpack_byte_shifts_word_extract_insert_and_movabs_round_trip() {
+        for r0 in [0_u8, 7, 8, 15] {
+            for r1 in [0_u8, 5, 11, 14] {
+                for r2 in [0_u8, 4, 12, 15] {
+                    for instruction in [
+                        Vpunpcklbw {
+                            destination_xmm: r0,
+                            left_xmm: r1,
+                            right_xmm: r2,
+                        },
+                        Vpunpckhbw {
+                            destination_xmm: r0,
+                            left_xmm: r1,
+                            right_xmm: r2,
+                        },
+                        VpslldqImm {
+                            destination_xmm: r0,
+                            source_xmm: r1,
+                            count: 5,
+                        },
+                        VpsrldqImm {
+                            destination_xmm: r0,
+                            source_xmm: r1,
+                            count: 11,
+                        },
+                        Vpextrw {
+                            destination_gpr: r0,
+                            source_xmm: r1,
+                            lane: 6,
+                        },
+                        Vpinsrw {
+                            destination_xmm: r0,
+                            source_xmm: r1,
+                            source_gpr: r2,
+                            lane: 7,
+                        },
+                        MovabsGprImm64 {
+                            destination_gpr: r0,
+                            immediate: 0x0e0b_0805_020f_0c09,
+                        },
+                    ] {
+                        let mut bytes = Vec::new();
+                        instruction.encode(&mut bytes).unwrap();
+                        bytes.push(0xcc);
+                        assert_eq!(
+                            Instruction::decode(&bytes),
+                            Some((instruction, &[0xcc][..])),
+                            "{instruction:?}"
+                        );
+                    }
+                }
+            }
+        }
+        for invalid in [
+            VpslldqImm {
+                destination_xmm: 0,
+                source_xmm: 1,
+                count: 16,
+            },
+            VpsrldqImm {
+                destination_xmm: 0,
+                source_xmm: 1,
+                count: 16,
+            },
+            Vpextrw {
+                destination_gpr: 0,
+                source_xmm: 1,
+                lane: 8,
+            },
+            Vpinsrw {
+                destination_xmm: 0,
+                source_xmm: 1,
+                source_gpr: 2,
+                lane: 8,
+            },
+            MovabsGprImm64 {
+                destination_gpr: 16,
+                immediate: 0,
+            },
+        ] {
+            let mut bytes = Vec::new();
+            assert_eq!(invalid.encode(&mut bytes), None);
+            assert!(bytes.is_empty());
         }
     }
 

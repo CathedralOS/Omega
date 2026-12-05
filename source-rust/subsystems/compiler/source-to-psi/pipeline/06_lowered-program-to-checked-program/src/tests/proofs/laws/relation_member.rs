@@ -16,7 +16,7 @@ const RELATION: &str = include_str!(concat!(
 const PROGRAM: &str = "use {omega}/language/core/relation.omg;
 use {omega}/language/core/foundation.omg as proof;
 data Carrier { code: u32; FIELDS }
-proposition related(left: Carrier, right: Carrier) = left.code == right.code;
+let related(left: Carrier, right: Carrier): |proof|::Strict<0> = left.code == right.code;
 machine related_antisymmetric(left: Carrier, right: Carrier)
 satisfies |relation|::Antisymmetric<Carrier, related>::antisymmetric
 requires
@@ -28,8 +28,12 @@ ensures |proof|::Identity::<Carrier>(left, right)
 ";
 
 fn judged(fields: &str) -> Vec<Result<RouteVerdict, crate::CompilationRefusal>> {
+    judged_source(&PROGRAM.replace("FIELDS", fields))
+}
+
+fn judged_source(source: &str) -> Vec<Result<RouteVerdict, crate::CompilationRefusal>> {
     let typed = crate::tests::build_purpose::frontier_with_core(
-        &PROGRAM.replace("FIELDS", fields),
+        source,
         "machine build_entry() {}",
         source_provenance::DependencyScope::Product,
         &[("relation.omg", "Antisymmetric", RELATION)],
@@ -70,6 +74,37 @@ fn a_direct_member_reads_the_identity_its_requirement_ensures() {
     );
     assert!(
         !format!("{verdicts:?}").contains("lost the source selection"),
+        "{verdicts:?}"
+    );
+}
+
+#[test]
+fn record_predicate_arguments_keep_the_callers_result_scope() {
+    let source = "use {omega}/language/core/foundation.omg as proof;
+        data Carrier { code: u32; }
+        let related(left: Carrier, right: Carrier): |proof|::Strict<0> = left.code == right.code;
+        let alias(left: Carrier, right: Carrier): |proof|::Strict<0> = related(left, right);
+        machine copy(input: Carrier) -> Carrier
+        ensures alias(result, input)
+        { Carrier { code: input.code } }
+        machine main() { }
+    ";
+    let verdicts = judged_source(source);
+    assert!(
+        verdicts.iter().all(|verdict| matches!(
+            verdict,
+            Ok(RouteVerdict::Accepted(_) | RouteVerdict::Laws(_))
+        )),
+        "{verdicts:?}"
+    );
+    let wrong = source.replace("code: input.code", "code: 7");
+    let verdicts = judged_source(&wrong);
+    assert!(
+        verdicts.iter().any(|verdict| matches!(
+            verdict,
+            Ok(RouteVerdict::Rejected { unproved, .. }) if unproved.iter().any(|obligation|
+                obligation.statement.contains("ensures") && obligation.statement.contains("copy"))
+        )),
         "{verdicts:?}"
     );
 }

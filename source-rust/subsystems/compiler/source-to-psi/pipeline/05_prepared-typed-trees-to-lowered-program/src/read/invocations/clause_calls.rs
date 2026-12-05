@@ -850,6 +850,51 @@ impl Program<'_> {
         }
         // Explicit shared borrow `@target` of a structural subject (`@self`,
         // `@formal`, `@self.field`) matching a shared borrowed parameter.
+        // A field that stores a shared reference (`source.value` of type
+        // `@'value Pair`) lends its referent, as the reference itself does.
+        if let ExpressionNode::Member(_) = typed.expression_table.expression(argument)
+            && let Some((root, mut path, stored)) =
+                self.read_projection(id, scope, argument, None)?
+            && let ValueType::Record(row, _, regions) = stored
+            && matches!(
+                self.data_type(id, row)?.shape,
+                StorageShape::Reference {
+                    access: terminal_psi::StructuralAccess::SharedBorrow,
+                    ..
+                }
+            )
+        {
+            let opened = self
+                .opened(id, Some(stored), Access::Read)?
+                .ok_or_else(|| {
+                    unserved("borrowed argument in a clause call differs from its parameter type")
+                })?;
+            let (referent, referent_regions) =
+                self.through_shared_referent(id, &mut path, opened, regions)?;
+            let referent = referent.record();
+            let ValueType::Record(formal, formal_qualification, _) = formal_type else {
+                return Err(unserved(
+                    "borrowed argument in a clause call differs from its parameter type",
+                ));
+            };
+            if referent != formal || formal_qualification != Qualification::NONE {
+                return Err(unserved(
+                    "borrowed argument in a clause call differs from its parameter type",
+                ));
+            }
+            return Ok((
+                crate::read::Slot {
+                    symbol,
+                    value_type: ValueType::Record(referent, Qualification::NONE, referent_regions),
+                    assignable: false,
+                    homed: false,
+                    erased: false,
+                    borrowed: Some(language_core::ReferenceAccess::Shared),
+                    borrowed_regions: crate::body::Regions::NONE,
+                },
+                (root, path),
+            ));
+        }
         let ExpressionNode::Borrow(borrow) = typed.expression_table.expression(argument) else {
             return Err(unserved(
                 "borrowed argument in a clause call must name a borrowed formal",

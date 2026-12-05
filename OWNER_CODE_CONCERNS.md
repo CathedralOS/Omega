@@ -74,10 +74,3 @@ framework or a list of unimplemented features.
 10. **Verifying costs more than writing.** You waited longer than you worked.
 
 ## Entries
-
-### Two readers unfold a named formula: `proposition f(x) = ...` and `let f(x): Strict<0> = ...`
-- Category: 1. One idea, several implementations.
-- Where: `source-rust/subsystems/compiler/source-to-psi/pipeline/05_prepared-typed-trees-to-lowered-program/src/read/clauses/contracts/reading.rs` (`named_proposition`) and `.../src/read/clauses/mathematics.rs` (`mathematical_predicate_definition`); stage 04 `passes/specialization/propositions.rs` copies generic propositions separately from generic definitions.
-- Saw: The keyword spelling substitutes argument expressions while reading the formula; the `let` spelling reads the body under its own formals and instantiates it. The same formula over `i32` passed as `let` and was refused as `proposition` until the parameter substitution was widened. The specification accepts only the `let` spelling ([mathematical bindings](wiki/spec/proofs/mathematical_bindings.md#scope)); `source/library/core/int.omg`, `real.omg` and about 45 fixtures and samples still use the keyword.
-- Cost: Every clause feature must be made to work twice, and the keyword reader lags. The repair is to rewrite the transparent declarations as `let` and delete `named_proposition`'s formula arm with its stage 04 copier; quotient relations and trait arguments that name a proposition need the `let` path first.
-- Reported: 2026-12-04, Claude Code, while making the named-proposition probes check.

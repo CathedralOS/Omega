@@ -300,58 +300,6 @@ fn validate_proposition_operand_roles(
     Ok(())
 }
 
-fn with_proposition_scope<T>(
-    program: &TypedTrees,
-    declaration: &crate::source_state::proposition::PropositionDefinition,
-    operands: &[StaticMachineArgument],
-    arguments: &[crate::source_state::expression::ExpressionHandle],
-    context: &TypeIdentityContext<'_>,
-    use_scope: impl FnOnce(&TypeIdentityContext<'_>) -> IdentityResult<T>,
-) -> IdentityResult<T> {
-    let binders = program.proposition_binders(declaration);
-    let parameters = program.proposition_parameters(declaration);
-    if binders.len() != operands.len() || parameters.len() != arguments.len() {
-        return Err(RuntimeCallableIdentityError::UnresolvedContractFact);
-    }
-    let replacements = binders
-        .iter()
-        .zip(operands)
-        .map(|(binder, argument)| {
-            (
-                binder.symbol,
-                IndexIdentityArgument::StaticArgument(argument),
-            )
-        })
-        .chain(
-            parameters
-                .iter()
-                .zip(arguments)
-                .map(|(parameter, argument)| {
-                    (
-                        parameter.symbol,
-                        IndexIdentityArgument::Expression(*argument),
-                    )
-                }),
-        )
-        .collect::<Vec<_>>();
-    let mut scopes = context.application_scopes.to_vec();
-    scopes.push(AppliedTypeIdentityScope {
-        declaration: declaration.symbol,
-        argument_owner: if context.application_argument_owner.is_valid() {
-            context.application_argument_owner
-        } else {
-            context.application_owner
-        },
-        arguments: &replacements,
-        lifetimes: &[],
-    });
-    let nested = TypeIdentityContext {
-        application_scopes: &scopes,
-        ..*context
-    };
-    use_scope(&nested)
-}
-
 pub(super) fn nominal_proposition_endpoint(
     program: &TypedTrees,
     application: &PropositionApplication,
@@ -383,61 +331,42 @@ pub(super) fn nominal_proposition_endpoint(
     let arguments = program
         .expression_table
         .expression_handles(application.arguments);
-    with_proposition_scope(
-        program,
-        declaration,
-        &operands,
-        arguments,
-        context,
-        |scope| {
-            if let PropositionBody::Transparent {
-                proposition: PropositionFormula::Application(expansion),
-            } = &declaration.body
-            {
-                let mut active = active.to_vec();
-                active.push(application.proposition);
-                return nominal_proposition_endpoint(program, expansion, scope, &active);
-            }
-            if !matches!(&declaration.body, PropositionBody::Primitive) {
-                return Err(RuntimeCallableIdentityError::UnresolvedContractFact);
-            }
-            Ok(NormalizedPropositionApplicationIdentity {
-                declaration: declaration.symbol,
-                name: declaration.name.as_str().to_owned(),
-                binder_arguments: program
-                    .proposition_binders(declaration)
-                    .iter()
-                    .zip(&operands)
-                    .map(|(binder, operand)| NormalizedPropositionBinderArgument {
-                        kind: match binder.kind {
-                            PropositionBinderKind::Type => PropositionBinderArgumentKind::Type,
-                            PropositionBinderKind::Const { .. } => {
-                                PropositionBinderArgumentKind::Const
-                            }
-                            PropositionBinderKind::Machine => {
-                                PropositionBinderArgumentKind::Machine
-                            }
-                        },
-                        identity: substitution::index_argument(
-                            program,
-                            IndexIdentityArgument::StaticArgument(operand),
-                            context,
-                        ),
-                    })
-                    .collect(),
-                arguments: arguments
-                    .iter()
-                    .map(|argument| {
-                        substitution::index_argument(
-                            program,
-                            IndexIdentityArgument::Expression(*argument),
-                            context,
-                        )
-                    })
-                    .collect(),
+    if program.proposition_binders(declaration).len() != operands.len()
+        || program.proposition_parameters(declaration).len() != arguments.len()
+    {
+        return Err(RuntimeCallableIdentityError::UnresolvedContractFact);
+    }
+    Ok(NormalizedPropositionApplicationIdentity {
+        declaration: declaration.symbol,
+        name: declaration.name.as_str().to_owned(),
+        binder_arguments: program
+            .proposition_binders(declaration)
+            .iter()
+            .zip(&operands)
+            .map(|(binder, operand)| NormalizedPropositionBinderArgument {
+                kind: match binder.kind {
+                    PropositionBinderKind::Type => PropositionBinderArgumentKind::Type,
+                    PropositionBinderKind::Const { .. } => PropositionBinderArgumentKind::Const,
+                    PropositionBinderKind::Machine => PropositionBinderArgumentKind::Machine,
+                },
+                identity: substitution::index_argument(
+                    program,
+                    IndexIdentityArgument::StaticArgument(operand),
+                    context,
+                ),
             })
-        },
-    )
+            .collect(),
+        arguments: arguments
+            .iter()
+            .map(|argument| {
+                substitution::index_argument(
+                    program,
+                    IndexIdentityArgument::Expression(*argument),
+                    context,
+                )
+            })
+            .collect(),
+    })
 }
 
 fn proposition(
@@ -510,36 +439,12 @@ fn proposition(
         return Ok(record("proposition-parameter", parts));
     };
     validate_proposition_operand_roles(program, declaration, application)?;
-    with_proposition_scope(
-        program,
-        declaration,
-        &operands,
-        arguments,
-        context,
-        |nested| match &declaration.body {
-            PropositionBody::Primitive => Ok(record("primitive-proposition", parts)),
-            PropositionBody::Transparent { proposition: body } => {
-                let mut active = active.to_vec();
-                active.push(application.proposition);
-                match body {
-                    PropositionFormula::BooleanExpression(expression) => Ok(record(
-                        "boolean-proposition",
-                        [index(
-                            "expression",
-                            substitution::index_argument(
-                                program,
-                                IndexIdentityArgument::Expression(*expression),
-                                nested,
-                            ),
-                        )],
-                    )),
-                    PropositionFormula::Application(expansion) => {
-                        proposition(program, expansion, nested, &active)
-                    }
-                }
-            }
-        },
-    )
+    if program.proposition_binders(declaration).len() != operands.len()
+        || program.proposition_parameters(declaration).len() != arguments.len()
+    {
+        return Err(RuntimeCallableIdentityError::UnresolvedContractFact);
+    }
+    Ok(record("primitive-proposition", parts))
 }
 
 pub(super) fn reach(

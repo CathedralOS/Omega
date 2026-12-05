@@ -94,12 +94,60 @@ pub(super) fn multiplicity_retained(
         )
 }
 
+fn reference_result_multiplicity_matches(
+    declared_access: language_core::ReferenceAccess,
+    actual_access: terminal_psi::StructuralAccess,
+    declaration_multiplicity: StructuralMultiplicity,
+    result_multiplicity: StructuralMultiplicity,
+) -> bool {
+    let expected_access = match declared_access {
+        language_core::ReferenceAccess::Shared => terminal_psi::StructuralAccess::SharedBorrow,
+        language_core::ReferenceAccess::Mutable => terminal_psi::StructuralAccess::MutableBorrow,
+        language_core::ReferenceAccess::WriteOnly => {
+            terminal_psi::StructuralAccess::WriteOnlyBorrow
+        }
+    };
+    actual_access == expected_access
+        && declaration_multiplicity == result_multiplicity
+        && match actual_access {
+            terminal_psi::StructuralAccess::MutableBorrow
+            | terminal_psi::StructuralAccess::WriteOnlyBorrow => {
+                result_multiplicity == StructuralMultiplicity::Affine
+            }
+            terminal_psi::StructuralAccess::SharedBorrow => {
+                result_multiplicity == StructuralMultiplicity::Unrestricted
+            }
+            _ => false,
+        }
+}
+
 pub(super) fn result_multiplicity_retained(
     accepted: &AcceptedTerminalSource,
     result: &BoundaryStructuralResultDeclaration,
     reference: TypeReferenceHandle,
     private_owner: Option<PackageKeyIdentity>,
 ) -> bool {
+    if let Some(declaration) = accepted.module().structural_type(result.structural_type)
+        && let StructuralTypeShape::Reference { access, .. } = declaration.shape
+    {
+        let table = &accepted.source().type_reference_table;
+        if !table.contains_type_reference(reference) {
+            return false;
+        }
+        let TypeReferenceNode::Reference {
+            access: declared_access,
+            ..
+        } = table.type_reference(table.unconstrained_type_reference(reference))
+        else {
+            return false;
+        };
+        return reference_result_multiplicity_matches(
+            *declared_access,
+            access,
+            declaration.multiplicity,
+            result.multiplicity,
+        );
+    }
     multiplicity_retained(
         accepted,
         result.structural_type,
@@ -208,6 +256,15 @@ pub(super) fn field_domains_retained(
         .module()
         .structural_type(root)
         .map(|declaration| &declaration.shape);
+    let reference_root = match (root_shape, reference.is_valid()) {
+        (Some(StructuralTypeShape::Reference { referent, .. }), true) => {
+            match table.type_reference(table.unconstrained_type_reference(reference)) {
+                TypeReferenceNode::Reference { referee, .. } => Some((*referent, *referee)),
+                _ => None,
+            }
+        }
+        _ => None,
+    };
     let array_root =
         peeled_reference.and_then(
             |current| match (root_shape?, table.type_reference(current)) {
@@ -226,7 +283,15 @@ pub(super) fn field_domains_retained(
         let Some(current) = peeled_reference else {
             return false;
         };
-        if declared_data(accepted, root, current).is_none() {
+        let checked_root = reference_root.map_or(root, |(referent, _)| referent);
+        let referent_is_array = matches!(
+            accepted
+                .module()
+                .structural_type(checked_root)
+                .map(|decl| &decl.shape),
+            Some(StructuralTypeShape::FixedArray { .. } | StructuralTypeShape::ElementView { .. })
+        );
+        if !referent_is_array && declared_data(accepted, checked_root, current).is_none() {
             return false;
         }
     }
@@ -252,7 +317,10 @@ pub(super) fn field_domains_retained(
         active: IdSet::new(),
         empty: IdSet::new(),
     };
-    let checked = if let Some((element, element_type)) = array_root {
+    let checked = if let Some((referent, referee)) = reference_root {
+        fields.path.push(StructuralPathSegment::Referent);
+        fields.check_field(referent, referee, &[])
+    } else if let Some((element, element_type)) = array_root {
         fields.path.push(StructuralPathSegment::AllElements);
         fields.check_field(element, element_type, &[])
     } else {
@@ -504,5 +572,46 @@ impl FieldDomains<'_> {
                 .then_some(())?;
         }
         Some(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reference_result_multiplicity_matches;
+    use language_core::ReferenceAccess;
+    use terminal_psi::{StructuralAccess, StructuralMultiplicity};
+
+    #[test]
+    fn reference_result_multiplicity_matches_declared_access_only() {
+        assert!(reference_result_multiplicity_matches(
+            ReferenceAccess::Mutable,
+            StructuralAccess::MutableBorrow,
+            StructuralMultiplicity::Affine,
+            StructuralMultiplicity::Affine,
+        ));
+        assert!(reference_result_multiplicity_matches(
+            ReferenceAccess::Shared,
+            StructuralAccess::SharedBorrow,
+            StructuralMultiplicity::Unrestricted,
+            StructuralMultiplicity::Unrestricted,
+        ));
+        assert!(!reference_result_multiplicity_matches(
+            ReferenceAccess::Mutable,
+            StructuralAccess::MutableBorrow,
+            StructuralMultiplicity::Unrestricted,
+            StructuralMultiplicity::Unrestricted,
+        ));
+        assert!(!reference_result_multiplicity_matches(
+            ReferenceAccess::Shared,
+            StructuralAccess::MutableBorrow,
+            StructuralMultiplicity::Affine,
+            StructuralMultiplicity::Affine,
+        ));
+        assert!(!reference_result_multiplicity_matches(
+            ReferenceAccess::Mutable,
+            StructuralAccess::MutableBorrow,
+            StructuralMultiplicity::Affine,
+            StructuralMultiplicity::Linear,
+        ));
     }
 }
