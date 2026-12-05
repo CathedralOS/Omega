@@ -153,6 +153,5 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **SAMPLE-SECTOR-UNCLAIMED.** Remaining groups from the 35 unclaimed sample failures measured on main `05edb0d8fa0` on 2026-12-04 with `mbx xtask sample-gate --source-only --out /tmp/source.json` over all 1,908 samples (38 minutes on omega-linux; 130 fail, and every failure not listed here belongs to a claimed sector item). Recount with `mbx xtask sample-gate --summarize`. When you take a bullet, move it into its own sector item.
   - 1 sample under `samples/programs/scientific/`: "the evaluated call operand is not a runtime callable". Program: laboratory_protocol.
-  - `samples/programs/scientific/dimensional_stack_audit` has one diagnostic in this inventory. List it with the summarize command above.
 
 - **SAMPLE-RIGID-POINT-REGISTRATION.** Carry the computed field length through the open `@Matrix<Extent, Extent>` argument of `diagonal` in `samples/programs/scientific/rigid_point_registration`. The package source check stops at that signature. Prove the diagonal index is within the field and qualify all 38 frozen fixtures on native Linux and Psi. The independent invalid coordinate control must refuse the unchecked index into 48 elements.
