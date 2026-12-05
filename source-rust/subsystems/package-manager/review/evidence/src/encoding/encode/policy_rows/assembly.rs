@@ -187,13 +187,7 @@ pub(super) fn project(
                 | PackageReviewCallableSupply::ExternalRealization
         );
         let audit = callable.supply == PackageReviewCallableSupply::ExternalRealization;
-        let with_members = *schema_version >= crate::encoding::BASELINE_WITH_REACH_MEMBERS
-            && !callable.service_reach_dependency.members.is_empty();
-        let schema = if with_members {
-            crate::encoding::BASELINE_WITH_REACH_MEMBERS
-        } else {
-            crate::encoding::BASELINE_WITHOUT_STRUCTURAL_PARAMETERS
-        };
+        let schema = callable.minimum_reach_schema().min(*schema_version);
         builder.push_versioned(
             (PackagePolicyRowKind::Callable, schema),
             initial,
@@ -202,7 +196,7 @@ pub(super) fn project(
                 encode_nominal(encoder, &callable.identity)?;
                 values::identity::encode_target_context(encoder, &callable.target_context)
             },
-            |encoder| callable_policy::encode_callable(encoder, callable, with_members),
+            |encoder| callable_policy::encode_callable(encoder, callable, schema),
         )?;
     }
     let PackagePolicyBoundaryApplications {

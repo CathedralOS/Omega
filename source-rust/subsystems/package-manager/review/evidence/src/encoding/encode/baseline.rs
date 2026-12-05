@@ -61,11 +61,7 @@ pub(in crate::encoding) fn policy(
         public_api::public_api(encoder, &value.public_api, value.schema_version)
     })?;
     encoder.field("callables", |encoder| {
-        callable_policy::policy(
-            encoder,
-            &value.callables,
-            value.schema_version >= crate::encoding::BASELINE_WITH_REACH_MEMBERS,
-        )
+        callable_policy::policy(encoder, &value.callables, value.schema_version)
     })?;
     encoder.field_by(
         "selected_providers",

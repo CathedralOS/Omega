@@ -138,16 +138,19 @@ fn validate(callable: &PackagePolicyCallable) -> Result<(), &'static str> {
     service_set(&dependency.concrete)?;
     ordered(&dependency.parameters)?;
     for ordinal in &dependency.parameters {
-        if !matches!(
-            callable
-                .type_parameters
-                .get(*ordinal as usize)
-                .map(|parameter| &parameter.kind),
+        match callable
+            .type_parameters
+            .get(*ordinal as usize)
+            .map(|parameter| &parameter.kind)
+        {
             Some(PackagePolicyTypeParameterKind::Machine(
-                PackagePolicyMachineParameterContract::Nominal { .. }
-            ))
-        ) {
-            return Err("callable service dependency does not select a named machine binder");
+                PackagePolicyMachineParameterContract::Nominal { .. },
+            )) => {}
+            Some(PackagePolicyTypeParameterKind::Machine(
+                PackagePolicyMachineParameterContract::Structural(signature),
+            )) if signature.type_parameters.is_empty()
+                && signature.lifetime_parameter_count == 0 => {}
+            _ => return Err("callable service dependency needs an exact callable binder"),
         }
     }
     ordered(&dependency.members)?;

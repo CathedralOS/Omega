@@ -1067,6 +1067,74 @@ fn checked_callable(
 }
 
 #[test]
+fn direct_structural_callback_reach_preserves_the_selected_parameter() {
+    let mut baseline = policy(Some(vec![1, 3]));
+    let mut callable = checked_callable("main.omg::apply", Vec::new());
+    let signature = PackagePolicyMachineParameterSignature {
+        lifetime_parameter_count: 0,
+        type_parameters: vec![],
+        conformance_bounds: vec![],
+        parameters: vec![],
+        return_type: None,
+        contracts: vec![],
+        published_crash: None,
+        service_reach: None,
+        service_reach_is_installation_bound: false,
+        synchronous_invocations: vec![],
+        suspends: false,
+        blocks: false,
+        termination: PackagePolicyTermination::Terminates { premises: vec![] },
+    };
+    callable.type_parameters = vec![
+        PackagePolicyTypeParameter {
+            kind: PackagePolicyTypeParameterKind::Machine(
+                PackagePolicyMachineParameterContract::Structural(signature)
+            ),
+            bounds: PackageReviewDataProperties {
+                multiplicity: Default::default()
+            },
+        };
+        2
+    ];
+    callable.service_reach_dependency.parameters = vec![0];
+    baseline.callables.callables.push(callable);
+    assert_eq!(recover(&baseline), Ok(baseline.clone()));
+    let component = baseline.callables.canonical_bytes().unwrap();
+    assert_eq!(
+        PackagePolicyCallables::recover_canonical(&component, Default::default()).unwrap(),
+        baseline.callables
+    );
+    let mut stale = component.clone();
+    let header = crate::encoding::CALLABLE_POLICY_MAGIC.len();
+    stale[header..header + 2]
+        .copy_from_slice(&crate::encoding::CALLABLE_POLICY_WITH_REACH_MEMBERS.to_le_bytes());
+    assert!(PackagePolicyCallables::recover_canonical(&stale, Default::default()).is_err());
+    let mut other = baseline.clone();
+    other.callables.callables[0]
+        .service_reach_dependency
+        .parameters = vec![1];
+    assert_ne!(
+        baseline
+            .canonical_rows_with_limits(Default::default())
+            .unwrap()
+            .0,
+        other
+            .canonical_rows_with_limits(Default::default())
+            .unwrap()
+            .0
+    );
+    other.schema_version = crate::encoding::BASELINE_WITH_REACH_MEMBERS;
+    assert!(other.canonical_bytes().is_err());
+    assert!(
+        other
+            .canonical_rows_with_limits(Default::default())
+            .is_err()
+    );
+    baseline.callables.callables[0].type_parameters[0].kind = PackagePolicyTypeParameterKind::Type;
+    assert!(baseline.validate_canonical_structure().is_err());
+}
+
+#[test]
 fn generic_service_reach_keeps_the_binder_and_applied_member() {
     let mut baseline = policy(Some(vec![1, 3]));
     let mut callable = checked_callable("main.omg::invoke", Vec::new());
