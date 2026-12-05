@@ -385,7 +385,17 @@ pub(super) fn finish_reading_into<'source>(
             refusal.with_source_span(span)
         })?;
     finish_storage(diagnostic, &mut elaboration, further, parallel_machines).map_err(
-        |refusal| references::results::moved_use_behind(&elaboration, &refusal).unwrap_or(refusal),
+        |refusal| {
+            let refusal =
+                references::results::moved_use_behind(&elaboration, &refusal).unwrap_or(refusal);
+            let span = refusal.source_span.or_else(|| {
+                program
+                    .machine_context(refusal.site.in_machine()?.0)
+                    .map(|row| &row.names)
+                    .and_then(|names| names.declared)
+            });
+            refusal.with_source_span(span)
+        },
     )?;
     elaboration.generic_storage = program.generic_storage_bindings(diagnostic)?;
     program.publish_opaque_carriers(
