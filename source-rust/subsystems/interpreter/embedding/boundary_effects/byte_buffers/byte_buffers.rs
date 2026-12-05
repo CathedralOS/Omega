@@ -354,12 +354,12 @@ impl BoundaryArguments {
 impl TerminalExecution<'_> {
     pub(crate) fn resolve_boundary_arguments(
         &self,
-        parameters: &[StructuralParameterDeclaration],
+        boundary: &terminal_psi::BoundaryMachineDeclaration,
         arguments: &[StructuralArgument],
         storage_arguments: &[usize],
-        normal_qualifications: &[terminal_psi::StructuralDomainRequirement],
         original: bool,
     ) -> Result<BoundaryArguments, TerminalInterpretError> {
+        let parameters = &boundary.structural_parameters;
         if parameters.len() != arguments.len() {
             return Err(malformed());
         }
@@ -438,13 +438,12 @@ impl TerminalExecution<'_> {
                     .storage_inputs
                     .capture_fields(
                         self,
-                        parameter,
+                        boundary,
                         argument,
                         &resolved.values[argument_index],
                         resolved.element_views[argument_index].as_ref(),
                         resolved.aggregate_backings[argument_index].as_ref(),
                         argument_index,
-                        normal_qualifications,
                     )
                     .map_err(|error| error.in_argument_preparation("capture host storage cells"))?;
             }

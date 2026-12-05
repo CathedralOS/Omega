@@ -290,14 +290,17 @@ impl BoundaryStorageInputs {
     pub(crate) fn capture_fields(
         &mut self,
         execution: &TerminalExecution,
-        parameter: &StructuralParameterDeclaration,
+        boundary: &terminal_psi::BoundaryMachineDeclaration,
         argument: &StructuralArgument,
         referent: &TerminalStructuralValue,
         array_loan: Option<&crate::storage::element_views::ElementView>,
         aggregate: Option<&crate::storage::reference::AggregateBacking>,
         argument_index: usize,
-        normal_guarantees: &[terminal_psi::StructuralDomainRequirement],
     ) -> Result<(), TerminalInterpretError> {
+        let parameter = boundary
+            .structural_parameters
+            .get(argument_index)
+            .ok_or(malformed())?;
         if parameter.access == terminal_psi::StructuralAccess::Owned {
             if argument.access != parameter.access
                 || parameter.structural_type != referent.structural_type
@@ -344,15 +347,12 @@ impl BoundaryStorageInputs {
         {
             return Err(malformed());
         }
-        let promised = normal_guarantees
-            .iter()
-            .filter(|guarantee| guarantee.argument_index as usize == argument_index)
-            .map(|guarantee| terminal_psi::StructuralPathQualification {
-                path: guarantee.path.clone(),
-                domain: guarantee.domain,
-            })
-            .collect::<Vec<_>>();
-        let normal_qualifications = execution.capture_normal_qualifications(referent, &promised)?;
+        let normal_qualifications = execution.capture_normal_qualifications(
+            referent,
+            parameter,
+            boundary,
+            argument_index,
+        )?;
         if parameter.access == terminal_psi::StructuralAccess::MutableBorrow {
             if !execution.normal_qualifications_cover(
                 referent,
