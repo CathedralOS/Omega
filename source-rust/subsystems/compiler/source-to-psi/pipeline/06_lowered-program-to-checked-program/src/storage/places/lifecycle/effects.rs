@@ -222,36 +222,45 @@ impl<'a> Storage<'a> {
             .log
             .iter()
             .filter(|row| row.operation == operation.id)
-            .map(|row| {
+            .filter_map(|row| {
+                if matches!(
+                    row.stored,
+                    Stored::MayChange(MutationSource::RetainedMutableLoan)
+                ) {
+                    // Reaching-value invalidation when a retained mutable loan
+                    // ends is authorized by that loan itself, not a conflicting
+                    // external write to the borrowed backing.
+                    return None;
+                }
                 if matches!(row.stored, Stored::MayChange(MutationSource::SharedAtomic)) {
-                    return StorageEffect::CallWrite {
+                    return Some(StorageEffect::CallWrite {
                         place: row.destination.clone(),
                         backing: row.backing.clone(),
                         access: CallWriteAccess::SharedAtomic,
-                    };
+                    });
                 }
                 if matches!(
                     row.stored,
                     Stored::MayChange(MutationSource::NativeAddress(_))
                 ) {
-                    return StorageEffect::NativeWrite(
+                    return Some(StorageEffect::NativeWrite(
                         row.destination.clone(),
                         row.backing.clone(),
-                    );
+                    ));
                 }
                 if payloads.iter().any(|(access, payload)| {
                     *access != StructuralAccess::SharedBorrow
                         && row.destination.root == payload.root
                         && row.destination.segments.starts_with(&payload.segments)
                 }) {
-                    StorageEffect::Payload(row.destination.clone())
+                    Some(StorageEffect::Payload(row.destination.clone()))
                 } else if is_call
                     && matches!(
                         row.stored,
                         Stored::Established | Stored::IdentityTransfer(_)
                     )
                 {
-                    StorageEffect::CallWrite {
+                    Some(StorageEffect::CallWrite {
                         place: row.destination.clone(),
                         backing: row.backing.clone(),
                         access: if may_upgrade
@@ -265,9 +274,9 @@ impl<'a> Storage<'a> {
                         } else {
                             CallWriteAccess::Ordinary
                         },
-                    }
+                    })
                 } else {
-                    StorageEffect::Storage(row.destination.clone())
+                    Some(StorageEffect::Storage(row.destination.clone()))
                 }
             })
             .collect();
