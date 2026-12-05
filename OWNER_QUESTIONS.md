@@ -65,12 +65,4 @@ it instantiates. A reviewer verifies those citations before the framing.
 
 ## Open questions
 
-<a id="issued-membership-after-field-write"></a>
-
-### 1. Which field writes preserve a membership granted by an issuer?
-
-A driver receives a buffer from a provider and lends it to a foreign reader. After completion the driver owns the same buffer and needs to write its next value. The [issuance rule](wiki/spec/resources/authority.md#external-roots-and-issuance) requires a provider grant for fresh content. The [access policy](wiki/spec/resources/access.md#plans-and-admitted-supply) says that `IssuedBy` adds no writer restriction. The [domain rule](wiki/spec/language/domains.md#carrier-exact-membership) says mutation invalidates subject-bound facts “unless preserved or re-proved.” It leaves open which part of an issued value the issuer’s endorsement covers when the value’s declared predicates and content stay true.
-
-The [released buffer](samples/spec/build/foreign_retained_shared_borrow/controls/released_write/main.omg) has a constant declared quantity of one. Writing 91 into its value field changes neither that quantity nor the identity of the buffer. The checker still requires the writer to be an issuer. The same rule currently protects a [stamped ticket](source-rust/subsystems/compiler/source-to-psi/pipeline/06_lowered-program-to-checked-program/src/tests/domains/routed_domain_writes.rs) whose amount is changed after stamping. Its marker has no predicate that mentions the amount. Moving the buffer assignment into a separately authorized update machine already type-checks after completion and rejects a call while the reader holds the loan. The open case is a direct write by an ordinary holder.
-
-I recommend adding this sentence to the domain rule. “An issuer endorses the complete value at the qualified place. A write beneath that place requires an authorized establishment route to retain the endorsement.” This preserves the stamped-ticket guarantee. A driver can place the issued qualification on a separate field beside its writable payload. The alternative is to bind provenance to the identity of the live claim and require only the declared predicates and content to survive a write. The driver could then keep the whole-buffer qualification, but changing the amount of the predicate-free ticket would also preserve its stamp. Either rule must still reject an overlapping write while the foreign reader holds its loan.
+None currently recorded.
