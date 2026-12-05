@@ -20,7 +20,6 @@ use crate::{
 };
 use register_model::RegisterOperandAccess::{Use, UseDef};
 use register_model::RegisterUnitId;
-use std::collections::HashMap;
 use std::fmt;
 use std::ops::{Index, IndexMut};
 use std::sync::{Arc, OnceLock};
@@ -93,6 +92,22 @@ impl SparseBitSet {
         self.test(register.0)
     }
 
+    /// Return the stored word and the number of present bits preceding this register.
+    /// Adjacent words are directly addressable even when their first ID is large.
+    #[inline]
+    fn word_and_rank(&self, register: VirtualRegisterId) -> Option<(usize, usize)> {
+        let word = register.0 >> 6;
+        let distance = word.checked_sub(self.0.first()?.0)? as usize;
+        let index = if self.0.get(distance).is_some_and(|&(id, _)| id == word) {
+            distance
+        } else {
+            self.0.binary_search_by_key(&word, |&(id, _)| id).ok()?
+        };
+        let bits = self.0[index].1;
+        let mask = 1u64 << (register.0 & 63);
+        (bits & mask != 0).then(|| (index, (bits & (mask - 1)).count_ones() as usize))
+    }
+
     #[inline]
     fn max_word_count(&self) -> usize {
         self.0.last().map_or(0, |&(w, _)| w as usize + 1)
@@ -152,6 +167,47 @@ impl RegisterSpan {
     }
 }
 
+struct RegisterSpans {
+    word_starts: Vec<usize>,
+    by_rank: Vec<Option<RegisterSpan>>,
+}
+
+impl RegisterSpans {
+    fn get(&self, word: usize, rank: usize) -> Option<RegisterSpan> {
+        self.by_rank[self.word_starts[word] + rank]
+    }
+
+    fn new(registers: &SparseBitSet, instructions: &[SelectedInstruction]) -> Self {
+        let mut count = 0;
+        let word_starts = registers
+            .words()
+            .iter()
+            .map(|&(_, bits)| {
+                let start = count;
+                count += bits.count_ones() as usize;
+                start
+            })
+            .collect();
+        let mut index = Self {
+            word_starts,
+            by_rank: vec![None; count],
+        };
+        for (position, instruction) in instructions.iter().enumerate() {
+            for operand in &instruction.operands {
+                let (word, rank) = registers
+                    .word_and_rank(operand.virtual_register)
+                    .expect("the block lookup includes every body operand");
+                let slot = &mut index.by_rank[index.word_starts[word] + rank];
+                match slot {
+                    Some(span) => span.include(position),
+                    None => *slot = Some(RegisterSpan::at(position)),
+                }
+            }
+        }
+        index
+    }
+}
+
 struct BlockLookup {
     fixed_definition_bits: SparseBitSet,
     materialize_definition_bits: SparseBitSet,
@@ -175,7 +231,7 @@ struct BlockLookup {
     upward_virtual_uses_bits: SparseBitSet,
     virtual_kills_bits: SparseBitSet,
     has_constraint_operands: bool,
-    register_instruction_spans: OnceLock<HashMap<VirtualRegisterId, RegisterSpan>>,
+    register_instruction_spans: OnceLock<RegisterSpans>,
     copy_affinities: Vec<CopyAffinity>,
     has_malformed_copy: bool,
 }
@@ -741,27 +797,18 @@ impl SelectedBlocks {
             return None;
         }
         let lookup = entry.lookup();
-        if !lookup.referenced_register_bits.test_register(register) {
-            return None;
-        }
         if instructions.len() < 64 {
-            return Some((0, instructions.len() - 1, true));
+            return lookup
+                .referenced_register_bits
+                .test_register(register)
+                .then(|| (0, instructions.len() - 1, true));
         }
-        // Recovery queries exact spans by register. Ordinary block lookups
-        // and blocks with no matching operand need only the membership bits.
-        let spans = lookup.register_instruction_spans.get_or_init(|| {
-            let mut spans = HashMap::new();
-            for (index, instruction) in instructions.iter().enumerate() {
-                for operand in &instruction.operands {
-                    spans
-                        .entry(operand.virtual_register)
-                        .and_modify(|span: &mut RegisterSpan| span.include(index))
-                        .or_insert_with(|| RegisterSpan::at(index));
-                }
-            }
-            spans
-        });
-        let span = spans.get(&register)?;
+        let registers = &lookup.referenced_register_bits;
+        let (word, rank) = registers.word_and_rank(register)?;
+        let spans = lookup
+            .register_instruction_spans
+            .get_or_init(|| RegisterSpans::new(registers, instructions));
+        let span = spans.get(word, rank)?;
         Some((span.first, span.last, span.has_interior))
     }
 
@@ -1048,6 +1095,33 @@ mod span_tests {
             blocks.block_register_instruction_span_detail(0, register),
             Some((2, 63, false))
         );
+        let mut sparse = blocks.clone();
+        let mut terminator_only = sparse[0].instructions[0].operands[0];
+        terminator_only.virtual_register = VirtualRegisterId(4096);
+        crate::terminator_instruction_mut(&mut sparse[0].terminator)
+            .operands
+            .push(terminator_only);
+        for (position, register) in [(5, 128), (6, 191), (7, 128)] {
+            sparse[0].instructions[position].operands[0].virtual_register =
+                VirtualRegisterId(register);
+        }
+        for (register, expected) in [
+            (128, Some((5, 7, false))),
+            (191, Some((6, 6, false))),
+            (190, None),
+            (4096, None),
+        ] {
+            assert_eq!(
+                sparse.block_register_instruction_span_detail(0, VirtualRegisterId(register)),
+                expected
+            );
+        }
+        let index = sparse.0[0]
+            .lookup()
+            .register_instruction_spans
+            .get()
+            .unwrap();
+        assert_eq!(index.by_rank.len(), 5);
         let mut edited = blocks.clone();
         edited[0].instructions[10].operands[1].virtual_register = register;
         assert_eq!(
