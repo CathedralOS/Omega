@@ -415,7 +415,13 @@ impl<'a> Lowering<'a> {
         let block = self.block(source);
         let site = ExecutionSite::Block(self.current()?);
         let path = self.storage_path(&steps[..=position], site, source)?;
-        let memberships = self.memberships(referent, Qualification::NONE)?;
+        // The reference is stored in the preceding field, payload or element.
+        // Its declared domains apply to the referent we pass across the edge.
+        let qualification = match steps[position - 1] {
+            Step::Index { owner, .. } => self.array_element(owner)?.1,
+            field => self.declared(field)?.value_type.qualification(),
+        };
+        let memberships = self.memberships(referent, qualification)?;
         let (captured, mut exact) = self.forward_borrow(
             block,
             StructuralArgument {
