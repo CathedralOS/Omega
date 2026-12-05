@@ -6,13 +6,13 @@ use crate::lock::{PackageLock, PackageLockError, PackageLockRecoveryLimits};
 pub struct ReviewedHostPackages(PackageLock);
 
 impl ReviewedHostPackages {
-    pub fn open(path: &std::path::Path, expected_sha256: &str) -> Result<Self, String> {
+    pub fn open(path: &std::path::Path, expected_blake3: &str) -> Result<Self, String> {
         use std::io::Read;
         if !path.is_absolute() {
             return Err("the host package lock path must be absolute".into());
         }
-        let expected = crate::hex_digest(&expected_sha256.to_ascii_lowercase())
-            .ok_or("the host package lock pin must be a 64-digit SHA-256 digest")?;
+        let expected = crate::hex_digest(&expected_blake3.to_ascii_lowercase())
+            .ok_or("the host package lock pin must be a 64-digit hexadecimal BLAKE3 digest")?;
         let limits = PackageLockRecoveryLimits::default();
         let file = std::fs::File::open(path)
             .map_err(|e| format!("cannot open host package lock {}: {e}", path.display()))?;
@@ -24,7 +24,7 @@ impl ReviewedHostPackages {
             return Err(PackageLockError::ByteLimitExceeded.to_string());
         }
         if crate::digest_encoder::content_identity(&bytes) != expected {
-            return Err("host package lock differs from its approved SHA-256 digest".into());
+            return Err("host package lock differs from its approved BLAKE3 digest".into());
         }
         let text =
             std::str::from_utf8(&bytes).map_err(|e| format!("host package lock text: {e}"))?;
