@@ -97,57 +97,14 @@ impl<'a> Prover<'a> {
         }
     }
 
-    /// A bound on a term with no value of its own from a fact that it equals
-    /// a literal: `7 == items[i]` bounds `items[i]` by 7 both ways. A read
-    /// of a shared input's cell that no operation captures has only such
-    /// facts.
-    pub(in crate::proofs::prove) fn literal_equality_bound(
-        &mut self,
-        term: &ScalarTerm,
-        direction: Direction,
-    ) -> Option<Bound> {
-        let (index, literal, term_first) =
-            self.facts.iter().enumerate().find_map(|(index, fact)| {
-                let Proposition::Equal(left, right) = fact.proposition() else {
-                    return None;
-                };
-                let (literal, term_first) = if left == term {
-                    (right, true)
-                } else if right == term {
-                    (left, false)
-                } else {
-                    return None;
-                };
-                if !matches!(literal, semantic_vocabulary::scalar_integer_literal!()) {
-                    return None;
-                }
-                Some((index, BoundLiteral::from_scalar(literal)?, term_first))
-            })?;
-        let equality = self.facts[index].proof(&self.facts);
-        // `term <= literal` reads the equality as written when `term` comes
-        // first; the lower bound reads it the other way round.
-        let proof = if term_first == matches!(direction, Direction::Upper) {
-            weaken(equality)
-        } else {
-            flip(equality).and_then(weaken)
-        }
-        .ok()?;
-        Some(Bound { literal, proof })
-    }
-
-    /// A fact that orders a storage read with no value of its own, such as
-    /// an element of a lent slice no operation reads, against a closed
-    /// endpoint: `5 < items[0]` bounds `items[0]` from below as a value's
-    /// fact would bound that value.
+    /// An order fact can bound an expression directly, including a definition
+    /// unfolded into a caller's contract. Use its tightest closed endpoint.
     pub(in crate::proofs::prove) fn literal_order_bound(
         &mut self,
         term: &ScalarTerm,
         integer: IntegerType,
         direction: Direction,
     ) -> Option<Bound> {
-        if !matches!(term, ScalarTerm::StructuralRead { .. }) {
-            return None;
-        }
         let mut best: Option<Bound> = None;
         for index in 0..self.facts.len() {
             let current = best.as_ref().map(|bound| &bound.literal);

@@ -1029,7 +1029,6 @@ impl<'a> Prover<'a> {
                 let multiple = (!self.floor_only())
                     .then(|| self.multiple_remainder_bound(term, None, direction))
                     .flatten()
-                    .or_else(|| self.literal_equality_bound(term, direction))
                     .or_else(|| self.literal_order_bound(term, integer, direction));
                 let best_extra = match (definition, multiple) {
                     (Some(left), Some(right)) => Some(direction.tighter(integer, left, right)),
