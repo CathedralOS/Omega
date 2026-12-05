@@ -115,7 +115,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **SAMPLE-SECTOR-GENERIC-DATA.** A session claimed this sector (quotient/opaque generic data) on 2026-12-04. Remaining:
   - A generic quotient of data with storage is refused ("type generic quotient of data with storage"). Its laws need a generic implementation such as `Related<T [copy]> satisfies Equivalence<Carrier<T>, related<T>>`, which `generic_conformance_witnesses` refuses on its own ("static implementation family needs its general binder or region proof"): `can_check_implementation_parameter` admits neither a binder with a property bound nor a trait's relation parameter. After that, the law rows need a nested type selection for `Identity::<Carrier<T>>` and each closed application must find its owning conformance row.
-  - `Identity` over a record literal is refused ("Identity operand has no term at its written carrier").
 
 - **SAMPLE-SECTOR-PROPOSITIONS.** 6 failing samples. A session claimed this sector (propositions / dynamic selection) on 2026-12-04.
   - 3 samples: "not supported yet: contract dynamic selection used as a static structural subject". Families: `partitioned_match_records` 1, `partitioned_scan_output` 1, `reborrowed_partition_output` 1.
