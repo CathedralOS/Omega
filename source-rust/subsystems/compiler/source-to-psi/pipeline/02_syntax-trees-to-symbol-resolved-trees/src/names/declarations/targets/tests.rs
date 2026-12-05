@@ -524,10 +524,10 @@ struct ResolvedCall {
 
 #[test]
 fn typed_const_record_members_keep_the_declared_schema_requirement() {
-    for schema in ["Step", "Child"] {
+    for schema in ["Step", "Child", "LocalStep"] {
         for body in ["Selected::apply()", "Selected::apply();"] {
             let text = format!(
-                "trait Step {{ machine apply(); }} trait Child: Step {{}} trait Other {{ machine apply(); }} machine relay<const Selected: {schema}>() {{ {body} }}"
+                "trait Step {{ machine apply(); }} trait Child: Step {{}} trait LocalStep = Step {{ machine apply reaches none; }} trait Other {{ machine apply(); }} machine relay<const Selected: {schema}>() {{ {body} }}"
             );
             let call = resolved_call(&text, "apply");
             assert_eq!(call.symbols_kind, SymbolKind::State);

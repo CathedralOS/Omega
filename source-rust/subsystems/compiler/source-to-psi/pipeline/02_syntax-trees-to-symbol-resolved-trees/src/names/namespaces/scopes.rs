@@ -1,4 +1,3 @@
-use crate::names::lookup::child_symbol_by_kinds;
 use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_resolved::data::{DataDefinition, DataMember, TypeParameter};
 use crate::source_resolved::lookup_indexes::ResolvedIndexes;
@@ -537,15 +536,10 @@ impl BinderRoles {
     }
 }
 
-/*
-    For every trait, the requirements it inherits through `requires` and
-    header parents, built once per assignment batch from declaration
-    identities. A trait's own requirements are its symbol children and need no
-    roster.
-*/
+/// A lexical call names a requirement declared by this trait or one of its parents.
 pub(in crate::names) struct TraitLexicalScopes {
     machine_traits: arena::HandleKeyMap<SymbolHandle, SymbolHandle>,
-    inherited: arena::HandleKeyMap<SymbolHandle, Vec<SymbolHandle>>,
+    requirements: arena::HandleKeyMap<SymbolHandle, Vec<SymbolHandle>>,
 }
 
 /*
@@ -602,24 +596,17 @@ impl record_storage::Record for RetainedDeclarationScopes {
 
 impl TraitLexicalScopes {
     pub(in crate::names) fn of(program: &SymbolResolvedTrees, symbols: &SymbolTable) -> Self {
-        let inherited = program
+        let requirements = program
             .traits
             .iter()
             .map(|trait_definition| {
-                let mut visited = vec![trait_definition.symbol];
                 let mut requirements = Vec::new();
-                for parent in program
-                    .trait_requirements(trait_definition.requires)
-                    .iter()
-                    .chain(trait_definition.refines.iter())
-                {
-                    collect_trait_requirements(
-                        program,
-                        parent.symbol,
-                        &mut visited,
-                        &mut requirements,
-                    );
-                }
+                collect_trait_requirements(
+                    program,
+                    trait_definition,
+                    &mut Vec::new(),
+                    &mut requirements,
+                );
                 (trait_definition.symbol, requirements)
             })
             .collect();
@@ -644,7 +631,7 @@ impl TraitLexicalScopes {
             }
         }
         Self {
-            inherited,
+            requirements,
             machine_traits,
         }
     }
@@ -668,24 +655,22 @@ impl TraitLexicalScopes {
     pub(in crate::names) fn requirements_of(&self, owner: SymbolHandle) -> LexicalRequirements<'_> {
         LexicalRequirements {
             owner,
-            inherited: Some(&self.inherited),
+            requirements: Some(&self.requirements),
         }
     }
 }
 
 fn collect_trait_requirements(
     program: &SymbolResolvedTrees,
-    trait_symbol: SymbolHandle,
+    trait_definition: &crate::source_resolved::trait_definition::TraitDefinition,
     visited: &mut Vec<SymbolHandle>,
     requirements: &mut Vec<SymbolHandle>,
 ) {
+    let trait_symbol = trait_definition.symbol;
     if !trait_symbol.is_valid() || visited.contains(&trait_symbol) {
         return;
     }
     visited.push(trait_symbol);
-    let Some(trait_definition) = program.trait_definition(trait_symbol) else {
-        return;
-    };
     for requirement in program.trait_machine_signatures(trait_definition.machines) {
         if requirement.symbol.is_valid() && !requirements.contains(&requirement.symbol) {
             requirements.push(requirement.symbol);
@@ -699,7 +684,9 @@ fn collect_trait_requirements(
         .iter()
         .chain(trait_definition.refines.iter())
     {
-        collect_trait_requirements(program, parent.symbol, visited, requirements);
+        if let Some(parent) = program.trait_definition(parent.symbol) {
+            collect_trait_requirements(program, parent, visited, requirements);
+        }
     }
 }
 
@@ -719,15 +706,15 @@ fn collect_trait_requirements(
 pub(in crate::names) struct LexicalRequirements<'program> {
     /* The trait whose own requirements are visible; invalid outside a trait. */
     owner: SymbolHandle,
-    /* The source declarations inherited by each trait in this assignment batch. */
-    inherited: Option<&'program arena::HandleKeyMap<SymbolHandle, Vec<SymbolHandle>>>,
+    /* The callable requirements visible through each trait. */
+    requirements: Option<&'program arena::HandleKeyMap<SymbolHandle, Vec<SymbolHandle>>>,
 }
 
 impl LexicalRequirements<'_> {
     pub(in crate::names) fn none() -> Self {
         Self {
             owner: SymbolHandle::invalid(),
-            inherited: None,
+            requirements: None,
         }
     }
 
@@ -750,21 +737,41 @@ impl LexicalRequirements<'_> {
         if !owner.is_valid() {
             return SymbolHandle::invalid();
         }
-        let own = child_symbol_by_kinds(symbols, owner, &[symbols::SymbolKind::State], name);
-        if own.is_valid() {
-            return own;
+        let Some(requirements) = self.requirements.and_then(|scopes| scopes.get(&owner)) else {
+            let direct = symbols
+                .child_handles(owner)
+                .into_iter()
+                .flatten()
+                .filter(|&member| {
+                    symbols.get(member).kind == symbols::SymbolKind::State
+                        && symbols.name(member) == name
+                        && symbols.symbol_source_is_selected(member)
+                });
+            return unique_requirement(direct);
+        };
+        // A targeted refinement clause has its own symbol for checking its
+        // text. Only the base requirement it narrows can be called.
+        let matching = requirements.iter().copied().filter(|&member| {
+            symbols.name(member) == name && symbols.symbol_source_is_selected(member)
+        });
+        let mut own = matching
+            .clone()
+            .filter(|&member| symbols.get(member).parent == owner);
+        if let Some(member) = own.next() {
+            return if own.next().is_none() {
+                member
+            } else {
+                SymbolHandle::invalid()
+            };
         }
-        let mut matching = self
-            .inherited
-            .and_then(|scopes| scopes.get(&owner))
-            .into_iter()
-            .flatten()
-            .copied()
-            .filter(|requirement| symbols.name(*requirement) == name);
-        match (matching.next(), matching.next()) {
-            (Some(selected), None) => selected,
-            _ => SymbolHandle::invalid(),
-        }
+        unique_requirement(matching)
+    }
+}
+
+fn unique_requirement(mut matching: impl Iterator<Item = SymbolHandle>) -> SymbolHandle {
+    match (matching.next(), matching.next()) {
+        (Some(selected), None) => selected,
+        _ => SymbolHandle::invalid(),
     }
 }
 
