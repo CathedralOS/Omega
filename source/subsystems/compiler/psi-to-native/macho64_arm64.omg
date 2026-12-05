@@ -521,7 +521,7 @@ machine expand_16_4way_m(wb: @mutable Sha256W4) {
     expand_16_4way_hi(wb);
 }
 
-machine rounds_16_4way_m(st: @mutable Sha256State4, wb: @Sha256W4, kc: @Sha256K16) {
+machine rounds_4_4way_0(st: @mutable Sha256State4, wb: @Sha256W4, kc: @Sha256K16) {
     mutable va: [u32; 4]; mutable vb: [u32; 4];
     mutable vc: [u32; 4]; mutable vd: [u32; 4];
     mutable ve: [u32; 4]; mutable vf: [u32; 4];
@@ -590,7 +590,37 @@ machine rounds_16_4way_m(st: @mutable Sha256State4, wb: @Sha256W4, kc: @Sha256K1
         vpsrld t0, vb, 13; vpslld t1, vb, 19; vpor_u32x4 t3, t0, t1;
         vpxor_u32x4 t1, t2, t3; vpsrld t0, vb, 22; vpslld t2, vb, 10; vpor_u32x4 t3, t0, t2; vpxor_u32x4 t3, t1, t3;
         vpand_u32x4 t0, vb, vc; vpor_u32x4 t1, vb, vc; vpand_u32x4 t2, vd, t1; vpor_u32x4 t1, t0, t2;
-        vpaddd t0, t3, t1; vpaddd va, t4, t0;
+        vpaddd t0, t3, t1; vpaddd va, t4, t0
+    }
+
+    st.sa[0] = va[0]; st.sa[1] = va[1]; st.sa[2] = va[2]; st.sa[3] = va[3];
+    st.sb[0] = vb[0]; st.sb[1] = vb[1]; st.sb[2] = vb[2]; st.sb[3] = vb[3];
+    st.sc[0] = vc[0]; st.sc[1] = vc[1]; st.sc[2] = vc[2]; st.sc[3] = vc[3];
+    st.sd[0] = vd[0]; st.sd[1] = vd[1]; st.sd[2] = vd[2]; st.sd[3] = vd[3];
+    st.se[0] = ve[0]; st.se[1] = ve[1]; st.se[2] = ve[2]; st.se[3] = ve[3];
+    st.sf[0] = vf[0]; st.sf[1] = vf[1]; st.sf[2] = vf[2]; st.sf[3] = vf[3];
+    st.sg[0] = vg[0]; st.sg[1] = vg[1]; st.sg[2] = vg[2]; st.sg[3] = vg[3];
+    st.sh[0] = vh[0]; st.sh[1] = vh[1]; st.sh[2] = vh[2]; st.sh[3] = vh[3];
+}
+
+machine rounds_4_4way_1(st: @mutable Sha256State4, wb: @Sha256W4, kc: @Sha256K16) {
+    mutable va: [u32; 4]; mutable vb: [u32; 4];
+    mutable vc: [u32; 4]; mutable vd: [u32; 4];
+    mutable ve: [u32; 4]; mutable vf: [u32; 4];
+    mutable vg: [u32; 4]; mutable vh: [u32; 4];
+    mutable t0: [u32; 4]; mutable t1: [u32; 4];
+    mutable t2: [u32; 4]; mutable t3: [u32; 4];
+    mutable t4: [u32; 4];
+
+    asm {
+        vpor_u32x4 va, st.sa, st.sa;
+        vpor_u32x4 vb, st.sb, st.sb;
+        vpor_u32x4 vc, st.sc, st.sc;
+        vpor_u32x4 vd, st.sd, st.sd;
+        vpor_u32x4 ve, st.se, st.se;
+        vpor_u32x4 vf, st.sf, st.sf;
+        vpor_u32x4 vg, st.sg, st.sg;
+        vpor_u32x4 vh, st.sh, st.sh;
 
         // Round 4
         vpsrld t0, ve, 6;  vpslld t1, ve, 26; vpor_u32x4 t2, t0, t1;
@@ -642,7 +672,37 @@ machine rounds_16_4way_m(st: @mutable Sha256State4, wb: @Sha256W4, kc: @Sha256K1
         vpsrld t0, vb, 13; vpslld t1, vb, 19; vpor_u32x4 t3, t0, t1;
         vpxor_u32x4 t1, t2, t3; vpsrld t0, vb, 22; vpslld t2, vb, 10; vpor_u32x4 t3, t0, t2; vpxor_u32x4 t3, t1, t3;
         vpand_u32x4 t0, vb, vc; vpor_u32x4 t1, vb, vc; vpand_u32x4 t2, vd, t1; vpor_u32x4 t1, t0, t2;
-        vpaddd t0, t3, t1; vpaddd va, t4, t0;
+        vpaddd t0, t3, t1; vpaddd va, t4, t0
+    }
+
+    st.sa[0] = va[0]; st.sa[1] = va[1]; st.sa[2] = va[2]; st.sa[3] = va[3];
+    st.sb[0] = vb[0]; st.sb[1] = vb[1]; st.sb[2] = vb[2]; st.sb[3] = vb[3];
+    st.sc[0] = vc[0]; st.sc[1] = vc[1]; st.sc[2] = vc[2]; st.sc[3] = vc[3];
+    st.sd[0] = vd[0]; st.sd[1] = vd[1]; st.sd[2] = vd[2]; st.sd[3] = vd[3];
+    st.se[0] = ve[0]; st.se[1] = ve[1]; st.se[2] = ve[2]; st.se[3] = ve[3];
+    st.sf[0] = vf[0]; st.sf[1] = vf[1]; st.sf[2] = vf[2]; st.sf[3] = vf[3];
+    st.sg[0] = vg[0]; st.sg[1] = vg[1]; st.sg[2] = vg[2]; st.sg[3] = vg[3];
+    st.sh[0] = vh[0]; st.sh[1] = vh[1]; st.sh[2] = vh[2]; st.sh[3] = vh[3];
+}
+
+machine rounds_4_4way_2(st: @mutable Sha256State4, wb: @Sha256W4, kc: @Sha256K16) {
+    mutable va: [u32; 4]; mutable vb: [u32; 4];
+    mutable vc: [u32; 4]; mutable vd: [u32; 4];
+    mutable ve: [u32; 4]; mutable vf: [u32; 4];
+    mutable vg: [u32; 4]; mutable vh: [u32; 4];
+    mutable t0: [u32; 4]; mutable t1: [u32; 4];
+    mutable t2: [u32; 4]; mutable t3: [u32; 4];
+    mutable t4: [u32; 4];
+
+    asm {
+        vpor_u32x4 va, st.sa, st.sa;
+        vpor_u32x4 vb, st.sb, st.sb;
+        vpor_u32x4 vc, st.sc, st.sc;
+        vpor_u32x4 vd, st.sd, st.sd;
+        vpor_u32x4 ve, st.se, st.se;
+        vpor_u32x4 vf, st.sf, st.sf;
+        vpor_u32x4 vg, st.sg, st.sg;
+        vpor_u32x4 vh, st.sh, st.sh;
 
         // Round 8
         vpsrld t0, ve, 6;  vpslld t1, ve, 26; vpor_u32x4 t2, t0, t1;
@@ -694,7 +754,37 @@ machine rounds_16_4way_m(st: @mutable Sha256State4, wb: @Sha256W4, kc: @Sha256K1
         vpsrld t0, vb, 13; vpslld t1, vb, 19; vpor_u32x4 t3, t0, t1;
         vpxor_u32x4 t1, t2, t3; vpsrld t0, vb, 22; vpslld t2, vb, 10; vpor_u32x4 t3, t0, t2; vpxor_u32x4 t3, t1, t3;
         vpand_u32x4 t0, vb, vc; vpor_u32x4 t1, vb, vc; vpand_u32x4 t2, vd, t1; vpor_u32x4 t1, t0, t2;
-        vpaddd t0, t3, t1; vpaddd va, t4, t0;
+        vpaddd t0, t3, t1; vpaddd va, t4, t0
+    }
+
+    st.sa[0] = va[0]; st.sa[1] = va[1]; st.sa[2] = va[2]; st.sa[3] = va[3];
+    st.sb[0] = vb[0]; st.sb[1] = vb[1]; st.sb[2] = vb[2]; st.sb[3] = vb[3];
+    st.sc[0] = vc[0]; st.sc[1] = vc[1]; st.sc[2] = vc[2]; st.sc[3] = vc[3];
+    st.sd[0] = vd[0]; st.sd[1] = vd[1]; st.sd[2] = vd[2]; st.sd[3] = vd[3];
+    st.se[0] = ve[0]; st.se[1] = ve[1]; st.se[2] = ve[2]; st.se[3] = ve[3];
+    st.sf[0] = vf[0]; st.sf[1] = vf[1]; st.sf[2] = vf[2]; st.sf[3] = vf[3];
+    st.sg[0] = vg[0]; st.sg[1] = vg[1]; st.sg[2] = vg[2]; st.sg[3] = vg[3];
+    st.sh[0] = vh[0]; st.sh[1] = vh[1]; st.sh[2] = vh[2]; st.sh[3] = vh[3];
+}
+
+machine rounds_4_4way_3(st: @mutable Sha256State4, wb: @Sha256W4, kc: @Sha256K16) {
+    mutable va: [u32; 4]; mutable vb: [u32; 4];
+    mutable vc: [u32; 4]; mutable vd: [u32; 4];
+    mutable ve: [u32; 4]; mutable vf: [u32; 4];
+    mutable vg: [u32; 4]; mutable vh: [u32; 4];
+    mutable t0: [u32; 4]; mutable t1: [u32; 4];
+    mutable t2: [u32; 4]; mutable t3: [u32; 4];
+    mutable t4: [u32; 4];
+
+    asm {
+        vpor_u32x4 va, st.sa, st.sa;
+        vpor_u32x4 vb, st.sb, st.sb;
+        vpor_u32x4 vc, st.sc, st.sc;
+        vpor_u32x4 vd, st.sd, st.sd;
+        vpor_u32x4 ve, st.se, st.se;
+        vpor_u32x4 vf, st.sf, st.sf;
+        vpor_u32x4 vg, st.sg, st.sg;
+        vpor_u32x4 vh, st.sh, st.sh;
 
         // Round 12
         vpsrld t0, ve, 6;  vpslld t1, ve, 26; vpor_u32x4 t2, t0, t1;
@@ -757,6 +847,13 @@ machine rounds_16_4way_m(st: @mutable Sha256State4, wb: @Sha256W4, kc: @Sha256K1
     st.sf[0] = vf[0]; st.sf[1] = vf[1]; st.sf[2] = vf[2]; st.sf[3] = vf[3];
     st.sg[0] = vg[0]; st.sg[1] = vg[1]; st.sg[2] = vg[2]; st.sg[3] = vg[3];
     st.sh[0] = vh[0]; st.sh[1] = vh[1]; st.sh[2] = vh[2]; st.sh[3] = vh[3];
+}
+
+machine rounds_16_4way_m(st: @mutable Sha256State4, wb: @Sha256W4, kc: @Sha256K16) {
+    rounds_4_4way_0(st, wb, kc);
+    rounds_4_4way_1(st, wb, kc);
+    rounds_4_4way_2(st, wb, kc);
+    rounds_4_4way_3(st, wb, kc);
 }
 
 machine sha256_compress_4way_m(st: @mutable Sha256State4, wb: @mutable Sha256W4, k4: @Sha256K4) {

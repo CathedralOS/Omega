@@ -1545,13 +1545,38 @@ public machine validate_host_path(path: @[u8]) -> u8 terminates? {
 public machine cli_host_read_file(path: @[u8] in |fshost|::Path, buffer: @mutable [u8], max_bytes: u64) -> |fs|::IoResult
 blocks?
 reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation terminates? {
-    blocks? |fs|::Filesystem::read_all(path, buffer, max_bytes)
+    let opened: |fs|::OpenResult = blocks? |fs|::Filesystem::open(path);
+    transition opened {
+        |fs|::OpenResult::Ok { file } -> blocks? do_rd(file, buffer, max_bytes),
+        _ -> blocks? |fs|::Filesystem::read_all(path, buffer, max_bytes)
+    }
+    machine do_rd(file: |fs|::File, buffer: @mutable [u8], max_bytes: u64) -> |fs|::IoResult
+    blocks?
+    reaches |fsauth|::FilesystemContentRead terminates? {
+        let res: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, buffer, max_bytes);
+        let _cl: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
+        res
+    }
 }
 
 public machine cli_host_write_file(path: @[u8] in |fshost|::Path, bytes: @[u8]) -> |fs|::UnitResult
 blocks?
 reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation terminates? {
-    blocks? |fs|::Filesystem::write_all(path, bytes)
+    let opened: |fs|::OpenResult = blocks? |fs|::Filesystem::create(path);
+    transition opened {
+        |fs|::OpenResult::Ok { file } -> blocks? do_wr(path, file, bytes),
+        _ -> blocks? |fs|::Filesystem::write_all(path, bytes)
+    }
+    machine do_wr(path: @[u8] in |fshost|::Path, file: |fs|::File, bytes: @[u8]) -> |fs|::UnitResult
+    blocks?
+    reaches |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation terminates? {
+        let res: |fs|::IoResult = blocks? |fs|::Filesystem::write(file, bytes);
+        let _cl: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
+        transition res {
+            |fs|::IoResult::Ok { count } -> |fs|::UnitResult::Ok,
+            _ -> blocks? |fs|::Filesystem::write_all(path, bytes)
+        }
+    }
 }
 
 // --- M22 Diagnostic-Wired CLI Check (`cli_check_source_diag`) ---

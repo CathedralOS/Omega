@@ -335,8 +335,8 @@ machine test_g6_output_linked_win32(buf: @mutable [u8]) -> bool terminates? {
     out.fixup_count = 2;
     out.has_dll_import = 1;
     // Also exercise all 10 system Win32 bindings across KERNEL32.dll + ucrtbase.dll in mask:
-    out.dll_imp_mask = (1u32 << 1) | (1u32 << 2) | (1u32 << 3) | (1u32 << 4)
-        | (1u32 << 6) | (1u32 << 7) | (1u32 << 8) | (1u32 << 9) | (1u32 << 10);
+    out.dll_imp_mask = (1u64 << 1) | (1u64 << 2) | (1u64 << 3) | (1u64 << 4)
+        | (1u64 << 6) | (1u64 << 7) | (1u64 << 8) | (1u64 << 9) | (1u64 << 10);
     out.ok = true;
 
     mutable v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, buf.length, 0);

@@ -1456,24 +1456,30 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
         };
         let w: u64 = |fir|::int_bit_width(bty);
         let sig: bool = |fir|::is_signed_type(bty);
-        let ok0: bool = a64_load_val_gpr(ir, plan, pc, inst.arg0, REG_X16, out)
-            && a64_load_val_gpr(ir, plan, pc, inst.arg1, REG_X17, out);
+        let ok0a: bool = a64_load_val_gpr(ir, plan, pc, inst.arg0, REG_X16, out);
+        let ok0: bool = ok0a && a64_load_val_gpr(ir, plan, pc, inst.arg1, REG_X17, out);
         let alu: u32 = match kind {
             1 -> enc_add_reg(REG_X9, REG_X16, REG_X17),
             2 -> enc_sub_reg(REG_X9, REG_X16, REG_X17),
             _ -> enc_mul(REG_X9, REG_X16, REG_X17)
         };
-        let ok_alu: bool = ok0 && emit_word(out, alu);
-        let ok_pol: bool = ok_alu && match inst.imm == |fir|::ARITH_WRAP {
-            true -> norm_wrap_a64(w, sig, out),
-            _ -> match inst.imm == |fir|::ARITH_SAT {
-                true -> clamp_sat_a64(w, sig, out),
-                _ -> true
-            }
+        let ok_alu: bool = match ok0 { true -> emit_word(out, alu), _ -> false };
+        let ok_pol: bool = match ok_alu {
+            true -> match inst.imm == |fir|::ARITH_WRAP {
+                true -> norm_wrap_a64(w, sig, out),
+                _ -> match inst.imm == |fir|::ARITH_SAT {
+                    true -> clamp_sat_a64(w, sig, out),
+                    _ -> true
+                }
+            },
+            _ -> false
         };
-        ok_pol && match dr != |ra|::REG_NONE {
-            true -> a64_mov_rr(out, dr as u32, REG_X9),
-            _ -> a64_store_gpr_val(plan, pc, REG_X9, inst.dst, out)
+        transition ok_pol {
+            true -> match dr != |ra|::REG_NONE {
+                true -> a64_mov_rr(out, dr as u32, REG_X9),
+                _ -> a64_store_gpr_val(plan, pc, REG_X9, inst.dst, out)
+            },
+            _ -> false
         }
         machine norm_wrap_a64(w: u64, sig: bool, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
             transition w < 64 {
@@ -2649,11 +2655,11 @@ public machine patch_output_view_arm64_call_fixups(
     ) -> bool
     requires clen <= A64_MAX_STREAM_CODE, clen <= code_bytes.length, i < fcnt,
              fcnt <= fk.length, fcnt <= fp.length, fcnt <= ft.length terminates? {
-        transition pos <= A64_MAX_STREAM_CODE && pos + 4 <= clen && pos + 4 <= code_bytes.length {
-            true -> match patch_call_site(@mutable code_bytes[pos..pos + 4], clen, pos, target, doff, dem) {
-                true -> walk(code_bytes, fk, fp, ft, doff, dem, fcnt, clen, i + 1),
-                _ -> false
-            },
+        let end_p: u64 = match pos <= A64_MAX_STREAM_CODE { true -> pos + 4, _ -> 0 };
+        let ok: bool = pos <= A64_MAX_STREAM_CODE && pos <= end_p && end_p <= clen && end_p <= code_bytes.length
+            && patch_call_site(@mutable code_bytes[pos..end_p], clen, pos, target, doff, dem);
+        transition ok && clen <= code_bytes.length {
+            true -> walk(code_bytes, fk, fp, ft, doff, dem, fcnt, clen, i + 1),
             _ -> false
         }
     }
@@ -2668,19 +2674,20 @@ public machine patch_call_site(site: @mutable [u8], clen: u64, pos: u64, target:
         true -> {
             let dest: u64 = offsets[target];
             match emitted[target] == 1 && dest < clen && (dest & 3) == 0 {
-                true -> {
-                    let delta: u64 in |numeric_policy|::Wrapping =
-                        (dest as + |numeric_policy|::Wrapping) - (pos as + |numeric_policy|::Wrapping);
-                    let imm: u32 = (((delta as - |numeric_policy|::Wrapping) >> 2) & 67108863) as u32;
-                    site[0] = (imm & 255) as u8;
-                    site[1] = ((imm >> 8) & 255) as u8;
-                    site[2] = ((imm >> 16) & 255) as u8;
-                    site[3] = (site[3] & 252) | (((imm >> 24) & 3) as u8);
-                    true
-                },
+                true -> write_bl(site, pos, dest),
                 _ -> false
             }
         },
         _ -> false
+    }
+    machine write_bl(site: @mutable [u8], pos: u64, dest: u64) -> bool
+    requires site.length == 4 terminates? {
+        let delta: u64 = ((dest as + |numeric_policy|::Wrapping) - (pos as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
+        let imm: u32 = ((delta >> 2) & 67108863) as u32;
+        site[0] = (imm & 255) as u8;
+        site[1] = ((imm >> 8) & 255) as u8;
+        site[2] = ((imm >> 16) & 255) as u8;
+        site[3] = (site[3] & 252) | (((imm >> 24) & 3) as u8);
+        true
     }
 }

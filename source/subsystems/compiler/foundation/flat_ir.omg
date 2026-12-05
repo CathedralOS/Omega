@@ -1256,6 +1256,18 @@ public const IO_OUT_SET: u64 = 4;     // __io_out_set(idx: u64, val: u8) -> Unit
 public const IO_OUT_GET: u64 = 5;     // __io_out_get(idx: u64) -> u8 (requires idx < 16384)
 public const IO_CONSOLE_WRITE: u64 = 6;      // Console::write(slice: @[u8]) -> Unit
 public const IO_CONSOLE_WRITE_LINE: u64 = 7; // Console::write_line(slice: @[u8]) -> Unit
+public const IO_CMDLINE_READ: u64 = 8;       // CommandLine::read_command_line(@mutable [u8; N]) -> u64
+public const IO_FS_OPEN: u64 = 9;            // Filesystem::open(path: @[u8]) -> OpenResult
+public const IO_FS_CREATE: u64 = 10;         // Filesystem::create(path: @[u8]) -> OpenResult
+public const IO_FS_READ: u64 = 11;           // Filesystem::read(file: File, buf: @mutable [u8], max_len: u64) -> IoResult
+public const IO_FS_WRITE: u64 = 12;          // Filesystem::write(file: File, data: @[u8]) -> IoResult
+public const IO_FS_CLOSE: u64 = 13;          // Filesystem::close(file: File) -> UnitResult
+public const IO_FS_READ_AT: u64 = 14;        // Filesystem::read_at(file: File, buf: @mutable [u8], max_len: u64, off: i64) -> IoResult
+public const IO_FS_WRITE_AT: u64 = 15;       // Filesystem::write_at(file: File, data: @[u8], off: i64) -> IoResult
+public const IO_FS_CREATE_NEW: u64 = 16;     // Filesystem::create_new(path: @[u8]) -> OpenResult
+public const IO_FS_REMOVE: u64 = 17;         // Filesystem::remove(path: @[u8]) -> UnitResult
+public const IO_FS_RENAME: u64 = 18;         // Filesystem::rename(from: @[u8], to: @[u8]) -> UnitResult
+public const IO_FS_METADATA: u64 = 19;       // Filesystem::metadata(file: File) / metadata_path(path: @[u8]) -> MetadataResult
 
 // --- Flat POD records ---
 
@@ -1312,6 +1324,9 @@ public data FlatIR {
     places: [Place; 128]; // :IrSentinelZero — live entries 1..=place_count.
     place_consumed: [u8; 128]; // 1 if place was moved or destructured (skipped by emit_scope_cleanups).
     place_flags: [u8; 128];    // Parallel PLACE_* flags (PLACE_ERASED = 1; 0 = runtime).
+    byte_obs_mask: [u8; 128];  // Proven byte-observation bits per place (1=no_nul, 2=valid_utf8, 4=ascii_only, 8=non_empty).
+    last_bobs_pid: u64;        // Most recent runtime byte_observation argument PlaceId (for branch guards).
+    last_bobs_bit: u8;         // Most recent runtime byte_observation bitmask.
     place_buckets: [u16; 256]; // Open-addressed FNV-1a hash table keyed by Place name; 0 = empty.
     dirty_buckets: [u8; 128];  // Indices written into place_buckets[] for O(active) reset_flat_ir.
     dirty_bucket_count: u64;   // Always <= 128.
@@ -1643,6 +1658,8 @@ public machine reset_flat_ir(ir: @mutable FlatIR) terminates? {
     ir.err_pos = 0;
     ir.err_kind = 0;
     ir.err_diag = 0;
+    ir.last_bobs_pid = 0;
+    ir.last_bobs_bit = 0;
     ir.ok = false;
     clear_dirty(ir, 0, dbc);
 
@@ -1727,6 +1744,7 @@ public machine push_place_sized(ir: @mutable FlatIR, p: Place, byte_size: u64, a
         };
         ir.place_consumed[next] = 0;
         ir.place_flags[next] = match collapse { true -> PLACE_COLLAPSE_SLOTS, _ -> 0 };
+        ir.byte_obs_mask[next] = 0;
         ir.borrowed_array_params[next] = false;
         ir.place_count = next;
         ir.frame_bytes = end_off;
@@ -1776,6 +1794,7 @@ public machine push_place_sized_anon(ir: @mutable FlatIR, p: Place, byte_size: u
         };
         ir.place_consumed[next] = 0;
         ir.place_flags[next] = PLACE_COLLAPSE_SLOTS;
+        ir.byte_obs_mask[next] = 0;
         ir.borrowed_array_params[next] = false;
         ir.place_count = next;
         ir.frame_bytes = end_off;
@@ -1815,6 +1834,7 @@ public machine push_place_erased(ir: @mutable FlatIR, p: Place, err_pos: u64) ->
         };
         ir.place_consumed[next] = 0;
         ir.place_flags[next] = PLACE_ERASED;
+        ir.byte_obs_mask[next] = 0;
         ir.borrowed_array_params[next] = false;
         ir.place_count = next;
         ir.check_slots = ir.check_slots + cslots;
@@ -1848,11 +1868,11 @@ public machine push_place(ir: @mutable FlatIR, p: Place, err_pos: u64) -> u64 te
     let fc: u64 = match p.field_count == 0 { true -> 1, _ -> p.field_count };
     let es: u64 = scalar_byte_size(p.elem_type);
     transition {
-        p.type_id == TY_ARRAY && fc <= 1024 && es <= 8  -> push_place_sized(ir, p, es * fc, scalar_align(p.elem_type), err_pos),
+        p.type_id == TY_ARRAY && es <= 1 && fc <= 16777216 -> push_place_sized(ir, p, fc, scalar_align(p.elem_type), err_pos),
+        p.type_id == TY_ARRAY && fc <= 2097152 && es <= 8  -> push_place_sized(ir, p, es * fc, scalar_align(p.elem_type), err_pos),
         is_simd_type(p.type_id)                         -> push_place_sized(ir, p, 16, 16, err_pos),
         p.type_id == TY_SLICE && p.kind == PLACE_PARAM  -> push_place_sized(ir, p, 24, 8, err_pos),
-        p.type_id == TY_SLICE && fc == 2                -> push_place_sized(ir, p, 16, 8, err_pos),
-        p.type_id == TY_SLICE                           -> push_place_sized(ir, p, 8, 8, err_pos),
+        p.type_id == TY_SLICE                           -> push_place_sized(ir, p, 16, 8, err_pos),
         _                                               -> push_place_sized(ir, p, scalar_byte_size(p.type_id), scalar_align(p.type_id), err_pos)
     }
 }
@@ -2101,12 +2121,17 @@ public machine observed_place_unchanged(ir: @FlatIR, first: u64, end: u64) -> bo
     }
     machine check_op(ir: @FlatIR, i: u64, end: u64) -> bool requires i < 1024 terminates? {
         let op: u8 = ir.insts[i].op;
-        let reads: bool = op == OP_READ || op == OP_FIELD_READ || op == OP_DEREF_READ || op == OP_DEREF_FIELD_READ
+        let erased_snap: bool = op == OP_STORE && (ir.inst_flags[i] & INST_ERASED) != 0
+            && ir.insts[i].dst < 128 && (ir.place_flags[ir.insts[i].dst] & PLACE_ERASED) != 0;
+        let reads: bool = erased_snap || op == OP_READ || op == OP_FIELD_READ || op == OP_DEREF_READ || op == OP_DEREF_FIELD_READ
+            || op == OP_INDEX_READ || op == OP_SLICE_READ || op == OP_SLICE_LEN || op == OP_MAKE_SLICE || op == OP_MAKE_SUBSLICE
             || op == OP_BORROW || op == OP_BORROW_FIELD || op == OP_REBORROW
             || op == OP_ADMIT_DOMAIN || op == OP_STRIP_DOMAIN || op == OP_ASSUME || op == OP_ASSERT_REQ || op == OP_ASSERT_ENS;
         let scalar: bool = op == OP_CONST_INT || op == OP_CMP_LT || op == OP_CMP_LE || op == OP_CMP_EQ || op == OP_CMP_NEQ
             || op == OP_LOG_AND || op == OP_LOG_OR || op == OP_LOG_NOT || op == OP_CAST
-            || op == OP_ADD_TRAP || op == OP_SUB_TRAP || op == OP_MUL_TRAP || op == OP_DIV_TRAP;
+            || op == OP_BIT_AND || op == OP_BIT_OR || op == OP_BIT_XOR || op == OP_SHL || op == OP_SHR
+            || op == OP_ADD_TRAP || op == OP_SUB_TRAP || op == OP_MUL_TRAP || op == OP_DIV_TRAP || op == OP_MOD_TRAP
+            || op == OP_ADD_WRAP || op == OP_SUB_WRAP;
         transition reads || scalar {
             true -> observed_place_unchanged(ir, i + 1, end), false -> false
         }

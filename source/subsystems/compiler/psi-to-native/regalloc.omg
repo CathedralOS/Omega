@@ -613,7 +613,7 @@ public machine is_self_tail_at(
         let erased: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
         let max_a: u64 = abi_max_reg_args(arch);
         let bty: u16 = |fir|::strip_domains(prog, ir.ret_type);
-        let ok_ret: bool = !|fir|::is_data_type(bty) && bty != |fir|::TY_SLICE;
+        let ok_ret: bool = !|fir|::is_data_type(bty) && bty != |fir|::TY_SLICE && bty != |fir|::TY_ARRAY;
         let ok_basic: bool = !erased
             && ins.op == |fir|::OP_CALL
             && ins.arg0 == ir.decl_id
@@ -900,10 +900,14 @@ public machine plan_regalloc(
                 21 -> 6,   // MOD: rcx, rdx
                 26 -> 2,   // SHL: rcx (if non-imm)
                 27 -> 2,   // SHR: rcx (if non-imm)
-                16 -> 2,   // INDEX_READ: rcx
-                17 -> 2,   // INDEX_WRITE: rcx
+                16 -> 6,   // INDEX_READ: rcx, rdx
+                17 -> 6,   // INDEX_WRITE: rcx, rdx
                 25 -> 6,   // SELECT: rcx, rdx
                 32 -> 3074,// DEREF_FIELD_WRITE: rcx, r10, r11
+                35 -> 2,   // SLICE_LEN: rcx
+                36 -> 6,   // SLICE_READ: rcx, rdx
+                42 -> 6,   // SLICE_WRITE: rcx, rdx
+                43 -> 2,   // MAKE_SUBSLICE: rcx
                 55 -> 3074,// DEREF_WRITE: rcx, r10, r11
                 4  -> match ins.imm != 0 { true -> 774, _ -> 0 }, // policy arith: rcx, rdx, r8, r9
                 5  -> match ins.imm != 0 { true -> 774, _ -> 0 },
@@ -923,8 +927,9 @@ public machine plan_regalloc(
                 _ -> 0
             }
         };
-        let simd_clob: u32 = match (op >= 99 && op <= 104) || (op == 98 && arch != ARCH_A64) { true -> 2147483648u32, _ -> 0 }; // bit 31: legacy SIMD clobbers xmm0..1 / v0..1
-        plan.clobber_mask = plan.clobber_mask | clob | simd_clob;
+        let scratch_clob: u32 = match arch != ARCH_A64 && (!reg_ok || is_real_call) { true -> 3072u32, _ -> 0 }; // r10, r11 scratch for legacy ops and call arg setup
+        let simd_clob: u32 = match (op >= 99 && op <= 106) || (op == 98 && arch != ARCH_A64) { true -> 2147483648u32, _ -> 0 }; // bit 31: legacy SIMD clobbers xmm0..1 / v0..1
+        plan.clobber_mask = plan.clobber_mask | clob | scratch_clob | simd_clob;
         true
     }
     machine rec_call(idx: u16, plan: @mutable RegAllocPlan) -> bool terminates? {
@@ -967,6 +972,7 @@ public machine plan_regalloc(
             35 -> use_place_addr(ins.arg0, idx, plan),                                    // OP_SLICE_LEN
             36 -> use_place_addr_v1(ins.arg0, ins.arg1, idx, plan),                       // OP_SLICE_READ
             37 -> use_two_places(ins.arg0, ins.arg1, idx, plan),                          // OP_MAKE_SLICE
+            38 -> use_v3(ins.arg0, ins.arg1, ins.imm >> 8, idx, false, plan),             // OP_IO_CALL (arg2 in imm>>8)
             42 -> use_place_addr_v2(ins.dst, ins.arg0, ins.arg1, idx, plan),              // OP_SLICE_WRITE
             43 -> use_subslice(ins, idx, plan),                                           // OP_MAKE_SUBSLICE
             44 -> use_make_case(ir, ins, idx, plan),                                      // OP_MAKE_CASE
@@ -1084,8 +1090,8 @@ public machine plan_regalloc(
     machine use_subslice(ins: |fir|::Inst, idx: u64, plan: @mutable RegAllocPlan) -> bool terminates? {
         mark_place_addr(plan, ins.arg0);
         mark_place_addr(plan, ins.arg1);
-        let lo_v: u64 = (ins.imm >> 8) & 255;
-        let hi_v: u64 = ins.imm & 255;
+        let lo_v: u64 = (ins.imm >> 16) & 65535;
+        let hi_v: u64 = ins.imm & 65535;
         touch_val(plan, lo_v, idx);
         touch_val(plan, hi_v, idx);
         pin_val_stack(plan, lo_v);

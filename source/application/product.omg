@@ -3,9 +3,7 @@ use {omega}/build/dependency.omg;
 use {omega}/language/core/filesystem_authority.omg as fsauth;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/wait_wake.omg as core_wait;
 use {system}/time_host.omg as time_host;
-use {system}/worker_pool_state.omg as pool_state;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "omega" };
@@ -44,7 +42,7 @@ machine build(builder: @mutable BuildPlan) {
         location: "../foundation/bignum"
     }));
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    let system_reach: [BoundaryServiceReference; 12] = [
+    let system_reach: [BoundaryServiceReference; 11] = [
         Build::service::<|process_authority|::StandardInput>(builder),
         Build::service::<|process_authority|::StandardOutput>(builder),
         Build::service::<|process_authority|::StandardError>(builder),
@@ -55,16 +53,9 @@ machine build(builder: @mutable BuildPlan) {
         Build::service::<|fsauth|::FilesystemMetadataQuery>(builder),
         Build::service::<|fsauth|::FilesystemMetadataMutation>(builder),
         Build::service::<|fsauth|::FilesystemNamespaceMutation>(builder),
-        Build::service::<|core_wait|::WaitWake>(builder),
         Build::service::<|time_host|::TimeHost>(builder)
     ];
     _ = |dependency|::add(builder, system, @system_reach[..]);
-    Build::select_provider::<|pool_state|::WorkerTask, |app|::SelfTestWorkerTask>(builder, windows_x86_64);
-    Build::select_provider::<|pool_state|::WorkerTask, |app|::SelfTestWorkerTask>(builder, windows_arm64);
-    Build::select_provider::<|pool_state|::WorkerTask, |app|::SelfTestWorkerTask>(builder, linux_x86_64);
-    Build::select_provider::<|pool_state|::WorkerTask, |app|::SelfTestWorkerTask>(builder, linux_arm64);
-    Build::select_provider::<|pool_state|::WorkerTask, |app|::SelfTestWorkerTask>(builder, macos_arm64);
-    Build::select_provider::<|pool_state|::WorkerTask, |app|::SelfTestWorkerTask>(builder, macos_x86_64);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, windows_arm64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);

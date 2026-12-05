@@ -40,7 +40,7 @@ reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|:
     // Place both kinds of Windows import relocation beyond the old 2 MiB loader ceiling.
     mutable lay: |pe|::Pe64LinkedLayout; lay.ok = true; lay.user_code_rva = 4096;
     lay.thunk_rvas[0] = 8200; lay.iat_rvas[0] = 20971520;
-    let im: [u8; 32];
+    let im: [u8; 36];
     let ik: [u8; 2] = [|emit|::FIXUP_DLL_IMPORT, |emit|::FIXUP_IAT_EXIT_PROCESS];
     let ip: [u32; 2] = [7340031, 7340040];
     let it: [u32; 2] = [0,0]; view.fixup_count = 2;

@@ -237,6 +237,7 @@ machine returns_directly(b: @Bodies, did: u64, pc: u64, fuel: u64) -> bool termi
     }
     machine next(b: @Bodies, did: u64, pc: u64, fuel: u64, op: |fir|::Inst) -> bool
     requires fuel > 0, pc < 2048 terminates? {
+        let ent: u64 = match op.arg0 > 0 && op.arg0 < 512 { true -> b.entry[op.arg0], _ -> 0 };
         transition {
             op.op == |fir|::OP_RETURN -> true,
             op.op == |fir|::OP_JUMP -> returns_directly(b, did, op.arg0, fuel - 1),
@@ -244,8 +245,8 @@ machine returns_directly(b: @Bodies, did: u64, pc: u64, fuel: u64) -> bool termi
             // cannot change the flag or prevent that helper from returning.
             op.op == |fir|::OP_NOP || op.op == |fir|::OP_CONST_INT || op.op == |fir|::OP_READ -> returns_directly(b, did, pc + 1, fuel - 1),
             op.op == |fir|::OP_CALL && op.type_id == |fir|::TY_UNIT && op.arg0 > 0 && op.arg0 < 512 && op.imm == b.params[op.arg0]
-                && b.entry[op.arg0] > 0 && b.entry[op.arg0] < 2048 && b.code[b.entry[op.arg0]].op == |fir|::OP_RETURN
-                && b.code[b.entry[op.arg0]].arg0 == 0 -> returns_directly(b, did, pc + 1, fuel - 1),
+                && ent > 0 && ent < 2048 && b.code[ent].op == |fir|::OP_RETURN
+                && b.code[ent].arg0 == 0 -> returns_directly(b, did, pc + 1, fuel - 1),
             _ -> false
         }
     }
@@ -329,7 +330,7 @@ machine save_slots(src: @[Value], base: u64, saved: @mutable SuspendedCalls, i: 
     }
 }
 
-machine suspend(f: @Frame, saved: @mutable SuspendedCalls, depth: u64, did: u64, pc: u64) -> bool
+machine suspend_frame(f: @Frame, saved: @mutable SuspendedCalls, depth: u64, did: u64, pc: u64) -> bool
 requires depth < 8192, did < 512, pc < 2048 terminates? {
     let first: u64 = saved.count;
     transition first <= 16384 {
@@ -445,7 +446,7 @@ machine path(b: @Bodies, did: u64, pc: u64, stack: @mutable Frames, mem: @mutabl
         transition {
             !bound -> fail(mem, UNPROVED, op.src_tok),
             stuck -> fail(mem, STUCK, op.src_tok),
-            tail || suspend(@stack.current, @mutable stack.saved, depth, did, pc) -> { stack.current = child; true },
+            tail || suspend_frame(@stack.current, @mutable stack.saved, depth, did, pc) -> { stack.current = child; true },
             _ -> fail(mem, UNPROVED, op.src_tok)
         }
     }

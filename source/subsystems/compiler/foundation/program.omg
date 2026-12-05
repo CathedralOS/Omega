@@ -1457,7 +1457,13 @@ public machine intern_type(prog: @mutable ProgramArena, entry: TypeEntry) -> u16
     machine step(prog: @mutable ProgramArena, entry: TypeEntry, i: u64) -> u16
     requires i < 256 terminates? {
         transition type_entry_eq(prog.types[i], entry) {
-            true -> (i as u16),
+            true -> {
+                match prog.types[i].byte_size == 0 && entry.byte_size > 0 {
+                    true -> { prog.types[i] = entry; },
+                    _ -> {}
+                };
+                i as u16
+            },
             _ -> walk(prog, entry, i + 1)
         }
     }
@@ -3782,8 +3788,8 @@ machine resolve_stream_scalar_ty(src: @[u8], s: u64, l: u64) -> u16 terminates? 
         let k_wr: [u8; 5] = "write";
         let end: u64 = match rem <= src.length - p1 { true -> p1 + rem, _ -> src.length };
         transition {
-            src[p1] == 91 -> match bracket_has_semi(src, p1 + 1, end) { true -> 7, _ -> 10 },
-            rem >= 7 && src.length - p1 >= 7 && span_eq_lit_a(src, p1, 7, @k_mut[..]) -> chk_mut_after(src, p1 + 7, end),
+            end <= src.length && src[p1] == 91 -> match bracket_has_semi(src, p1 + 1, end) { true -> 7, _ -> 10 },
+            end <= src.length && rem >= 7 && src.length - p1 >= 7 && span_eq_lit_a(src, p1, 7, @k_mut[..]) -> chk_mut_after(src, p1 + 7, end),
             rem >= 5 && span_eq_lit_a(src, p1, 5, @k_wr[..]) -> 18, // TY_BORROW_WRITE
             _ -> 7 // TY_BORROW
         }
@@ -3943,8 +3949,9 @@ public machine stream_decl_record_batch(
                 true -> record_data_fields(src, prog, v.first_field, v.field_count, sidx, 0, 0),
                 _ -> 0
             };
-            let nacc: u16 = match (acc as u64) + 1 + (pushed_f as u64) <= 65535 {
-                true -> (((acc as u64) + 1 + (pushed_f as u64)) as u16),
+            let sum_acc: u64 = (acc as u64) + 1 + (pushed_f as u64);
+            let nacc: u16 = match sum_acc <= 65535 {
+                true -> (sum_acc as u16),
                 _ -> acc
             };
             transition { _ -> record_sum_variants(src, prog, fv, vc, sidx, k + 1, nacc) }
@@ -3972,15 +3979,25 @@ public machine stream_decl_record_batch(
                 _ -> match m.type_id > 0 && m.type_id < 100 && m.type_start == 0 { true -> m.type_id, _ -> 0 }
             };
             let has_te: bool = (rty == 0 || rty == 6) && m.type_id > 0 && m.type_id < 256;
+            let unres_nh: u64 = match !has_te && rty == 0 && m.type_len > 0 {
+                true -> {
+                    let qn: QualNameSpan = split_file_qual_span(src, m.type_start, m.type_len);
+                    match qn.is_qual && qn.name_l > 0 {
+                        true -> fnv1a_span(src, qn.name_s, qn.name_l),
+                        _ -> fnv1a_span(src, m.type_start, m.type_len)
+                    }
+                },
+                _ -> 0
+            };
             let sf: StreamFieldSummary = match has_te {
                 true -> build_te_field(src, prog, fnh, m.byte_offset, m.type_id as u64),
                 _ -> StreamFieldSummary {
                     name_hash: fnh,
-                    elem_name_hash: 0,
+                    elem_name_hash: unres_nh,
                     byte_offset: match m.byte_offset <= 4294967295u64 { true -> (m.byte_offset as u32), _ -> 4294967295u32 },
                     array_len: 0,
                     elem_stride: 0,
-                    type_id: rty,
+                    type_id: match unres_nh != 0 { true -> 100, _ -> rty },
                     elem_type_id: 0
                 }
             };
@@ -4007,6 +4024,15 @@ public machine stream_decl_record_batch(
                     elem_type_id: 0
                 },
                 te.kind == TYK_PRIM -> StreamFieldSummary { name_hash: fnh, elem_name_hash: 0, byte_offset: boff, array_len: 0, elem_stride: 0, type_id: prim_te_ty(te), elem_type_id: 0 },
+                te.kind == TYK_ATOMIC -> StreamFieldSummary {
+                    name_hash: fnh,
+                    elem_name_hash: 0,
+                    byte_offset: boff,
+                    array_len: 0,
+                    elem_stride: match te.byte_size > 0 && te.byte_size <= 4294967295u64 { true -> (te.byte_size as u32), _ -> 8 },
+                    type_id: 101,
+                    elem_type_id: te.elem_ty
+                },
                 _ -> StreamFieldSummary { name_hash: fnh, elem_name_hash: 0, byte_offset: boff, array_len: 0, elem_stride: 0, type_id: 0, elem_type_id: 0 }
             }
         }
@@ -4139,7 +4165,10 @@ public machine stream_decl_record_batch(
                 true -> d.const_val,
                 _ -> match is_data_ret {
                     true -> extract_stream_type_name_hash(src, d.ret_type_start, d.ret_type_len),
-                    _ -> d.byte_size
+                    _ -> match d.kind == DECL_MACHINE && raw_rty == 6 {
+                        true -> d.align,
+                        _ -> d.byte_size
+                    }
                 }
             }
         };
@@ -4283,7 +4312,7 @@ public machine stream_decl_refresh_data(
                 type_id: 100,
                 elem_type_id: 0
             },
-            te.kind == TYK_PRIM -> StreamFieldSummary { name_hash: fnh, elem_name_hash: 0, byte_offset: boff, array_len: 0, elem_stride: 0, type_id: prim_te_rf(te), elem_type_id: 0 },
+            te.kind == TYK_PRIM -> StreamFieldSummary { name_hash: fnh, elem_name_hash: 0, byte_offset: boff, array_len: 0, elem_stride: 0, type_id: prim_te_rf(tid, te), elem_type_id: 0 },
             _ -> StreamFieldSummary { name_hash: fnh, elem_name_hash: 0, byte_offset: boff, array_len: 0, elem_stride: 0, type_id: 0, elem_type_id: 0 }
         }
     }
@@ -4303,21 +4332,25 @@ public machine stream_decl_refresh_data(
         let is_data: bool = (ete.kind == TYK_RECORD || ete.kind == TYK_SUM) && ete.decl_id > 0 && ete.decl_id < 512;
         let ety: u16 = match is_data {
             true -> 100,
-            _ -> match ete.kind == TYK_PRIM { true -> prim_te_rf(ete), _ -> 0 }
+            _ -> match ete.kind == TYK_PRIM { true -> prim_te_rf(et_idx, ete), _ -> 0 }
         };
         let enh: u64 = match is_data && ete.decl_id < 512 { true -> decl_nh_rf(src, prog, ete.decl_id), _ -> 0 };
         StreamFieldSummary { name_hash: fnh, elem_name_hash: enh, byte_offset: boff, array_len: alen, elem_stride: stride, type_id: 6, elem_type_id: ety }
     }
-    machine prim_te_rf(te: TypeEntry) -> u16 terminates? {
+    machine prim_te_rf(tid: u64, te: TypeEntry) -> u16 terminates? {
+        let is_sf: bool = (tid >= 13 && tid <= 16) || tid == 25 || tid == 26;
         match te.elem_ty != 0 {
             true -> te.elem_ty,
-            _ -> match te.bit_width {
-                1 -> 2,
-                8 -> 3,
-                16 -> 9,
-                32 -> 4,
-                64 -> 5,
-                _ -> 0
+            _ -> match is_sf {
+                true -> (tid as u16),
+                _ -> match te.bit_width {
+                    1 -> 2,
+                    8 -> 3,
+                    16 -> 9,
+                    32 -> 4,
+                    64 -> 5,
+                    _ -> 0
+                }
             }
         }
     }

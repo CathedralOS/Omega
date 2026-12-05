@@ -58,7 +58,6 @@ use {system}/console.omg;
 use {system}/filesystem.omg as fs;
 use {system}/filesystem_host.omg as fshost;
 use {system}/stderr.omg as stderr_svc;
-use {system}/time.omg as sys_time;
 use {system}/time_host.omg as time_host;
 
 const CLI_SRC_CAP: u64 = 65536;
@@ -95,13 +94,20 @@ machine write_u64(v: u64) reaches |process_authority|::StandardOutput terminates
     }
 }
 
-machine elapsed_us_since(t0: |sys_time|::Instant) -> u64
+machine elapsed_us_since(t0: u64) -> u64
 reaches |time_host|::TimeHost terminates? {
-    let dur: |sys_time|::Duration = |sys_time|::elapsed_since(t0);
-    let tot: |sys_time|::TotalResult = |sys_time|::duration_checked_as_microseconds(@dur);
-    match tot {
-        |sys_time|::TotalResult::Ok { total } -> total,
+    let now: u64 = |time_host|::TimeHost::monotonic_ticks();
+    let hz: u64 = |time_host|::TimeHost::monotonic_ticks_per_second();
+    let dt: u64 = match now >= t0 { true -> now - t0, _ -> 0 };
+    let hz_m: u64 = hz / 1000000u64;
+    transition {
+        hz > 0 && dt <= 18446744073709u64 -> div_nz(dt * 1000000u64, hz),
+        hz_m > 0 -> div_nz(dt, hz_m),
         _ -> 0
+    }
+    machine div_nz(a: u64, d: u64) -> u64
+    requires d > 0 terminates? {
+        a / d
     }
 }
 
@@ -1428,7 +1434,7 @@ reaches |process_authority|::StandardOutput
     reaches |process_authority|::StandardOutput
           + |process_authority|::StandardError
           + |time_host|::TimeHost terminates? {
-        let t0: |sys_time|::Instant = |sys_time|::instant_now();
+        let t0: u64 = |time_host|::TimeHost::monotonic_ticks();
         mutable exec_st: |psi|::PsiExecState;
         mutable mem: |pmem|::PsiMemArena;
         mutable env: |phost|::PsiHostEnv;
@@ -1594,7 +1600,7 @@ reaches |process_authority|::StandardOutput
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation
           + |time_host|::TimeHost terminates? {
-        let t0: |sys_time|::Instant = |sys_time|::instant_now();
+        let t0: u64 = |time_host|::TimeHost::monotonic_ticks();
         mutable exec_st: |psi|::PsiExecState;
         mutable mem: |pmem|::PsiMemArena;
         mutable env: |phost|::PsiHostEnv;
@@ -4276,8 +4282,11 @@ reaches |process_authority|::StandardOutput
                 _ -> |elf64|::write_elf64_stream_header(clen, main_off, @mutable hdr_v, @mutable hdr_buf[..])
             };
             transition hlen >= 134 && hlen <= 256 {
-                true -> stream_write_status(path, blocks? |executable_output|::write_bytes(image, @hdr_buf[0..hlen])
-                    && blocks? |stream_code|::copy_to(image, code, clen)),
+                true -> {
+                    let wr_ok: bool = blocks? |executable_output|::write_bytes(image, @hdr_buf[0..hlen])
+                        && blocks? |stream_code|::copy_to(image, code, clen);
+                    stream_write_status(path, wr_ok)
+                },
                 _ -> { report_err_simple("build", path, "elf64 streaming image emission failed"); 1 }
             }
         }
@@ -4289,7 +4298,7 @@ reaches |process_authority|::StandardOutput
             out_view: @|slab|::OutputView,
             code: |fs|::File,
             main_off: u64,
-            dll_imp_mask: u32
+            dll_imp_mask: u64
         ) -> i32
         blocks?
         reaches |process_authority|::StandardError
@@ -4298,7 +4307,7 @@ reaches |process_authority|::StandardOutput
             let clen: u64 = out_view.len;
             mutable spec: |pe64|::PeLinkSpec;
             |pe64|::pe_link_spec_init(|pe64|::PE_SUBSYS_CONSOLE, false, true, @mutable spec);
-            mutable imp_map: [u8; 32];
+            mutable imp_map: [u8; 36];
             let pop_ok: bool = |pe64|::pe_link_populate_runtime_imports(@mutable spec, dll_imp_mask, @mutable imp_map);
             let lay: |pe64|::Pe64LinkedLayout = match pop_ok {
                 true -> |pe64|::compute_pe64_linked_layout(@spec, clen),
@@ -4427,9 +4436,9 @@ reaches |process_authority|::StandardOutput
                 page: @mutable [u8; 4096], digest: @mutable [u8; 32]) -> bool
             requires index < 65536
             blocks? reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite terminates? {
-                let ok: bool = blocks? |stream_code|::read_at(file, index * 4096, @mutable page[..])
-                    && |macho64_arm64|::sha256_4k_page_digest(@page[..], digest)
-                    && blocks? |executable_output|::write_bytes(file, @digest[..]);
+                let ok1: bool = blocks? |stream_code|::read_at(file, index * 4096, @mutable page[..]);
+                let ok2: bool = ok1 && |macho64_arm64|::sha256_4k_page_digest(@page[..], digest);
+                let ok: bool = ok2 && blocks? |executable_output|::write_bytes(file, @digest[..]);
                 transition ok {
                     true -> blocks? walk(file, count, index + 1, page, digest),
                     _ -> false
@@ -4443,7 +4452,7 @@ reaches |process_authority|::StandardOutput
             out_view: @|slab|::OutputView,
             code: |fs|::File,
             main_off: u64,
-            dll_imp_mask: u32,
+            dll_imp_mask: u64,
             fix_kind: @[u8],
             fix_pos: @[u32],
             fix_target: @[u32]
@@ -4455,7 +4464,7 @@ reaches |process_authority|::StandardOutput
             let clen: u64 = out_view.len;
             mutable spec: |pe64|::PeLinkSpec;
             |pe64|::pe_link_spec_init(|pe64|::PE_SUBSYS_CONSOLE, false, false, @mutable spec);
-            mutable imp_map: [u8; 32];
+            mutable imp_map: [u8; 36];
             let pop_ok: bool = |pe64|::pe_link_populate_runtime_imports(@mutable spec, dll_imp_mask, @mutable imp_map);
             let lay: |pe64|::Pe64LinkedLayout = match pop_ok {
                 true -> |pe64|::compute_pe64_linked_layout(@spec, clen),
@@ -4524,7 +4533,7 @@ reaches |process_authority|::StandardOutput
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation
           + |time_host|::TimeHost terminates? {
-        let t_start: |sys_time|::Instant = |sys_time|::instant_now();
+        let t_start: u64 = |time_host|::TimeHost::monotonic_ticks();
         mutable sidx: |arena|::StreamDeclIndex;
         let loaded: bool = blocks? |loader|::load_project_from_disk(path, pool, ts, prog, @mutable sidx);
         let load_us: u64 = elapsed_us_since(t_start);
@@ -4555,7 +4564,7 @@ reaches |process_authority|::StandardOutput
         out_path: @[u8],
         budget: u64,
         use_stream_p2: bool,
-        t_start: |sys_time|::Instant,
+        t_start: u64,
         load_us: u64,
         pool: @mutable |loader|::ProjectPool,
         sidx: @mutable |arena|::StreamDeclIndex,
@@ -4584,7 +4593,7 @@ reaches |process_authority|::StandardOutput
             true -> report_timings_load(pool, load_us),
             _ -> {}
         };
-        let t_cmd: |sys_time|::Instant = |sys_time|::instant_now();
+        let t_cmd: u64 = |time_host|::TimeHost::monotonic_ticks();
         let cmd_rc: i32 = match use_stream_p2 {
             true -> blocks? os_handle_stream_cmd(plan, path, out_path, pool, sidx, ts, prog),
             _ -> {
@@ -5112,7 +5121,7 @@ reaches |process_authority|::StandardOutput
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation
           + |time_host|::TimeHost terminates? {
-        let t0: |sys_time|::Instant = |sys_time|::instant_now();
+        let t0: u64 = |time_host|::TimeHost::monotonic_ticks();
         mutable pool: |loader|::ProjectPool;
         mutable ts: |lex|::TokenStream;
         mutable prog: |arena|::ProgramArena;

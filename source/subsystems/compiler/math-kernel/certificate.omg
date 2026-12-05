@@ -1209,27 +1209,31 @@ machine lower_expr_iter(
         src: @[u8], ne: u32, end: u32
     ) -> ExprRes terminates? {
         transition byte_at(src, ne, end) == 58 && byte_at(src, u32_inc(ne, 1), end) == 58 { // "::"
-            true -> {
-                let cs: u32 = u32_inc(ne, 2);
-                let ce: u32 = scan_ident_end(src, cs, end);
-                let cl: u32 = match ce >= cs { true -> ce - cs, _ -> 0 };
-                match span_eq_lit(src, cs, cl, "Zero") {
-                    true -> {
-                        let h: u32 = |tm|::term_two_zero(@mutable ks.ta);
-                        after_atom(ks, env, st, src, h, ce, end)
-                    },
-                    _ -> match span_eq_lit(src, cs, cl, "One") {
-                        true -> {
-                            let h: u32 = |tm|::term_two_one(@mutable ks.ta);
-                            after_atom(ks, env, st, src, h, ce, end)
-                        },
-                        _ -> ExprRes { handle: 0, next_pos: cs, err: |lvl|::ERR_DUMMY_TERM }
-                    }
-                }
-            },
+            true -> do_two_ctor(ks, env, st, src, ne, end),
             _ -> {
                 let h: u32 = |tm|::term_two(@mutable ks.ta);
                 after_atom(ks, env, st, src, h, ne, end)
+            }
+        }
+        machine do_two_ctor(
+            ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+            src: @[u8], ne: u32, end: u32
+        ) -> ExprRes terminates? {
+            let cs: u32 = u32_inc(ne, 2);
+            let ce: u32 = scan_ident_end(src, cs, end);
+            let cl: u32 = match ce >= cs { true -> ce - cs, _ -> 0 };
+            let is_zero: bool = span_eq_lit(src, cs, cl, "Zero");
+            let is_one: bool = !is_zero && span_eq_lit(src, cs, cl, "One");
+            transition {
+                is_zero -> {
+                    let h: u32 = |tm|::term_two_zero(@mutable ks.ta);
+                    after_atom(ks, env, st, src, h, ce, end)
+                },
+                is_one -> {
+                    let h: u32 = |tm|::term_two_one(@mutable ks.ta);
+                    after_atom(ks, env, st, src, h, ce, end)
+                },
+                _ -> ExprRes { handle: 0, next_pos: cs, err: |lvl|::ERR_DUMMY_TERM }
             }
         }
     }

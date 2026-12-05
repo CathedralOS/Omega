@@ -34,17 +34,22 @@ blocks? reaches |auth|::FilesystemContentRead terminates? {
     requires at <= |slab|::SLAB_MAX_IMAGE_BYTES, dst.length <= 65536, done <= dst.length
     blocks? reaches |auth|::FilesystemContentRead terminates? {
         transition done < dst.length {
-            true -> {
-                let io: |fs|::IoResult = blocks? |fs|::Filesystem::read_at(file, @mutable dst[done..dst.length], dst.length - done, (at + done) as i64);
-                match io {
-                    |fs|::IoResult::Ok { count } -> match count > 0 && count <= dst.length - done {
-                        true -> blocks? transfer(file, at, dst, done + count),
-                        _ -> false
-                    },
-                    _ -> false
-                }
-            },
+            true -> blocks? step(file, at, dst, done),
             _ -> true
+        }
+        machine step(file: |fs|::File, at: u64, dst: @mutable [u8], done: u64) -> bool
+        requires at <= |slab|::SLAB_MAX_IMAGE_BYTES, dst.length <= 65536, done < dst.length
+        blocks? reaches |auth|::FilesystemContentRead terminates? {
+            let dlen: u64 = dst.length;
+            let rem: u64 = dlen - done;
+            let io: |fs|::IoResult = blocks? |fs|::Filesystem::read_at(file, @mutable dst[done..dlen], rem, (at + done) as i64);
+            transition io {
+                |fs|::IoResult::Ok { count } -> match count > 0 && count <= rem && done + count <= dst.length {
+                    true -> blocks? transfer(file, at, dst, done + count),
+                    _ -> false
+                },
+                _ -> false
+            }
         }
     }
 }
@@ -59,17 +64,22 @@ blocks? reaches |auth|::FilesystemContentWrite terminates? {
     requires at <= |slab|::SLAB_MAX_IMAGE_BYTES, src.length <= 65536, done <= src.length
     blocks? reaches |auth|::FilesystemContentWrite terminates? {
         transition done < src.length {
-            true -> {
-                let io: |fs|::IoResult = blocks? |fs|::Filesystem::write_at(file, @src[done..src.length], (at + done) as i64);
-                match io {
-                    |fs|::IoResult::Ok { count } -> match count > 0 && count <= src.length - done {
-                        true -> blocks? transfer(file, at, src, done + count),
-                        _ -> false
-                    },
-                    _ -> false
-                }
-            },
+            true -> blocks? step(file, at, src, done),
             _ -> true
+        }
+        machine step(file: |fs|::File, at: u64, src: @[u8], done: u64) -> bool
+        requires at <= |slab|::SLAB_MAX_IMAGE_BYTES, src.length <= 65536, done < src.length
+        blocks? reaches |auth|::FilesystemContentWrite terminates? {
+            let slen: u64 = src.length;
+            let rem: u64 = slen - done;
+            let io: |fs|::IoResult = blocks? |fs|::Filesystem::write_at(file, @src[done..slen], (at + done) as i64);
+            transition io {
+                |fs|::IoResult::Ok { count } -> match count > 0 && count <= rem && done + count <= src.length {
+                    true -> blocks? transfer(file, at, src, done + count),
+                    _ -> false
+                },
+                _ -> false
+            }
         }
     }
 }
@@ -144,6 +154,23 @@ blocks? reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite t
     blocks? reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite terminates? {
         transition i < count {
             true -> {
+                let rem: u64 = count - i;
+                let end_i: u64 = match rem > 256 && i <= 1048576 { true -> i + 256, _ -> count };
+                let ok: bool = blocks? walk_chunk(file, clen, x64, kinds, positions, targets, offsets, emitted, count, i, 256, page);
+                transition ok {
+                    true -> blocks? walk(file, clen, x64, kinds, positions, targets, offsets, emitted, count, end_i, page),
+                    _ -> false
+                }
+            },
+            _ -> blocks? flush(file, page)
+        }
+    }
+    machine walk_chunk(file: |fs|::File, clen: u64, x64: bool, kinds: @[u8], positions: @[u32],
+        targets: @[u32], offsets: @[u64], emitted: @[u8], count: u64, i: u64, left: u64, page: @mutable Window) -> bool
+    requires count <= kinds.length, count <= positions.length, count <= targets.length
+    blocks? reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite terminates? {
+        transition i < count && left > 0 {
+            true -> {
                 let kind: u8 = kinds[i];
                 let pos: u64 = positions[i] as u64;
                 let ok: bool = match kind == |emit|::FIXUP_CALL || (!x64 && kind == |arm|::FIXUP_A64_BL26) {
@@ -151,12 +178,12 @@ blocks? reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite t
                         && patch_site(page, clen, x64, pos, targets[i] as u64, offsets, emitted),
                     _ -> true
                 };
-                match ok {
-                    true -> blocks? walk(file, clen, x64, kinds, positions, targets, offsets, emitted, count, i + 1, page),
+                transition ok {
+                    true -> blocks? walk_chunk(file, clen, x64, kinds, positions, targets, offsets, emitted, count, i + 1, left - 1, page),
                     _ -> false
                 }
             },
-            _ -> blocks? flush(file, page)
+            _ -> true
         }
     }
     machine patch_site(page: @mutable Window, clen: u64, x64: bool, pos: u64, target: u64,
@@ -173,7 +200,7 @@ blocks? reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite t
 }
 
 public machine patch_imports(file: |fs|::File, view: @|slab|::OutputView,
-    layout: @|pe|::Pe64LinkedLayout, imports: @[u8; 32], kinds: @[u8], positions: @[u32], targets: @[u32]) -> bool
+    layout: @|pe|::Pe64LinkedLayout, imports: @[u8; 36], kinds: @[u8], positions: @[u32], targets: @[u32]) -> bool
 blocks? reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite terminates? {
     mutable page: Window;
     let count: u64 = view.fixup_count;
@@ -182,11 +209,28 @@ blocks? reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite t
         true -> blocks? walk(file, view.len, layout, imports, kinds, positions, targets, count, 0, @mutable page),
         _ -> false
     }
-    machine walk(file: |fs|::File, clen: u64, layout: @|pe|::Pe64LinkedLayout, imports: @[u8; 32],
+    machine walk(file: |fs|::File, clen: u64, layout: @|pe|::Pe64LinkedLayout, imports: @[u8; 36],
         kinds: @[u8], positions: @[u32], targets: @[u32], count: u64, i: u64, page: @mutable Window) -> bool
     requires count <= kinds.length, count <= positions.length, count <= targets.length
     blocks? reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite terminates? {
         transition i < count {
+            true -> {
+                let rem: u64 = count - i;
+                let end_i: u64 = match rem > 256 && i <= 1048576 { true -> i + 256, _ -> count };
+                let ok: bool = blocks? walk_chunk(file, clen, layout, imports, kinds, positions, targets, count, i, 256, page);
+                transition ok {
+                    true -> blocks? walk(file, clen, layout, imports, kinds, positions, targets, count, end_i, page),
+                    _ -> false
+                }
+            },
+            _ -> blocks? flush(file, page)
+        }
+    }
+    machine walk_chunk(file: |fs|::File, clen: u64, layout: @|pe|::Pe64LinkedLayout, imports: @[u8; 36],
+        kinds: @[u8], positions: @[u32], targets: @[u32], count: u64, i: u64, left: u64, page: @mutable Window) -> bool
+    requires count <= kinds.length, count <= positions.length, count <= targets.length
+    blocks? reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite terminates? {
+        transition i < count && left > 0 {
             true -> {
                 let kind: u8 = kinds[i];
                 let pos: u64 = positions[i] as u64;
@@ -196,15 +240,15 @@ blocks? reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite t
                     _ -> blocks? cover(file, clen, pos, width, page)
                         && patch_site(page, layout, imports, kind, pos, targets[i] as u64, width)
                 };
-                match ok {
-                    true -> blocks? walk(file, clen, layout, imports, kinds, positions, targets, count, i + 1, page),
+                transition ok {
+                    true -> blocks? walk_chunk(file, clen, layout, imports, kinds, positions, targets, count, i + 1, left - 1, page),
                     _ -> false
                 }
             },
-            _ -> blocks? flush(file, page)
+            _ -> true
         }
     }
-    machine patch_site(page: @mutable Window, layout: @|pe|::Pe64LinkedLayout, imports: @[u8; 32],
+    machine patch_site(page: @mutable Window, layout: @|pe|::Pe64LinkedLayout, imports: @[u8; 36],
         kind: u8, pos: u64, target: u64, width: u64) -> bool terminates? {
         let at: u64 = match pos >= page.base { true -> pos - page.base, _ -> 65536 };
         transition at <= 65536 && width <= 5 && width <= 65536 - at {

@@ -2621,11 +2621,16 @@ machine get_lane_128(lo: u64, hi: u64, idx: u64, ebits: u64) -> u64 terminates? 
 }
 machine set_lane_128(lo: u64, hi: u64, idx: u64, ebits: u64, val: u64) -> U128 terminates? {
     let bit_off: u64 = match idx < 16 && ebits <= 64 { true -> idx * ebits, _ -> 0 };
-    let mask: u64 = match ebits == 64 { true -> 18446744073709551615u64, _ -> match ebits > 0 && ebits < 64 { true -> sub_w(shl_w(1u64, ebits), 1), _ -> 0 } };
+    let sh1: u64 = match ebits > 0 && ebits < 64 { true -> shl_w(1u64, ebits), _ -> 0 };
+    let mask: u64 = match ebits == 64 { true -> 18446744073709551615u64, _ -> match ebits > 0 && ebits < 64 { true -> sub_w(sh1, 1), _ -> 0 } };
     let v: u64 = val & mask;
+    let lo_sh: u64 = match bit_off < 64 { true -> shl_w(mask, bit_off), _ -> 0 };
+    let lo_v: u64 = match bit_off < 64 { true -> shl_w(v, bit_off), _ -> 0 };
+    let hi_sh: u64 = match bit_off >= 64 && bit_off < 128 { true -> shl_w(mask, bit_off - 64), _ -> 0 };
+    let hi_v: u64 = match bit_off >= 64 && bit_off < 128 { true -> shl_w(v, bit_off - 64), _ -> 0 };
     transition {
-        bit_off < 64 -> U128 { hi: hi, lo: (lo & (~shl_w(mask, bit_off))) | shl_w(v, bit_off) },
-        bit_off < 128 -> U128 { hi: (hi & (~shl_w(mask, bit_off - 64))) | shl_w(v, bit_off - 64), lo: lo },
+        bit_off < 64 -> U128 { hi: hi, lo: (lo & (~lo_sh)) | lo_v },
+        bit_off < 128 -> U128 { hi: (hi & (~hi_sh)) | hi_v, lo: lo },
         _ -> U128 { hi: hi, lo: lo }
     }
 }

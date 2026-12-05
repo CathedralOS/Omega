@@ -403,16 +403,19 @@ public machine emit_elf64_arm64_linked(
         ok0 && write_a64_plt_entries(spec, lay, img, b, 0)
     }
     machine write_a64_plt_entries(spec: @|elf64|::ElfLinkSpec, lay: |elf64|::Elf64LinkedLayout, img: @mutable |slab|::ImageView, b: @mutable [u8], i: u64) -> bool terminates? {
-        transition i < (spec.import_count as u64) && i < |elf64|::ELF_MAX_IMPORTS && lay.plt_off <= 65536 && lay.plt_vaddr <= 16777216 && lay.got_plt_vaddr <= 16777216 {
-            true -> step_pe(spec, lay, img, b, i),
+        let po: u64 = lay.plt_off;
+        let pv: u64 = lay.plt_vaddr;
+        let gv0: u64 = lay.got_plt_vaddr;
+        transition i < (spec.import_count as u64) && i < |elf64|::ELF_MAX_IMPORTS && po <= 65536 && pv <= 16777216 && gv0 <= 16777216 {
+            true -> step_pe(spec, lay, po, pv, gv0, img, b, i),
             _ -> true
         }
     }
-    machine step_pe(spec: @|elf64|::ElfLinkSpec, lay: |elf64|::Elf64LinkedLayout, img: @mutable |slab|::ImageView, b: @mutable [u8], i: u64) -> bool
-    requires i < |elf64|::ELF_MAX_IMPORTS, lay.plt_off <= 65536, lay.plt_vaddr <= 16777216, lay.got_plt_vaddr <= 16777216 terminates? {
-        let ep: u64 = lay.plt_off + (1 + i) * 16;
-        let ev: u64 = lay.plt_vaddr + (1 + i) * 16;
-        let gv: u64 = lay.got_plt_vaddr + (3 + i) * 8;
+    machine step_pe(spec: @|elf64|::ElfLinkSpec, lay: |elf64|::Elf64LinkedLayout, po: u64, pv: u64, gv0: u64, img: @mutable |slab|::ImageView, b: @mutable [u8], i: u64) -> bool
+    requires i < |elf64|::ELF_MAX_IMPORTS, po <= 65536, pv <= 16777216, gv0 <= 16777216 terminates? {
+        let ep: u64 = po + (1 + i) * 16;
+        let ev: u64 = pv + (1 + i) * 16;
+        let gv: u64 = gv0 + (3 + i) * 8;
         let e_page: u64 = ev >> 12;
         let g_page: u64 = gv >> 12;
         let pg_delta: u32 = match g_page >= e_page { true -> (g_page - e_page) as u32, _ -> 0 };

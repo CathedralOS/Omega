@@ -181,22 +181,28 @@ public boundary trait NetworkService {
 public machine ipv4_endpoint(a: u8, b: u8, c: u8, d: u8, port: u16) -> EndpointAddress {
     mutable addr: EndpointAddress;
     addr.family = AddressFamily::Ipv4;
-    addr.octets[0] = a;
-    addr.octets[1] = b;
-    addr.octets[2] = c;
-    addr.octets[3] = d;
-    addr.port = port;
-    addr.scope_id = 0;
+    set_v4(@mutable addr, a, b, c, d, port);
     addr
+    machine set_v4(dst: @mutable EndpointAddress, a: u8, b: u8, c: u8, d: u8, port: u16) {
+        dst.octets[0] = a;
+        dst.octets[1] = b;
+        dst.octets[2] = c;
+        dst.octets[3] = d;
+        dst.port = port;
+        dst.scope_id = 0;
+    }
 }
 
 public machine ipv6_loopback(port: u16) -> EndpointAddress {
     mutable addr: EndpointAddress;
     addr.family = AddressFamily::Ipv6;
-    addr.octets[15] = 1;
-    addr.port = port;
-    addr.scope_id = 0;
+    set_v6(@mutable addr, port);
     addr
+    machine set_v6(dst: @mutable EndpointAddress, port: u16) {
+        dst.octets[15] = 1;
+        dst.port = port;
+        dst.scope_id = 0;
+    }
 }
 
 public machine endpoint_is_specified(addr: @EndpointAddress) -> bool {
