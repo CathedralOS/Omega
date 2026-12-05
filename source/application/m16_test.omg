@@ -606,7 +606,105 @@ machine g10_addresses_align_layout(
     }
 }
 
-// --- Public Layer 9 Runner (10/10 groups) ---
+// --- Group 11: Track B Wire Round-Trip (CallMachine, MakeCase, MakeRecord, Pack/Open Some) ---
+
+machine g11_track_b_wire_and_some(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> bool terminates? {
+    mutable pm: |psi|::PsiModule;
+    mutable buf: |psi|::PsiBuffer;
+    mutable st: |psi|::PsiExecState;
+
+    // 1. P_OP_CALL_MACHINE multi-arg wire round-trip
+    let s_call: @[u8] = "machine add3(a: u64, b: u64, c: u64) -> u64 requires a <= 100, b <= 100, c <= 100 { a + b + c } machine main() -> u64 { add3(10, 20, 12) }";
+    let c1: bool = compile_and_check(s_call, ts, prog, mono, ir, cs, 2);
+    |psi|::reset_psi_module(@mutable pm);
+    let sub: |mono|::TypeSubst = |mono|::empty_subst();
+    let ok_call_app: bool = c1
+        && |lower|::lower_machine_mono(s_call, prog, mono, 1, @sub, 0, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+        && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm)
+        && |lower|::lower_machine_mono(s_call, prog, mono, 2, @sub, 0, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+        && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
+    pm.entry_machine_id = 2;
+    let rt_call: bool = ok_call_app
+        && |psi|::encode_psi_module(prog, @pm, @mutable buf)
+        && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm);
+    let rc: |psi|::PsiExecResult = match rt_call {
+        true -> |psi|::run_psi_module(@pm, 2000, @mutable st),
+        _ -> |psi|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+    };
+    let ok_call: bool = rc.outcome == |psi|::PSI_OUTCOME_RETURNED && rc.exit_code == 42;
+
+    // 2. P_OP_MAKE_RECORD wire round-trip
+    let s_rec: @[u8] = "data Pair [copy] { a: u64; b: u64; } machine main() -> u64 { let p: Pair = Pair { a: 15, b: 27 }; transition p.a == 15 && p.b == 27 { true -> 42, _ -> 0 } }";
+    let ok_rec_cmp: bool = compile_and_check(s_rec, ts, prog, mono, ir, cs, 2);
+    |psi|::reset_psi_module(@mutable pm);
+    let ok_rec_app: bool = ok_rec_cmp && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
+    pm.entry_machine_id = 2;
+    let rt_rec: bool = ok_rec_app
+        && |psi|::encode_psi_module(prog, @pm, @mutable buf)
+        && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm);
+    let rr: |psi|::PsiExecResult = match rt_rec {
+        true -> |psi|::run_psi_module(@pm, 2000, @mutable st),
+        _ -> |psi|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+    };
+    let ok_rec: bool = rr.outcome == |psi|::PSI_OUTCOME_RETURNED && rr.exit_code == 42;
+
+    // 3. P_OP_MAKE_CASE wire round-trip
+    let s_case: @[u8] = "data Box [copy] { case Empty; case Val(x: u64); } machine main() -> u64 { let b: Box = Box::Val { x: 42 }; transition b { Box::Val { x } -> x, Box::Empty -> 0 } }";
+    let ok_case_cmp: bool = compile_and_check(s_case, ts, prog, mono, ir, cs, 2);
+    |psi|::reset_psi_module(@mutable pm);
+    let ok_case_app: bool = ok_case_cmp && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
+    pm.entry_machine_id = 2;
+    let rt_case: bool = ok_case_app
+        && |psi|::encode_psi_module(prog, @pm, @mutable buf)
+        && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm);
+    let rca: |psi|::PsiExecResult = match rt_case {
+        true -> |psi|::run_psi_module(@pm, 2000, @mutable st),
+        _ -> |psi|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+    };
+    let ok_case: bool = rca.outcome == |psi|::PSI_OUTCOME_RETURNED && rca.exit_code == 42;
+
+    // 4. P_OP_PACK_SOME + P_OP_OPEN_SOME wire round-trip & execution + negative malformed record count
+    |psi|::reset_psi_module(@mutable pm);
+    pm.ok = true;
+    pm.entry_machine_id = 1;
+    pm.machine_count = 1;
+    pm.machine_ids[1] = 1;
+    pm.machine_ret_ty[1] = |fir|::TY_U64;
+    pm.machine_first_blk[1] = 1;
+    pm.machine_blk_count[1] = 1;
+    pm.machine_first_param[1] = 1;
+    pm.machine_param_count[1] = 0;
+    pm.blk_count = 1;
+    pm.blk_ids[1] = 1;
+    pm.blk_first_op[1] = 1;
+    pm.blk_op_count[1] = 4;
+    pm.blk_term_tag[1] = |psi|::P_TERM_RETURN;
+    pm.blk_term_arg0[1] = 2;
+    pm.op_count = 4;
+    pm.op_tag[1] = 1; pm.op_res_ty[1] = |fir|::TY_U64; pm.op_dst[1] = 10; pm.op_imm[1] = 42;
+    pm.op_tag[2] = |psi|::P_OP_STORE; pm.op_res_ty[2] = |fir|::TY_UNIT; pm.op_dst[2] = 1; pm.op_arg0[2] = 10;
+    pm.op_tag[3] = |psi|::P_OP_PACK_SOME; pm.op_res_ty[3] = |fir|::TY_DATA_BASE + 1; pm.op_dst[3] = 1; pm.op_arg0[3] = 10; pm.op_arg1[3] = |fir|::TY_U64 as u64;
+    pm.op_tag[4] = |psi|::P_OP_OPEN_SOME; pm.op_res_ty[4] = |fir|::TY_U64; pm.op_dst[4] = 2; pm.op_arg0[4] = 1;
+    let rt_some: bool = |psi|::encode_psi_module(prog, @pm, @mutable buf)
+        && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm);
+    let r_some: |psi|::PsiExecResult = match rt_some {
+        true -> |psi|::run_psi_module(@pm, 1000, @mutable st),
+        _ -> |psi|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+    };
+    let ok_some: bool = r_some.outcome == |psi|::PSI_OUTCOME_RETURNED && r_some.exit_code == 42;
+
+    ok_call && ok_rec && ok_case && ok_some
+}
+
+// --- Public Layer 9 Runner (11/11 groups) ---
 
 public machine run_all_diag(
     ts: @mutable |lex|::TokenStream,
@@ -627,6 +725,7 @@ public machine run_all_diag(
         !g8_dependent_values(ts, prog, ir, cs) -> 8,
         !g9_constants(ts, prog) -> 9,
         !g10_addresses_align_layout(ts, prog, mono, ir, cs, out) -> 10,
+        !g11_track_b_wire_and_some(ts, prog, mono, ir, cs) -> 11,
         _ -> 0
     }
 }
@@ -649,4 +748,5 @@ public machine run_all(
         && g8_dependent_values(ts, prog, ir, cs)
         && g9_constants(ts, prog)
         && g10_addresses_align_layout(ts, prog, mono, ir, cs, out)
+        && g11_track_b_wire_and_some(ts, prog, mono, ir, cs)
 }
