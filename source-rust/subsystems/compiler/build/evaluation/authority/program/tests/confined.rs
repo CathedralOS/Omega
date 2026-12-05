@@ -95,6 +95,8 @@ fn main() {
     if args.len() < 2 { process::exit(1); }
     match args[1].as_str() {
         "143" => process::exit(143),
+        "exit-access-violation" => process::exit(0xC000_0005_u32 as i32),
+        "exit-max" => process::exit(u32::MAX as i32),
         "abort" => {
             #[link(name = "kernel32")]
             extern "system" {
@@ -102,6 +104,11 @@ fn main() {
             }
             unsafe { RaiseException(0xC000_0005, 1, 0, std::ptr::null()) };
         }
+        "null-deref" => unsafe {
+            let null = std::hint::black_box(std::ptr::null_mut::<u8>());
+            std::ptr::write_volatile(null, 1);
+        },
+        "fastfail-abort" => process::abort(),
         "never" => loop { thread::sleep(Duration::from_secs(1)); },
         "sleep-child" => {
             thread::sleep(Duration::from_millis(300));
@@ -178,7 +185,23 @@ fn main() {
         RunStatus::Exited(143)
     );
     assert_eq!(
+        run(&[b"exit-access-violation"], Default::default(), timeout).status,
+        RunStatus::Exited(0xC000_0005)
+    );
+    assert_eq!(
+        run(&[b"exit-max"], Default::default(), timeout).status,
+        RunStatus::Exited(u32::MAX)
+    );
+    assert_eq!(
         run(&[b"abort"], Default::default(), timeout).status,
+        RunStatus::AbnormalExit
+    );
+    assert_eq!(
+        run(&[b"null-deref"], Default::default(), timeout).status,
+        RunStatus::AbnormalExit
+    );
+    assert_eq!(
+        run(&[b"fastfail-abort"], Default::default(), timeout).status,
         RunStatus::AbnormalExit
     );
     assert_eq!(

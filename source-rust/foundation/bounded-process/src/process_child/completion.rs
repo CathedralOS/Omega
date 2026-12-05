@@ -10,9 +10,27 @@ pub struct BoundedProcessExitStatus {
     success: bool,
     code: Option<i32>,
     unix_signal: Option<i32>,
+    abnormal_termination: bool,
 }
 
 impl BoundedProcessExitStatus {
+    pub(crate) fn from_exit_status(status: ExitStatus, observed_abnormal: bool) -> Self {
+        #[cfg(unix)]
+        let unix_signal = {
+            use std::os::unix::process::ExitStatusExt;
+            status.signal()
+        };
+        #[cfg(not(unix))]
+        let unix_signal = None;
+        let abnormal_termination = unix_signal.is_some() || observed_abnormal;
+        Self {
+            success: !abnormal_termination && status.success(),
+            code: status.code(),
+            unix_signal,
+            abnormal_termination,
+        }
+    }
+
     pub const fn success(&self) -> bool {
         self.success
     }
@@ -21,25 +39,25 @@ impl BoundedProcessExitStatus {
         self.code
     }
 
+    pub const fn code_u32(&self) -> Option<u32> {
+        match self.code {
+            Some(code) => Some(code as u32),
+            None => None,
+        }
+    }
+
     pub const fn unix_signal(&self) -> Option<i32> {
         self.unix_signal
+    }
+
+    pub const fn abnormal_termination(&self) -> bool {
+        self.abnormal_termination
     }
 }
 
 impl From<ExitStatus> for BoundedProcessExitStatus {
     fn from(status: ExitStatus) -> Self {
-        #[cfg(unix)]
-        let unix_signal = {
-            use std::os::unix::process::ExitStatusExt;
-            status.signal()
-        };
-        #[cfg(not(unix))]
-        let unix_signal = None;
-        Self {
-            success: status.success(),
-            code: status.code(),
-            unix_signal,
-        }
+        Self::from_exit_status(status, false)
     }
 }
 

@@ -65,8 +65,8 @@ pub(super) fn run_worker(
     limits: WindowsJobLimits,
     timeout: Duration,
 ) -> (std::process::ExitStatus, Vec<ProcessLimit>) {
-    let mut command = worker_command(mode, value);
-    let mut child = WindowsJobChild::spawn_with_config(&mut command, limits)
+    let command = worker_command(mode, value);
+    let mut child = WindowsJobChild::spawn_with_config(command, limits, false)
         .expect("spawn limited Windows Job worker");
     let status = wait_bounded(&mut child, timeout);
     (status, child.take_limit_events())

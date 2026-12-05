@@ -7,6 +7,7 @@
 // job posts `JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO` on the completion port,
 // guaranteeing that the entire descendant process tree has exited.
 
+mod debug;
 mod job;
 mod launch;
 mod limits;
@@ -40,6 +41,7 @@ use windows_sys::Win32::System::SystemServices::{
 };
 use windows_sys::Win32::System::Threading::CREATE_SUSPENDED;
 
+use self::debug::{WindowsDebugObserver, spawn_observed};
 use self::job::{
     associate_completion_port, configure_job_limits, configure_tool_job, create_completion_port,
     create_job,
@@ -58,11 +60,19 @@ pub(crate) struct WindowsJobChild {
     primary_status: Option<ExitStatus>, // Latched exit status of the primary child once reaped.
     active_processes_zero: bool, // True once `JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO` arrives.
     limit_events: Vec<ProcessLimit>,
+    debug_observer: Option<WindowsDebugObserver>,
 }
 
 impl WindowsJobChild {
     pub(crate) fn take_limit_events(&mut self) -> Vec<ProcessLimit> {
         std::mem::take(&mut self.limit_events)
+    }
+
+    pub(crate) fn join_debug_observer(&mut self) -> bool {
+        match self.debug_observer.take() {
+            Some(observer) => observer.join(),
+            None => false,
+        }
     }
 
     pub(crate) fn resource_usage(&self) -> crate::ProcessResourceUsage {
@@ -73,16 +83,42 @@ impl WindowsJobChild {
         self.child.id()
     }
 
-    pub(crate) fn spawn(command: &mut Command, limits: BoundedProcessLimits) -> io::Result<Self> {
-        Self::spawn_with_config(command, WindowsJobLimits::from_limits(limits)?)
+    pub(crate) fn spawn(
+        command: Command,
+        limits: BoundedProcessLimits,
+        observe_abnormal_exit: bool,
+    ) -> io::Result<Self> {
+        Self::spawn_with_config(
+            command,
+            WindowsJobLimits::from_limits(limits)?,
+            observe_abnormal_exit,
+        )
     }
 
-    fn spawn_with_config(command: &mut Command, limits: WindowsJobLimits) -> io::Result<Self> {
+    fn spawn_with_config(
+        mut command: Command,
+        limits: WindowsJobLimits,
+        observe_abnormal_exit: bool,
+    ) -> io::Result<Self> {
         let job = create_job()?;
         let completion_port = create_completion_port()?;
 
         configure_job_limits(&job, limits)?;
-        Self::spawn_in_job(command, job, completion_port)
+        if observe_abnormal_exit {
+            associate_completion_port(&job, &completion_port)?;
+            let (child, job, observer) = spawn_observed(command, job)?;
+            Ok(Self {
+                child,
+                job,
+                completion_port,
+                primary_status: None,
+                active_processes_zero: false,
+                limit_events: Vec::new(),
+                debug_observer: Some(observer),
+            })
+        } else {
+            Self::spawn_in_job(&mut command, job, completion_port)
+        }
     }
 
     pub(crate) fn spawn_for_tool(command: &mut Command) -> io::Result<Self> {
@@ -123,6 +159,7 @@ impl WindowsJobChild {
             primary_status: None,
             active_processes_zero: false,
             limit_events: Vec::new(),
+            debug_observer: None,
         })
     }
 
@@ -215,6 +252,7 @@ fn job_limit_event(message: u32) -> Option<ProcessLimit> {
 impl Drop for WindowsJobChild {
     fn drop(&mut self) {
         terminate_and_reap_child(&mut self.child, &self.job);
+        let _ = self.join_debug_observer();
     }
 }
 
