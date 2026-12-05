@@ -4038,11 +4038,8 @@ fn a_dispatch_lists_every_declared_case_and_binds_scalar_payloads_as_block_param
         weighs(),
     )
     .unwrap_err();
-    assert_eq!(missing.reason, RefusalReason::Unestablished);
-    assert_eq!(
-        missing.detail,
-        "a dispatch selects no arm for a declared case"
-    );
+    assert_eq!(missing.reason, RefusalReason::Violation);
+    assert_eq!(missing.detail, "this dispatch does not cover case `Empty`");
     // A wildcard after arms naming every declared case is an unreachable
     // branch: accepted, left out of the lowered form, and recorded for its
     // advisory warning (state_contracts.md, "Unreachable branches").
@@ -4106,11 +4103,8 @@ fn a_value_match_left_with_no_arm_refuses_its_uncovered_cases() {
         weighs(),
     )
     .unwrap_err();
-    assert_eq!(refused.reason, RefusalReason::Unestablished);
-    assert_eq!(
-        refused.detail,
-        "a dispatch selects no arm for a declared case"
-    );
+    assert_eq!(refused.reason, RefusalReason::Violation);
+    assert_eq!(refused.detail, "this dispatch does not cover case `Dot`");
 }
 
 #[test]

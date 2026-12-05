@@ -1,1 +1,1 @@
-a dispatch selects no arm for a declared case
+this dispatch does not cover case `Boolean`

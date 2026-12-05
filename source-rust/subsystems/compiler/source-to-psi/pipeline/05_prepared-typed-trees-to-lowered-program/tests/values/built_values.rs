@@ -470,6 +470,17 @@ fn a_literal_of_another_carrier_is_refused_at_the_literal() {
             "{refusal:?}"
         );
     }
+    for receiver in ["bool", "f32", "f64"] {
+        let refusal = refused(&format!("machine ret() -> {receiver} {{ 1u16 }}"));
+        assert_eq!((refusal.stage, refusal.at.as_str()), ("lowering", "1u16"));
+        assert!(
+            refusal.message.starts_with(&format!(
+                "Violation: this literal has scalar carrier `u16` but its context requires \
+                 `{receiver}`: there is no implicit scalar conversion at a receiving type"
+            )),
+            "{refusal:?}"
+        );
+    }
     Program::of("machine choose(x: u8) -> bool { match x { 1u8 -> true, _ -> false, } }")
         .judged(|_| {})
         .accepted();
