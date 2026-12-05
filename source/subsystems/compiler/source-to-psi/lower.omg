@@ -2713,18 +2713,48 @@ machine lower_one_rank_comp(
     ir: @mutable |fir|::FlatIR
 ) -> u64 terminates? {
     transition {
-        view == |arena|::RANK_VIEW_NAMED -> fail_zero(ir, err_pos),
+        view == |arena|::RANK_VIEW_SCALAR -> do_scalar(src, prog, comp, subst_did, subst_ca, err_pos, ir),
         view == |arena|::RANK_VIEW_RECORD_FIELDS -> do_field(src, prog, comp, subst_did, subst_ca, err_pos, ir),
         view == |arena|::RANK_VIEW_INC_TO -> do_diff(src, prog, comp, |fir|::ARITH_EXACT, subst_did, subst_ca, err_pos, ir),
         view == |arena|::RANK_VIEW_BOUNDED_DIST -> do_diff(src, prog, comp, |fir|::ARITH_SAT, subst_did, subst_ca, err_pos, ir),
         view == |arena|::RANK_VIEW_SLICE_LEN -> do_slice_len(src, prog, comp, subst_did, subst_ca, err_pos, ir),
-        _ -> lower_rank_span_expr(src, prog, comp.start, comp.len, subst_did, subst_ca, err_pos, ir).val_id
+        view == |arena|::RANK_VIEW_DESC -> lower_rank_span_expr(src, prog, comp.start, comp.len, subst_did, subst_ca, err_pos, ir).val_id,
+        _ -> fail_zero(ir, err_pos)
+    }
+    machine do_scalar(src: @[u8], prog: @|arena|::ProgramArena, comp: |arena|::RankCompSpan,
+        subst_did: u64, subst_ca: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
+        let measure: u64 = comp.projection_decl as u64;
+        transition measure > 0 && measure <= prog.decl_count && measure < |arena|::MAX_DECLS {
+            true -> {
+                let d: |arena|::Decl = prog.decls[measure];
+                let subject: ExprResult = lower_rank_span_expr(src, prog, comp.start, comp.len, subst_did, subst_ca, pos, ir);
+                match d.kind == |arena|::DECL_MEASURE && d.param_count == 1 && d.first_param > 0 && d.first_param < |arena|::MAX_PARAMS && subject.val_id > 0 {
+                    true -> eval_body(src, prog, d, measure, subject, pos, ir),
+                    false -> fail_zero(ir, pos)
+                }
+            }, false -> fail_zero(ir, pos)
+        }
+    }
+    machine eval_body(src: @[u8], prog: @|arena|::ProgramArena, d: |arena|::Decl, measure: u64,
+        subject: ExprResult, pos: u64, ir: @mutable |fir|::FlatIR) -> u64
+    requires d.first_param < |arena|::MAX_PARAMS terminates? {
+        let p: |arena|::Param = prog.params[d.first_param];
+        let formal: u16 = resolve_type_in_file(src, prog, d.file_id, p.type_start, p.type_len);
+        let result: u16 = resolve_type_in_file(src, prog, d.file_id, d.ret_type_start, d.ret_type_len);
+        let args: u64 = match formal == subject.type_id && is_int_type(result) {
+            true -> |fir|::push_call_arg(ir, subject.val_id, pos), false -> 0
+        };
+        let value: ExprResult = match args > 0 {
+            true -> lower_rank_span_expr(src, prog, d.body_start, d.body_len, measure, args, pos, ir),
+            false -> err_expr(ir, pos)
+        };
+        match value.val_id > 0 && value.type_id == result { true -> value.val_id, false -> fail_zero(ir, pos) }
     }
     machine do_field(src: @[u8], prog: @|arena|::ProgramArena, comp: |arena|::RankCompSpan,
         subst_did: u64, subst_ca: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
         let subject: ExprResult = lower_rank_span_expr(src, prog, comp.start, comp.len, subst_did, subst_ca, pos, ir);
         let did: u64 = |fir|::data_decl_id(|fir|::strip_domains(prog, subject.type_id));
-        transition subject.val_id > 0 && subject.val_id < 1024 && did > 0 && did == comp.projection_owner as u64 {
+        transition subject.val_id > 0 && subject.val_id < 1024 && did > 0 && did == comp.projection_decl as u64 {
             true -> {
                 let field: FieldInfo = find_data_field(src, prog, did, comp.aux_start, comp.aux_len);
                 let pid: u64 = record_place(ir, ir.vals[subject.val_id].def_inst, subject.val_id);
