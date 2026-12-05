@@ -46,13 +46,13 @@ belongs in Git rather than an enduring instruction to preserve old machinery.
 
 ## Measurements
 
-Keep inputs, command, source revision and host with a useful measurement. A
-superseded run is not a current correctness or performance claim.
+Compiler throughput and generated-code runtime benchmarks live in
+[wiki/benchmarks/](../benchmarks/README.md), overwritten in place per host.
+Only unpromoted optimizer evidence and historical qualification notes stay
+under `wiki/drafts/measurements/`.
 
 - [Optimizer promotion evidence](measurements/optimizer_promotion_evidence.md):
   incomplete candidate evidence, not approval or an automated gate.
-- [Test-cycle measurements](measurements/test_cycle_measurements.md): evidence
-  for active repairs; remove superseded reports when those repairs close.
 
 ## Designs
 

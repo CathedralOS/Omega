@@ -1,7 +1,9 @@
 # Omega Compiler & Runtime Benchmark Runner (`tools/bench/`)
 
 `tools/bench/` is Omega's standardized benchmark runner written in pure Omega
-and executed on Psi via `omega run`. It covers two distinct measurement suites:
+and executed on Psi via `omega run`. Published latest per-host scorecards live
+in [wiki/benchmarks/](../../wiki/benchmarks/README.md) (overwritten in place on
+refresh). It covers two distinct measurement suites:
 
 1. **Compiler throughput (`suite/v1`)**: answers in one screen *Did the build
    get slower, which stage accounts for it, and did that stage receive more work

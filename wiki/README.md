@@ -5,6 +5,7 @@
 | [learn/](learn/index.html) | Illustrated field guide for reading Omega and supervising agent-written code. |
 | [language_guide/](language_guide/language_guide.md) | How to write Omega: a tutorial starting from code. |
 | spec/ | Current contracts, organized by subject. |
+| [benchmarks/](benchmarks/README.md) | Latest per-host compiler cost and generated-code runtime benchmarks. |
 | [proposals/](proposals/README.md) | Proposed changes, not current rules. |
 | [drafts/](drafts/README.md) | Temporary investigations and implementation plans. |
 

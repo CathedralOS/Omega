@@ -49,7 +49,6 @@ fingerprint and consumed token/root counts.
 
 For paired comparisons, build without running with
 `mbx bench -p source-compiler --features test-support --bench lexing_lexer_timing --no-run`. Retain the
-executable at the printed path and use [omega-bench](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tools/benchmark/README.md)'s `reported_work`
-plans. Keep input files and executables unchanged during a run. The
-[initial comparison](../../../../../../wiki/drafts/measurements/rust_lexer_2026_11_16.md)
-records the measured changes and host limitations.
+executable at the printed path and compare it with [tools/bench](../../../../../../tools/bench/README.md)
+(`runtime/v1`) or [omega-bench](../../../../../../tools/benchmark/README.md).
+Published per-host benchmark baselines live in [wiki/benchmarks](../../../../../../wiki/benchmarks/README.md).
