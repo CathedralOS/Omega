@@ -1,6 +1,7 @@
 //! Check the same authored call before provider selection and at a closed receipt.
 use super::{
-    AWAIT_CHANGE, expect_unproved_progress, reject_deadlock, requires_an_external_enabler,
+    AWAIT_CHANGE, expect_unproved_progress, expect_unproved_progress_at, reject_deadlock,
+    requires_an_external_enabler,
 };
 use crate::RouteVerdict;
 use crate::tests::build_purpose::judge_build_published;
@@ -231,4 +232,127 @@ machine build_entry() reaches SelectedObserve crashes? Trap {
     machine bad() crashes Trap { crash Trap; }
 }";
     assert_eq!(selected(plain), None);
+}
+
+#[test]
+fn ranked_structural_case_walks_distinguish_terminating_loops_from_atomic_spins() {
+    macro_rules! core {
+        ($file:literal) => {
+            (
+                $file,
+                "",
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../../../../source/library/core/",
+                    $file
+                )),
+            )
+        };
+    }
+    let core = [core!("algebra.omg"), core!("nat.omg")];
+
+    // Positive: a proved-terminating multi-block `StructuralCase` loop calling a
+    // boundary helper must not be rejected as an unmodeled atomic spin.
+    let ranked_walk = r#"
+use {omega}/language/core/nat.omg;
+data Inventory { count: u64; }
+data Snapshot {
+    case Ready(word: u64);
+    case Missing;
+}
+boundary trait FirmwareProbe {
+    machine read_word(inv: @Inventory, index: u64) -> Snapshot reaches none;
+}
+machine probe(inv: @Inventory, index: u64) -> Snapshot reaches FirmwareProbe {
+    FirmwareProbe::read_word(inv, index)
+}
+machine walk(inv: @Inventory) -> bool reaches FirmwareProbe {
+    transition { _ -> next_entry(inv, 0u64) }
+
+    machine next_entry(inv: @Inventory, index: u64) -> bool
+    requires index <= 8u64
+    terminates by index -> |nat|::Nat::IncreasingTo(8u64) {
+        transition index < inv.count && index < 8u64 {
+            true -> open(inv, index),
+            false -> true
+        }
+    }
+
+    machine open(inv: @Inventory, index: u64) -> bool
+    requires index < 8u64
+    terminates by index -> |nat|::Nat::IncreasingTo(8u64) {
+        let snap: Snapshot = probe(inv, index);
+        transition snap {
+            Snapshot::Ready { word } -> check(inv, index, word),
+            Snapshot::Missing -> false
+        }
+    }
+
+    machine check(inv: @Inventory, index: u64, word: u64) -> bool
+    requires index < 8u64
+    terminates by index -> |nat|::Nat::IncreasingTo(8u64) {
+        transition word != 0u64 {
+            true -> next_entry(inv, index + 1u64),
+            false -> false
+        }
+    }
+}
+machine build_entry() reaches FirmwareProbe {
+    let inv: Inventory = Inventory { count: 4u64 };
+    let _ok: bool = walk(@inv);
+}
+"#;
+    let verdict = judge_build_published(
+        ranked_walk,
+        &core,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    assert!(
+        matches!(verdict, RouteVerdict::Accepted(_)),
+        "proved-terminating StructuralCase walk must be accepted: {verdict:?}"
+    );
+
+    // Negative twin: a non-terminating multi-block atomic spin through
+    // `StructuralCase` must still be refused.
+    let multi_block_atomic_spin = r#"
+data Flag { cell: AtomicU32; }
+data Status {
+    case Wait;
+    case Done;
+}
+boundary trait ExternalGate {
+    machine ping(flag: @Flag) -> u32 reaches none;
+}
+machine observe_status(flag: @Flag) -> Status {
+    transition flag.cell.load(NoOrdering) == 0u32 {
+        true -> Status::Wait,
+        false -> Status::Done
+    }
+}
+machine spin_wait(flag: @Flag) terminates? {
+    transition { _ -> check(flag, 0u64) }
+
+    machine check(flag: @Flag, ticks: u64) terminates? {
+        let status: Status = observe_status(flag);
+        transition status {
+            Status::Wait -> retry(flag, ticks),
+            Status::Done -> done()
+        }
+    }
+
+    machine retry(flag: @Flag, ticks: u64) terminates? {
+        transition { _ -> check(flag, ticks +% 1u64) }
+    }
+
+    machine done() {}
+}
+machine build_entry() reaches ExternalGate terminates? {
+    let flag: Flag;
+    flag.cell.store(0u32, NoOrdering);
+    let _n: u32 = ExternalGate::ping(@flag);
+    spin_wait(@flag);
+}
+"#;
+    expect_unproved_progress_at(multi_block_atomic_spin, "spin_wait");
 }

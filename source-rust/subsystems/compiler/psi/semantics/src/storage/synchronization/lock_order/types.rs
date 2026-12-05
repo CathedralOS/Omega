@@ -505,6 +505,15 @@ pub struct LockOrderSummary {
     /// Whether this machine (or a callee/cleanup/callback) may crash or abort
     /// without returning normally, which would leak any lock held by a caller.
     pub(in crate::storage::synchronization) may_crash: bool,
+    /// Exact set of formal atomic cells observed (read or RMW) by this machine
+    /// and its callees; `None` whenever any observation touches local/unknown
+    /// storage or an opaque call/callback.
+    pub(in crate::storage::synchronization) observed_atomics: Option<Vec<LockSubject>>,
+    /// When `unresolved_binding` came exclusively from an unmodeled atomic-dependent
+    /// cycle whose observed cells are all known formal subjects and whose cycle
+    /// unmasks interrupts, carries those subjects so `StaticInterruptWork` can
+    /// prove an installed interrupt handler writes every one of them.
+    pub(in crate::storage::synchronization) interrupt_wait_subjects: Option<Vec<LockSubject>>,
 }
 
 impl LockOrderSummary {
@@ -594,6 +603,20 @@ impl LockOrderSummary {
                     }
                 }
             }
+        }
+        if let Some(subjects) = &mut self.observed_atomics {
+            for subject in subjects.iter_mut() {
+                map_one(subject)?;
+            }
+            subjects.sort();
+            subjects.dedup();
+        }
+        if let Some(subjects) = &mut self.interrupt_wait_subjects {
+            for subject in subjects.iter_mut() {
+                map_one(subject)?;
+            }
+            subjects.sort();
+            subjects.dedup();
         }
         Some(())
     }

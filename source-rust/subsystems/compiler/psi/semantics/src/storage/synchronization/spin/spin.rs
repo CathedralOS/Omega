@@ -9,6 +9,7 @@ mod observations;
 mod orbit;
 mod returned;
 pub(super) use orbit::{Orbit, Trip};
+pub(super) use returned::is_inert_compiler_boundary;
 mod subject;
 use subject::Subjects;
 pub(super) use subject::{Subject, fixed_extent, type_path};
@@ -1104,6 +1105,11 @@ pub(super) fn has_atomic_dependent_same_arg_cycle(
     //    observation (directly or through a helper / boundary / callback).
     let mut observed_callees = Facts::<semantic_vocabulary::MachineId, bool>::default();
     let mut callee_may_observe = |callee: TargetMachineCallable| -> bool {
+        if let TargetMachineCallable::Boundary(b_slot) = callee
+            && returned::is_inert_compiler_boundary(module, b_slot)
+        {
+            return false;
+        }
         match super::selected::SelectedCall::resolve(callee, boundary) {
             Some(super::selected::SelectedCall::Local(id)) => {
                 if let Some(&known) = observed_callees.get(&id) {
