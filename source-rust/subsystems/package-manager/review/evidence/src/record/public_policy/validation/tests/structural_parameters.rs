@@ -132,6 +132,46 @@ fn saved_traits_check_indices_against_structural_parameters() {
 }
 
 #[test]
+fn saved_callback_result_relations_preserve_the_binder_and_ordered_arguments() {
+    use PackageReviewContractExpression as Expression;
+    let make = |binder, argument| {
+        let mut baseline = policy(Some(vec![1, 3]));
+        let requirement = &mut baseline.public_api.traits[0].requirements[0];
+        requirement
+            .type_parameters
+            .push(PackagePolicyTypeParameter {
+                kind: PackagePolicyTypeParameterKind::Machine(
+                    PackagePolicyMachineParameterContract::RequirementIdentity,
+                ),
+                bounds: requirement.type_parameters[0].bounds,
+            });
+        requirement.contracts.push(PackageReviewCallableContract {
+            kind: PackageReviewContractKind::Ensures,
+            result_case: None,
+            binding: None,
+            fact: PackageReviewContractFact::Expression(Expression::CallbackResultRelation {
+                binder,
+                arguments: vec![Expression::Parameter(argument), Expression::Result],
+            }),
+        });
+        baseline
+    };
+    let valid = make(1, 0);
+    assert_eq!(recover(&valid), Ok(valid.clone()));
+    let text = valid.canonical_text().unwrap();
+    let (from_text, _) =
+        PackagePolicyBaseline::recover_text_with_usage(&text, Default::default()).unwrap();
+    assert_eq!(from_text, valid);
+    // Binder zero is a constant, binder two is absent, and parameter four is outside the signature.
+    for invalid in [make(0, 0), make(2, 0), make(1, 4)] {
+        assert_eq!(
+            recover(&invalid),
+            Err(PackagePolicyRecoveryError::InvalidValue)
+        );
+    }
+}
+
+#[test]
 fn projected_returned_borrows_round_trip_and_distinguish_sibling_paths() {
     use terminal_psi::{
         BoundaryLifetimeDependency, DeclaredResultLifetime, LifetimeMember::*, StructuralAccess,

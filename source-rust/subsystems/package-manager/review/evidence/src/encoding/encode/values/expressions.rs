@@ -147,6 +147,11 @@ fn encode_contract_expression_body(
             encoder.u32_field("position", *position)?;
         }
         PackageReviewContractExpression::Result => encoder.tag("result", 3),
+        PackageReviewContractExpression::CallbackResultRelation { binder, arguments } => {
+            encoder.tag("callback_result_relation", 30);
+            encoder.u32_field("binder", *binder)?;
+            encoder.sequence_field("arguments", arguments, encode_contract_expression)?;
+        }
         PackageReviewContractExpression::GenericBinder(position) => {
             encoder.tag("generic_binder", 4);
             encoder.u32_field("position", *position)?;

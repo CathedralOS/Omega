@@ -706,6 +706,31 @@ impl PolicySource<'_> {
                     case: self.nominal(case.symbol)?,
                 }
             }
+            ExpressionNode::Call(call) if call.callback_result_relation.is_valid() => {
+                // The checked relation names the caller's static callback. Its
+                // selected implementation can differ at each use of the caller.
+                let binder = scope
+                    .statics
+                    .iter()
+                    .position(|parameter| parameter.symbol == call.callback_result_relation)
+                    .ok_or_else(|| {
+                        unavailable("the static callback binder of a result relation")
+                    })?;
+                let arguments = self
+                    .typed()
+                    .expression_table
+                    .expression_handles(call.arguments)
+                    .iter()
+                    .map(|&argument| {
+                        self.scoped_expression_in(argument, scope, match_subjects, depth + 1)
+                    })
+                    .collect::<Result<_, _>>()?;
+                Expression::CallbackResultRelation {
+                    binder: u32::try_from(binder)
+                        .map_err(|_| unavailable("a contract static binder ordinal"))?,
+                    arguments,
+                }
+            }
             ExpressionNode::Call(call) if call.layout_query.is_some() => {
                 use language_core::data_layout_queries::DataLayoutQueryKind;
                 use review_evidence::record::PackageReviewLayoutQueryKind;

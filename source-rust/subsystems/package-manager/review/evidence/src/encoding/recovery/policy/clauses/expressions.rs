@@ -158,6 +158,10 @@ pub(in crate::encoding::recovery) fn expression(
                 }),
                 operand: type_identity(reader)?,
             },
+            30 => Expression::CallbackResultRelation {
+                binder: reader.u32()?,
+                arguments: reader.sequence(1, expression)?,
+            },
             29 => Expression::SavedSubject {
                 depth: reader.u32()?,
                 case_component: reader.boolean()?,

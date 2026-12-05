@@ -54,6 +54,14 @@ fn expression_in_match(
                 return Err("contract result has no result value in this scope");
             }
         }
+        Expression::CallbackResultRelation { binder, arguments } => {
+            if !matches!(scope.static_kind(*binder), Some(BinderKind::Machine)) {
+                return Err("callback result relation does not name a machine binder");
+            }
+            for argument in arguments {
+                expression_in_match(argument, scope, match_subjects, nesting + 1)?;
+            }
+        }
         Expression::GenericBinder(ordinal) => {
             if scope.static_kind(*ordinal).is_none() {
                 return Err("contract generic binder escapes its static telescope");
