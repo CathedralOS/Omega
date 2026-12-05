@@ -22,6 +22,8 @@ pub enum CoverageForm {
     /// A required proof goal whose search ran out of its step budget
     /// (code 37). Its coordinate is the obligation's identity.
     ProofGoalSteps,
+    /// Summands needed by a record-index expansion, under the root Build's grant.
+    ProofIndexExpansionTerms,
 }
 
 impl CoverageForm {
@@ -36,6 +38,7 @@ impl CoverageForm {
             "coverage_transition_forms" => Some(Self::TransitionForm),
             "coverage_proof_goal_forms" => Some(Self::ProofGoalForm),
             "proof_search_goal_steps" => Some(Self::ProofGoalSteps),
+            "proof_index_expansion_terms" => Some(Self::ProofIndexExpansionTerms),
             _ => None,
         }
     }
@@ -51,6 +54,7 @@ impl CoverageForm {
             Self::TransitionForm => "coverage_transition_forms",
             Self::ProofGoalForm => "coverage_proof_goal_forms",
             Self::ProofGoalSteps => "proof_search_goal_steps",
+            Self::ProofIndexExpansionTerms => "proof_index_expansion_terms",
         }
     }
 
@@ -66,14 +70,15 @@ impl CoverageForm {
             Self::TransitionForm => 23,
             Self::ProofGoalForm => 36,
             Self::ProofGoalSteps => 37,
+            Self::ProofIndexExpansionTerms => 38,
         }
     }
 
-    /// The provision's specified limit: 0 for a coverage form, which has no
-    /// capacity, else the largest amount a request may use.
+    /// The default allowance. The root Build can change its summand grant.
     pub const fn limit(self) -> u64 {
         match self {
             Self::ProofGoalSteps => 100_000,
+            Self::ProofIndexExpansionTerms => 64,
             _ => 0,
         }
     }
@@ -89,10 +94,20 @@ impl CoverageForm {
     /// for this use, which may be below the specified one: the request asked
     /// for one more than it.
     pub const fn exceeded_at(self, coordinate: u64, limit: u64) -> ExceededProvision {
+        self.requested_at(coordinate, limit, limit.saturating_add(1))
+    }
+
+    /// Preserve the measured demand when one operation needs several more units.
+    pub const fn requested_at(
+        self,
+        coordinate: u64,
+        limit: u64,
+        requested: u64,
+    ) -> ExceededProvision {
         ExceededProvision {
             resource: self.resource(),
             limit,
-            requested: limit.saturating_add(1),
+            requested,
             coordinate,
         }
     }
@@ -121,16 +136,15 @@ impl record_storage::Record for ExceededProvision {
             let form = CoverageForm::from_resource(&resource).ok_or_else(|| {
                 input.error(format!("unknown retained provision resource `{resource}`"))
             })?;
-            if limit > form.limit() {
-                return Err(input.error("retained provision exceeds its specified limit"));
+            if form == CoverageForm::ProofIndexExpansionTerms {
+                // An overflowing demand is retained at u64::MAX.
+                if limit == 0 || requested <= limit && requested != u64::MAX {
+                    return Err(input.error("retained expansion does not exceed its summand grant"));
+                }
+            } else if limit > form.limit() || requested != limit.saturating_add(1) {
+                return Err(input.error("retained provision has inconsistent limit or demand"));
             }
-            let recovered = form.exceeded_at(coordinate, limit);
-            if recovered.requested != requested {
-                return Err(
-                    input.error("retained coverage provision has inconsistent limit or demand")
-                );
-            }
-            Ok(recovered)
+            Ok(form.requested_at(coordinate, limit, requested))
         })
     }
 }
@@ -149,6 +163,30 @@ mod tests {
         let reduced = CoverageForm::ProofGoalSteps.exceeded_at(9, 8_192);
         assert_eq!((reduced.limit, reduced.requested), (8_192, 8_193));
         assert_eq!(CoverageForm::ProofGoalSteps.code(), 37);
+    }
+
+    #[test]
+    fn expansion_records_retain_the_measured_demand_and_selected_grant() {
+        use record_storage::{RecordLimits, decode, encode};
+
+        let form = CoverageForm::ProofIndexExpansionTerms;
+        assert_eq!(form.code(), 38);
+        for (limit, requested) in [(1, 4), (128, 192), (64, u64::MAX)] {
+            let provision = form.requested_at(11, limit, requested);
+            let bytes = encode(&provision, RecordLimits::default()).unwrap();
+            assert_eq!(
+                decode::<ExceededProvision>(&bytes, RecordLimits::default()).unwrap(),
+                provision
+            );
+        }
+        for (limit, requested) in [(0, 4), (4, 4), (5, 4)] {
+            let bytes = encode(
+                &form.requested_at(11, limit, requested),
+                RecordLimits::default(),
+            )
+            .unwrap();
+            assert!(decode::<ExceededProvision>(&bytes, RecordLimits::default()).is_err());
+        }
     }
 
     #[test]
