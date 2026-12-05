@@ -517,34 +517,11 @@ fn project_root<Publisher>(
     // A plain requirement is supplied by its executed Build locator. Present
     // that checked receipt directly to native admission exactly once.
     let module = artifact.semantic_module();
-    let mut native_bindings = Vec::new();
-    let mut direct_boundary_leaves = Vec::new();
-    for leaf in realization.direct_boundary_leaves() {
-        let Some(boundary) = leaf.receiving_declaration(module).map_err(refuse)? else {
-            continue;
-        };
-        if boundary.kind == semantic_vocabulary::BoundaryRequirementKind::Trait
-            && matches!(
-                &leaf.execution,
-                direct_boundary_bindings::DirectBoundaryExecution::Foreign(_)
-            )
-        {
-            native_bindings.push(
-                leaf.validate_plain_execution(
-                    module,
-                    realization.evaluated_native_bindings(),
-                    realization.evaluated_binding_identities(),
-                )
-                .map_err(refuse)?,
-            );
-        } else {
-            direct_boundary_leaves.push(leaf);
-        }
-    }
+    let bindings = realization.execution_bindings(module).map_err(refuse)?;
     let native = TerminalNativeProposalRequest {
         evaluated_binding_identities: realization.evaluated_binding_identities(),
-        native_bindings: &native_bindings,
-        direct_boundary_leaves,
+        native_bindings: &bindings.native,
+        direct_boundary_leaves: bindings.other,
         target_profile: profile,
         target_provider: provider_proposal,
         boundaries: BoundaryApplicationSettlement {

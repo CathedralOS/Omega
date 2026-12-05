@@ -266,6 +266,13 @@ impl RealizedTargetSupply {
     }
 }
 
+/// Foreign Build bindings carry their execution receipts. Other direct providers
+/// keep their selected plan when passed to native admission.
+pub struct ExecutionBindings<'a> {
+    pub native: Vec<native_binding_admission::NativeBindingInput<'a>>,
+    pub other: Vec<&'a DirectBoundaryLeaf>,
+}
+
 impl SelectedProviderRealization {
     /// `program` is the identity of `module` that `realize_target_supply`
     /// already checked against the closed logical providers.
@@ -594,6 +601,36 @@ impl SelectedProviderRealization {
         self.realizations
             .iter()
             .map(|row| row.executions.as_slice())
+    }
+    pub fn execution_bindings(
+        &self,
+        module: &TerminalModule,
+    ) -> Result<ExecutionBindings<'_>, String> {
+        let mut native_bindings = Vec::new();
+        let mut direct_boundary_leaves = Vec::new();
+        for leaf in self.direct_boundary_leaves() {
+            let Some(boundary) = leaf.receiving_declaration(module)? else {
+                continue;
+            };
+            if boundary.kind == semantic_vocabulary::BoundaryRequirementKind::Trait
+                && matches!(
+                    &leaf.execution,
+                    direct_boundary_bindings::DirectBoundaryExecution::Foreign(_)
+                )
+            {
+                native_bindings.push(leaf.validate_plain_execution(
+                    module,
+                    self.evaluated_native_bindings(),
+                    self.evaluated_binding_identities(),
+                )?);
+            } else {
+                direct_boundary_leaves.push(leaf);
+            }
+        }
+        Ok(ExecutionBindings {
+            native: native_bindings,
+            other: direct_boundary_leaves,
+        })
     }
     pub fn direct_boundary_leaves(&self) -> &[DirectBoundaryLeaf] {
         &self.direct_boundary_leaves

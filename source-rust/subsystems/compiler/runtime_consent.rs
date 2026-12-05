@@ -186,8 +186,14 @@ pub(super) fn compare(
     // The locked source and target were checked before this Build ran. Its root grants
     // still have to name providers selected by this execution of the Build.
     let grants = declarations.root_provider_grants(package)?;
-    super::selected_provider_grants(&proposal.providers().selection, grants)
-        .map_err(|error| vec![error])?;
+    super::selected_provider_grants(
+        &proposal.providers().selection,
+        grants,
+        proposal.target_profile(),
+        program.semantic_module(),
+        || Ok(proposal.providers().native_bindings.inputs()),
+    )
+    .map_err(|error| vec![error])?;
     let mut rows = Vec::new();
     let error = |reason: &str| {
         vec![
