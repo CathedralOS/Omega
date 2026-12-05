@@ -38,19 +38,44 @@ pub fn check_float_meaning_normalization<'a>(
     conclusion: &Proposition,
     premises: impl IntoIterator<Item = &'a Proposition>,
 ) -> Result<(), FloatMeaningNormalizationError> {
+    let (mut normalization, left, right) = normalize(equation(conclusion)?, premises)?;
+    if normalization.root(left) == normalization.root(right) {
+        Ok(())
+    } else {
+        Err(FloatMeaningNormalizationError::NotEstablished)
+    }
+}
+
+/// Find literal representatives of the two projected meanings for proof search.
+/// The two rows of the query are imported independently. Only cited premises equate them.
+pub fn float_comparison_representatives<'a>(
+    left: &ScalarTerm,
+    right: &ScalarTerm,
+    premises: impl IntoIterator<Item = &'a Proposition>,
+) -> Result<[IeeeFloatValue; 2], FloatMeaningNormalizationError> {
+    let query = ClauseIdentity::float_projection_equality(left.clone(), right.clone())
+        .map_err(FloatMeaningNormalizationError::Malformed)?;
+    let (mut normalization, left, right) = normalize(&query, premises)?;
+    let left = normalization.root(left);
+    let right = normalization.root(right);
+    Ok([
+        normalization.literals[left].ok_or(FloatMeaningNormalizationError::NotEstablished)?,
+        normalization.literals[right].ok_or(FloatMeaningNormalizationError::NotEstablished)?,
+    ])
+}
+
+fn normalize<'a>(
+    goal: &ClauseIdentity,
+    premises: impl IntoIterator<Item = &'a Proposition>,
+) -> Result<(Normalization, usize, usize), FloatMeaningNormalizationError> {
     let mut normalization = Normalization::new()?;
-    let goal = equation(conclusion)?;
     let (left, right) = normalization.import(goal)?;
     for premise in premises {
         let (left, right) = normalization.import(equation(premise)?)?;
         normalization.join(left, right)?;
     }
     normalization.finish()?;
-    if normalization.root(left) == normalization.root(right) {
-        Ok(())
-    } else {
-        Err(FloatMeaningNormalizationError::NotEstablished)
-    }
+    Ok((normalization, left, right))
 }
 
 fn equation(proposition: &Proposition) -> Result<&ClauseIdentity, FloatMeaningNormalizationError> {

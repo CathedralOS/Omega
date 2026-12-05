@@ -220,30 +220,30 @@ impl<'a> Prover<'a> {
                 premise: Box::new(self.facts[index].proposition().clone()),
                 conclusion: Box::new(Proposition::Falsehood),
             };
-            self.select_transport_inputs(&negation);
-            let inputs = &self.transport.selected;
-            let Ok(closed) = check_value_equality_denotation(
-                self.context,
-                &negation,
-                inputs
-                    .iter()
-                    .map(|&index| self.facts[self.equations[index]].proposition()),
-            ) else {
-                continue;
-            };
-            let Some(proof) = self.closed(closed) else {
-                continue;
-            };
-            let negation = node(
-                negation,
-                ProofRule::ValueEqualityTransport {
-                    premise: Arc::new(proof),
-                    equalities: inputs
+            let negation = self.comparison_from_meanings(&negation).or_else(|| {
+                self.select_transport_inputs(&negation);
+                let inputs = &self.transport.selected;
+                let closed = check_value_equality_denotation(
+                    self.context,
+                    &negation,
+                    inputs
                         .iter()
-                        .map(|&index| self.facts[self.equations[index]].proof_arc(&self.facts))
-                        .collect(),
-                },
-            );
+                        .map(|&index| self.facts[self.equations[index]].proposition()),
+                )
+                .ok()?;
+                let proof = self.closed(closed)?;
+                Some(node(
+                    negation.clone(),
+                    ProofRule::ValueEqualityTransport {
+                        premise: Arc::new(proof),
+                        equalities: inputs
+                            .iter()
+                            .map(|&index| self.facts[self.equations[index]].proof_arc(&self.facts))
+                            .collect(),
+                    },
+                ))
+            });
+            let Some(negation) = negation else { continue };
             let absurd = node(
                 Proposition::Falsehood,
                 ProofRule::ImplicationElimination {

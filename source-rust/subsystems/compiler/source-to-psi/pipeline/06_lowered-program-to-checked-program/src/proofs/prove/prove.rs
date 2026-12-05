@@ -594,6 +594,7 @@ pub(crate) struct Prover<'a> {
     exact_facts: ExactFacts,
     /// Actual implication facts, prepared once for goal-directed elimination.
     implications: ImplicationConclusions,
+    float_meaning_index: std::cell::OnceCell<std::collections::BTreeMap<ScalarTerm, Vec<usize>>>,
     float_integer_equalities: floats::float_integer::Equalities,
     /// Checked definitions for transport: Boolean values, literals, exact
     /// initial-content aliases, and semantic integer expressions retaining
@@ -1244,6 +1245,7 @@ impl<'a> Prover<'a> {
             exact_facts,
             implications,
             float_integer_equalities,
+            float_meaning_index: std::cell::OnceCell::new(),
             equations,
             definitions,
             arrival_equations,

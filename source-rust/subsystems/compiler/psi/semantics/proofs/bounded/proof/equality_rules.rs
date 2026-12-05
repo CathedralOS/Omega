@@ -104,12 +104,87 @@ pub(super) fn check_predicate_denotation(
     Ok(())
 }
 
+/// The closed comparison justified by the cited projection identities. Retain
+/// the operand order for elaboration, including when two literals compare equal.
+pub fn closed_projection_comparison<'a>(
+    conclusion: &Proposition,
+    equalities: impl Iterator<Item = &'a Proposition>,
+) -> Option<Proposition> {
+    use semantic_vocabulary::ScalarTerm;
+    let (relation, negated) = match conclusion {
+        Proposition::Implication {
+            premise,
+            conclusion,
+        } if **conclusion == Proposition::Falsehood => (premise.as_ref(), true),
+        other => (other, false),
+    };
+    let Proposition::ScalarIeeeFloatComparison {
+        kind,
+        format,
+        left,
+        right,
+    } = relation
+    else {
+        return None;
+    };
+    let mut operands = [left, right];
+    for eq in equalities {
+        let Proposition::DeclarationIdentity(clause) = eq else {
+            return None;
+        };
+        let (a, b) = clause.float_projection_pair()?;
+        let (subject, literal) = match (a, b) {
+            (ScalarTerm::IeeeFloatLiteral(_), ScalarTerm::IeeeFloatLiteral(_)) => return None,
+            (_, ScalarTerm::IeeeFloatLiteral(_)) => (a, b),
+            (ScalarTerm::IeeeFloatLiteral(_), _) => (b, a),
+            _ => return None,
+        };
+        if !operands.contains(&subject) {
+            return None;
+        }
+        for operand in &mut operands {
+            if *operand == subject {
+                *operand = literal;
+            }
+        }
+    }
+    let [left, right] = operands;
+    let closed = Proposition::ScalarIeeeFloatComparison {
+        kind: *kind,
+        format: *format,
+        left: left.clone(),
+        right: right.clone(),
+    };
+    if closed_predicates::closed_ieee_relation(&closed)? == negated {
+        return None;
+    }
+    Some(if negated {
+        Proposition::Implication {
+            premise: Box::new(closed),
+            conclusion: Box::new(Proposition::Falsehood),
+        }
+    } else {
+        closed
+    })
+}
+
 pub(crate) fn value_equality_transport_relation<'a>(
     context: &PropositionContext,
     premise: &Proposition,
     equalities: impl Iterator<Item = &'a Proposition> + Clone,
     conclusion: &Proposition,
 ) -> Result<(), ProofError> {
+    if equalities
+        .clone()
+        .any(|eq| matches!(eq, Proposition::DeclarationIdentity(_)))
+    {
+        return (premise == &Proposition::Truth
+            && closed_projection_comparison(conclusion, equalities).is_some())
+        .then_some(())
+        .ok_or(ProofError::RuleConclusionMismatch(
+            "IEEE comparison meaning transport",
+        ));
+    }
     let original = crate::check_value_equality_denotation(context, premise, equalities.clone())
         .map_err(|error| ProofError::PredicateDenotation(Box::new(error)))?;
     let transported = crate::check_value_equality_denotation(context, conclusion, equalities)

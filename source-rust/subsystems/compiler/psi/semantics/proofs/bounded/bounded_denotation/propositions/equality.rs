@@ -831,16 +831,29 @@ impl Denotation {
         }
         let mut eqs = Vec::new();
         for (node, &proof) in eq_nodes.iter().zip(eq_evs) {
-            let Proposition::Equal(left, _) = &node.conclusion else {
-                return Ok(None);
+            let projection = matches!(node.conclusion, Proposition::DeclarationIdentity(_));
+            let from = match &node.conclusion {
+                Proposition::Equal(left, _) => {
+                    let refl = self.denote(&Proposition::Equal(left.clone(), left.clone()))?;
+                    let Some((_, from, _)) = self.identity_parts(refl) else {
+                        return Ok(None);
+                    };
+                    from
+                }
+                Proposition::DeclarationIdentity(clause)
+                    if let Some((left, right)) = clause.float_projection_pair() =>
+                {
+                    let subject = if matches!(left, ScalarTerm::IeeeFloatLiteral(_)) {
+                        right
+                    } else {
+                        left
+                    };
+                    self.projected_float(subject)?
+                }
+                _ => return Ok(None),
             };
-            let (refl, id) = (
-                self.denote(&Proposition::Equal(left.clone(), left.clone()))?,
-                self.denote(&node.conclusion)?,
-            );
-            let (Some((_, from, _)), Some((c, a, b))) =
-                (self.identity_parts(refl), self.identity_parts(id))
-            else {
+            let id = self.denote(&node.conclusion)?;
+            let Some((c, a, b)) = self.identity_parts(id) else {
                 return Ok(None);
             };
             let (to, proof) = if self.arena.structurally_equal(a, from) {
@@ -855,7 +868,7 @@ impl Denotation {
             {
                 continue;
             }
-            if !matches!(self.arena.get(from), Term::Constant { .. }) {
+            if !projection && !matches!(self.arena.get(from), Term::Constant { .. }) {
                 return Ok(None);
             }
             eqs.push(Equation {
@@ -873,6 +886,24 @@ impl Denotation {
             return Ok(None);
         };
         if truth_prem
+            && eq_nodes
+                .iter()
+                .any(|eq| matches!(eq.conclusion, Proposition::DeclarationIdentity(_)))
+        {
+            let Some(closed) = equality_rules::closed_projection_comparison(
+                concl,
+                eq_nodes.iter().map(|eq| &eq.conclusion),
+            ) else {
+                return Ok(None);
+            };
+            let checked = self.denote(&closed)?;
+            if !self.arena.structurally_equal(ng, checked) {
+                return Ok(None);
+            }
+            // This is the existing closed IEEE decision. The replacements below
+            // carry it back to the actual operands by identity elimination.
+            ev = self.decision(checked)?;
+        } else if truth_prem
             && let Some((ty, v, _)) = self
                 .identity_parts(ng)
                 .filter(|(_, l, r)| self.arena.structurally_equal(*l, *r))

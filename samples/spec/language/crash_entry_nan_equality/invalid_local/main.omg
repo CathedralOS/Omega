@@ -8,10 +8,7 @@ crashes? Trap value == value
 public machine read_value() -> f32 {
     let nan: f32 = 0.0f32 / 0.0f32;
     let observed: f32 = 1.0f32;
-    transition nan != nan {
-        true -> (maybe_ordered(observed)),
-        false -> (0.0f32)
-    }
+    maybe_ordered(observed)
 }
 
 machine main() crashes? Trap {

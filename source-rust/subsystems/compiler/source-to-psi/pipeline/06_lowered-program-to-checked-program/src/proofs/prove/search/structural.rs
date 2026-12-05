@@ -621,6 +621,7 @@ impl<'a> Prover<'a> {
                 .ok_or("the integer conversion result relation is not established"),
             Proposition::ScalarIeeeFloatComparison { .. } => self
                 .closed(goal.clone())
+                .or_else(|| self.comparison_from_meanings(goal))
                 .or_else(|| self.ieee_float_order(goal))
                 .or_else(|| self.float_integer_conversion(goal))
                 .ok_or("the IEEE premises do not establish this comparison"),

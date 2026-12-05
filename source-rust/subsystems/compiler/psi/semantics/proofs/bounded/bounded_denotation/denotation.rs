@@ -1,4 +1,5 @@
 use super::*;
+use semantic_vocabulary::{IeeeFloatComparisonKind, IeeeFloatFormat};
 
 // ============================================================================
 // Core Denotation state, arena combinators, and table-driven CoreLaw builder
@@ -27,6 +28,10 @@ impl<K: Eq + std::hash::Hash, S: std::hash::BuildHasher> PositionRoster<K> for H
 
 #[derive(Default)]
 pub(super) struct DenotationTables {
+    meaning_carriers: HandleKeyMap<IeeeFloatFormat, u32>,
+    projections: HandleKeyMap<IeeeFloatFormat, u32>,
+    projected_terms: HandleKeyMap<ScalarTerm, TermHandle>,
+    comparisons: HandleKeyMap<(IeeeFloatFormat, IeeeFloatComparisonKind), u32>,
     pub(super) atoms: HandleKeyMap<Proposition, u32>,
     pub(super) carriers: HandleKeyMap<ScalarType, u32>,
     pub(super) terms: HandleKeyMap<ScalarTerm, u32>,
@@ -835,6 +840,48 @@ impl Denotation {
         Ok(self.constant(p))
     }
 
+    fn meaning_carrier(
+        &mut self,
+        format: IeeeFloatFormat,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let pos = self.interned_keyed(
+            |s| &mut s.tables.meaning_carriers,
+            format,
+            |s| Ok(s.type_zero),
+        )?;
+        Ok(self.constant(pos))
+    }
+
+    pub(super) fn projected_float(
+        &mut self,
+        source: &ScalarTerm,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        if let Some(&term) = self.tables.projected_terms.get(source) {
+            return Ok(term);
+        }
+        let format =
+            source
+                .scalar_type()
+                .as_ieee_float()
+                .ok_or(BoundedDenotationError::Unsupported(
+                    "float meaning source type",
+                ))?;
+        let pos = self.interned_keyed(
+            |s| &mut s.tables.projections,
+            format,
+            |s| {
+                let raw = s.carrier(source.scalar_type())?;
+                let meaning = s.meaning_carrier(format)?;
+                Ok(s.pi(raw, meaning))
+            },
+        )?;
+        let project = self.constant(pos);
+        let raw = self.scalar_term(source)?;
+        let term = self.arena.apply_arguments(project, &[raw]);
+        self.tables.projected_terms.insert(source.clone(), term);
+        Ok(term)
+    }
+
     pub(super) fn carrier(&mut self, ty: ScalarType) -> Result<TermHandle, BoundedDenotationError> {
         if ty == ScalarType::Boolean {
             return Ok(self.two);
@@ -1395,6 +1442,36 @@ impl Denotation {
             | Proposition::Disjunction(_)
             | Proposition::Implication { .. } => unreachable!(),
 
+            Proposition::DeclarationIdentity(clause)
+                if let Some((left, right)) = clause.float_projection_pair() =>
+            {
+                let ty = self.meaning_carrier(left.scalar_type().as_ieee_float().ok_or(
+                    BoundedDenotationError::Unsupported("float meaning source type"),
+                )?)?;
+                let left = self.projected_float(left)?;
+                let right = self.projected_float(right)?;
+                self.id(ty, left, right)
+            }
+            Proposition::ScalarIeeeFloatComparison {
+                kind,
+                format,
+                left,
+                right,
+            } => {
+                let pos = self.interned_keyed(
+                    |s| &mut s.tables.comparisons,
+                    (*format, *kind),
+                    |s| {
+                        let ty = s.meaning_carrier(*format)?;
+                        let tail = s.pi(ty, s.type_zero);
+                        Ok(s.pi(ty, tail))
+                    },
+                )?;
+                let compare = self.constant(pos);
+                let left = self.projected_float(left)?;
+                let right = self.projected_float(right)?;
+                self.arena.apply_arguments(compare, &[left, right])
+            }
             Proposition::ContentConservation(c) => {
                 let (ty, l, r) = (
                     self.content_carrier(c.algebra())?,

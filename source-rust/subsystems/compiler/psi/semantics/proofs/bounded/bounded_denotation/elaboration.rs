@@ -1058,6 +1058,15 @@ impl<'a> Elaboration<'a> {
                     &evs[1..],
                     &proof.conclusion,
                 )?;
+                if equalities
+                    .iter()
+                    .any(|eq| matches!(eq.conclusion, Proposition::DeclarationIdentity(_)))
+                    && d.is_none()
+                {
+                    return Err(BoundedDenotationError::Unsupported(
+                        "float meaning equality transport",
+                    ));
+                }
                 self.finish_or_instance(
                     AcceptedProofRule::ValueEqualityTransport,
                     d,

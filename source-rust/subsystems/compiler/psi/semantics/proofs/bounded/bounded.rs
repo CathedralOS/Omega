@@ -50,7 +50,10 @@ pub use bounded_denotation::{
 };
 pub use classicality::ProofRuleFoundation;
 pub use closed_predicates::{closed_guard, closed_guard_with};
-pub use float_meaning::{FloatMeaningNormalizationError, check_float_meaning_normalization};
+pub use float_meaning::{
+    FloatMeaningNormalizationError, check_float_meaning_normalization,
+    float_comparison_representatives,
+};
 pub use integer_rules::closed_integer::{
     ClosedIntegerEvaluationError, ClosedIntegerEvaluator, big_integer_literal,
     compare_integer_math_terms,
@@ -249,3 +252,5 @@ macro_rules! checked_axiom {
     };
 }
 pub(crate) use checked_axiom;
+
+pub use proof::equality_rules::closed_projection_comparison;

@@ -1063,6 +1063,93 @@ fn symbolic_ieee_bounds_exclude_their_exact_crash_complements() {
 }
 
 #[test]
+fn float_result_meanings_decide_ieee_comparisons() {
+    use numerics::float_semantics::{
+        FloatSemanticOperation,
+        FloatSemanticValueKind::{Format, Meaning},
+    };
+    use semantic_vocabulary::{
+        ClauseIdentity,
+        IeeeFloatComparisonKind::{Equal, NotEqual},
+        IeeeFloatFormat, IeeeFloatValue,
+    };
+
+    let divide = FloatSemanticOperation::from_source_identity(
+        "FloatSemantics",
+        "divide",
+        &[Format, Meaning, Meaning],
+        Meaning,
+    )
+    .unwrap()
+    .contract_identity();
+    for (format, zero, one) in [
+        (
+            IeeeFloatFormat::Binary32,
+            IeeeFloatValue::Binary32(0),
+            IeeeFloatValue::Binary32(0x3f800000),
+        ),
+        (
+            IeeeFloatFormat::Binary64,
+            IeeeFloatValue::Binary64(0),
+            IeeeFloatValue::Binary64(0x3ff0000000000000),
+        ),
+    ] {
+        let scalar = ScalarType::IeeeFloat(format);
+        let mut values = IdTable::default();
+        let id = values.push(ValueRow {
+            scalar_type: scalar,
+            origin: ValueOrigin::Operation(OperationId::new(1).unwrap()),
+            rigid: None,
+        });
+        let x = ScalarTerm::value(id, scalar);
+        let context = PropositionContext::from_value_types([(id, scalar)]).unwrap();
+        for (denominator, expected) in [(zero, NotEqual), (one, Equal)] {
+            let facts = [Proposition::DeclarationIdentity(
+                ClauseIdentity::float_result_equation(
+                    x.clone(),
+                    divide,
+                    format,
+                    [
+                        ScalarTerm::IeeeFloatLiteral(zero),
+                        ScalarTerm::IeeeFloatLiteral(denominator),
+                    ],
+                )
+                .unwrap(),
+            )];
+            let tested = |kind| Proposition::ScalarIeeeFloatComparison {
+                kind,
+                format,
+                left: x.clone(),
+                right: x.clone(),
+            };
+            let opposite = tested(expected.negated());
+            let excludes_opposite = Proposition::Implication {
+                premise: Box::new(opposite.clone()),
+                conclusion: Box::new(Proposition::Falsehood),
+            };
+            for goal in [tested(expected), excludes_opposite] {
+                let mut activity = ProofSearchActivity::default();
+                let proof = Prover::new(&context, &[], &facts, &values, &mut activity)
+                    .prove(&goal)
+                    .unwrap();
+                proof_admission::accept_certificate(&context, &goal, &[], &facts, &proof).unwrap();
+            }
+            assert!(
+                Prover::new(
+                    &context,
+                    &[],
+                    &facts,
+                    &values,
+                    &mut ProofSearchActivity::default()
+                )
+                .prove(&opposite)
+                .is_err()
+            );
+        }
+    }
+}
+
+#[test]
 fn false_ieee_assumptions_use_checked_contradiction_with_the_actual_equation() {
     use semantic_vocabulary::{IeeeFloatComparisonKind, IeeeFloatFormat, IeeeFloatValue};
     let mut activity = ProofSearchActivity::default();
