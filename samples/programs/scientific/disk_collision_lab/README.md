@@ -65,6 +65,10 @@ stdout, stderr and termination status.
 omega run --target linux_x86_64 --psi-work-budget 1000000000 --inputs "$sample/data" --outputs build/disk-cases "$sample/build.omg"
 ```
 
+On Linux x86-64, all fifteen inputs produced identical native and Psi output,
+error streams and exit statuses. The seven valid physical simulations matched
+the frozen contacts, conservation rows and final disk states.
+
 The source control reads index 2 of a two-entry contact ledger. The checker
 must refuse it at the index with the message pinned in
 `controls/intended_invalid/expected.txt`.
