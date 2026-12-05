@@ -1,1 +1,1 @@
-contains non-copy Type content `Representative`
+executable quotient carrier must be copyable without cleanup

@@ -709,6 +709,9 @@ pub(super) fn lower_program_with_parallel<'source>(
         } else {
             lower_members(component)?
         };
+        lowered.tables.has_body_law_contract = declarations
+            .and_then(|source| source.machine_context(id))
+            .is_some_and(|context| context.has_body_law_contract);
         if let Some(typed) = typed_source {
             lower::operational::retain_callee_spans(typed, &mut lowered);
         }

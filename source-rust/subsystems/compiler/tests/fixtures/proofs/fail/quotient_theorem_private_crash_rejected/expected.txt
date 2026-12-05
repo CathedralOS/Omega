@@ -1,2 +1,1 @@
-lacks checked normal-result eligibility
-selected theorem retains checked crash behavior
+machine `hidden_proof` has an uncovered Trap crash

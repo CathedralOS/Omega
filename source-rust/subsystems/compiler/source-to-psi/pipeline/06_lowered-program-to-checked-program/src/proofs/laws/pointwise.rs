@@ -467,7 +467,19 @@ pub(super) fn prove_law(
             return Err(differs(UnprovedCause::NoDerivation));
         }
     }
-    judged(arena, law, &certificate, receipt, &check, None)
+    // A selected row states this guarantee for its running machine. A separate
+    // pointwise citation has different binders and cannot discharge that exit.
+    let selected_row = law.declared.is_some() && entries.iter().any(|entry| {
+        matches!(&entry.kind, SignatureEntryKind::Quotient { laws, .. } if laws.contains(&law.statement))
+    });
+    judged(
+        arena,
+        law,
+        &certificate,
+        receipt,
+        &check,
+        selected_row.then_some(law.machine),
+    )
 }
 
 /// What was left unproved, with the dispatched formal replaced by the case

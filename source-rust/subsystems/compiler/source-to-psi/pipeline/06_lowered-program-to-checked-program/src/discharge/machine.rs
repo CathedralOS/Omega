@@ -327,8 +327,9 @@ fn check_prepared_machine(
             )));
             continue;
         }
-        // Indexed-data theorem: already proved by the mathematical signature.
+        // A proof for the body's clause cannot establish a different public contract.
         if let ObligationKind::NormalGuarantee { clause, .. } = row.kind
+            && tables.has_body_law_contract
             && let Some((_, law)) = proved.iter().find(|(_, law)| law.clause == clause)
         {
             decided[index] = Some(Ok(Discharged::Law(Box::new((*law).clone()))));

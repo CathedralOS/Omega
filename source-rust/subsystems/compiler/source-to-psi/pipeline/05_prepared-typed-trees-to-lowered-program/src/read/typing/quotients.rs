@@ -4,9 +4,8 @@ Quotients of mathematical data.
 
 `data Class = Representative % related requires related satisfies
 MereEquivalence<Representative, related> as Name;` forms a mathematical
-quotient when the representative has no runtime layout. Reading the type
-brings its carrier, relation and four selected laws into the mathematical
-signature. The kernel checks each law against its required statement
+quotient. Reading the type brings its carrier, relation and four selected
+laws into the mathematical signature. The kernel checks each law against its required statement
 (wiki/spec/proofs/quotients.md, "Set-quotient foundation").
 
 For a representative with storage, the executable quotient reader checks the
@@ -327,8 +326,69 @@ impl<'t> Program<'t> {
         Ok((relation, formula))
     }
 
-    /// Reads a quotient declaration over mathematical data as a type of the
-    /// mathematical signature.
+    /// Both the kernel and the runtime representation use the witness selected
+    /// for this exact carrier and relation.
+    fn quotient_equivalence(
+        &mut self,
+        id: MachineId,
+        quotient: &crate::source_state::data::QuotientDefinition,
+        carrier_type: ValueType,
+    ) -> Checked<&'t crate::source_state::trait_definition::Conformance> {
+        let typed = self.typed;
+        let unserved = |what| refuse_at(id, Unserved::Type(what));
+        let selection = quotient
+            .equivalence
+            .as_ref()
+            .ok_or_else(|| unserved("quotient that selects no equivalence of its relation"))?;
+        if selection.relation_symbol != quotient.relation_symbol {
+            return Err(unserved(
+                "quotient equivalence selection names a different relation",
+            ));
+        }
+        let conformance = typed
+            .conformance_by_symbol(selection.conformance_symbol)
+            .ok_or_else(|| unserved("quotient's equivalence is no declared conformance"))?;
+        if conformance.trait_symbol != selection.trait_symbol
+            || typed
+                .trait_definition_by_symbol(selection.trait_symbol)
+                .is_none_or(|declaration| declaration.name.as_str() != "MereEquivalence")
+        {
+            return Err(unserved(
+                "quotient must select a closed MereEquivalence conformance",
+            ));
+        }
+        // A conformance generic over types is selected only at arguments.
+        if !conformance.type_parameters.is_empty() {
+            return Err(unserved(
+                "application of a generic quotient whose relation or conformance does not close at its arguments",
+            ));
+        }
+        let conformance_args = typed
+            .type_reference_table
+            .type_reference_handles(conformance.arguments);
+        let [arg_carrier, arg_relation] = conformance_args else {
+            return Err(unserved(
+                "quotient MereEquivalence conformance must apply to carrier and relation",
+            ));
+        };
+        let named_symbol = |handle| match typed.type_reference_table.type_reference(handle) {
+            crate::source_state::types::TypeReferenceNode::Named { symbol, .. } => Some(*symbol),
+            _ => None,
+        };
+        if self.value_type(id, *arg_carrier)? != carrier_type {
+            return Err(unserved(
+                "quotient selects a MereEquivalence conformance proved for a different carrier",
+            ));
+        }
+        if named_symbol(*arg_relation) != Some(quotient.relation_symbol) {
+            return Err(unserved(
+                "quotient selects a MereEquivalence conformance proved for a different relation",
+            ));
+        }
+        Ok(conformance)
+    }
+
+    /// Reads the quotient and its selected laws into the mathematical signature.
     pub(in crate::read) fn quotient_record(
         &mut self,
         id: MachineId,
@@ -376,64 +436,11 @@ impl<'t> Program<'t> {
             .unique_data_definition_by_symbol(carrier_declared)
             .is_some_and(|declared| self.is_mathematical_data(declared))
         {
-            return Err(unserved("quotient of data that has storage"));
+            self.check_custody_free_copy_carrier(id, carrier_type, &mut Vec::new())?;
         }
         let (relation, formula) =
             self.quotient_relation(id, quotient.relation_symbol, carrier_type)?;
-        let selection = quotient
-            .equivalence
-            .as_ref()
-            .ok_or_else(|| unserved("quotient that selects no equivalence of its relation"))?;
-        if selection.relation_symbol != quotient.relation_symbol {
-            return Err(unserved(
-                "quotient equivalence selection names a different relation",
-            ));
-        }
-        let conformance = typed
-            .conformance_by_symbol(selection.conformance_symbol)
-            .ok_or_else(|| unserved("quotient's equivalence is no declared conformance"))?;
-        if conformance.trait_symbol != selection.trait_symbol
-            || typed
-                .trait_definition_by_symbol(selection.trait_symbol)
-                .is_none_or(|declaration| declaration.name.as_str() != "MereEquivalence")
-        {
-            return Err(unserved(
-                "quotient must select a closed MereEquivalence conformance",
-            ));
-        }
-        // A conformance generic over types is selected only at arguments.
-        if !conformance.type_parameters.is_empty() {
-            return Err(unserved(
-                "application of a generic quotient whose relation or conformance does not close at its arguments",
-            ));
-        }
-        let conformance_args = typed
-            .type_reference_table
-            .type_reference_handles(conformance.arguments);
-        let [arg_carrier, arg_relation] = conformance_args else {
-            return Err(unserved(
-                "quotient MereEquivalence conformance must apply to carrier and relation",
-            ));
-        };
-        let named_symbol = |handle| match typed.type_reference_table.type_reference(handle) {
-            crate::source_state::types::TypeReferenceNode::Named { symbol, .. } => Some(*symbol),
-            _ => None,
-        };
-        // A closed application's conformance states its carrier as the
-        // application it is (`Tagged<u64>`), which reads as the same type.
-        let same_carrier = named_symbol(*arg_carrier) == Some(carrier_declared)
-            || (data.generic_instance.is_some()
-                && self.value_type(id, *arg_carrier).ok() == Some(carrier_type));
-        if !same_carrier {
-            return Err(unserved(
-                "quotient selects a MereEquivalence conformance proved for a different carrier",
-            ));
-        }
-        if named_symbol(*arg_relation) != Some(quotient.relation_symbol) {
-            return Err(unserved(
-                "quotient selects a MereEquivalence conformance proved for a different relation",
-            ));
-        }
+        let conformance = self.quotient_equivalence(id, quotient, carrier_type)?;
         let rows = conformance
             .rows
             .iter()
@@ -652,68 +659,8 @@ impl<'t> Program<'t> {
             .ok_or_else(|| unserved("data without a complete application identity"))?;
         let carrier_type = self.value_type(id, quotient.carrier)?;
         self.check_custody_free_copy_carrier(id, carrier_type, &mut Vec::new())?;
-        let carrier_declared = match carrier_type {
-            ValueType::Record(carrier, _, _) => Some(
-                terminal_check_tables::row(&self.record_sources, carrier, id, Construct::Machine)?
-                    .declaration,
-            ),
-            _ => None,
-        };
         let (relation, _) = self.quotient_relation(id, quotient.relation_symbol, carrier_type)?;
-        let selection = quotient
-            .equivalence
-            .as_ref()
-            .ok_or_else(|| unserved("quotient that selects no equivalence of its relation"))?;
-        if selection.relation_symbol != quotient.relation_symbol {
-            return Err(unserved(
-                "quotient equivalence selection names a different relation",
-            ));
-        }
-        let conformance = typed
-            .conformance_by_symbol(selection.conformance_symbol)
-            .ok_or_else(|| unserved("quotient's equivalence is no declared conformance"))?;
-        // The trait's declared name, not its spelling here: the fixture
-        // names it through a qualified scope (`|relation|::Equivalence`).
-        if conformance.trait_symbol != selection.trait_symbol
-            || typed
-                .trait_definition_by_symbol(selection.trait_symbol)
-                .is_none_or(|declaration| {
-                    !matches!(declaration.name.as_str(), "Equivalence" | "MereEquivalence")
-                })
-        {
-            return Err(unserved(
-                "quotient must select a closed Equivalence or MereEquivalence conformance",
-            ));
-        }
-        let conformance_args = typed
-            .type_reference_table
-            .type_reference_handles(conformance.arguments);
-        let [arg_carrier, arg_relation] = conformance_args else {
-            return Err(unserved(
-                "quotient equivalence conformance must apply to carrier and relation",
-            ));
-        };
-        let named_symbol = |handle| match typed.type_reference_table.type_reference(handle) {
-            crate::source_state::types::TypeReferenceNode::Named { symbol, .. } => Some(*symbol),
-            _ => None,
-        };
-        if let Some(carrier_declared) = carrier_declared
-            && named_symbol(*arg_carrier) != Some(carrier_declared)
-        {
-            return Err(unserved(
-                "quotient selects an equivalence conformance proved for a different carrier",
-            ));
-        }
-        if named_symbol(*arg_relation) != Some(quotient.relation_symbol) {
-            return Err(unserved(
-                "quotient selects an equivalence conformance proved for a different relation",
-            ));
-        }
-        let row_machines: Vec<SymbolHandle> = conformance
-            .rows
-            .iter()
-            .map(|row| row.realization_machine)
-            .collect();
+        let conformance = self.quotient_equivalence(id, quotient, carrier_type)?;
         self.fields_minted += 1;
         let field_id = StructuralFieldId::new(self.fields_minted)
             .ok_or_else(|| unserved("field identity overflow"))?;
@@ -757,8 +704,8 @@ impl<'t> Program<'t> {
             relation: relation.symbol,
         });
         // Read each equivalence law row so stage 06 checks its proof.
-        for machine in row_machines {
-            self.machine(machine)?;
+        for row in &conformance.rows {
+            self.machine(row.realization_machine)?;
         }
         Ok(ValueType::record(record))
     }

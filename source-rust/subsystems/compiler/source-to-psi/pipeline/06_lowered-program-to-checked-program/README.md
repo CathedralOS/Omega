@@ -157,6 +157,15 @@ kernel's quotient soundness assumption to that proof. The kernel's
 receipt then counts the assumptions the law rests on: the quotient type, the
 class of a value and soundness.
 
+A stored quotient also needs a proof that any two proofs relating the same
+representatives agree. For a record holding one integer, its mathematical
+type reduces to that integer. The integer has two base constructors (zero
+and minus one) and one recursive step away from zero. Its eliminator gives
+decidable equality and hence agreement of identity proofs. The kernel checks
+this term without arithmetic assumptions. The running law machine uses the
+checked guarantee where the entry retains the body’s premises and conclusions.
+A stronger public guarantee still needs its own proof.
+
 Some laws are not free to state what they like: a machine that satisfies a
 trait requirement, a row of the equivalence a quotient selects, and the
 congruence and transport theorems of a quotient operation each owe one

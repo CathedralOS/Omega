@@ -418,15 +418,30 @@ impl Proving<'_> {
         let Term::Constant { declaration, .. } = self.arena.get(ty) else {
             return Ok(None);
         };
-        let Some(SignatureEntryKind::Data { shape, .. }) = self
+        let set_proof = match self
             .entries
             .get(declaration as usize)
             .map(|entry| &entry.kind)
-        else {
-            return Ok(None);
+        {
+            Some(SignatureEntryKind::Data { shape, .. }) => shape.is_set(self.arena, declaration),
+            _ => {
+                let carrier = proof_admission::weak_head_normalize(
+                    self.arena,
+                    context.signature(),
+                    ty,
+                    &mut Budget::new(SEARCH_COMPUTING),
+                )?;
+                let Term::Constant { declaration, .. } = self.arena.get(carrier) else {
+                    return Ok(None);
+                };
+                proof_admission::SourceIntegerTheory::set_proof(
+                    self.arena,
+                    context.signature().declarations(),
+                    declaration,
+                )
+            }
         };
-        // Data with a payload has no derived set proof (`PlainData::is_set`).
-        let Some(set_proof) = shape.is_set(self.arena, declaration) else {
+        let Some(set_proof) = set_proof else {
             return Ok(None);
         };
         Ok(Some(self.arena.apply_arguments(set_proof, &[left, right])))

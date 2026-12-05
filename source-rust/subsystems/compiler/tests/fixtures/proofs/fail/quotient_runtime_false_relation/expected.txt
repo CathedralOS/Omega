@@ -1,1 +1,1 @@
-the selected theorem conclusion is not the exact result relation over the two exact representative applications
+quotient congruence representative call passes the wrong formal while reading the body of `admitted`

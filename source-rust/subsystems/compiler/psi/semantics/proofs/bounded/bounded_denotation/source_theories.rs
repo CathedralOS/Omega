@@ -43,8 +43,7 @@ pub struct SourceIntegerVocabulary {
     pub multiply: u32,
 }
 
-/// Ten consecutive declaration positions declared by `SourceIntegerTheory::new`
-/// and accepted by `SourceIntegerTheory::resume`.
+/// The integer carrier and the nine arithmetic declarations that follow its definition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SourceIntegerPositions {
     pub vocabulary: SourceIntegerVocabulary,
@@ -83,9 +82,18 @@ impl SourceIntegerPositions {
         };
         let order = self.in_declaration_order();
         let carrier = order[0];
-        if (0..)
-            .zip(order)
-            .any(|(off, pos)| carrier.checked_add(off) != Some(pos))
+        let actual = declarations.get(carrier as usize).ok_or_else(refused)?;
+        let count = match actual.kind {
+            // Older signatures declare the integer carrier as an abstract type.
+            mathematical_kernel::DeclarationKind::Ordinary => 1,
+            mathematical_kernel::DeclarationKind::Inductive { .. } => {
+                integer_model_length(arena, declarations, carrier).ok_or_else(refused)?
+            }
+            _ => return Err(refused()),
+        };
+        if (count..)
+            .zip(&order[1..])
+            .any(|(offset, &position)| carrier.checked_add(offset) != Some(position))
         {
             return Err(refused());
         }
@@ -115,12 +123,62 @@ impl SourceIntegerPositions {
             let Some(d) = declarations.get(pos as usize) else {
                 return Err(refused());
             };
-            if d.body.is_some() || d.level_arity != 0 || !arena.structurally_equal(d.ty, ty) {
+            if (pos != carrier && d.kind != mathematical_kernel::DeclarationKind::Ordinary)
+                || d.body.is_some()
+                || d.level_arity != 0
+                || !arena.structurally_equal(d.ty, ty)
+            {
                 return Err(refused());
             }
         }
         Ok(())
     }
+}
+
+/// Zero and minus one start the nonnegative and negative integers respectively.
+/// Stepping away from zero then gives each integer a unique constructor form.
+fn integer_shape() -> mathematical_kernel::PlainData {
+    mathematical_kernel::PlainData::recursive(vec![0, 0, 1])
+        .expect("two bases and one recursive step")
+}
+
+fn integer_declarations(
+    arena: &mut TermArena,
+    first: u32,
+) -> Result<Vec<Declaration>, BoundedDenotationError> {
+    first
+        .checked_add(4)
+        .ok_or(BoundedDenotationError::DepthLimitExceeded)?;
+    Ok(integer_shape().declarations(arena, first))
+}
+
+fn integer_model_length(
+    arena: &mut TermArena,
+    declarations: &[Declaration],
+    carrier: u32,
+) -> Option<u32> {
+    let actual = declarations.get(carrier as usize..)?;
+    if !matches!(
+        actual.first()?.kind,
+        mathematical_kernel::DeclarationKind::Inductive {
+            num_constructors: 3,
+            ..
+        }
+    ) {
+        return None;
+    }
+    let model = integer_declarations(arena, carrier).ok()?;
+    let recorded = actual.get(..model.len())?;
+    recorded
+        .iter()
+        .zip(&model)
+        .all(|(row, expected)| {
+            row.kind == expected.kind
+                && row.level_arity == expected.level_arity
+                && row.body.is_none()
+                && arena.structurally_equal(row.ty, expected.ty)
+        })
+        .then_some(model.len() as u32)
 }
 
 /// One integer vocabulary in one caller's arena and declarations, and proof
@@ -143,6 +201,17 @@ impl SourceIntegerTheory {
             state,
             positions: positions?,
         })
+    }
+
+    /// Build a kernel term showing that two proofs of the same integer identity
+    /// agree. An abstract carrier in an older signature has no such eliminator.
+    pub fn set_proof(
+        arena: &mut TermArena,
+        signature: &[Declaration],
+        carrier: u32,
+    ) -> Option<TermHandle> {
+        integer_model_length(arena, signature, carrier)?;
+        integer_shape().is_set(arena, carrier)
     }
 
     pub fn resume(
@@ -237,8 +306,12 @@ impl Denotation {
     pub(super) fn declare_source_integer(
         &mut self,
     ) -> Result<SourceIntegerPositions, BoundedDenotationError> {
+        let carrier = self.position()?;
+        self.declarations
+            .extend(integer_declarations(&mut self.arena, carrier)?);
+        self.tables.integer = Some(carrier);
         let vocabulary = SourceIntegerVocabulary {
-            carrier: self.integer()?,
+            carrier,
             less_than: self.integer_less_than()?,
             less_or_equal: self.integer_less_or_equal()?,
             add: self.binary_op_position(BinaryOp::Add)?,

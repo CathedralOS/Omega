@@ -26,14 +26,18 @@ const RELATION: &str = include_str!(concat!(
 ));
 
 fn judged(source: &str) -> Vec<RouteVerdict> {
+    judged_with_relation(source, RELATION)
+}
+
+fn judged_with_relation(source: &str, relation: &str) -> Vec<RouteVerdict> {
     let typed = crate::tests::build_purpose::frontier_with_core(
         source,
         "machine build_entry() {}",
         source_provenance::DependencyScope::Product,
         &[
-            ("relation.omg", "MereEquivalence", RELATION),
-            ("relation.omg", "Equivalence", RELATION),
-            ("relation.omg", "IsMere", RELATION),
+            ("relation.omg", "MereEquivalence", relation),
+            ("relation.omg", "Equivalence", relation),
+            ("relation.omg", "IsMere", relation),
         ],
     );
     judge_product(typed)
@@ -987,13 +991,30 @@ fn related_stored_representatives_have_one_class() {
     // stores an `i32`: its relation is the Identity of the two records, and
     // the quotient's soundness at them gives the Identity of the classes.
     let verdicts = judged(&stored("requires equivalent(a, b)\n", ONE_CLASS));
+    let law = signature(&verdicts)
+        .laws
+        .iter()
+        .find(|law| law.machine == "RepresentativeEquivalence::proofs_agree")
+        .expect("the selected proof agreement law");
+    let MathematicalCoreDecision::Judged(receipt) = law.decision;
+    assert_eq!(receipt.assumption_closure, 0);
+}
+
+#[test]
+fn proof_agreement_does_not_prove_the_public_entry_relates_all_stored_representatives() {
+    // The body proves that identity proofs agree. This requirement promises
+    // that the two arbitrary inputs themselves are equal.
+    let requirement = RELATION.replace("ensures IsMere(R(a, b));", "ensures R(a, b);");
+    let verdicts = judged_with_relation(
+        &stored("requires equivalent(a, b)\n", ONE_CLASS),
+        &requirement,
+    );
     assert!(
-        verdicts
-            .iter()
-            .all(|verdict| matches!(verdict, RouteVerdict::Accepted(_))),
-        "{:?} {:?}",
-        refusals(&verdicts),
         rejected(&verdicts)
+            .iter()
+            .any(|statement| statement.contains("proofs_agree")),
+        "the public entry owes its own guarantee: {:?}",
+        refusals(&verdicts)
     );
 }
 
@@ -1022,15 +1043,16 @@ data Tagged [copy] { key: Key; tag: i32; }
 
 let same_value(a: Tagged, b: Tagged): |proof|::Type<0> = |proof|::Identity::<Key>(a.key, b.key);
 
-SameValue satisfies |relation|::Equivalence<Tagged, same_value> {
+SameValue satisfies |relation|::MereEquivalence<Tagged, same_value> {
     machine reflexive(value: Tagged) ensures same_value(value, value) { }
+    machine proofs_agree(a: Tagged, b: Tagged) ensures |relation|::IsMere(same_value(a, b)) { }
     machine symmetric(left: Tagged, right: Tagged) requires same_value(left, right) ensures same_value(right, left) { }
     machine transitive(left: Tagged, middle: Tagged, right: Tagged) requires same_value(left, middle), same_value(middle, right) ensures same_value(left, right) { }
 }
 
 data Value [copy] = Tagged % same_value
 requires same_value satisfies
-    |relation|::Equivalence<Tagged, same_value>
+    |relation|::MereEquivalence<Tagged, same_value>
     as SameValue;
 ";
 
@@ -1046,14 +1068,7 @@ fn stored_representatives_related_but_unequal_have_one_class() {
     // `a` and `b` may differ in `tag`: only the quotient's soundness at
     // them, from `same_value(a, b)`, makes their classes one.
     let verdicts = judged(&tagged("requires same_value(a, b)\n"));
-    assert!(
-        verdicts
-            .iter()
-            .all(|verdict| matches!(verdict, RouteVerdict::Accepted(_))),
-        "{:?} {:?}",
-        refusals(&verdicts),
-        rejected(&verdicts)
-    );
+    signature(&verdicts);
     // The twin relates `a` to itself only.
     let verdicts = judged(&tagged("requires same_value(a, a)\n"));
     let rejected = rejected(&verdicts);

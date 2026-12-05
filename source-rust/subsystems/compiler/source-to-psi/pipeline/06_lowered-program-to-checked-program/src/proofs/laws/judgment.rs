@@ -20,9 +20,8 @@ pub struct LawJudgment {
     /// Kernel conversion steps spent finding and checking the proof.
     pub conversion_steps: u32,
     /// The machine whose `ensures` clause `clause` this law proves for every
-    /// value of the machine's formals, when the law is a theorem over data
-    /// indexed by values (`prove_family`). A running machine that cites the
-    /// theorem calls that machine, and its guarantee is this proof.
+    /// value of the machine's formals. Indexed-data theorems and selected quotient
+    /// laws supply these guarantees.
     pub theorem: Option<symbols::SymbolHandle>,
 }
 
