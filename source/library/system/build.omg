@@ -384,6 +384,14 @@ machine configure_windows_filesystem(builder: @mutable BuildPlan) {
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
             library: "kernel32.dll", export: "CreateFileW"
         } });
+    Build::bind_native::<|windows_filesystem_metadata|::WindowsFilesystemMetadataIo::directory_page>(builder, windows_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+            library: "kernel32.dll", export: "GetFileInformationByHandleEx"
+        } });
+    Build::bind_native::<|windows_filesystem_metadata|::WindowsFilesystemMetadataIo::directory_page>(builder, windows_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+            library: "kernel32.dll", export: "GetFileInformationByHandleEx"
+        } });
     Build::bind_native::<|windows_filesystem_metadata|::WindowsFilesystemMetadataIo::basic>(builder, windows_x86_64,
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
             library: "kernel32.dll", export: "GetFileInformationByHandleEx"

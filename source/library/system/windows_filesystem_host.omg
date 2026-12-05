@@ -29,6 +29,18 @@ public data WindowsFileTimeResult {
     case Value(access_time: u64, write_time: u64);
 }
 
+// One GetFileInformationByHandleEx page. The leading QWORD supplies the
+// alignment of FILE_FULL_DIR_INFO, whose variable-length rows follow.
+public data WindowsDirectoryPage {
+    first: u64;
+    tail: [u8; 1016];
+}
+public data WindowsDirectoryPageResult {
+    case Error(code: u32);
+    case End;
+    case Filled;
+}
+
 // Raw Windows file metadata (not synthesized POSIX fields). Timestamps keep
 // their `FILETIME` 100-ns tick values; the portable adapter converts epochs.
 // Fields come from several queries on one open handle, so they are not an
@@ -93,6 +105,9 @@ public boundary trait WindowsFilesystemHost {
     machine lock_file(handle: u64, exclusive: bool, nonblocking: bool) -> i32 reaches none blocks?
 ;
     machine unlock_file(handle: u64) -> i32 reaches none blocks?
+;
+    machine directory_page(handle: u64, output: @mutable WindowsDirectoryPage) -> WindowsDirectoryPageResult
+    reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery blocks?
 ;
     machine directory_nth(path: @[u8] in |paths|::Path, ordinal: u64) -> WindowsDirectoryEntryResult
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery blocks? terminates?

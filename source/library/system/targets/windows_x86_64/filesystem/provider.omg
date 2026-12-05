@@ -253,6 +253,22 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
         blocks? |handles|::windows_filesystem_open_with(path, options)
     }
 
+    machine open_dir(path: @[u8] in |paths|::Path) -> |filesystem|::OpenDirResult
+    blocks?
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+        blocks? |directory|::windows_filesystem_open_dir(path)
+    }
+
+    machine read_dir_next(directory: @mutable |filesystem|::ReadDir) -> |filesystem|::DirEntryResult
+    blocks? terminates? reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+        blocks? |directory|::windows_filesystem_read_dir_next(directory)
+    }
+
+    machine close_dir(directory: |filesystem|::ReadDir) -> |filesystem|::UnitResult blocks? {
+        let |filesystem|::ReadDir { handle, records, offset, length, position } = move directory;
+        blocks? |handles|::windows_filesystem_close(|filesystem|::File { handle: handle })
+    }
+
     machine read_dir_count(path: @[u8] in |paths|::Path) -> |filesystem|::IoResult
     blocks?
     terminates?

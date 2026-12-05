@@ -73,6 +73,21 @@ public data DirEntry [copy] {
     is_file: bool;
 }
 
+// The target keeps both its open handle and unconsumed native records here.
+// Each successful open returns an independent owner. Closing consumes it.
+public data ReadDir [linear] {
+    handle: u64;
+    records: [u8; 1024];
+    offset: u64;
+    length: u64;
+    position: i64;
+}
+
+public data OpenDirResult {
+    case Error(kind: ErrorKind);
+    case Ok(directory: ReadDir);
+}
+
 public data DirEntryResult {
     case Error(kind: ErrorKind);
     case End;
@@ -409,6 +424,18 @@ public boundary trait Filesystem {
     machine open_with(path: @[u8] in |paths|::Path, options: OpenOptions) -> OpenResult
     blocks?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+;
+    machine open_dir(path: @[u8] in |paths|::Path) -> OpenDirResult
+    blocks?
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
+;
+    machine read_dir_next(directory: @mutable ReadDir) -> DirEntryResult
+    blocks? terminates?
+    reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
+;
+    machine close_dir(directory: ReadDir) -> UnitResult
+    blocks?
+    reaches none
 ;
     machine read_dir_count(path: @[u8] in |paths|::Path) -> IoResult
     blocks?

@@ -1,3 +1,5 @@
+use targets/windows_x86_64/windows_filesystem_metadata.omg as classifier;
+use targets/windows_x86_64/windows_filesystem_metadata_native.omg as metadata_io;
 use filesystem_host.omg as paths;
 use targets/windows_x86_64/windows_filesystem_control.omg as control;
 use targets/windows_x86_64/windows_filesystem_directory.omg as directory;
@@ -171,4 +173,39 @@ requires count <= 765 {
         transition { _ -> copy(source, count, name, position + 1, rem - 1) }
     }
     machine complete() {}
+}
+
+// Duplicate before classification. The duplicate pins this exact file object
+// while its shared enumeration position advances. Release it on every outcome.
+machine windows_directory_page(handle: u64, output: @mutable |win_fs|::WindowsDirectoryPage) -> |win_fs|::WindowsDirectoryPageResult
+reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery blocks? {
+    let pinned: u64 = |control|::windows_filesystem_native_duplicate_handle(handle);
+    transition pinned != 0 { true -> blocks? query(pinned, output), false -> error() }
+    machine query(pinned: u64, output: @mutable |win_fs|::WindowsDirectoryPage) -> |win_fs|::WindowsDirectoryPageResult blocks? {
+        let disk: i64 in |metadata_io|::WindowsDiskFileOrAbsent = blocks? |classifier|::windows_classify_metadata_disk_file(pinned);
+        let result: |win_fs|::WindowsDirectoryPageResult = blocks? classified(disk, output);
+        let released: i32 = blocks? |control|::windows_filesystem_native_close_handle(pinned);
+        transition released == 0 { true -> result, false -> release_error(result) }
+    }
+    machine release_error(result: |win_fs|::WindowsDirectoryPageResult) -> |win_fs|::WindowsDirectoryPageResult {
+        transition result {
+            |win_fs|::WindowsDirectoryPageResult::Error { code } -> (|win_fs|::WindowsDirectoryPageResult::Error { code: code }),
+            _ -> error()
+        }
+    }
+    machine classified(disk: i64 in |metadata_io|::WindowsDiskFileOrAbsent, output: @mutable |win_fs|::WindowsDirectoryPage) -> |win_fs|::WindowsDirectoryPageResult blocks? {
+        transition (disk as - |metadata_io|::WindowsDiskFileOrAbsent) != 0 { true -> blocks? read(disk, output), false -> error() }
+    }
+    machine read(disk: i64 in |metadata_io|::WindowsDiskFileOrAbsent, output: @mutable |win_fs|::WindowsDirectoryPage) -> |win_fs|::WindowsDirectoryPageResult
+    requires (disk as - |metadata_io|::WindowsDiskFileOrAbsent) != 0 blocks? {
+        let ok: i32 = blocks? |metadata_io|::WindowsFilesystemMetadataIo::directory_page(disk, 14, output, 1024);
+        transition ok != 0 { true -> |win_fs|::WindowsDirectoryPageResult::Filled, false -> query_error() }
+    }
+    machine query_error() -> |win_fs|::WindowsDirectoryPageResult {
+        let code: u32 = |control|::windows_filesystem_native_last_error();
+        transition code == 18 || code == 2 { true -> |win_fs|::WindowsDirectoryPageResult::End, false -> (|win_fs|::WindowsDirectoryPageResult::Error { code: code }) }
+    }
+    machine error() -> |win_fs|::WindowsDirectoryPageResult {
+        |win_fs|::WindowsDirectoryPageResult::Error { code: |control|::windows_filesystem_native_last_error() }
+    }
 }

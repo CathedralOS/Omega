@@ -150,7 +150,38 @@ terminates?
     }
     machine name_end() blocks? crashes? Trap terminates? {
         let selected: |filesystem|::DirEntryResult = blocks? |filesystem|::Filesystem::read_dir_nth("portable_names.tmp" as + |paths|::Path, 1);
-        transition selected { |filesystem|::DirEntryResult::End -> blocks? name_cleanup(), _ -> bad() }
+        transition selected { |filesystem|::DirEntryResult::End -> blocks? streams(), _ -> bad() }
+    }
+    machine streams() blocks? crashes? Trap terminates? {
+        let first: |filesystem|::OpenDirResult = blocks? |filesystem|::Filesystem::open_dir("portable_names.tmp" as + |paths|::Path);
+        transition first {
+            |filesystem|::OpenDirResult::Ok { directory } -> blocks? second(move directory),
+            _ -> bad()
+        }
+    }
+    machine second(left: |filesystem|::ReadDir) blocks? crashes? Trap terminates? {
+        let second: |filesystem|::OpenDirResult = blocks? |filesystem|::Filesystem::open_dir("portable_names.tmp" as + |paths|::Path);
+        transition second {
+            |filesystem|::OpenDirResult::Ok { directory } -> blocks? compare(move left, move directory),
+            _ -> bad()
+        }
+    }
+    machine compare(first: |filesystem|::ReadDir, second: |filesystem|::ReadDir) blocks? crashes? Trap terminates? {
+        mutable left: |filesystem|::ReadDir = move first;
+        mutable right: |filesystem|::ReadDir = move second;
+        let a: |filesystem|::DirEntryResult = blocks? |filesystem|::Filesystem::read_dir_next(@mutable left);
+        let b: |filesystem|::DirEntryResult = blocks? |filesystem|::Filesystem::read_dir_next(@mutable right);
+        let early: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::close_dir(move right);
+        let end: |filesystem|::DirEntryResult = blocks? |filesystem|::Filesystem::read_dir_next(@mutable left);
+        let again: |filesystem|::DirEntryResult = blocks? |filesystem|::Filesystem::read_dir_next(@mutable left);
+        let closed: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::close_dir(move left);
+        transition named(a) && named(b) && ended(end) && ended(again) && ok(early) && ok(closed) { true -> blocks? name_cleanup(), false -> bad() }
+    }
+    machine named(result: |filesystem|::DirEntryResult) -> bool {
+        transition result { |filesystem|::DirEntryResult::Ok { entry } -> (entry.name_len == 255 && entry.is_file), _ -> false }
+    }
+    machine ended(result: |filesystem|::DirEntryResult) -> bool {
+        transition result { |filesystem|::DirEntryResult::End -> true, _ -> false }
     }
     machine name_cleanup() blocks? crashes? Trap terminates? {
         let removed: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::remove("portable_names.tmp/ࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀ" as + |paths|::Path);

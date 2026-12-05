@@ -375,6 +375,7 @@ fn posix_enumeration_filters_real_names_within_each_returned_batch() {
         "machine posix_filesystem_read_dir_is_empty(",
         "machine posix_filesystem_read_dir_nth(",
         "machine posix_filesystem_read_dir_entry_fd(",
+        "machine posix_filesystem_select_child(",
     ] {
         adapter.push_str(&declaration(&source, heading));
         adapter.push('\n');

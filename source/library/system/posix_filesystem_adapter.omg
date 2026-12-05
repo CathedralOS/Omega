@@ -265,6 +265,50 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
         posix_filesystem_open_with(@mutable context, path, options)
     }
 
+    machine open_dir(path: @[u8] in |paths|::Path) -> |filesystem|::OpenDirResult
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    {
+        let descriptor: i32 = |raw|::PosixFilesystemHost::open(path, |raw|::PosixFilesystemTarget::directory_open_flags());
+        transition descriptor >= 0 { true -> opened(descriptor), false -> failed(descriptor) }
+        machine opened(descriptor: i32) -> |filesystem|::OpenDirResult requires descriptor >= 0 {
+            |filesystem|::OpenDirResult::Ok { directory: |filesystem|::ReadDir { handle: (descriptor as u64) + 1, .. } }
+        }
+        machine failed(result: i32) -> |filesystem|::OpenDirResult {
+            mutable context: PosixFilesystem;
+            let kind: |filesystem|::ErrorKind = posix_filesystem_last_error_i32(@mutable context, result);
+            |filesystem|::OpenDirResult::Error { kind: kind }
+        }
+    }
+
+    machine read_dir_next(directory: @mutable |filesystem|::ReadDir) -> |filesystem|::DirEntryResult
+    terminates? reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
+    {
+        mutable context: PosixFilesystem;
+        let descriptor: i32 = posix_filesystem_descriptor(|filesystem|::File { handle: directory.handle });
+        context.dir_buf = directory.records;
+        context.record_offset = directory.offset;
+        context.batch_length = directory.length;
+        context.rd_position = directory.position;
+        let result: |filesystem|::DirEntryResult = posix_filesystem_select_child(@mutable context, descriptor, 0);
+        directory.records = context.dir_buf;
+        directory.offset = context.record_offset;
+        directory.length = context.batch_length;
+        directory.position = context.rd_position;
+        result
+    }
+
+    machine close_dir(directory: |filesystem|::ReadDir) -> |filesystem|::UnitResult {
+        mutable context: PosixFilesystem;
+        let |filesystem|::ReadDir { handle, records, offset, length, position } = move directory;
+        let descriptor: i32 = posix_filesystem_descriptor(|filesystem|::File { handle: handle });
+        let closed: i32 = |raw|::PosixFilesystemHost::close(descriptor);
+        transition closed == 0 { true -> |filesystem|::UnitResult::Ok, false -> failed(@mutable context, closed) }
+        machine failed(context: @mutable PosixFilesystem, result: i32) -> |filesystem|::UnitResult {
+            let kind: |filesystem|::ErrorKind = posix_filesystem_last_error_i32(context, result);
+            |filesystem|::UnitResult::Error { kind: kind }
+        }
+    }
+
     machine read_dir_count(path: @[u8] in |paths|::Path) -> |filesystem|::IoResult
     terminates?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration
@@ -393,7 +437,7 @@ requires open_writable >= 0 && open_writable <= 1,
     err_code: i32;
     err_kind: |filesystem|::ErrorKind;
 
-    dir_buf: [u8; 512];
+    dir_buf: [u8; 1024];
     directory_descriptor: i32;
     rd_position: i64;
     record_offset: u64;
@@ -1156,9 +1200,9 @@ reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
 }
 
 machine posix_filesystem_directory_record(filesystem: @PosixFilesystem, offset: u64, total: u64) -> |records|::DirectoryRecord {
-    transition total <= 512 { true -> decode(filesystem, offset, total), false -> |records|::DirectoryRecord::Malformed }
+    transition total <= 1024 { true -> decode(filesystem, offset, total), false -> |records|::DirectoryRecord::Malformed }
     machine decode(filesystem: @PosixFilesystem, offset: u64, total: u64) -> |records|::DirectoryRecord
-    requires total <= 512
+    requires total <= 1024
     {
         |records|::directory_record(@filesystem.dir_buf[0..total], offset,
             |raw|::PosixFilesystemTarget::directory_type_offset(), |raw|::PosixFilesystemTarget::directory_name_offset())
@@ -1190,7 +1234,7 @@ reaches |authority|::DirectoryEnumeration
         }
     }
     machine read(filesystem: @mutable PosixFilesystem, fd: i32) -> PosixDirectoryItem terminates? {
-        let total: i64 = |raw|::PosixFilesystemHost::read_dir(fd, @mutable filesystem.dir_buf[..], 512, @mutable filesystem.rd_position);
+        let total: i64 = |raw|::PosixFilesystemHost::read_dir(fd, @mutable filesystem.dir_buf[..], 1024, @mutable filesystem.rd_position);
         transition total > 0 { true -> batch(filesystem, fd, total), false -> end(filesystem, total) }
     }
     machine batch(filesystem: @mutable PosixFilesystem, fd: i32, total: i64) -> PosixDirectoryItem
@@ -1308,7 +1352,20 @@ reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
     filesystem.directory_descriptor = dfd;
     posix_filesystem_start_directory(filesystem);
     let seek_rc: i64 = |raw|::PosixFilesystemHost::seek(dfd, 0, 0);
-    transition seek_rc >= 0 { true -> read(filesystem, dfd, n), false -> rdef_err(filesystem, seek_rc) }
+    transition seek_rc >= 0 { true -> posix_filesystem_select_child(filesystem, dfd, n), false -> failed(filesystem, seek_rc) }
+    machine failed(filesystem: @mutable PosixFilesystem, total: i64) -> |filesystem|::DirEntryResult {
+        filesystem.rda_rc = |numeric|::narrow_i64_to_i32_wrapping(total);
+        let kind: |filesystem|::ErrorKind = posix_filesystem_last_error_i64(filesystem, total);
+        |filesystem|::DirEntryResult::Error { kind: kind }
+    }
+}
+
+machine posix_filesystem_select_child(filesystem: @mutable PosixFilesystem, dfd: i32, n: u64) -> |filesystem|::DirEntryResult
+terminates?
+reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
+{
+    filesystem.directory_descriptor = dfd;
+    transition { _ -> read(filesystem, dfd, n) }
     machine read(filesystem: @mutable PosixFilesystem, dfd: i32, remaining: u64) -> |filesystem|::DirEntryResult terminates? {
         let entry: PosixDirectoryItem = posix_filesystem_next_child(filesystem, dfd);
         transition entry {
@@ -1328,21 +1385,21 @@ reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
     machine take(filesystem: @mutable PosixFilesystem, start: u64, length: u64, dtype: u8) -> |filesystem|::DirEntryResult terminates? {
         filesystem.rd_dtype = dtype;
         filesystem.rd_j = length;
-        transition start < 512 && length <= 255 { true -> copy(filesystem, start, length, 0), false -> rdef_malformed(filesystem) }
+        transition start < 1024 && length <= 255 { true -> copy(filesystem, start, length, 0), false -> rdef_malformed(filesystem) }
     }
     machine copy(filesystem: @mutable PosixFilesystem, start: u64, length: u64, at: u64) -> |filesystem|::DirEntryResult
-    requires start < 512 && length <= 255 terminates?
+    requires start < 1024 && length <= 255 terminates?
     {
         transition at < length { true -> byte(filesystem, start, length, at), false -> finish(filesystem, length) }
     }
     machine byte(filesystem: @mutable PosixFilesystem, start: u64, length: u64, at: u64) -> |filesystem|::DirEntryResult
-    requires start < 512 && length <= 255 && at < length terminates?
+    requires start < 1024 && length <= 255 && at < length terminates?
     {
         let index: u64 = start + at;
-        transition index < 512 { true -> store(filesystem, start, length, at, index), false -> rdef_malformed(filesystem) }
+        transition index < 1024 { true -> store(filesystem, start, length, at, index), false -> rdef_malformed(filesystem) }
     }
     machine store(filesystem: @mutable PosixFilesystem, start: u64, length: u64, at: u64, index: u64) -> |filesystem|::DirEntryResult
-    requires start < 512 && length <= 255 && at < length && index < 512 terminates?
+    requires start < 1024 && length <= 255 && at < length && index < 1024 terminates?
     {
         filesystem.entry_name[at] = filesystem.dir_buf[index];
         transition { _ -> copy(filesystem, start, length, at + 1) }

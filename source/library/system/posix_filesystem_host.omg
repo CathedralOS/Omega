@@ -184,6 +184,8 @@ boundary trait PosixFilesystemTarget {
     reaches none;
     // `AT_REMOVEDIR`.
     machine remove_directory_flag() -> i32 reaches none;
+    // O_DIRECTORY for opening a named enumeration root. The path may be a symlink.
+    machine directory_open_flags() -> i32 reaches none;
     // `open` flags for descending into a directory without following symlinks.
     machine directory_descent_flags() -> i32 reaches none;
     // Map the stored `errno` code to a portable `ErrorKind`.
