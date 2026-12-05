@@ -7,7 +7,7 @@ use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
-// Expected exit: 2 (empty stdin).
+// Expected exit: 2. Empty stdin has no spectrum.
 // Expected output contains: invalid spectrum input
 // Valid spectrum/catalog fixtures exit 0 and emit regions and catalog matches.
 
