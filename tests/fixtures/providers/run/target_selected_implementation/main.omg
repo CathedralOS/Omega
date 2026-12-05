@@ -38,7 +38,7 @@ MacosConstants satisfies TargetConstants {
 machine record_through(into: @mutable Record) -> u64 { TargetConstants::record(into) }
 
 machine main() crashes? Trap {
-    let mutable record: Record = Record { written: 0 };
+    mutable record: Record = Record { written: 0 };
     let recorded: u64 = record_through(@mutable record);
     let flag: u64 = TargetConstants::no_follow_flag();
     transition record.written == 3 && recorded == flag {

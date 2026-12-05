@@ -1,2 +1,2 @@
 machine edit(view:@mutable [u8]){}
-machine main()->u8{let mutable a:[u8;2];edit(a[..]);42}
+machine main()->u8{mutable a:[u8;2];edit(a[..]);42}

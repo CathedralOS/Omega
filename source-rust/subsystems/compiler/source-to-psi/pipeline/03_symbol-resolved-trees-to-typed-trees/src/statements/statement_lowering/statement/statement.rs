@@ -460,6 +460,7 @@ fn lower_statement_node(
             let discards_result = request.discards_result;
             let expression = lowerer.typed_trees.expression_table.insert(
                 typed::expression::ExpressionNode::Call(typed::expression::TableCallExpression {
+                    authored_operator: None,
                     runtime_call: None,
                     authored_call_selection: call.authored_call_selection,
                     authored_call_binding: None,

@@ -18,7 +18,7 @@ machine both_forty_two(left: @LoanCell, right: @LoanCell) -> bool {
 }
 
 machine disjoint_reference_parameters() -> bool {
-    let mutable pair: LoanPair;
+    mutable pair: LoanPair;
     fill_cells(@mutable pair.left, @mutable pair.right);
     let swapped: bool = pair.left.value == 42 && pair.right.value == 41;
     copy_cell(@mutable pair.right, @pair.left);
@@ -51,12 +51,12 @@ machine byte_or_zero(bytes: @[u8], index: u64 in Trapping) -> u8 {
 }
 
 machine construction_byte_arena() -> u8 {
-    let mutable input: ConstructionInput;
+    mutable input: ConstructionInput;
     input.unit_count = 305;
     input.bytes[4194303] = 255;
     input.bytes[4194302] = 41;
     input.bytes[0] = 42;
-    let mutable small: ByteTail;
+    mutable small: ByteTail;
     small.after = 77;
     small.bytes[1] = 255;
     small.bytes[0] = 19;
@@ -91,7 +91,7 @@ machine read_helper_names() -> u8 {
 }
 
 machine main() -> u8 {
-    let mutable unit: SourceUnit;
+    mutable unit: SourceUnit;
     let id: SourceId = SourceId { value: 77 as +Trapping };
     unit.length = 19;
     unit.last_retained = false;
@@ -107,7 +107,7 @@ machine main() -> u8 {
     let retained: bool = unit.last_retained;
     source_unit_append(@mutable unit, 55);
     let preserved: u8 = source_unit_byte_or_nul(@unit, 131071 as +Trapping);
-    let mutable path: ModulePath;
+    mutable path: ModulePath;
     path.length = 255;
     let path_last: bool = module_path_append(@mutable path, 73);
     let path_full: bool = module_path_append(@mutable path, 99);

@@ -5,7 +5,7 @@ const ZERO: u64 = 0;
 boundary trait Io { machine acquire(request: @mutable Request) -> i32 reaches none requires request.internal == ZERO; }
 Actual satisfies Io { machine acquire(request: @mutable Request) -> i32 requires request.internal == ZERO { request.internal = 9; 7 } }
 machine main() crashes? Trap {
-    let mutable request: Request;
+    mutable request: Request;
     request.internal = 1;
     let status: i32 = Io::acquire(@mutable request);
     transition status == 7 { true -> done(), _ -> bad() }

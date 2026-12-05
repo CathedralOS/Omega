@@ -49,7 +49,7 @@ requires items.length == 4, idx < 2
 }
 
 public machine main() crashes? Trap {
-    let mutable s: [u64; 4] = [1, 2, 3, 4];
+    mutable s: [u64; 4] = [1, 2, 3, 4];
     let slice_sum: u64 = exercise_slice_ops(@mutable s[..], 1);
     // s[1] became 2 + 10 = 12, s[2] = 3 => sub_val = 15, helper_val = 15 => 30
     transition slice_sum == 30 {
@@ -80,7 +80,7 @@ requires items.length == 4, idx < 2
 }
 
 public machine main() crashes? Trap {
-    let mutable s: [u64; 4] = [1, 2, 3, 4];
+    mutable s: [u64; 4] = [1, 2, 3, 4];
     let v: u64 = exercise_slice_borrows(@mutable s[..], 1);
     transition v == 23 {
         true -> done(),
@@ -118,7 +118,7 @@ requires idx < 2
 }
 
 public machine main() crashes? Trap {
-    let mutable a: [u64; 4] = [5, 6, 7, 8];
+    mutable a: [u64; 4] = [5, 6, 7, 8];
     let array_sum: u64 = exercise_array_ops(@mutable a, 1);
     // a[1] became 6 + 100 = 106, a[2] became 7 + 200 = 207 => via_mut_view = 313, via_view = 313 => 626
     transition array_sum == 626 {

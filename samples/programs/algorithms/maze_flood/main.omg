@@ -25,7 +25,7 @@ data MazeSearch {
 
 machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
     |console|::Console::write_line("maze_flood: BFS shortest distances flooding a 5x5 maze (## = wall)");
-    let mutable search: MazeSearch;
+    mutable search: MazeSearch;
     let distance: i32 = distance(@mutable search);
     transition distance == 16 {
         true -> blocks? render(main, @search, 0),
@@ -41,7 +41,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     machine prepare_line(main: @mutable Main, search: @MazeSearch, row: u64)
     requires row < 5
     terminates? blocks? crashes? Trap {
-        let mutable line: [u8; 16] = "                ";
+        mutable line: [u8; 16] = "                ";
         let valid: bool = render_row(search, @mutable line, row);
         transition valid {
             true -> blocks? emit_line(main, search, row, @line),
@@ -58,14 +58,14 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     machine finish(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("PASS: distance map rendered, far corner is 16 away (exit 0)");
         |console|::Console::write_line("[press Enter to close]");
-        let mutable pause: [u8; 256];
+        mutable pause: [u8; 256];
         _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(0);
     }
     machine bad(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: internal bounds check failed (exit 1)");
         |console|::Console::write_line("[press Enter to close]");
-        let mutable pause: [u8; 256];
+        mutable pause: [u8; 256];
         _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(1);
     }
@@ -279,6 +279,6 @@ crashes? Trap
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

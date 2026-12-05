@@ -108,7 +108,7 @@ machine copied<'storage>(holder: @Holder<'storage>) -> Holder<'storage> {{
     Holder {{ ready: holder.ready, name: holder.name }}
 }}
 machine build_entry(source: @Holder) {{
-    let mutable made: Holder = copied(source);
+    mutable made: Holder = copied(source);
     named(@mutable made, \"made\");
 }}
 "
@@ -340,7 +340,7 @@ data Action = machine() reaches none;
 machine make<'storage>(action: Action, bytes: @'storage [u8]) -> u64 { bytes.length }
 data MakeFn<'storage> = machine(action: Action, bytes: @'storage [u8]) -> u64 reaches none;
 machine relay<'storage, Kind, const Make: MakeFn<'storage>>(action: Action, bytes: @'storage [u8], other: @'storage [u8], count: @mutable u64) -> u64
-{ let length: u64 = Make(action, bytes); count = length; length }
+{ let length: u64 = Make(action, bytes); $count = length; length }
 machine entry(action: Action, left: @[u8], right: @[u8], count: @mutable u64) {
     let selected: u64 = relay::<u32, make>(action, left, left, count);
 }

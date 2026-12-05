@@ -14,13 +14,13 @@ machine build(builder: @mutable BuildPlan) {
 machine project_name() -> @[u8] { "computed_project" }
 
 machine selected_dependency(builder: @mutable BuildPlan) {
-    let mutable selected_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "selected_source" });
+    mutable selected_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "selected_source" });
     |dependency|::with_alias(@mutable selected_dependency, "selected");
     let selected_registration: DependencyRegistration = Build::dependency(builder, selected_dependency);
 }
 
 machine unselected_dependency(builder: @mutable BuildPlan) {
-    let mutable unselected_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "unselected_source" });
+    mutable unselected_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "unselected_source" });
     |dependency|::with_alias(@mutable unselected_dependency, "unselected");
     let unselected_registration: DependencyRegistration = Build::dependency(builder, unselected_dependency);
 }

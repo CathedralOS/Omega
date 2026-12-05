@@ -18,7 +18,7 @@ machine build(builder: @mutable BuildPlan) blocks? {
 
     let companion: RequiredOutput = Build::require_artifact(builder, "companion.txt");
     let source: RequiredOutput = Build::require_artifact(builder, "generated.omg");
-    let mutable template: [u8; 6];
+    mutable template: [u8; 6];
     let read: |files|::IoResult = blocks? |files|::Filesystem::read_all(
         "template.txt" as + |paths|::Path, @mutable template[..], 6u64);
     transition read {

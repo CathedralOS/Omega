@@ -8,4 +8,4 @@ machine combine(span:@mutable Span) -> u32 {
         _ -> 0
     }
 }
-machine main() -> u8 { let mutable span:Span; span.count = 1; match combine(@mutable span) == 0 { true -> 42, _ -> 1 } }
+machine main() -> u8 { mutable span:Span; span.count = 1; match combine(@mutable span) == 0 { true -> 42, _ -> 1 } }

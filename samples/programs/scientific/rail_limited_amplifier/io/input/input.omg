@@ -12,7 +12,7 @@ public data Inputs {
     valid: bool;
 }
 public machine parse(bytes: @[u8]) -> Inputs terminates? {
-    let mutable input: Inputs;
+    mutable input: Inputs;
     input.valid = true;
     transition { _ -> scan(bytes, 0, input) }
     machine scan(bytes: @[u8], index: u64, input: Inputs) -> Inputs terminates? {
@@ -35,7 +35,7 @@ public machine parse(bytes: @[u8]) -> Inputs terminates? {
         }
     }
     machine sign(bytes: @[u8], index: u64, input: Inputs) -> Inputs terminates? {
-        let mutable changed: Inputs = input;
+        mutable changed: Inputs = input;
         changed.negative = true;
         changed.started = true;
         transition { _ -> next(bytes, index, changed) }
@@ -47,7 +47,7 @@ public machine parse(bytes: @[u8]) -> Inputs terminates? {
         }
     }
     machine accumulate(bytes: @[u8], index: u64, input: Inputs, byte: i32) -> Inputs terminates? {
-        let mutable changed: Inputs = input;
+        mutable changed: Inputs = input;
         changed.magnitude = changed.magnitude * 10 + ((byte as + |numeric_policy|::Wrapping) - 48);
         changed.started = true;
         changed.digits = true;
@@ -70,12 +70,12 @@ public machine parse(bytes: @[u8]) -> Inputs terminates? {
         }
     }
     machine finish(input: Inputs) -> Inputs {
-        let mutable changed: Inputs = commit(input);
+        mutable changed: Inputs = commit(input);
         changed.valid = changed.valid && changed.count == 10;
         changed
     }
     machine invalid(input: Inputs) -> Inputs {
-        let mutable changed: Inputs = input;
+        mutable changed: Inputs = input;
         changed.valid = false;
         changed
     }
@@ -92,7 +92,7 @@ machine commit(input: Inputs) -> Inputs {
         }
     }
     machine store(input: Inputs) -> Inputs {
-        let mutable changed: Inputs = input;
+        mutable changed: Inputs = input;
         let slot: i32 = changed.count as - |numeric_policy|::Wrapping;
         let value: i32 in |numeric_policy|::Wrapping = match changed.negative {
             true -> (0 - changed.magnitude),
@@ -107,7 +107,7 @@ machine commit(input: Inputs) -> Inputs {
         changed
     }
     machine invalid(input: Inputs) -> Inputs {
-        let mutable changed: Inputs = input;
+        mutable changed: Inputs = input;
         changed.valid = false;
         changed
     }

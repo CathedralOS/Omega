@@ -1,8 +1,7 @@
 // Synthetic bounded 4PL. Controls observe the low/high dose limits directly;
 // every replicate remains one equally weighted observation.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public data Observations {
-    count: i32 in |numeric_policy|::Wrapping;
+    count: u64;
     direction: i32;
     sigma: f64;
     dose: [i32; 32];
@@ -10,7 +9,7 @@ public data Observations {
     role: [i32; 32];
     logarithm: [f64; 32];
     response: [f64; 32];
-    group_count: i32 in |numeric_policy|::Wrapping;
+    group_count: u64;
     group_dose: [i32; 32];
     group_role: [i32; 32];
     group_logarithm: [f64; 32];
@@ -27,7 +26,7 @@ public data Candidate [copy] {
     hill: f64;
     sse: f64;
     converged: bool;
-    iterations: i32 in |numeric_policy|::Wrapping;
+    iterations: u64;
 }
 public data Profile [copy] { fixed: i32; value: f64; }
 public data Fit {

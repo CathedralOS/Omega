@@ -1,6 +1,6 @@
 data Cell {value:u8;}
         machine main()->u8 {
-            let mutable cell:Cell; cell.value=42;
+            mutable cell:Cell; cell.value=42;
             transition { _ -> read(@mutable cell) }
             machine read(held:@mutable Cell)->u8 { held.value }
         }

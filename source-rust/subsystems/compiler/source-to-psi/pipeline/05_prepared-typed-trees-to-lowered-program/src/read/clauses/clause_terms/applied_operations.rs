@@ -150,10 +150,12 @@ impl Program<'_> {
     /// Record, for the machine `id` whose clause unfolded the vouched member
     /// `member`, what a call of that member returns: its Boolean result is
     /// true exactly when its body holds of its own formals. A copy that
-    /// calls the member then reads its result as the computation the clause
-    /// read, as `record_applied_operation` does for an abstract row. Only a
-    /// member over unqualified scalar formals with no precondition records
-    /// a statement; any other member's calls keep its interface contract.
+    /// calls the member, or any other machine that does, then reads its
+    /// result as the computation the clause read, as
+    /// `record_applied_operation` does for an abstract row. Only a
+    /// member over unqualified scalar and record formals with no
+    /// precondition records a statement; any other member's calls keep its
+    /// interface contract.
     pub(in crate::read) fn record_realized_definition(
         &mut self,
         id: MachineId,
@@ -186,22 +188,46 @@ impl Program<'_> {
         if has_precondition {
             return Ok(());
         }
+        // The statement says when a Boolean result is true; a member that
+        // computes another value keeps its interface contract.
+        let parameters = typed.state_parameters(state);
+        let (formals, result_type) =
+            self.clause_signature_types(id, member, parameters.iter(), state.return_type)?;
+        if !matches!(result_type, Some(ValueType::Scalar(ScalarType::Boolean, _))) {
+            return Ok(());
+        }
+        // Scalar formals are the member's input values, in order. A record
+        // formal is one of its places, in order, read through its fields as
+        // the member's own clauses read it (`formal_place`).
         let mut bound = Vec::new();
-        for parameter in typed.state_parameters(state) {
-            let (value_type, erased, borrowed) = self.formal(id, parameter)?;
-            let ValueType::Scalar(scalar, qualification) = value_type else {
-                return Ok(());
-            };
-            if erased
-                || borrowed.is_some()
-                || parameter.is_mutable
-                || qualification != crate::body::Qualification::NONE
-            {
+        let mut slots = Vec::new();
+        for (parameter, (value_type, erased, borrowed)) in parameters.iter().zip(formals) {
+            if erased || borrowed.is_some() || parameter.is_mutable {
                 return Ok(());
             }
-            let value = semantic_vocabulary::ValueId::new(bound.len() as u64 + 1)
-                .ok_or_else(|| refuse_at(id, Unserved::Contract("formal value identity")))?;
-            bound.push((parameter.symbol, ScalarTerm::value(value, scalar)));
+            match value_type {
+                ValueType::Scalar(scalar, crate::body::Qualification::NONE) => {
+                    let value = semantic_vocabulary::ValueId::new(bound.len() as u64 + 1)
+                        .ok_or_else(|| {
+                            refuse_at(id, Unserved::Contract("formal value identity"))
+                        })?;
+                    bound.push((parameter.symbol, ScalarTerm::value(value, scalar)));
+                }
+                ValueType::Record(_, crate::body::Qualification::NONE, regions)
+                    if regions == crate::body::Regions::NONE =>
+                {
+                    slots.push(crate::read::Slot {
+                        symbol: parameter.symbol,
+                        value_type,
+                        assignable: false,
+                        homed: false,
+                        erased: false,
+                        borrowed: None,
+                        borrowed_regions: crate::body::Regions::NONE,
+                    });
+                }
+                _ => return Ok(()),
+            }
         }
         let result = semantic_vocabulary::ValueId::new(bound.len() as u64 + 1)
             .ok_or_else(|| refuse_at(id, Unserved::Contract("result identity")))?;
@@ -215,13 +241,13 @@ impl Program<'_> {
             crate::read::clause_calls::Unfolding::new(member, bound.len(), Vec::new()),
             |program| {
                 let callee = ClauseScope {
-                    slots: &[],
+                    slots: &slots,
                     values: &[],
                     bound: &bound,
                     owner: member,
                     result: ResultTerm::Absent("result in a called machine's body"),
                     subject: None,
-                    formal_fields: false,
+                    formal_fields: true,
                     logical: None,
                 };
                 program.clause(id, &callee, body)
@@ -229,6 +255,13 @@ impl Program<'_> {
         );
         self.reading_clause_calls = calls;
         let (holds, _) = read?;
+        // A false result states the complement directly, as a guard's false
+        // arm needs it (`!FirstValidity::valid(frame)` is `frame.tag < 165 ||
+        // 165 < frame.tag`).
+        let refuted = Proposition::Equal(
+            ScalarTerm::value(result, ScalarType::Boolean),
+            ScalarTerm::Boolean(false),
+        );
         let statement = Proposition::Conjunction(vec![
             Proposition::Implication {
                 premise: Box::new(holds.clone()),
@@ -236,7 +269,11 @@ impl Program<'_> {
             },
             Proposition::Implication {
                 premise: Box::new(returned),
-                conclusion: Box::new(holds),
+                conclusion: Box::new(holds.clone()),
+            },
+            Proposition::Implication {
+                premise: Box::new(refuted),
+                conclusion: Box::new(crate::read::clauses::contracts::negated(holds)),
             },
         ]);
         let declaration = self.selected_clause_declaration(id, supplier, requirement, member)?;
@@ -247,6 +284,14 @@ impl Program<'_> {
             realization: member,
             declaration,
             statement,
+            // The member is a closed, vouched, pure computation, so the
+            // statement holds at every call of it, not only in the machine
+            // whose clause unfolded it: a body that branches on
+            // `FirstValidity::valid(frame)` and then calls a machine requiring
+            // it reads its own guard as the same computation (contracts.md,
+            // "Repeated admitted pure calls to the same operation with
+            // identical unchanged arguments evaluate to the same Boolean").
+            everywhere: true,
         });
         Ok(())
     }
@@ -719,9 +764,11 @@ impl Program<'_> {
             left: applied,
             right: applied + 1,
         });
-        if !self.applied_operations.iter().any(|known| {
+        if let Some(known) = self.applied_operations.iter_mut().find(|known| {
             known.owner == id && known.realization == member && known.statement == statement
         }) {
+            known.everywhere |= self.denoting;
+        } else {
             self.applied_operations.push(crate::read::AppliedOperation {
                 owner: id,
                 supplier,
@@ -729,6 +776,7 @@ impl Program<'_> {
                 realization: member,
                 declaration,
                 statement,
+                everywhere: self.denoting,
             });
         }
         Ok(())

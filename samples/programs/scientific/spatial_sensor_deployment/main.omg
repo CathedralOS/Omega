@@ -22,9 +22,9 @@ machine main(main: @mutable Main) blocks? terminates? reaches |process_exit|::Pr
         }
     }
     machine execute(main: @mutable Main, variant: u64 in |numeric_policy|::Wrapping) terminates? {
-        let mutable problem: |model|::Problem;
+        mutable problem: |model|::Problem;
         |fixtures|::load(@mutable problem, variant);
-        let mutable search: |model|::Search;
+        mutable search: |model|::Search;
         |search|::solve(@mutable search, @problem);
         |console|::Console::write_line("spatial_sensor_deployment v1");
         |console|::Console::write("case="); number(main, variant); |console|::Console::write_byte(10);
@@ -92,6 +92,6 @@ machine report(main: @mutable Main, search: @|model|::Search, problem: @|model|:
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

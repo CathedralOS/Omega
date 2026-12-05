@@ -8,7 +8,7 @@ machine verify(kernel: @mutable Kernel, ready: bool) -> u32 {
     machine finish(kernel: @Kernel) -> u32 { kernel.count }
 }
 machine main() -> u8 {
-    let mutable kernel: Kernel;
+    mutable kernel: Kernel;
     kernel.count = 9;
     let selected: u32 = verify(@mutable kernel, true);
     match selected == 0 && kernel.count == 0 { true -> 42, _ -> 7 }

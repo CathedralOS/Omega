@@ -72,7 +72,7 @@ public WindowsThreadHost satisfies |thread|::ThreadHost {
     machine logical_cpu_count() -> u64
     reaches |core_wait|::WaitWake
     crashes? Trap crashes? Abort {
-        let mutable info: [u64; 6];
+        mutable info: [u64; 6];
         info[0] = 0u64;
         info[1] = 0u64;
         info[2] = 0u64;
@@ -90,7 +90,7 @@ public WindowsThreadHost satisfies |thread|::ThreadHost {
     machine spawn_worker(pool: @|pool_state|::WorkerPoolState) -> u64
     reaches |core_wait|::WaitWake
     crashes? Trap crashes? Abort {
-        let mutable thread_id: u32 = 0u32;
+        mutable thread_id: u32 = 0u32;
         // Reserve >= 4 MiB stack per worker thread (`STACK_SIZE_PARAM_IS_A_RESERVATION`).
         WindowsThreadIo::create_thread::<WindowsWorkerPoolEntry::run>(
             0u64,
@@ -126,7 +126,7 @@ public WindowsTaskThreadHost satisfies |thread|::TaskThreadHost {
     machine spawn_task_worker(pool: @|pool_state|::WorkerPoolState) -> u64
     reaches |core_wait|::WaitWake
     crashes? Trap crashes? Abort {
-        let mutable thread_id: u32 = 0u32;
+        mutable thread_id: u32 = 0u32;
         // Reserve >= 4 MiB stack per worker thread (`STACK_SIZE_PARAM_IS_A_RESERVATION`).
         WindowsThreadIo::create_thread::<WindowsTaskWorkerEntry::run>(
             0u64,

@@ -348,17 +348,25 @@ fn a_promise_holds_over_a_ranked_loop_and_not_over_an_unranked_one() {
     assert_unchanged_measure_refuses(
         &ranked.replace("count_down(remaining - 1)", "count_down(remaining)"),
     );
+    let verdict = judged(
+        "public machine non_terminating() -> u64 terminates? { 0 }\n\
+         machine caller() -> u64 { non_terminating() }\n",
+    );
+    let RouteVerdict::Rejected { exceeded, .. } = verdict else {
+        panic!("expected a termination ceiling rejection: {verdict:?}");
+    };
+    let [excess] = exceeded.as_slice() else {
+        panic!("expected the caller's sole exceeded ceiling: {exceeded:?}");
+    };
+    assert_eq!(excess.axis, crate::ceilings::Axis::Termination);
     assert!(
-        refused(
-            "public machine non_terminating() -> u64 terminates? { 0 }\n\
-             machine caller() -> u64 { non_terminating() }\n"
-        )
-        .contains(
-            "termination promise invokes a callable without a termination guarantee: machine \
-             `caller` guarantees termination but calls `non_terminating`, which does not; \
-             declare `terminates?` on `caller`"
-        ),
-        "a terminating caller cannot invoke a `terminates?` callee"
+        excess
+            .statement
+            .contains("machine `caller` guarantees termination but calls `non_terminating`")
+    );
+    assert_eq!(
+        excess.reject_diagnostic().refusal_kind,
+        Some(diagnostics::CheckingRefusalKind::ExceededTerminationCeiling.into())
     );
 }
 
@@ -861,13 +869,14 @@ terminates by remaining {
         true -> later(schema, plan, index, remaining - 1),
         false -> plan
     }
-    machine later(schema: Schema, mutable plan: Plan, index: u64, remaining: u64) -> Plan
+    machine later(schema: Schema, plan: Plan, index: u64, remaining: u64) -> Plan
     requires index < 2 && remaining >= 1 && remaining <= 2
     terminates by remaining {
-        plan.align = bounded(schema.fields[index].align);
+        mutable updated_plan: Plan = plan;
+        updated_plan.align = bounded(schema.fields[index].align);
         transition index < 1 {
-            true -> first(schema, plan, index + 1, remaining),
-            false -> plan
+            true -> first(schema, updated_plan, index + 1, remaining),
+            false -> updated_plan
         }
     }
 }

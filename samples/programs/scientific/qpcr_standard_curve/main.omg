@@ -109,9 +109,10 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
     machine residual_windows(application: @mutable Application)
     requires application.standards >= 3 && application.standards <= 8 terminates?
     {
-        let logarithms: @[f64] = @application.logarithms[0..application.standards];
-        let cycles: @[f64] = @application.cycles[0..application.standards];
-        let residual_slice: @mutable [f64] = @mutable application.residual_values[0..application.standards];
+        let count: i32 = application.standards as - |numeric_policy|::Wrapping;
+        let logarithms: @[f64] = @application.logarithms[0..count];
+        let cycles: @[f64] = @application.cycles[0..count];
+        let residual_slice: @mutable [f64] = @mutable application.residual_values[0..count];
         application.residual_square = |math|::residual_sum(logarithms, cycles, residual_slice, application.slope, application.intercept);
         application.index = 0 as + |numeric_policy|::Wrapping; transition { _ -> residuals(application) }
     }
@@ -159,6 +160,6 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap blocks? terminates? {
-    let mutable entry_storage: Application;
+    mutable entry_storage: Application;
     blocks? main(@mutable entry_storage);
 }

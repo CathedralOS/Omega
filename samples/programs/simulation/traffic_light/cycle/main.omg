@@ -85,7 +85,7 @@ machine finish(light: @Light) terminates? blocks? reaches |process_exit|::Proces
 }
 
 machine report(message: @[u8], status: i32) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let mutable pause: [u8; 256];
+    mutable pause: [u8; 256];
     |console|::Console::write_line(message);
     |console|::Console::write_line("[press Enter to close]");
     _ = blocks? |console|::Console::read_line(@mutable pause[..]);

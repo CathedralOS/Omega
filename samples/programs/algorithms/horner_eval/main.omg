@@ -31,14 +31,14 @@ machine main(context: @mutable Main) terminates? blocks? reaches |process_exit|:
     machine good(context: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("PASS: p(2) == 57 (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
-        let mutable pause: [u8; 256];
+        mutable pause: [u8; 256];
         _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(70);
     }
     machine bad(context: @mutable Main, result: i32 in |numeric_policy|::Wrapping) terminates? blocks? {
         |console|::Console::write_line("FAIL: p(2) != 57 (exits the wrong value it computed)");
         |console|::Console::write_line("[press Enter to close]");
-        let mutable pause: [u8; 256];
+        mutable pause: [u8; 256];
         _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(result as - |numeric_policy|::Wrapping);
     }
@@ -65,6 +65,6 @@ machine evaluate_polynomial(coefficients: @[i32 in |numeric_policy|::Wrapping; 5
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

@@ -25,7 +25,7 @@ fn uefi_package_can_partition_backing_with_the_bundled_bump_strategy() {
                 requires size <= whole.length
                 {
                     let available: u64 = whole.length;
-                    let mutable state: |bump|::Bump = |bump|::open(whole);
+                    mutable state: |bump|::Bump = |bump|::open(whole);
                     let piece: |range|::Extent in |range|::Extent::Granted & |range|::Extent::Vacant =
                         |bump|::allocate(@mutable state, size, available);
                     Partition { issued: piece, strategy: state }

@@ -42,7 +42,7 @@ machine main() crashes? Trap {
     let array: [u64; 2] = Arrays::relay([20u64, 25u64]);
     let overridden: u64 = Override::relay(37);
     let copied: u64 = Generic::<u64, bool>::next(41);
-    let mutable seen: bool = false;
+    mutable seen: bool = false;
     let relayed: u64 = match number {
         37 -> {
             Generic::<u64, bool>::observe(@copied, @mutable seen);

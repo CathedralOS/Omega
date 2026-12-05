@@ -1,7 +1,7 @@
 data Counter { value:u8; }
         machine put(counter:@mutable Counter, value:u8) { counter.value = value; }
         machine main()->u8 {
-            let mutable counter:Counter;
+            mutable counter:Counter;
             match false {
                 true -> { let value:u8 = 41; put(@mutable counter, value); },
                 _ -> { let value:u8 = 42; counter.value = value; },

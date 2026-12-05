@@ -342,7 +342,7 @@ machine length(items: @[u8], ignored: u64) -> u64 { items.length }
 machine entry<'a>() -> u64 {
     let original: @'a [u8] = "long";
     let replacement: @'a [u8] = "x";
-    let mutable holder: Holder<'a> = Holder { bytes: original };
+    mutable holder: Holder<'a> = Holder { bytes: original };
     length(holder.bytes, replace(@mutable holder, replacement))
 }
 "#,
@@ -398,7 +398,7 @@ machine replace<'a>(holder: @mutable Holder<'a>, replacement: @'a [u8]) { holder
 machine entry<'a>() -> u64 {
     let original: @'a [u8] = "long";
     let replacement: @'a [u8] = "x";
-    let mutable holder: Holder<'a> = Holder { bytes: original };
+    mutable holder: Holder<'a> = Holder { bytes: original };
     let returned: @'a [u8] = echo(holder.bytes);
     replace(@mutable holder, replacement);
     returned.length

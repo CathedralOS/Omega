@@ -1,7 +1,5 @@
 # Bounded spectrometer attribution (IND19)
 
-See [scientific validation](../README.md) for the current status of this sample’s Rust execution driver.
-
 This complete Omega application attributes regions in a synthetic spectrum to
 an input reference-line catalog. It has no active-worker dependencies, private
 package dependencies, external instruments, or services. All acquisition,
@@ -89,98 +87,16 @@ syntax, count, magnitude, and domain validation failures.
 
 ## Build and run
 
-From the repository root, with a compiler built from that tree and matching
-library content (substitute the absolute binary path):
+From this directory, use the Build that binds the hosted entry and grants its console access. The entry owns the spectrum storage. [Build](build.omg) · [Program](spectrometer/program.omg)
 
 ```sh
-export OMEGA_LIBRARY_ROOT="$PWD/source/library"
-OMEGA=/absolute/path/to/omega
-APP=samples/cli/scientific/spectrometer_attribution
-"$OMEGA" update --project "$APP" --target linux_x86_64
-# Inspect the emitted review, accept the expected local system/entry decisions,
-# then resume if the update requests review.
-"$OMEGA" update --resume --project "$APP"
-"$OMEGA" --check --target linux_x86_64 "$APP/main.omg"
-"$OMEGA" run --keep "$APP/main.omg" < "$APP/data/isolated.input"
+omega --check --target linux_x86_64 build.omg
+omega run --target linux_x86_64 build.omg < data/isolated.input > isolated.stdout
+cmp isolated.stdout data/isolated.expected
 ```
 
-The installed host providers are the ordinary system console. Build metadata binds
-exact hosted program-entry slots. Linux x86-64 is the execution acceptance host;
-other bindings are portability declarations, not unexecuted test claims.
-The comparison checks termination and the exact stdout and stderr bytes from
-both engines. The optional corpus
-validation route checks each engine's stdout and stderr independently against
-the same frozen files; it never substitutes checked-tree execution for Terminal.
+The two frozen oracles contain 32 cases. Each names the expected exit code and SHA-256 digests of its input and stdout. The three supplemental cases cover an inclusive descending-baseline threshold and positive and negative half-thousandth rounding. [Original cases](data/oracle.json) · [Supplemental cases](data/boundary_oracle.json)
 
-`../invalid_spectrometer_attribution_intended/` is a separate complete executable
-project that must be rejected for Exact i32 overflow (`2147483647 + 1`). It has
-its own build metadata and entry binding. It is not imported by the valid
-application. The validation script checks rejection independently and requires
-the overflow diagnostic.
+Two independent controls exercise the compiler. The value-equality program reads `A` and prints `float equality: equal and unequal`. The overflow program must fail during checking at `2147483647 + 1`. [Value equality](controls/value_equality) · [Expected overflow diagnostic](../invalid_spectrometer_attribution_intended/expected.txt)
 
-This uses one corpus worker, a 600-second per-fixture cap, the ordinary reviewed
-repository fixture package-input route, and the exact native report's Terminal
-artifact. All 32 cases require native and Terminal stdout/stderr matches plus
-matching authored exits. Generated artifacts and logs stay in the ignored
-`build/` directory. The second command checks the separate complete overflow
-project through the checked corpus route and requires its intended diagnostic.
-For a bounded replay, append `--case isolated` (repeat `--case` for more cases).
-
-The private runtime adapter avoids recompiling identical application sources for
-each input. It uses the repository's reviewed fixture package-input factory,
-without persisting production package acceptance. Its Rust code contains no
-spectrum calculations: it requests the ordinary Check and Native products,
-executes all inputs with the native report's exact Terminal artifact and
-provisions, then publishes and executes that native image. Both engines must
-match every frozen byte and exit independently. It retains actual streams,
-exits, the native image, and canonical Terminal bytes in `build/runtime_matrix/`.
-
-```sh
-CARGO_TARGET_DIR=/absolute/private/target CARGO_BUILD_JOBS=4 \
-  mbx build --manifest-path "$APP/Cargo.toml" --release --locked
-```
-
-The adapter is registered as a repository Cargo workspace member and keeps all
-its implementation in this sample. It depends only on stable compiler facilities. It does not replace the Omega entrypoint, call the Python
-reference, relax compiler checks, or select the checked-tree interpreter.
-
-The optional `--terminal-only` diagnostic requests Check and the standalone
-canonical Terminal product through the ordinary compiler facade. Its artifacts
-go to `build/terminal_matrix/`. The original review candidate
-`3194b541909601ea2fa987eab8e1dc796148eb69` produced that artifact, but
-execution rejected four missing exact runtime-provider installations. It provides no execution acceptance. The default command uses
-the Native report's retained Terminal artifact and provisions and requires
-all 32 inputs to pass both engines.
-
-The original 29-case acceptance and immutable review bundle are preserved.
-Independent review exposed two additional accepted-input boundaries: a descending
-baseline (75 to 0) at bin 11, intensity 22, threshold 2; and centroid 1001/2000,
-whose output must round to 501 micro-nanometers. Three supplemental cases,
-including the negative half-thousandth tie, were independently frozen in
-`data/boundary_oracle.json` before repaired execution. The validation commands now
-require all 32 cases in both engines. No production package acceptance is granted,
-and other host bindings remain unexecuted.
-
-The separate `controls/value_equality/` project checks ordinary value-returning
-float equality on runtime input `A`, requiring both equal and unequal results.
-It guards the published compiler repair for copied resultless algebra-law
-predicates: detached copies retain their rooted occurrence meaning, while
-executable equality retains ordinary declared float dispatch. Run it
-with the same verified adapter:
-
-```sh
-/absolute/private/target/release/ind19-spectrum-validation "$APP/controls/value_equality" --fixture
-```
-
-This control requires Check, Native and the Native-retained Terminal product,
-exit 0, exactly `float equality: equal and unequal` followed by a newline, and
-empty stderr. Its expectations are source controlled before execution.
-
-The optional read-only identity check inspects the sealed Check product and
-requires the exact reachable `spectrometer_equality_control::same` entry body
-to retain one authored `Equal` operator occurrence selecting the public
-`Float::equal` declaration. It grants no compiler authority:
-
-```sh
-/absolute/private/target/release/ind19-spectrum-validation "$APP/controls/value_equality" --selection-identity
-```
+The original driver also inspected the selected floating-point equality operator in the checked product. Its source and historical verification instructions are archived. [Scientific validation](../README.md) · [Historical instructions](https://github.com/CathedralOS/Omega/blob/9da020fd50e9ea6226a628ef7cfdbc4b122189d3/samples/programs/scientific/spectrometer_attribution/README.md#build-and-run)

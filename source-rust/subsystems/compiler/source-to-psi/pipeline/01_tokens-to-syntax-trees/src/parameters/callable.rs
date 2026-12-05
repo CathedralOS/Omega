@@ -60,7 +60,8 @@ pub(crate) fn parse_parameter<'tokens, 'source>(
     } else {
         (false, input)
     };
-    let (is_leading_mutable, input) = input.take_binding_mutability()?;
+    let original = input;
+    let (leading_mutable, input) = input.take_binding_mutability()?;
 
     let (receiver_access, input) = if input.at_punctuation(PunctuationKind::At) {
         let input = input.take_punctuation(PunctuationKind::At, "@")?;
@@ -76,6 +77,11 @@ pub(crate) fn parse_parameter<'tokens, 'source>(
         ));
     }
 
+    if leading_mutable {
+        return Err(original.error_here(
+            "a parameter is an immutable input; declare a writable local with `mutable name: T`",
+        ));
+    }
     let (name, input) = input.take_identifier()?;
     let (relevance, input) = parse_binding_relevance_brackets(input, "parameter")?;
     let input = input.take_punctuation(PunctuationKind::Colon, ":")?;
@@ -89,7 +95,6 @@ pub(crate) fn parse_parameter<'tokens, 'source>(
                 type_reference,
                 is_const,
                 is_mutable: receiver_access.is_some_and(|access| access.is_exclusive())
-                    || is_leading_mutable
                     || borrowed_mutable,
                 relevance,
             }),

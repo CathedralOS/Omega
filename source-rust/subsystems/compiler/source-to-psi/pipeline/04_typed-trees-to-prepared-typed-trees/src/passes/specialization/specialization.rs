@@ -56,7 +56,7 @@
 //! - [`requirements`]: requirement-application and callable-parameter binding.
 //! - [`copy`]: template validation, fresh symbol allocation, and body copying.
 //! - [`substitution`]: width, value, const-expression, record-receiver, and argument substitution.
-//! - [`callable_binder`], [`installed_interrupts`], [`named_conformances`], [`propositions`],
+//! - [`callable_binder`], [`installed_interrupts`], [`named_conformances`], [`mathematical_definitions`],
 //!   [`provider_methods`], [`quotients`], [`reflected_fields`], [`type_expressions`]:
 //!   specialized pass helpers for each construct kind.
 
@@ -79,9 +79,9 @@ mod callable_binder;
 mod copy;
 mod finite_families;
 mod installed_interrupts;
+mod mathematical_definitions;
 #[path = "conformances/named_conformances.rs"]
 mod named_conformances;
-mod propositions;
 #[path = "conformances/provider_methods.rs"]
 mod provider_methods;
 mod quotients;
@@ -110,7 +110,7 @@ pub(crate) fn prepare_selected(
 ) -> Result<Vec<(prepared_source::EntryApplication, SymbolHandle)>, Vec<Diagnostic>> {
     let first_type = program.type_reference_table.type_reference_count();
     let mut generated = GeneratedMachines::default();
-    let mut generated_propositions = propositions::GeneratedPropositions::default();
+    let mut generated_definitions = mathematical_definitions::GeneratedDefinitions::default();
     // Reflection creates one potential callback branch per declared case. Lowering
     // decides which branches exist on the exact applied record. Keep a rejection
     // with its branch, including machines specialized solely for that branch.
@@ -161,7 +161,7 @@ pub(crate) fn prepare_selected(
     named_conformances::prepare_applied_implementation_arguments(program)?;
     // Each closed quotient application selects its relation and conformance
     // first, so the rows generated for it are visited in turn below.
-    quotients::close(program, &mut generated_propositions);
+    quotients::close(program, &mut generated_definitions);
     applied_conformances::close_declared_applications(program, &mut generated).map_err(
         |reason| {
             let detail = match reason {
@@ -178,18 +178,43 @@ pub(crate) fn prepare_selected(
         },
     )?;
     let mut captures = crate::source_state::NamedConformanceCaptureIndex::new(program);
+    let mut index = SpecializationIndex::new(program);
     for (holder, site) in type_expressions::call_sites(program) {
-        prepare_site(program, holder, site, &mut generated, &mut captures, true)?;
+        let holder_in_generic_conformance = index.holder_in_generic_conformance(program, holder);
+        prepare_site(
+            program,
+            holder,
+            site,
+            &mut generated,
+            &mut captures,
+            &mut index,
+            holder_in_generic_conformance,
+            true,
+        )?;
     }
     for (holder, site) in sites::const_finite_family_sites(program) {
-        prepare_site(program, holder, site, &mut generated, &mut captures, false)?;
+        let holder_in_generic_conformance = index.holder_in_generic_conformance(program, holder);
+        prepare_site(
+            program,
+            holder,
+            site,
+            &mut generated,
+            &mut captures,
+            &mut index,
+            holder_in_generic_conformance,
+            false,
+        )?;
     }
     // A generated machine is appended to the machines and read in its turn.
     let mut selected_methods = provider_methods::SelectedMethods::new(program, &selected_providers);
     let mut position = 0;
     loop {
         if position == program.machines().len() {
+            let before = program.machines().len();
             selected_methods.prepare_applications(program, &mut generated)?;
+            if program.machines().len() != before {
+                index.mark_closed_requirements_dirty();
+            }
             if position == program.machines().len() {
                 break;
             }
@@ -204,12 +229,20 @@ pub(crate) fn prepare_selected(
         let conditional = program.machines()[position].purpose
             == crate::source_state::machine::MachinePurpose::ActiveCaseBranch
             || case_branches.contains(&holder);
+        let holder_in_generic_conformance = index.holder_in_generic_conformance(program, holder);
         let first_child = program.machines().len();
-        if let Err((stop, span)) = reflected_fields::elaborate(program, position) {
+        if let Err((stop, span)) =
+            reflected_fields::elaborate(program, position, &index.reflection_targets)
+        {
             report_static_request(program, holder, stop, span, conditional)?;
         }
         let mut sites = Vec::new();
-        match propositions::close(program, position, &mut generated_propositions) {
+        match mathematical_definitions::close(
+            program,
+            position,
+            index.has_generic_definitions,
+            &mut generated_definitions,
+        ) {
             Ok(formulas) => {
                 for formula in formulas {
                     clause_sites(program, formula, &mut sites);
@@ -225,6 +258,8 @@ pub(crate) fn prepare_selected(
                 site,
                 &mut generated,
                 &mut captures,
+                &mut index,
+                holder_in_generic_conformance,
                 conditional,
             )?;
         }
@@ -259,45 +294,351 @@ pub(crate) fn prepare_selected(
     Ok(roots)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn prepare_site(
     program: &mut TypedTrees,
     holder: SymbolHandle,
     site: Site,
     generated: &mut GeneratedMachines,
     captures: &mut crate::source_state::NamedConformanceCaptureIndex,
+    index: &mut SpecializationIndex,
+    holder_in_generic_conformance: bool,
     conditional: bool,
 ) -> Result<(), Vec<Diagnostic>> {
-    let served = named_conformances::serve(program, holder, site, captures, generated)
-        .and_then(|handled| {
-            if handled {
-                Ok(())
-            } else {
-                serve(program, site, generated)
-            }
-        })
-        .and_then(|()| application::prepare_native_code_layout(program, holder, site, generated))
-        .and_then(|()| {
-            let Some(call) = site.call(program) else {
-                return Ok(());
-            };
-            let dispatch = match call {
-                StaticArgumentCall::Expression(_, call) => call.static_requirement_dispatch.clone(),
-                StaticArgumentCall::Statement(call) => call.static_requirement_dispatch.clone(),
-            };
-            let Some(dispatch) = dispatch else {
-                return Ok(());
-            };
-            let application = call.application();
-            let original = call.registration_operation(program);
-            program
-                .prepare_selected_requirement_application(application, &dispatch, original)
-                .map_err(unserved)
-        });
+    let served = named_conformances::serve(
+        program,
+        holder,
+        site,
+        captures,
+        generated,
+        index,
+        holder_in_generic_conformance,
+    )
+    .and_then(|handled| {
+        if handled {
+            Ok(())
+        } else {
+            serve(program, site, generated, index)
+        }
+    })
+    .and_then(|()| {
+        let before = program.machines().len();
+        let res = application::prepare_native_code_layout(program, holder, site, generated);
+        if program.machines().len() != before {
+            index.mark_closed_requirements_dirty();
+        }
+        res
+    })
+    .and_then(|()| {
+        let Some(call) = site.call(program) else {
+            return Ok(());
+        };
+        let dispatch = match call {
+            StaticArgumentCall::Expression(_, call) => call.static_requirement_dispatch.clone(),
+            StaticArgumentCall::Statement(call) => call.static_requirement_dispatch.clone(),
+        };
+        let Some(dispatch) = dispatch else {
+            return Ok(());
+        };
+        let application = call.application();
+        let original = call.registration_operation(program);
+        program
+            .prepare_selected_requirement_application(application, &dispatch, original)
+            .map_err(unserved)
+    });
     if let Err(stop) = served {
         let span = site.source_span(program);
         report_static_request(program, holder, stop, span, conditional)?;
     }
     Ok(())
+}
+
+/// Incremental call-target index maintained during `prepare_selected`.
+///
+/// Mutating `TypedTrees` while preparing bodyless applications or generating
+/// specialized machines bumps arena revisions and invalidates `TypedTrees`'s
+/// whole-program lazy indexes (`RequirementApplicationIndex`, `CallTargetIndex`,
+/// `StatePositionIndex`, `TypeParameterIndex`). Indexing dense symbol slots in
+/// a flat table avoids rebuilding whole-program indexes on every ordinary call
+/// site without hashing per lookup.
+struct SpecializationIndex {
+    machines_scanned: usize,
+    symbol_flags: Vec<(u32, u8)>,
+    closed_requirement_slots: Vec<usize>,
+    closed_requirements_dirty: bool,
+    has_generic_conformances: bool,
+    reflection_targets: reflected_fields::ReflectionTargets,
+    has_generic_definitions: bool,
+}
+
+const FLAG_BODYLESS_MACHINE: u8 = 1 << 0;
+const FLAG_PROOF_PARAM_MACHINE: u8 = 1 << 1;
+const FLAG_STATIC_MACHINE_CONTRACT: u8 = 1 << 2;
+const FLAG_TRAIT_SIGNATURE: u8 = 1 << 3;
+const FLAG_CLOSED_REQUIREMENT: u8 = 1 << 4;
+
+impl SpecializationIndex {
+    fn set_flag(
+        symbol_flags: &mut Vec<(u32, u8)>,
+        symbol: SymbolHandle,
+        flag: u8,
+    ) -> Option<usize> {
+        if !symbol.is_valid() {
+            return None;
+        }
+        let slot = symbol.arena_index() as usize;
+        if slot >= symbol_flags.len() {
+            symbol_flags.resize(slot + 1, (0, 0));
+        }
+        let entry = &mut symbol_flags[slot];
+        if entry.0 != symbol.generation() {
+            *entry = (symbol.generation(), flag);
+        } else {
+            entry.1 |= flag;
+        }
+        Some(slot)
+    }
+
+    fn has_flag(&self, symbol: SymbolHandle, flag: u8) -> bool {
+        symbol.is_valid()
+            && self
+                .symbol_flags
+                .get(symbol.arena_index() as usize)
+                .is_some_and(|&(generation, bits)| {
+                    generation == symbol.generation() && (bits & flag) != 0
+                })
+    }
+
+    fn new(program: &TypedTrees) -> Self {
+        use crate::source_state::data::TypeParameterKind;
+
+        let mut symbol_flags = Vec::new();
+        for trait_def in program.traits() {
+            for param in program.trait_type_parameters(trait_def) {
+                if matches!(param.kind, TypeParameterKind::Machine { .. }) {
+                    Self::set_flag(
+                        &mut symbol_flags,
+                        param.symbol,
+                        FLAG_STATIC_MACHINE_CONTRACT,
+                    );
+                }
+            }
+            for signature in program.trait_machine_signatures(trait_def) {
+                Self::set_flag(&mut symbol_flags, signature.symbol, FLAG_TRAIT_SIGNATURE);
+                for param in program.state_signature_type_parameters(signature) {
+                    if matches!(param.kind, TypeParameterKind::Machine { .. }) {
+                        Self::set_flag(
+                            &mut symbol_flags,
+                            param.symbol,
+                            FLAG_STATIC_MACHINE_CONTRACT,
+                        );
+                    }
+                }
+            }
+            for clause in &trait_def.refinement_clauses {
+                Self::set_flag(
+                    &mut symbol_flags,
+                    clause.signature.symbol,
+                    FLAG_TRAIT_SIGNATURE,
+                );
+                for param in program.state_signature_type_parameters(&clause.signature) {
+                    if matches!(param.kind, TypeParameterKind::Machine { .. }) {
+                        Self::set_flag(
+                            &mut symbol_flags,
+                            param.symbol,
+                            FLAG_STATIC_MACHINE_CONTRACT,
+                        );
+                    }
+                }
+            }
+        }
+        for data in program.data_definitions() {
+            for param in program.data_type_parameters(data) {
+                if matches!(param.kind, TypeParameterKind::Machine { .. }) {
+                    Self::set_flag(
+                        &mut symbol_flags,
+                        param.symbol,
+                        FLAG_STATIC_MACHINE_CONTRACT,
+                    );
+                }
+            }
+        }
+        let mut has_generic_conformances = false;
+        for conformance in program.conformances() {
+            if !conformance.type_parameters.is_empty() {
+                has_generic_conformances = true;
+            }
+            for param in program.conformance_type_parameters(conformance) {
+                if matches!(param.kind, TypeParameterKind::Machine { .. }) {
+                    Self::set_flag(
+                        &mut symbol_flags,
+                        param.symbol,
+                        FLAG_STATIC_MACHINE_CONTRACT,
+                    );
+                }
+            }
+        }
+        let mut closed_requirement_slots = Vec::new();
+        for closed in program.closed_requirement_applications() {
+            if let Some(slot) = Self::set_flag(
+                &mut symbol_flags,
+                closed.signature.symbol,
+                FLAG_CLOSED_REQUIREMENT,
+            ) {
+                closed_requirement_slots.push(slot);
+            }
+        }
+        let reflection_targets = reflected_fields::ReflectionTargets::collect(program);
+        let has_generic_definitions = program
+            .mathematical_definitions()
+            .iter()
+            .any(|definition| !definition.binders.is_empty());
+
+        let mut index = Self {
+            machines_scanned: 0,
+            symbol_flags,
+            closed_requirement_slots,
+            closed_requirements_dirty: false,
+            has_generic_conformances,
+            reflection_targets,
+            has_generic_definitions,
+        };
+        index.sync_machines(program);
+        index
+    }
+
+    fn sync_machines(&mut self, program: &TypedTrees) {
+        use crate::source_state::data::TypeParameterKind;
+
+        let machines = program.machines();
+        if self.machines_scanned == machines.len() {
+            return;
+        }
+        for position in self.machines_scanned..machines.len() {
+            let machine = &machines[position];
+            if machine.has_bodyless_signature() {
+                Self::set_flag(
+                    &mut self.symbol_flags,
+                    machine.symbol,
+                    FLAG_BODYLESS_MACHINE,
+                );
+            }
+            for param in program.machine_type_parameters(machine) {
+                match param.kind {
+                    TypeParameterKind::Proof { .. } => {
+                        Self::set_flag(
+                            &mut self.symbol_flags,
+                            machine.symbol,
+                            FLAG_PROOF_PARAM_MACHINE,
+                        );
+                    }
+                    TypeParameterKind::Machine { .. } => {
+                        Self::set_flag(
+                            &mut self.symbol_flags,
+                            param.symbol,
+                            FLAG_STATIC_MACHINE_CONTRACT,
+                        );
+                    }
+                    _ => {}
+                }
+            }
+        }
+        self.machines_scanned = machines.len();
+    }
+
+    fn refresh_closed_requirements(&mut self, program: &TypedTrees) {
+        if !self.closed_requirements_dirty {
+            return;
+        }
+        for slot in self.closed_requirement_slots.drain(..) {
+            if let Some(entry) = self.symbol_flags.get_mut(slot) {
+                entry.1 &= !FLAG_CLOSED_REQUIREMENT;
+            }
+        }
+        for closed in program.closed_requirement_applications() {
+            if let Some(slot) = Self::set_flag(
+                &mut self.symbol_flags,
+                closed.signature.symbol,
+                FLAG_CLOSED_REQUIREMENT,
+            ) {
+                self.closed_requirement_slots.push(slot);
+            }
+        }
+        self.closed_requirements_dirty = false;
+    }
+
+    pub(super) fn mark_closed_requirements_dirty(&mut self) {
+        self.closed_requirements_dirty = true;
+    }
+
+    pub(super) fn is_bodyless_machine(
+        &mut self,
+        program: &TypedTrees,
+        machine: SymbolHandle,
+    ) -> bool {
+        self.sync_machines(program);
+        self.has_flag(machine, FLAG_BODYLESS_MACHINE)
+    }
+
+    pub(super) fn has_proof_parameter(
+        &mut self,
+        program: &TypedTrees,
+        machine: SymbolHandle,
+    ) -> bool {
+        self.sync_machines(program);
+        self.has_flag(machine, FLAG_PROOF_PARAM_MACHINE)
+    }
+
+    pub(super) fn is_static_machine_contract(
+        &mut self,
+        program: &TypedTrees,
+        symbol: SymbolHandle,
+    ) -> bool {
+        self.sync_machines(program);
+        self.has_flag(symbol, FLAG_STATIC_MACHINE_CONTRACT)
+    }
+
+    pub(super) fn is_closed_requirement(
+        &mut self,
+        program: &TypedTrees,
+        symbol: SymbolHandle,
+    ) -> bool {
+        self.refresh_closed_requirements(program);
+        self.has_flag(symbol, FLAG_CLOSED_REQUIREMENT)
+    }
+
+    pub(super) fn is_trait_or_closed_requirement(
+        &mut self,
+        program: &TypedTrees,
+        symbol: SymbolHandle,
+    ) -> bool {
+        if self.has_flag(symbol, FLAG_TRAIT_SIGNATURE) {
+            return true;
+        }
+        self.refresh_closed_requirements(program);
+        self.has_flag(symbol, FLAG_CLOSED_REQUIREMENT)
+    }
+
+    fn holder_in_generic_conformance(&self, program: &TypedTrees, holder: SymbolHandle) -> bool {
+        if !self.has_generic_conformances {
+            return false;
+        }
+        if !holder.is_valid() || !program.symbols.symbols().nodes().is_valid(holder) {
+            return false;
+        }
+        let owner = if program.symbols.get(holder).kind == symbols::SymbolKind::Machine {
+            holder
+        } else {
+            let Some(machine) = program.machine_by_own_or_state_symbol(holder) else {
+                return false;
+            };
+            machine.symbol
+        };
+        let authored = program.lifetime_declaration_owner(owner);
+        program
+            .enclosing_source_conformance(authored)
+            .is_some_and(|implementation| !implementation.type_parameters.is_empty())
+    }
 }
 
 /// A rejected reflection branch is diagnosed when lowering demands that branch.

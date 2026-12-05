@@ -1,7 +1,7 @@
 // Full public declaration vocabulary recovery under the enclosing policy reader.
 
 use super::Error;
-use super::contracts::{contract_fact, evidence_interface, proposition_binder};
+use super::contracts::proposition_binder;
 use super::identity::{nominal, type_identity};
 use super::reader::Reader;
 use crate::record::{
@@ -98,8 +98,8 @@ pub(in crate::encoding::recovery) fn proposition_shape(
         parameter_types: reader.sequence(8, type_identity)?,
         body: super::tag!(reader => {
             0 => PackageReviewPublicPropositionBody::Primitive,
-            1 => PackageReviewPublicPropositionBody::Witness(evidence_interface(reader)?),
-            2 => PackageReviewPublicPropositionBody::Transparent(contract_fact(reader)?),
+            1 => return Err(Error::RetiredVocabulary),
+            2 => return Err(Error::RetiredVocabulary),
         }),
     })
 }
@@ -193,6 +193,44 @@ mod constant_meaning_tests {
             bytes.extend_from_slice(suffix);
             let mut reader = Reader::new(&bytes, PackagePolicyRecoveryLimits::default()).unwrap();
             assert!(const_shape(&mut reader).is_err());
+        }
+    }
+}
+
+#[cfg(test)]
+mod proposition_tests {
+    use super::*;
+    use crate::encoding::PackagePolicyRecoveryLimits;
+    use crate::encoding::encode::{encode_proposition_shape, encoder::Encoder};
+    use crate::record::PackageReviewNominalOwner;
+
+    #[test]
+    fn primitive_proposition_bytes_survive_and_retired_bodies_are_refused() {
+        let shape = PackageReviewPropositionShape {
+            identity: PackageReviewNominalIdentity {
+                owner: PackageReviewNominalOwner::Package(
+                    semantic_vocabulary::PackageKeyIdentity::from_digest([7; 32]).unwrap(),
+                ),
+                path: "port_written".into(),
+            },
+            binders: Vec::new(),
+            parameter_types: Vec::new(),
+            body: PackageReviewPublicPropositionBody::Primitive,
+        };
+        let mut encoder = Encoder::bounded(4096);
+        encode_proposition_shape(&mut encoder, &shape).unwrap();
+        let mut bytes = encoder.finish().unwrap();
+        assert_eq!(bytes.last(), Some(&0));
+        let mut reader = Reader::new(&bytes, PackagePolicyRecoveryLimits::default()).unwrap();
+        assert_eq!(proposition_shape(&mut reader).unwrap(), shape);
+        reader.finish().unwrap();
+        for retired in [1, 2] {
+            *bytes.last_mut().unwrap() = retired;
+            let mut reader = Reader::new(&bytes, PackagePolicyRecoveryLimits::default()).unwrap();
+            assert_eq!(
+                proposition_shape(&mut reader),
+                Err(Error::RetiredVocabulary)
+            );
         }
     }
 }

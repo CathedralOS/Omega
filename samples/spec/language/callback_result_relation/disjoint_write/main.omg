@@ -1,0 +1,19 @@
+public data Reader = machine(value: @u64) -> u64 reaches none;
+
+public machine save_then_write<const Read: Reader>(words: @mutable [u64; 2], replacement: u64) -> u64
+ensures Read::ensures(@words[0u64], result)
+reaches none {
+    let saved: u64 = Read(@words[0u64]);
+    words[1u64] = replacement;
+    saved
+}
+
+machine read_word(value: @u64) -> u64 ensures result == $value reaches none { $value }
+
+public machine main() crashes? Trap {
+    mutable words: [u64; 2] = [7u64, 9u64];
+    let read: u64 = save_then_write::<read_word>(@mutable words, 13u64);
+    transition read == 7u64 && words[1u64] == 13u64 { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}

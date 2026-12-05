@@ -1,7 +1,7 @@
 use {omega}/build/dependency.omg;
 
 machine build(builder: @mutable BuildPlan) {
-    let mutable leaf_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "leaf" });
+    mutable leaf_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "leaf" });
     |dependency|::with_alias(@mutable leaf_dependency, "leaf");
     _ = Build::dependency(builder, leaf_dependency);
     builder.product = BuildProduct::InterpretedBuild { entry: "stage.omg" };

@@ -2,11 +2,12 @@ use arguments.omg;
 use {omega}/language/core/numeric_conversion.omg as numeric;
 use {omega}/language/core/process_authority.omg as process;
 
-// macOS arm64 command-line provider over `libSystem.B.dylib` (`_getpid` +
-// `_sysctl` with `CTL_KERN = 1`, `KERN_PROCARGS2 = 49`). Zero `Unsafe`:
-// `sysctl` copies `[argc: u32][exec_path\0][NUL padding][argv[0]\0...]` into
-// the caller-owned `out_line` buffer, and this adapter compacts the `argc`
-// tokens in-place separated by ASCII spaces.
+// macOS (arm64 and x86_64) command-line provider over `libSystem.B.dylib`
+// (`_getpid` + `_sysctl` with `CTL_KERN = 1`, `KERN_PROCARGS2 = 49`).
+// `sysctl` copies `[argc: u32][exec_path\0][NUL padding][argv[0]\0...][env...]`
+// into a 64 KiB local scratch buffer so large environments do not truncate
+// `argv`, and this adapter compacts the `argc` tokens into `out_line`
+// separated by ASCII spaces.
 boundary trait MacosArm64CommandLineIo {
     machine getpid() -> i32
     reaches none;
@@ -14,7 +15,7 @@ boundary trait MacosArm64CommandLineIo {
     machine sysctl(
         name: @[i32; 3],
         namelen: u32,
-        oldp: @mutable [u8; 4096],
+        oldp: @mutable [u8; 65536],
         oldlenp: @mutable u64,
         newp: u64,
         newlen: u64
@@ -28,108 +29,355 @@ public MacosArm64CommandLine satisfies |arguments|::CommandLine {
     reaches |process|::ProcessArguments {
         let pid: i32 = MacosArm64CommandLineIo::getpid();
         let mib: [i32; 3] = [1, 49, pid];
-        let mutable size: u64 = 4096;
-        let rc: i32 = MacosArm64CommandLineIo::sysctl(@mib, 3, out_line, @mutable size, 0, 0);
-        transition rc == 0 && size >= 4 && size <= 4096 {
-            true -> parse_procargs2(out_line, size),
+        mutable raw: [u8; 65536];
+        mutable size: u64 = 65536;
+        let rc: i32 = MacosArm64CommandLineIo::sysctl(@mib, 3, @mutable raw, @mutable size, 0, 0);
+        // Require strict `< 65536`: when KERN_PROCARGS2 exceeds the buffer,
+        // XNU sysctl returns `size == 65536` with a truncated tail.
+        transition rc == 0 && size >= 4 && size < 65536 {
+            true -> parse_procargs2(@raw, out_line, size),
             false -> 0
         }
 
-        machine parse_procargs2(buf: @mutable [u8; 4096], size: u64) -> u64
-        requires size >= 4 && size <= 4096
+        machine parse_procargs2(raw: @[u8; 65536], out_line: @mutable [u8; 4096], size: u64) -> u64
+        requires size >= 4 && size < 65536
         ensures result <= 4096 {
-            let b0: u64 = |numeric|::widen_u8_to_u64(buf[0]);
-            let b1: u64 = |numeric|::widen_u8_to_u64(buf[1]);
-            let b2: u64 = |numeric|::widen_u8_to_u64(buf[2]);
-            let b3: u64 = |numeric|::widen_u8_to_u64(buf[3]);
+            let b0: u64 = |numeric|::widen_u8_to_u64(raw[0]);
+            let b1: u64 = |numeric|::widen_u8_to_u64(raw[1]);
+            let b2: u64 = |numeric|::widen_u8_to_u64(raw[2]);
+            let b3: u64 = |numeric|::widen_u8_to_u64(raw[3]);
             let argc: u64 = b0 + (b1 * 256) + (b2 * 65536) + (b3 * 16777216);
             transition argc > 0 {
-                true -> skip_exec(buf, 4, size - 4, argc),
+                true -> skip_exec(raw, out_line, 4, size - 4, argc),
                 false -> 0
             }
         }
 
-        machine skip_exec(buf: @mutable [u8; 4096], pos: u64, remaining: u64, argc: u64) -> u64
-        requires pos <= 4096 && remaining <= 4096 && argc > 0
+        machine skip_exec(raw: @[u8; 65536], out_line: @mutable [u8; 4096], pos: u64, remaining: u64, argc: u64) -> u64
+        requires pos <= 65536 && remaining <= 65536 && pos + remaining <= 65536 && argc > 0
         ensures result <= 4096
         terminates by remaining {
-            transition pos < 4096 && remaining > 0 {
-                true -> step_exec(buf, pos, remaining, argc),
+            transition pos < 65536 && remaining > 0 {
+                true -> step_exec(raw, out_line, pos, remaining, argc),
                 false -> 0
             }
         }
 
-        machine step_exec(buf: @mutable [u8; 4096], pos: u64, remaining: u64, argc: u64) -> u64
-        requires pos < 4096 && remaining > 0 && remaining <= 4096 && argc > 0
+        machine step_exec(raw: @[u8; 65536], out_line: @mutable [u8; 4096], pos: u64, remaining: u64, argc: u64) -> u64
+        requires pos < 65536 && remaining > 0 && remaining <= 65536 && pos + remaining <= 65536 && argc > 0
         ensures result <= 4096
         terminates by remaining {
-            transition buf[pos] == 0 {
-                true -> skip_pad(buf, pos + 1, remaining - 1, argc),
-                false -> skip_exec(buf, pos + 1, remaining - 1, argc)
+            transition raw[pos] == 0 {
+                true -> skip_pad(raw, out_line, pos + 1, remaining - 1, argc),
+                false -> skip_exec(raw, out_line, pos + 1, remaining - 1, argc)
             }
         }
 
-        machine skip_pad(buf: @mutable [u8; 4096], pos: u64, remaining: u64, argc: u64) -> u64
-        requires pos <= 4096 && remaining <= 4096 && argc > 0
+        machine skip_pad(raw: @[u8; 65536], out_line: @mutable [u8; 4096], pos: u64, remaining: u64, argc: u64) -> u64
+        requires pos <= 65536 && remaining <= 65536 && pos + remaining <= 65536 && argc > 0
         ensures result <= 4096
         terminates by remaining {
-            transition pos < 4096 && remaining > 0 {
-                true -> step_pad(buf, pos, remaining, argc),
+            transition pos < 65536 && remaining > 0 {
+                true -> step_pad(raw, out_line, pos, remaining, argc),
                 false -> 0
             }
         }
 
-        machine step_pad(buf: @mutable [u8; 4096], pos: u64, remaining: u64, argc: u64) -> u64
-        requires pos < 4096 && remaining > 0 && remaining <= 4096 && argc > 0
+        machine step_pad(raw: @[u8; 65536], out_line: @mutable [u8; 4096], pos: u64, remaining: u64, argc: u64) -> u64
+        requires pos < 65536 && remaining > 0 && remaining <= 65536 && pos + remaining <= 65536 && argc > 0
         ensures result <= 4096
         terminates by remaining {
-            transition buf[pos] == 0 {
-                true -> skip_pad(buf, pos + 1, remaining - 1, argc),
-                false -> copy_args(buf, pos, 0, remaining, argc)
+            transition raw[pos] == 0 {
+                true -> skip_pad(raw, out_line, pos + 1, remaining - 1, argc),
+                false -> copy_args(raw, out_line, pos, 0, remaining, argc, false)
             }
         }
 
-        // Compact `argc` NUL-terminated argv tokens in-place with ASCII spaces.
-        machine copy_args(buf: @mutable [u8; 4096], r: u64, w: u64, remaining: u64, rem_args: u64) -> u64
-        requires r <= 4096 && w <= 4096 && remaining <= 4096
+        // Scan a NUL-terminated argv token starting at `p`.
+        // Returns:
+        //   0 -> emit unquoted
+        //   1 -> wrap in `"..."` (fits within `can_quote` / `rem_cap`)
+        //   2 -> needs `"..."` but does not fit or was unterminated (stop cleanly)
+        machine scan_token(
+            raw: @[u8; 65536],
+            p: u64,
+            scan_rem: u64,
+            len: u64,
+            has_ws: bool,
+            first_q: bool,
+            last_q: bool,
+            can_quote: bool,
+            rem_cap: u64
+        ) -> u64
+        requires p <= 65536 && scan_rem <= 65536 && len <= 65536 && rem_cap <= 4096
+        ensures result <= 2
+        terminates by scan_rem {
+            transition p < 65536 && scan_rem > 0 {
+                true -> scan_step(raw, p, scan_rem, len, has_ws, first_q, last_q, can_quote, rem_cap),
+                false -> scan_eof(len, has_ws, first_q, last_q)
+            }
+        }
+
+        machine scan_step(
+            raw: @[u8; 65536],
+            p: u64,
+            scan_rem: u64,
+            len: u64,
+            has_ws: bool,
+            first_q: bool,
+            last_q: bool,
+            can_quote: bool,
+            rem_cap: u64
+        ) -> u64
+        requires p < 65536 && scan_rem > 0 && scan_rem <= 65536 && len <= 65536 && rem_cap <= 4096
+        ensures result <= 2
+        terminates by scan_rem {
+            let ch: u8 = raw[p];
+            transition ch == 0 {
+                true -> scan_nul(len, has_ws, first_q, last_q, can_quote),
+                false -> {
+                    let next_ws: bool = has_ws || ch == 32 || ch == 9;
+                    let next_first_q: bool = match len == 0 {
+                        true -> ch == 34,
+                        false -> first_q
+                    };
+                    let next_last_q: bool = ch == 34;
+                    let next_can_quote: bool = can_quote && rem_cap > 0;
+                    let next_rem_cap: u64 = match rem_cap > 0 {
+                        true -> rem_cap - 1,
+                        false -> 0
+                    };
+                    let next_len: u64 = match len < 65536 {
+                        true -> len + 1,
+                        false -> len
+                    };
+                    scan_token(
+                        raw,
+                        p + 1,
+                        scan_rem - 1,
+                        next_len,
+                        next_ws,
+                        next_first_q,
+                        next_last_q,
+                        next_can_quote,
+                        next_rem_cap
+                    )
+                }
+            }
+        }
+
+        machine scan_nul(len: u64, has_ws: bool, first_q: bool, last_q: bool, can_quote: bool) -> u64
+        ensures result <= 2 {
+            let already_quoted: bool = len >= 2 && first_q && last_q;
+            let needs_quote: bool = has_ws && !already_quoted;
+            transition needs_quote {
+                true -> match can_quote {
+                    true -> 1,
+                    false -> 2
+                },
+                false -> 0
+            }
+        }
+
+        machine scan_eof(len: u64, has_ws: bool, first_q: bool, last_q: bool) -> u64
+        ensures result <= 2 {
+            let already_quoted: bool = len >= 2 && first_q && last_q;
+            let needs_quote: bool = has_ws && !already_quoted;
+            match needs_quote {
+                true -> 2,
+                false -> 0
+            }
+        }
+
+        // Compact `argc` NUL-terminated argv tokens into `out_line` with ASCII spaces,
+        // wrapping tokens containing space/tab in `"..."` unless already quoted.
+        machine copy_args(
+            raw: @[u8; 65536],
+            out_line: @mutable [u8; 4096],
+            r: u64,
+            w: u64,
+            remaining: u64,
+            rem_args: u64,
+            need_space: bool
+        ) -> u64
+        requires r <= 65536 && w <= 4096 && remaining <= 65536
         ensures result <= 4096
         terminates by remaining {
-            transition rem_args > 0 && r < 4096 && w < 4096 && remaining > 0 {
-                true -> step_arg(buf, r, w, remaining, rem_args),
+            transition rem_args > 0 && r < 65536 && w < 4096 && remaining > 0 {
+                true -> start_token(raw, out_line, r, w, remaining, rem_args, need_space),
                 false -> w
             }
         }
 
-        machine step_arg(buf: @mutable [u8; 4096], r: u64, w: u64, remaining: u64, rem_args: u64) -> u64
-        requires r < 4096 && w < 4096 && remaining > 0 && remaining <= 4096 && rem_args > 0
+        machine start_token(
+            raw: @[u8; 65536],
+            out_line: @mutable [u8; 4096],
+            r: u64,
+            w: u64,
+            remaining: u64,
+            rem_args: u64,
+            need_space: bool
+        ) -> u64
+        requires r < 65536 && w < 4096 && remaining > 0 && remaining <= 65536 && rem_args > 0
         ensures result <= 4096
         terminates by remaining {
-            let ch: u8 = buf[r];
-            transition ch == 0 {
-                true -> end_token(buf, r + 1, w, remaining - 1, rem_args - 1),
-                false -> emit_byte(buf, r, w, remaining, rem_args, ch)
+            let avail: u64 = 4096 - w;
+            let overhead: u64 = match need_space {
+                true -> 3,
+                false -> 2
+            };
+            let can_quote: bool = avail >= overhead;
+            let rem_cap: u64 = match can_quote {
+                true -> avail - overhead,
+                false -> 0
+            };
+            let mode: u64 = scan_token(raw, r, remaining, 0, false, false, false, can_quote, rem_cap);
+            transition {
+                mode == 2 -> w,
+                mode == 1 -> begin_quoted(raw, out_line, r, w, remaining, rem_args, need_space),
+                _ -> begin_unquoted(raw, out_line, r, w, remaining, rem_args, need_space)
             }
         }
 
-        machine end_token(buf: @mutable [u8; 4096], r: u64, w: u64, remaining: u64, rem_args: u64) -> u64
-        requires r <= 4096 && w <= 4096 && remaining <= 4096
+        machine begin_quoted(
+            raw: @[u8; 65536],
+            out_line: @mutable [u8; 4096],
+            r: u64,
+            w: u64,
+            remaining: u64,
+            rem_args: u64,
+            need_space: bool
+        ) -> u64
+        requires r < 65536 && w < 4096 && remaining > 0 && remaining <= 65536 && rem_args > 0
         ensures result <= 4096
         terminates by remaining {
-            transition rem_args > 0 && remaining > 0 && w < 4096 {
+            transition need_space {
                 true -> {
-                    buf[w] = 32;
-                    copy_args(buf, r, w + 1, remaining, rem_args)
+                    out_line[w] = 32;
+                    open_quote(raw, out_line, r, w + 1, remaining, rem_args)
+                },
+                false -> open_quote(raw, out_line, r, w, remaining, rem_args)
+            }
+        }
+
+        machine open_quote(
+            raw: @[u8; 65536],
+            out_line: @mutable [u8; 4096],
+            r: u64,
+            w: u64,
+            remaining: u64,
+            rem_args: u64
+        ) -> u64
+        requires r < 65536 && w <= 4096 && remaining > 0 && remaining <= 65536 && rem_args > 0
+        ensures result <= 4096
+        terminates by remaining {
+            transition w < 4096 {
+                true -> {
+                    out_line[w] = 34;
+                    emit_quoted_bytes(raw, out_line, r, w + 1, remaining, rem_args)
                 },
                 false -> w
             }
         }
 
-        machine emit_byte(buf: @mutable [u8; 4096], r: u64, w: u64, remaining: u64, rem_args: u64, ch: u8) -> u64
-        requires r < 4096 && w < 4096 && remaining > 0 && remaining <= 4096 && rem_args > 0
+        machine emit_quoted_bytes(
+            raw: @[u8; 65536],
+            out_line: @mutable [u8; 4096],
+            r: u64,
+            w: u64,
+            remaining: u64,
+            rem_args: u64
+        ) -> u64
+        requires r <= 65536 && w <= 4096 && remaining <= 65536 && rem_args > 0
         ensures result <= 4096
         terminates by remaining {
-            buf[w] = ch;
-            copy_args(buf, r + 1, w + 1, remaining - 1, rem_args)
+            transition r < 65536 && w < 4096 && remaining > 0 {
+                true -> step_quoted_byte(raw, out_line, r, w, remaining, rem_args),
+                false -> w
+            }
+        }
+
+        machine step_quoted_byte(
+            raw: @[u8; 65536],
+            out_line: @mutable [u8; 4096],
+            r: u64,
+            w: u64,
+            remaining: u64,
+            rem_args: u64
+        ) -> u64
+        requires r < 65536 && w < 4096 && remaining > 0 && remaining <= 65536 && rem_args > 0
+        ensures result <= 4096
+        terminates by remaining {
+            let ch: u8 = raw[r];
+            transition ch == 0 {
+                true -> {
+                    out_line[w] = 34;
+                    copy_args(raw, out_line, r + 1, w + 1, remaining - 1, rem_args - 1, true)
+                },
+                false -> {
+                    out_line[w] = ch;
+                    emit_quoted_bytes(raw, out_line, r + 1, w + 1, remaining - 1, rem_args)
+                }
+            }
+        }
+
+        machine begin_unquoted(
+            raw: @[u8; 65536],
+            out_line: @mutable [u8; 4096],
+            r: u64,
+            w: u64,
+            remaining: u64,
+            rem_args: u64,
+            need_space: bool
+        ) -> u64
+        requires r < 65536 && w < 4096 && remaining > 0 && remaining <= 65536 && rem_args > 0
+        ensures result <= 4096
+        terminates by remaining {
+            transition need_space {
+                true -> {
+                    out_line[w] = 32;
+                    emit_unquoted_bytes(raw, out_line, r, w + 1, remaining, rem_args)
+                },
+                false -> emit_unquoted_bytes(raw, out_line, r, w, remaining, rem_args)
+            }
+        }
+
+        machine emit_unquoted_bytes(
+            raw: @[u8; 65536],
+            out_line: @mutable [u8; 4096],
+            r: u64,
+            w: u64,
+            remaining: u64,
+            rem_args: u64
+        ) -> u64
+        requires r <= 65536 && w <= 4096 && remaining <= 65536 && rem_args > 0
+        ensures result <= 4096
+        terminates by remaining {
+            transition r < 65536 && w < 4096 && remaining > 0 {
+                true -> step_unquoted_byte(raw, out_line, r, w, remaining, rem_args),
+                false -> w
+            }
+        }
+
+        machine step_unquoted_byte(
+            raw: @[u8; 65536],
+            out_line: @mutable [u8; 4096],
+            r: u64,
+            w: u64,
+            remaining: u64,
+            rem_args: u64
+        ) -> u64
+        requires r < 65536 && w < 4096 && remaining > 0 && remaining <= 65536 && rem_args > 0
+        ensures result <= 4096
+        terminates by remaining {
+            let ch: u8 = raw[r];
+            transition ch == 0 {
+                true -> copy_args(raw, out_line, r + 1, w, remaining - 1, rem_args - 1, true),
+                false -> {
+                    out_line[w] = ch;
+                    emit_unquoted_bytes(raw, out_line, r + 1, w + 1, remaining - 1, rem_args)
+                }
+            }
         }
     }
 }

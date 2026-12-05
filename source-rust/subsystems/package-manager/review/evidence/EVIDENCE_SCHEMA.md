@@ -23,6 +23,15 @@ precede the little-endian `u32` runtime parameter ordinal, followed by field
 ordinal against the method's parameter count and requires a result for each
 normal-result row.
 
+Whole-package baseline version 76 adds returned-borrow origin tag 3 for public
+trait requirements whose lifetime reaches inside an input or result. Each group
+stores its possible inputs and the result paths they support. An input names
+the structural parameter, access mode, and either its referent or a stored
+path. A path is an ordered sequence of field or case identities, array element
+families, referents, or fixed indices. Changing a sibling field or an input's
+access changes the reviewed trait row. Whole-parameter origins keep tag 1 and
+their existing row bytes. Earlier baselines cannot publish tag 3.
+
 Whole-package baseline version 72 (and selected-provider component version 36)
 stores an applied provider's full static arguments on
 `provider_type_declaration` using tag 2 followed by the provider declaration and
@@ -407,3 +416,14 @@ Source tracking points to the authored public operation, not synthesized calls.
 Congruence-only lift, closed literal args, generic/private/unselected/wrong-package,
 or drifted batches remain unsupported, as do executable quotient requests. This
 row does not finish the mathematical-proof migration.
+
+## Retired proposition bodies and witness records
+
+Public proposition body tags `1` (witness) and `2` (transparent formula),
+proposition-application evidence tag `1`, and
+proposition binder-value tag `3` are retired. Recovery rejects them with
+`RetiredVocabulary`; their tag numbers are not reused. Current applications keep
+the fact-only evidence marker `0`. Callable contracts keep an absent witness-lane
+marker for byte compatibility, and recovery rejects a present lane or a named
+`requires` binding. Names on `ensures` remain guarantee selectors. Trait
+conformance interfaces retain their ordinary validation and encoding.

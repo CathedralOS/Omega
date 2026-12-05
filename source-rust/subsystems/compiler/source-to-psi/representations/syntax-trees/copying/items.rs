@@ -575,16 +575,7 @@ impl SyntaxCopy<'_> {
                 is_public: proposition.is_public,
                 type_parameters: self.copy_type_parameter_span(other, proposition.type_parameters),
                 parameters: self.copy_state_parameter_handle_span(other, proposition.parameters),
-                transparent_formula_source_span: proposition.transparent_formula_source_span,
-                body: match proposition.body {
-                    PropositionBody::Primitive => PropositionBody::Primitive,
-                    PropositionBody::Witness { evidence } => PropositionBody::Witness {
-                        evidence: self.copy_type_reference_handle(other, evidence),
-                    },
-                    PropositionBody::Transparent { proposition } => PropositionBody::Transparent {
-                        proposition: self.copy_expression_handle(other, proposition),
-                    },
-                },
+                body: PropositionBody::Primitive,
             }),
             Item::Use(import) => Item::Use(UseItem {
                 root: import.root.clone(),

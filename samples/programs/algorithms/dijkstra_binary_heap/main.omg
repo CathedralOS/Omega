@@ -188,7 +188,7 @@ machine main(main: @mutable Main) terminates? reaches |process_exit|::ProcessExi
         requires main.heap.length >= 1
         requires main.heap.length <= 16
     {
-        let mutable popped: Popped<u64> = Popped { value: 0 };
+        mutable popped: Popped<u64> = Popped { value: 0 };
         pop_heap::<u64, ent_less>(@mutable main.heap, @mutable popped);
         let node: u64 = popped.value % 256;
         let nd: u64 = popped.value / 256;
@@ -347,6 +347,6 @@ machine main(main: @mutable Main) terminates? reaches |process_exit|::ProcessExi
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() terminates? reaches |process_exit|::ProcessExit crashes? Trap {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     main(@mutable entry_storage);
 }

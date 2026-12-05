@@ -60,7 +60,7 @@ impl PackagePolicyPublicApi {
             declarations::domain(value)?;
         }
         for value in &self.propositions {
-            declarations::proposition(value, self)?;
+            declarations::proposition(value)?;
         }
         for value in &self.consts {
             value_type(&value.declared_type)?;

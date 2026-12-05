@@ -65,7 +65,7 @@ machine next(cells: @Cells) -> u32 {
     previous
 }
 machine attempt(cells: @Cells) -> bool {
-    let mutable outcome: |layout|::AtomicCompareExchangeOnceOutcome<u32> =
+    mutable outcome: |layout|::AtomicCompareExchangeOnceOutcome<u32> =
         |layout|::AtomicCompareExchangeOnceOutcome::Exchanged;
     outcome = cells.value.compare_exchange_once(next(cells), next(cells), ReceivePublish, Receive);
     transition outcome {
@@ -119,7 +119,7 @@ fn a_decisive_non_observing_exchange_returns_only_the_owned_operand() {
             }
         }
         machine main() crashes? Trap {
-            let mutable state: State;
+            mutable state: State;
             transition check(@state, 17) && check(@state, 19) {
                 true -> done(), _ -> failed()
             }

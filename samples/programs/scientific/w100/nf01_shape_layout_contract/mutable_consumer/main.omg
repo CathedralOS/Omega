@@ -3,7 +3,7 @@ use {omega}/language/core/process_exit.omg;
 // Expected exit: 73
 data Main { }
 machine main(context: @mutable Main) reaches |process_exit|::ProcessExit {
-    let mutable backing: [i32; 9] = [1, 4, 99, 2, 5, 99, 3, 6, 99];
+    mutable backing: [i32; 9] = [1, 4, 99, 2, 5, 99, 3, 6, 99];
     let padded: |matrix_layout|::Layout2 = |matrix_layout|::Layout2 { rows: 2, columns: 3, origin: 0, row_stride: 1, column_stride: 3 };
     let unusual: |matrix_layout|::Layout2 = |matrix_layout|::Layout2 { rows: 2, columns: 2, origin: 0, row_stride: 2, column_stride: 3 };
     let overlap: |matrix_layout|::Layout2 = |matrix_layout|::Layout2 { rows: 3, columns: 2, origin: 0, row_stride: 2, column_stride: 4 };
@@ -28,6 +28,6 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit {
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     main(@mutable entry_storage);
 }

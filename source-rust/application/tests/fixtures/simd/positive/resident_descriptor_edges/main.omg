@@ -9,7 +9,7 @@ requires out.length >= 16u64 terminates? {
     let a: |simd|::Lanes<u8, 16> = |byte_lanes|::load(left);
     let b: |simd|::Lanes<u8, 16> = |byte_lanes|::load(right);
     let sum: |simd|::Lanes<u8, 16> = |byte_lanes|::wrapping_add(@a, @b);
-    let mutable packed: [u8; 16];
+    mutable packed: [u8; 16];
     |byte_lanes|::store(@mutable packed, @sum);
     out[0] = packed[0];
     out[1] = packed[1];
@@ -154,8 +154,8 @@ public machine main() terminates? crashes? Trap {
     let overlay3: [u8; 2] = [0u8, 4u8];
     let overlay4: [u8; 2] = [0u8, 5u8];
     let overlay5: [u8; 2] = [0u8, 6u8];
-    let mutable a: [u8; 33];
-    let mutable b: [u8; 33];
+    mutable a: [u8; 33];
+    mutable b: [u8; 33];
     a[32] = 201u8;
     b[32] = 202u8;
     blend_rows(@left[..], @right[..], @mask[..], @overlay0[..], @overlay1[..], @overlay2[..],

@@ -14,15 +14,15 @@ const CLIENT_WIDTH: i32 = (|configuration|::FRAME_WIDTH as i32) * |configuration
 const CLIENT_HEIGHT: i32 = (|configuration|::FRAME_HEIGHT as i32) * |configuration|::WINDOW_SCALE;
 
 machine windows_init_pacer() -> |app|::FramePacer reaches ClockObservation {
-    let mutable frequency: u64 = 0;
+    mutable frequency: u64 = 0;
     let freq_ok: i32 = WindowsDisplaySync::query_frequency(@mutable frequency);
-    let mutable now: u64 = 0;
+    mutable now: u64 = 0;
     let counter_ok: i32 = WindowsDisplaySync::query_counter(@mutable now);
     |app|::init_pacer(freq_ok != 0 && counter_ok != 0, frequency, now)
 }
 
 machine windows_advance_pacer(pacer: @mutable |app|::FramePacer) reaches ClockObservation {
-    let mutable now: u64 = 0;
+    mutable now: u64 = 0;
     let ok: i32 = WindowsDisplaySync::query_counter(@mutable now);
     |app|::advance_pacer(pacer, ok != 0, now);
 }
@@ -192,7 +192,7 @@ public machine entry_start() reaches
     DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
     |process_authority|::StandardOutput + |process_exit|::ProcessExit
 terminates? {
-    let mutable main: |app|::Main;
+    mutable main: |app|::Main;
     let ready: bool = |app|::prepare(@mutable main);
     transition ready { true -> open(@mutable main), _ -> fail() }
 
@@ -217,7 +217,7 @@ terminates? {
     }
 
     machine start_loop(main: @mutable |app|::Main, window: u64, device: u64) terminates? {
-        let mutable pacer: |app|::FramePacer = windows_init_pacer();
+        mutable pacer: |app|::FramePacer = windows_init_pacer();
         windows_loop(main, @mutable pacer, window, device);
         |process_exit|::ProcessExit::exit_process(0);
     }

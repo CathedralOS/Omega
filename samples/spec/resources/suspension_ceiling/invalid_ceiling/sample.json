@@ -1,1 +1,8 @@
-{"role":"intended-invalid","entry":"main.omg","rejection_contains":["suspend"]}
+{
+  "role": "intended-invalid",
+  "entry": "main.omg",
+  "rejection_contains": [
+    "call may suspend but its caller's suspends ceiling is false",
+    "(suspension)"
+  ]
+}

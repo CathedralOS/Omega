@@ -65,7 +65,7 @@ machine linux_arm64_entry_plan(signature: |abi|::BoundarySignature) -> |abi|::Bo
     }
 
     machine build_physical() -> |abi|::BoundaryPlanResult {
-        let mutable output: |abi|::BoundaryEntryPlan;
+        mutable output: |abi|::BoundaryEntryPlan;
         output.call.parameter_count = 1;
         // The kernel puts `argc` at the base of the initial stack (`sp`); read
         // it as a stack word because `sp` is not an ABI value register. The
@@ -109,7 +109,7 @@ machine linux_arm64_entry_plan(signature: |abi|::BoundarySignature) -> |abi|::Bo
     }
 
     machine build_semantic() -> |abi|::BoundaryPlanResult {
-        let mutable output: |abi|::BoundaryEntryPlan;
+        mutable output: |abi|::BoundaryEntryPlan;
         output.call.parameter_count = 2;
         // The generated bridge passes the image and initial-storage roots in
         // the first four AAPCS64 integer registers.
@@ -121,7 +121,7 @@ machine linux_arm64_entry_plan(signature: |abi|::BoundarySignature) -> |abi|::Bo
     machine finish(output: |abi|::BoundaryEntryPlan, supervisor: bool)
         -> |abi|::BoundaryPlanResult
     {
-        let mutable plan: |abi|::BoundaryEntryPlan = output;
+        mutable plan: |abi|::BoundaryEntryPlan = output;
         plan.call.stack_alignment = 16;
         transition supervisor {
             true -> finish_supervisor(plan),
@@ -130,7 +130,7 @@ machine linux_arm64_entry_plan(signature: |abi|::BoundarySignature) -> |abi|::Bo
     }
 
     machine finish_supervisor(plan: |abi|::BoundaryEntryPlan) -> |abi|::BoundaryPlanResult {
-        let mutable output: |abi|::BoundaryEntryPlan = plan;
+        mutable output: |abi|::BoundaryEntryPlan = plan;
         // The kernel supplies no return continuation; the physical contract
         // completes through exit_group (x8 = 94) with status in w0.
         output.call.entry_control = |abi|::EntryControl::SupervisorCall {
@@ -141,13 +141,13 @@ machine linux_arm64_entry_plan(signature: |abi|::BoundarySignature) -> |abi|::Bo
     }
 
     machine finish_call(plan: |abi|::BoundaryEntryPlan) -> |abi|::BoundaryPlanResult {
-        let mutable output: |abi|::BoundaryEntryPlan = plan;
+        mutable output: |abi|::BoundaryEntryPlan = plan;
         output.call.entry_control = |abi|::EntryControl::CallReturn;
         transition { _ -> seal(output) }
     }
 
     machine seal(plan: |abi|::BoundaryEntryPlan) -> |abi|::BoundaryPlanResult {
-        let mutable output: |abi|::BoundaryEntryPlan = plan;
+        mutable output: |abi|::BoundaryEntryPlan = plan;
         // Standard AAPCS64 volatile banks; x18 is platform-reserved. The
         // bridge may also observe the incoming stack pointer before switching
         // to its private stack.
@@ -220,7 +220,7 @@ machine linux_arm64_entry_plan(signature: |abi|::BoundarySignature) -> |abi|::Bo
 }
 
 machine linux_arm64_entry_named_word(bytes: u64, register: u64) -> |abi|::ValuePlacement {
-    let mutable value: |abi|::ValuePlacement;
+    mutable value: |abi|::ValuePlacement;
     value.shape.class = |abi|::AbiValueClass::Integer;
     value.shape.byte_size = bytes;
     value.shape.alignment = bytes;
@@ -235,7 +235,7 @@ machine linux_arm64_entry_named_word(bytes: u64, register: u64) -> |abi|::ValueP
 machine linux_arm64_entry_stack_word(bytes: u64) -> |abi|::ValuePlacement {
     // The kernel puts `argc` at offset 0 of the incoming stack; use a stack
     // location since `sp` is not in the ABI register set.
-    let mutable value: |abi|::ValuePlacement;
+    mutable value: |abi|::ValuePlacement;
     value.shape.class = |abi|::AbiValueClass::Integer;
     value.shape.byte_size = bytes;
     value.shape.alignment = bytes;

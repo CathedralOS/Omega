@@ -64,7 +64,7 @@ def check_large_project(root, selfhost):
     for unit in range(33):
         (project / f"unit{unit}.omg").write_text("".join(
             f"public machine value_{unit}_{n}() -> u64 {{\n"
-            f"    let mutable value: u64 = 7;\n{statements}    value\n}}\n"
+            f"    mutable value: u64 = 7;\n{statements}    value\n}}\n"
             for n in range(128)
         ))
 

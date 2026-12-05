@@ -277,7 +277,7 @@ impl<'t> Program<'t> {
                 declaration,
                 application,
                 authored_arguments,
-                false,
+                self.rigid,
             )?;
             CallableParameterArguments {
                 types: Vec::new(),
@@ -352,8 +352,15 @@ impl<'t> Program<'t> {
                 else {
                     continue;
                 };
+                let named_by_arguments = self.const_scope.iter().any(|input| {
+                    input.symbol == parameter.symbol
+                        && value_arguments
+                            .iter()
+                            .any(|argument| argument.any_value_id(|value| value == input.value))
+                });
                 if self.record_parameter(parameter.symbol).is_some()
-                    || !self.binder_application_names(view_owner, *receiver, parameter.symbol)
+                    || (!self.binder_application_names(view_owner, *receiver, parameter.symbol)
+                        && !named_by_arguments)
                 {
                     continue;
                 }
@@ -422,6 +429,7 @@ impl<'t> Program<'t> {
                 source,
                 None,
                 &enclosing_operands,
+                &[],
                 &[],
             )?
         };

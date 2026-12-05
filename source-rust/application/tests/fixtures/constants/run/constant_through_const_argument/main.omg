@@ -14,7 +14,7 @@ machine total() -> u64 {
 machine third(values: @[u8; 3]) -> u8 { values[2u64] }
 
 machine main() crashes? Trap {
-    let mutable values: [u8; TOTAL];
+    mutable values: [u8; TOTAL];
     values[0u64] = 5u8;
     values[1u64] = 6u8;
     values[2u64] = 7u8;

@@ -809,10 +809,10 @@ use {{policy}}/main.omg as policy;
 use main.omg as app;
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Application {{ name: "client" }};
-    let mutable limited: DependencyDescription = |dep|::from_source(Source::Path {{ location: "library" }});
+    mutable limited: DependencyDescription = |dep|::from_source(Source::Path {{ location: "library" }});
     |dep|::with_alias(@mutable limited, "narrow");
     _ = |dep|::add(builder, limited);
-    let mutable enabled: DependencyDescription = |dep|::from_source(Source::Path {{ location: "library" }});
+    mutable enabled: DependencyDescription = |dep|::from_source(Source::Path {{ location: "library" }});
     |dep|::with_alias(@mutable enabled, "wide");
     let allowed: [BoundaryServiceReference; 1] = [Build::service::<|policy|::Meter>(builder)];
     _ = |dep|::add(builder, enabled, @allowed[..]);

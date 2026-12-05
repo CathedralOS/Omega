@@ -483,7 +483,7 @@ public machine bind_default_trait_args(
 ) -> TraitBoundArgs terminates? {
     let pc: u64 = spec.param_count as u64;
     let ec: u64 = explicit_count as u64;
-    let mutable out: TraitBoundArgs = TraitBoundArgs {
+    mutable out: TraitBoundArgs = TraitBoundArgs {
         bound_count: 0,
         args: [0, 0, 0, 0, 0, 0, 0, 0],
         ok: false,

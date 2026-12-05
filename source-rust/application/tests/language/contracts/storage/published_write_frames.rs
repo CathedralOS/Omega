@@ -163,16 +163,17 @@ machine build(builder: @mutable BuildPlan) {
     let app_relying_on_owner = r#"
 use {entry_lib}/main.omg as entry_lib;
 
-machine verify_owner(mutable e: |entry_lib|::Entry) -> u64
+machine verify_owner(e: |entry_lib|::Entry) -> u64
 requires e.owner == 42u64
 ensures result == 42u64
 {
-    |entry_lib|::set_time(@mutable e, 5u64);
-    e.owner
+    mutable updated_e: |entry_lib|::Entry = e;
+    |entry_lib|::set_time(@mutable updated_e, 5u64);
+    updated_e.owner
 }
 
 machine main() crashes? Trap {
-    let mutable e: |entry_lib|::Entry = |entry_lib|::Entry { at: 1u64, owner: 42u64 };
+    mutable e: |entry_lib|::Entry = |entry_lib|::Entry { at: 1u64, owner: 42u64 };
     let owner: u64 = verify_owner(e);
     transition owner == 42u64 { true -> done(), false -> wrong() }
     machine done() {}
@@ -183,7 +184,7 @@ machine main() crashes? Trap {
 use {entry_lib}/main.omg as entry_lib;
 
 machine main() {
-    let mutable e: |entry_lib|::Entry = |entry_lib|::Entry { at: 1u64, owner: 42u64 };
+    mutable e: |entry_lib|::Entry = |entry_lib|::Entry { at: 1u64, owner: 42u64 };
     |entry_lib|::set_time(@mutable e, 5u64);
 }
 "#;
@@ -290,24 +291,27 @@ reaches none
 "#;
     let positive = format!(
         r#"{prelude}
-machine keep_via_apply(mutable e: Entry) -> u64
+machine keep_via_apply(e: Entry) -> u64
 requires e.owner == 42u64
 ensures result == 42u64
 {{
-    apply::<set_time>(@mutable e, 5u64);
-    e.owner
+    mutable updated_e: Entry = e;
+    apply::<set_time>(@mutable updated_e, 5u64);
+    updated_e.owner
 }}
 
-machine keep_via_forward(mutable e: Entry) -> u64
+machine keep_via_forward(e: Entry) -> u64
 requires e.owner == 42u64
 ensures result == 42u64
 {{
-    forward::<set_time>(@mutable e, 5u64);
-    e.owner
+    mutable updated_e: Entry = e;
+    forward::<set_time>(@mutable updated_e, 5u64);
+    updated_e.owner
 }}
 
-machine touch_whole(mutable e: Entry) {{
-    apply::<reset_entry>(@mutable e, 5u64);
+machine touch_whole(e: Entry) {{
+    mutable updated_e: Entry = e;
+    apply::<reset_entry>(@mutable updated_e, 5u64);
 }}
 
 machine main() crashes? Trap {{
@@ -439,12 +443,13 @@ machine main() crashes? Trap {{
     // Negative twin: `apply::<reset_entry>` cannot preserve `e.owner`.
     let negative = format!(
         r#"{prelude}
-machine bad(mutable e: Entry) -> u64
+machine bad(e: Entry) -> u64
 requires e.owner == 42u64
 ensures result == 42u64
 {{
-    apply::<reset_entry>(@mutable e, 5u64);
-    e.owner
+    mutable updated_e: Entry = e;
+    apply::<reset_entry>(@mutable updated_e, 5u64);
+    updated_e.owner
 }}
 machine main() {{}}
 "#
@@ -484,12 +489,13 @@ reaches none
 "#;
     let positive = format!(
         r#"{prelude}
-machine check_time_only(mutable e: Entry) -> u64
+machine check_time_only(e: Entry) -> u64
 requires e.owner == 42u64
 ensures result == 42u64
 {{
-    run::<TimeOnly>(@mutable e, 5u64);
-    e.owner
+    mutable updated_e: Entry = e;
+    run::<TimeOnly>(@mutable updated_e, 5u64);
+    updated_e.owner
 }}
 machine main() crashes? Trap {{
     let e: Entry = Entry {{ at: 1u64, owner: 42u64 }};
@@ -504,12 +510,13 @@ machine main() crashes? Trap {{
 
     let negative = format!(
         r#"{prelude}
-machine check_whole(mutable e: Entry) -> u64
+machine check_whole(e: Entry) -> u64
 requires e.owner == 42u64
 ensures result == 42u64
 {{
-    run::<WholeEntry>(@mutable e, 5u64);
-    e.owner
+    mutable updated_e: Entry = e;
+    run::<WholeEntry>(@mutable updated_e, 5u64);
+    updated_e.owner
 }}
 machine main() {{}}
 "#
@@ -534,13 +541,14 @@ reaches none
     entry.at = time;
 }
 
-machine call_opaque(holder: @Holder, mutable e: Entry) -> u64
+machine call_opaque(holder: @Holder, e: Entry) -> u64
 requires e.owner == 42u64
 ensures result == 42u64
 {
+    mutable updated_e: Entry = e;
     let f: Op = holder.op;
-    f(@mutable e, 5u64);
-    e.owner
+    f(@mutable updated_e, 5u64);
+    updated_e.owner
 }
 
 machine main() {
@@ -569,13 +577,14 @@ ensures entry.owner == old(entry.owner)
     entry.at = time;
 }
 
-machine call_preserving(holder: @Holder, mutable e: Entry) -> u64
+machine call_preserving(holder: @Holder, e: Entry) -> u64
 requires e.owner == 42u64
 ensures result == 42u64
 {
+    mutable updated_e: Entry = e;
     let f: PreservingOp = holder.op;
-    f(@mutable e, 5u64);
-    e.owner
+    f(@mutable updated_e, 5u64);
+    updated_e.owner
 }
 
 machine main() crashes? Trap {
@@ -616,12 +625,13 @@ public LocalClock satisfies EntryClock {
         entry.at = time;
     }
 }
-machine call_boundary(mutable e: Entry) -> u64
+machine call_boundary(e: Entry) -> u64
 requires e.owner == 42u64
 ensures result == 42u64
 {
-    EntryClock::stamp(@mutable e, 5u64);
-    e.owner
+    mutable updated_e: Entry = e;
+    EntryClock::stamp(@mutable updated_e, 5u64);
+    updated_e.owner
 }
 machine main() {
     let e: Entry = Entry { at: 1u64, owner: 42u64 };
@@ -659,12 +669,13 @@ public LocalClock satisfies EntryClock {
         entry.at = time;
     }
 }
-machine call_boundary(mutable e: Entry) -> u64
+machine call_boundary(e: Entry) -> u64
 requires e.owner == 42u64
 ensures result == 42u64
 {
-    EntryClock::stamp(@mutable e, 5u64);
-    e.owner
+    mutable updated_e: Entry = e;
+    EntryClock::stamp(@mutable updated_e, 5u64);
+    updated_e.owner
 }
 machine main() crashes? Trap {
     let e: Entry = Entry { at: 1u64, owner: 42u64 };
@@ -719,7 +730,7 @@ ensures result == 42u64
 }
 
 machine main() crashes? Trap {
-    let mutable e: SharedEntry;
+    mutable e: SharedEntry;
     e.owner = 42u64;
     let owner: u64 = verify_owner(@e);
     let count: u64 = e.counter.load(Receive);
@@ -751,7 +762,7 @@ public data Entry [copy] { at: u64; owner: u64; }
 public machine push_fresh(vec: @mutable SmallVec, value: u64)
 reaches none
 {
-    let mutable fresh: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable fresh: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     fresh[0] = value;
     $vec = SmallVec { buf: fresh, len: 1u64 };
 }
@@ -759,7 +770,7 @@ reaches none
 public machine local_only_scalar(n: u64) -> u64
 reaches none
 {
-    let mutable x: u64 = n;
+    mutable x: u64 = n;
     x = 7u64;
     x
 }
@@ -767,21 +778,22 @@ reaches none
 public machine local_only_struct(entry: @mutable Entry) -> u64
 reaches none
 {
-    let mutable scratch: Entry = Entry { at: 1u64, owner: 2u64 };
+    mutable scratch: Entry = Entry { at: 1u64, owner: 2u64 };
     scratch.at = 9u64;
     scratch.at
 }
 
-machine verify_local_only(mutable e: Entry) -> u64
+machine verify_local_only(e: Entry) -> u64
 requires e.at == 10u64, e.owner == 42u64
 ensures result == 52u64
 {
-    let _scratch: u64 = local_only_struct(@mutable e);
-    e.at + e.owner
+    mutable updated_e: Entry = e;
+    let _scratch: u64 = local_only_struct(@mutable updated_e);
+    updated_e.at + updated_e.owner
 }
 
 machine main() crashes? Trap {
-    let mutable v: SmallVec = SmallVec { buf: [0u64, 0u64, 0u64, 0u64], len: 0u64 };
+    mutable v: SmallVec = SmallVec { buf: [0u64, 0u64, 0u64, 0u64], len: 0u64 };
     push_fresh(@mutable v, 19u64);
     let s: u64 = local_only_scalar(3u64);
     let e: Entry = Entry { at: 10u64, owner: 42u64 };
@@ -835,12 +847,13 @@ reaches none
 "#;
     let positive = format!(
         r#"{prelude}
-machine keep_owner(mutable slots: SlotBox) -> u64
+machine keep_owner(slots: SlotBox) -> u64
 requires slots.owner == 42u64
 ensures result == 42u64
 {{
-    touch_element(@mutable slots, 1u64);
-    slots.owner
+    mutable updated_slots: SlotBox = slots;
+    touch_element(@mutable updated_slots, 1u64);
+    updated_slots.owner
 }}
 
 machine main() crashes? Trap {{
@@ -865,12 +878,13 @@ machine main() crashes? Trap {{
     // Negative twin: caller cannot rely on `slots.items[1]` surviving across save-and-restore.
     let negative = format!(
         r#"{prelude}
-machine rely_on_restored_element(mutable slots: SlotBox) -> u64
+machine rely_on_restored_element(slots: SlotBox) -> u64
 requires slots.items[1] == 7u64
 ensures result == 7u64
 {{
-    touch_element(@mutable slots, 1u64);
-    slots.items[1]
+    mutable updated_slots: SlotBox = slots;
+    touch_element(@mutable updated_slots, 1u64);
+    updated_slots.items[1]
 }}
 machine main() {{}}
 "#

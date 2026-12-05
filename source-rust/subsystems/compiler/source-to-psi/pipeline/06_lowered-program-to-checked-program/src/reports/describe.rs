@@ -14,10 +14,11 @@ lands in, and a call's argument text, so a callee clause is stated over the
 caller's actuals. Without that table (bodies
 lowered without typed trees) a statement names the identities only.
 
-A statement says what was not proved, never that it is false
+A statement says what was not proved, never inferring that it is false
 (`wiki/spec/build/compiler_request.md`, "Outcomes": "Failure to find a proof
 is not proof of falsehood"). An unproved condition is not described as
-"provably zero" or "structurally false": neither follows from failed search.
+"provably zero" or "structurally false" merely from failed search. A detail may
+report a closed comparison as false when the kernel proves its opposite.
 */
 
 use semantic_vocabulary::{
@@ -46,9 +47,9 @@ pub(crate) fn unproved(
 ) -> String {
     let names = elaboration.names.get(machine);
     match kind {
-        ObligationKind::ExecutableMembership { .. } => {
-            String::from("the tested value must retain authorized provenance for this domain")
-        }
+        ObligationKind::ExecutableMembership { .. } => String::from(
+            "this executable membership test requires retained authorized provenance on the tested value",
+        ),
         ObligationKind::IrrefutableCase { .. } => String::from(
             "a case `let` pattern requires live facts that prove the subject holds that case",
         ),

@@ -25,13 +25,13 @@ machine pop_heap<T [copy], const Less: HeapOrder<T>>(h: @mutable Heap<T>, root: 
 
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit crashes? Trap {
     main.heap.length = 0;
-    let mutable popped: Popped<u64> = Popped { value: 0 };
+    mutable popped: Popped<u64> = Popped { value: 0 };
     pop_heap::<u64, ent_less>(@mutable main.heap, @mutable popped);
     |process_exit|::ProcessExit::exit_process(0);
 }
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit crashes? Trap {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     main(@mutable entry_storage);
 }

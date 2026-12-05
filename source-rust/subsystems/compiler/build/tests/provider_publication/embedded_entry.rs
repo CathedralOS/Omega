@@ -48,7 +48,7 @@ public data RegisterStorage = |layout|::LayoutStorage<Registers, RegisterLayout>
 public RegisterLayout satisfies |layout|::FixedLayout<Registers> {{
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
     reaches none {{
-        let mutable entries: [|layout|::FieldEntry; 64];
+        mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry {{ key: schema.fields[0].key, representation: |layout|::FieldPlan::At {{ offset: 0 }} }};
         entries[1] = |layout|::FieldEntry {{ key: schema.fields[1].key, representation: |layout|::FieldPlan::At {{ offset: 4 }} }};
         |layout|::LayoutPlan {{ entries: entries, entry_count: 2, size_fixed: 8, size_is_dynamic: false, align: 4 }}
@@ -58,7 +58,7 @@ public RegisterLayout satisfies |layout|::FixedLayout<Registers> {{
 public RegisterAccess satisfies |layout|::AccessPolicy {{
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
     reaches none {{
-        let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Only {{ routes: [|reflect|::callable(run_registers)] }});
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Only {{ routes: [|reflect|::callable(run_registers)] }});
         |access|::allow_writers(@mutable plan, |reflect|::field(Registers::status), []);
         |access|::allow_readers(@mutable plan, |reflect|::field(Registers::transmit), []);
         plan
@@ -131,17 +131,12 @@ fn layout_facts(profile: &str) -> LayoutTargetFacts {
 
 #[test]
 fn embedded_entry_lends_protected_record_and_rejects_missing_or_forged_backing() {
-    let probe_dir = fixture_repository::root().join("samples/spec/build/placed_entry_ram");
+    let probe_dir = fixture_repository::root().join("samples/spec/build/installed_entry_storage");
     let initial_bytes =
         decode_hex(&std::fs::read_to_string(probe_dir.join("entry_ram.hex")).unwrap());
     let expected_backing = decode_hex(
         &std::fs::read_to_string(probe_dir.join("expected_original_backing.hex")).unwrap(),
     );
-    let expected_status: u32 = std::fs::read_to_string(probe_dir.join("expected_stdout.txt"))
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
 
     let authorized = compile_embedded_package(
         "embedded_placed_entry",
@@ -252,7 +247,7 @@ fn embedded_entry_lends_protected_record_and_rejects_missing_or_forged_backing()
         .expect("embedded entry installation must admit");
 
     // 1. Positive path: lend the qualified protected record decoded from entry_ram.hex,
-    //    capture Console output, and check handback against expected_original_backing.hex.
+    //    check the returned status and the original backing after handback.
     let (root_id, _) = psi_entry_memory::private_entry_ram_identity_pair(module, 0).unwrap();
     let qualified_arg = [TerminalStructuralValue::minted(
         root_id,
@@ -303,7 +298,7 @@ fn embedded_entry_lends_protected_record_and_rejects_missing_or_forged_backing()
     else {
         panic!("expected normal u32 return, got {status:?}");
     };
-    assert_eq!(returned_status, u128::from(expected_status));
+    assert_eq!(returned_status, u128::from(initial_status));
 
     // Handback: observe the mutated borrowed record and write back to the original backing bytes.
     let mut observed_backing = initial_bytes.clone();
@@ -404,7 +399,7 @@ fn embedded_entry_lends_protected_record_and_rejects_missing_or_forged_backing()
     let forged_source = compile_embedded_package(
         "forged_placed_record",
         &placed_entry_source(
-            "let mutable fake: RegisterStorage;\n    fake.status = 41u32;\n    fake.transmit = 3u8;\n    let mutable forged: RegisterStorage in Registers::Placed = fake as +Placed;\n    run_registers(@mutable forged)",
+            "mutable fake: RegisterStorage;\n    fake.status = 41u32;\n    fake.transmit = 3u8;\n    mutable forged: RegisterStorage in Registers::Placed = fake as +Placed;\n    run_registers(@mutable forged)",
         ),
     )
     .expect_err("forging Registers::Placed from local storage must be rejected");
@@ -453,8 +448,10 @@ fn protected_field_rejects_mutable_byte_view_and_forbidden_access() {
     )
     .expect_err("writing read-only protected field `view.status` must be rejected");
     assert!(
-        !write_status.is_empty(),
-        "expected diagnostic for writing read-only protected field"
+        write_status.iter().any(|d| d
+            .message
+            .contains("this function is not allowed to write this value")),
+        "{write_status:?}"
     );
 
     let read_transmit = compile_embedded_package(
@@ -463,7 +460,9 @@ fn protected_field_rejects_mutable_byte_view_and_forbidden_access() {
     )
     .expect_err("reading write-only protected field `view.transmit` must be rejected");
     assert!(
-        !read_transmit.is_empty(),
-        "expected diagnostic for reading write-only protected field"
+        read_transmit.iter().any(|d| d
+            .message
+            .contains("this function is not allowed to read this value")),
+        "{read_transmit:?}"
     );
 }

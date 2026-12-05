@@ -1,43 +1,47 @@
-machine counter(mutable position: u32, step: u32) -> u32
+machine counter(position: u32, step: u32) -> u32
 requires position <= 100 && step <= 100
 ensures embed(result) == embed(position) + embed(step)
 {
-    position = position + step;
-    position
+    mutable updated_position: u32 = position;
+    updated_position = updated_position + step;
+    updated_position
 }
 
 machine clear(position: @mutable u32) { $position = 0; }
 
-machine through_helper(mutable position: u32, step: u32) -> u32
+machine through_helper(position: u32, step: u32) -> u32
 requires position <= 100 && step <= 100
 ensures embed(result) == embed(position) + embed(step)
 {
-    let answer: u32 = position + step;
-    position = answer;
-    clear(@mutable position);
+    mutable updated_position: u32 = position;
+    let answer: u32 = updated_position + step;
+    updated_position = answer;
+    clear(@mutable updated_position);
     answer
 }
 
 machine keep(value: u32) -> u32 ensures result == value { value }
 
-machine forward(mutable position: u32, step: u32) -> u32
+machine forward(position: u32, step: u32) -> u32
 requires position <= 100 && step <= 100
 ensures embed(result) == embed(position) + embed(step)
 {
-    position = position + step;
-    keep(position)
+    mutable updated_position: u32 = position;
+    updated_position = updated_position + step;
+    keep(updated_position)
 }
 
 data Token { marker: u32; }
 machine consume(token: Token) {}
 
-machine token_step(mutable position: u32, token: Token) -> u32
+machine token_step(position: u32, token: Token) -> u32
 requires position <= 100
 ensures embed(result) == embed(position) + 1
 {
+    mutable updated_position: u32 = position;
     consume(token);
-    position = position + 1;
-    position
+    updated_position = updated_position + 1;
+    updated_position
 }
 
 machine main() crashes? Trap {
@@ -50,5 +54,5 @@ machine main() crashes? Trap {
         false -> wrong()
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }

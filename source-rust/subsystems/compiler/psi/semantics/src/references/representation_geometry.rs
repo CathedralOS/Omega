@@ -335,6 +335,13 @@ fn viewed_source_is_total(
     source: StructuralTypeId,
     path: &[StructuralPathSegment],
 ) -> Result<bool, &'static str> {
+    // A fixed range borrows elements of its backing array. Its bounds and
+    // byte extent are checked by region_source_compatible; arbitrary writes
+    // must still be valid for the original array's element type.
+    let path = match path.split_last() {
+        Some((StructuralPathSegment::FixedRange { .. }, backing)) => backing,
+        _ => path,
+    };
     if path.is_empty() {
         return all_bit_patterns_are_valid(
             &module.types.structural_types,
@@ -611,6 +618,27 @@ mod tests {
             validate_reference_view_source(&module, &machine, place),
             Err("reference view source has no established owned or incoming storage")
         );
+    }
+
+    #[test]
+    fn a_writable_window_requires_total_backing_elements() {
+        let mut module = TerminalModule::declarations();
+        let unsigned = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+        module.types.structural_types = vec![
+            declaration(1, StructuralTypeShape::PrimitiveScalar(unsigned)),
+            declaration(
+                2,
+                StructuralTypeShape::FixedArray {
+                    element: ty(1),
+                    length: ArrayExtent::Literal(3),
+                },
+            ),
+        ];
+        let path = [StructuralPathSegment::FixedRange { start: 1, end: 2 }];
+        assert_eq!(viewed_source_is_total(&module, ty(2), &path), Ok(true));
+        module.types.structural_types[0].shape =
+            StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean);
+        assert_eq!(viewed_source_is_total(&module, ty(2), &path), Ok(false));
     }
 
     #[test]

@@ -3,7 +3,7 @@ use build_sources.omg;
 use {omega}/language/core/process_exit.omg;
 
 public machine entry_start() -> u8 reaches |process_exit|::ProcessExit terminates? {
-    let mutable input: |input_packet|::ConstructionInput;
+    mutable input: |input_packet|::ConstructionInput;
     input.package_count = 1;
     input.unit_count = 1;
     input.has_build_sources = true;

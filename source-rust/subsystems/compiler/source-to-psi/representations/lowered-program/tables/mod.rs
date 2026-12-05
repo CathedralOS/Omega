@@ -193,6 +193,8 @@ pub enum RefusalReason {
     /// never as unsupported. Use `Unsupported` if the checker merely cannot
     /// check a valid form.
     Violation,
+    /// A call exceeds the named axis of its caller’s published contract.
+    ExceededCeiling(contracts::CeilingAxis),
 }
 
 /// Why proof evidence did not verify.
@@ -217,6 +219,8 @@ pub enum UnprovedCause {
     /// Proof search for one goal hit its step budget (`limit` steps,
     /// `proof_search_goal_steps`, code 37).
     GoalStepsExhausted { limit: u32 },
+    /// The attempted record-index expansion needs more summands than Build granted.
+    IndexExpansionTermsExhausted { limit: u64, requested: u64 },
     /// The prover has no rule for this goal form (such as non-integer orders or
     /// unsupported propositions) and cannot decide it.
     NoRuleForGoalForm,
@@ -231,7 +235,9 @@ impl UnprovedCause {
     /// what was not proved, never that the goal is false.
     pub const fn describe(self) -> &'static str {
         match self {
-            Self::BudgetExhausted => "mathematical proof budget exhausted",
+            Self::BudgetExhausted | Self::IndexExpansionTermsExhausted { .. } => {
+                "mathematical proof budget exhausted"
+            }
             Self::GoalStepsExhausted { .. } => "proof search step budget exhausted",
             Self::NoDerivation => "no proof found from the facts available here",
             Self::NoRuleForGoalForm => "the prover has no rule for this form of goal",
@@ -244,7 +250,10 @@ impl UnprovedCause {
     pub const fn is_incomplete(self) -> bool {
         matches!(
             self,
-            Self::NoRuleForGoalForm | Self::BudgetExhausted | Self::GoalStepsExhausted { .. }
+            Self::NoRuleForGoalForm
+                | Self::BudgetExhausted
+                | Self::GoalStepsExhausted { .. }
+                | Self::IndexExpansionTermsExhausted { .. }
         )
     }
 }
@@ -432,6 +441,13 @@ pub struct MachineTables {
     pub quotient_soundness: Vec<QuotientSoundness>,
     /// Callees named by operation in this machine's clauses, with return equations.
     pub applied_operations: Vec<AppliedOperation>,
+    /// `ensures` positions this machine states over a closed member's call as
+    /// written, each with the position of the same clause with the call
+    /// unfolded to its body. A normal return proves the written clause by
+    /// proving the unfolded one: a total, pure call denotes its body
+    /// (domains.md, "Total, pure machines may appear as denotational terms
+    /// inside propositions").
+    pub restated_ensures: Vec<(u32, u32)>,
     /// Sibling implementation members and their extra `ensures` (`RealizedGuarantee`).
     pub realized_guarantees: Vec<RealizedGuarantee>,
     /// Index equalities required by same-family record transport

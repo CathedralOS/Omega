@@ -62,7 +62,6 @@ pub mod mathematical {
 }
 pub mod proposition {
     use crate::source_resolved::data::Binder;
-    use crate::source_resolved::expression::ExpressionHandle;
     use crate::source_resolved::name::DiagnosticName;
     use crate::source_resolved::types::TypeReference;
     use arena::HandleSpan;
@@ -75,7 +74,6 @@ pub mod proposition {
         pub is_public: bool,
         pub binders: HandleSpan<PropositionBinder>,
         pub parameters: HandleSpan<crate::source_resolved::signature::StateParameter>,
-        pub transparent_formula_source_span: Option<source_text::SourceSpan>,
         pub body: PropositionBody,
     }
 
@@ -95,11 +93,5 @@ pub mod proposition {
     pub enum PropositionBody {
         #[default]
         Primitive,
-        Witness {
-            evidence: TypeReference,
-        },
-        Transparent {
-            proposition: ExpressionHandle,
-        },
     }
 }

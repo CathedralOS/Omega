@@ -266,11 +266,7 @@ pub(crate) fn declare(
                 let mut projections = Vec::with_capacity(term.parameters.len());
                 for requirement in &term.parameters {
                     let parameter = binder_position(*requirement)?;
-                    if program
-                        .machine_context(*requirement)
-                        .map(|row| &row.value_arguments)
-                        .is_none_or(|arguments| !arguments.is_empty())
-                    {
+                    if program.machine_context(*requirement).is_none() {
                         return Err(
                             "generic reach member needs its retained static value substitutions",
                         );

@@ -10,7 +10,7 @@ OtherPolicy satisfies |layout|::FixedLayout<Record> {
 }
 machine explicit(value: |c_layout|::CLayout<Record>) -> |layout|::LayoutStorage<Record, |c_layout|::CAbiPolicy<Record>> { value }
 machine make() -> |c_layout|::CLayout<Record> {
-    let mutable record: |c_layout|::CLayout<Record>;
+    mutable record: |c_layout|::CLayout<Record>;
     record.first = 17u8;
     record.second = 42u64;
     record.last = 9u16;
@@ -30,7 +30,7 @@ SecondDelivery satisfies RecordDelivery {
 }
 machine verify(expected_marker: u64) reaches RecordDelivery crashes? Trap {
     let value: |layout|::LayoutStorage<Record, OtherPolicy> = explicit(RecordDelivery::value());
-    let mutable words: [u64; 3];
+    mutable words: [u64; 3];
     words[0] = 17u64;
     words[1] = 42u64;
     words[2] = 9u64;

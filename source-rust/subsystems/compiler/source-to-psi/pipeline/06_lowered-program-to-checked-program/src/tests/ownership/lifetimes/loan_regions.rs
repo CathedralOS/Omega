@@ -39,8 +39,8 @@ machine selected<'storage>(left: @'storage mutable Cell, right: @'storage mutabl
 /// the trapping arm.
 const ENTRY: &str = r#"
 machine entry() crashes? Trap {
-    let mutable left: Cell = Cell { before: 11, value: 5, after: 17 };
-    let mutable right: Cell = Cell { before: 23, value: 9, after: 29 };
+    mutable left: Cell = Cell { before: 11, value: 5, after: 17 };
+    mutable right: Cell = Cell { before: 23, value: 9, after: 29 };
     journey(@mutable left, @mutable right, true);
     let first_correct: bool = left.value == 73 && right.value == 9
         && left.before == 11 && left.after == 17 && right.before == 23 && right.after == 29;
@@ -106,7 +106,7 @@ requires cells.length == 2u64 {
 }
 
 machine entry() crashes? Trap {
-    let mutable pair: Pair;
+    mutable pair: Pair;
     pair.cells[0u64].value = 7u32;
     pair.cells[1u64].value = 34u32;
     let selected: @Cell = forward(@pair.cells[..]);
@@ -222,9 +222,9 @@ machine stash_field<'s>(holder: @mutable View<'s>, outer: @'s Outer) {{
     holder.cell = @outer.cell;
 }}
 machine build_entry() -> u64 {{
-    let mutable c1: Cell = Cell {{ before: 1, value: 10, after: 2 }};
-    let mutable c2: Cell = Cell {{ before: 3, value: 20, after: 4 }};
-    let mutable holder: View = View {{ cell: @c1 }};
+    mutable c1: Cell = Cell {{ before: 1, value: 10, after: 2 }};
+    mutable c2: Cell = Cell {{ before: 3, value: 20, after: 4 }};
+    mutable holder: View = View {{ cell: @c1 }};
     relay(@mutable holder, @c2);
     c1.value = 99;
     holder.cell.value + c1.value
@@ -253,9 +253,9 @@ machine stash_mut<'s>(holder: @mutable MutView<'s>, cell: @'s mutable Cell) {{
     holder.cell = cell;
 }}
 machine build_entry() -> u64 {{
-    let mutable c1: Cell = Cell {{ before: 1, value: 10, after: 2 }};
-    let mutable c2: Cell = Cell {{ before: 3, value: 20, after: 4 }};
-    let mutable holder: MutView = MutView {{ cell: @mutable c1 }};
+    mutable c1: Cell = Cell {{ before: 1, value: 10, after: 2 }};
+    mutable c2: Cell = Cell {{ before: 3, value: 20, after: 4 }};
+    mutable holder: MutView = MutView {{ cell: @mutable c1 }};
     stash_mut(@mutable holder, @mutable c2);
     c1.value = 7;
     holder.cell.value = 42;
@@ -286,9 +286,9 @@ machine stash_field<'s>(holder: @mutable View<'s>, outer: @'s Outer) {{
     holder.cell = @outer.cell;
 }}
 machine build_entry() -> u64 {{
-    let mutable c1: Cell = Cell {{ before: 1, value: 10, after: 2 }};
-    let mutable outer: Outer = Outer {{ cell: Cell {{ before: 3, value: 20, after: 4 }}, other: 5 }};
-    let mutable holder: View = View {{ cell: @c1 }};
+    mutable c1: Cell = Cell {{ before: 1, value: 10, after: 2 }};
+    mutable outer: Outer = Outer {{ cell: Cell {{ before: 3, value: 20, after: 4 }}, other: 5 }};
+    mutable holder: View = View {{ cell: @c1 }};
     stash_field(@mutable holder, @outer);
     outer.other = 8;
     holder.cell.value + outer.other
@@ -314,10 +314,10 @@ machine stash<'s>(holder: @mutable View<'s>, cell: @'s Cell) {{
     holder.cell = cell;
 }}
 machine build_entry() -> u64 {{
-    let mutable c1: Cell = Cell {{ before: 1, value: 10, after: 2 }};
-    let mutable c2: Cell = Cell {{ before: 3, value: 20, after: 4 }};
+    mutable c1: Cell = Cell {{ before: 1, value: 10, after: 2 }};
+    mutable c2: Cell = Cell {{ before: 3, value: 20, after: 4 }};
     let r2: @Cell = @c2;
-    let mutable holder: View = View {{ cell: @c1 }};
+    mutable holder: View = View {{ cell: @c1 }};
     stash(@mutable holder, r2);
     holder.cell.value
 }}
@@ -335,7 +335,7 @@ fn a_shared_loan_region_is_no_named_lifetime_of_the_machine() {
         verdict(&format!(
             r#"{CELLS}
 machine pick<'a, 'b>(left: @'a Cell, right: @'b Cell) -> View<'a> {{
-    let mutable view: View = View {{ cell: left }};
+    mutable view: View = View {{ cell: left }};
     view.cell = right;
     view
 }}
@@ -421,7 +421,7 @@ fn a_returned_reference_can_borrow_either_of_two_inputs() {
     let returned = run(&format!(
         r#"{CELLS}{SELECTED}
 machine journey(left: @mutable Cell, right: @mutable Cell, first: bool) {{
-    let mutable carrier: Carrier = selected(left, right, first);
+    mutable carrier: Carrier = selected(left, right, first);
     carrier.cell.value = 73;
 }}
 {ENTRY}"#
@@ -435,7 +435,7 @@ machine journey(left: @mutable Cell, right: @mutable Cell, first: bool) {{
     let joined = run(&format!(
         r#"{CELLS}
 machine journey(left: @mutable Cell, right: @mutable Cell, first: bool) {{
-    let mutable carrier: Carrier = match first {{
+    mutable carrier: Carrier = match first {{
         true -> Carrier {{ cell: left }},
         false -> Carrier {{ cell: right }}
     }};
@@ -457,7 +457,7 @@ fn neither_candidate_can_be_written_behind_its_live_returned_borrow() {
         let source = format!(
             r#"{CELLS}{SELECTED}
 machine journey(left: @mutable Cell, right: @mutable Cell, first: bool) {{
-    let mutable carrier: Carrier = selected(left, right, first);
+    mutable carrier: Carrier = selected(left, right, first);
     {competing}.value = 19;
     carrier.cell.value = 73;
 }}
@@ -484,7 +484,7 @@ machine change(level: @mutable Level, second: bool) {
     room.value = Tag::Present;
 }
 machine entry() crashes? Trap {
-    let mutable level: Level;
+    mutable level: Level;
     change(@mutable level, true);
     let preserved: bool = level.rooms[0].value == Tag::Empty;
     let changed: bool = level.rooms[1].value == Tag::Present;
@@ -544,8 +544,8 @@ machine exercise(flag: bool, expected: u16) crashes? Trap {
     let b: u16 = 9;
     let first: Inner = Inner { word: @a };
     let second: Inner = Inner { word: @b };
-    let mutable left: Outer = Outer { inner: @first };
-    let mutable right: Outer = Outer { inner: @second };
+    mutable left: Outer = Outer { inner: @first };
+    mutable right: Outer = Outer { inner: @second };
     let selected: @Outer = choose(flag, @left, @right);
     let observed: u16 = read(selected);
     transition observed == expected { true -> done(), false -> bad() }

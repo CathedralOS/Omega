@@ -135,7 +135,7 @@ fn source_calls_publish_the_selected_atomic_member() {
     };
     use language_core::atomic::AtomicCellMember;
     let source = "machine main() {
-        let mutable cell: AtomicU32;
+        mutable cell: AtomicU32;
         cell.store(10u32, Publish);
         let prior: u32 in Wrapping = cell.fetch_add(5u32, NoOrdering);
         let current: u32 = cell.load(Receive);

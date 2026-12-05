@@ -303,7 +303,7 @@ machine update_local(storage: @mutable Original) {
     store_mut(view);
 }
 machine main() crashes? Trap {
-    let mutable original: Original = Original { value: 0 };
+    mutable original: Original = Original { value: 0 };
     overwrite_direct(@write original);
     update_local(@mutable original);
     transition original.value == 78 { true -> done(), _ -> bad() }
@@ -345,7 +345,7 @@ data Viewed { value: u32; }
 machine store(view: @mutable Viewed) { view.value = 73; }
 machine overwrite(storage: @write Original) { store(storage as @mutable Viewed); }
 machine main() {
-    let mutable original: Original = Original { value: 0 };
+    mutable original: Original = Original { value: 0 };
     overwrite(@write original);
 }
 "#,
@@ -362,7 +362,7 @@ machine overwrite(storage: @write NonNeg) {
     view.value = 1;
 }
 machine main() {
-    let mutable item: NonNeg = NonNeg { value: 0 };
+    mutable item: NonNeg = NonNeg { value: 0 };
     overwrite(@write item);
 }
 "#,
@@ -394,7 +394,7 @@ machine overwrite(storage: @mutable Raw) {
     view.value = true;
 }
 machine main() {
-    let mutable raw: Raw = Raw { value: 0 };
+    mutable raw: Raw = Raw { value: 0 };
     overwrite(@mutable raw);
 }
 "#,
@@ -456,9 +456,9 @@ public machine inspect_direct(pair: @mutable Pair) {
     pair.end = 10;
 }
 machine main() crashes? Trap {
-    let mutable first: Pair = Pair { before: 0x13579BDF, start: 3, end: 10, after: 0x2468ACE0 };
+    mutable first: Pair = Pair { before: 0x13579BDF, start: 3, end: 10, after: 0x2468ACE0 };
     inspect(@mutable first);
-    let mutable second: Pair = Pair { before: 0x13579BDF, start: 5, end: 10, after: 0x2468ACE0 };
+    mutable second: Pair = Pair { before: 0x13579BDF, start: 5, end: 10, after: 0x2468ACE0 };
     inspect_direct(@mutable second);
     transition first.start == 0 && first.end == 10
         && second.start == 4 && second.end == 10
@@ -526,7 +526,7 @@ public machine inspect(pair: @mutable Pair) {{
     pair.end = 10;
 }}
 machine main() {{
-    let mutable pair: Pair = Pair {{ start: 3, end: 10 }};
+    mutable pair: Pair = Pair {{ start: 3, end: 10 }};
     inspect(@mutable pair);
 }}
 "#
@@ -571,7 +571,7 @@ machine establish_and_use(storage: @mutable Raw) -> i32 {
     read_nonneg(view)
 }
 machine main() crashes? Trap {
-    let mutable raw: Raw = Raw { value: 0xFFFFFFFFu32 };
+    mutable raw: Raw = Raw { value: 0xFFFFFFFFu32 };
     let observed: i32 = establish_and_use(@mutable raw);
     transition observed == 7 && raw.value == 7u32 {
         true -> done(),
@@ -620,7 +620,7 @@ machine bad_use(storage: @mutable Raw) -> i32 {
     read_nonneg(view)
 }
 machine main() {
-    let mutable raw: Raw = Raw { value: 0xFFFFFFFFu32 };
+    mutable raw: Raw = Raw { value: 0xFFFFFFFFu32 };
     _ = bad_use(@mutable raw);
 }
 "#,
@@ -639,7 +639,7 @@ machine bad_write(storage: @mutable Raw) -> i32 {
     read_nonneg(view)
 }
 machine main() {
-    let mutable raw: Raw = Raw { value: 0u32 };
+    mutable raw: Raw = Raw { value: 0u32 };
     _ = bad_write(@mutable raw);
 }
 "#,

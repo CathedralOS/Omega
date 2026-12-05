@@ -7,7 +7,7 @@ machine route(record: @mutable Record, first: bool) {
     machine write(record: @mutable Record, value: u8) { record.first = value; }
 }
 machine main() -> u8 {
-    let mutable record: Record;
+    mutable record: Record;
     route(@mutable record, true);
     route(@mutable record, false);
     match record.first == 42 && record.second == 31 { true -> 42, _ -> 7 }

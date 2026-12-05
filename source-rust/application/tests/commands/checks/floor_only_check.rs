@@ -194,8 +194,8 @@ machine sequential<'s>(lock: @'s Lock) reaches none terminates? {
 }
 
 public machine main() terminates? {
-    let mutable a: Lock;
-    let mutable b: Lock;
+    mutable a: Lock;
+    mutable b: Lock;
     a.word.store(0, Publish);
     b.word.store(0, Publish);
     BODY

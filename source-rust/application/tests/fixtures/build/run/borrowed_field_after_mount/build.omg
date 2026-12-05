@@ -11,10 +11,10 @@ machine initial(builder: @mutable BuildPlan) -> Gauge {
 
 machine build(builder: @mutable BuildPlan) suspends? {
     builder.tests.disabled = true;
-    let mutable request: DependencyDescription = |dependency|::from_source(Source::Path { location: "dep" });
+    mutable request: DependencyDescription = |dependency|::from_source(Source::Path { location: "dep" });
     |dependency|::with_alias(@mutable request, "kit");
     let registration: DependencyRegistration = Build::dependency(builder, request);
-    let mutable gauge: Gauge = initial(builder);
+    mutable gauge: Gauge = initial(builder);
     let held: @mutable i32 = @mutable gauge.amount;
     suspends? Build::prepare_dependency(builder, registration);
     let seven: i32 = helper_value();

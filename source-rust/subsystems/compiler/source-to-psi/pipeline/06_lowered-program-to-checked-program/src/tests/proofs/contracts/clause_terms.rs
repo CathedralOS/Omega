@@ -183,7 +183,7 @@ fn a_required_case_holds_at_entry_until_the_value_is_replaced() {
     // case that was stored.
     let left = unproved(&relay(
         " requires outcome in Outcome::Good",
-        "let mutable held: Outcome = outcome; held = Outcome::Bad; take(held);",
+        "mutable held: Outcome = outcome; held = Outcome::Bad; take(held);",
     ));
     assert!(
         matches!(left.as_slice(), [(ObligationKind::CallRequirement { .. }, detail)]
@@ -251,7 +251,7 @@ fn a_case_test_beside_an_alternative_is_a_proposition_over_the_entry_case() {
 fn an_entry_case_name_is_not_the_case_of_later_storage() {
     let source = alternative(
         "{ take(outcome); }",
-        "{ let mutable held: Outcome = outcome; held = Outcome::Bad; take(held); }",
+        "{ mutable held: Outcome = outcome; held = Outcome::Bad; take(held); }",
     );
     assert_eq!(one_call_requirement(&source), "the goal is false");
 }
@@ -455,4 +455,50 @@ fn both_truth_values_of_an_integer_comparison_can_establish_an_equivalence() {
         accepted(&template.replace(strict, equivalence));
         assert!(!unproved(&template.replace(strict, wrong)).is_empty());
     }
+}
+
+#[test]
+fn closed_false_orders_are_distinguished_from_open_inputs() {
+    for (condition, valid) in [
+        ("value >= 0", "1"),
+        ("value > -1", "1"),
+        ("value <= -2", "-3"),
+        ("value < -1", "-3"),
+        ("value >= 0 && value <= 100", "1"),
+        ("value >= -2 && value <= -2", "-2"),
+    ] {
+        let program = format!(
+            "machine need(value: i32) requires {condition} {{}}
+             machine build_entry() {{ need(-1); }}"
+        );
+        assert_eq!(
+            one_call_requirement(&program),
+            "the instantiated fact is structurally false",
+            "{condition}"
+        );
+        accepted(&program.replace("need(-1)", &format!("need({valid})")));
+    }
+    assert_eq!(
+        one_call_requirement(
+            "machine need(value: i32) requires value >= 0 {}
+             public machine relay(value: i32) { need(value); }
+             machine build_entry() { relay(1); }"
+        ),
+        "does not follow from the premises in scope (counterexample: value = -1)"
+    );
+}
+
+#[test]
+fn a_closed_false_data_requirement_is_reported_as_false() {
+    let program = "data Quota requires count >= 0 { count: i32; }
+                   machine build_entry() { let quota: Quota = Quota { count: -1 }; }";
+    let failures = unproved(program);
+    assert!(!failures.is_empty());
+    assert!(
+        failures
+            .iter()
+            .all(|(_, detail)| detail == "the instantiated fact is structurally false"),
+        "{failures:?}"
+    );
+    accepted(&program.replace("count: -1", "count: 1"));
 }

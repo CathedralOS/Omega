@@ -649,6 +649,17 @@ impl<'a> Storage<'a> {
         if formal.access != StructuralAccess::MutableBorrow {
             return Ok(true);
         }
+        self.borrowed_payload_is_current(subject, None, point)
+    }
+
+    /// A shared scalar argument denotes the storage the callback observed at
+    /// this call. Later writes to the selected element invalidate that fact.
+    pub(crate) fn borrowed_payload_is_current(
+        &self,
+        subject: &semantic_vocabulary::ProjectedClauseInput,
+        observation: Option<OperationId>,
+        point: ProgramPoint,
+    ) -> Checked<bool> {
         let mut segments = Vec::with_capacity(subject.path.len());
         for part in &subject.path {
             use semantic_vocabulary::ScalarReadProjection as Projection;
@@ -676,7 +687,10 @@ impl<'a> Storage<'a> {
             root: subject.root,
             segments,
         });
-        self.payloads_unchanged_at(&[watched], None, point)
+        let producer = observation
+            .map(|operation| self.graph.locate(ProgramPoint::AfterOperation(operation)))
+            .transpose()?;
+        self.payloads_unchanged_at(&[watched], producer, point)
     }
 
     /// Whether no logged write other than `invocation` touches `root`, either

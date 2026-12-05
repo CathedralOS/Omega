@@ -182,6 +182,6 @@ machine render(main: @mutable Main) terminates? blocks? reaches |process_authori
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() terminates? blocks? reaches |process_authority|::StandardOutput + |output|::WavOutput + |audio_playback|::AudioPlayback + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |process_exit|::ProcessExit {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     blocks? render(@mutable entry_storage);
 }

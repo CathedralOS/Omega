@@ -24,7 +24,7 @@ reaches |process|::ProcessExit + |streams|::StandardInput + |streams|::StandardO
     let maximum: i32 in |numeric_policy|::Wrapping = longest_run(@text);
     |console|::Console::write_line("result: the longest run length, 4 (the bbbb) for this text (the exit code)");
     |console|::Console::write_line("[press Enter to close]");
-    let mutable pause: [u8; 256];
+    mutable pause: [u8; 256];
     _ = blocks? |console|::Console::read_line(@mutable pause[..]);
     |process|::ProcessExit::exit_process(maximum as - |numeric_policy|::Wrapping);
 }
@@ -63,6 +63,6 @@ public machine entry_start()
 terminates?
 blocks?
 reaches |process|::ProcessExit + |streams|::StandardInput + |streams|::StandardOutput {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

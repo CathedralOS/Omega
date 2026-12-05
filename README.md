@@ -424,7 +424,7 @@ machine broken_reset(
 )
 reaches DeviceIo
 {
-    let mutable ram_word: u32 = 42;
+    mutable ram_word: u32 = 42;
 
     clear(@mutable ram_word); // Valid: Ordinary RAM.
     write(@mutable uart.transmit, 0);

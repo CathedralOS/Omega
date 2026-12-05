@@ -96,7 +96,7 @@ machine canonical_prefix_is_valid(windows: bool, byte: u8) -> bool {
 machine windows_entry()
 reaches |process_exit|::ProcessExit + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation
 blocks? {
-    let mutable storage: Main;
+    mutable storage: Main;
     storage.windows = true;
     blocks? run(@mutable storage);
 }
@@ -104,7 +104,7 @@ blocks? {
 machine posix_entry()
 reaches |process_exit|::ProcessExit + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation
 blocks? {
-    let mutable storage: Main;
+    mutable storage: Main;
     storage.windows = false;
     blocks? run(@mutable storage);
 }

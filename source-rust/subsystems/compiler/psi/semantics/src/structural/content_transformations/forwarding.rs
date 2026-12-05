@@ -76,7 +76,7 @@ pub(crate) fn validate_claims(
     analyses: Option<&crate::module_analyses::ModuleAnalyses<'_>>,
     machine: &TerminalMachine,
 ) -> Result<(), &'static str> {
-    declarations::contract(module, &machine.contract)?;
+    declarations::contract_for_body(module, machine)?;
     entry_claims::validate_declared_entry_contents(
         &module.types.structural_types,
         &module.types.structural_domains,

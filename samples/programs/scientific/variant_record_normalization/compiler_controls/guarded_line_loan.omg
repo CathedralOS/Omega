@@ -12,7 +12,7 @@ machine receive(line: @mutable [u8; 64]) -> ReadOutcome {
     ReadOutcome::Complete { count: 5 }
 }
 machine main() -> u64 in |numeric_policy|::Wrapping {
-    let mutable line: [u8; 64];
+    mutable line: [u8; 64];
     let result: ReadOutcome = receive(@mutable line);
     transition result {
         ReadOutcome::Complete { count } -> observe(@line, count),

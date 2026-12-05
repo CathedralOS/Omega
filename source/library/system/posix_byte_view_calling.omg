@@ -8,7 +8,7 @@ use darwin_calling.omg as darwin;
 
 public LinuxArm64ByteViewCalling satisfies |abi|::CallingPolicy {
     machine plan(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {
-        let mutable plan: |abi|::BoundaryEntryPlan = posix_byte_view_linux_arm64_entry();
+        mutable plan: |abi|::BoundaryEntryPlan = posix_byte_view_linux_arm64_entry();
         let accepted: bool = posix_byte_view_parameters(@signature, @mutable plan);
         transition accepted {
             true -> |abi|::BoundaryPlanResult::Accepted { plan: plan },
@@ -21,7 +21,7 @@ public LinuxArm64ByteViewCalling satisfies |abi|::CallingPolicy {
 
 public LinuxX86ByteViewCalling satisfies |abi|::CallingPolicy {
     machine plan(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {
-        let mutable plan: |abi|::BoundaryEntryPlan = posix_byte_view_linux_x86_entry();
+        mutable plan: |abi|::BoundaryEntryPlan = posix_byte_view_linux_x86_entry();
         let accepted: bool = posix_byte_view_parameters(@signature, @mutable plan);
         transition accepted {
             true -> |abi|::BoundaryPlanResult::Accepted { plan: plan },
@@ -36,7 +36,7 @@ public LinuxX86ByteViewCalling satisfies |abi|::CallingPolicy {
 // control and the full caller-saved register promise.
 public SystemVByteViewCalling satisfies |abi|::CallingPolicy {
     machine plan(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {
-        let mutable plan: |abi|::BoundaryEntryPlan = posix_byte_view_system_v_entry();
+        mutable plan: |abi|::BoundaryEntryPlan = posix_byte_view_system_v_entry();
         let accepted: bool = posix_byte_view_parameters(@signature, @mutable plan);
         transition accepted {
             true -> |abi|::BoundaryPlanResult::Accepted { plan: plan },
@@ -49,7 +49,7 @@ public SystemVByteViewCalling satisfies |abi|::CallingPolicy {
 
 public DarwinArm64ByteViewCalling satisfies |abi|::CallingPolicy {
     machine plan(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {
-        let mutable plan: |abi|::BoundaryEntryPlan = |darwin|::darwin_arm64_entry();
+        mutable plan: |abi|::BoundaryEntryPlan = |darwin|::darwin_arm64_entry();
         let accepted: bool = posix_byte_view_parameters(@signature, @mutable plan);
         transition accepted {
             true -> |abi|::BoundaryPlanResult::Accepted { plan: plan },
@@ -249,7 +249,7 @@ machine posix_byte_view_result_register(regime: @|abi|::MachineRegime) -> |abi|:
 }
 
 machine posix_byte_view_linux_arm64_entry() -> |abi|::BoundaryEntryPlan {
-    let mutable plan: |abi|::BoundaryEntryPlan;
+    mutable plan: |abi|::BoundaryEntryPlan;
     plan.call.stack_alignment = 16;
     plan.call.entry_control = |abi|::EntryControl::SupervisorCall { number_register: |abi|::MachineRegister::Aarch64X { index: 8 }, immediate: 0 };
     plan.call.ordinary_clobbers.registers[0] = |abi|::MachineRegister::Aarch64X { index: 0 };
@@ -268,7 +268,7 @@ machine posix_byte_view_linux_arm64_entry() -> |abi|::BoundaryEntryPlan {
     plan
 }
 machine posix_byte_view_linux_x86_entry() -> |abi|::BoundaryEntryPlan {
-    let mutable plan: |abi|::BoundaryEntryPlan;
+    mutable plan: |abi|::BoundaryEntryPlan;
     plan.call.stack_alignment = 16;
     plan.call.entry_control = |abi|::EntryControl::SupervisorCall { number_register: |abi|::MachineRegister::X86Rax, immediate: 0 };
     plan.call.ordinary_clobbers.registers[0] = |abi|::MachineRegister::X86Rax;
@@ -284,7 +284,7 @@ machine posix_byte_view_linux_x86_entry() -> |abi|::BoundaryEntryPlan {
 }
 
 machine posix_byte_view_system_v_entry() -> |abi|::BoundaryEntryPlan {
-    let mutable plan: |abi|::BoundaryEntryPlan;
+    mutable plan: |abi|::BoundaryEntryPlan;
     plan.call.stack_alignment = 16;
     plan.call.entry_control = |abi|::EntryControl::CallReturn;
     plan.state.initial_regime = |abi|::MachineRegime::X86Long64;

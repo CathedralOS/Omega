@@ -775,6 +775,7 @@ impl ExpressionTable {
                     copies,
                 );
                 self.insert(ExpressionNode::Call(TableCallExpression {
+                    authored_operator: call.authored_operator,
                     runtime_call,
                     authored_call_selection: call.authored_call_selection,
                     authored_call_binding: call.authored_call_binding,

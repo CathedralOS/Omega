@@ -350,7 +350,7 @@ requires idx < 2u64
 
 // Bullet 2.4: exclusive reference formation
 machine via_exclusive_ref(p: Pair in LeftPos::Bounded) -> u32 {
-    let mutable held: Pair in LeftPos::Bounded = p;
+    mutable held: Pair in LeftPos::Bounded = p;
     let r: @mutable Pair in LeftPos::Bounded = @mutable held;
     (100u32 - r.left) + (r.left - 1u32)
 }
@@ -362,13 +362,13 @@ machine lend_direct_cast() -> u32 {
 }
 
 machine main() crashes? Trap {
-    let mutable s: Strict = Strict { left: 3u32, right: 10u32 };
+    mutable s: Strict = Strict { left: 3u32, right: 10u32 };
     let d1: u32 = strict_diff(s);
     let d2: u32 = strict_diff_ref(@s);
     let d3: u32 = strict_diff_mut(@mutable s);
 
     let p_both: Pair in BothPos = Pair { left: 4u32, right: 5u32 } as +BothPos;
-    let mutable p_child: Pair in LeftPos::Bounded = Pair { left: 10u32, right: 2u32 } as +LeftPos::Bounded;
+    mutable p_child: Pair in LeftPos::Bounded = Pair { left: 10u32, right: 2u32 } as +LeftPos::Bounded;
     let b1: u32 = read_borrowed_formal(@p_both);
     let b2: u32 = read_mut_borrowed_formal(@mutable p_child);
     let b3: u32 = read_case_payload(Wrap::One { p: p_both });
@@ -463,8 +463,8 @@ ensures p in Balanced && p.right == old(p.left) + 11u32
 }
 
 machine main() crashes? Trap {
-    let mutable q: Pair in Balanced = Pair { left: 5u32, right: 5u32 } as +Balanced;
-    let mutable u: Pair = Pair { left: 5u32, right: 5u32 };
+    mutable q: Pair in Balanced = Pair { left: 5u32, right: 5u32 } as +Balanced;
+    mutable u: Pair = Pair { left: 5u32, right: 5u32 };
     let r1: u32 = repair_qualified(@mutable q);
     let r2: u32 = repair_unqualified(@mutable u);
     transition r1 == 16u32 && r2 == 16u32 {

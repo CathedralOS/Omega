@@ -24,8 +24,8 @@ machine windows_removal_walk(root: i64 in |private_handle|::WindowsPrivateNonale
 requires (root as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0
 blocks? terminates?
 reaches |authority|::FilesystemContentRead + |authority|::FilesystemMetadataQuery + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation {
-    let mutable frames: [WindowsRemovalFrame; 4096];
-    let mutable entry: |directory_io|::WindowsNativeDirectoryEntryInfo;
+    mutable frames: [WindowsRemovalFrame; 4096];
+    mutable entry: |directory_io|::WindowsNativeDirectoryEntryInfo;
     frames[0] = WindowsRemovalFrame::Directory { handle: root };
     transition { _ -> blocks? next(@mutable frames, @mutable entry, 1, 1) }
 

@@ -1,8 +1,8 @@
 use {signals}/main.omg as signals;
 
 machine main() reaches |signals|::Respond terminates? {
-    let mutable request: |signals|::Signal;
-    let mutable reply: |signals|::Signal;
+    mutable request: |signals|::Signal;
+    mutable reply: |signals|::Signal;
     request.word.store(0, Publish);
     reply.word.store(0, Publish);
     request.word.store(1, Publish);

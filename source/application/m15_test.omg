@@ -69,9 +69,9 @@ machine run_single_psi(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
 ) -> |psi|::PsiExecResult terminates? {
-    let mutable pm: |psi|::PsiModule;
-    let mutable buf: |psi|::PsiBuffer;
-    let mutable st: |psi|::PsiExecState;
+    mutable pm: |psi|::PsiModule;
+    mutable buf: |psi|::PsiBuffer;
+    mutable st: |psi|::PsiExecState;
     |psi|::reset_psi_module(@mutable pm);
     let ok: bool = compile_and_check(src, ts, prog, mono, ir, cs, 1)
         && |psi|::append_checked_ir_to_psi(ir, cs, @mutable pm);
@@ -407,11 +407,11 @@ machine test_g8_simd_mem_align(
     cs: @mutable |chk|::CheckState
 ) -> bool terminates? {
     // Positive A: unaligned 16-byte load/store on `[u8; 16]` succeeds
-    let src_un: [u8; 113] = "machine ok_un() -> u8 { let mutable buf: [u8; 16]; let v: u8x16 = Simd::load(buf, 0); Simd::store(buf, 0, v); 0 }";
+    let src_un: [u8; 109] = "machine ok_un() -> u8 { mutable buf: [u8; 16]; let v: u8x16 = Simd::load(buf, 0); Simd::store(buf, 0, v); 0 }";
     let pos_un: bool = compile_and_check(@src_un[..], ts, prog, mono, ir, cs, 1);
 
     // Positive B: aligned 16-byte load/store on 16-byte aligned `u8x16` place succeeds
-    let src_al: [u8; 148] = "machine ok_al() -> u8 { let mutable slot: u8x16 = Simd::splat(7u8); let v: u8x16 = Simd::load_aligned(slot, 0); Simd::store_aligned(slot, 0, v); 0 }";
+    let src_al: [u8; 144] = "machine ok_al() -> u8 { mutable slot: u8x16 = Simd::splat(7u8); let v: u8x16 = Simd::load_aligned(slot, 0); Simd::store_aligned(slot, 0, v); 0 }";
     let pos_al: bool = compile_and_check(@src_al[..], ts, prog, mono, ir, cs, 1);
 
     // Negative twin A: `load_aligned` on 1-byte aligned `[u8; 16]` refused with CHK_SIMD_ALIGN
@@ -442,7 +442,7 @@ machine test_g9_x64_sse2_emit(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
-    let mutable img: |pe64|::Pe64Image;
+    mutable img: |pe64|::Pe64Image;
     let src_flt: [u8; 161] = "machine main() -> u32 { let a: f32x4 = Simd::splat(1.5f32); let b: f32x4 = a + a; let c: f64 = 1.0 + 2.0; let x: f32 = Simd::extract(b, 0); |float|::to_bits(x) }";
     let ok_chk: bool = compile_and_check(@src_flt[..], ts, prog, mono, ir, cs, 1);
     let ok_emit: bool = ok_chk && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out);
@@ -457,7 +457,7 @@ machine test_g9_x64_sse2_emit(
     let neg_un: bool = !|emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out);
 
     // Positive packed x86-64 u8x16 + integer ops: pcmpeqb, pcmpgtb, pand, por, pxor, paddb, paddd, pmovmskb
-    let src_u8x16: [u8; 333] = "machine main() -> u64 { let a: u8x16 = Simd::splat(1u8); let b: u8x16 = Simd::splat(2u8); let mutable c: u8x16 = a; let mutable m: u32 = 0; asm { vpcmpeqb c, a, b } asm { vpcmpgtb c, a, b } asm { vpand_u8x16 c, a, b } asm { vpor c, a, b } asm { vpxor c, a, b } asm { vpaddb c, a, b } asm { vpaddd c, a, b } asm { vpmovmskb m, c } 0 }";
+    let src_u8x16: [u8; 325] = "machine main() -> u64 { let a: u8x16 = Simd::splat(1u8); let b: u8x16 = Simd::splat(2u8); mutable c: u8x16 = a; mutable m: u32 = 0; asm { vpcmpeqb c, a, b } asm { vpcmpgtb c, a, b } asm { vpand_u8x16 c, a, b } asm { vpor c, a, b } asm { vpxor c, a, b } asm { vpaddb c, a, b } asm { vpaddd c, a, b } asm { vpmovmskb m, c } 0 }";
     let ok_u8_chk: bool = compile_and_check(@src_u8x16[..], ts, prog, mono, ir, cs, 1);
     let ok_u8_emit: bool = ok_u8_chk
         && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out)
@@ -471,7 +471,7 @@ machine test_g9_x64_sse2_emit(
         && has_x64_seq4(out, 102, 15, 215, 192); // 66 0F D7 C0 = pmovmskb eax, xmm0
 
     // Positive packed x86-64: vpaddw, vpsraw, vudot, vclmul_step
-    let src_pk2: [u8; 217] = "machine main() -> u64 { let a: i16x8 = Simd::splat(1i16); let b: i16x8 = Simd::splat(2i16); let mutable c: i16x8 = a; asm { vpaddw c, a, b } asm { vpsraw c, c, 2 } asm { vudot c, a, b } asm { vclmul_step c, a, b } 0 }";
+    let src_pk2: [u8; 213] = "machine main() -> u64 { let a: i16x8 = Simd::splat(1i16); let b: i16x8 = Simd::splat(2i16); mutable c: i16x8 = a; asm { vpaddw c, a, b } asm { vpsraw c, c, 2 } asm { vudot c, a, b } asm { vclmul_step c, a, b } 0 }";
     let ok_pk2_chk: bool = compile_and_check(@src_pk2[..], ts, prog, mono, ir, cs, 1);
     let ok_pk2_emit: bool = ok_pk2_chk
         && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out)
@@ -481,7 +481,7 @@ machine test_g9_x64_sse2_emit(
         && has_x64_seq4(out, 102, 15, 58, 68);  // 66 0F 3A 44 = pclmulqdq
 
     // Positive packed x86-64 OP_SIMD_PACKED_MEM: vdeinterleave3_u8x16 + vinterleave4_u8x8
-    let src_pm: [u8; 148] = "machine main() -> u64 { let src: [u8; 16]; let mutable dst: [u8; 16]; asm { vdeinterleave3_u8x16 dst, @src } asm { vinterleave4_u8x8 dst, @src } 0 }";
+    let src_pm: [u8; 144] = "machine main() -> u64 { let src: [u8; 16]; mutable dst: [u8; 16]; asm { vdeinterleave3_u8x16 dst, @src } asm { vinterleave4_u8x8 dst, @src } 0 }";
     let ok_pm_chk: bool = compile_and_check(@src_pm[..], ts, prog, mono, ir, cs, 1);
     let ok_pm_emit: bool = ok_pm_chk
         && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out)
@@ -491,7 +491,7 @@ machine test_g9_x64_sse2_emit(
         && has_x64_seq4(out, 72, 131, 249, 8);  // 48 83 F9 08 = cmp rcx, 8
 
     // Positive packed x86-64 opt pipeline + pandn/por/pmullw emission
-    let src_fuse: [u8; 297] = "machine main() -> u64 { let m: i16x8 = Simd::splat(1i16); let a: i16x8 = Simd::splat(2i16); let b: i16x8 = Simd::splat(3i16); let mutable p: i16x8 = a; let mutable q: i16x8 = b; let mutable r: i16x8 = a; asm { vpand p, m, a } asm { vpandn q, m, b } asm { vpor r, p, q } asm { vpmullw p, a, b } 0 }";
+    let src_fuse: [u8; 285] = "machine main() -> u64 { let m: i16x8 = Simd::splat(1i16); let a: i16x8 = Simd::splat(2i16); let b: i16x8 = Simd::splat(3i16); mutable p: i16x8 = a; mutable q: i16x8 = b; mutable r: i16x8 = a; asm { vpand p, m, a } asm { vpandn q, m, b } asm { vpor r, p, q } asm { vpmullw p, a, b } 0 }";
     let ok_fuse_chk: bool = compile_and_check(@src_fuse[..], ts, prog, mono, ir, cs, 1);
     let fuse_st: |popt|::PsiOptStats = |popt|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_ALL_CORE, false);
     let ok_fuse_emit: bool = ok_fuse_chk
@@ -531,16 +531,16 @@ machine test_g10_arm64_neon_emit(
     let neg_un: bool = !|a64|::emit_arm64(prog, ir, cs, |a64|::ABI_WIN_ARM64, out);
 
     // Positive packed NEON: asm { vpaddw / vpsraw / vudot / vclmul_step } -> OP_SIMD_PACKED -> AArch64 NEON words
-    let src_pk: [u8; 217] = "machine main() -> u64 { let a: i16x8 = Simd::splat(1i16); let b: i16x8 = Simd::splat(2i16); let mutable c: i16x8 = a; asm { vpaddw c, a, b } asm { vpsraw c, c, 2 } asm { vudot c, a, b } asm { vclmul_step c, a, b } 0 }";
+    let src_pk: [u8; 213] = "machine main() -> u64 { let a: i16x8 = Simd::splat(1i16); let b: i16x8 = Simd::splat(2i16); mutable c: i16x8 = a; asm { vpaddw c, a, b } asm { vpsraw c, c, 2 } asm { vudot c, a, b } asm { vclmul_step c, a, b } 0 }";
     let ok_pk_chk: bool = compile_and_check(@src_pk[..], ts, prog, mono, ir, cs, 1);
     let ok_pk_emit: bool = ok_pk_chk && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_MACOS_ARM64, out) && (out.len & 3) == 0;
 
     // Negative twin: vpsraw shift count 16 >= 16 must be refused
-    let src_pk_bad: [u8; 111] = "machine main() -> u64 { let a: i16x8 = Simd::splat(1i16); let mutable c: i16x8 = a; asm { vpsraw c, a, 16 } 0 }";
+    let src_pk_bad: [u8; 107] = "machine main() -> u64 { let a: i16x8 = Simd::splat(1i16); mutable c: i16x8 = a; asm { vpsraw c, a, 16 } 0 }";
     let neg_pk_bad: bool = !compile_and_check(@src_pk_bad[..], ts, prog, mono, ir, cs, 1);
 
     // Positive packed NEON fusion: vpor(vpand, vpandn) -> bsl.16b, vpaddd_i32(acc, vpmulld) -> mla.4s, vpackssdw_i16x8(vsrshrd, vsrshrd) -> sqrshrn
-    let src_fuse: [u8; 297] = "machine main() -> u64 { let m: i16x8 = Simd::splat(1i16); let a: i16x8 = Simd::splat(2i16); let b: i16x8 = Simd::splat(3i16); let mutable p: i16x8 = a; let mutable q: i16x8 = b; let mutable r: i16x8 = a; asm { vpand p, m, a } asm { vpandn q, m, b } asm { vpor r, p, q } asm { vpmullw p, a, b } 0 }";
+    let src_fuse: [u8; 285] = "machine main() -> u64 { let m: i16x8 = Simd::splat(1i16); let a: i16x8 = Simd::splat(2i16); let b: i16x8 = Simd::splat(3i16); mutable p: i16x8 = a; mutable q: i16x8 = b; mutable r: i16x8 = a; asm { vpand p, m, a } asm { vpandn q, m, b } asm { vpor r, p, q } asm { vpmullw p, a, b } 0 }";
     let ok_fuse_chk: bool = compile_and_check(@src_fuse[..], ts, prog, mono, ir, cs, 1);
     let fuse_st: |popt|::PsiOptStats = |popt|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_ALL_CORE, false);
     let ok_fuse_emit: bool = ok_fuse_chk && fuse_st.ok && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_MACOS_ARM64, out) && (out.len & 3) == 0;

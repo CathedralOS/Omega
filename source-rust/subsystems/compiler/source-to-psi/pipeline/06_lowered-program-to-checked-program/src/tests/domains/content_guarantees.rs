@@ -198,6 +198,49 @@ fn with_content(source: &str) -> crate::source_state::TypedTrees {
 }
 
 #[test]
+fn a_reunion_with_unrelated_content_marks_its_exact_published_guarantee() {
+    let source = include_str!(
+        "../../../../../../../../../samples/spec/resources/content_reunion/invalid_local/main.omg"
+    );
+    let typed = with_content(source);
+    let entry = symbol(&typed, "main");
+    let prepared = crate::prepare_fixture(typed);
+    let compilation = crate::lowering::prepare_compilation(
+        &prepared,
+        roster(&[entry], &[Some(package())], DependencyScope::Product),
+        terminal_codec::TerminalPublication::Invocation,
+    )
+    .unwrap();
+    let verdict = crate::tests::entryless::whole_subject_result(crate::judge_compilation(
+        compilation.program,
+    ))
+    .unwrap();
+    let RouteVerdict::Rejected { unproved, .. } = verdict else {
+        panic!("expected the content guarantee to fail, got {verdict:?}")
+    };
+    let [failure] = &unproved[..] else {
+        panic!("expected the one failed guarantee, got {unproved:?}")
+    };
+    let diagnostic = failure.reject_diagnostic();
+    assert_eq!(
+        diagnostic.refusal_kind,
+        Some(diagnostics::CheckingRefusalKind::UnprovedGuarantee.into())
+    );
+    let clause = "|proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(Owned::content(old(@whole)), Owned::content(@result))";
+    let rejoin = source.find("machine rejoin(").unwrap();
+    let start = rejoin + source[rejoin..].find(clause).unwrap();
+    assert_eq!(
+        failure.site.span().unwrap().span,
+        source_text::Span::new(start, start + clause.len())
+    );
+    assert!(
+        diagnostic
+            .message
+            .contains("does not descend from its inputs")
+    );
+}
+
+#[test]
 fn checked_conservation_follows_the_owned_input_through_an_explicit_erasure() {
     let (definitions, _) = SOURCE.split_once("public boundary trait Transfer").unwrap();
     let source = format!(
@@ -606,4 +649,103 @@ requires whole.base == 10 && whole.length == 48 {{
             "{verdict:?}"
         );
     }
+}
+
+#[test]
+fn cross_projection_provider_conservation_accepts_candidate_and_rejects_mismatched_quantity() {
+    let source = |retained_magnitude: &str| {
+        format!(
+            r#"
+use {{omega}}/language/core/content.omg;
+use {{omega}}/language/core/foundation.omg as proof;
+use {{omega}}/language/core/layout.omg as layout;
+use {{omega}}/language/core/nat.omg;
+use {{omega}}/language/core/reflect/reflect.omg as reflect;
+
+public data ByteUnit {{}}
+public data Buffer [linear] {{ pointer: address; }}
+public domain Buffer::Owned
+access |layout|::IssuedBy<|reflect|::callable(Writer::complete)>;
+public machine Owned::content(buffer: @Buffer) -> |content|::CountedQuantity<ByteUnit>
+satisfies |content|::Content<Buffer, |content|::CountedQuantity<ByteUnit>>::project {{
+    |content|::CountedQuantity {{ magnitude: |nat|::Nat::Succ {{ prev: |nat|::Nat::Zero }} }}
+}}
+public data PendingWrite [linear] {{ pointer: address; }}
+public domain PendingWrite::Retained access |layout|::IssuedBy<|reflect|::callable(Writer::submit)>;
+public machine Retained::content(pending: @PendingWrite) -> |content|::CountedQuantity<ByteUnit>
+satisfies |content|::Content<PendingWrite, |content|::CountedQuantity<ByteUnit>>::project {{
+    |content|::CountedQuantity {{ magnitude: {retained_magnitude} }}
+}}
+public boundary trait Writer {{
+    machine submit(buffer: Buffer in Buffer::Owned) -> PendingWrite reaches none
+    ensures result in PendingWrite::Retained,
+        result.pointer == buffer.pointer,
+        |proof|::Identity::<|content|::CountedQuantity<ByteUnit>>(
+            Owned::content(old(@buffer)),
+            Retained::content(@result)
+        );
+    machine complete(pending: PendingWrite in PendingWrite::Retained) -> Buffer reaches none
+    ensures result in Buffer::Owned,
+        result.pointer == pending.pointer,
+        |proof|::Identity::<|content|::CountedQuantity<ByteUnit>>(
+            Retained::content(old(@pending)),
+            Owned::content(@result)
+        );
+}}
+Native satisfies Writer {{
+    machine submit(buffer: Buffer in Buffer::Owned) -> PendingWrite reaches none
+    ensures result.pointer == buffer.pointer,
+        |proof|::Identity::<|content|::CountedQuantity<ByteUnit>>(
+            Owned::content(old(@buffer)),
+            Retained::content(@result)
+        ) {{
+        let {{ pointer }} = buffer;
+        PendingWrite {{ pointer: pointer }}
+    }}
+    machine complete(pending: PendingWrite in PendingWrite::Retained) -> Buffer reaches none
+    ensures result.pointer == pending.pointer,
+        |proof|::Identity::<|content|::CountedQuantity<ByteUnit>>(
+            Retained::content(old(@pending)),
+            Owned::content(@result)
+        ) {{
+        let {{ pointer }} = pending;
+        Buffer {{ pointer: pointer }}
+    }}
+}}
+machine round_trip(buffer: Buffer in Buffer::Owned) -> Buffer in Buffer::Owned
+reaches Writer
+ensures result.pointer == buffer.pointer {{
+    let pending: PendingWrite in PendingWrite::Retained = Writer::submit(buffer) as +PendingWrite::Retained;
+    Writer::complete(pending) as +Buffer::Owned
+}}
+machine entry() {{}}
+"#
+        )
+    };
+    let check = |retained_magnitude: &str| {
+        crate::tests::provider_supplies::supplied_trees(
+            with_content(&source(retained_magnitude)),
+            "Writer",
+            &[Some(package())],
+        )
+    };
+    let selected = check("|nat|::Nat::Succ { prev: |nat|::Nat::Zero }").unwrap();
+    assert!(
+        selected.iter().any(|name| name.ends_with("Native::submit")),
+        "{selected:?}"
+    );
+    assert!(
+        selected
+            .iter()
+            .any(|name| name.ends_with("Native::complete")),
+        "{selected:?}"
+    );
+
+    // Negative twin: changing Retained::content magnitude from 1 to 2 breaks conservation.
+    let refused = check("|nat|::Nat::Succ { prev: |nat|::Nat::Succ { prev: |nat|::Nat::Zero } }")
+        .unwrap_err();
+    assert!(
+        refused.contains("counted content does not preserve the total magnitude in its unit"),
+        "{refused}"
+    );
 }

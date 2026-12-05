@@ -19,10 +19,10 @@ EightByteExpectation satisfies ExpectedExtent {
 }
 boundary trait DerivedObservation {
     machine target_size() -> u64 reaches none
-    ensures result >= 5u64, result <= 9u64;
+    ensures result == OBSERVED_SIZE;
 }
 DerivedObservationCode satisfies DerivedObservation {
-    machine target_size() -> u64 ensures result >= 5u64, result <= 9u64 { OBSERVED_SIZE }
+    machine target_size() -> u64 ensures result == OBSERVED_SIZE { OBSERVED_SIZE }
 }
 machine main() crashes? Trap {
     let observed: u64 = DerivedObservation::target_size();

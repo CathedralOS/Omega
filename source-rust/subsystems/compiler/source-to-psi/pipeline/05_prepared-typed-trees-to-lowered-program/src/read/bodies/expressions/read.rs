@@ -197,7 +197,7 @@ impl<'t> Program<'t> {
                 // Reject a suffixed literal whose type differs from its context (such as
                 // `1u16` in a `u8` slot); receiving types never implicitly convert scalars.
                 if literal.landing().is_some()
-                    && let Some(expected @ ScalarType::Integer(_)) = expected_scalar
+                    && let Some(expected) = expected_scalar
                 {
                     let (_, landed) = self.integer_literal_expression(id, literal, None)?;
                     if ScalarType::Integer(landed) != expected {

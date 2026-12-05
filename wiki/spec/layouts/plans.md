@@ -216,7 +216,7 @@ requires N == 1 || N == 8
 }
 
 public machine to_device(h: Header<1>) -> Header<8> {
-    let mutable device: Header<8>;
+    mutable device: Header<8>;
     device.enabled = h.enabled as u8;
     device.parity = h.parity;
     device

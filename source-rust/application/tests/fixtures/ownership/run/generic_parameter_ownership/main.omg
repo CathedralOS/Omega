@@ -13,7 +13,7 @@ machine replace<T, const Write: WriteFn<T>>(value: @mutable T)
 reaches none
 { Write(value); }
 machine entry() -> bool {
-    let mutable value: Reading = relay::<Reading>(Reading { before: 19u32, value: 7u32, after: 23u32 });
+    mutable value: Reading = relay::<Reading>(Reading { before: 19u32, value: 7u32, after: 23u32 });
     let before: u32 = observe::<Reading, read>(@value);
     replace::<Reading, write>(@mutable value);
     before == 7u32 && observe::<Reading, read>(@value) == 9u32

@@ -39,7 +39,7 @@ machine combat_system_fight(
         random: @mutable |random_state|::RandomState,
         round: @mutable |combat_round|::CombatRound
     ) terminates? {
-        let mutable reward: |rewards|::Reward;
+        mutable reward: |rewards|::Reward;
         |reward_tables|::roll_enemy_reward(@mutable combat_system.rewards, event.enemy, random, @mutable reward);
         |player|::grant_reward(@mutable combat_system.player_system, player, reward);
         |player|::grant_xp(@mutable combat_system.player_system, player, event.enemy.xp_reward);

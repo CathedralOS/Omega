@@ -1023,8 +1023,17 @@ impl Program<'_> {
                 .filter(|symbol| symbol.is_valid())
                 .map(|symbol| (symbol, self.typed.symbols.display_path(symbol, "::")))
         };
+        let refuse = |detail: String| {
+            terminal_check_tables::Refusal::at(
+                terminal_check_tables::RefusalReason::ExceededCeiling(
+                    terminal_check_tables::contracts::CeilingAxis::Termination,
+                ),
+                terminal_check_tables::RefusalSite::Machine(caller, Construct::Machine),
+                detail,
+            )
+        };
         let Some((symbol, promising)) = name(caller) else {
-            return unavailable(caller, RULE);
+            return refuse(RULE.to_owned());
         };
         let callee = match invocation.target {
             CallTarget::Machine(machine) => name(*machine).map_or_else(
@@ -1034,15 +1043,11 @@ impl Program<'_> {
             CallTarget::Selected { .. } => String::from("a selected implementation"),
             CallTarget::Boundary { .. } => String::from("a boundary service"),
         };
-        let mut refusal = unavailable(
-            caller,
-            format!(
-                "{RULE}: machine `{promising}` guarantees termination but calls {callee}, \
-                 which does not; declare `terminates?` on `{promising}`"
-            ),
-        );
-        refusal.source_span = self.declared_at(symbol).span();
-        refusal
+        refuse(format!(
+            "{RULE}: machine `{promising}` guarantees termination but calls {callee}, \
+             which does not; declare `terminates?` on `{promising}`"
+        ))
+        .with_source_span(self.declared_at(symbol).span())
     }
 }
 

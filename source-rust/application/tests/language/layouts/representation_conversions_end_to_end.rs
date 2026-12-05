@@ -109,7 +109,7 @@ machine encode_c_pair(source: Pair) -> |conversion|::Result<CPair, Failure>
 reaches none
 ensures result in |conversion|::Result::Ok
 {
-    let mutable storage: CPair;
+    mutable storage: CPair;
     storage.first = source.first;
     storage.second = source.second;
     |conversion|::Result::Ok { value: storage }

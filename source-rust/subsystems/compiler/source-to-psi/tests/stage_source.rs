@@ -265,7 +265,7 @@ fn a_mutably_borrowed_generic_value_can_cross_an_unchanged_call() {
         machine inner<T>(value: @mutable T) {}
         public machine outer<T>(value: @mutable T) { inner::<T>(value); }
         public machine observed() -> i32 {
-            let mutable item: Item = Item { field: 42 };
+            mutable item: Item = Item { field: 42 };
             outer::<Item>(@mutable item);
             item.field
         }";
@@ -436,7 +436,7 @@ fn the_core_iterator_instantiates_its_callback_borrow_for_each_element() {
         "\ndata Cell requires value >= 0 { value: i32; }
         machine clear(item: @mutable Cell) satisfies ElementStep<Cell>::apply { item.value = 0; }
         machine main() {
-            let mutable items: [Cell; 2] = [Cell { value: 1 }, Cell { value: 2 }];
+            mutable items: [Cell; 2] = [Cell { value: 1 }, Cell { value: 2 }];
             for_each::<Cell, clear>(@mutable items[..]);
         }",
     );
@@ -511,8 +511,8 @@ fn an_ended_record_borrow_preserves_the_loan_stored_in_its_field() {
          machine empty() -> u8 { 0 }
         }
         machine main() {
-         let mutable source: [u8; 2] = [1, 2];
-         let mutable kept: Kept = Kept { bytes: @source[..] };
+         mutable source: [u8; 2] = [1, 2];
+         mutable kept: Kept = Kept { bytes: @source[..] };
          observe(@mutable kept);
          {actions}
         }
@@ -547,7 +547,7 @@ fn an_indexed_generic_borrow_can_end_before_the_next_suffix() {
             machine done() {}
         }
         machine main() {
-            let mutable items: [i32; 2] = [4, 7];
+            mutable items: [i32; 2] = [4, 7];
             walk::<i32>(@mutable items[..])
         }",
     );
@@ -568,7 +568,7 @@ fn a_nested_machine_inherits_its_enclosing_nominal_callback_contract() {
         }
         machine reset(item: @mutable i32) satisfies Step<i32>::apply {}
         machine main() {
-            let mutable items: [i32; 1] = [1];
+            mutable items: [i32; 1] = [1];
             visit::<i32, reset>(@mutable items[..])
         }"#;
     let (files, root) = captured(package, client);
@@ -657,7 +657,7 @@ fn the_callback_contract_owns_its_dependency_on_an_unsubstituted_type() {
             machine done() {}
         }
         public machine main() {
-            let mutable items: [i32; 1] = [1];
+            mutable items: [i32; 1] = [1];
             visit::<i32, |api|::reset>(@mutable items[..])
         }",
     );
@@ -705,7 +705,7 @@ fn a_nested_generic_callback_can_update_a_plain_record() {
             machine child(item: @mutable T) { F(item); }
         }
         public machine run() -> i32 {
-            let mutable item: Item = Item { value: 1 };
+            mutable item: Item = Item { value: 1 };
             invoke::<Item, mark>(@mutable item);
             item.value
         }"#;
@@ -724,7 +724,7 @@ fn a_static_callback_requirement_reads_the_type_supplied_by_its_generic_machine(
         machine mark(value: @mutable Item) satisfies Modify<Item>::apply { value.value = 42; }
         machine modify<T, const F: Modify<T>::apply>(value: @mutable T) { F(value); }
         public machine run() -> i32 {
-            let mutable item: Item = Item { value: 1 };
+            mutable item: Item = Item { value: 1 };
             modify::<Item, mark>(@mutable item);
             item.value
         }";
@@ -1111,7 +1111,7 @@ fn invocation_ceiling_follows_callable_parameter_aliases() {
     let arm = "let saved: Callback = selected; transition true { true -> saved(), _ -> 7u64 }";
     check("invokes selected", arm).unwrap();
     check("invokes selected", alias).unwrap();
-    let rebound = "let mutable slot: Callback = other; slot = selected; forward(slot)";
+    let rebound = "mutable slot: Callback = other; slot = selected; forward(slot)";
     for body in ["selected()", alias, forwarded, rebound, arm] {
         let artifact = check("", body).unwrap();
         let module = artifact.semantic_module();
@@ -1132,7 +1132,7 @@ fn invocation_ceiling_follows_callable_parameter_aliases() {
     }
     check(
         "invokes other",
-        "let mutable slot: Callback = other; let saved: Callback = slot;
+        "mutable slot: Callback = other; let saved: Callback = slot;
          slot = selected; forward(saved)",
     )
     .unwrap();
@@ -1691,6 +1691,59 @@ machine other(values: @[u8; |west|::N]) -> u8 { triple(values) }";
                 },
             }),
             "{refusal:?}"
+        );
+    }
+}
+
+#[test]
+fn a_generic_record_field_uses_the_product_of_its_const_arguments() {
+    let source = r"
+        public data Matrix<const Rows: u64, const Columns: u64> [copy]
+        requires Rows >= 1 && Rows <= 4 && Columns >= 1 && Columns <= 4 {
+            values: [u64; Rows * Columns];
+        }
+        machine six(values: @[u64; 6]) -> u64 { values.length }
+        machine read(matrix: @Matrix<2, 3>) -> u64 { six(@matrix.values) }
+        machine main() { let matrix: Matrix<2, 3>; _ = read(@matrix); }
+    ";
+    let publish = |text: &str| {
+        let package = PackageKeyIdentity::from_digest([0xd2; 32]).unwrap();
+        let (files, root) = captured(package, text);
+        compile(product(files, root, package, &[]).unwrap(), None)
+    };
+    assert!(!publish(source).unwrap().to_bytes().is_empty());
+    let errors = publish(&source.replace("[u64; 6]", "[u64; 5]")).unwrap_err();
+    let [error] = errors.as_slice() else {
+        panic!("expected one length mismatch, found {errors:?}");
+    };
+    assert_eq!(
+        error.message,
+        "the parameter it is passed for expects an array with 5 elements \
+         but the supplied array has 6 while reading the body of `read`"
+    );
+
+    let narrow = r"
+        public data Sized<const Left: u8, const Right: u8> [copy] {
+            contents: [u8; Left * Right];
+        }
+        machine length(values: @[u8; 240]) -> u64 { values.length }
+        machine width(value: @Sized<LEFT, RIGHT>) -> u64 { length(@value.contents) }
+        machine main() { let value: Sized<LEFT, RIGHT>; _ = width(@value); }
+    ";
+    for suffix in ["", "u8"] {
+        let sized = |left| {
+            narrow
+                .replace("LEFT", &format!("{left}{suffix}"))
+                .replace("RIGHT", &format!("16{suffix}"))
+        };
+        assert!(!publish(&sized(15)).unwrap().to_bytes().is_empty());
+        let errors = publish(&sized(16)).unwrap_err();
+        assert!(
+            errors.iter().any(|error| {
+                error.message.contains("computed array extent")
+                    && error.message.contains("overflow `u8`")
+            }),
+            "{errors:?}"
         );
     }
 }
@@ -2808,7 +2861,7 @@ fn routed_membership_tests_require_evidence_for_the_completed_operand() {
             ),
             (
                 "",
-                format!("let mutable proved: {carrier} = issue(x); proved = y; proved in Stamp"),
+                format!("mutable proved: {carrier} = issue(x); proved = y; proved in Stamp"),
                 false,
             ),
         ] {
@@ -2909,7 +2962,7 @@ fn a_generic_array_store_retains_the_replacement_loan() {
         public machine read<'a>(first: @'a mutable Cell, second: @'a mutable Cell) -> u64 {
             let old: Reader<'a> = Reader { cell: @$first };
             let new: Reader<'a> = Reader { cell: @$second };
-            let mutable slots: [Reader<'a>; 2] = [old, old];
+            mutable slots: [Reader<'a>; 2] = [old, old];
             put::<Reader<'a>>(@mutable slots, 1u64, @new);
             slots[1].cell.value
         }"#;
@@ -3124,15 +3177,15 @@ fn core_for_each_publishes_selected_application_service_and_enforces_closed_ceil
             item.value = 0u32;
         }
         public machine run_motor() reaches MotorControl {
-            let mutable speeds: [Cell; 2] = [Cell { value: 10u32 }, Cell { value: 20u32 }];
+            mutable speeds: [Cell; 2] = [Cell { value: 10u32 }, Cell { value: 20u32 }];
             for_each::<Cell, drive>(@mutable speeds[..]);
         }
         public machine run_console() reaches Console {
-            let mutable items: [Cell; 2] = [Cell { value: 1u32 }, Cell { value: 2u32 }];
+            mutable items: [Cell; 2] = [Cell { value: 1u32 }, Cell { value: 2u32 }];
             for_each::<Cell, print_item>(@mutable items[..]);
         }
         public machine run_pure() reaches none {
-            let mutable items: [Cell; 2] = [Cell { value: 1u32 }, Cell { value: 2u32 }];
+            mutable items: [Cell; 2] = [Cell { value: 1u32 }, Cell { value: 2u32 }];
             for_each::<Cell, zero_item>(@mutable items[..]);
         }"#,
     );

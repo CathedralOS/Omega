@@ -21,7 +21,7 @@ machine build(
     seed: u64 in |numeric_policy|::Wrapping,
     level: @mutable |rooms|::Level
 ) terminates? {
-    let mutable random: |random_state|::RandomState;
+    mutable random: |random_state|::RandomState;
     |random|::seed(seed, @mutable random);
     clear_level(maze_builder, level);
 
@@ -246,7 +246,7 @@ machine blank_exit() -> |rooms|::Exit {
 }
 
 machine empty_enemy() -> |enemies|::Enemy terminates? {
-    let mutable enemy: |enemies|::Enemy;
+    mutable enemy: |enemies|::Enemy;
     enemy.kind = |enemies|::EnemyKind::Bat;
     |buffer|::enemy_name_set(@mutable enemy.name, "" as + |buffer|::Ascii);
     enemy.max_health = 1i32 as + |numeric_policy|::Wrapping;

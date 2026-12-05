@@ -216,12 +216,12 @@ machine test_g4_ieee_float_proofs(cs: @mutable |chk|::CheckState) -> bool termin
 machine test_g5_floor_cex_defaults(cs: @mutable |chk|::CheckState) -> bool terminates? {
     |chk|::reset_check_state(cs);
     // CLI parse of `--floor-only` wired to CheckState
-    let mutable argv: |cspec|::CliArgv;
+    mutable argv: |cspec|::CliArgv;
     |cspec|::argv_reset(@mutable argv);
     let _a0: bool = |cspec|::argv_push(@mutable argv, "build");
     let _a1: bool = |cspec|::argv_push(@mutable argv, "--floor-only");
     let _a2: bool = |cspec|::argv_push(@mutable argv, "app.omg");
-    let mutable plan: |cspec|::SpecCliPlan;
+    mutable plan: |cspec|::SpecCliPlan;
     let _rc_cli: u8 = |cspec|::parse_spec_cli(@argv, @mutable plan);
     |bp|::apply_floor_only_flag(cs, plan.floor_only);
 
@@ -241,7 +241,7 @@ machine test_g5_floor_cex_defaults(cs: @mutable |chk|::CheckState) -> bool termi
         && p_floor_rem.proved;
 
     // Leaf-allocated CexRangeTable counterexample search
-    let mutable cex: |bp|::CexRangeTable;
+    mutable cex: |bp|::CexRangeTable;
     |bp|::reset_cex_table(@mutable cex);
     cex.var_count = 2;
     cex.var_lo[0] = 0; cex.var_hi[0] = 10;
@@ -275,7 +275,7 @@ machine test_g5_floor_cex_defaults(cs: @mutable |chk|::CheckState) -> bool termi
 
 // Leaf frame holding CheckState for G3..G5 so it never overlaps G10 buffers.
 machine run_proof_groups() -> u8 terminates? {
-    let mutable cs: |chk|::CheckState;
+    mutable cs: |chk|::CheckState;
     transition test_g3_affine_proofs(@mutable cs) {
         true -> g4(@mutable cs),
         _ -> 3
@@ -297,7 +297,7 @@ machine run_proof_groups() -> u8 terminates? {
 // --- G6: verify_install.omg (`installation-admission`) ---
 
 machine test_g6_verify_install() -> bool terminates? {
-    let mutable tbl: |vinst|::InstallHandlerTable = |vinst|::InstallHandlerTable {
+    mutable tbl: |vinst|::InstallHandlerTable = |vinst|::InstallHandlerTable {
         handler_count: 2,
         measured_stack: [512, 1024, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
         admitted_stack: [1024, 2048, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
@@ -331,7 +331,7 @@ machine test_g6_verify_install() -> bool terminates? {
 // --- G7: verify_provider.omg (`provider-admission`) ---
 
 machine test_g7_verify_provider() -> bool terminates? {
-    let mutable req: |vprov|::ProviderAdmissionReq = |vprov|::ProviderAdmissionReq {
+    mutable req: |vprov|::ProviderAdmissionReq = |vprov|::ProviderAdmissionReq {
         cohort_sealed: true,
         issuer_seal: 987654321u64,
         expected_issuer_seal: 987654321u64,
@@ -370,7 +370,7 @@ machine test_g7_verify_provider() -> bool terminates? {
 // --- G8: verify_corresp.omg (`provider-correspondence`) ---
 
 machine test_g8_verify_corresp() -> bool terminates? {
-    let mutable tbl: |vcorr|::CorrespTable = |vcorr|::CorrespTable {
+    mutable tbl: |vcorr|::CorrespTable = |vcorr|::CorrespTable {
         demand_count: 2,
         demand_schema_hash:  [1001, 2002, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
         demand_abi_tag:      [1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
@@ -408,25 +408,25 @@ machine test_g8_verify_corresp() -> bool terminates? {
 
 machine test_g9_editable_build() -> bool terminates? {
     let src: @[u8] = "machine build(builder: @mutable BuildPlan) {\n    let core: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../core\" }));\n    let sys: DependencyDescription = |dependency|::from_source(Source::Bundled { name: \"system\" });\n    _ = |dependency|::add(builder, sys, @reach[..]);\n}\n";
-    let mutable v: |ebuild|::EditableBuildView;
+    mutable v: |ebuild|::EditableBuildView;
     let rc_proj: u8 = |ebuild|::editable_build_project(src, src.length, @mutable v);
     let ok_proj: bool = rc_proj == 0 && v.ok && v.dep_count == 2
         && v.dep_form[0] == |ebuild|::DEP_FORM_UNALIASED
         && v.dep_form[1] == |ebuild|::DEP_FORM_ALIASED;
 
     // Positive install: adds `net` dependency and re-projects to 3 deps
-    let mutable out1: [u8; 2048];
-    let mutable out1_len: u64 = 0;
+    mutable out1: [u8; 2048];
+    mutable out1_len: u64 = 0;
     let rc_inst: u8 = |ebuild|::editable_build_install(src, src.length, "net", "Source::Path { location: \"../net\" }", @mutable out1, @mutable out1_len);
-    let mutable v2: |ebuild|::EditableBuildView;
+    mutable v2: |ebuild|::EditableBuildView;
     let rc_proj2: u8 = |ebuild|::editable_build_project(@out1[..], out1_len, @mutable v2);
     let ok_inst: bool = rc_inst == 0 && rc_proj2 == 0 && v2.dep_count == 3;
 
     // Positive update: rewrites `core` source expression in place
-    let mutable out2: [u8; 2048];
-    let mutable out2_len: u64 = 0;
+    mutable out2: [u8; 2048];
+    mutable out2_len: u64 = 0;
     let rc_upd: u8 = |ebuild|::editable_build_update(@out1[..], out1_len, "core", "Source::Path { location: \"../core_v2\" }", @mutable out2, @mutable out2_len);
-    let mutable v3: |ebuild|::EditableBuildView;
+    mutable v3: |ebuild|::EditableBuildView;
     let rc_proj3: u8 = |ebuild|::editable_build_project(@out2[..], out2_len, @mutable v3);
     let ok_upd: bool = rc_upd == 0 && rc_proj3 == 0 && v3.dep_count == 3;
 
@@ -460,7 +460,7 @@ machine copy_lit_512(dst: @mutable [u8; 512], lit: @[u8]) -> u64 terminates? {
 }
 
 machine test_g10_journal_and_snapshot() -> bool terminates? {
-    let mutable rec: |tjour|::JournalRecord;
+    mutable rec: |tjour|::JournalRecord;
     |tjour|::reset_journal_record(@mutable rec);
     rec.cmd_kind = |tjour|::TXN_CMD_INSTALL;
     rec.proposal_digest.bytes[0] = 171; // 0xAB
@@ -470,11 +470,11 @@ machine test_g10_journal_and_snapshot() -> bool terminates? {
     rec.has_before_lock  = false;
     rec.after_lock_len   = copy_lit_512(@mutable rec.after_lock,   "version = 4\n");
 
-    let mutable jbuf: [u8; 2560];
-    let mutable jlen: u64 = 0;
+    mutable jbuf: [u8; 2560];
+    mutable jlen: u64 = 0;
     let rc_enc: u8 = |tjour|::txn_journal_encode(@rec, 512, 2560, @mutable jbuf, @mutable jlen);
 
-    let mutable dec: |tjour|::JournalRecord;
+    mutable dec: |tjour|::JournalRecord;
     let rc_dec: u8 = |tjour|::txn_journal_decode(@jbuf[..], jlen, 512, 2560, @mutable dec);
     let ok_rt: bool = rc_enc == 0 && rc_dec == 0
         && dec.cmd_kind == |tjour|::TXN_CMD_INSTALL
@@ -486,13 +486,13 @@ machine test_g10_journal_and_snapshot() -> bool terminates? {
         && dec.after_lock_len == 12;
 
     // Forward-completing --resume: partial commit (after_build + no lock) -> RESUME_FORWARD_COMPLETE
-    let mutable act1: u8 = 0;
+    mutable act1: u8 = 0;
     let rc_r1: u8 = |tjour|::txn_resume_forward(@dec, "build_v2", 8, false, "", 0, @mutable act1);
     // Already applied -> RESUME_ALREADY_APPLIED
-    let mutable act2: u8 = 0;
+    mutable act2: u8 = 0;
     let rc_r2: u8 = |tjour|::txn_resume_forward(@dec, "build_v2", 8, true, "version = 4\n", 12, @mutable act2);
     // Negative twin: concurrent external edit -> RESUME_CONFLICT + CHK_TXN_JOURNAL_INVALID
-    let mutable act3: u8 = 0;
+    mutable act3: u8 = 0;
     let rc_r3: u8 = |tjour|::txn_resume_forward(@dec, "external", 8, false, "", 0, @mutable act3);
     // --discard-review: allowed on before_*, refused on partial commit
     let rc_d_ok: u8  = |tjour|::txn_discard_review(@dec, "build_v1", 8, false, "", 0);
@@ -512,15 +512,15 @@ machine test_g10_journal_and_snapshot() -> bool terminates? {
         && |lsnap|::local_snap_is_excluded_control_path(".git")
         && !|lsnap|::local_snap_is_excluded_control_path("sub/omega.lock");
 
-    let mutable t1: |lsnap|::SnapTree;
-    let mutable t2: |lsnap|::SnapTree;
+    mutable t1: |lsnap|::SnapTree;
+    mutable t2: |lsnap|::SnapTree;
     |lsnap|::reset_snap_tree(@mutable t1);
     |lsnap|::reset_snap_tree(@mutable t2);
     t1.count = 1; t1.path_hash[0] = 111; t1.size[0] = 42; t1.mtime_ns[0] = 9000; t1.perms[0] = 420; t1.content_hash[0] = 777;
     t2.count = 1; t2.path_hash[0] = 111; t2.size[0] = 42; t2.mtime_ns[0] = 9000; t2.perms[0] = 420; t2.content_hash[0] = 777;
 
-    let mutable d1: |pkey|::Digest32;
-    let mutable d2: |pkey|::Digest32;
+    mutable d1: |pkey|::Digest32;
+    mutable d2: |pkey|::Digest32;
     let rc_c1: u8 = |lsnap|::local_snap_capture(@t1, @mutable d1);
     let rc_c2: u8 = |lsnap|::local_snap_capture(@t2, @mutable d2);
     let rc_dr0: u8 = |lsnap|::local_snap_check_drift(@t1, @t2);

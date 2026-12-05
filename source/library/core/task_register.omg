@@ -27,7 +27,7 @@ public X86TaskRegisterControl satisfies TaskRegisterControl {
     requires Entries >= 2 && Entries <= 8192
     reaches |assembly|::MachineControl
     {
-        let mutable observed: [u8; 10] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        mutable observed: [u8; 10] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
         activate_task_register::<Entries>(gdt, task_state, selector, @mutable observed) == 1
     }
 

@@ -242,7 +242,7 @@ fn an_exclusive_raw_view_requires_establishment_and_handback_evidence() {
     let source = format!(
         "{policy}
         public machine main() crashes? Trap {{
-            let mutable header: |layout|::LayoutStorage<Header, WireHeader>;
+            mutable header: |layout|::LayoutStorage<Header, WireHeader>;
             header.mode = 17u8;
             header.marker = 0u8;
             header.channel = 0u8;

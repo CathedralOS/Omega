@@ -41,9 +41,9 @@ public WindowsCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
     machine query() -> |cpu_topology|::CpuTopology
     reaches |core_wait|::WaitWake
     crashes? Trap crashes? Abort {
-        let mutable buf: [u64; 1024];
+        mutable buf: [u64; 1024];
         zero_buf(@mutable buf, 0u64, 1024u64);
-        let mutable returned_len: u32 = 8192u32;
+        mutable returned_len: u32 = 8192u32;
         let ok: i32 = WindowsCpuTopologyIo::get_logical_processor_information(
             @mutable buf,
             @mutable returned_len
@@ -76,7 +76,7 @@ public WindowsCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
         machine fallback_system_info() -> |cpu_topology|::CpuTopology
         reaches |core_wait|::WaitWake
         crashes? Trap crashes? Abort {
-            let mutable info: [u64; 6];
+            mutable info: [u64; 6];
             info[0] = 0u64;
             info[1] = 0u64;
             info[2] = 0u64;

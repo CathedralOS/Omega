@@ -1,4 +1,152 @@
+use super::super::emit::append_base_displacement;
 use super::*;
+
+fn cmp_imm32(bytes: &mut Vec<u8>, reg: u8, imm: i32) {
+    if let Ok(imm8) = i8::try_from(imm) {
+        bytes.extend([rex64(0, 0, reg), 0x83, modrm(3, 7, reg), imm8 as u8]);
+    } else {
+        bytes.extend([rex64(0, 0, reg), 0x81, modrm(3, 7, reg)]);
+        bytes.extend(imm.to_le_bytes());
+    }
+}
+
+fn append_store_fast(bytes: &mut Vec<u8>, address: u8, value: u8, width: u8) {
+    match width {
+        8 => {
+            bytes.extend([rex64(value, 0, address), 0x89]);
+            append_base_displacement(bytes, value, address, 0);
+        }
+        4 => {
+            let prefix = rex(false, value, 0, address);
+            if prefix != 0x40 {
+                bytes.push(prefix);
+            }
+            bytes.push(0x89);
+            append_base_displacement(bytes, value, address, 0);
+        }
+        2 => {
+            bytes.push(0x66);
+            let prefix = rex(false, value, 0, address);
+            if prefix != 0x40 {
+                bytes.push(prefix);
+            }
+            bytes.push(0x89);
+            append_base_displacement(bytes, value, address, 0);
+        }
+        1 => {
+            let prefix = rex(false, value, 0, address);
+            if prefix != 0x40 || (value & 7) >= 4 {
+                bytes.push(prefix);
+            }
+            bytes.push(0x88);
+            append_base_displacement(bytes, value, address, 0);
+        }
+        _ => unreachable!(),
+    }
+}
+
+fn append_load_fast(bytes: &mut Vec<u8>, address: u8, result: u8, opcode_kind: u16) {
+    match opcode_kind {
+        8 => {
+            bytes.extend([rex64(result, 0, address), 0x8b]);
+            append_base_displacement(bytes, result, address, 0);
+        }
+        4 => {
+            let prefix = rex(false, result, 0, address);
+            if prefix != 0x40 {
+                bytes.push(prefix);
+            }
+            bytes.push(0x8b);
+            append_base_displacement(bytes, result, address, 0);
+        }
+        260 => {
+            bytes.extend([rex64(result, 0, address), 0x63]);
+            append_base_displacement(bytes, result, address, 0);
+        }
+        2 => {
+            bytes.extend([rex64(result, 0, address), 0x0f, 0xb7]);
+            append_base_displacement(bytes, result, address, 0);
+        }
+        1 => {
+            bytes.extend([rex64(result, 0, address), 0x0f, 0xb6]);
+            append_base_displacement(bytes, result, address, 0);
+        }
+        _ => unreachable!(),
+    }
+}
+
+fn assemble_with_fast_path(
+    load: bool,
+    regs: [u8; 6],
+    slow_plan: &[Step],
+) -> Result<Vec<u8>, Error> {
+    let slow_bytes = assemble(slow_plan)?;
+    let mut bytes = Vec::with_capacity(96 + slow_bytes.len());
+    let mut done_patches = Vec::new();
+    let emit_branch_done = |bytes: &mut Vec<u8>, done_patches: &mut Vec<usize>| {
+        bytes.push(0xe9);
+        done_patches.push(bytes.len());
+        bytes.extend([0_u8; 4]);
+    };
+    if load {
+        let [address, codec, scratch, _, _, result] = regs;
+        // Fast paths for canonical little-endian 8-byte (u64/i64), u32, i32, u16, and u8 loads.
+        rr64(&mut bytes, 0x89, codec, scratch);
+        bytes.extend([rex64(0, 0, scratch), 0x81, modrm(3, 4, scratch)]);
+        bytes.extend((-0x101_i32).to_le_bytes());
+        cmp_imm32(&mut bytes, scratch, 8);
+        let mut hit = Vec::with_capacity(16);
+        append_load_fast(&mut hit, address, result, 8);
+        hit.extend([0xe9, 0, 0, 0, 0]);
+        bytes.extend([0x75, hit.len() as u8]);
+        let patch_offset = bytes.len() + hit.len() - 4;
+        bytes.extend_from_slice(&hit);
+        done_patches.push(patch_offset);
+
+        for kind in [4_u16, 260, 2, 1] {
+            cmp_imm32(&mut bytes, codec, i32::from(kind));
+            let mut hit = Vec::with_capacity(16);
+            append_load_fast(&mut hit, address, result, kind);
+            hit.extend([0xe9, 0, 0, 0, 0]);
+            bytes.extend([0x75, hit.len() as u8]);
+            let patch_offset = bytes.len() + hit.len() - 4;
+            bytes.extend_from_slice(&hit);
+            done_patches.push(patch_offset);
+        }
+    } else {
+        let [address, codec, value, scratch, _, _] = regs;
+        // Fast paths for canonical little-endian signed/unsigned 8, 4, 2, and 1-byte stores.
+        rr64(&mut bytes, 0x89, codec, scratch);
+        bytes.extend([rex64(0, 0, scratch), 0x81, modrm(3, 4, scratch)]);
+        bytes.extend((-0x101_i32).to_le_bytes());
+        for width in [8_u8, 4, 2, 1] {
+            cmp_imm32(&mut bytes, scratch, i32::from(width));
+            let mut hit = Vec::with_capacity(16);
+            append_store_fast(&mut hit, address, value, width);
+            if width != 1 {
+                hit.extend([0xe9, 0, 0, 0, 0]);
+                bytes.extend([0x75, hit.len() as u8]);
+                let patch_offset = bytes.len() + hit.len() - 4;
+                bytes.extend_from_slice(&hit);
+                done_patches.push(patch_offset);
+            } else {
+                // On width == 1, if not equal fall through straight into slow_bytes;
+                // if equal, jump over slow_bytes after the store.
+                bytes.extend([0x75, (hit.len() + 5) as u8]);
+                bytes.extend_from_slice(&hit);
+                emit_branch_done(&mut bytes, &mut done_patches);
+            }
+        }
+    }
+    let done_pos = bytes.len() + slow_bytes.len();
+    bytes.extend_from_slice(&slow_bytes);
+    for patch in done_patches {
+        let rel = i32::try_from(done_pos as i64 - (patch as i64 + 4))
+            .map_err(|_| Error::MalformedEncoding)?;
+        bytes[patch..patch + 4].copy_from_slice(&rel.to_le_bytes());
+    }
+    Ok(bytes)
+}
 
 fn step_size(step: Step) -> usize {
     match step {
@@ -158,7 +306,11 @@ pub(in super::super) fn encode(
     operands: &[RegisterViewId],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
     let (load, regs) = request(physical, kind, alternative, operands)?;
-    let bytes = assemble(&encoded_scalar_plan(load, regs, Step::Zero(regs[2])))?;
+    let bytes = assemble_with_fast_path(
+        load,
+        regs,
+        &encoded_scalar_plan(load, regs, Step::Zero(regs[2])),
+    )?;
     finish(physical, load, operands, bytes)
 }
 
@@ -170,7 +322,11 @@ pub(in super::super) fn validate(
     bytes: &[u8],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
     let (load, regs) = request(physical, kind, alternative, operands)?;
-    let expected = assemble(&encoded_scalar_plan(load, regs, Step::Zero(regs[2])))?;
+    let expected = assemble_with_fast_path(
+        load,
+        regs,
+        &encoded_scalar_plan(load, regs, Step::Zero(regs[2])),
+    )?;
     check_canonical(&expected, bytes)?;
     finish(physical, load, operands, bytes.to_vec())
 }

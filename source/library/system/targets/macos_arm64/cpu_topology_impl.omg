@@ -97,8 +97,8 @@ public DarwinCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
         machine read_sysctl(key: @[u8; 32]) -> u64
         reaches |core_wait|::WaitWake
         crashes? Trap crashes? Abort {
-            let mutable value: u64 = 0u64;
-            let mutable size: u64 = 8u64;
+            mutable value: u64 = 0u64;
+            mutable size: u64 = 8u64;
             let rc: i32 = DarwinCpuTopologyIo::sysctlbyname(
                 key,
                 @mutable value,

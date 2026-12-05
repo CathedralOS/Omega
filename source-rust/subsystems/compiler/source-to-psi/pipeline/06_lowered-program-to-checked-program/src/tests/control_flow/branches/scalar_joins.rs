@@ -70,7 +70,7 @@ fn a_reachable_unsafe_predecessor_cannot_borrow_the_other_arms_arithmetic_value(
 #[test]
 fn overwriting_the_join_result_does_not_retain_its_previous_arithmetic_bound() {
     let source = SOURCE
-        .replace("let chosen: u64", "let mutable chosen: u64")
+        .replace("let chosen: u64", "mutable chosen: u64")
         .replace(
             "    chosen - 100u64",
             "    chosen = 0u64;\n    chosen - 100u64",
@@ -384,7 +384,7 @@ machine next(counter: @mutable Counter) -> u32 requires counter.value < 2 {{
 }}
 machine take(counter: @mutable Counter) -> u32 requires counter.value < 2 {{ {body} }}
 machine build_entry() -> u32 {{
-    let mutable counter: Counter;
+    mutable counter: Counter;
     let observed: u32 = take(@mutable counter);
     match counter.value == 1 {{ true -> observed, false -> 0u32 }}
 }}"#
@@ -750,7 +750,7 @@ fn counter_after_short_circuit(requires: &str, operator: &str) -> RouteVerdict {
         public machine probe(ready: bool) -> u64
         requires {requires}
         {{
-            let mutable counter: u64 = 0u64;
+            mutable counter: u64 = 0u64;
             let first: bool = ready {operator} bump(@mutable counter);
             untouched(counter)
         }}"

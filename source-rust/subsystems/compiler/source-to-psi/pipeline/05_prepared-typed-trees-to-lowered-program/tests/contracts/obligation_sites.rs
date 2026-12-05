@@ -108,7 +108,7 @@ fn a_zeroed_local_is_the_record_its_annotation_names() {
 fn a_zeroed_record_owes_its_own_clauses_where_it_is_zeroed() {
     let program = Program::of(
         "data Small requires self.value < 10 requires self.value > 2 { value: u8; } \
-         machine init() { let mutable cell: Small; }",
+         machine init() { mutable cell: Small; }",
     );
     let lowered = program.lower();
     let zeroed = zeroing(lowered.machine("init")).id;
@@ -126,13 +126,12 @@ fn a_zeroed_record_owes_its_own_clauses_where_it_is_zeroed() {
         ]
     );
 
-    let plain =
-        Program::of("data Small { value: u8; } machine init() { let mutable cell: Small; }");
+    let plain = Program::of("data Small { value: u8; } machine init() { mutable cell: Small; }");
     assert_eq!(owed(&plain.lower(), "init"), []);
 
     for (clause, owes) in [(" requires self.v > 0", true), ("", false)] {
         let program = Program::of(&format!(
-            "data Inner [copy]{clause} {{ v: u8; }} data Holder {{ inner: Inner; }}              machine init() {{ let mutable cell: Holder; }}"
+            "data Inner [copy]{clause} {{ v: u8; }} data Holder {{ inner: Inner; }}              machine init() {{ mutable cell: Holder; }}"
         ));
         let lowered = program.lower();
         let zeroed = zeroing(lowered.machine("init")).id;

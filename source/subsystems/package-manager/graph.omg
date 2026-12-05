@@ -206,8 +206,8 @@ public machine validate_dep_graph(g: @mutable DepGraph, root_ceiling: u64) -> u8
         }
     }
     machine check_acyclic(g: @mutable DepGraph) -> u8 terminates? {
-        let mutable indeg: [u8; 16];
-        let mutable done: [u8; 16];
+        mutable indeg: [u8; 16];
+        mutable done: [u8; 16];
         init_indeg(g, @mutable indeg, 0);
         let peeled: u64 = peel_loop(g, @mutable indeg, @mutable done, 0, 0);
         transition peeled == g.node_count {

@@ -215,7 +215,7 @@
           "match": "\\bpublic\\b(?![(]|\\s*:(?!:)|\\s*=(?![=>])|\\.(?!\\.))"
         },
         {
-          "comment": "Borrow access modes: @mutable T, @write T, and `let mutable`.",
+          "comment": "Writable local bindings and the exclusive borrow modes @mutable T and @write T.",
           "name": "storage.modifier.mutability.omega",
           "match": "\\b(?:mutable|write)\\b(?![(]|\\s*:(?!:)|\\s*=(?![=>])|\\.(?!\\.))"
         },

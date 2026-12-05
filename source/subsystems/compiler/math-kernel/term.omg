@@ -372,8 +372,8 @@ public machine term_insert_node(
 // Insert a term with up to 4 subterm children, computing req_bind and has_lparam automatically.
 public machine term_mk(ta: @mutable TermArena, t: u8, a0: u32, a1: u32, a2: u32, a3: u32) -> u32 terminates? {
     let n: u32 = term_subterm_count(t);
-    let mutable rb: u16 = 0;
-    let mutable lp: u8 = 0;
+    mutable rb: u16 = 0;
+    mutable lp: u8 = 0;
     transition n >= 1 {
         true -> step0(ta, t, a0, a1, a2, a3, n),
         _ -> term_insert_node(ta, t, a0, a1, a2, a3, 0, 0)
@@ -622,8 +622,8 @@ public machine term_structurally_equal(la: @|lvl|::LevelArena, ta: @TermArena, l
         |lvl|::levels_equal(la, l0 as u16, r0 as u16)
     }
     machine run(la: @|lvl|::LevelArena, ta: @TermArena, left: u32, right: u32) -> bool terminates? {
-        let mutable sl: [u32; 128];
-        let mutable sr: [u32; 128];
+        mutable sl: [u32; 128];
+        mutable sr: [u32; 128];
         sl[0] = left;
         sr[0] = right;
         walk(la, ta, @mutable sl, @mutable sr, 1)
@@ -782,8 +782,8 @@ public machine term_contains_free_var(ta: @TermArena, root: u32, index: u32) -> 
         }
     }
     machine run(ta: @TermArena, root: u32, index: u32) -> bool terminates? {
-        let mutable st: [u32; 128];
-        let mutable si: [u32; 128];
+        mutable st: [u32; 128];
+        mutable si: [u32; 128];
         st[0] = root;
         si[0] = index;
         walk(ta, @mutable st, @mutable si, 1)

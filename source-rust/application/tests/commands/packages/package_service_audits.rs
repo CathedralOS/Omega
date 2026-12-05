@@ -380,10 +380,10 @@ use main.omg as app;
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Application { name: "consumer" };
     Build::enable_unsafe::<|trust|::RawMemoryRead>(plan);
-    let mutable b: DependencyDescription = |dep|::from_source(Source::Path { location: "storage" });
+    mutable b: DependencyDescription = |dep|::from_source(Source::Path { location: "storage" });
     |dep|::with_alias(@mutable b, "offline");
     _ = Build::dependency(plan, b);
-    let mutable a: DependencyDescription = |dep|::from_source(Source::Path { location: "storage" });
+    mutable a: DependencyDescription = |dep|::from_source(Source::Path { location: "storage" });
     |dep|::with_alias(@mutable a, "readable");
     let allowed: [BoundaryServiceReference; 1] = [Build::service::<|trust|::RawMemoryRead>(plan)];
     _ = |dep|::add(plan, a, @allowed[..]);
@@ -761,7 +761,7 @@ public machine status() -> u64 { |hw|::read_status() }
 use {hardware}/main.omg as hw;
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Package { name: "controller" };
-    let mutable d: DependencyDescription = |dep|::from_source(Source::Path { location: "hardware" });
+    mutable d: DependencyDescription = |dep|::from_source(Source::Path { location: "hardware" });
     |dep|::with_alias(@mutable d, "hardware");
     _ = Build::dependency(plan, d);
     Build::audit_service::<|hw|::MotorControl>(plan);
@@ -907,7 +907,7 @@ machine build(plan: @mutable BuildPlan) {
         r#"use {omega}/build/dependency.omg as dep;
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Package { name: "controller" };
-    let mutable d: DependencyDescription = |dep|::from_source(Source::Path { location: "hardware" });
+    mutable d: DependencyDescription = |dep|::from_source(Source::Path { location: "hardware" });
     |dep|::with_alias(@mutable d, "hardware");
     _ = Build::dependency(plan, d);
 }

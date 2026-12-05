@@ -7,7 +7,7 @@ requires true
 }
 
 machine main() crashes? Trap {
-    let mutable settings: [Settings; 2] = [
+    mutable settings: [Settings; 2] = [
         Settings { identifier: "before" },
         Settings { identifier: "longer" }
     ];

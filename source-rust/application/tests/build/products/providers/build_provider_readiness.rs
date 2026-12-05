@@ -215,7 +215,7 @@ fn a_newly_installed_wait_runs_on_the_receivers_disjoint_private_cell() {
 use {images}/main.omg as signals;
 machine build(builder: @mutable BuildPlan) suspends? terminates? {
     builder.product = BuildProduct::Application { name: "deferred_wait" };
-    let mutable signal: |signals|::Signal;
+    mutable signal: |signals|::Signal;
     signal.word.store(0, Publish);
     suspends? Build::await_provider::<|signals|::Wait, |signals|::ObservedWait>(builder);
     |signals|::Wait::until_clear(@signal);

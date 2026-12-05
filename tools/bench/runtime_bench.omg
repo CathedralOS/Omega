@@ -45,6 +45,15 @@ data ParsedKernelOut [copy] {
     elapsed_ns: u64;
 }
 
+machine same_timed_observation(first: @ParsedKernelOut, sample: @ParsedKernelOut) -> bool terminates? {
+    let n: u64 = first.work_kind_len;
+    let m: u64 = sample.work_kind_len;
+    transition first.iters == sample.iters && first.work_units == sample.work_units && first.tokens == sample.tokens && first.checksum == sample.checksum && n <= 24 && m <= 24 {
+        true -> |text|::bytes_eq(@first.work_kind[0..n], @sample.work_kind[0..m]),
+        false -> false
+    }
+}
+
 data RuntimeMeasurement [copy] {
     ok: bool;
     verify_status: u64; // 0=SKIP, 1=AGREE, 2=MISMATCH, 3=PSI_FAIL, 4=NATIVE_FAIL
@@ -800,14 +809,14 @@ requires runs >= 1 && runs <= MAX_RUNS
 blocks?
 reaches |prog_auth|::ProgramLaunch + |proc_auth|::StandardOutput + |fs_auth|::FilesystemContentWrite
 terminates? {
-    let mutable iters_buf: [u8; 24];
+    mutable iters_buf: [u8; 24];
     let iters_len: u64 = |text|::format_u64_into(iters, @mutable iters_buf);
-    let mutable k_ns: [u64; 16];
-    let mutable w_ns: [u64; 16];
-    let mutable c_ns: [u64; 16];
-    let mutable rsss: [u64; 16];
-    let mutable parsed: ParsedKernelOut;
-    let mutable started: bool = true;
+    mutable k_ns: [u64; 16];
+    mutable w_ns: [u64; 16];
+    mutable c_ns: [u64; 16];
+    mutable rsss: [u64; 16];
+    mutable parsed: ParsedKernelOut;
+    mutable started: bool = true;
 
     let ok: bool = blocks? loop_runs(
         0,
@@ -881,7 +890,7 @@ terminates? {
         let cap: |plaunch|::CapturedRunResult = blocks? |plaunch|::ProgramLauncher::launch_captured("/tools/rust_lexer", @args[..], 0, @mutable stdout_buf[..], @mutable stderr_buf[..]);
         transition run_result_start_failed(cap.outcome) {
             true -> {
-                $started = false;
+                $started = k > 0;
                 false
             },
             false -> blocks? record_run(k, n, iters_s, cap, k_ns, w_ns, c_ns, rsss, parsed, started, stdout_buf, stderr_buf)
@@ -907,10 +916,13 @@ terminates? {
     reaches |prog_auth|::ProgramLaunch
     terminates? {
         let olen: u64 = match cap.stdout_len <= CAPTURE_OUT_CAP { true -> cap.stdout_len, false -> CAPTURE_OUT_CAP };
-        let ok: bool = run_result_exited_zero(cap.outcome) && parse_rust_lexer_stdout(@stdout_buf[0..olen], parsed);
-        transition ok {
+        mutable sample: ParsedKernelOut;
+        let ok: bool = run_result_exited_zero(cap.outcome) && parse_rust_lexer_stdout(@stdout_buf[0..olen], @mutable sample);
+        let consistent: bool = k == 0 || same_timed_observation(parsed, @sample);
+        transition ok && consistent {
             true -> {
-                k_ns[k] = parsed.elapsed_ns;
+                $parsed = sample;
+                k_ns[k] = sample.elapsed_ns;
                 w_ns[k] = cap.elapsed_ns;
                 c_ns[k] = cap.cpu_ns;
                 rsss[k] = cap.peak_rss_bytes;
@@ -937,8 +949,9 @@ terminates? {
     blocks?
     reaches |proc_auth|::StandardOutput + |fs_auth|::FilesystemContentWrite
     terminates? {
-        let mutable rmeas: RuntimeMeasurement;
-        rmeas.ok = ok;
+        mutable rmeas: RuntimeMeasurement;
+        let bytes: bool = omega_meas.work_kind_len == 5 && |text|::bytes_eq(@omega_meas.work_kind[0..5], "bytes");
+        rmeas.ok = ok && bytes && parsed.work_units == omega_meas.work_units;
         rmeas.verify_status = 0;
         rmeas.runs = runs;
         rmeas.iters = iters;
@@ -948,7 +961,7 @@ terminates? {
         rmeas.tokens = parsed.tokens;
         rmeas.checksum = parsed.checksum;
         rmeas.bin_bytes = 0;
-        match ok {
+        match rmeas.ok {
             true -> {
                 |text|::sort_u64_prefix(k_ns, runs);
                 |text|::sort_u64_prefix(w_ns, runs);
@@ -969,7 +982,15 @@ terminates? {
         };
         render_runtime_row("rust_psi00_lexer", @rmeas, text_buf);
         |console|::Console::write(@text_buf.bytes[0..text_buf.len]);
-        match ok && omega_meas.ok {
+        ks.ran_count = match ks.ran_count < 1000000 { true -> ks.ran_count + 1, false -> ks.ran_count };
+        match !rmeas.ok {
+            true -> {
+                ks.fail_count = match ks.fail_count < 1000000 { true -> ks.fail_count + 1, false -> ks.fail_count };
+                |console|::Console::write_line("  Rust Psi 00 parity requires successful, repeatable samples over the same byte count as the Omega lexer.");
+            },
+            false -> {}
+        };
+        match rmeas.ok && omega_meas.ok {
             true -> {
                 let omg_mib_x10: u64 = |text|::mib_per_sec_tenths(omega_meas.work_units, omega_meas.kernel_ns);
                 let rst_mib_x10: u64 = |text|::mib_per_sec_tenths(rmeas.work_units, rmeas.kernel_ns);
@@ -1011,7 +1032,7 @@ terminates? {
         true -> cfg.iters_override,
         false -> kernel_default_iters(idx)
     };
-    let mutable iters_buf: [u8; 24];
+    mutable iters_buf: [u8; 24];
     let iters_len: u64 = |text|::format_u64_into(iters, @mutable iters_buf);
 
     let vstat: u64 = match cfg.skip_verify {
@@ -1020,12 +1041,13 @@ terminates? {
     };
     let verify_ok: bool = vstat == 0 || vstat == 1;
 
-    let mutable k_ns: [u64; 16];
-    let mutable w_ns: [u64; 16];
-    let mutable c_ns: [u64; 16];
-    let mutable rsss: [u64; 16];
-    let mutable first_parsed: ParsedKernelOut;
+    mutable k_ns: [u64; 16];
+    mutable w_ns: [u64; 16];
+    mutable c_ns: [u64; 16];
+    mutable rsss: [u64; 16];
+    mutable first_parsed: ParsedKernelOut;
     first_parsed.ok = false;
+    first_parsed.iters = iters;
 
     let timed_ok: bool = match verify_ok {
         true -> blocks? timed_loop(
@@ -1045,7 +1067,7 @@ terminates? {
     };
 
     let bin_bytes: u64 = blocks? query_kernel_bin_bytes(idx);
-    let mutable meas: RuntimeMeasurement;
+    mutable meas: RuntimeMeasurement;
     meas.ok = verify_ok && timed_ok;
     meas.verify_status = vstat;
     meas.runs = cfg.runs;
@@ -1139,11 +1161,11 @@ terminates? {
     terminates? {
         let cap: |plaunch|::CapturedRunResult = blocks? launch_kernel_timed(idx, iters_s, stdout_buf, stderr_buf);
         let olen: u64 = match cap.stdout_len <= CAPTURE_OUT_CAP { true -> cap.stdout_len, false -> CAPTURE_OUT_CAP };
-        let mutable cur: ParsedKernelOut;
+        mutable cur: ParsedKernelOut;
         let ok: bool = run_result_exited_zero(cap.outcome) && parse_kernel_stdout(@stdout_buf[0..olen], @mutable cur);
         let chk_match: bool = match k == 0 {
-            true -> true,
-            false -> cur.checksum == first_parsed.checksum && cur.work_units == first_parsed.work_units
+            true -> cur.iters == first_parsed.iters,
+            false -> same_timed_observation(first_parsed, @cur)
         };
         transition ok && chk_match {
             true -> {
@@ -1172,7 +1194,7 @@ requires cfg.runs >= 1 && cfg.runs <= MAX_RUNS
 blocks?
 reaches |prog_auth|::ProgramLaunch + |proc_auth|::StandardOutput + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation
 terminates? {
-    let mutable ks: KernelScratch;
+    mutable ks: KernelScratch;
     ks.ran_count = 0;
     ks.fail_count = 0;
     let out_ok: bool = blocks? open_runtime_out(cfg, @mutable ks);
@@ -1295,7 +1317,7 @@ machine delta_pct(base_v: u64, cand_v: u64) -> SignedPct terminates? {
 machine push_pct_delta(buf: @mutable |text|::TextBuf, d: SignedPct, width: u64) terminates? {
     transition d.valid {
         true -> {
-            let mutable tmp: [u8; 32];
+            mutable tmp: [u8; 32];
             let n: u64 = |text|::format_signed_pct_into(d.positive, d.abs_tenths, @mutable tmp);
             |text|::buf_push_padded_right(buf, @tmp[0..n], width);
         },
@@ -1313,7 +1335,7 @@ machine parse_runtime_tsv_line(line: @[u8], out: @mutable RuntimeRow) -> bool te
     machine f1(line: @[u8], out: @mutable RuntimeRow) -> bool
     requires line.length >= 2 terminates? {
         let t1: u64 = |text|::find_byte(line, 2, 9);
-        transition t1 < line.length { true -> f2(line, t1, out), false -> false }
+        transition t1 > 2 && t1 <= 42 && t1 < line.length { true -> f2(line, t1, out), false -> false }
     }
     machine f2(line: @[u8], t1: u64, out: @mutable RuntimeRow) -> bool
     requires t1 >= 2 && t1 < line.length terminates? {
@@ -1493,6 +1515,12 @@ machine find_runtime_row(tsv: @[u8], wanted: @[u8], out: @mutable RuntimeRow) ->
     }
 }
 
+data RuntimeDiffPass [copy] {
+    case CandidateRoster;
+    case BaselineRoster;
+    case Compare;
+}
+
 public machine run_runtime_diff(base: @[u8], cand: @[u8], buf: @mutable |text|::TextBuf) -> bool
 reaches |proc_auth|::StandardOutput
 terminates? {
@@ -1507,59 +1535,105 @@ terminates? {
     machine diff_all(base: @[u8], cand: @[u8], buf: @mutable |text|::TextBuf) -> bool
     reaches |proc_auth|::StandardOutput
     terminates? {
-        |console|::Console::write_line("[runtime-diff] Kernel             | Base ms | Cand ms |  dKernel |    dRate |     dBin | Status");
-        |console|::Console::write_line("               -------------------+---------+---------+----------+----------+----------+------------------");
-        walk(base, cand, 0, true, false, buf)
+        let candidate_ok: bool = walk(cand, base, RuntimeDiffPass::CandidateRoster, 0, true, false, buf);
+        let baseline_ok: bool = walk(base, cand, RuntimeDiffPass::BaselineRoster, 0, true, false, buf);
+        transition candidate_ok && baseline_ok {
+            true -> {
+                |console|::Console::write_line("[runtime-diff] Kernel             | Base ms | Cand ms |  dKernel |    dRate |     dBin | Status");
+                |console|::Console::write_line("               -------------------+---------+---------+----------+----------+----------+------------------");
+                walk(base, cand, RuntimeDiffPass::Compare, 0, true, false, buf)
+            },
+            false -> false
+        }
     }
 
-    machine walk(base: @[u8], cand: @[u8], pos: u64, all_ok: bool, saw_row: bool, buf: @mutable |text|::TextBuf) -> bool
-    requires pos <= base.length
+    machine walk(rows: @[u8], peer: @[u8], pass: RuntimeDiffPass, pos: u64, all_ok: bool, saw_row: bool, buf: @mutable |text|::TextBuf) -> bool
+    requires pos <= rows.length
     reaches |proc_auth|::StandardOutput
     terminates? {
         let success: bool = all_ok && saw_row;
-        transition pos < base.length {
-            true -> step(base, cand, pos, all_ok, saw_row, buf),
+        transition pos < rows.length {
+            true -> step(rows, peer, pass, pos, all_ok, saw_row, buf),
             false -> success
         }
     }
 
-    machine step(base: @[u8], cand: @[u8], pos: u64, all_ok: bool, saw_row: bool, buf: @mutable |text|::TextBuf) -> bool
-    requires pos < base.length
+    machine step(rows: @[u8], peer: @[u8], pass: RuntimeDiffPass, pos: u64, all_ok: bool, saw_row: bool, buf: @mutable |text|::TextBuf) -> bool
+    requires pos < rows.length
     reaches |proc_auth|::StandardOutput
     terminates? {
-        let nl: u64 = |text|::find_byte(base, pos, 10);
-        let end: u64 = strip_cr_end(base, pos, nl);
-        let next: u64 = match nl < base.length { true -> nl + 1, false -> base.length };
-        let mutable brow: RuntimeRow;
-        let line: @[u8] = @base[pos..end];
-        let is_r: bool = parse_runtime_tsv_line(line, @mutable brow);
-        let ok2: bool = match is_r {
-            true -> emit_diff_row(@brow, cand, all_ok, buf),
+        let nl: u64 = |text|::find_byte(rows, pos, 10);
+        let end: u64 = strip_cr_end(rows, pos, nl);
+        let next: u64 = match nl < rows.length { true -> nl + 1, false -> rows.length };
+        let line: @[u8] = @rows[pos..end];
+        mutable row: RuntimeRow;
+        let parsed: bool = parse_runtime_tsv_line(line, @mutable row);
+        let valid: bool = match parsed {
+            true -> check_row(@row, @rows[0..pos], peer, pass, buf),
             false -> match |text|::bytes_starts_with(line, "R\t") {
                 true -> {
-                    |console|::Console::write_line("runtime-diff error: invalid baseline kernel row");
+                    match pass {
+                        RuntimeDiffPass::CandidateRoster -> |console|::Console::write_line("runtime-diff error: invalid candidate kernel row"),
+                        _ -> |console|::Console::write_line("runtime-diff error: invalid baseline kernel row")
+                    };
                     false
                 },
-                false -> all_ok
+                false -> true
             }
         };
-        transition { _ -> walk(base, cand, next, ok2, saw_row || is_r, buf) }
+        transition { _ -> walk(rows, peer, pass, next, all_ok && valid, saw_row || parsed, buf) }
     }
 
-    machine emit_diff_row(brow: @RuntimeRow, cand: @[u8], all_ok: bool, buf: @mutable |text|::TextBuf) -> bool
+    machine check_row(row: @RuntimeRow, earlier: @[u8], peer: @[u8], pass: RuntimeDiffPass, buf: @mutable |text|::TextBuf) -> bool
     reaches |proc_auth|::StandardOutput
     terminates? {
-        let nlen: u64 = brow.name_len;
-        transition nlen <= 40 {
-            true -> compare_one(brow, @brow.name[0..nlen], cand, all_ok, buf),
-            false -> all_ok
+        let n: u64 = row.name_len;
+        transition n <= 40 {
+            true -> match pass {
+                RuntimeDiffPass::Compare -> compare_one(row, @row.name[0..n], peer, buf),
+                RuntimeDiffPass::BaselineRoster -> check_name(row, @row.name[0..n], earlier, peer, false),
+                RuntimeDiffPass::CandidateRoster -> check_name(row, @row.name[0..n], earlier, peer, true)
+            },
+            false -> false
         }
     }
 
-    machine compare_one(brow: @RuntimeRow, name: @[u8], cand: @[u8], all_ok: bool, buf: @mutable |text|::TextBuf) -> bool
+    machine check_name(row: @RuntimeRow, name: @[u8], earlier: @[u8], peer: @[u8], candidate: bool) -> bool
     reaches |proc_auth|::StandardOutput
     terminates? {
-        let mutable crow: RuntimeRow;
+        mutable other: RuntimeRow;
+        transition {
+            find_runtime_row(earlier, name, @mutable other) -> {
+                match candidate {
+                    true -> |console|::Console::write("runtime-diff error: duplicate candidate kernel "),
+                    false -> |console|::Console::write("runtime-diff error: duplicate baseline kernel ")
+                };
+                |console|::Console::write_line(name);
+                false
+            },
+            find_runtime_row(peer, name, @mutable other) -> true,
+            !candidate -> {
+                |console|::Console::write("runtime-diff error: ");
+                |console|::Console::write(name);
+                |console|::Console::write_line(" MISSING from candidate");
+                false
+            },
+            _ -> {
+                |console|::Console::write("runtime-diff error: candidate-only kernel ");
+                |console|::Console::write(name);
+                match row.passed {
+                    true -> |console|::Console::write_line(" (PASS)"),
+                    false -> |console|::Console::write_line(" (FAIL)")
+                };
+                false
+            }
+        }
+    }
+
+    machine compare_one(brow: @RuntimeRow, name: @[u8], cand: @[u8], buf: @mutable |text|::TextBuf) -> bool
+    reaches |proc_auth|::StandardOutput
+    terminates? {
+        mutable crow: RuntimeRow;
         let found: bool = find_runtime_row(cand, name, @mutable crow);
         |text|::buf_clear(buf);
         |text|::buf_push_bytes(buf, "               ");
@@ -1608,7 +1682,7 @@ terminates? {
                 };
                 |text|::buf_push(buf, 10);
                 |console|::Console::write(@buf.bytes[0..buf.len]);
-                all_ok && chk_ok
+                chk_ok
             }
         }
     }

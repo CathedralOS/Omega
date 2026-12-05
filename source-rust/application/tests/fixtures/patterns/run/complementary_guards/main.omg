@@ -12,7 +12,7 @@ machine read_then_clear(flag: @mutable bool) -> bool {
     prior
 }
 public machine captured(input: bool) -> u32 {
-    let mutable flag: bool = input;
+    mutable flag: bool = input;
     let seen: bool = read_then_clear(@mutable flag);
     match { seen == false -> 3, seen != false -> 7 }
 }

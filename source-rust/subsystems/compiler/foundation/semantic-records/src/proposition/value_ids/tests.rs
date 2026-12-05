@@ -177,3 +177,42 @@ fn proposition_list_frames_do_not_change_exact_node_budgets() {
         }
     }
 }
+
+#[test]
+fn renaming_float_comparison_operands_preserves_canonical_form_and_direction() {
+    use crate::{IeeeFloatComparisonKind as Kind, IeeeFloatFormat};
+
+    let format = IeeeFloatFormat::Binary64;
+    let term = |index| ScalarTerm::value(identifier(index), ScalarType::IeeeFloat(format));
+    let comparison = |kind, left, right| Proposition::ScalarIeeeFloatComparison {
+        kind,
+        format,
+        left: term(left),
+        right: term(right),
+    };
+    for kind in [
+        Kind::Equal,
+        Kind::NotEqual,
+        Kind::LessThan,
+        Kind::LessOrEqual,
+        Kind::NotLessThan,
+        Kind::NotLessOrEqual,
+    ] {
+        let mut proposition = comparison(kind, 1, 2);
+        // A join gives the first operand a later identity than the second.
+        proposition.remap_value_ids(|value| {
+            if value == identifier(1) {
+                identifier(3)
+            } else {
+                value
+            }
+        });
+        let expected = if kind.is_symmetric() {
+            comparison(kind, 2, 3)
+        } else {
+            comparison(kind, 3, 2)
+        };
+        assert_eq!(proposition, expected);
+        proposition.validate().unwrap();
+    }
+}

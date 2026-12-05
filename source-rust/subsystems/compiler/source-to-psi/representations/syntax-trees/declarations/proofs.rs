@@ -12,7 +12,6 @@ pub struct PropositionDefinition {
     pub is_public: bool,
     pub type_parameters: HandleSpan<TypeParameter>,
     pub parameters: HandleSpan<StateParameterHandle>,
-    pub transparent_formula_source_span: Option<source_text::SourceSpan>,
     pub body: PropositionBody,
 }
 
@@ -27,8 +26,6 @@ pub struct PropositionDefinition {
 )]
 pub enum PropositionBody {
     Primitive,
-    Witness { evidence: TypeReferenceHandle },
-    Transparent { proposition: ExpressionHandle },
 }
 
 #[derive(
