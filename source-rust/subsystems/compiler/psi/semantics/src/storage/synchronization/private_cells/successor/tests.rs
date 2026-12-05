@@ -102,7 +102,7 @@ fn cleanup_keeps_the_captured_value_and_the_borrowed_home() {
         prepare(&module, &mut frame, &mut memory),
         Some(Selection::Ready([_]))
     ));
-    frame.arrive().unwrap();
+    frame.arrive(false).unwrap();
     assert_eq!(
         memory.get(frame.bindings.places.get(&owned).unwrap()).tag(),
         Some(before)

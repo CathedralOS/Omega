@@ -441,35 +441,49 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         let mut exit_stores: Option<Vec<(LockResource, Scalar)>> = None;
         let mut exit_mask: Option<MaskState> = None;
         let mut unknown_while_holding: Option<(MachineId, OperationId)> = None;
-        let spin_cycle_failure = if super::super::spin::spin_observation(self.module, machine)
-            .is_none_or(|(_, wait)| wait.can_block_without_inputs())
-            && super::super::spin::has_atomic_dependent_same_arg_cycle(
+        let self_enabling_spin = self
+            .spins
+            .get(self.module, machine.id, self.boundary)
+            .is_some_and(|wait| !wait.can_block_without_inputs());
+        let (spin_cycle_failure, mut cycle_wait_formals) = if self_enabling_spin {
+            (None, Vec::new())
+        } else {
+            match super::super::spin::atomic_dependent_cycle_status(
                 self.module,
                 machine,
                 self.boundary,
             ) {
-            let op_id = machine
-                .operations()
-                .find(|op| matches!(op.kind, OperationKind::AtomicAccess { .. }))
-                .or_else(|| {
-                    machine.operations().find(|op| {
-                        op.declared_invocation().is_some()
-                            || op.kind.callable_invocation().is_some()
-                    })
-                })
-                .or_else(|| machine.operations().next())
-                .map(|op| op.id)
-                .unwrap_or_else(|| OperationId::new(1).expect("non-zero operation id"));
-            Some(PrivateWaitFailure {
-                machine: machine.id,
-                operation: op_id,
-                cause: ProgressFailure::Unproved,
-            })
-        } else {
-            None
+                super::super::spin::AtomicCycleStatus::None => (None, Vec::new()),
+                super::super::spin::AtomicCycleStatus::SharedParameters(params) => (None, params),
+                super::super::spin::AtomicCycleStatus::PrivateOrUnresolved => {
+                    let op_id = machine
+                        .operations()
+                        .find(|op| matches!(op.kind, OperationKind::AtomicAccess { .. }))
+                        .or_else(|| {
+                            machine.operations().find(|op| {
+                                op.declared_invocation().is_some()
+                                    || op.kind.callable_invocation().is_some()
+                            })
+                        })
+                        .or_else(|| machine.operations().next())
+                        .map(|op| op.id)
+                        .unwrap_or_else(|| OperationId::new(1).expect("non-zero operation id"));
+                    (
+                        Some(PrivateWaitFailure {
+                            machine: machine.id,
+                            operation: op_id,
+                            cause: ProgressFailure::Unproved,
+                        }),
+                        Vec::new(),
+                    )
+                }
+            }
         };
+        let own_shared_cycle = !cycle_wait_formals.is_empty();
         let mut unresolved_binding: Option<PrivateWaitFailure> = None;
         let mut spin_state = ObservedSpinState::new();
+        let mut async_locals: Vec<usize> = Vec::new();
+        let mut async_formals: Vec<usize> = Vec::new();
         let mut unknown_call: Option<(MachineId, OperationId)> = None;
         let mut opaque_boundary_call: Option<(MachineId, OperationId)> = None;
         let mut callee_may_diverge = false;
@@ -537,6 +551,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         &mut spin_state,
                         prepared_workers,
                         &mut callee_prepares_workers,
+                        &mut cycle_wait_formals,
+                        &mut async_locals,
+                        &mut async_formals,
                         preceded_by_crash_or_wait,
                     );
                     if may_have_crashed {
@@ -631,6 +648,24 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                 callee_may_diverge |= callee.summary.may_diverge;
                                 machine_may_crash |= callee.summary.may_crash;
                                 callee_prepares_workers |= callee.summary.prepares_workers;
+                                record_async_worker_args(
+                                    &callee.summary.spawns_async_workers_on,
+                                    call.structural_arguments,
+                                    &places,
+                                    &mut async_locals,
+                                    &mut async_formals,
+                                );
+                                propagate_cycle_wait_formals(
+                                    &callee.summary.cycle_wait_formals,
+                                    call.structural_arguments,
+                                    &places,
+                                    machine.id,
+                                    op.id,
+                                    &async_locals,
+                                    &async_formals,
+                                    &mut cycle_wait_formals,
+                                    &mut unresolved_binding,
+                                );
                                 if !callee.prepared_workers.is_empty() {
                                     let caller_args: Vec<Option<LockBinding>> = call
                                         .structural_arguments
@@ -1181,6 +1216,35 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         if callee_body.summary.unknown_while_holding.is_some() {
                             unknown_while_holding.get_or_insert((machine.id, cleanup_op));
                         }
+                        record_async_worker_args(
+                            &callee_body.summary.spawns_async_workers_on,
+                            structural_arguments,
+                            &places,
+                            &mut async_locals,
+                            &mut async_formals,
+                        );
+                        let had_unresolved = unresolved_binding.is_some();
+                        let prev_waits = cycle_wait_formals.len();
+                        propagate_cycle_wait_formals(
+                            &callee_body.summary.cycle_wait_formals,
+                            structural_arguments,
+                            &places,
+                            machine.id,
+                            cleanup_op,
+                            &async_locals,
+                            &async_formals,
+                            &mut cycle_wait_formals,
+                            &mut unresolved_binding,
+                        );
+                        if (!had_unresolved && unresolved_binding.is_some())
+                            || cycle_wait_formals.len() > prev_waits
+                        {
+                            spin_state.record_callee_unresolved(
+                                &callee_body.summary,
+                                structural_arguments,
+                                &places,
+                            );
+                        }
                         callee_prepares_workers |= callee_body.summary.prepares_workers;
                         if !callee_body.prepared_workers.is_empty() {
                             let caller_args: Vec<Option<LockBinding>> = structural_arguments
@@ -1484,7 +1548,13 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             })
             .collect();
         let prepares_workers = !prepared_workers.is_empty() || callee_prepares_workers;
-        let has_unmasked_cycle = spin_cycle_failure.is_some()
+        cycle_wait_formals.retain(|p| !async_formals.contains(p));
+        cycle_wait_formals.sort_unstable();
+        cycle_wait_formals.dedup();
+        async_formals.sort_unstable();
+        async_formals.dedup();
+        let own_cycle_wait = spin_cycle_failure.is_some() || own_shared_cycle;
+        let has_unmasked_cycle = own_cycle_wait
             && crate::control_graph::control_cycle_members(machine)
                 .iter()
                 .flatten()
@@ -1498,11 +1568,11 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             unresolved_binding.get_or_insert(failure);
         }
         let interrupt_wait_subjects = if !spin_state.non_interrupt_unresolved
-            && unresolved_binding.is_some()
-            && (spin_cycle_failure.is_none() || has_unmasked_cycle)
+            && (unresolved_binding.is_some() || !cycle_wait_formals.is_empty())
+            && (!own_cycle_wait || has_unmasked_cycle)
         {
             let mut combined: Option<Vec<LockSubject>> = Some(Vec::new());
-            if spin_cycle_failure.is_some() {
+            if own_cycle_wait {
                 if let Some(obs) = &spin_state.observed_atomics {
                     if obs.is_empty() {
                         combined = None;
@@ -1559,6 +1629,8 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 may_crash: machine_may_crash,
                 observed_atomics: spin_state.observed_atomics,
                 interrupt_wait_subjects,
+                cycle_wait_formals,
+                spawns_async_workers_on: async_formals,
             },
             all_constraints,
             all_protocol_events,
@@ -1589,9 +1661,28 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         spin_state: &mut ObservedSpinState,
         prepared_workers: &mut Vec<PreparedWorker>,
         callee_prepares_workers: &mut bool,
+        cycle_wait_formals: &mut Vec<usize>,
+        async_locals: &mut Vec<usize>,
+        async_formals: &mut Vec<usize>,
         preceded_by_crash_or_wait: bool,
     ) -> (bool, bool) {
         if let TargetMachineCallable::Boundary(slot) = call.callee {
+            for (_, arg_indices) in super::super::async_workers::async_mutating_callback_args(
+                self.module,
+                machine.id,
+                op.id,
+                slot,
+                call.structural_arguments,
+                self.boundary,
+            ) {
+                record_async_worker_args(
+                    &arg_indices,
+                    call.structural_arguments,
+                    places,
+                    async_locals,
+                    async_formals,
+                );
+            }
             // `OwnedActivation::Prepare`: record worker entry and actual structural arguments.
             if let Some(&worker_entry) = self.prepared_by_boundary.get(&slot) {
                 let arguments: Vec<Option<LockBinding>> = call
@@ -1688,6 +1779,35 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     if callee.summary.unknown_while_holding.is_some() {
                         unknown_while_holding.get_or_insert((machine.id, op.id));
                     }
+                    record_async_worker_args(
+                        &callee.summary.spawns_async_workers_on,
+                        call.structural_arguments,
+                        places,
+                        async_locals,
+                        async_formals,
+                    );
+                    let had_unresolved = unresolved_binding.is_some();
+                    let prev_waits = cycle_wait_formals.len();
+                    propagate_cycle_wait_formals(
+                        &callee.summary.cycle_wait_formals,
+                        call.structural_arguments,
+                        places,
+                        machine.id,
+                        op.id,
+                        async_locals,
+                        async_formals,
+                        cycle_wait_formals,
+                        unresolved_binding,
+                    );
+                    if (!had_unresolved && unresolved_binding.is_some())
+                        || cycle_wait_formals.len() > prev_waits
+                    {
+                        spin_state.record_callee_unresolved(
+                            &callee.summary,
+                            call.structural_arguments,
+                            places,
+                        );
+                    }
                     *callee_prepares_workers |= callee.summary.prepares_workers;
                     bind_returned_value(&callee.summary, op, call.structural_arguments, places);
                     if !callee.prepared_workers.is_empty() {
@@ -1753,6 +1873,73 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     return (callee.summary.may_diverge, callee.summary.may_crash);
                 } else {
                     spin_state.mark_unknown_observation();
+                    let is_recursive = self.visiting.get(&(callee_id, *mask)).is_some();
+                    if is_recursive
+                        && held.is_empty()
+                        && let Some(callee_machine) = self.module.machine(callee_id)
+                    {
+                        if callee_machine.contract.termination
+                            == semantic_vocabulary::Termination::Terminates
+                        {
+                            def_stores.clear();
+                            *mask = MaskState::MayUnmasked;
+                            *enables_interrupts = true;
+                            return (false, !callee_machine.contract.crash_routes.is_empty());
+                        }
+                        if !call.structural_arguments.is_empty()
+                            && super::super::spin::atomic_dependent_cycle_status(
+                                self.module,
+                                callee_machine,
+                                self.boundary,
+                            ) != super::super::spin::AtomicCycleStatus::PrivateOrUnresolved
+                        {
+                            let mut shared_formals = Vec::new();
+                            let all_shared_formals = call.structural_arguments.iter().all(|arg| {
+                                let Some(targets) = capture_argument_binding(places, arg)
+                                    .and_then(|b| b.targets_at(&[]))
+                                else {
+                                    return false;
+                                };
+                                let mut any = false;
+                                let ok = targets.resources().iter().all(|res| {
+                                    any = true;
+                                    matches!(res, LockResource::Formal(subj)
+                                    if machine
+                                        .structural_parameters
+                                        .get(subj.parameter)
+                                        .is_some_and(|p| {
+                                            p.access
+                                                == terminal_psi::StructuralAccess::SharedBorrow
+                                        }))
+                                });
+                                if any && ok {
+                                    for res in targets.resources() {
+                                        if let LockResource::Formal(subj) = res
+                                            && !shared_formals.contains(&subj.parameter)
+                                        {
+                                            shared_formals.push(subj.parameter);
+                                        }
+                                    }
+                                    true
+                                } else {
+                                    false
+                                }
+                            });
+                            if all_shared_formals {
+                                for param in shared_formals {
+                                    if !async_formals.contains(&param)
+                                        && !cycle_wait_formals.contains(&param)
+                                    {
+                                        cycle_wait_formals.push(param);
+                                    }
+                                }
+                                def_stores.clear();
+                                *mask = MaskState::MayUnmasked;
+                                *enables_interrupts = true;
+                                return (true, !callee_machine.contract.crash_routes.is_empty());
+                            }
+                        }
+                    }
                     unknown_call.get_or_insert((machine.id, op.id));
                     if !held.is_empty() {
                         unknown_while_holding.get_or_insert((machine.id, op.id));
@@ -1883,6 +2070,35 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 }
                 if summary.unknown_while_holding.is_some() {
                     unknown_while_holding.get_or_insert((machine.id, op.id));
+                }
+                record_async_worker_args(
+                    &summary.spawns_async_workers_on,
+                    call.structural_arguments,
+                    places,
+                    async_locals,
+                    async_formals,
+                );
+                let had_unresolved = unresolved_binding.is_some();
+                let prev_waits = cycle_wait_formals.len();
+                propagate_cycle_wait_formals(
+                    &summary.cycle_wait_formals,
+                    call.structural_arguments,
+                    places,
+                    machine.id,
+                    op.id,
+                    async_locals,
+                    async_formals,
+                    cycle_wait_formals,
+                    unresolved_binding,
+                );
+                if (!had_unresolved && unresolved_binding.is_some())
+                    || cycle_wait_formals.len() > prev_waits
+                {
+                    spin_state.record_callee_unresolved(
+                        &summary,
+                        call.structural_arguments,
+                        places,
+                    );
                 }
                 bind_returned_value(&summary, op, call.structural_arguments, places);
                 return (summary.may_diverge, summary.may_crash);
@@ -2234,5 +2450,99 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             cleanup: guard.cleanup,
             cleanup_stores,
         })
+    }
+}
+
+fn record_async_worker_args(
+    arg_indices: &[usize],
+    actuals: &[StructuralArgument],
+    places: &Facts<PlaceId, LockBinding>,
+    async_locals: &mut Vec<usize>,
+    async_formals: &mut Vec<usize>,
+) {
+    for &idx in arg_indices {
+        let Some(arg) = actuals.get(idx) else {
+            continue;
+        };
+        let Some(binding) = capture_argument_binding(places, arg) else {
+            continue;
+        };
+        if let Some(targets) = binding.targets_at(&[]) {
+            for resource in targets.resources() {
+                match resource {
+                    LockResource::Formal(subj) => {
+                        if !async_formals.contains(&subj.parameter) {
+                            async_formals.push(subj.parameter);
+                        }
+                    }
+                    LockResource::Local { allocation, .. } => {
+                        if !async_locals.contains(allocation) {
+                            async_locals.push(*allocation);
+                        }
+                    }
+                    LockResource::ProviderResult { .. } => {}
+                }
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn propagate_cycle_wait_formals(
+    callee_formals: &[usize],
+    actuals: &[StructuralArgument],
+    places: &Facts<PlaceId, LockBinding>,
+    caller_machine: MachineId,
+    call_op: OperationId,
+    async_locals: &[usize],
+    async_formals: &[usize],
+    caller_formals: &mut Vec<usize>,
+    unresolved_binding: &mut Option<PrivateWaitFailure>,
+) {
+    for &param_idx in callee_formals {
+        let Some(arg) = actuals.get(param_idx) else {
+            unresolved_binding.get_or_insert(PrivateWaitFailure {
+                machine: caller_machine,
+                operation: call_op,
+                cause: ProgressFailure::Unproved,
+            });
+            continue;
+        };
+        let Some(targets) = capture_argument_binding(places, arg).and_then(|b| b.targets_at(&[]))
+        else {
+            unresolved_binding.get_or_insert(PrivateWaitFailure {
+                machine: caller_machine,
+                operation: call_op,
+                cause: ProgressFailure::Unproved,
+            });
+            continue;
+        };
+        let mut unbacked = false;
+        for resource in targets.resources() {
+            match resource {
+                LockResource::Formal(subj) => {
+                    if !async_formals.contains(&subj.parameter)
+                        && !caller_formals.contains(&subj.parameter)
+                    {
+                        caller_formals.push(subj.parameter);
+                    }
+                }
+                LockResource::Local { allocation, .. } => {
+                    if !async_locals.contains(allocation) {
+                        unbacked = true;
+                    }
+                }
+                LockResource::ProviderResult { .. } => {
+                    unbacked = true;
+                }
+            }
+        }
+        if unbacked {
+            unresolved_binding.get_or_insert(PrivateWaitFailure {
+                machine: caller_machine,
+                operation: call_op,
+                cause: ProgressFailure::Unproved,
+            });
+        }
     }
 }

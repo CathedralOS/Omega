@@ -103,6 +103,18 @@ pub(super) fn check_execution_order(
         if let Some(failure) = body.summary.unresolved_binding {
             return Some(failure);
         }
+        if !open_interface && !body.summary.cycle_wait_formals.is_empty() {
+            let op = module
+                .machine(entry)
+                .and_then(|m| m.operations().next())
+                .map(|o| o.id)
+                .unwrap_or_else(|| OperationId::new(1).expect("non-zero operation id"));
+            return Some(PrivateWaitFailure {
+                machine: entry,
+                operation: op,
+                cause: ProgressFailure::Unproved,
+            });
+        }
         if let Some((machine, operation)) = body.summary.unknown_while_holding {
             return Some(PrivateWaitFailure {
                 machine,
@@ -242,6 +254,18 @@ fn check_concurrent_workers_with_analyzer<
         };
         if let Some(failure) = worker.summary.unresolved_binding {
             return Some(failure);
+        }
+        if !worker.summary.cycle_wait_formals.is_empty() {
+            let op = module
+                .machine(prepared.entry_machine)
+                .and_then(|m| m.operations().next())
+                .map(|o| o.id)
+                .unwrap_or_else(|| OperationId::new(1).expect("non-zero operation id"));
+            return Some(PrivateWaitFailure {
+                machine: prepared.entry_machine,
+                operation: op,
+                cause: ProgressFailure::Unproved,
+            });
         }
         if let Some(self_loop) = worker.all_constraints.iter().find(|e| e.before == e.after) {
             return Some(PrivateWaitFailure {
@@ -702,7 +726,21 @@ fn check_installed_interrupts_with_analyzer<
                     cause: ProgressFailure::Unproved,
                 });
             };
-            if let Some(failure) = work.summary.unresolved_binding {
+            let cycle_failure = work.summary.unresolved_binding.or_else(|| {
+                (!work.summary.cycle_wait_formals.is_empty()).then(|| {
+                    let op = module
+                        .machine(work_id)
+                        .and_then(|m| m.operations().next())
+                        .map(|o| o.id)
+                        .unwrap_or_else(|| OperationId::new(1).expect("non-zero operation id"));
+                    PrivateWaitFailure {
+                        machine: work_id,
+                        operation: op,
+                        cause: ProgressFailure::Unproved,
+                    }
+                })
+            });
+            if let Some(failure) = cycle_failure {
                 let enabled_by_handler = is_interrupt_work
                     && !any_unsummarized_handler
                     && work.summary.enables_interrupts
@@ -740,6 +778,7 @@ fn check_installed_interrupts_with_analyzer<
                     return Some(failure);
                 }
                 work.summary.unresolved_binding = None;
+                work.summary.cycle_wait_formals.clear();
             }
             // Check local/formal self-reacquisition (`A < A`) inside interrupt
             // work or workers prepared inside it.
@@ -1287,9 +1326,9 @@ fn collect_interrupt_preemption_edges(
                                   while_value: SpinCondition| {
             events.iter().any(|ev| match ev {
                 ProtocolEvent::WriteSignal { subject, value, .. } => {
-                    subject == lock && while_value.matches(*value) == Some(true)
+                    subject.conflicts_with(lock) && while_value.matches(*value) == Some(true)
                 }
-                ProtocolEvent::MayResetSignal { subject } => subject == lock,
+                ProtocolEvent::MayResetSignal { subject } => subject.conflicts_with(lock),
                 _ => false,
             })
         };

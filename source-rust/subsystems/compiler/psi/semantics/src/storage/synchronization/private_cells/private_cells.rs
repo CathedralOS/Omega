@@ -20,10 +20,11 @@ mod storage;
 mod successor;
 mod wait;
 
-use super::progress::{PrivateWaitFailure, ProgressFailure, ProgressScope};
+use super::progress::{PrivateWaitFailure, ProgressFailure, ProgressScope, ScalarFact};
 use super::selected::{SelectedCall, Summaries};
 use super::spin::{
-    has_atomic_dependent_same_arg_cycle, may_any_machine_spin, may_spin, spin_observation,
+    AtomicCycleStatus, atomic_dependent_cycle_status, may_any_machine_spin, may_spin,
+    spin_observation,
 };
 use activation::{Bindings, Destination, Frame, ScalarArguments};
 use control::{Execution, Frontier};
@@ -172,6 +173,7 @@ pub fn private_wait_failure<'a>(
     let mut bailed_out = false;
     let mut bailed_spin_site = None;
     let record_unmodeled_spin = |stack: &[Rc<Frame<'_>>],
+                                 async_shared: &[usize],
                                  site: &mut Option<(
         semantic_vocabulary::MachineId,
         semantic_vocabulary::OperationId,
@@ -180,18 +182,40 @@ pub fn private_wait_failure<'a>(
             return;
         }
         for frame in stack.iter().rev() {
-            if may_spin(module, frame.machine)
-                && spin_observation(module, frame.machine).is_none()
-                && has_atomic_dependent_same_arg_cycle(module, frame.machine, &boundary)
-                && let Some(op) = frame
-                    .block
-                    .operations
-                    .get(frame.position)
-                    .or_else(|| frame.block.operations.first())
-                    .or_else(|| frame.machine.operations().next())
+            if may_spin(module, frame.machine) && spin_observation(module, frame.machine).is_none()
             {
-                *site = Some((frame.machine.id, op.id));
-                break;
+                let unproved_spin =
+                    match atomic_dependent_cycle_status(module, frame.machine, &boundary) {
+                        AtomicCycleStatus::None => false,
+                        AtomicCycleStatus::PrivateOrUnresolved => true,
+                        AtomicCycleStatus::SharedParameters(params) => !params.iter().all(|&idx| {
+                            frame
+                                .machine
+                                .structural_parameters
+                                .get(idx)
+                                .is_some_and(|formal| {
+                                    frame.async_shared_places.contains(&formal.place)
+                                        || frame.bindings.places.get(&formal.place).is_some_and(
+                                            |loc| {
+                                                loc.is_async_shared(async_shared)
+                                                    || (scope == ProgressScope::OpenInterface
+                                                        && loc.includes_shared())
+                                            },
+                                        )
+                                })
+                        }),
+                    };
+                if unproved_spin
+                    && let Some(op) = frame
+                        .block
+                        .operations
+                        .get(frame.position)
+                        .or_else(|| frame.block.operations.first())
+                        .or_else(|| frame.machine.operations().next())
+                {
+                    *site = Some((frame.machine.id, op.id));
+                    break;
+                }
             }
         }
     };
@@ -209,18 +233,20 @@ pub fn private_wait_failure<'a>(
         ) {
             Some(Advance::Continue) => {
                 let stack = path.stack.clone();
+                let async_shared = path.memory.async_shared_allocations.clone();
                 if !paths.queue(path) {
                     serial = false;
                     bailed_out = true;
-                    record_unmodeled_spin(&stack, &mut bailed_spin_site);
+                    record_unmodeled_spin(&stack, &async_shared, &mut bailed_spin_site);
                 }
             }
             Some(Advance::Fork(arms)) => path.fork(&arms, |arm| {
                 let stack = arm.stack.clone();
+                let async_shared = arm.memory.async_shared_allocations.clone();
                 if !paths.queue(arm) {
                     serial = false;
                     bailed_out = true;
-                    record_unmodeled_spin(&stack, &mut bailed_spin_site);
+                    record_unmodeled_spin(&stack, &async_shared, &mut bailed_spin_site);
                 }
             }),
             Some(Advance::Blocked(failure)) if failure.cause == ProgressFailure::Deadlock => {
@@ -234,7 +260,11 @@ pub fn private_wait_failure<'a>(
                 if !path.stack.is_empty() {
                     serial = false;
                     bailed_out = true;
-                    record_unmodeled_spin(&path.stack, &mut bailed_spin_site);
+                    record_unmodeled_spin(
+                        &path.stack,
+                        &path.memory.async_shared_allocations,
+                        &mut bailed_spin_site,
+                    );
                 }
                 if path.stack.is_empty() {
                     continue;
@@ -247,6 +277,8 @@ pub fn private_wait_failure<'a>(
                     &mut summaries,
                     imported_obligations,
                     paused.is_some(),
+                    &path.memory.async_shared_allocations,
+                    scope,
                 ) {
                     unproved.get_or_insert(failure);
                 }
@@ -300,6 +332,157 @@ fn entry_wait(
         requirements,
         scope,
     )
+}
+
+fn machine_reaches_async_registrar(
+    module: &TerminalModule,
+    entry: semantic_vocabulary::MachineId,
+    boundary: &impl Fn(BoundaryMachineId) -> Option<SelectedCall>,
+) -> bool {
+    if module.interfaces.callback_applications.is_empty() {
+        return false;
+    }
+    let mut visited = super::facts::Facts::<semantic_vocabulary::MachineId, ()>::default();
+    let mut stack = vec![entry];
+    while let Some(id) = stack.pop() {
+        if visited.insert(id, ()).is_some() {
+            continue;
+        }
+        if module
+            .interfaces
+            .callback_applications
+            .iter()
+            .any(|app| app.registrar_machine == id)
+        {
+            return true;
+        }
+        let Some(machine) = module.machine(id) else {
+            continue;
+        };
+        for block in &machine.blocks {
+            for op in &block.operations {
+                if let Some(call) = op.declared_invocation()
+                    && let Some(SelectedCall::Local(callee)) =
+                        SelectedCall::resolve(call.callee, boundary)
+                    && visited.get(&callee).is_none()
+                {
+                    stack.push(callee);
+                }
+            }
+            if let Some((_, call)) = block.terminator.declared_invocation()
+                && let Some(SelectedCall::Local(callee)) =
+                    SelectedCall::resolve(call.callee, boundary)
+                && visited.get(&callee).is_none()
+            {
+                stack.push(callee);
+            }
+        }
+    }
+    false
+}
+
+/// Returns the entry structural parameter indices of `entry` that are
+/// definitely shared with an asynchronous mutating callback boundary along
+/// every normal or opaque exit path from `entry`.
+pub(super) fn definite_async_callback_params(
+    module: &TerminalModule,
+    entry: semantic_vocabulary::MachineId,
+    boundary: &impl Fn(BoundaryMachineId) -> Option<SelectedCall>,
+    summaries: &mut Summaries,
+    scope: ProgressScope,
+) -> Vec<usize> {
+    const MAX_STEPS: usize = 512;
+    if scope != ProgressScope::Executable
+        || !machine_reaches_async_registrar(module, entry, boundary)
+    {
+        return Vec::new();
+    }
+    let Some(callee) = module.machine(entry) else {
+        return Vec::new();
+    };
+    if callee.structural_parameters.is_empty() {
+        return Vec::new();
+    }
+    let mut root_bindings = Bindings::entry(module, callee);
+    if crate::inhabitation::predicates_are_false_with(&callee.requires, |value| {
+        root_bindings.fact(&value)?.known_integer()
+    }) {
+        return Vec::new();
+    }
+    let mut memory = Storage::default();
+    let mut param_locs = Vec::with_capacity(callee.structural_parameters.len());
+    for parameter in &callee.structural_parameters {
+        let home = memory.allocate(storage::Stored::INCOMING);
+        param_locs.push(home.clone());
+        root_bindings.places.insert(parameter.place, home);
+    }
+    let Some(entry_frame) = Frame::enter(callee, root_bindings, Destination::Unit) else {
+        return Vec::new();
+    };
+    let computed = computed::Invocations::new(entry);
+    let mut paths = Frontier::default();
+    paths.queue(Execution {
+        stack: vec![Rc::new(entry_frame)],
+        memory,
+        coverage: Default::default(),
+    });
+    let mut common: Option<Vec<usize>> = None;
+    let mut serial = true;
+    let mut steps = 0;
+    while let Some(mut path) = paths.next() {
+        steps += 1;
+        if steps > MAX_STEPS {
+            return Vec::new();
+        }
+        match advance(
+            module,
+            boundary,
+            summaries,
+            &computed,
+            &mut path,
+            &mut serial,
+            &callee.requires,
+            scope,
+            false,
+        ) {
+            Some(Advance::Continue) => {
+                if !paths.queue(path) {
+                    return Vec::new();
+                }
+            }
+            Some(Advance::Fork(arms)) => {
+                let mut overflow = false;
+                path.fork(&arms, |arm| {
+                    if !paths.queue(arm) {
+                        overflow = true;
+                    }
+                });
+                if overflow {
+                    return Vec::new();
+                }
+            }
+            Some(Advance::Terminated) => {}
+            Some(Advance::Blocked(_)) => return Vec::new(),
+            Some(Advance::OpaqueReturn) | None => {
+                let shared = path.memory.async_shared_allocations.as_ref();
+                match &mut common {
+                    None => common = Some(shared.clone()),
+                    Some(existing) => existing.retain(|id| shared.contains(id)),
+                }
+                if common.as_ref().is_some_and(Vec::is_empty) {
+                    return Vec::new();
+                }
+            }
+        }
+    }
+    let Some(common) = common else {
+        return Vec::new();
+    };
+    param_locs
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, loc)| loc.is_async_shared(&common).then_some(idx))
+        .collect()
 }
 
 enum Advance {
@@ -436,7 +619,12 @@ fn advance<'m>(
                         )?;
                         let return_to = Destination::of(op);
                         let child = Frame::enter(callee, args, return_to)?;
-                        if stack.iter().any(|active| active.machine.id == id) {
+                        let allow_bounded_recursion = callee.contract.termination
+                            == semantic_vocabulary::Termination::Terminates
+                            && stack.len() < 256;
+                        if !allow_bounded_recursion
+                            && stack.iter().any(|active| active.machine.id == id)
+                        {
                             return None;
                         }
                         Rc::make_mut(stack.last_mut()?).position += 1;
@@ -487,6 +675,23 @@ fn advance<'m>(
                     let terminal_psi::TargetMachineCallable::Boundary(slot) = call.callee else {
                         return None;
                     };
+                    for (_, arg_indices) in super::async_workers::async_mutating_callback_args(
+                        module,
+                        frame.machine.id,
+                        op.id,
+                        slot,
+                        call.structural_arguments,
+                        boundary,
+                    ) {
+                        for idx in arg_indices {
+                            if let Some(arg) = call.structural_arguments.get(idx)
+                                && let Some(loc) =
+                                    memory.locate(&frame.bindings, arg.place, &arg.path)
+                            {
+                                memory.mark_async_shared(&loc);
+                            }
+                        }
+                    }
                     let row = module.boundary_machine(slot)?;
                     if row.completion != semantic_vocabulary::BoundaryCompletion::NormalReturn {
                         return Some(Advance::Terminated);
@@ -517,7 +722,8 @@ fn advance<'m>(
                             // The provider may have reached storage through another service.
                             // Only newly established storage can prove a wait after it returns.
                             for active in stack.iter_mut() {
-                                Rc::make_mut(active).forget_storage();
+                                Rc::make_mut(active)
+                                    .forget_storage(&memory.async_shared_allocations);
                             }
                             memory.forget_storage();
                             path.coverage = control::Coverage::Partial;
@@ -574,7 +780,11 @@ fn advance<'m>(
                 call.structural_arguments,
             )?;
             let child = Frame::enter(callee, arguments, Destination::NoReturn)?;
-            if stack.iter().any(|active| active.machine.id == callee.id) {
+            let allow_bounded_recursion = callee.contract.termination
+                == semantic_vocabulary::Termination::Terminates
+                && stack.len() < 256;
+            if !allow_bounded_recursion && stack.iter().any(|active| active.machine.id == callee.id)
+            {
                 return None;
             }
             // This terminator has no normal continuation in the caller.
@@ -618,7 +828,7 @@ fn advance<'m>(
             continue;
         }
         if frame.arrival.is_some() {
-            frame.arrive()?;
+            frame.arrive(certain)?;
             return Some(Advance::Continue);
         }
         let frame = stack.pop()?;
@@ -652,11 +862,56 @@ fn advance<'m>(
                 }
                 (Destination::Unit, Terminator::ReturnUnit { .. }) => {}
                 (Destination::Scalar(dest), Terminator::Return { value, .. }) => {
-                    if let Some(value) = frame.bindings.values.get(value) {
-                        Rc::make_mut(caller)
-                            .bindings
-                            .values
-                            .insert(dest, value.clone());
+                    let mut bound_value = frame.bindings.values.get(value).cloned();
+                    if let Some((ty, min, max)) = ensured_unsigned_bounds(frame.machine)
+                        && min <= max
+                    {
+                        let refined = match bound_value {
+                            Some(storage::Stored::Scalar(ScalarFact::BoundedUnsigned {
+                                occurrence,
+                                scalar_type,
+                                min: prev_min,
+                                max: prev_max,
+                            })) if scalar_type == ty => {
+                                let lo = prev_min.max(min);
+                                let hi = prev_max.min(max);
+                                (lo <= hi).then_some(storage::Stored::Scalar(
+                                    ScalarFact::BoundedUnsigned {
+                                        occurrence,
+                                        scalar_type,
+                                        min: lo,
+                                        max: hi,
+                                    },
+                                ))
+                            }
+                            Some(storage::Stored::Scalar(ScalarFact::Observation {
+                                occurrence,
+                                scalar_type,
+                                ..
+                            })) if scalar_type == ty => {
+                                Some(storage::Stored::Scalar(ScalarFact::BoundedUnsigned {
+                                    occurrence,
+                                    scalar_type: ty,
+                                    min,
+                                    max,
+                                }))
+                            }
+                            None | Some(storage::Stored::Unknown) => {
+                                Some(storage::Stored::Scalar(ScalarFact::BoundedUnsigned {
+                                    occurrence: memory.fresh_identity(),
+                                    scalar_type: ty,
+                                    min,
+                                    max,
+                                }))
+                            }
+                            _ => None,
+                        };
+                        if let Some(refined) = refined {
+                            bound_value = Some(refined);
+                        }
+                    }
+                    if let Some(value) = bound_value {
+                        Rc::make_mut(caller).bindings.values.insert(dest, value);
                     }
                 }
                 (Destination::Structural(dest), Terminator::ReturnStructural { source, .. }) => {
@@ -670,4 +925,73 @@ fn advance<'m>(
         }
     }
     None
+}
+
+fn ensured_unsigned_bounds(
+    machine: &terminal_psi::TerminalMachine,
+) -> Option<(semantic_vocabulary::ScalarType, u64, u64)> {
+    let result_decl = machine.result.scalar()?;
+    let semantic_vocabulary::ScalarType::Integer(int_ty) = result_decl.scalar_type else {
+        return None;
+    };
+    if int_ty.sign() != semantic_vocabulary::IntegerSign::Unsigned || int_ty.bits() != Some(64) {
+        return None;
+    }
+    let mut min: u64 = 0;
+    let mut max: u64 = u64::MAX;
+    let mut pending: Vec<&semantic_vocabulary::Proposition> =
+        machine.ensures.iter().map(|c| &c.proposition).collect();
+    let is_result = |term: &semantic_vocabulary::ScalarTerm| matches!(term, semantic_vocabulary::ScalarTerm::Value { id, .. } if *id == result_decl.id);
+    let known_u64 = |term: &semantic_vocabulary::ScalarTerm| -> Option<u64> {
+        let (_, semantic_vocabulary::IntegerValue::Unsigned(v)) =
+            crate::inhabitation::known_scalar_value_with(term, |_| None)?
+        else {
+            return None;
+        };
+        u64::try_from(v).ok()
+    };
+    while let Some(prop) = pending.pop() {
+        match prop {
+            semantic_vocabulary::Proposition::Conjunction(clauses) => pending.extend(clauses),
+            semantic_vocabulary::Proposition::Equal(a, b) => {
+                if is_result(a)
+                    && let Some(v) = known_u64(b)
+                {
+                    min = min.max(v);
+                    max = max.min(v);
+                } else if is_result(b)
+                    && let Some(v) = known_u64(a)
+                {
+                    min = min.max(v);
+                    max = max.min(v);
+                }
+            }
+            semantic_vocabulary::Proposition::LessThan(a, b) => {
+                if is_result(a)
+                    && let Some(v) = known_u64(b)
+                    && let Some(upper) = v.checked_sub(1)
+                {
+                    max = max.min(upper);
+                } else if is_result(b)
+                    && let Some(v) = known_u64(a)
+                    && let Some(lower) = v.checked_add(1)
+                {
+                    min = min.max(lower);
+                }
+            }
+            semantic_vocabulary::Proposition::LessOrEqual(a, b) => {
+                if is_result(a)
+                    && let Some(v) = known_u64(b)
+                {
+                    max = max.min(v);
+                } else if is_result(b)
+                    && let Some(v) = known_u64(a)
+                {
+                    min = min.max(v);
+                }
+            }
+            _ => {}
+        }
+    }
+    (min > 0 || max < u64::MAX).then_some((result_decl.scalar_type, min, max))
 }

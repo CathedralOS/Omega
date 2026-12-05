@@ -74,6 +74,11 @@ impl LockSubject {
             path,
         })
     }
+
+    pub(super) fn conflicts_with(&self, other: &Self) -> bool {
+        self.parameter == other.parameter
+            && crate::structural_paths_may_overlap(&self.path, &other.path)
+    }
 }
 
 /// Resolved lock identity within a machine body or concurrent composition.
@@ -143,22 +148,58 @@ impl LockResource {
             })
     }
 
+    pub(super) fn has_wildcard(&self) -> bool {
+        let path = match self {
+            Self::Formal(subject) => &subject.path,
+            Self::Local { path, .. } | Self::ProviderResult { path, .. } => path,
+        };
+        path.iter()
+            .any(|seg| matches!(seg, StructuralPathSegment::AllElements))
+    }
+
+    pub(super) fn conflicts_with(&self, other: &Self) -> bool {
+        if self == other || self.alias_needs_provider(other) {
+            return true;
+        }
+        match (self, other) {
+            (Self::Formal(left), Self::Formal(right)) => left.conflicts_with(right),
+            (
+                Self::Local {
+                    allocation: a,
+                    path: left,
+                },
+                Self::Local {
+                    allocation: b,
+                    path: right,
+                },
+            ) => a == b && crate::structural_paths_may_overlap(left, right),
+            _ => false,
+        }
+    }
+
     pub(super) fn extended(&self, suffix: &[StructuralPathSegment]) -> Option<Self> {
-        if !suffix.iter().all(|seg| {
-            matches!(
-                seg,
+        let mut normalized = Vec::with_capacity(suffix.len());
+        for seg in suffix {
+            match seg {
                 StructuralPathSegment::Field(_)
-                    | StructuralPathSegment::FixedIndex(_)
-                    | StructuralPathSegment::Referent
-            )
-        }) {
-            return None;
+                | StructuralPathSegment::FixedIndex(_)
+                | StructuralPathSegment::Referent => normalized.push(seg.clone()),
+                StructuralPathSegment::RuntimeIndex { .. }
+                | StructuralPathSegment::FixedRange { .. }
+                | StructuralPathSegment::AllElements => {
+                    normalized.push(StructuralPathSegment::AllElements);
+                }
+                StructuralPathSegment::Case(_)
+                | StructuralPathSegment::RepresentationView { .. } => {
+                    return None;
+                }
+            }
         }
         let mut extended = self.clone();
         match &mut extended {
-            Self::Formal(subject) => subject.path.extend_from_slice(suffix),
+            Self::Formal(subject) => subject.path.extend(normalized),
             Self::Local { path, .. } | Self::ProviderResult { path, .. } => {
-                path.extend_from_slice(suffix);
+                path.extend(normalized);
             }
         }
         Some(extended)
@@ -226,7 +267,7 @@ impl LockTargets {
 
     pub(super) fn exact(&self) -> Option<&LockResource> {
         match self.resources() {
-            [lock] => Some(lock),
+            [lock] if !lock.has_wildcard() => Some(lock),
             _ => None,
         }
     }
@@ -514,6 +555,12 @@ pub struct LockOrderSummary {
     /// unmasks interrupts, carries those subjects so `StaticInterruptWork` can
     /// prove an installed interrupt handler writes every one of them.
     pub(in crate::storage::synchronization) interrupt_wait_subjects: Option<Vec<LockSubject>>,
+    /// Formal structural parameter indices on which this machine (or a callee)
+    /// enters an unmodeled atomic-dependent cycle awaiting an external writer.
+    pub(in crate::storage::synchronization) cycle_wait_formals: Vec<usize>,
+    /// Formal structural parameter indices shared with an asynchronous native
+    /// callback whose body atomically writes/RMWs them.
+    pub(in crate::storage::synchronization) spawns_async_workers_on: Vec<usize>,
 }
 
 impl LockOrderSummary {
@@ -541,6 +588,7 @@ impl LockOrderSummary {
             || self.prepares_workers
             || self.nonformal_wait.is_some()
             || self.opaque_boundary_call.is_some()
+            || !self.cycle_wait_formals.is_empty()
     }
 
     pub(in crate::storage::synchronization) fn map_subjects(
@@ -618,6 +666,27 @@ impl LockOrderSummary {
             subjects.sort();
             subjects.dedup();
         }
+        for param in &mut self.cycle_wait_formals {
+            let mut subject = LockSubject {
+                parameter: *param,
+                path: Vec::new(),
+            };
+            map_one(&mut subject)?;
+            *param = subject.parameter;
+        }
+        self.cycle_wait_formals.sort_unstable();
+        self.cycle_wait_formals.dedup();
+        let mut mapped_spawns = Vec::new();
+        for &param in &self.spawns_async_workers_on {
+            let mut subject = LockSubject {
+                parameter: param,
+                path: Vec::new(),
+            };
+            if map_one(&mut subject).is_some() && !mapped_spawns.contains(&subject.parameter) {
+                mapped_spawns.push(subject.parameter);
+            }
+        }
+        self.spawns_async_workers_on = mapped_spawns;
         Some(())
     }
 }

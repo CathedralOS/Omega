@@ -323,7 +323,7 @@ fn effects_on_path(
             effects.compact_stores();
             return Some(effects);
         }
-        frame.arrive()?;
+        frame.arrive(false)?;
     }
 }
 

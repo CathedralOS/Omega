@@ -24,7 +24,7 @@ pub(super) fn resolve_resource(
 }
 
 impl LockBinding {
-    fn targets_at(&self, path: &[StructuralPathSegment]) -> Option<LockTargets> {
+    pub(super) fn targets_at(&self, path: &[StructuralPathSegment]) -> Option<LockTargets> {
         match self {
             Self::Resource(base) => base.extended(path),
             Self::Reference(target) => target.extended(
