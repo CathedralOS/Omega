@@ -737,6 +737,7 @@ pub(in crate::names) fn assign_call_static_argument_symbol(
     symbols: &SymbolTable,
     machine: &MachineScope<'_>,
     subjects: SymbolHandle,
+    expressions: &mut crate::source_resolved::expression::ExpressionTable,
     child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
     target_symbol: SymbolHandle,
     position: usize,
@@ -748,6 +749,14 @@ pub(in crate::names) fn assign_call_static_argument_symbol(
     } else {
         machine.binder_roles.role(symbols, target_symbol, position)
     };
+    if role == BinderRole::Value
+        && assign_projected_value_symbol(symbols, machine, subjects, argument)
+        && let Some(field) = argument.evidence_projection.take()
+    {
+        let value = projected_field_expression(symbols, machine, subjects, expressions, field);
+        argument.type_reference = child_type_references.insert(value);
+        return;
+    }
     if role != BinderRole::Declaration {
         assign_role_argument_symbol(
             symbols,
@@ -772,6 +781,63 @@ pub(in crate::names) fn assign_call_static_argument_symbol(
     }
 }
 
+/// Once a value binder selects a caller's record, resolve its field as an
+/// ordinary member read so typing and specialization retain the whole operand.
+fn projected_field_expression(
+    symbols: &SymbolTable,
+    machine: &MachineScope<'_>,
+    subjects: SymbolHandle,
+    expressions: &mut crate::source_resolved::expression::ExpressionTable,
+    field: crate::source_resolved::expression::EvidenceProjection,
+) -> crate::source_resolved::types::TypeReference {
+    use crate::source_resolved::expression::{
+        ExpressionNode, TableMemberExpression, TableNamePath,
+    };
+    use crate::source_resolved::types::{ConstExpressionTypeReference, TypeReference};
+    let start = field.term.source_span();
+    let end = field.member.source_span();
+    let mut members = arena::HandleSpan::empty();
+    expressions.push_name_path_member(&mut members, field.term);
+    let member_symbols = expressions.reserve_name_path_member_symbols(1);
+    expressions.set_name_path_member_symbol_at_offset(member_symbols, 0, field.term_symbol);
+    let receiver = expressions.insert(ExpressionNode::Name(TableNamePath::new(
+        members,
+        member_symbols,
+        field.term_symbol,
+        field.term_symbol,
+    )));
+    expressions.set_source_span(receiver, start);
+    let value = expressions.insert(ExpressionNode::Member(TableMemberExpression {
+        receiver,
+        member_symbol: SymbolHandle::invalid(),
+        qualifier: None,
+        qualifier_symbol: SymbolHandle::invalid(),
+        member: field.member.clone(),
+        position: None,
+        case_variant: None,
+    }));
+    expressions.set_source_span(
+        value,
+        source_text::SourceSpan::new(
+            start.source_id,
+            source_text::Span::new(start.span.start, end.span.end),
+        ),
+    );
+    crate::names::expressions::assign_member_symbol(
+        symbols,
+        machine,
+        subjects,
+        expressions,
+        receiver,
+        &field.member,
+        value,
+    );
+    TypeReference::ConstExpression(ConstExpressionTypeReference {
+        lexical_owner: machine.symbol,
+        ..ConstExpressionTypeReference::new(value)
+    })
+}
+
 /*
     `term.member` names a value of the call's own body before any
     constant of that name, as an ordinary value would: a local already in
@@ -783,9 +849,9 @@ fn assign_projected_value_symbol(
     machine: &MachineScope<'_>,
     subjects: SymbolHandle,
     argument: &mut StaticMachineArgument,
-) {
+) -> bool {
     let Some(projection) = &mut argument.evidence_projection else {
-        return;
+        return false;
     };
     let name = projection.term.as_str();
     let value = machine
@@ -810,6 +876,7 @@ fn assign_projected_value_symbol(
     if value.is_valid() {
         projection.term_symbol = value;
     }
+    value.is_valid()
 }
 
 /*
@@ -875,6 +942,7 @@ pub(in crate::names) fn assign_call_machine_argument_symbols(
     symbols: &SymbolTable,
     machine: &crate::names::scopes::MachineScope<'_>,
     state_symbol: SymbolHandle,
+    expressions: &mut crate::source_resolved::expression::ExpressionTable,
     child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
     target: &crate::source_resolved::name::DiagnosticName,
     target_symbol: SymbolHandle,
@@ -952,6 +1020,7 @@ pub(in crate::names) fn assign_call_machine_argument_symbols(
                 symbols,
                 machine,
                 state_symbol,
+                expressions,
                 child_type_references,
                 target_symbol,
                 index,

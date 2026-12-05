@@ -587,16 +587,21 @@ fn assign_contract_call_symbols(
                 if let Some(binder) = callback_relation {
                     call.callback_result_relation = binder;
                 }
-                for (position, argument) in call.machine_arguments.iter_mut().enumerate() {
+                let mut arguments = std::mem::take(&mut call.machine_arguments);
+                for (position, argument) in arguments.iter_mut().enumerate() {
                     crate::names::targets::assign_call_static_argument_symbol(
                         symbols,
                         machine,
                         state_symbol,
+                        expression_table,
                         child_type_references,
                         target_symbol,
                         position,
                         argument,
                     );
+                }
+                if let ExpressionNode::Call(call) = expression_table.expression_mut(expression) {
+                    call.machine_arguments = arguments;
                 }
             }
             crate::names::expressions::retain_unresolved_call(

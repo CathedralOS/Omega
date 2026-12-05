@@ -44,6 +44,11 @@ arguments, bound through one operand shape:
   EqualImpliesIdentity<T>` with `T` given `Coin`—or an in-scope
   implementation parameter).
 
+A runtime value binder becomes an ordinary leading parameter of the specialized
+machine. Calls that supply the same runtime type share that machine. Each call
+passes its own value expression, including a field read, so the checker sees
+the actual argument when it checks the machine's entry contract.
+
 In a machine generated for an implementation, every call through the parameter
 (in the body or a clause) targets the machine selected for that requirement and
 records `StaticRequirementDispatch`, which structural elaboration reads

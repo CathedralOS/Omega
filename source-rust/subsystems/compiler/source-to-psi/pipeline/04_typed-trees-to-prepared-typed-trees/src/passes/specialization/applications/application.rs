@@ -282,19 +282,10 @@ pub(super) fn serve(
             if program.machines().len() != before_machines {
                 index.mark_closed_requirements_dirty();
             }
-            let runtime_subjects = program
-                .expression_table
-                .static_machine_application_bindings(applied.application)
-                .iter()
-                .filter_map(|binding| match binding.value {
-                    StaticMachineBindingValue::RuntimeValue { subject, .. } => Some(subject),
-                    _ => None,
-                })
-                .collect::<Vec<_>>();
             site.enter_with_runtime_arguments(
                 program,
                 if names_state { state } else { machine },
-                &runtime_subjects,
+                applied.application,
             );
         }
         None => {
@@ -407,8 +398,7 @@ pub(super) fn specialize_application_with_mode(
             )
         {
             return Err(Stop::Rejected(format!(
-                "runtime value `{}` cannot be bound to `{}` in a static-only application",
-                program.symbols.name(argument.symbol),
+                "runtime value cannot be bound to `{}` in a static-only application",
                 program.symbols.name(parameter.symbol),
             )));
         }
@@ -879,15 +869,8 @@ fn enter_generated(
         site.enter(program, applied.target);
         return Ok(());
     }
-    let runtime_subjects = operands
-        .iter()
-        .filter_map(|operand| match operand.value {
-            StaticMachineBindingValue::RuntimeValue { subject, .. } => Some(subject),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
     bind(program, applied.application, &operands)?;
-    site.enter_with_runtime_arguments(program, applied.target, &runtime_subjects);
+    site.enter_with_runtime_arguments(program, applied.target, applied.application);
     Ok(())
 }
 

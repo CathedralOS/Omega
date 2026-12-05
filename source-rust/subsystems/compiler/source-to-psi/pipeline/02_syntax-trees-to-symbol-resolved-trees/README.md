@@ -24,6 +24,11 @@ Each dependent arrow binds a local symbol scoped to its codomain. Mathematical a
 | Where does a constant initializer go? | [Constants](src/constants/constants.rs) tracks initializers, dependencies and substitution across phases. |
 | How does a build-generated file see existing declarations? | [Generated source](src/generated_source.rs) extends the retained base and maps new selections onto existing declaration identities. |
 
+For a call such as `read_at::<held.count>(items)`, the receiving binder
+determines how to resolve the selection. A value binder reads the field of the
+caller's local or parameter. Typing receives the member expression with its
+resolved receiver. [Call arguments](src/names/declarations/targets/calls.rs)
+
 When a product names an imported proof declaration, the resolver traces its
 parameter types and definition to find the machine bodies typing needs—a stored
 condition may be the only reference to one of them. For a quotient, it also

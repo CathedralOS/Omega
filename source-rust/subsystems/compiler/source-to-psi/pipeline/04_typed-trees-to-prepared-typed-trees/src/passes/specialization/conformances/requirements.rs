@@ -454,16 +454,7 @@ pub(super) fn apply_requirement(
         )?
     };
     if let Some(closed) = selected {
-        let runtime_subjects = program
-            .expression_table
-            .static_machine_application_bindings(applied.application)
-            .iter()
-            .filter_map(|binding| match binding.value {
-                StaticMachineBindingValue::RuntimeValue { subject, .. } => Some(subject),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        site.enter_with_runtime_arguments(program, closed, &runtime_subjects);
+        site.enter_with_runtime_arguments(program, closed, applied.application);
     }
     Ok(())
 }
