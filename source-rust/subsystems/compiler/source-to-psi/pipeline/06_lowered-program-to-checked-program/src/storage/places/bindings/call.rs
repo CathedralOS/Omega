@@ -176,13 +176,13 @@ impl<'a> AtCall<'_, 'a> {
     /// the same cell. The storage checker supplies the value that reaches it.
     pub(crate) fn freeze_erased_terms(
         &mut self,
-        terms: &mut [(ValueId, ScalarTerm)],
+        terms: &mut Vec<(ValueId, ScalarTerm)>,
         needed: impl Fn(ValueId) -> bool,
     ) -> Result<(), crate::Unbound> {
-        for (formal, term) in terms {
-            if !needed(*formal) {
-                continue;
-            }
+        // Only immutable observations used by these clauses may enter their
+        // substitution. An unused current-place term can never escape unbound.
+        terms.retain(|(formal, _)| needed(*formal));
+        for (_, term) in terms {
             let (root, path) = match &*term {
                 ScalarTerm::IntegerField { root, path, .. }
                 | ScalarTerm::BooleanField { root, path, .. }
