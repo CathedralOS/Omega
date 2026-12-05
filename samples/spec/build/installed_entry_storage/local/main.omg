@@ -1,3 +1,4 @@
+// Expected exit: 0
 // The hosted entry owns the registers and checks the original status and transmit fields after the loan.
 use {omega}/language/core/access/access.omg;
 use {omega}/language/core/layout.omg;
