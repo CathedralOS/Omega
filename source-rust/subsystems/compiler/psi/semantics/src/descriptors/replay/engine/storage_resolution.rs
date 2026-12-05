@@ -127,12 +127,23 @@ impl<'a> Replay<'a> {
                     {
                         return Err("captured storage crossing needs reference-tracking replay");
                     }
-                    // A byte view's selected element has a stored address
-                    // without a separate structural declaration.
-                    let tip = crate::runtime_read_projection_tip(&*self.type_index, ty, &path);
-                    if tip.is_none()
-                        && crate::runtime_structural_field(&*self.type_index, ty, &path).is_none()
-                    {
+                    // A loan can name a range of an array before a recast gives
+                    // those bytes their displayed type. Check the bounds against
+                    // the array at the captured path.
+                    let declared = match path.split_last() {
+                        Some((StructuralPathSegment::FixedRange { start, end }, backing)) => {
+                            crate::runtime_structural_path_tip(&*self.type_index, ty, backing)
+                                .and_then(|array| array.shape.fixed_range_element(*start, *end))
+                                .is_some()
+                        }
+                        _ => {
+                            crate::runtime_read_projection_tip(&*self.type_index, ty, &path)
+                                .is_some()
+                                || crate::runtime_structural_field(&*self.type_index, ty, &path)
+                                    .is_some()
+                        }
+                    };
+                    if !declared {
                         return Err("captured storage source has no exact declared path");
                     }
                 }
