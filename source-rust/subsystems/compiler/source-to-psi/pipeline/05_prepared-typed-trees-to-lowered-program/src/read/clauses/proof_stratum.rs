@@ -503,9 +503,10 @@ impl Program<'_> {
                     // arbitrary carrier. Its identity is checked under T's
                     // kernel binder, even though the family is not recursive.
                     if self.proof_only_type(carrier.type_reference)
-                        || self
-                            .typed
-                            .type_reference_mentions_any(carrier.type_reference, &binders)
+                        || (!binders.is_empty()
+                            && self
+                                .typed
+                                .type_reference_mentions_any(carrier.type_reference, &binders))
                     {
                         return true;
                     }
@@ -519,7 +520,8 @@ impl Program<'_> {
                                 return false;
                             };
                             self.proof_only_type(*reference)
-                                || self.typed.type_reference_mentions_any(*reference, &binders)
+                                || (!binders.is_empty()
+                                    && self.typed.type_reference_mentions_any(*reference, &binders))
                         })
                 }
                 MathematicalBody::Assumption => false,
