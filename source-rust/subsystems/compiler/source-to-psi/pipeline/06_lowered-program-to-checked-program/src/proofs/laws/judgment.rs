@@ -96,6 +96,8 @@ pub(super) fn carriers(
 /// One law, or one case of it, the checker could not prove.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnprovedLaw {
+    /// The signature declaration that states this obligation, when a law was being proved.
+    pub statement_row: Option<u32>,
     pub machine: String,
     /// The case arm that was left unproved, else the law's `ensures` clause.
     pub site: Option<source_text::SourceSpan>,
@@ -151,7 +153,7 @@ pub(super) struct Failure {
 
 pub(super) fn failure(case: Option<usize>, error: SearchError) -> Failure {
     let (cause, detail) = match error {
-        SearchError::Budget(limit) => (UnprovedCause::BudgetExhausted, limit.describe()),
+        SearchError::Budget(limit) => (limit.unproved_cause(), limit.describe()),
         SearchError::NoProof => (
             UnprovedCause::NoDerivation,
             "no available equality proves the stated Identity".to_owned(),
@@ -195,7 +197,7 @@ impl Uncited {
             },
             Self::Descent { call, spent } => {
                 let (cause, detail) = match spent {
-                    Some(limit) => (UnprovedCause::BudgetExhausted, limit.describe()),
+                    Some(limit) => (limit.unproved_cause(), limit.describe()),
                     None => (
                         UnprovedCause::NoDerivation,
                         "no fact in scope at the call shows its ranked argument strictly below the law's"

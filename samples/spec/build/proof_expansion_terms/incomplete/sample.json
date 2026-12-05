@@ -1,0 +1,8 @@
+{
+  "role": "expected-incomplete",
+  "incomplete": {
+    "code": 38,
+    "resource": "proof_index_expansion_terms",
+    "obligation_contains": "product expansion requires 4 summands, exceeding `index_expansion_terms` limit 3"
+  }
+}

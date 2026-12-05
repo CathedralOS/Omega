@@ -101,6 +101,7 @@ fn judge_laws(
             let Failure { cause, detail, .. } = kernel(refused.error);
             return Err((
                 vec![UnprovedLaw {
+                    statement_row: None,
                     machine: name.to_owned(),
                     site: None,
                     cause,
@@ -114,6 +115,7 @@ fn judge_laws(
     let carriers = carriers(&mut arena, &declarations, &entries).map_err(|_| {
         (
             vec![UnprovedLaw {
+                statement_row: None,
                 machine: String::new(),
                 site: None,
                 cause: UnprovedCause::KernelRefused,
@@ -168,6 +170,7 @@ fn judge_laws(
                 call: Some(call),
                 ..
             }) => unproved.push(UnprovedLaw {
+                statement_row: Some(law.statement),
                 machine: law.machine_name.clone(),
                 site: Some(call),
                 cause,
@@ -183,6 +186,7 @@ fn judge_laws(
                 detail,
                 call: None,
             }) => unproved.push(UnprovedLaw {
+                statement_row: Some(law.statement),
                 machine: law.machine_name.clone(),
                 site: case
                     .and_then(|case| match &law.proof {

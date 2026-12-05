@@ -169,7 +169,13 @@ fn accept_compilation(
                 if unproved.is_empty() {
                     diagnostics.push(route_defect("an unproved signature names no law"));
                 }
-                diagnostics.extend(unproved.iter().map(|entry| entry.reject_diagnostic()));
+                diagnostics.extend(unproved.iter().map(|law| {
+                    goal_form_provision(
+                        law.reject_diagnostic(),
+                        law.cause,
+                        law.statement_row.map(u64::from),
+                    )
+                }));
             }
             Ok(RouteVerdict::FallBack(refused)) => {
                 let mut diagnostic = Diagnostic::error(format!(
@@ -200,7 +206,7 @@ fn accept_compilation(
                 diagnostics.push(goal_form_provision(
                     diagnostic,
                     cause,
-                    refused.unproved_obligation(),
+                    refused.unproved_obligation().map(|row| row.get()),
                 ));
             }
             Err(CompilationRefusal::Elaboration(
@@ -261,18 +267,17 @@ fn incomplete_diagnostic(entry: &crate::UnprovedObligation) -> Diagnostic {
     };
     diagnostic.message = format!("not supported yet: {}; {note}", diagnostic.message);
     let row = match entry.source {
-        crate::ObligationSource::Lowered(row) => Some(row),
+        crate::ObligationSource::Lowered(row) => Some(row.get()),
         crate::ObligationSource::SynchronizationProgress(_) => None,
     };
     goal_form_provision(diagnostic, entry.cause, row)
 }
 
-/// Name the missing proof rule or exhausted allowance at the actual lowered
-/// obligation. A refusal without a row cannot publish an internal-row coordinate.
+/// A proof provision names the row that owns the goal in the lowered program or mathematical signature.
 fn goal_form_provision(
     diagnostic: Diagnostic,
     cause: UnprovedCause,
-    obligation: Option<semantic_vocabulary::ObligationId>,
+    obligation: Option<u64>,
 ) -> Diagnostic {
     use diagnostics::CoverageForm;
     let Some(obligation) = obligation else {
@@ -281,15 +286,15 @@ fn goal_form_provision(
     let (form, provision) = match cause {
         UnprovedCause::NoRuleForGoalForm => (
             CoverageForm::ProofGoalForm,
-            CoverageForm::ProofGoalForm.exceeded(obligation.get()),
+            CoverageForm::ProofGoalForm.exceeded(obligation),
         ),
         UnprovedCause::GoalStepsExhausted { limit } => (
             CoverageForm::ProofGoalSteps,
-            CoverageForm::ProofGoalSteps.exceeded_at(obligation.get(), u64::from(limit)),
+            CoverageForm::ProofGoalSteps.exceeded_at(obligation, u64::from(limit)),
         ),
         UnprovedCause::IndexExpansionTermsExhausted { limit, requested } => (
             CoverageForm::ProofIndexExpansionTerms,
-            CoverageForm::ProofIndexExpansionTerms.requested_at(obligation.get(), limit, requested),
+            CoverageForm::ProofIndexExpansionTerms.requested_at(obligation, limit, requested),
         ),
         _ => return diagnostic,
     };
@@ -299,7 +304,7 @@ fn goal_form_provision(
             diagnostic.message,
             form.code(),
             form.resource(),
-            obligation.get()
+            obligation
         ),
         exceeded_provision: Some(provision),
         ..diagnostic
@@ -465,7 +470,7 @@ mod tests {
                 limit: 1,
                 requested: 4,
             },
-            semantic_vocabulary::ObligationId::new(7),
+            Some(7),
         );
         assert_eq!(
             diagnostic.exceeded_provision,
