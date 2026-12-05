@@ -648,16 +648,13 @@ impl<'a> Storage<'a> {
                         return Ok(false);
                     }
                     let point = self.block_point(block, before)?;
-                    if let Some((left, right)) = row.backing.competing_indices(watched)
-                        && prove(point, IndexRelation::Distinct, left, right)?
-                    {
-                        continue;
-                    }
-                    if let Some((start, end, element)) =
-                        self.byte_window_and_element(&row.backing, watched, concerns)?
-                        && (prove(point, IndexRelation::LessThan, element, start)?
-                            || prove(point, IndexRelation::LessOrEqual, end, element)?)
-                    {
+                    if self.selected_cells_are_disjoint(
+                        &row.backing,
+                        watched,
+                        point,
+                        concerns,
+                        prove,
+                    )? {
                         continue;
                     }
                     return Ok(false);

@@ -889,3 +889,25 @@ fn runtime_writes_outside_a_protected_byte_preserve_its_value() {
         }
     }
 }
+
+#[test]
+fn a_live_runtime_view_only_borrows_the_selected_bytes() {
+    let source = include_str!("../../fixtures/layouts/run/runtime_record_window/live_read.omg");
+    observations::assert_silent_return(
+        || stage_record_window("live-window-disjoint-write", source),
+        &["build.omg"],
+    );
+
+    for (label, program) in [
+        ("inside", source.replace("bytes[0] = 99", "bytes[2] = 99")),
+        ("may-overlap", source.replace("off >= 1 && ", "")),
+    ] {
+        let scratch = stage_record_window(&format!("live-window-{label}"), &program);
+        let (result, report) = observations::run(&scratch, &["--check"], &["build.omg"]);
+        assert!(!result.status.success(), "{report}");
+        assert!(
+            report.contains("storage is changed while a conflicting reference remains live"),
+            "{report}"
+        );
+    }
+}

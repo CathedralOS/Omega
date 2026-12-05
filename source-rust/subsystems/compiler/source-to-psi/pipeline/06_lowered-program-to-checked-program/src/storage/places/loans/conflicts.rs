@@ -288,7 +288,10 @@ impl<'a> super::super::Storage<'a> {
             }
         };
         if competing_borrows(self, loan.access, &loan.lineage, access, backing).is_none()
-            || self.proved_distinct_elements(&loan.lineage, backing, at, prove_distinct)?
+            // A scalar native write frame covers its allocation. The address
+            // used to form it cannot narrow the effect back to one window.
+            || (touch != Touch::NativeWrite
+                && self.proved_distinct_elements(&loan.lineage, backing, at, prove_distinct)?)
             || (touch == Touch::Read && self.reserved_before_use(loan, at)?)
         {
             return Ok(None);

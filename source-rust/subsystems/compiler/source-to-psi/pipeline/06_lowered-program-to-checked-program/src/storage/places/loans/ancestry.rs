@@ -85,7 +85,8 @@ impl<'a> super::super::Storage<'a> {
                     (LoanRegion::Storage(child), LoanRegion::Storage(parent))
                         if self.parent_covers_complete_fixed_array_reborrow(
                             parent, child, concerns,
-                        )? =>
+                        )? || self
+                            .parent_covers_window_selection(parent, child, concerns)? =>
                     {
                         true
                     }
@@ -122,6 +123,48 @@ impl<'a> super::super::Storage<'a> {
                 ..
             }
         ) && child.is_access_formation_of(self.machine, operation.id)
+    }
+
+    /// The child must extend the very same captured window by selecting an
+    /// inline member. Sharing its enclosing allocation does not suffice.
+    fn parent_covers_window_selection(
+        &self,
+        parent: &Backing,
+        child: &Backing,
+        concerns: Construct,
+    ) -> Checked<bool> {
+        use terminal_semantics::borrowed_storage::Projection;
+        use terminal_semantics::descriptor_results::DescriptorCallOrigin::Argument;
+        let (
+            Some(Argument {
+                source,
+                projection: parent,
+            }),
+            Some(Argument {
+                source: child_source,
+                projection: child,
+            }),
+        ) = (parent.single_window(), child.single_window())
+        else {
+            return Ok(false);
+        };
+        if source != child_source {
+            return Ok(false);
+        }
+        let root = self.root_type(*source, concerns)?;
+        let window = |p: &Projection| {
+            p.captured_array_window(self.types.iter(), root, |(block, index)| {
+                self.block(block)
+                    .is_ok_and(|b| (index as usize) < b.operations.len())
+            })
+        };
+        let (Some(original), Some(selected)) = (window(parent), window(child)) else {
+            return Ok(false);
+        };
+        let Some(suffix) = selected.selection().strip_prefix(original.selection()) else {
+            return Ok(false);
+        };
+        Ok(parent.then(&Projection::new(suffix)) == *child)
     }
 
     fn parent_covers_complete_fixed_array_reborrow(

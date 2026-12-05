@@ -278,8 +278,35 @@ impl<'a> Storage<'a> {
             resource,
             concerns,
         )?;
-        let lineage =
+        let mut lineage =
             self.borrow_backing(references, &raw, &source.path, resource, at, concerns)?;
+        if let OperationKind::EstablishReference {
+            storage: Some(view),
+            ..
+        } = &operation.kind
+            && view.window_end.is_some()
+            && let LoanRegion::Storage(array) = &lineage
+        {
+            // Only a captured result within the original lender can narrow
+            // its footprint. A descriptor with no resolved address leaves
+            // the original loan on the enclosing storage.
+            let referent = Lineage {
+                root: result.place,
+                segments: vec![terminal_check_tables::bindings::Segment::Referent],
+            };
+            if let Some(captured) = self.optional_backing(
+                references,
+                &referent,
+                at.0,
+                at.1 as usize + 1,
+                concerns,
+                false,
+            )? && captured.single_window().is_some()
+                && array.contains_reborrow(&captured)
+            {
+                lineage = LoanRegion::Storage(captured);
+            }
+        }
         Ok(Formation {
             captured,
             access,

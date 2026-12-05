@@ -1,0 +1,15 @@
+data Pair { first: u8; second: u8; }
+machine probe(off: u64) -> bool
+requires off >= 1 && off <= 2 {
+    mutable bytes: [u8; 4] = [11, 23, 37, 41];
+    let original: address = address_of(@bytes[off]);
+    let view: @Pair = @bytes[off..off + 2] as @Pair;
+    bytes[0] = 99;
+    address_of(@view.first) == original && view.second == 37 && bytes[0] == 99
+}
+machine main() crashes? Trap {
+    let accepted: bool = probe(1);
+    transition accepted { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}
