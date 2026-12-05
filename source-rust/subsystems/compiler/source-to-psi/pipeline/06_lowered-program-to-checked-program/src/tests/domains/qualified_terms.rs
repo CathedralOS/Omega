@@ -58,14 +58,16 @@ fn saved_scalar_arrays_preserve_the_domains_of_every_element() {
     assert!(
         refusal
             .to_string()
-            .contains("scalar array membership must select every primitive leaf"),
+            .contains("scalar array element does not preserve its declared membership"),
         "{refusal}"
     );
 
     let erased = alter(Vec::clear);
     let refusal = terminal_codec::sealing::prepare_received_execution(&erased).unwrap_err();
     assert!(
-        refusal.to_string().contains("domain") || refusal.to_string().contains("membership"),
+        refusal
+            .to_string()
+            .contains("scalar array does not preserve its elements' exact domains"),
         "{refusal}"
     );
 }
