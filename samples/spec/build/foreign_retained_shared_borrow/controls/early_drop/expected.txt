@@ -1,1 +1,2 @@
 receives an owned value while local borrow `pending` is still active
+main.omg:50:18

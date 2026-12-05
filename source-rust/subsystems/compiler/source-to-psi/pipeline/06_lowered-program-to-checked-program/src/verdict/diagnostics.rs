@@ -392,6 +392,28 @@ impl ConflictingUse {
     }
 }
 
+/// A named owned local gets a storage operation at its initializer. Look up
+/// the binder there so a later transfer names the local that now holds it.
+pub(super) fn owned_local_name<'a>(
+    body: &terminal_psi::TerminalMachine,
+    sources: &terminal_check_tables::program::MachineSources,
+    names: &'a terminal_check_tables::names::MachineNames,
+    place: semantic_vocabulary::PlaceId,
+) -> Option<&'a str> {
+    let (home, _) = body.producing_operation(place)?;
+    if !matches!(
+        home.kind,
+        terminal_psi::OperationKind::EstablishStructuralLocal {}
+    ) {
+        return None;
+    }
+    let span = sources.operations.get(home.id)?.span()?;
+    match names.binder(span)? {
+        terminal_check_tables::names::Binder::Local(name) => Some(name),
+        terminal_check_tables::names::Binder::ReturnValue => None,
+    }
+}
+
 /// Formats one borrow conflict (e.g. "state `two` receives `y` as mutable more
 /// than once"), omitting callee or binding names when unavailable.
 pub(super) fn conflict_statement(
@@ -433,6 +455,16 @@ pub(super) fn conflict_statement(
             return "storage is observed outside its live exclusive reference".into();
         }
         crate::LoanConflict::ChangeWhileBorrowed => {
+            if let Some(holder) = conflict.move_borrow_holder
+                && let Some(body) = elaboration.module.machine(machine)
+                && let Some(sources) = elaboration.sources.get(machine)
+                && let Some(names) = elaboration.names.get(machine)
+                && let Some(name) = owned_local_name(body, sources, names, holder)
+            {
+                return format!(
+                    "the destination of this move receives an owned value while local borrow `{name}` is still active"
+                );
+            }
             return "storage is changed while a conflicting reference remains live".into();
         }
         crate::LoanConflict::ReleaseBeforeChildren => {

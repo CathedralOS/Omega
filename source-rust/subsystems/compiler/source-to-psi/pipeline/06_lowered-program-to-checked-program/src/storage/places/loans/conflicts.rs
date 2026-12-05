@@ -20,7 +20,7 @@ impl<'a> super::super::Storage<'a> {
         prepared: &mut PreparedSiteEffects,
         events: &mut Vec<(usize, u32, LoanCheckEvent)>,
         prove_distinct: &mut IndexProof<'_>,
-    ) -> Checked<Option<(Construct, LoanConflict)>> {
+    ) -> Checked<Option<(Construct, LoanConflict, Option<PlaceId>)>> {
         let Some(lifetime) = &loan.lifetime else {
             return Ok(None);
         };
@@ -113,7 +113,7 @@ impl<'a> super::super::Storage<'a> {
                     for &child_idx in post_loans.holding_at(at) {
                         let child = &formed[child_idx];
                         if self.may_descend(child, loan, formed, post_loans.by_obligation)? {
-                            return Ok(Some((concerns, LoanConflict::ReleaseBeforeChildren)));
+                            return Ok(Some((concerns, LoanConflict::ReleaseBeforeChildren, None)));
                         }
                     }
                 }
@@ -132,7 +132,21 @@ impl<'a> super::super::Storage<'a> {
                             at,
                             prove_distinct,
                         )? {
-                            return Ok(Some((concerns, conflict)));
+                            let moved_while_held = if conflict == LoanConflict::ChangeWhileBorrowed
+                                && matches!(
+                                    block.operations[pos as usize].kind,
+                                    terminal_psi::OperationKind::MoveStructuralField { .. }
+                                        | terminal_psi::OperationKind::MoveStructuralValue { .. }
+                                ) {
+                                lifetime.surviving.get(&at).and_then(|holders| {
+                                    let holder = holders.first()?;
+                                    (holders.len() == 1 && holder.path.is_empty())
+                                        .then_some(holder.root)
+                                })
+                            } else {
+                                None
+                            };
+                            return Ok(Some((concerns, conflict, moved_while_held)));
                         }
                     }
                 }
@@ -151,7 +165,7 @@ impl<'a> super::super::Storage<'a> {
                             at,
                             prove_distinct,
                         )? {
-                            return Ok(Some((concerns, conflict)));
+                            return Ok(Some((concerns, conflict, None)));
                         }
                     }
                 }
@@ -181,7 +195,7 @@ impl<'a> super::super::Storage<'a> {
                             cleanup_cohorts,
                         )
                     {
-                        return Ok(Some((concerns, LoanConflict::ChangeWhileBorrowed)));
+                        return Ok(Some((concerns, LoanConflict::ChangeWhileBorrowed, None)));
                     }
                     if let Some(accesses) = &effects.accesses {
                         for (raw, backing, access) in accesses {
@@ -205,6 +219,7 @@ impl<'a> super::super::Storage<'a> {
                                     } else {
                                         LoanConflict::ObserveWhileExclusive
                                     },
+                                    None,
                                 )));
                             }
                         }

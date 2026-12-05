@@ -1848,6 +1848,23 @@ machine entry() -> u64 reaches Reader {
         "writing buffer while shared Pending<'source> is live must reject: {}",
         verdict(&write_while_live)
     );
+    let moved = shared
+        .replace(
+            "    mutable observed:",
+            "    let held: Pending = pending;\n    drop_buffer(buffer);\n    mutable observed:",
+        )
+        .replace("Reader::complete(pending,", "Reader::complete(held,")
+        .replace(
+            "    let value: u64 = buffer.value;\n    drop_buffer(buffer);\n    value",
+            "    observed",
+        );
+    let result = crate::judge(elaborate(&moved));
+    assert!(
+        matches!(&result, Ok(RouteVerdict::Rejected { conflicts, .. }) if conflicts.iter().any(|row|
+            row.conflict == crate::LoanConflict::ChangeWhileBorrowed
+                && row.statement.contains("receives an owned value while local borrow `held` is still active"))),
+        "{result:?}"
+    );
     let mutable = shared
         .replace("buffer: @'source Buffer", "buffer: @'source mutable Buffer")
         .replace(
