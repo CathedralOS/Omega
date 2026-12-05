@@ -58,6 +58,8 @@ arrival guard after another field write.
 
 ## Pins and qualification
 
+A Linux x86-64 replay of all nine original pairs used the public compiler from [`f60bcf2ec18`](https://github.com/CathedralOS/Omega/commit/f60bcf2ec1887f05f4639a92b4ad4b2233ccbb35). Every positive exited zero natively and from its saved Psi artifact. All nine negative programs failed at the counter invariant and reported both pinned diagnostics. The maintained pair is byte-identical to the archived local pair. The [pump-loop change](https://github.com/CathedralOS/Omega/pull/8417) allows the loop to run without promising termination.
+
 Positive fixtures declare exit 0 for both native and Terminal engines.
 
 The frozen local discovery candidate wrongly refuses on optimized exact
