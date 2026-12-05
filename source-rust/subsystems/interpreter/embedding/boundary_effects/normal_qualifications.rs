@@ -61,42 +61,82 @@ impl TerminalExecution<'_> {
     pub(crate) fn capture_normal_qualifications(
         &self,
         owner: &TerminalStructuralValue,
-        promised: &[StructuralPathQualification],
+        parameter: &terminal_psi::StructuralParameterDeclaration,
+        boundary: &terminal_psi::BoundaryMachineDeclaration,
+        argument_index: usize,
     ) -> Result<Vec<CapturedNormalQualification>, TerminalInterpretError> {
         let mut captured = Vec::new();
-        for row in promised {
+        let mut capture = |path: &[StructuralPathSegment],
+                           domain: StructuralDomainId,
+                           required_on_entry: bool| {
             let carrier = terminal_semantics::qualification_path_carrier(
                 self.structural_types(),
                 owner.structural_type,
-                &row.path,
+                path,
             )
             .ok_or(malformed())?;
-            let domain = self
+            if !self
                 .program
                 .catalogs
                 .types
                 .structural_domains
                 .iter()
-                .find(|domain| domain.id == row.domain && domain.carrier == carrier)
-                .ok_or(malformed())?;
-            if self.normal_qualification_is_intrinsic(owner, &row.path, row.domain) {
-                continue;
-            }
-            let subject = self.normal_qualification_subject(owner, &row.path)?;
-            if let NormalQualificationSubject::Active(value) = &subject
-                && (value.structural_type != domain.carrier
-                    || !value.qualifications.contains(&row.domain))
+                .any(|row| row.id == domain && row.carrier == carrier)
             {
-                return Err(TerminalInterpretError::UnsupportedSemanticVariant(
-                    "normal host preservation lacks the exact original input membership",
-                ));
+                return Err(malformed());
+            }
+            if self.normal_qualification_is_intrinsic(owner, path, domain) {
+                return Ok(());
+            }
+            let subject = self.normal_qualification_subject(owner, path)?;
+            if let NormalQualificationSubject::Active(value) = &subject {
+                if value.structural_type != carrier {
+                    return Err(malformed());
+                }
+                if !value.qualifications.contains(&domain) {
+                    // A normal-return guarantee may establish a new membership.
+                    // Only an existing membership can cover storage lent to the host.
+                    return if required_on_entry {
+                        Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                            "normal host preservation lacks the exact original input membership",
+                        ))
+                    } else {
+                        Ok(())
+                    };
+                }
             }
             captured.push(CapturedNormalQualification {
-                path: row.path.clone(),
+                path: path.to_vec(),
                 subject: subject.captured(),
                 carrier,
-                domain: row.domain,
+                domain,
             });
+            Ok(())
+        };
+        for guarantee in &boundary.normal_qualifications {
+            if guarantee.argument_index as usize == argument_index {
+                capture(&guarantee.path, guarantee.domain, true)?;
+            }
+        }
+        if parameter.access == StructuralAccess::MutableBorrow {
+            for membership in &boundary.membership_ensures {
+                if let terminal_psi::RuntimeDomainMembership::Structural {
+                    root,
+                    path,
+                    version: semantic_vocabulary::ContentPlaceVersion::Current,
+                    domain,
+                } = membership
+                    && *root == parameter.place
+                {
+                    let storage = terminal_semantics::canonical_structural_storage_path(
+                        self.structural_types().values(),
+                        parameter.structural_type,
+                        path,
+                    )
+                    .ok_or(malformed())?;
+                    capture(&storage, *domain, false)?;
+                }
+            }
         }
         Ok(captured)
     }

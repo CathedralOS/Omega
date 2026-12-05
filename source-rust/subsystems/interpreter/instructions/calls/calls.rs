@@ -588,10 +588,9 @@ impl<'artifact> TerminalExecution<'artifact> {
         let original_storage = requirements.original;
         let mut boundary_arguments = self
             .resolve_boundary_arguments(
-                &boundary_declaration.structural_parameters,
+                boundary_declaration,
                 structural_arguments,
                 requirements.arguments,
-                &boundary_declaration.normal_qualifications,
                 original_storage,
             )
             .map_err(|error| error.in_argument_preparation("resolve host argument tuple"))?;

@@ -2835,3 +2835,95 @@ fn repeated_zeroed_primitive_and_atomic_cells_keep_their_backing() {
         );
     }
 }
+
+#[test]
+fn mutable_host_borrow_preserves_only_the_promised_original_membership() {
+    use crate::TerminalStructuralValue;
+    use semantic_vocabulary::{ContentPlaceVersion, DomainSemanticId, StructuralDomainId};
+
+    let carrier = ty(1, StructuralTypeShape::PrimitiveScalar(scalar()));
+    let domain = StructuralDomainId::new(1).unwrap();
+    let parameter = StructuralParameterDeclaration {
+        place: PlaceId::new(1).unwrap(),
+        position: 0,
+        structural_type: carrier.id,
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        access: StructuralAccess::MutableBorrow,
+        qualifications: Vec::new(),
+        projected_qualifications: Vec::new(),
+        additional_input_qualifications: Vec::new(),
+    };
+    let mut program = empty_program();
+    let types = &mut Arc::get_mut(&mut program)
+        .unwrap()
+        .fixture_module_mut()
+        .types;
+    types.structural_domains.push(StructuralDomainDeclaration {
+        subject_identity: Default::default(),
+        access_policy: None,
+        id: domain,
+        semantic_domain: DomainSemanticId::new(1).unwrap(),
+        identity: TerminalIdentityIndex(1),
+        carrier: carrier.id,
+        required_memberships: None,
+        complete_predicate_theory: false,
+        predicate: None,
+        content_projection: None,
+        byte_predicate: None,
+        establishment_routes: None,
+    });
+    types.structural_types.push(carrier);
+    let execution =
+        TerminalExecution::start_with_program(program, &[], Default::default(), None, None)
+            .unwrap();
+    let original = TerminalStructuralValue::minted(1, parameter.structural_type, vec![domain]);
+    let sibling = TerminalStructuralValue::minted(2, parameter.structural_type, vec![domain]);
+    let fresh = TerminalStructuralValue::minted(1, parameter.structural_type, Vec::new());
+    let mut boundary = idle_boundary();
+    for (root, version, expected) in [
+        (parameter.place, ContentPlaceVersion::Current, true),
+        (parameter.place, ContentPlaceVersion::Entry, false),
+        (
+            PlaceId::new(2).unwrap(),
+            ContentPlaceVersion::Current,
+            false,
+        ),
+    ] {
+        boundary.membership_ensures = vec![RuntimeDomainMembership::Structural {
+            root,
+            path: Vec::new(),
+            version,
+            domain,
+        }];
+        let capture = |value| {
+            execution
+                .capture_normal_qualifications(value, &parameter, &boundary, 0)
+                .unwrap()
+        };
+        let captured = capture(&original);
+        assert_eq!(
+            execution
+                .normal_qualifications_cover(&original, &[domain], &[], &captured)
+                .unwrap(),
+            expected
+        );
+        assert!(
+            !execution
+                .normal_qualifications_cover(&sibling, &[domain], &[], &captured)
+                .unwrap()
+        );
+        assert!(capture(&fresh).is_empty());
+    }
+    boundary
+        .normal_qualifications
+        .push(StructuralDomainRequirement {
+            argument_index: 0,
+            path: vec![],
+            domain,
+        });
+    assert!(
+        execution
+            .capture_normal_qualifications(&fresh, &parameter, &boundary, 0)
+            .is_err()
+    );
+}
