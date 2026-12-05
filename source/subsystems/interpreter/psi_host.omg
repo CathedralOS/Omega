@@ -992,7 +992,7 @@ machine dispatch_host_svc_call(
 }
 
 // Run a decoded `PsiModule` with full live host service bridging (`HOST_SVC_*`),
-// optional `--entry-ram` seeding into both `PsiMemArena` and `PsiExecState`, and
+// optional embedder-supplied RAM seeding into both `PsiMemArena` and `PsiExecState`, and
 // capability-checked console/clock/env/vfs/alloc/numeric/exit callbacks.
 public machine psi_run_module_with_host(
     m: @|psi|::PsiModule,
@@ -1175,7 +1175,7 @@ machine htsv_append_u64(dst: @mutable [u8; 2048], len: @mutable u64, val: u64) t
 }
 
 // Execute `m` across newline-delimited cases from `inputs_raw` (empty => 1 default case),
-// seeding each line into stdin, bridging all host services + `--entry-ram`, and emitting
+// seeding each line into stdin, bridging host services, and emitting
 // `results.tsv` (`case\texit\tsteps\thost_calls\tstdout_len\n`) and
 // `termination.tsv` (`case\tstatus\thost_err\n`). Returns 0 if all cases succeeded, 1 otherwise.
 public machine psi_host_run_batch_inputs(

@@ -1395,7 +1395,7 @@ machine os_handle_source_parse_leaf(
 }
 
 // Shared leaf frame for Track 3 host-bridged Psi execution (`omega run`), supporting
-// `--entry-ram POS=HEX`, `--psi-work-budget`, host stdout/stderr/exit forwarding,
+// `--psi-work-budget`, host stdout/stderr/exit forwarding,
 // and `--inputs`/`--outputs` batch execution writing `results.tsv` & `termination.tsv`.
 machine os_exec_psi_module_with_host(
     path: @[u8],
@@ -1412,17 +1412,7 @@ reaches |process_authority|::StandardOutput
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation
       + |time_host|::TimeHost terminates? {
-    let ram_sz: u64 = match plan.has_entry_ram && plan.entry_ram_pos >= 256 && plan.entry_ram_pos <= 4088 {
-        true -> plan.entry_ram_pos + 8,
-        _ -> 256
-    };
-    let cfg: |phost|::PsiHostRunConfig = |phost|::PsiHostRunConfig {
-        budget: budget,
-        has_entry_ram: plan.has_entry_ram,
-        entry_ram_size: ram_sz,
-        entry_ram_pos: plan.entry_ram_pos,
-        entry_ram_val: plan.entry_ram_val
-    };
+    let cfg: |phost|::PsiHostRunConfig = |phost|::psi_host_default_run_config(budget);
     let is_batch: bool = plan.batch_inputs_len > 0 || plan.batch_outputs_len > 0;
     transition is_batch {
         true -> blocks? run_batch_leaf(path, av, plan, cfg, pm),
@@ -2546,7 +2536,7 @@ reaches |process_authority|::StandardOutput
         _ -> false
     };
     transition native_ok {
-        true -> run_psi_and_compare(path, plan, src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, budget, ts, prog),
+        true -> run_psi_and_compare(path, src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, budget, ts, prog),
         _ -> {
             match native_rc == 0 {
                 true -> report_err_simple("build --compare-tests", out_path, "emitted native executable failed header verification"),
@@ -2582,21 +2572,10 @@ reaches |process_authority|::StandardOutput
     }
 
     machine exec_host_psi_leaf(
-        plan: @|cli_spec|::SpecCliPlan,
         budget: u64,
         pm: @|psi|::PsiModule
     ) -> ComparePsiOutcome terminates? {
-        let ram_sz: u64 = match plan.has_entry_ram && plan.entry_ram_pos >= 256 && plan.entry_ram_pos <= 4088 {
-            true -> plan.entry_ram_pos + 8,
-            _ -> 256
-        };
-        let cfg: |phost|::PsiHostRunConfig = |phost|::PsiHostRunConfig {
-            budget: budget,
-            has_entry_ram: plan.has_entry_ram,
-            entry_ram_size: ram_sz,
-            entry_ram_pos: plan.entry_ram_pos,
-            entry_ram_val: plan.entry_ram_val
-        };
+        let cfg: |phost|::PsiHostRunConfig = |phost|::psi_host_default_run_config(budget);
         let mutable exec_st: |psi|::PsiExecState;
         let mutable mem: |pmem|::PsiMemArena;
         let mutable env: |phost|::PsiHostEnv;
@@ -2618,7 +2597,6 @@ reaches |process_authority|::StandardOutput
     }
 
     machine run_one_psi_mode(
-        plan: @|cli_spec|::SpecCliPlan,
         src: @[u8],
         entry_fid: u64,
         entry_name_s: u64,
@@ -2631,14 +2609,13 @@ reaches |process_authority|::StandardOutput
         let mutable pm: |psi|::PsiModule;
         let compiled: bool = compile_psi_leaf(src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, ts, prog, @mutable pm);
         transition compiled {
-            true -> exec_host_psi_leaf(plan, budget, @pm),
+            true -> exec_host_psi_leaf(budget, @pm),
             _ -> ComparePsiOutcome { completed: false, exit_code: 0, stdout_hash: 0, stderr_hash: 0, stdout_len: 0, stderr_len: 0 }
         }
     }
 
     machine run_psi_and_compare(
         path: @[u8],
-        plan: @|cli_spec|::SpecCliPlan,
         src: @[u8],
         entry_fid: u64,
         entry_name_s: u64,
@@ -2651,13 +2628,13 @@ reaches |process_authority|::StandardOutput
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError terminates? {
         // Leaf 2: encode + run host-bridged .psi (with current optimization setting).
         let psi_res: ComparePsiOutcome = run_one_psi_mode(
-            plan, src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, budget, ts, prog
+            src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, budget, ts, prog
         );
         // Leaf 3: baseline unoptimized host-bridged .psi run to verify optimization/native agreement
         // across exit code, captured stdout FNV-1a digest, and captured stderr FNV-1a digest.
         let base_res: ComparePsiOutcome = match disable_opt_mask == |popt|::OPT_ALL_MASK {
             true -> psi_res,
-            _ -> run_one_psi_mode(plan, src, entry_fid, entry_name_s, entry_name_l, |popt|::OPT_ALL_MASK, budget, ts, prog)
+            _ -> run_one_psi_mode(src, entry_fid, entry_name_s, entry_name_l, |popt|::OPT_ALL_MASK, budget, ts, prog)
         };
         let native_run: |cli|::TestEngineRun = |cli|::TestEngineRun {
             completed: base_res.completed,
@@ -5525,7 +5502,6 @@ reaches |process_exit|::ProcessExit
         |console|::Console::write_line("  --emit-psi <out.psi>       Emit canonical Terminal Psi wire artifact");
         |console|::Console::write_line("  --inputs <file>            Run newline-delimited batch inputs via Psi host");
         |console|::Console::write_line("  --outputs <dir>            Write results.tsv and termination.tsv to <dir>");
-        |console|::Console::write_line("  --entry-ram POS=HEX        Seed initial entry RAM byte/word for Psi run");
         |console|::Console::write_line("  --psi-work-budget <N>      Maximum Psi interpreter step budget");
         |console|::Console::write_line("  --floor-only               Disable optimizations beyond proof floor");
         |console|::Console::write_line("  --disable-optimization [P] Disable all passes or one named pass (repeatable)");

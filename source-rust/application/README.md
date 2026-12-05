@@ -159,7 +159,7 @@ binding that `omega packages update` reviews (accept the pending decisions, then
 rerun with `--resume`). Without it, the entry is rejected with a message naming
 that review.
 
-`--entry-ram <position>=<hex-bytes>` supplies initial bytes for a borrowed scalar record at a position declared by the installed entry contract. The standard hosted `ProgramEntry` has zero visible arguments. Passing `--entry-ram 0=29000000` to a parameterless hosted program therefore fails with “private entry RAM initializer answers no declared entry position”. Adding a parameter to the source machine also fails the hosted signature check. The [entry contract](../../wiki/spec/build/entry_roots.md#entry-shape-and-arrival-bridge) describes when a platform or embedding caller can supply arguments. The [placed entry RAM probe](../../samples/spec/build/placed_entry_ram/README.md) records the expected bytes for an explicitly lent allocation.
+A hosted `ProgramEntry` takes zero arguments. A program can create a record in its entry machine and lend a placed view to a helper. The placed register example checks the write against the original record after the loan ends. [Entry contract](../../wiki/spec/build/entry_roots.md#entry-shape-and-arrival-bridge) · [Placed register example](../../samples/spec/build/placed_entry_ram/README.md)
 
 Startup and dispatch live in `src/main.rs`; typed invocations are parsed in
 `src/arguments/` and run in `src/commands/`. Full surface:
@@ -171,7 +171,7 @@ omega [--check] [--offline] [--timings] [--timings-tsv]
       [--build-input <path>]... [--optional-build-input <path>]...
       [--build-dir <dir>] [--target <name>]... [--disable-optimization <ExactName>]... <root.omg>
 omega build [--compare-tests] <root.omg>
-omega run [--psi-work-budget <positive-u64>] [--keep] [--entry-ram <position>=<hex-bytes>]... [--target <name>] [--inputs <dir> | --input <file>...] [--outputs <dir>] <root.omg|program.psi>
+omega run [--psi-work-budget <positive-u64>] [--keep] [--target <name>] [--inputs <dir> | --input <file>...] [--outputs <dir>] <root.omg|program.psi>
 omega psi inspect --machine <qualified> [--target <name>] <root.omg>
 omega psi inspect --artifact <file> [--max-psi-input-bytes <bytes>] [--emit-observation-profile <new-file> | --verify-observation-profile <file>]
 omega source parse [--] <file>
