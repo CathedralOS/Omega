@@ -172,8 +172,10 @@ The static workloads under `tools/bench/workloads/` originate at commit
 `5c002ccf75663`. The writable-local syntax migration refreshed 11 declarations
 across `filesystem`, `numerical`, `proof_heavy`, `generics_heavy` and
 `codegen_heavy`. Collect a new compilation timing baseline for those five
-workloads. The four `compiler_snapshot` files used for lexer parity retain
-their original bytes.
+workloads. The heap and bignum workloads also carry explicit range contracts
+for their local machines. Start new baselines for `proof_heavy` and `codegen_heavy`
+when moving from revisions that inferred those ranges across calls. The four
+`compiler_snapshot` files used for lexer parity retain their original bytes.
 
 | Workload | Source / origin (`5c002ccf75663`) | What it measures |
 | --- | --- | --- |
