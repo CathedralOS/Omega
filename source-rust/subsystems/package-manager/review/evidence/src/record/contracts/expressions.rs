@@ -247,6 +247,10 @@ pub enum PackageReviewContractExpression {
     Parameter(u32),
     Result,
     GenericBinder(u32),
+    CallbackResultRelation {
+        binder: u32,
+        arguments: Vec<PackageReviewContractExpression>,
+    },
     BuiltinTypeMember(symbols::BuiltinTypeMember),
     Nominal(PackageReviewNominalIdentity),
     CaseMembership {
