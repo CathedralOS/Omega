@@ -127,7 +127,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 - **SAMPLE-SECTOR-PROPOSITIONS.** 6 failing samples. A session claimed this sector (propositions / dynamic selection) on 2026-12-04.
   - 3 samples: "not supported yet: contract dynamic selection used as a static structural subject". Families: `partitioned_match_records` 1, `partitioned_scan_output` 1, `reborrowed_partition_output` 1.
 
-- **SAMPLE-SECTOR-UNCLAIMED-HEAD.** 265 failing samples. A session claimed this sector (unclaimed part 1: the larger half of the unclaimed groups, re-measured at `a6ad2d70`) on 2026-12-04. The split and gate report are in the project files under `samples-unclaimed/`. Groups whose family another sector already works (`named_const_callable_family`, `reference_recast_backing_footprint`, the `checked_asm_*` families) stay with that sector.
+- **SAMPLE-SECTOR-UNCLAIMED-HEAD.** 261 failing samples. A session claimed this sector (unclaimed part 1: the larger half of the unclaimed groups, re-measured at `a6ad2d70`) on 2026-12-04. The split and gate report are in the project files under `samples-unclaimed/`. Groups whose family another sector already works (`named_const_callable_family`, `reference_recast_backing_footprint`, the `checked_asm_*` families) stay with that sector.
   - 1 sample: "root grant … must name a visible provider or allowed machine declaration". Families: `write_only_reference_store` 1.
   - 10 samples: "machine … has an uncovered Trap crash; publish a same-cause … route whose guard covers this site. (no proof found from the facts available here: the g…". Families: `build_target_provider` 9, `inferred_record_equation_call` 1.
   - 10 samples: "not supported yet: machine generic machine read without arguments: …". Families: `indexed_recoverable_replacement_window` 9, `probes/selector_once` 1.
@@ -137,7 +137,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - `non_owning_reference_erasure` (7 failures in the original audit). Verify the archived field, match-join and selected-provider placements through the public compiler, including their intended-invalid twins.
   - 5 samples: "this value's type carries no domain and the local it initializes declares …: a type gains or loses a domain only through a cast that names the domain…". Families: `opaque_closed_carrier_exchange` 2, `probes/borrowed_ascii_array_param` 1, `probes/derived_content_partition` 1, `probes/derived_content_partition/repeated` 1.
   - 4 samples: "not supported yet: call reference descriptor has no complete original loan correspondence". Families: `reference_arrival_handoff` 4.
-  - 4 samples: "not supported yet: typing result without a lifetime of a signature with several input lifetimes". Families: `write_only_reference_store` 4.
   - 2 samples: "storage is changed while a conflicting reference remains live (conflicting loans)". Families: `reference_arrival_handoff` 2.
   - 3 samples: "not supported yet: exact arithmetic". Families: `narrow_to_narrow_truncation_64to8_mask_bound` 3.
   - 3 samples: "not supported yet: expression const". Families: `domain_carrier_identity` 2, `checked_asm_nominal_predicate` 1.

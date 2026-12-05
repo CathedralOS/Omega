@@ -427,22 +427,8 @@ impl Program<'_> {
         self.scope.extend(type_scope.iter().copied());
         let next_source_scope = self.extended_source_scope(type_sources.clone());
         let saved_source_scope = std::mem::replace(&mut self.source_scope, next_source_scope);
-        let saved_elision = std::mem::replace(
-            &mut self.elision,
-            crate::read::regions::Elision::Inputs(machine),
-        );
-        let saved_lifetime_owner = std::mem::replace(&mut self.lifetime_owner, machine);
-        let signature_types = (|| {
-            let mut formals = Vec::with_capacity(parameters.len());
-            for parameter in parameters.iter() {
-                formals.push(self.formal(id, parameter)?);
-            }
-            self.elision = crate::read::regions::Elision::Result(machine);
-            let result = self.result_type(id, state.return_type)?;
-            Ok((formals, result))
-        })();
-        self.lifetime_owner = saved_lifetime_owner;
-        self.elision = saved_elision;
+        let signature_types =
+            self.clause_signature_types(id, machine, parameters.iter(), state.return_type);
         let callee_source_scope = std::mem::replace(&mut self.source_scope, saved_source_scope);
         self.scope = saved_scope;
         let (formals, result) = signature_types?;
