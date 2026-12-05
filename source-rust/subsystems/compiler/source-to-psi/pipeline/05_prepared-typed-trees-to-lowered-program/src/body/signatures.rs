@@ -261,6 +261,12 @@ pub enum BorrowedReferent {
 /// Metadata for one formal passed by reference.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Borrowed {
+    /// Scalar observations of a shared proof-only reference, in declaration order.
+    /// The primitive referent itself has no field selector.
+    pub proof_fields: Vec<(
+        Option<semantic_vocabulary::StructuralFieldId>,
+        semantic_vocabulary::ScalarType,
+    )>,
     /// Index of this formal in `Signature::parameters`.
     pub position: usize,
     /// `Shared` (`@T`) or `Mutable` (`@mutable T`); the reader refuses `@write T`.
@@ -364,8 +370,13 @@ impl Signature {
     /// Returns true if the formal at `position` is a structural place (record or borrowed).
     /// The `k`-th such formal (0-based) gets place ID `k + 1` in clauses.
     pub fn is_place(&self, position: usize) -> bool {
-        self.borrowed(position).is_some()
-            || matches!(self.parameters.get(position), Some(ValueType::Record(..)))
+        self.parameters.get(position).is_some_and(|ty| {
+            formal_is_place(
+                *ty,
+                self.borrowed(position).is_some(),
+                self.is_erased(position),
+            )
+        })
     }
 
     /// Returns the structural result place ID, numbered after all structural inputs.
@@ -381,20 +392,64 @@ impl Signature {
 
     /// Returns each formal's value ID (`None` for places). See `formal_values`.
     pub fn formal_values(&self) -> Vec<Option<ValueId>> {
-        formal_values(
+        formal_reference_values(
             self.parameters
                 .iter()
+                .copied()
                 .enumerate()
-                .map(|(position, value_type)| {
-                    (
-                        *value_type,
-                        self.is_erased(position),
-                        self.borrowed(position).is_some(),
-                    )
-                }),
+                .map(|(position, ty)| (ty, self.is_erased(position))),
+            &self.borrowed,
             self.result,
         )
     }
+}
+
+/// A shared erased reference denotes proof scalars instead of a place.
+pub(crate) fn formal_is_place(ty: ValueType, borrowed: bool, erased: bool) -> bool {
+    if borrowed {
+        !erased
+    } else {
+        matches!(ty, ValueType::Record(..))
+    }
+}
+
+/// The checker numbers every scalar observation of an erased reference as a
+/// separate formal. Structural and ordinary value inputs keep one position.
+pub(crate) fn formal_positions(
+    count: usize,
+    borrowed: &[Borrowed],
+) -> impl Iterator<Item = std::ops::Range<usize>> {
+    let mut references = borrowed.iter().peekable();
+    let mut next = 0;
+    (0..count).map(move |position| {
+        let width = references
+            .next_if(|reference| reference.position == position)
+            .map_or(1, |reference| reference.proof_fields.len().max(1));
+        let first = next;
+        next += width;
+        first..next
+    })
+}
+
+pub(crate) fn formal_reference_values(
+    parameters: impl Iterator<Item = (ValueType, bool)> + Clone,
+    borrowed: &[Borrowed],
+    result: Option<ValueType>,
+) -> Vec<Option<ValueId>> {
+    terminal_check_tables::contracts::formal_value_columns(
+        parameters.enumerate().map(|(position, (ty, erased))| {
+            let reference = borrowed
+                .binary_search_by_key(&position, |formal| formal.position)
+                .ok()
+                .map(|index| &borrowed[index]);
+            terminal_check_tables::contracts::FormalScalars::new(
+                ty.declared().is_some(),
+                erased,
+                reference.map(|formal| formal.proof_fields.len()),
+            )
+        }),
+        result.and_then(ValueType::declared).is_some(),
+    )
 }
 
 /// Shared numbering for formal value IDs used by the reader and lowering: the `k`-th
@@ -475,6 +530,7 @@ impl Signature {
                 .borrowed
                 .iter()
                 .map(|borrowed| StaticBorrowed {
+                    proof_width: borrowed.proof_fields.len(),
                     position: borrowed.position,
                     access: borrowed.access,
                 })

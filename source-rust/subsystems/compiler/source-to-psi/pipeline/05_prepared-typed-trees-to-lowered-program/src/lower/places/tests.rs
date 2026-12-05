@@ -281,6 +281,7 @@ fn scalar_homes_keep_their_identity_beside_qualified_array_elements() {
         parameters: vec![plain],
         erased: Vec::new(),
         borrowed: vec![Borrowed {
+            proof_fields: Vec::new(),
             position: 0,
             access: language_core::ReferenceAccess::Shared,
             referent: crate::body::BorrowedReferent::Value,

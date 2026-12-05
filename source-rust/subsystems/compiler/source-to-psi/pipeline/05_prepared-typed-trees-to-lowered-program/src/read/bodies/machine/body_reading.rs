@@ -169,7 +169,9 @@ impl<'t> Program<'t> {
                     symbol,
                     value_type: *value_type,
                     assignable: borrowed.is_some_and(|access| access.is_exclusive()),
-                    homed: borrowed.is_some() && value_type.scalar().is_some(),
+                    homed: !signature.is_erased(position)
+                        && borrowed.is_some()
+                        && value_type.scalar().is_some(),
                     // Case analysis in the kernel demands a term but never a runtime value.
                     erased: signature.is_erased(position)
                         && !(self.mathematical && self.in_named_law(machine)),

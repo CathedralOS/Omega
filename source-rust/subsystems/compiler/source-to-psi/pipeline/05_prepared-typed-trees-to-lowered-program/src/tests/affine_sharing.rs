@@ -80,6 +80,7 @@ fn chain() -> crate::Elaboration {
     let borrowing = || {
         let mut signature = shaped(vec![view], None);
         signature.borrowed.push(Borrowed {
+            proof_fields: Vec::new(),
             position: 0,
             access: ReferenceAccess::Shared,
             referent: BorrowedReferent::Slice,

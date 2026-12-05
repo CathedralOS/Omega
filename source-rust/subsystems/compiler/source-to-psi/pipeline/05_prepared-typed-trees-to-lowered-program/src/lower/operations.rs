@@ -379,13 +379,17 @@ impl Lowering<'_> {
                     Some(Bound::UninitializedRegister) => {
                         Err(self.uninitialized_register(expression.source))
                     }
-                    Some(Bound::Home(_) | Bound::Record(_) | Bound::Observed(_)) | None => {
-                        Err(refuse(
-                            self.id,
-                            self.current.map_or(Construct::Machine, Construct::Block),
-                            Unserved::Expression("erased term that reads storage"),
-                        ))
-                    }
+                    Some(
+                        Bound::Home(_)
+                        | Bound::Record(_)
+                        | Bound::Observed(_)
+                        | Bound::ErasedRecord(_),
+                    )
+                    | None => Err(refuse(
+                        self.id,
+                        self.current.map_or(Construct::Machine, Construct::Block),
+                        Unserved::Expression("erased term that reads storage"),
+                    )),
                 }
             }
             _ => Err(refuse(
@@ -964,7 +968,7 @@ impl Lowering<'_> {
                         Err(self.internal("a record slot has a scalar type"))
                     }
                     // The reader rejects runtime reads of erased bindings, so this indicates a malformed body.
-                    Some(Bound::Erased(_)) => {
+                    Some(Bound::Erased(_) | Bound::ErasedRecord(_)) => {
                         Err(self.internal("an erased binding is read as a runtime value"))
                     }
                     Some(Bound::UninitializedRegister) => {

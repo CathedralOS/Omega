@@ -1,4 +1,5 @@
 use super::*;
+use semantic_vocabulary::ValueId;
 
 impl Program<'_> {
     pub(in crate::read) fn clause_term(
@@ -368,6 +369,48 @@ impl Program<'_> {
             // `LIMIT`'s declaration stores, as the body's value reader does.
             let read = self.constant_value(id, expression)?;
             let (term, value_type) = 'read: {
+                if let ExpressionNode::Member(member) = table.expression(read)
+                    && let ExpressionNode::Name(name) = table.expression(member.receiver)
+                    && let Some(position) = scope
+                        .slots
+                        .iter()
+                        .position(|slot| slot.symbol == name.symbol)
+                    && scope.slots[position].erased
+                    && scope.slots[position].borrowed.is_some()
+                    && let ValueType::Record(record, ..) = scope.slots[position].value_type
+                {
+                    let field = self.field_position(
+                        id,
+                        record,
+                        member.selection.field_symbol(),
+                        Unserved::Contract("unknown erased referent field"),
+                    )?;
+                    let crate::StorageShape::Record(fields) = &self.data_type(id, record)?.shape
+                    else {
+                        return Err(unavailable("erased referent is not a record"));
+                    };
+                    let value_type = fields
+                        .get(field)
+                        .ok_or_else(|| unavailable("erased referent field"))?
+                        .value_type;
+                    let scalar_type = value_type
+                        .scalar()
+                        .ok_or_else(|| unavailable("erased referent field is not scalar"))?;
+                    let value = scope
+                        .values
+                        .get(position)
+                        .copied()
+                        .flatten()
+                        .and_then(|first| ValueId::new(first.get() + field as u64))
+                        .ok_or_else(|| unavailable("erased referent field has no proof value"))?;
+                    break 'read (
+                        ScalarTerm::Value {
+                            id: value,
+                            scalar_type,
+                        },
+                        value_type,
+                    );
+                }
                 if let ExpressionNode::Call(call) = table.expression(read)
                     && let Some((predicate, argument)) =
                         self.byte_observation_clause_call(id, call)?
@@ -796,6 +839,16 @@ impl Program<'_> {
                         else {
                             return Err(unavailable("record formal named whole in a clause"));
                         };
+                        if scope.slots[slot].erased {
+                            let id =
+                                scope.values.get(slot).copied().flatten().ok_or_else(|| {
+                                    unavailable("erased referent has no proof value")
+                                })?;
+                            break 'read (
+                                ScalarTerm::Value { id, scalar_type },
+                                ValueType::Scalar(scalar_type, qualification),
+                            );
+                        }
                         let root = formal_place(id, scope.slots, slot)?;
                         let version = semantic_vocabulary::ContentPlaceVersion::Current;
                         let term = match scalar_type {

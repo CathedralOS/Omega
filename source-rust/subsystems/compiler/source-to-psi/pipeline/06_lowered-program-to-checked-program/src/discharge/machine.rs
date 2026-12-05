@@ -1438,7 +1438,7 @@ pub(super) fn fill_contract_facts<'a>(
         };
         let call = sites.invocation(module, lowered, tables, row)?;
         let contract = &call.contract;
-        let erased = erased_actuals(contract, call.inputs, id, invocation)?;
+        let mut erased = erased_actuals(contract, call.inputs, id, invocation)?;
         // Selected operation equations for this call (`AppliedOperation`).
         let applied = match row.callee {
             Callee::Declared(semantic_vocabulary::TargetMachineCallable::Machine(callee)) => tables
@@ -1464,6 +1464,31 @@ pub(super) fn fill_contract_facts<'a>(
         let mut ensures = contract.ensures.scalar_clauses().peekable();
         if ensures.peek().is_none() && applied.is_empty() && realized.is_empty() {
             continue;
+        }
+        if !erased.is_empty() {
+            let concerns = Construct::Invocation(invocation);
+            storage
+                .at_call(
+                    references,
+                    tables,
+                    &row.actuals,
+                    call.structural_inputs(),
+                    row.site,
+                    concerns,
+                )?
+                .freeze_erased_terms(&mut erased, |id| {
+                    contract
+                        .ensures
+                        .scalar_clauses()
+                        .any(|(_, clause)| clause.any_value_id(|v| v == id))
+                        || applied
+                            .iter()
+                            .any(|clause| clause.any_value_id(|v| v == id))
+                        || realized
+                            .iter()
+                            .any(|(_, clause)| clause.any_value_id(|v| v == id))
+                })
+                .map_err(|unbound| unbound.refusal(id, concerns))?;
         }
         // Identities in hand at this call: a call's result congruent with
         // one of their applications holds its construction.

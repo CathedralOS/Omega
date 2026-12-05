@@ -332,6 +332,7 @@ mod tests {
         }
         let place = PlaceId::new(1).unwrap();
         let mut state = State {
+            erased_sources: Default::default(),
             regions: vec![Some(Region::new(true))],
             active: vec![place],
             claims: Default::default(),

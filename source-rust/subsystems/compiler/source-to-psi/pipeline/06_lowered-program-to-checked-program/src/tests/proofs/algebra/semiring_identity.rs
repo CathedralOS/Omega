@@ -598,10 +598,7 @@ fn an_erased_type_argument_retains_the_callers_identity() {
     assert_cited_semiring_identity(verdict);
     let uncited = through_formal(UNCITED);
     let statement = unproved_statement_at_ensures(&uncited, generic(&uncited));
-    assert!(
-        statement.ends_with("stated(|proof|::Identity::<T>(Ring.add(b, a), Ring.add(a, b)))"),
-        "{statement}"
-    );
+    assert!(statement.ends_with(ensures_text(&uncited)), "{statement}");
 }
 
 #[test]

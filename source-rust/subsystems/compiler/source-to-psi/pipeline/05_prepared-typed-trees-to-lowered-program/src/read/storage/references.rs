@@ -339,6 +339,7 @@ impl Program<'_> {
             }
         };
         let formal = crate::Borrowed {
+            proof_fields: Vec::new(),
             position: 0,
             access,
             referent: crate::body::BorrowedReferent::Value,
@@ -1008,6 +1009,7 @@ mod tests {
                 .iter()
                 .enumerate()
                 .map(|(position, regions)| crate::Borrowed {
+                    proof_fields: Vec::new(),
                     position,
                     access: language_core::ReferenceAccess::Shared,
                     referent: crate::body::BorrowedReferent::Value,

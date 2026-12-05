@@ -1858,12 +1858,14 @@ fn a_component_partition_keeps_fields_live_without_recreating_the_wrapper() {
     let active = vec![id(1)];
     assert!(
         State {
+            erased_sources: Default::default(),
             regions: vec![Some(region)],
             active: active.clone(),
             claims: Default::default(),
             residents: Default::default(),
         }
         .meet(&State {
+            erased_sources: Default::default(),
             regions: vec![Some(Region::new(true))],
             active,
             claims: Default::default(),
@@ -2026,6 +2028,7 @@ fn an_invalid_last_use_path_keeps_its_scheduled_operation() {
     let mut analysis = owned_analysis(&types);
     analysis.reference_candidates = Some(&candidates);
     let state = State {
+        erased_sources: Default::default(),
         regions: vec![Some(Region::new(true))],
         active: vec![place],
         claims: Default::default(),
@@ -2059,6 +2062,7 @@ fn a_reference_release_consumes_only_the_owned_descriptor() {
     let place = PlaceId::new(1).unwrap();
     let mut analysis = owned_analysis(&types);
     let mut state = State {
+        erased_sources: Default::default(),
         regions: vec![Some(Region::new(true))],
         active: vec![place],
         claims: Default::default(),
@@ -2097,6 +2101,7 @@ fn a_reference_release_consumes_only_the_owned_descriptor() {
     let mut borrowed = owned_analysis(&types);
     borrowed.roots[0].as_mut().unwrap().owned = false;
     let mut borrowed_state = State {
+        erased_sources: Default::default(),
         regions: vec![Some(Region::new(true))],
         active: Vec::new(),
         claims: Default::default(),
@@ -2232,6 +2237,7 @@ fn nominal_reference_components_end_only_after_the_wrapper_is_decomposed() {
     let mut analysis = owned_analysis(&types);
     analysis.reference_candidates = Some(&candidates);
     let mut state = State {
+        erased_sources: Default::default(),
         regions: vec![Some(Region::new(true))],
         active: vec![place],
         claims: Default::default(),
@@ -2288,6 +2294,7 @@ fn a_reference_observation_needs_its_descriptor_without_owning_its_backing() {
     let place = PlaceId::new(1).unwrap();
     let site = Site::Operation(OperationId::new(1).unwrap());
     let mut state = State {
+        erased_sources: Default::default(),
         regions: vec![Some(Region::new(true))],
         active: vec![place],
         claims: Default::default(),
@@ -3545,4 +3552,24 @@ fn an_indexed_move_cannot_drop_a_live_logical_claim() {
         })
     ));
     assert_eq!(state, before);
+}
+
+#[test]
+fn silent_retirement_preserves_an_erased_source_only_on_every_arrival() {
+    let arrival = |region, retired| State {
+        regions: vec![region],
+        erased_sources: vec![Some(retired)],
+        ..State::default()
+    };
+    let silently_retired = arrival(None, true);
+    for (other, available) in [
+        (arrival(None, true), true),
+        (arrival(Some(Region::new(true)), false), true),
+        (arrival(None, false), false),
+        (arrival(Some(Region::new(false)), false), false),
+    ] {
+        let joined = silently_retired.meet(&other).unwrap();
+        assert_eq!(joined.erased_sources[0], Some(available));
+        assert!(joined.regions[0].is_none());
+    }
 }

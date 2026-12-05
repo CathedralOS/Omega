@@ -408,6 +408,9 @@ enum ReferenceExit {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct State {
     regions: Vec<Option<Region>>,
+    // A source owner can still supply a proof after its no-code home retired.
+    // Empty without proof observations; an occupied row tracks that place.
+    erased_sources: Vec<Option<bool>>,
     // Allocation order of live owned homes; normal-edge disposal walks this frontier.
     active: Vec<PlaceId>,
     claims: claims::ClaimsState,
@@ -483,6 +486,8 @@ mod analysis_access;
 mod analysis_flow;
 #[path = "walk/operations.rs"]
 mod analysis_operations;
+#[path = "walk/erased.rs"]
+mod erased;
 #[path = "walk/liveness.rs"]
 mod liveness;
 mod machine;

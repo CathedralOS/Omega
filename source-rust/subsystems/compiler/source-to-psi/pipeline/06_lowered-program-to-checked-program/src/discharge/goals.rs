@@ -243,11 +243,8 @@ pub(crate) fn stated_goal<'a>(
                 (invocation, row, &call),
                 id,
                 concerns,
-                |bindings| {
-                    let clause =
-                        crate::static_contracts::forwarded_at_site(tables, row.site, clause);
-                    substitute_goal(&clause, bindings)
-                },
+                &crate::static_contracts::forwarded_at_site(tables, row.site, clause),
+                |clause, bindings| substitute_goal(clause, bindings),
             )
         }
         ObligationKind::DataDomain { operation, clause } => {

@@ -19,16 +19,19 @@ pub(super) fn verdict(fixture: &str) -> String {
         Err(crate::CompilationRefusal::Elaboration(refusal))
         | Ok(RouteVerdict::FallBack(refusal)) => refusal.detail,
         Ok(RouteVerdict::Rejected {
+            formations,
             violations,
             unproved,
-            ..
+            unestablished,
+            conflicts,
+            exceeded,
         }) => {
             if let Some(violation) = violations.first() {
                 format!("violation: {}", violation.statement)
             } else if let Some(obligation) = unproved.first() {
                 format!("unproved: {}", obligation.statement)
             } else {
-                "rejected".to_owned()
+                format!("rejected: {unestablished:?} {conflicts:?} {formations:?} {exceeded:?}")
             }
         }
         Ok(RouteVerdict::Accepted(accepted)) => {
@@ -36,6 +39,193 @@ pub(super) fn verdict(fixture: &str) -> String {
             "accepted".to_owned()
         }
         other => panic!("{other:?}"),
+    }
+}
+
+/// A direct loan and a named reference supply the same checked prestate.
+#[test]
+fn erased_shared_reference_names_the_scalar_at_the_call() {
+    let source = "
+        machine keep(value: i32, witness [erased]: @i32) -> i32
+        requires $witness == 7 { value }
+        machine main() {
+            let scalar: i32 = 7;
+            let reference: @i32 = @scalar;
+            let direct: i32 = keep(1, @scalar);
+            let aliased: i32 = keep(2, reference);
+        }";
+    for (variant, source) in [
+        (
+            "direct",
+            source.replace("let aliased: i32 = keep(2, reference);", ""),
+        ),
+        (
+            "named",
+            source.replace("let direct: i32 = keep(1, @scalar);", ""),
+        ),
+        ("both", source.to_owned()),
+    ] {
+        assert_eq!(verdict(&source), "accepted", "{variant}");
+    }
+    let wrong = source.replace("scalar: i32 = 7", "scalar: i32 = 8");
+    let rejected = verdict(&wrong);
+    assert!(rejected.contains("requires"), "{rejected}");
+    let runtime = source.replace("{ value }", "{ $witness }");
+    let rejected = verdict(&runtime);
+    assert!(rejected.contains("erased"), "{rejected}");
+}
+
+/// A record proof keeps fields of the same carrier distinct. Passing a
+/// record and a scalar by erased reference adds no executable call lanes.
+#[test]
+fn erased_shared_reference_fields_keep_their_identity_and_have_no_executable_lanes() {
+    let source = "
+        data Pair { left: i32; right: i32; }
+        machine keep(proof [erased]: @Pair, runtime: i32, tag [erased]: @i32) -> i32
+        requires proof.left == 3
+        requires proof.right == 7
+        requires $tag == 9 { runtime }
+        machine build_entry() {
+            let pair: Pair = Pair { left: 3, right: 7 };
+            let tag: i32 = 9;
+            _ = keep(@pair, 41, @tag);
+        }";
+    let verdict = judge_build(source).unwrap();
+    let RouteVerdict::Accepted(accepted) = verdict else {
+        panic!("{verdict:?}");
+    };
+    let publication = accepted.publish_invocation().unwrap();
+    let module = publication.artifact.view().module();
+    let keep = module
+        .machines
+        .iter()
+        .find(|machine| machine.erased_scalar_formals.len() == 3)
+        .unwrap();
+    assert_eq!(keep.parameters.len(), 1);
+    assert_eq!(keep.parameter_order.len(), 1);
+    assert!(keep.structural_parameters.is_empty());
+    assert!(keep.operations().next().is_none());
+    assert!(keep.blocks.iter().all(|block| matches!(&block.terminator,
+        terminal_psi::Terminator::Return { cleanup_actions, .. } if cleanup_actions.is_empty())));
+    let calls = module
+        .machines
+        .iter()
+        .flat_map(|machine| machine.operations())
+        .filter_map(|op| match &op.kind {
+            terminal_psi::OperationKind::Call {
+                callee,
+                arguments,
+                erased_arguments,
+                ..
+            } if *callee == keep.id => Some((arguments.len(), erased_arguments.len())),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(calls, vec![(1, 3)]);
+
+    // Removing the proof inputs must preserve the actual executable paths
+    // in the caller and callee, including homes, loans and edge cleanup.
+    let ordinary = source
+        .replace("proof [erased]: @Pair, ", "")
+        .replace(", tag [erased]: @i32", "")
+        .replace("requires proof.left == 3", "")
+        .replace("requires proof.right == 7", "")
+        .replace("requires $tag == 9", "")
+        .replace("@pair, 41, @tag", "41");
+    let RouteVerdict::Accepted(ordinary) = judge_build(&ordinary).unwrap() else {
+        panic!("the control with the same executable locals and call must check");
+    };
+    let control = ordinary.publish_invocation().unwrap();
+    let control = control.artifact.view().module();
+    assert_eq!(module.machines.len(), control.machines.len());
+    for (machine, ordinary) in module.machines.iter().zip(&control.machines) {
+        assert_eq!(machine.structural_places, ordinary.structural_places);
+        assert_eq!(machine.loan_completions, ordinary.loan_completions);
+        assert_eq!(machine.blocks.len(), ordinary.blocks.len());
+        for (block, ordinary) in machine.blocks.iter().zip(&ordinary.blocks) {
+            assert!(
+                block
+                    .operations
+                    .iter()
+                    .map(|op| std::mem::discriminant(&op.kind))
+                    .eq(ordinary
+                        .operations
+                        .iter()
+                        .map(|op| std::mem::discriminant(&op.kind)))
+            );
+            assert!(
+                block
+                    .terminator
+                    .cleanup_rosters()
+                    .eq(ordinary.terminator.cleanup_rosters())
+            );
+        }
+    }
+
+    for (from, to) in [
+        ("left: 3,", "left: 8,"),
+        ("right: 7 }", "right: 8 }"),
+        ("tag: i32 = 9", "tag: i32 = 8"),
+    ] {
+        let rejected = self::verdict(&source.replace(from, to));
+        assert!(rejected.starts_with("unproved:"), "{from}: {rejected}");
+    }
+    let runtime = source.replace("{ runtime }", "{ proof.right }");
+    let rejected = self::verdict(&runtime);
+    assert!(rejected.contains("runtime use of an erased"), "{rejected}");
+}
+
+/// A callee can pass its erased references on by using the same proof values
+/// that appear in its own preconditions.
+#[test]
+fn erased_shared_formals_forward_without_reading_runtime_storage() {
+    let source = "
+        data Proof { field: i32; }
+        machine keep(scalar [erased]: @i32, proof [erased]: @Proof)
+        requires $scalar == 3 requires proof.field == 7 {}
+        machine forward(scalar [erased]: @i32, proof [erased]: @Proof)
+        requires $scalar == 3 requires proof.field == 7 { keep(scalar, proof); }
+        machine main() {
+            let scalar: i32 = 3;
+            let proof: Proof = Proof { field: 7 };
+            forward(@scalar, @proof);
+        }";
+    assert_eq!(verdict(source), "accepted");
+    let wrong = source.replace("Proof { field: 7 }", "Proof { field: 8 }");
+    let refusal = verdict(&wrong);
+    assert!(
+        refusal.contains("cannot prove requires contract for call"),
+        "{refusal}"
+    );
+}
+
+/// Even an unused proof-only shared reference must be formed from storage
+/// whose owner still has it. Giving the record away invalidates the supply.
+#[test]
+fn erased_shared_reference_cannot_reborrow_a_consumed_record() {
+    let source = "
+        data Pair { value: i32; }
+        machine consume(pair: Pair) {}
+        machine keep(pair [erased]: @Pair) {}
+        machine build_entry() {
+            let pair: Pair = Pair { value: 7 };
+            consume(pair); keep(@pair);
+        }";
+    let named = source.replace(
+        "consume(pair); keep(@pair);",
+        "let witness: @Pair = @pair; consume(pair); keep(witness);",
+    );
+    for source in [source, &named] {
+        let verdict = judge_build(source).unwrap();
+        let RouteVerdict::Rejected { unestablished, .. } = verdict else {
+            panic!("expected the consumed owner to be unavailable: {verdict:?}");
+        };
+        assert!(
+            unestablished.iter().any(|fault| fault
+                .detail
+                .contains("owned storage is used after its value was transferred or consumed")),
+            "{unestablished:?}"
+        );
     }
 }
 

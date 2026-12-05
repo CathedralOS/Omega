@@ -37,6 +37,9 @@ pub struct MachineNames {
     pub state: String,
     /// The formals' names in position order.
     pub formals: Vec<String>,
+    /// Checked-to-authored parameter positions when a reference contributes
+    /// several erased scalar formals. Empty for the one-to-one layout.
+    pub formal_sources: Vec<usize>,
     /// The authored text of each `requires` clause, in the canonical order
     /// `Signature::requires` holds them: a `CallRequirement`'s `clause`
     /// indexes this.
@@ -140,6 +143,15 @@ impl ClauseText {
 }
 
 impl MachineNames {
+    pub fn formal_name(&self, checked_position: usize) -> Option<&String> {
+        let position = if self.formal_sources.is_empty() {
+            checked_position
+        } else {
+            *self.formal_sources.get(checked_position)?
+        };
+        self.formals.get(position)
+    }
+
     /// The clause as authored, over this machine's own formals.
     pub fn authored(&self, clause: &ClauseText) -> String {
         clause.render(&|position| {

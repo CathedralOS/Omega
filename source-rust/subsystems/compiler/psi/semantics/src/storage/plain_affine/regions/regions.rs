@@ -623,7 +623,19 @@ impl State {
                 "owned homes established in different orders at a reconvergence",
             ));
         }
+        let mut erased_sources = self.erased_sources.clone();
+        for (raw, source) in erased_sources.iter_mut().enumerate() {
+            let Some(retired) = source else { continue };
+            let whole = |state: &State| {
+                state.regions[raw].as_ref().map_or_else(
+                    || state.erased_sources.get(raw) == Some(&Some(true)),
+                    |region| region.available(&[]) && !region.initializing_at(&[]),
+                )
+            };
+            *retired = regions[raw].is_none() && whole(self) && whole(other);
+        }
         Ok(State {
+            erased_sources,
             regions,
             active,
             claims: self.claims.meet(&other.claims)?,

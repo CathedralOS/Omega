@@ -96,6 +96,7 @@ fn explicit_array_views_retain_backing_and_a_separate_loan() {
         signatures.push(shaped(vec![array], None));
         let mut callee = shaped(vec![view], None);
         callee.borrowed.push(Borrowed {
+            proof_fields: Vec::new(),
             position: 0,
             access,
             referent: BorrowedReferent::Slice,

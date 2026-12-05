@@ -78,6 +78,7 @@ pub(in crate::tests) fn lower_lending(
             .borrowed
             .iter()
             .map(|(position, access)| Borrowed {
+                proof_fields: Vec::new(),
                 referent: crate::lowering::BorrowedReferent::Value,
                 position: *position,
                 access: *access,

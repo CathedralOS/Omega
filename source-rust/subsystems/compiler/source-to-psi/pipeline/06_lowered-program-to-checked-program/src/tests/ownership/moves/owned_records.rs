@@ -124,6 +124,7 @@ fn a_no_normal_borrow_keeps_the_callers_affine_owner_suspended() {
             parameters: if borrowed { vec![point()] } else { Vec::new() },
             borrowed: if borrowed {
                 vec![Borrowed {
+                    proof_fields: Vec::new(),
                     position: 0,
                     access: ReferenceAccess::Mutable,
                     referent: crate::lowering::BorrowedReferent::Value,

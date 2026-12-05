@@ -551,13 +551,29 @@ pub(crate) fn erased_actuals(
         .iter()
         .zip(supplied)
         .map(|(formal, term)| match term {
-            ScalarTerm::Value { .. }
+            term if term.scalar_type() != formal.scalar_type => Err(refuse(
+                RefusalReason::ForeignIdentity,
+                "erased actual type differs from its formal",
+            )),
+            ScalarTerm::BooleanField {
+                version: semantic_vocabulary::ContentPlaceVersion::Current,
+                ..
+            }
+            | ScalarTerm::IntegerField {
+                version: semantic_vocabulary::ContentPlaceVersion::Current,
+                ..
+            }
+            | ScalarTerm::IeeeFloatField {
+                version: semantic_vocabulary::ContentPlaceVersion::Current,
+                ..
+            }
+            | ScalarTerm::Value { .. }
             | ScalarTerm::Integer { .. }
             | ScalarTerm::Boolean(_)
             | ScalarTerm::DeclarationApplication { .. } => Ok((formal.id, term.clone())),
             _ => Err(refuse(
                 RefusalReason::Unsupported,
-                "erased actual outside values, literals, and declaration applications",
+                "erased actual is not a scalar proof input",
             )),
         })
         .collect()
@@ -804,37 +820,48 @@ pub(crate) fn at_call_actuals<'a>(
     ),
     id: MachineId,
     concerns: Construct,
-    state: impl FnOnce(&mut dyn Bindings<Error = Unbound>) -> Result<Proposition, Unbound>,
+    clause: &Proposition,
+    state: impl FnOnce(&Proposition, &mut dyn Bindings<Error = Unbound>) -> Result<Proposition, Unbound>,
 ) -> Checked<Proposition> {
-    let erased = erased_actuals(&call.contract, call.inputs, id, invocation)?;
+    let mut erased = erased_actuals(&call.contract, call.inputs, id, invocation)?;
     let formals = call.structural_inputs();
-    let over_actuals = |runtime: &mut dyn Bindings<Error = Unbound>| {
-        state(&mut ErasedTerms {
-            terms: &erased,
-            runtime,
-        })
-    };
     match row.site {
         InvocationSite::Cleanup {
             edge,
             action_ordinal,
-        } => over_actuals(&mut storage.at_cleanup_call(
-            references,
-            tables,
-            &row.actuals,
-            formals,
-            edge,
-            action_ordinal,
-            concerns,
-        )?),
-        site => over_actuals(&mut storage.at_call(
-            references,
-            tables,
-            &row.actuals,
-            formals,
-            site,
-            concerns,
-        )?),
+        } => {
+            let mut runtime = storage.at_cleanup_call(
+                references,
+                tables,
+                &row.actuals,
+                formals,
+                edge,
+                action_ordinal,
+                concerns,
+            )?;
+            state(
+                clause,
+                &mut ErasedTerms {
+                    terms: &erased,
+                    runtime: &mut runtime,
+                },
+            )
+        }
+        site => {
+            let mut runtime =
+                storage.at_call(references, tables, &row.actuals, formals, site, concerns)?;
+            runtime
+                .freeze_erased_terms(&mut erased, |id| clause.any_value_id(|found| found == id))
+                .and_then(|()| {
+                    state(
+                        clause,
+                        &mut ErasedTerms {
+                            terms: &erased,
+                            runtime: &mut runtime,
+                        },
+                    )
+                })
+        }
     }
     .map_err(|unbound| unbound.refusal(id, concerns))
 }

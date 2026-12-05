@@ -116,20 +116,7 @@ impl crate::Bindings for TheoremSubjects<'_, '_, '_> {
             ScalarTerm::IntegerField { root, path, .. }
             | ScalarTerm::BooleanField { root, path, .. }
             | ScalarTerm::IeeeFloatField { root, path, .. } => {
-                let storage = self.held.storage;
-                let concerns = self.held.concerns;
-                let base = Lineage {
-                    root: *root,
-                    segments: Vec::new(),
-                };
-                let established =
-                    storage
-                        .projection_type(&base, concerns)
-                        .ok_or(crate::Unbound::Unsupported(
-                            "logical data subject's record has no type",
-                        ))?;
-                let place = storage.actual_projection(&base, established, path, concerns)?;
-                self.held.held_at(&place).observation(&place, scalar_type)
+                self.held.caller_scalar(*root, path, scalar_type)
             }
             other => Ok(other.clone()),
         }
@@ -185,6 +172,47 @@ impl crate::Bindings for TheoremSubjects<'_, '_, '_> {
 }
 
 impl<'a> AtCall<'_, 'a> {
+    /// Record the value at the actual call, before a later write could change
+    /// the same cell. The storage checker supplies the value that reaches it.
+    pub(crate) fn freeze_erased_terms(
+        &mut self,
+        terms: &mut Vec<(ValueId, ScalarTerm)>,
+        needed: impl Fn(ValueId) -> bool,
+    ) -> Result<(), crate::Unbound> {
+        // Only immutable observations used by these clauses may enter their
+        // substitution. An unused current-place term can never escape unbound.
+        terms.retain(|(formal, _)| needed(*formal));
+        for (_, term) in terms {
+            let (root, path) = match &*term {
+                ScalarTerm::IntegerField { root, path, .. }
+                | ScalarTerm::BooleanField { root, path, .. }
+                | ScalarTerm::IeeeFloatField { root, path, .. } => (*root, path),
+                _ => continue,
+            };
+            *term = self.caller_scalar(root, path, term.scalar_type())?;
+        }
+        Ok(())
+    }
+
+    fn caller_scalar(
+        &mut self,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+        scalar_type: ScalarType,
+    ) -> Result<ScalarTerm, crate::Unbound> {
+        let base = Lineage {
+            root,
+            segments: Vec::new(),
+        };
+        let established = self.storage.projection_type(&base, self.concerns).ok_or(
+            crate::Unbound::Unsupported("logical data subject's record has no type"),
+        )?;
+        let place = self
+            .storage
+            .actual_projection(&base, established, path, self.concerns)?;
+        self.held_at(&place).observation(&place, scalar_type)
+    }
+
     pub(in crate::storage::places) fn actual(
         &self,
         root: PlaceId,

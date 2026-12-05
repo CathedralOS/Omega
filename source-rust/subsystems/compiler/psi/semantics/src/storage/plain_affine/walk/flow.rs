@@ -516,6 +516,9 @@ impl<'a> Analysis<'a> {
         ) {
             self.end_references(&mut state, at, site)?;
         }
+        if let Some(call) = block.terminator.module_invocation() {
+            self.erased_observations(&state, call.erased_arguments, site)?;
+        }
         match &block.terminator {
             Terminator::StructuralCase {
                 source,
@@ -676,6 +679,24 @@ impl<'a> Analysis<'a> {
             self.successor = successor.map(|_| (ordinal, edge));
             let target = successor.map(|(_, target, _)| target);
             if let Some((_, target, arguments)) = successor {
+                let erased = match &block.terminator {
+                    Terminator::Jump {
+                        erased_arguments, ..
+                    } => erased_arguments.as_slice(),
+                    Terminator::Conditional {
+                        when_true,
+                        when_false,
+                        ..
+                    } => {
+                        if edge == when_true.edge {
+                            &when_true.erased_arguments
+                        } else {
+                            &when_false.erased_arguments
+                        }
+                    }
+                    _ => &[],
+                };
+                self.erased_observations(&outgoing, erased, Site::Edge(edge))?;
                 self.capture_successor(machine, &mut outgoing, edge, target, arguments)
                     .map_err(|error| error.at(Site::Edge(edge)))?;
             }
@@ -839,6 +860,7 @@ impl<'a> Analysis<'a> {
                     let root = self
                         .root(place)?
                         .ok_or(Error::malformed("allocated home has no ownership row"))?;
+                    let structural_type = root.structural_type;
                     if !root.affine {
                         let unrestricted =
                             root.multiplicity == terminal_psi::StructuralMultiplicity::Unrestricted;
@@ -860,6 +882,13 @@ impl<'a> Analysis<'a> {
                             });
                         }
                         if explicit || retired_at_join {
+                            erased::retire(
+                                &mut outgoing.erased_sources,
+                                raw,
+                                region,
+                                self.types,
+                                structural_type,
+                            );
                             actions.push(TerminalAffineCleanupAction::RetireHome(place));
                             outgoing.regions[raw] = None;
                         } else {
@@ -951,6 +980,16 @@ impl<'a> Analysis<'a> {
                                 )
                             })
                             .count();
+                        if matches!(disposal.as_slice(), [TerminalAffineCleanupAction::DiscardRoot(p) | TerminalAffineCleanupAction::RetireHome(p)] if *p == place)
+                        {
+                            erased::retire(
+                                &mut outgoing.erased_sources,
+                                raw,
+                                region,
+                                self.types,
+                                structural_type,
+                            );
+                        }
                         actions.extend(disposal);
                         outgoing.regions[raw] = None;
                     }
@@ -1069,6 +1108,9 @@ impl<'a> Analysis<'a> {
         let Some(root) = self.root(place)? else {
             return Ok(());
         };
+        if let Some(Some(retired)) = state.erased_sources.get_mut(index(place.get())?) {
+            *retired = false;
+        }
         state.residents.handoff(place, &[], site)?;
         let region = &mut state.regions[index(place.get())?];
         if root.owned && region.is_none() {

@@ -145,6 +145,159 @@ impl Observation {
 }
 
 impl Lowering<'_> {
+    /// Name the caller's storage at the proof argument. This path walk cannot
+    /// emit an operation or turn an unevaluated index or temporary into a value.
+    pub(in crate::lower) fn erased_referent(
+        &mut self,
+        argument: &crate::body::Expression,
+        field: Option<semantic_vocabulary::StructuralFieldId>,
+        scalar: ScalarType,
+    ) -> Checked<ScalarTerm> {
+        use super::{Bound, Step};
+        use crate::body::{ExpressionKind, ValueType};
+        let ExpressionKind::Borrow { place, .. } = &argument.kind else {
+            return Err(self.internal("erased reference argument lost its shared borrow"));
+        };
+        let mut prefix: Vec<_> = field
+            .map(CanonicalStructuralPathSegment::Field)
+            .into_iter()
+            .collect();
+        let mut current = place.as_ref();
+        let slot = loop {
+            match &current.kind {
+                ExpressionKind::Slot(slot) => break *slot,
+                ExpressionKind::Referent(descriptor) => {
+                    prefix.push(CanonicalStructuralPathSegment::Referent);
+                    current = descriptor;
+                }
+                ExpressionKind::Field { base, field } => {
+                    let Some(ValueType::Record(owner, ..)) = base.result else {
+                        return Err(self.internal("erased projection has no owner"));
+                    };
+                    let field = self
+                        .declared(Step::Field {
+                            owner,
+                            field: *field,
+                        })?
+                        .id;
+                    prefix.push(CanonicalStructuralPathSegment::Field(field));
+                    current = base;
+                }
+                _ => {
+                    return Err(crate::refuse(
+                        self.id,
+                        Construct::Machine,
+                        crate::Unserved::Expression(
+                            "erased reference needs a statically named place",
+                        ),
+                    ));
+                }
+            }
+        };
+        let bound = *self.slot_mut(slot)?;
+        if prefix.is_empty() && matches!(bound, Some(Bound::Scalar(_) | Bound::Erased(_))) {
+            return Ok(self.witness(current)?.term(&self.erased_applications));
+        }
+        if let Some(Bound::ErasedRecord(first)) = bound
+            && let [CanonicalStructuralPathSegment::Field(field)] = prefix.as_slice()
+            && let ValueType::Record(owner, ..) = self.slot_type(slot)?
+            && let crate::StorageShape::Record(fields) = &self.record_type(owner)?.shape
+            && let Some(offset) = fields.iter().position(|declared| declared.id == *field)
+        {
+            let id = semantic_vocabulary::ValueId::new(first.get() + offset as u64)
+                .ok_or_else(|| self.internal("erased referent field identity overflow"))?;
+            return Ok(ScalarTerm::Value {
+                id,
+                scalar_type: scalar,
+            });
+        }
+        let (mut root, mut path) = match bound {
+            Some(Bound::Home(root) | Bound::Record(root)) => (root, Vec::new()),
+            Some(Bound::Observed(index)) => {
+                let (root, segments) = self.lineage(self.observed[index].place)?;
+                let mut path = Vec::with_capacity(segments.len());
+                for segment in segments {
+                    path.push(match segment {
+                        Segment::Field(field) => CanonicalStructuralPathSegment::Field(field),
+                        Segment::Case(case) => CanonicalStructuralPathSegment::Case(case),
+                        Segment::FixedIndex(index) => {
+                            CanonicalStructuralPathSegment::FixedIndex(index)
+                        }
+                        Segment::Referent => CanonicalStructuralPathSegment::Referent,
+                        _ => {
+                            return Err(crate::refuse(
+                                self.id,
+                                Construct::Machine,
+                                crate::Unserved::Expression(
+                                    "erased reference with a dynamic projection",
+                                ),
+                            ));
+                        }
+                    });
+                }
+                (root, path)
+            }
+            _ => {
+                return Err(crate::refuse(
+                    self.id,
+                    Construct::Machine,
+                    crate::Unserved::Expression("erased reference has no established backing"),
+                ));
+            }
+        };
+        path.extend(prefix.into_iter().rev());
+        // Last-use planning can release a named descriptor immediately when
+        // the only remaining use is in a proof. The logical observation names
+        // the place lent, whose value and availability are checked at the call.
+        if path.first() == Some(&CanonicalStructuralPathSegment::Referent)
+            && let Some(lender) = self.direct_shared_lender(root)
+        {
+            root = lender;
+            path.remove(0);
+        }
+        let mut exact = self.exact_root(root)?;
+        for segment in &path {
+            exact = self.project(exact, projection(*segment))?;
+        }
+        self.name_contents(exact, ValueType::plain(scalar))?;
+        match scalar {
+            ScalarType::Boolean => Ok(ScalarTerm::boolean_field_path(root, path)),
+            ScalarType::Integer(integer) => Ok(ScalarTerm::integer_field_path(root, path, integer)),
+            ScalarType::IeeeFloat(format) => {
+                Ok(ScalarTerm::ieee_float_field_path(root, path, format))
+            }
+            ScalarType::Callable(_) => Err(crate::refuse(
+                self.id,
+                Construct::Machine,
+                crate::Unserved::Expression("erased reference to a callable value"),
+            )),
+        }
+    }
+
+    /// The direct shared borrow still has its original lender in this block
+    /// when nothing since formation has read, exposed, or written storage.
+    /// Other descriptor flows keep their ordinary place and lifetime checks.
+    fn direct_shared_lender(&self, descriptor: PlaceId) -> Option<PlaceId> {
+        let (kind, _) = self.roots.get(descriptor)?;
+        let (producer, _) = kind.as_operation_result()?;
+        let operations = &self.blocks.get(self.current?)?.operations;
+        // Structural producers are emitted directly into their draft block.
+        let mut after = operations.iter().rev();
+        let formation = after.find(|op| op.id == producer || !op.kind.storage_uses().is_empty())?;
+        if formation.id != producer {
+            return None;
+        }
+        let OperationKind::EstablishReference {
+            source,
+            storage: None,
+        } = &formation.kind
+        else {
+            return None;
+        };
+        (source.access == StructuralAccess::SharedBorrow && source.path.is_empty())
+            .then_some(source.place)
+    }
+
     pub(in crate::lower) fn name_clause_contents(
         &mut self,
         clause: &Proposition,

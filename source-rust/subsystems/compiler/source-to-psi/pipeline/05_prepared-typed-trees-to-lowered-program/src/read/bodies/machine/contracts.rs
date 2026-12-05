@@ -177,10 +177,9 @@ impl<'t> Program<'t> {
         let result = self.result_type(id, return_type);
         self.elision = inputs;
         let result = result?;
-        let values = crate::body::formal_values(
-            slots
-                .iter()
-                .map(|slot| (slot.value_type, slot.erased, slot.borrowed.is_some())),
+        let values = crate::body::formal_reference_values(
+            slots.iter().map(|slot| (slot.value_type, slot.erased)),
+            &borrowed,
             result,
         );
         // `result` gets the `ValueId` right after scalar parameters
@@ -607,6 +606,17 @@ impl<'t> Program<'t> {
             self.template_bodies.push((id, body));
         }
         let names = MachineNames {
+            formal_sources: if borrowed
+                .iter()
+                .any(|reference| reference.proof_fields.len() > 1)
+            {
+                crate::body::formal_positions(parameters.len(), &borrowed)
+                    .enumerate()
+                    .flat_map(|(source, range)| range.map(move |_| source))
+                    .collect()
+            } else {
+                Vec::new()
+            },
             formals: formals
                 .iter()
                 .map(|formal| formal.name.as_str().to_owned())
@@ -901,8 +911,8 @@ impl<'t> Program<'t> {
             return Ok((value_type, erased, None));
         };
         let unserved = |what| Err(refuse_at(id, Unserved::Parameter(what)));
-        if erased {
-            return unserved("erased reference parameter");
+        if erased && access != language_core::ReferenceAccess::Shared {
+            return unserved("writable erased reference parameter");
         }
         let (carrier, referent) =
             self.borrowed_formal_carrier(id, formal.type_reference, referee)?;
@@ -922,6 +932,36 @@ impl<'t> Program<'t> {
             )?)
         };
         let value_type = self.formal_value_type(id, carrier, referent)?;
+        let proof_fields = if !erased {
+            Vec::new()
+        } else if let Some(scalar) = value_type.scalar() {
+            vec![(None, scalar)]
+        } else if let ValueType::Record(record, ..) = value_type
+            && let declared = self.data_type(id, record)?
+            && declared.erased.is_empty()
+            && let crate::StorageShape::Record(fields) = &declared.shape
+            && !fields.is_empty()
+        {
+            fields
+                .iter()
+                .map(|field| {
+                    field
+                        .value_type
+                        .scalar()
+                        .map(|scalar| (Some(field.id), scalar))
+                        .ok_or_else(|| {
+                            refuse_at(
+                                id,
+                                Unserved::Parameter(
+                                    "erased reference to a non-scalar record field",
+                                ),
+                            )
+                        })
+                })
+                .collect::<Checked<Vec<_>>>()?
+        } else {
+            return unserved("erased reference to a referent without scalar observations");
+        };
         // Borrowed inputs arrive initialized; stores through mutable borrows
         // still owe data invariants and restore them on normal return.
         let home = match value_type {
@@ -963,8 +1003,9 @@ impl<'t> Program<'t> {
         let regions = self.intern_regions(vec![outer]);
         Ok((
             value_type,
-            false,
+            erased,
             Some(crate::body::Borrowed {
+                proof_fields,
                 position: 0,
                 access,
                 referent,

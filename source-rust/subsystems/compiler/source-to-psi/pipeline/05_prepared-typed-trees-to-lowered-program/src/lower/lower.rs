@@ -675,6 +675,61 @@ impl<'a> Lowering<'a> {
 
 impl Lowering<'_> {
     /// Allocates scalar, structural, and erased parameter bindings for a
+    fn bind_erased_formals(
+        &mut self,
+        signature: &Signature,
+        block: Option<BlockId>,
+        formal_values: &[Option<ValueId>],
+        formals: &mut Formals,
+    ) -> Checked<()> {
+        let positions =
+            crate::body::formal_positions(signature.parameters.len(), &signature.borrowed);
+        for (position, checked) in positions
+            .enumerate()
+            .filter(|(position, _)| signature.is_erased(*position))
+        {
+            let ty = signature.parameters[position];
+            let reference = signature.borrowed(position);
+            let types = reference
+                .into_iter()
+                .flat_map(|reference| reference.proof_fields.iter().map(|(_, ty)| *ty))
+                .chain(ty.scalar().filter(|_| reference.is_none()));
+            let mut first = None;
+            for (scalar, checked_position) in types.zip(checked) {
+                let origin = match block {
+                    Some(block) => ValueOrigin::BlockParameter {
+                        block,
+                        position: self.position(formals.scalars.len() + formals.erased.len())?,
+                    },
+                    None => ValueOrigin::MachineParameter {
+                        position: self.position(checked_position)?,
+                    },
+                };
+                let value = self.value(scalar, origin);
+                first.get_or_insert((value, scalar));
+                formals.erased.push(declaration(value, scalar));
+            }
+            let Some((value, scalar)) = first else {
+                return Err(refuse(
+                    self.id,
+                    Construct::Machine,
+                    Unserved::Parameter("erased parameter without scalar observations"),
+                ));
+            };
+            if block.is_none() && formal_values[position] != Some(value) {
+                return Err(self.internal("erased formals do not follow the result"));
+            }
+            let bound = if ty.scalar().is_some() {
+                self.qualify(value, ty.qualification())?;
+                Bound::Erased(Witness::Value(value, scalar))
+            } else {
+                Bound::ErasedRecord(value)
+            };
+            *self.slot_mut(position)? = Some(bound);
+        }
+        Ok(())
+    }
+
     /// machine entry (`block = None`) or loop head (`block = Some(...)`).
     fn parameter_formals(
         &mut self,
@@ -683,7 +738,11 @@ impl Lowering<'_> {
     ) -> Checked<Formals> {
         let mut formals = Formals::default();
         let formal_values = signature.formal_values();
-        for (position, value_type) in signature.parameters.iter().enumerate() {
+        let positions =
+            crate::body::formal_positions(signature.parameters.len(), &signature.borrowed);
+        for ((position, value_type), checked) in
+            signature.parameters.iter().enumerate().zip(positions)
+        {
             if signature.is_erased(position) {
                 continue;
             }
@@ -757,7 +816,7 @@ impl Lowering<'_> {
                             position: self.position(formals.scalars.len())?,
                         },
                         None => ValueOrigin::MachineParameter {
-                            position: self.position(position)?,
+                            position: self.position(checked.start)?,
                         },
                     };
                     let value = self.tables.values.push(ValueRow {
@@ -810,28 +869,7 @@ impl Lowering<'_> {
             }
         }
         if let Some(block) = block {
-            for &position in &signature.erased {
-                let Some(ValueType::Scalar(scalar_type, _)) =
-                    signature.parameters.get(position).copied()
-                else {
-                    return Err(refuse(
-                        self.id,
-                        Construct::Machine,
-                        Unserved::Parameter("erased parameter of a data type"),
-                    ));
-                };
-                let lane = self.position(formals.scalars.len() + formals.erased.len())?;
-                let value = self.value(
-                    scalar_type,
-                    ValueOrigin::BlockParameter {
-                        block,
-                        position: lane,
-                    },
-                );
-                formals.erased.push(declaration(value, scalar_type));
-                self.qualify(value, signature.parameters[position].qualification())?;
-                *self.slot_mut(position)? = Some(Bound::Erased(Witness::Value(value, scalar_type)));
-            }
+            self.bind_erased_formals(signature, Some(block), &formal_values, &mut formals)?;
             let target = self.blocks.get_mut(block).ok_or_else(|| Refusal {
                 reason: RefusalReason::ForeignIdentity,
                 site: terminal_check_tables::RefusalSite::Machine(self.id, Construct::Block(block)),
@@ -883,29 +921,7 @@ impl Lowering<'_> {
         };
         // Erased scalar parameters follow the result ID; they appear only in
         // the contract and occupy no runtime lane (`encoding.md`).
-        for position in &signature.erased {
-            let Some(ValueType::Scalar(scalar_type, _)) =
-                signature.parameters.get(*position).copied()
-            else {
-                return Err(refuse(
-                    self.id,
-                    Construct::Machine,
-                    Unserved::Parameter("erased parameter of a data type"),
-                ));
-            };
-            let value = self.value(
-                scalar_type,
-                ValueOrigin::MachineParameter {
-                    position: self.position(*position)?,
-                },
-            );
-            if formal_values.get(*position) != Some(&Some(value)) {
-                return Err(self.internal("erased formals do not follow the result"));
-            }
-            formals.erased.push(declaration(value, scalar_type));
-            self.qualify(value, signature.parameters[*position].qualification())?;
-            *self.slot_mut(*position)? = Some(Bound::Erased(Witness::Value(value, scalar_type)));
-        }
+        self.bind_erased_formals(signature, None, &formal_values, &mut formals)?;
         let bindings: Vec<_> = formals
             .records
             .iter()
