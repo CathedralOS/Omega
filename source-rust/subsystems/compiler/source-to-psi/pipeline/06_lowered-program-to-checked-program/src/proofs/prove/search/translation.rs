@@ -1,6 +1,87 @@
 use super::super::*;
 
 impl<'a> Prover<'a> {
+    /// From `written <= length - position`, adding `position` to each side
+    /// proves `position + written <= length`. Either comparison may use a
+    /// value whose checked definition supplies the sum or difference.
+    pub(in crate::proofs::prove) fn translated_fact_order(
+        &mut self,
+        goal: &Proposition,
+    ) -> Option<ProofNode> {
+        let arrivals = !self.arrival_equations.is_empty();
+        let lifted = lift_exact_integer_order(goal);
+        let Proposition::IntegerMathLessOrEqual(left, right) = lifted.as_ref().unwrap_or(goal)
+        else {
+            return None;
+        };
+        let atomic = |t: &IntegerMathTerm| {
+            matches!(
+                t,
+                IntegerMathTerm::MathValue { .. } | IntegerMathTerm::IntegerLiteral(_)
+            )
+        };
+        if atomic(left) && atomic(right) {
+            return None;
+        }
+        let difference = |high: &IntegerMathTerm, low: &IntegerMathTerm| {
+            IntegerMathTerm::Subtract(Box::new(high.clone()), Box::new(low.clone()))
+        };
+        let distance = difference(right, left);
+        for index in 0..self.facts.len() {
+            let fact = self.facts[index].proposition();
+            if !matches!(
+                fact,
+                Proposition::LessOrEqual(..) | Proposition::IntegerMathLessOrEqual(..)
+            ) {
+                continue;
+            }
+            let fact = fact.clone();
+            self.select_denotation_inputs(&fact, arrivals);
+            let Some((exposed, inputs)) = self.selected_denotation(&fact, arrivals) else {
+                continue;
+            };
+            let lifted = proof_admission::lift_fixed_integer_relation(&exposed);
+            let order = lifted.as_ref().unwrap_or(&exposed);
+            let Proposition::IntegerMathLessOrEqual(start, end) = order else {
+                continue;
+            };
+            if compare_integer_math_terms(&distance, &difference(end, start))
+                .ok()
+                .flatten()
+                != Some(Ordering::Equal)
+            {
+                continue;
+            }
+            let Some(translation) =
+                self.prepare_mathematical_order_translation(order, difference(left, start), goal)
+            else {
+                continue;
+            };
+            let mut premise = self.facts[index].proof(&self.facts);
+            if premise.conclusion != exposed {
+                premise = node(
+                    exposed,
+                    ProofRule::ValueEqualityTransport {
+                        premise: Arc::new(premise),
+                        equalities: inputs
+                            .iter()
+                            .map(|&index| self.facts[index].proof_arc(&self.facts))
+                            .collect(),
+                    },
+                );
+            }
+            if let Some(lifted) = lifted {
+                premise = proof_admission::restate_integer_relation(
+                    lifted,
+                    premise,
+                    self.assumptions.len(),
+                );
+            }
+            return Some(translation.apply(premise));
+        }
+        None
+    }
+
     /// Translate a checked mathematical order, then independently check the
     /// endpoint equalities that restate it as the requested order.
     pub(in crate::proofs::prove) fn translate_mathematical_order(

@@ -146,3 +146,30 @@ machine main() {}
     Program::of(source).judged(|_| {}).accepted();
     refused_at_the_call(&source.replace("embed(b) + embed(c) ==", "embed(b) + embed(c) <="));
 }
+
+#[test]
+fn a_partial_write_advances_the_position_and_reduces_the_remaining_count() {
+    let source = r#"
+machine remaining(length: u64, position: u64, rem: u64)
+requires position <= length && rem == length - position
+{}
+machine progressed(length: u64, position: u64, end: u64, rem: u64, written: u64)
+requires position < end && end <= length && rem == length - position {
+    transition written <= end - position && written > 0 && written <= rem {
+        true -> remaining(length, position + written, rem - written),
+        false -> done()
+    }
+    machine done() {}
+}
+machine main() { progressed(30, 2, 12, 28, 5); }
+"#;
+    Program::of(source).judged(|_| {}).accepted();
+    let stale_count = source.replace(
+        "position + written, rem - written",
+        "position + written, rem",
+    );
+    refused_for(
+        &stale_count,
+        "cannot prove requires contract for call remaining from progressed",
+    );
+}
