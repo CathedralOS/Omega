@@ -1,7 +1,7 @@
 {
   "role": "intended-invalid",
-  "entry": "main.omg",
   "rejection_contains": [
-    "uses a domain declared on another carrier `u16`"
+    "this value has carrier `u8` but the domain classifies `u16` values",
+    "while reading the body of `main`"
   ]
 }
