@@ -15,7 +15,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 ## Lowering, checker, and data-flow
 
-- **PROOF-INDEX-EXPANSION-TERMS-PROVISION.** Wire scalar-resource code 38 (`proof_index_expansion_terms`, [compiler_request.md](wiki/spec/build/compiler_request.md#outcomes)) into OCOUT publication so exhausting `builder.proof.index_expansion_terms` returns `Incomplete` (halt tag 2) with the effective granted summand allowance as `limit`, the needed summand count as `requested`, and the unproved obligation's internal row identity as coordinate instead of exiting `Reject` (1).
+- **PROOF-INDEX-EXPANSION-TERMS-PROVISION.** Publish record-index proof exhaustion through the [standalone compiler request](source/application/ocreq). A sealed request with `build.omg` and `main.omg` currently rejects at byte zero of the Build for all three grants below. The entry selects the first `.omg` file and expects a constant-returning `main`. Route the staged package through its root Build and the record-index checker. For a conversion requiring four summands, grants of one and three must return `Incomplete` (halt tag 2) with code 38 (`proof_index_expansion_terms`), the effective `builder.proof.index_expansion_terms` as `limit`, four as `requested` and the obligation's internal row as coordinate. Grant four must complete. [Wire outcomes](wiki/spec/build/compiler_request.md#outcomes)
 
 - **NEGATIVE-TWIN-REASONS.** (covers **REQUIRES-UNIFICATION**) Make each maintained negative program reach its pinned obligation and reject there. Start with a failing positive/negative pair and preserve its input difference and expected diagnostic.
 
