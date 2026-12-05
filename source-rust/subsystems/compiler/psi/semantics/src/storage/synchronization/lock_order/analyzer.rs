@@ -421,11 +421,17 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             }
                         }
                     }
-                    if declared_callee_may_crash(self.module, call.callee) || call_may_diverge {
+                    let callee_may_crash = declared_callee_may_crash(self.module, call.callee);
+                    if callee_may_crash || call_may_diverge {
                         may_have_crashed = true;
                         block_may_crash[b_idx] = true;
                     }
-                    if call_may_diverge && (held_before_call || !held.is_empty()) {
+                    let local_callee_may_crash =
+                        matches!(call.callee, TargetMachineCallable::Machine(_))
+                            && callee_may_crash;
+                    if (local_callee_may_crash || call_may_diverge)
+                        && (held_before_call || !held.is_empty())
+                    {
                         unknown_while_holding.get_or_insert((machine.id, op.id));
                     }
                     callee_may_diverge |= call_may_diverge;
@@ -794,6 +800,13 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             });
                         }
                     }
+                    OperationKind::TrappingInteger { .. } => {
+                        may_have_crashed = true;
+                        block_may_crash[b_idx] = true;
+                        if !held.is_empty() {
+                            unknown_while_holding.get_or_insert((machine.id, op.id));
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -1080,9 +1093,12 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         enables_interrupts = true;
                     }
                 }
-                Terminator::Crash { .. }
-                | Terminator::EliminateEmpty { .. }
-                | Terminator::ExternalCompletion { .. } => {}
+                Terminator::Crash { .. } => {
+                    if !held.is_empty() {
+                        unknown_while_holding.get_or_insert((machine.id, cleanup_op));
+                    }
+                }
+                Terminator::EliminateEmpty { .. } | Terminator::ExternalCompletion { .. } => {}
             }
             if events.iter().any(|ev| {
                 matches!(
