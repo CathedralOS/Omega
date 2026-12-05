@@ -860,6 +860,7 @@ impl<'a> Analysis<'a> {
                     let root = self
                         .root(place)?
                         .ok_or(Error::malformed("allocated home has no ownership row"))?;
+                    let structural_type = root.structural_type;
                     if !root.affine {
                         let unrestricted =
                             root.multiplicity == terminal_psi::StructuralMultiplicity::Unrestricted;
@@ -886,7 +887,7 @@ impl<'a> Analysis<'a> {
                                 place,
                                 region,
                                 self.types,
-                                root.structural_type,
+                                structural_type,
                             );
                             actions.push(TerminalAffineCleanupAction::RetireHome(place));
                             outgoing.regions[raw] = None;
@@ -986,7 +987,7 @@ impl<'a> Analysis<'a> {
                                 place,
                                 region,
                                 self.types,
-                                root.structural_type,
+                                structural_type,
                             );
                         }
                         actions.extend(disposal);
