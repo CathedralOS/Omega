@@ -1911,6 +1911,7 @@ dependencies = [
  "diagnostics",
  "installation-conditions",
  "mimalloc",
+ "native-provider-sponsor",
  "omega-source",
  "optimization-requests",
  "package-compilation",

@@ -1,5 +1,7 @@
 # Retained original nested record backing
 
+Run `mbx xtask sample-gate --filter samples/spec/build/foreign_nested_record_backing` on a matching host. The projects that import the C library select it in `sample.json`. The gate builds the library, runs its lifecycle controls, and supplies it to the native executable and the Psi test host. Both engines report their own termination and output. The early-read controls run through the ordinary compiler refusal checks.
+
 Parent: normalized ABI lowering (completed) in `TASKS.md`.
 
 A mutable foreign registration retains the exact original nested Buffer backing until completion consumes Pending; completion writes its nested cell to 73 while marker 91 and an earlier copy 37 remain unchanged.

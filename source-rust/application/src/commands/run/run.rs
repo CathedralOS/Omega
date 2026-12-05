@@ -1,5 +1,5 @@
 //! Present interpreted execution and write requested observations.
-mod observation;
+use omega::observation;
 
 use crate::arguments::RunArguments;
 use crate::diagnostic_output::DiagnosticOutput;

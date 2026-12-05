@@ -4,6 +4,7 @@ mod application;
 #[cfg(target_os = "macos")]
 mod darwin_exit;
 mod file_outputs;
+mod foreign_fixture;
 pub(crate) mod summary;
 
 use std::collections::BTreeSet;
@@ -87,6 +88,7 @@ pub struct SampleProject {
     pub entry: Option<PathBuf>,
     pub role: String,
     package_workflow: PackageWorkflow,
+    host_fixture: Option<foreign_fixture::HostFixture>,
     psi_work_budget: Option<std::num::NonZeroU64>,
     pub source_inputs: Vec<String>, // The same explicit caller inventory for preparation and execution.
     pub cli_args: Vec<String>,
@@ -248,6 +250,11 @@ pub fn project_at(directory: &Path, repo: &Path) -> Result<SampleProject, String
         ));
     }
 
+    let host_fixture = meta
+        .get("host_fixture")
+        .map(|value| serde_json::from_value(value.clone()))
+        .transpose()
+        .map_err(|e| format!("{}: host_fixture: {e}", meta_path.display()))?;
     let package_workflow = meta
         .get("package_workflow")
         .map(|value| serde_json::from_value(value.clone()))
@@ -327,6 +334,7 @@ pub fn project_at(directory: &Path, repo: &Path) -> Result<SampleProject, String
         entry,
         role,
         package_workflow,
+        host_fixture,
         psi_work_budget,
         source_inputs,
         cli_args,
@@ -931,6 +939,7 @@ fn with_source_inputs<'command>(
 
 #[derive(Clone, Copy)]
 struct SampleCompiler<'a> {
+    fixture: Option<&'a foreign_fixture::Fixture>,
     path: &'a Path,
     library: &'a Path,
     workers: Option<usize>,
@@ -939,11 +948,15 @@ struct SampleCompiler<'a> {
 impl SampleCompiler<'_> {
     fn command(self) -> Command {
         let mut command = Command::new(self.path);
+        self.configure(&mut command);
+        command
+    }
+
+    fn configure(self, command: &mut Command) {
         command.env("OMEGA_LIBRARY_ROOT", self.library);
         if let Some(workers) = self.workers {
             command.env("RAYON_NUM_THREADS", workers.to_string());
         }
-        command
     }
 }
 
@@ -1269,8 +1282,20 @@ pub fn verify_sample(
     target: &str,
     evidence: &Path,
 ) -> Result<String, String> {
+    let fixture = if project.host_fixture.is_some() {
+        foreign_fixture::Fixture::prepare(
+            &repo_root().map_err(|_| "missing repository")?,
+            &evidence.join("fixture"),
+            std::slice::from_ref(project),
+            target,
+            GateMode::Full,
+        )?
+    } else {
+        None
+    };
     verify_sample_in_mode(
         SampleCompiler {
+            fixture: fixture.as_ref(),
             path: cli,
             library,
             workers: None,
@@ -1641,7 +1666,19 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         .and_then(|s| s.parse::<std::num::NonZeroUsize>().ok())
         .map_or(share, |limit| share.min(limit.get()));
     let library = repo.join("source/library");
+    let fixture = foreign_fixture::Fixture::prepare(
+        &repo,
+        &evidence.join("fixture"),
+        &projects,
+        &target,
+        mode,
+    )
+    .map_err(|e| {
+        eprintln!("sample-gate: {e}");
+        4u8
+    })?;
     let cli = SampleCompiler {
+        fixture: fixture.as_ref(),
         path: &producer.cli,
         library: &library,
         workers: Some(workers),
@@ -1669,7 +1706,11 @@ pub fn run(args: &[String]) -> Result<(), u8> {
             scope.spawn(|| {
                 while let Some((index, _claim)) = schedule.claim() {
                     let proj = &projects[index];
-                    let cache_key = cache.and_then(|c| c.key_for(proj));
+                    let cli = SampleCompiler {
+                        fixture: cli.fixture.filter(|_| proj.host_fixture.is_some()),
+                        ..cli
+                    };
+                    let cache_key = cache.and_then(|c| c.key_for(proj, cli.fixture));
                     if let (Some(c), Some(key)) = (cache, cache_key.as_deref())
                         && let Some(cached) = c.load(key)
                     {
@@ -1712,6 +1753,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
     let failed = results.iter().filter(|result| result.is_err()).count();
     producer
         .verify()
+        .and_then(|()| fixture.as_ref().map_or(Ok(()), |f| f.verify()))
         .and_then(|()| {
             if producer::source_identity(&repo)? != producer.source {
                 return Err("sample or compiler sources changed during verification".to_owned());
@@ -1790,7 +1832,11 @@ impl SampleGateCache {
         })
     }
 
-    fn key_for(&self, proj: &SampleProject) -> Option<String> {
+    fn key_for(
+        &self,
+        proj: &SampleProject,
+        fixture: Option<&foreign_fixture::Fixture>,
+    ) -> Option<String> {
         let build_path = proj.directory.join("build.omg");
         if let Ok(build_txt) = fs::read_to_string(&build_path)
             && build_txt.contains("Source::Path")
@@ -1800,6 +1846,10 @@ impl SampleGateCache {
         let mut hasher = Sha256::new();
         hasher.update(self.base_digest.as_bytes());
         hasher.update(b"\0");
+        if let Some(fixture) = fixture {
+            hasher.update(fixture.host_digest.as_bytes());
+            hasher.update(fixture.library_digest.as_bytes());
+        }
         if proj.role == "intended-invalid" {
             // Earlier gates credited some compiler defects as source rejections.
             hasher.update(b"source-rejection-v2\0");
@@ -2055,6 +2105,7 @@ mod tests {
             let evidence = directory.join(format!("{name}-evidence"));
             let reason = settle_review(
                 SampleCompiler {
+                    fixture: None,
                     path: &cli,
                     library: &directory,
                     workers: None,
@@ -2115,6 +2166,22 @@ mod tests {
         assert_eq!(project().unwrap().package_workflow, PackageWorkflow::Staged);
         fs::write(&metadata, r#"{"package_workflow":"stage"}"#).unwrap();
         assert!(project().unwrap_err().contains("package_workflow"));
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn samples_can_request_only_registered_host_fixtures() {
+        let directory = execution::reserve_directory(&std::env::temp_dir()).unwrap();
+        let project = || project_at(&directory, &directory);
+        let metadata = directory.join("sample.json");
+        assert!(project().unwrap().host_fixture.is_none());
+        fs::write(&metadata, r#"{"host_fixture":"nested_record_backing"}"#).unwrap();
+        assert!(matches!(
+            project().unwrap().host_fixture,
+            Some(foreign_fixture::HostFixture::NestedRecordBacking)
+        ));
+        fs::write(&metadata, r#"{"host_fixture":"./other/prepare.py"}"#).unwrap();
+        assert!(project().unwrap_err().contains("host_fixture"));
         fs::remove_dir_all(directory).unwrap();
     }
 
@@ -3309,6 +3376,7 @@ esac
         fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
 
         let compiler = SampleCompiler {
+            fixture: None,
             path: &cli,
             library: &library,
             workers: None,
@@ -3432,6 +3500,7 @@ mod result_file_tests {
             entry: None,
             role: "program".to_owned(),
             package_workflow: PackageWorkflow::Locked,
+            host_fixture: None,
             psi_work_budget: None,
             source_inputs: Vec::new(),
             cli_args: Vec::new(),

@@ -18,10 +18,15 @@ pub(super) fn run(
     scratch: &Path,
     stdin: Stdio,
     evidence: &Path,
+    fixture: Option<&super::foreign_fixture::Fixture>,
 ) -> Result<(Output, Option<ExitEvidence>), String> {
     let record = evidence.join("native-child-status.json");
+    let mut observer = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
+    if let Some(fixture) = fixture {
+        fixture.configure_loader(&mut observer)?;
+    }
     let mut output = execution::output(
-        Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
+        observer
             .args(["sample-gate", OBSERVER])
             .arg(artifact)
             .arg(&record)

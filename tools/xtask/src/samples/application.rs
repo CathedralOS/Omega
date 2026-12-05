@@ -8,7 +8,11 @@ use super::{
     with_cli_args, with_source_inputs,
 };
 use crate::execution;
-use std::{fs, path::Path, process::Stdio};
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Stdio},
+};
 
 #[derive(Clone, Copy)]
 enum ExpectedTermination {
@@ -337,7 +341,8 @@ fn run_artifact(
         return Err(format!("unknown process-exit admission {admission}"));
     }
     let expected_trap = report_value(&report, "trap-presentation: ")?;
-    let (output, explicit_exit) = process_exit::run(&artifact, scratch, stdin, evidence, &report)?;
+    let (output, explicit_exit) =
+        process_exit::run(&artifact, scratch, stdin, evidence, &report, cli.fixture)?;
     let status = bounded_process::BoundedProcessExitStatus::from(output.status);
     let termination = match (status.code(), status.unix_signal()) {
         (Some(code), _) => format!("exit {code}"),
@@ -414,14 +419,40 @@ pub(super) fn compare(
         if source == "native" {
             run_artifact(cli, project, entry, &scratch, &directory, evidence, stdin)?;
         } else {
-            let mut cmd = cli.command();
-            cmd.args(["run", "--outputs"]).arg(&directory);
-            if let Some(budget) = project.psi_work_budget {
-                cmd.arg("--psi-work-budget").arg(budget.to_string());
-            }
-            with_cli_args(&mut cmd, &project.cli_args, CliCommand::Run);
-            with_source_inputs(&mut cmd, &project.source_inputs);
-            cmd.arg(entry).current_dir(&scratch).stdin(stdin);
+            let mut cmd = if let Some(fixture) = cli.fixture {
+                let mut cmd = Command::new(&fixture.host);
+                cli.configure(&mut cmd);
+                fixture.configure_loader(&mut cmd)?;
+                if with_cli_args(&mut cmd, &project.cli_args, CliCommand::Run)
+                    .get_args()
+                    .next()
+                    .is_some()
+                {
+                    return Err("test host does not implement the selected run options".into());
+                }
+                cmd.arg(entry)
+                    .arg(&directory)
+                    .arg(fixture.name()?)
+                    .arg(
+                        project
+                            .psi_work_budget
+                            .map_or(10_000_000, std::num::NonZeroU64::get)
+                            .to_string(),
+                    )
+                    .args(&project.source_inputs);
+                cmd
+            } else {
+                let mut cmd = cli.command();
+                cmd.args(["run", "--outputs"]).arg(&directory);
+                if let Some(budget) = project.psi_work_budget {
+                    cmd.arg("--psi-work-budget").arg(budget.to_string());
+                }
+                with_cli_args(&mut cmd, &project.cli_args, CliCommand::Run);
+                with_source_inputs(&mut cmd, &project.source_inputs);
+                cmd.arg(entry);
+                cmd
+            };
+            cmd.current_dir(&scratch).stdin(stdin);
             let output = execution::output(&mut cmd, evidence, "run-psi")?;
             if !output.status.success() {
                 return Err(format!(

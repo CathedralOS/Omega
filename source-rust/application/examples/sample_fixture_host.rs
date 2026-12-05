@@ -1,0 +1,123 @@
+//! Interpret a sample with the shared library explicitly supplied by its test host.
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
+
+use package_compilation::{BuildSourceCaptureObligation, BuildSourceCaptureRequest};
+use semantic_vocabulary::ForeignLocatorCandidate;
+use terminal_runtime::{TerminalNativeServiceDelegation, TerminalRuntimeRequest};
+
+fn main() -> ExitCode {
+    terminal_runtime::run_native_provider_worker_if_requested();
+    match worker_budget::within_budget(run) {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> Result<bool, String> {
+    let mut args = std::env::args_os().skip(1);
+    let mut argument = |name| args.next().ok_or_else(|| format!("missing {name}"));
+    let project = PathBuf::from(argument("Build project")?);
+    let directory = PathBuf::from(argument("observation directory")?);
+    let library = argument("fixture library name")?;
+    let budget = argument("Psi work budget")?
+        .to_str()
+        .and_then(|arg| arg.parse::<std::num::NonZeroU64>().ok())
+        .ok_or("invalid Psi work budget")?;
+    let inputs = args
+        .map(|arg| {
+            arg.into_string()
+                .map(|s| (s.into_bytes(), BuildSourceCaptureObligation::Required))
+                .map_err(|_| "source input requires UTF-8")
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let capture = if inputs.is_empty() {
+        None
+    } else {
+        Some(BuildSourceCaptureRequest::new(inputs)?)
+    };
+    let snapshot = omega::build::build_snapshot(capture, Default::default());
+    package_compilation::toolchain_library::configure(Path::new(
+        &std::env::var_os("OMEGA_LIBRARY_ROOT").ok_or("missing library root")?,
+    ))?;
+    let profile = target::TargetProfile::from_omega_target_name(None).map_err(|e| e.to_string())?;
+    let scratch = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "sample-fixture-host",
+        false,
+    )
+    .map_err(|e| e.to_string())?;
+    let diagnostics = |rows: Vec<diagnostics::Diagnostic>| {
+        rows.iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let planned =
+        package_manager::project::open_product(&project, profile, false, scratch.path(), snapshot)
+            .map_err(diagnostics)?;
+    let stage = planned.product_stage(&[profile]).map_err(diagnostics)?;
+    let program = stage.program(profile, Vec::new()).map_err(diagnostics)?;
+    let compiler::Artifact::Runtime(product) = compiler::compile(
+        compiler::CompileRequest::Runtime {
+            program,
+            entry_memory: &[],
+        },
+        Default::default(),
+    )
+    .map_err(|e| diagnostics(e.into_diagnostics()))?
+    .artifact
+    else {
+        return Err("missing runtime product".into());
+    };
+    let native = product.retained_native_program();
+    let artifact = native
+        .as_ref()
+        .map(|n| n.psi_artifact())
+        .or_else(|| product.artifact())
+        .ok_or("missing Psi artifact")?;
+    let runtime = product
+        .runtime_provisions()
+        .ok_or("missing runtime provisions")?;
+    let adapters = runtime.published_native_adapters().filter(|adapter| {
+        let name = match adapter.locator().locator() {
+            ForeignLocatorCandidate::ElfVersioned { object, .. } => object,
+            ForeignLocatorCandidate::MachODylibSymbol { install_name, .. } => install_name,
+            ForeignLocatorCandidate::PeByName { library, .. }
+            | ForeignLocatorCandidate::PeByOrdinal { library, .. } => library,
+        };
+        name == library.as_encoded_bytes()
+    });
+    let mut worker = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
+    worker.stdin(Stdio::null());
+    let target = profile.target_name();
+    let result = retained_image_runtime::execute(
+        TerminalRuntimeRequest {
+            entry: None,
+            filesystem: Default::default(),
+            native_services: TerminalNativeServiceDelegation::MatchingHost,
+            native_provider: Some(native_provider_sponsor::for_adapters(worker, adapters)),
+            artifact,
+            target: Some(target),
+            provisions: Some(runtime.execution()),
+            provider_proposal: None,
+            x86_flags: terminal_runtime::capture_host_x86_flags(target)
+                .map_err(|e| e.to_string())?,
+            memory_ordering:
+                terminal_runtime::TerminalMemoryOrderingEnvironment::private_sequential(target),
+            work_budget: budget.get(),
+            domain_exit: terminal_runtime::TerminalDomainExitDelegation::IsolatedContainingDomain,
+            output_limits: None,
+            standard_input: Some(Box::new(std::io::stdin())),
+            clock: None,
+            program_launch: Default::default(),
+            guest_arguments: Vec::new(),
+            containment: None,
+        },
+        product.retained_native_artifact(),
+    );
+    omega::observation::write(&directory, &result.into()).map_err(|e| e.to_string())
+}

@@ -15,13 +15,18 @@ pub fn write_json(path: &Path, value: &impl serde::Serialize) -> Result<(), Stri
 
 pub fn reserve_directory(parent: &Path) -> Result<std::path::PathBuf, String> {
     fs::create_dir_all(parent).map_err(|e| format!("create {}: {e}", parent.display()))?;
-    let nonce = std::time::SystemTime::now()
+    let mut nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|e| e.to_string())?
         .as_nanos();
-    let path = parent.join(format!("{}-{nonce}", std::process::id()));
-    fs::create_dir(&path).map_err(|e| format!("reserve fresh run {}: {e}", path.display()))?;
-    Ok(path)
+    loop {
+        let path = parent.join(format!("{}-{nonce}", std::process::id()));
+        match fs::create_dir(&path) {
+            Ok(()) => return Ok(path),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => nonce += 1,
+            Err(error) => return Err(format!("reserve fresh run {}: {error}", path.display())),
+        }
+    }
 }
 
 pub fn run(command: &mut Command, directory: &Path, name: &str) -> Result<ExitStatus, String> {
