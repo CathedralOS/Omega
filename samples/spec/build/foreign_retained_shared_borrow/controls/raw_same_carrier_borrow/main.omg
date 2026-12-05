@@ -51,6 +51,8 @@ machine reset_raw<'a>(cell: @mutable RawCell<'a>, unused: @'a Buffer in Buffer::
     cell.pending = Pending { slot: 11 };
     |drop|::drop(prior);
 }
+// Name the token's lifetime when instantiating generic cleanup.
+machine release_raw<'a>(pending: Pending<'a>) { |drop|::drop(pending); }
 data Main {}
 machine run_main(main: @mutable Main) reaches Reader crashes? Trap {
     let capacity: Capacity in Capacity::Available = Reader::acquire() as +Capacity::Available;
@@ -60,7 +62,7 @@ machine run_main(main: @mutable Main) reaches Reader crashes? Trap {
     reset_raw(@mutable cell, @buffer);
     buffer.value = 37;
     let raw_marker: u64 = cell.pending.slot;
-    |drop|::drop(cell.pending);
+    release_raw(cell.pending);
     let pending: Pending = Reader::register(capacity, @buffer);
     mutable observed: u64 = 0;
     let returned: Capacity in Capacity::Available = Reader::complete(pending as +Pending::Retained, @mutable observed) as +Capacity::Available;

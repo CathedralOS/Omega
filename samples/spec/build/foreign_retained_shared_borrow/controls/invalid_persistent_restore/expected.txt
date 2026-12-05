@@ -1,2 +1,1 @@
-mutates `first_buffer.value` while local borrow
-is still active
+mutates `first_buffer.value` while local borrow `state.stored` is still active

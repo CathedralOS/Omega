@@ -431,7 +431,11 @@ fn change_while_borrowed(
     let body = elaboration.module.machine(machine)?;
     let sources = elaboration.sources.get(machine)?;
     let names = elaboration.names.get(machine)?;
-    let holder = owned_local_name(body, sources, names, conflict.borrow_holder?)?;
+    let location = conflict.borrow_holder.as_ref()?;
+    let local = owned_local_name(body, sources, names, location.root)?;
+    let ty = body.structural_place_type(location.root)?;
+    let path = terminal_psi::types::descriptor_locations::canonical_path(&location.path)?;
+    let holder = crate::reports::describe::named_path(&elaboration.module, ty, local, path);
     let Construct::Operation(id) = conflict.at else {
         return None;
     };
