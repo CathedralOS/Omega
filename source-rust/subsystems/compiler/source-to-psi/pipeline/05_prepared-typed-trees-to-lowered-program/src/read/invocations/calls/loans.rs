@@ -172,7 +172,14 @@ impl<'t> Program<'t> {
                     }
                 }
                 if !self.same_type(Some(presentation), expected) {
-                    return unserved("storage view target differs from its borrowed destination");
+                    return Err(self.mistyped(
+                        id,
+                        source,
+                        crate::read::rejections::Destination::Parameter,
+                        Some(expected),
+                        Some(presentation),
+                        "storage view target differs from its borrowed destination",
+                    ));
                 }
                 if cast.result_type.is_valid()
                     && self.value_type(id, cast.result_type)? != presentation
