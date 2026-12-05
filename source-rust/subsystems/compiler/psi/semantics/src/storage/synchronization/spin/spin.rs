@@ -825,38 +825,64 @@ pub(super) fn has_atomic_dependent_same_arg_cycle(
     if machine.contract.termination == semantic_vocabulary::Termination::Terminates {
         return false;
     }
-    // 1. Build reverse alias map for derived references, views, and subslices
-    //    so writing tainted data through a derived place also taints its root.
+    // 1. Build reverse alias map for any operation or edge that derives,
+    //    moves, wraps, or borrows a structural place so tainting a derived
+    //    place back-propagates to its source root.
     let mut parent_places = Facts::<PlaceId, Vec<PlaceId>>::default();
+    let mut add_parent = |child: PlaceId, parent: PlaceId| {
+        if child != parent {
+            let entry = parent_places.get_or_insert_with(child, Vec::new);
+            if !entry.contains(&parent) {
+                entry.push(parent);
+            }
+        }
+    };
     for block in &machine.blocks {
         for op in &block.operations {
-            let is_alias = matches!(
-                op.kind,
-                OperationKind::EstablishReference { .. }
-                    | OperationKind::EstablishAccessReference { .. }
-                    | OperationKind::EstablishElementView { .. }
-                    | OperationKind::EstablishMutableElementView { .. }
-                    | OperationKind::UpgradeMutability { .. }
-                    | OperationKind::ElementViewSubslice { .. }
-                    | OperationKind::ByteSequenceSubslice { .. }
-            );
-            if is_alias && let Some(res) = op.result.as_structural() {
-                let mut parents = Vec::new();
+            if let Some(res) = op.result.as_structural() {
                 op.kind.clone().map_structural_uses(&mut |p| {
-                    if p != res.place && !parents.contains(&p) {
-                        parents.push(p);
-                    }
+                    add_parent(res.place, p);
                     p
                 });
-                if !parents.is_empty() {
-                    let entry = parent_places.get_or_insert_with(res.place, Vec::new);
-                    for p in parents {
-                        if !entry.contains(&p) {
-                            entry.push(p);
+            }
+            if let OperationKind::StoreStructuralField {
+                destination, value, ..
+            } = &op.kind
+            {
+                add_parent(*destination, value.place);
+            }
+        }
+        let mut record_edge_aliases =
+            |target: &BlockId, structural_arguments: &[StructuralArgument]| {
+                if let Some(dest) = machine.block(target) {
+                    for (formal, arg) in dest.structural_parameters.iter().zip(structural_arguments)
+                    {
+                        if arg.access != terminal_psi::StructuralAccess::Owned {
+                            add_parent(formal.place, arg.place);
                         }
                     }
                 }
+            };
+        match &block.terminator {
+            Terminator::Jump {
+                target,
+                structural_arguments,
+                ..
+            } => record_edge_aliases(target, structural_arguments),
+            Terminator::Conditional {
+                when_true,
+                when_false,
+                ..
+            } => {
+                record_edge_aliases(&when_true.target, &when_true.structural_arguments);
+                record_edge_aliases(&when_false.target, &when_false.structural_arguments);
             }
+            Terminator::StructuralCase { cases, .. } => {
+                for edge in cases {
+                    record_edge_aliases(&edge.target, &edge.structural_arguments);
+                }
+            }
+            _ => {}
         }
     }
     let taint_place = |root: PlaceId, tainted: &mut Facts<PlaceId, ()>| -> bool {
@@ -1045,16 +1071,24 @@ pub(super) fn has_atomic_dependent_same_arg_cycle(
                 }
                 _ => {}
             }
+            for (_, actions) in block.terminator.cleanup_rosters() {
+                for action in actions {
+                    if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(invocation) =
+                        action
+                        && callee_may_observe(TargetMachineCallable::Machine(
+                            invocation.cleanup_machine,
+                        ))
+                        && taint_place(invocation.subject.place, &mut tainted_places)
+                    {
+                        changed = true;
+                    }
+                }
+            }
         }
     }
 
-    // 2. If `machine` is already proved `Termination::Terminates`, its loops
-    //    cannot spin forever. Otherwise, any control cycle containing an
-    //    atomic-dependent branch in a machine not modeled as a `SpinWait` may
-    //    spin indefinitely regardless of whether loop-carried SSA IDs change.
-    if machine.contract.termination == semantic_vocabulary::Termination::Terminates {
-        return false;
-    }
+    // 3. Any control cycle containing an atomic-dependent branch in a
+    //    non-Terminates machine not modeled as a `SpinWait` may spin indefinitely.
     machine.blocks.iter().any(|block| {
         let tainted_branch = match &block.terminator {
             Terminator::Conditional { condition, .. } => tainted_values.get(condition).is_some(),

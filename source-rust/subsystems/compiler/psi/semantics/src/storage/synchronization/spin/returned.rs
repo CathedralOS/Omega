@@ -111,6 +111,17 @@ pub(super) fn may_any_machine_spin(
                 callers[callee_slot].push(caller_slot);
                 callees[caller_slot].push(callee_slot);
             }
+            for (_, actions) in block.terminator.cleanup_rosters() {
+                for action in actions {
+                    if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(invocation) =
+                        action
+                        && let Some(callee_slot) = slot_of(invocation.cleanup_machine)
+                    {
+                        callers[callee_slot].push(caller_slot);
+                        callees[caller_slot].push(callee_slot);
+                    }
+                }
+            }
         }
     }
     let mut can_observe_or_callback = vec![false; count];
