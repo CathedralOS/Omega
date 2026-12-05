@@ -1726,7 +1726,8 @@ fn a_generic_record_field_uses_the_product_of_its_const_arguments() {
         public data Sized<const Left: u8, const Right: u8> [copy] {
             contents: [u8; Left * Right];
         }
-        machine width(value: @Sized<LEFT, RIGHT>) -> u64 { value.contents.length }
+        machine length(values: @[u8; 240]) -> u64 { values.length }
+        machine width(value: @Sized<LEFT, RIGHT>) -> u64 { length(@value.contents) }
         machine main() { let value: Sized<LEFT, RIGHT>; _ = width(@value); }
     ";
     for suffix in ["", "u8"] {
