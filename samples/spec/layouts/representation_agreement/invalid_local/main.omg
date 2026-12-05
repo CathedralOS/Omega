@@ -286,13 +286,25 @@ ensures result in |conversion|::Result::Err
         }
     }
 }
+// A call that names an implementation's member keeps the requirement's
+// contract (state_contracts.md, "Local call summaries"); the encoder learns
+// what `WriteFirst::try_from` returns by citing a law about that call.
+machine first_encodes(value: Pair) reaches none
+ensures |proof|::Identity::<|conversion|::Result<FirstFrame, Failure>>(WriteFirst::try_from(value), |conversion|::Result::Ok { value: FirstFrame { tag: 165u8, first: value.first, last: value.last } }) { }
+machine write_first(value: Pair) -> |conversion|::Result<FirstFrame, Failure>
+reaches none
+ensures |proof|::Identity::<|conversion|::Result<FirstFrame, Failure>>(result, |conversion|::Result::Ok { value: FirstFrame { tag: 165u8, first: value.first, last: value.last } })
+{
+    first_encodes(value);
+    WriteFirst::try_from(value)
+}
 StandardWriteFirst<'value> satisfies |conversion|::TryFrom<|representation|::RepresentationRequest<@'value Pair, NoResources>, FirstFrame, Failure> {
     machine try_from(source: |representation|::RepresentationRequest<@'value Pair, NoResources>) -> |conversion|::Result<FirstFrame, Failure>
     reaches none
     ensures result in |conversion|::Result::Ok
     ensures FirstModel::valid(@result.value)
     ensures FirstModel::represents(@result.value, source.value)
-    { WriteFirst::try_from(Pair { first: source.value.first, last: source.value.last }) }
+    { write_first(Pair { first: source.value.first, last: source.value.last }) }
 }
 StandardReadFirst<'frame> satisfies |conversion|::TryFrom<|representation|::RepresentationDecodeRequest<'frame, FirstFrame, NoResources>, |representation|::RepresentationRequest<Pair, NoResources>, Failure> {
     machine try_from(source: |representation|::RepresentationDecodeRequest<'frame, FirstFrame, NoResources>) -> |conversion|::Result<|representation|::RepresentationRequest<Pair, NoResources>, Failure>
@@ -307,13 +319,23 @@ StandardReadFirst<'frame> satisfies |conversion|::TryFrom<|representation|::Repr
         }
     }
 }
+// The second encoder cites its law the same way.
+machine second_encodes(value: Pair) reaches none
+ensures |proof|::Identity::<|conversion|::Result<SecondFrame, Failure>>(WriteSecond::try_from(value), |conversion|::Result::Ok { value: SecondFrame { tag: 90u8, first: value.last, last: value.first } }) { }
+machine write_second(value: Pair) -> |conversion|::Result<SecondFrame, Failure>
+reaches none
+ensures |proof|::Identity::<|conversion|::Result<SecondFrame, Failure>>(result, |conversion|::Result::Ok { value: SecondFrame { tag: 90u8, first: value.last, last: value.first } })
+{
+    second_encodes(value);
+    WriteSecond::try_from(value)
+}
 StandardWriteSecond<'value> satisfies |conversion|::TryFrom<|representation|::RepresentationRequest<@'value Pair, NoResources>, SecondFrame, Failure> {
     machine try_from(source: |representation|::RepresentationRequest<@'value Pair, NoResources>) -> |conversion|::Result<SecondFrame, Failure>
     reaches none
     ensures result in |conversion|::Result::Ok
     ensures SecondModel::valid(@result.value)
     ensures SecondModel::represents(@result.value, source.value)
-    { WriteSecond::try_from(Pair { first: source.value.first, last: source.value.last }) }
+    { write_second(Pair { first: source.value.first, last: source.value.last }) }
 }
 StandardReadSecond<'frame> satisfies |conversion|::TryFrom<|representation|::RepresentationDecodeRequest<'frame, SecondFrame, NoResources>, |representation|::RepresentationRequest<Pair, NoResources>, Failure> {
     machine try_from(source: |representation|::RepresentationDecodeRequest<'frame, SecondFrame, NoResources>) -> |conversion|::Result<|representation|::RepresentationRequest<Pair, NoResources>, Failure>
