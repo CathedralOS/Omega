@@ -1,0 +1,109 @@
+//! A transparent refinement's member restates no signature: its result has
+//! the type of the requirement it refines (`wiki/spec/language/conformances.md`,
+//! "Transparent refinements"). A clause that reads a payload of that result,
+//! as the library's `RepresentationEncoding` does with
+//! `Model::valid(@result.value)`, selects the payload field of the result's
+//! applied type, and a field of generic data selects through the receiver's
+//! application (`@result.value.value` in `RepresentationDecoding`).
+//!
+//! A generic machine can then forward a binder bounded by such a refinement
+//! to a callee whose binder is bounded by the refined trait, as the
+//! `representation_agreement` sample's `standard_agreement` does.
+
+#[path = "../support/source_handoff.rs"]
+mod program;
+
+use program::Program;
+use source_compiler::representations::source_state::expression::{ExpressionNode, MemberSelection};
+
+const CONVERSION: &str = include_str!("../../../../../../../../source/library/core/conversion.omg");
+const FOUNDATION: &str = include_str!("../../../../../../../../source/library/core/foundation.omg");
+const REPRESENTATION: &str =
+    include_str!("../../../../../../../../source/library/core/representation.omg");
+
+const FORWARDED: &str = r#"
+use {omega}/language/core/conversion.omg;
+use {omega}/language/core/representation.omg;
+
+data Pair [copy] { first: u8; last: u8; }
+data NoResources [copy] { }
+data Failure [copy] { case InvalidTag; }
+
+machine use_encode<'value, Frame,
+    const Encode: |conversion|::TryFrom<|representation|::RepresentationRequest<@'value Pair, NoResources>, Frame, Failure>>
+    (value: @'value Pair) -> bool
+{
+    let encoded: |conversion|::Result<Frame, Failure> = Encode::try_from(|representation|::RepresentationRequest { value: value, resources: NoResources { } });
+    transition encoded {
+        |conversion|::Result::Ok { value as v } -> true,
+        |conversion|::Result::Err { error as e } -> false
+    }
+}
+machine agreement<'value, Frame,
+    const Model: |representation|::RepresentationModel<Pair, Frame>,
+    const Encode: |representation|::RepresentationEncoding<'value, Pair, NoResources, Frame, Failure, Model>>
+    (value: @'value Pair) -> bool
+{
+    use_encode::<Frame, Encode>(value)
+}
+machine main() { }
+"#;
+
+fn program(source: &str) -> Program {
+    Program::try_of(&[
+        ("product/main.omg", source),
+        ("core/conversion.omg", CONVERSION),
+        ("core/foundation.omg", FOUNDATION),
+        ("core/representation.omg", REPRESENTATION),
+    ])
+    .unwrap_or_else(|refusal| panic!("{refusal:?}"))
+}
+
+/// The field each member read of a refinement's result selects, by the
+/// path of its declaration.
+fn result_fields(program: &Program, written: &str) -> Vec<String> {
+    let trees = program.trees();
+    trees
+        .expression_table
+        .iter_expressions()
+        .filter(|(handle, _)| trees.expression_table.display_name(*handle) == written)
+        .map(|(_, node)| {
+            let ExpressionNode::Member(member) = node else {
+                panic!("`{written}` is a member read: {node:?}")
+            };
+            let MemberSelection::Field(field) = member.selection else {
+                panic!("`{written}` selects no field: {:?}", member.selection)
+            };
+            trees.symbols.display_path(field, "::")
+        })
+        .collect()
+}
+
+#[test]
+fn a_refinement_result_payload_selects_the_payload_field() {
+    let program = program(FORWARDED);
+    let fields = result_fields(&program, "result.value");
+    assert!(!fields.is_empty(), "the library reads `result.value`");
+    assert!(
+        fields.iter().all(|field| field == "Result::Ok::value"),
+        "{fields:?}"
+    );
+}
+
+#[test]
+fn a_field_of_an_applied_payload_selects_through_the_application() {
+    let program = program(FORWARDED);
+    let fields = result_fields(&program, "result.value.value");
+    assert!(!fields.is_empty(), "the library reads `result.value.value`");
+    assert!(
+        fields
+            .iter()
+            .all(|field| field == "RepresentationRequest::value"),
+        "{fields:?}"
+    );
+}
+
+#[test]
+fn a_refinement_binder_is_forwarded_to_its_refined_trait() {
+    program(FORWARDED).judged(|_| ()).accepted();
+}
