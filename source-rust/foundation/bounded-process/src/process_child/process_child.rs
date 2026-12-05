@@ -135,11 +135,13 @@ impl BoundedProcessChild {
 
     pub fn spawn(prepared: BoundedProcessPrepared) -> io::Result<Self> {
         let observe_resources = prepared.should_observe_resources();
+        let observe_abnormal_exit = prepared.should_observe_abnormal_exit();
+        #[cfg_attr(windows, allow(unused_mut))]
         let (mut command, limits) = prepared.into_command()?;
         #[cfg(not(windows))]
-        let _ = limits;
+        let _ = (limits, observe_abnormal_exit);
         #[cfg(windows)]
-        let child = windows::WindowsJobChild::spawn(&mut command, limits)?;
+        let child = windows::WindowsJobChild::spawn(command, limits, observe_abnormal_exit)?;
         #[cfg(unix)]
         let child = command.group_spawn()?;
         #[cfg(not(any(unix, windows)))]
@@ -286,11 +288,15 @@ impl BoundedProcessChild {
         })?;
         self.finished = true;
         #[cfg(windows)]
+        let abnormal_termination = self.child.join_debug_observer();
+        #[cfg(not(windows))]
+        let abnormal_termination = false;
+        #[cfg(windows)]
         let limits_reached = self.child.take_limit_events();
         #[cfg(not(windows))]
         let limits_reached = Vec::new();
         Ok(BoundedProcessCompletion::new(
-            BoundedProcessExitStatus::from(status),
+            BoundedProcessExitStatus::from_exit_status(status, abnormal_termination),
             self.resource_usage.take(),
             limits_reached,
         ))

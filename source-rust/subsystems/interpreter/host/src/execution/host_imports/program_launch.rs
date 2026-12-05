@@ -468,13 +468,6 @@ fn process_limits(timeout: Duration) -> BoundedProcessLimits {
     )
 }
 
-#[cfg(windows)]
-fn is_abnormal_windows_exit(code: u32) -> bool {
-    (0xC000_0000..=0xCFFF_FFFF).contains(&code)
-        || (0x8000_0001..=0x8000_0004).contains(&code)
-        || code == 0x4000_0015
-}
-
 fn stage_read_file(
     file: &mut File,
     display_path: &str,
@@ -770,11 +763,12 @@ fn execute_grant(
         .args(&arg_strings)
         .current_dir(&work_dir)
         .env_clear();
-    let Ok(prepared) =
+    let Ok(mut prepared) =
         BoundedProcessPrepared::new(command, process_limits(timeout), "runtime ProgramLauncher")
     else {
         return Ok(start_failed());
     };
+    prepared.observe_abnormal_exit();
 
     let cleanup_timeout = Duration::from_millis(250)
         .min(timeout / 4)
@@ -799,19 +793,10 @@ fn execute_grant(
     match result {
         Ok(output) => {
             let outcome =
-                if !output.limits_reached.is_empty() || output.status.unix_signal().is_some() {
+                if !output.limits_reached.is_empty() || output.status.abnormal_termination() {
                     LaunchOutcome::AbnormalExit
-                } else if let Some(code) = output.status.code() {
-                    let raw = code as u32;
-                    #[cfg(windows)]
-                    let abnormal = is_abnormal_windows_exit(raw);
-                    #[cfg(not(windows))]
-                    let abnormal = false;
-                    if abnormal {
-                        LaunchOutcome::AbnormalExit
-                    } else {
-                        LaunchOutcome::Exited(raw)
-                    }
+                } else if let Some(code) = output.status.code_u32() {
+                    LaunchOutcome::Exited(code)
                 } else {
                     LaunchOutcome::AbnormalExit
                 };

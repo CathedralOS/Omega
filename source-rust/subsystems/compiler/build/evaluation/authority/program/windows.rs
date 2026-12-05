@@ -126,14 +126,6 @@ fn is_start_failure(error: &io::Error) -> bool {
     )
 }
 
-fn is_abnormal_windows_exit(code: u32) -> bool {
-    // Unhandled NTSTATUS error exceptions (access violation, stack overflow,
-    // illegal instruction, divide by zero, fail-fast) and CRT fatal app exit.
-    (0xC000_0000..=0xCFFF_FFFF).contains(&code)
-        || (0x8000_0001..=0x8000_0004).contains(&code)
-        || code == 0x4000_0015
-}
-
 pub(super) fn run(
     image: &[u8],
     arguments: &[&str],
@@ -184,7 +176,11 @@ pub(super) fn run(
     else {
         return Ok(super::no_start());
     };
-    prepared.stdin_null().stdout_null().stderr_null();
+    prepared
+        .stdin_null()
+        .stdout_null()
+        .stderr_null()
+        .observe_abnormal_exit();
 
     let mut running = match BoundedProcessChild::spawn(prepared) {
         Ok(child) => child,
@@ -223,18 +219,14 @@ pub(super) fn run(
     }
 
     let completed = running.finish()?;
-    let status = if !completed.limits_reached().is_empty() {
-        RunStatus::AbnormalExit
-    } else if let Some(code) = completed.status().code() {
-        let raw = code as u32;
-        if is_abnormal_windows_exit(raw) {
+    let status =
+        if !completed.limits_reached().is_empty() || completed.status().abnormal_termination() {
             RunStatus::AbnormalExit
+        } else if let Some(code) = completed.status().code_u32() {
+            RunStatus::Exited(code)
         } else {
-            RunStatus::Exited(raw)
-        }
-    } else {
-        RunStatus::AbnormalExit
-    };
+            RunStatus::AbnormalExit
+        };
 
     let mut outputs = Vec::with_capacity(files.outputs.len());
     let mut output_budget = PRIVATE_BYTES;

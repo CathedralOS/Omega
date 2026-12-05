@@ -28,6 +28,7 @@ pub struct BoundedProcessPrepared {
     limits: BoundedProcessLimits,
     boundary: &'static str,
     observe_resources: bool,
+    observe_abnormal_exit: bool,
     private_root: Option<crate::private_root::Setup>,
     stdin: Option<BoundedStandardStreamDisposition>,
     stdout: Option<BoundedStandardStreamDisposition>,
@@ -106,6 +107,7 @@ impl BoundedProcessPrepared {
             limits,
             boundary,
             observe_resources: false,
+            observe_abnormal_exit: false,
             private_root: None,
             stdin: None,
             stdout: None,
@@ -217,6 +219,17 @@ impl BoundedProcessPrepared {
 
     pub(crate) const fn should_observe_resources(&self) -> bool {
         self.observe_resources
+    }
+
+    /// Observe OS-reported abnormal termination (unhandled exceptions on
+    /// Windows) rather than inferring crashes from exit status values.
+    pub fn observe_abnormal_exit(&mut self) -> &mut Self {
+        self.observe_abnormal_exit = true;
+        self
+    }
+
+    pub(crate) const fn should_observe_abnormal_exit(&self) -> bool {
+        self.observe_abnormal_exit
     }
 
     /// Install a fresh filesystem for this invocation. The caller owns the

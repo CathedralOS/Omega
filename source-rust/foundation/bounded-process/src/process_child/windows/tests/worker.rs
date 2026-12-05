@@ -102,6 +102,35 @@ fn job_limit_worker() {
                 value = black_box(value.wrapping_mul(6364136223846793005).wrapping_add(1));
             }
         }
+        "exit-u32" => {
+            let code = u32::from_str_radix(value.trim_start_matches("0x"), 16)
+                .expect("parse hex u32 exit code");
+            std::process::exit(code as i32);
+        }
+        "caught-panic-then-exit-u32" => {
+            let code = u32::from_str_radix(value.trim_start_matches("0x"), 16)
+                .expect("parse hex u32 exit code");
+            let caught = std::panic::catch_unwind(|| panic!("handled first-chance exception"));
+            assert!(caught.is_err());
+            std::process::exit(code as i32);
+        }
+        "raise-access-violation" => {
+            #[link(name = "kernel32")]
+            unsafe extern "system" {
+                fn RaiseException(code: u32, flags: u32, count: u32, args: *const usize);
+            }
+            unsafe { RaiseException(0xC000_0005, 1, 0, std::ptr::null()) };
+        }
+        "null-deref" => {
+            // SAFETY: deliberate unhandled hardware access violation in the isolated test worker.
+            unsafe {
+                let null = black_box(std::ptr::null_mut::<u8>());
+                std::ptr::write_volatile(null, 1);
+            }
+        }
+        "abort" => {
+            std::process::abort();
+        }
         _ => panic!("unknown Windows Job test worker mode `{mode}`"),
     }
 }
