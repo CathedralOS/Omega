@@ -274,14 +274,20 @@ machine rewrite_inst_uses(ir: @mutable |fir|::FlatIR, alias: @[u16; 1024], start
 // --- Pass (0): ControlFlowCleanup ---
 
 public machine opt_pass_cfg_cleanup(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats) terminates? {
-    mutable is_const: [u8; 1024];
-    mutable cval: [u64; 1024];
-    mutable reached: [u8; 256];
-    seed_consts(ir, @mutable is_const, @mutable cval, 1);
-    fold_branches(ir, @is_const, @cval, stats, 1);
-    reached[1] = 1;
-    mark_reach_rounds(ir, @mutable reached, 0);
-    clean_unreachable_blks(ir, @reached, stats, 2);
+    transition ir.block_count <= 1 {
+        true -> {},
+        _ -> run_cfg(ir, stats)
+    }
+    machine run_cfg(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats) terminates? {
+        mutable is_const: [u8; 1024];
+        mutable cval: [u64; 1024];
+        mutable reached: [u8; 256];
+        seed_consts(ir, @mutable is_const, @mutable cval, 1);
+        fold_branches(ir, @is_const, @cval, stats, 1);
+        reached[1] = 1;
+        mark_reach_rounds(ir, @mutable reached, 0);
+        clean_unreachable_blks(ir, @reached, stats, 2);
+    }
 
     machine seed_consts(ir: @|fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], idx: u64) terminates? {
         transition idx <= ir.inst_count && idx < |fir|::MAX_INSTS {
