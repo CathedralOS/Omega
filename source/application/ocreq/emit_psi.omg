@@ -43,7 +43,7 @@ machine w_u64(buf: @mutable ArtifactBuffer, v: u64) -> bool {
 }
 
 // Emit a `PSITERM\0` module containing `machine 1 () -> u8 { return <val>; }`.
-machine emit_u8_const_psi(val: u8, out: @mutable ArtifactBuffer) -> bool {
+public machine emit_u8_const_psi(val: u8, out: @mutable ArtifactBuffer) -> bool {
     out.len = 0;
     // Header: "PSITERM\0" + format(315) + vocab(143)
     let hdr_ok: bool = w_u8(out, 80) && w_u8(out, 83) && w_u8(out, 73) && w_u8(out, 84)
@@ -74,6 +74,29 @@ machine emit_u8_const_psi(val: u8, out: @mutable ArtifactBuffer) -> bool {
         && w_u8(out, 1) && w_u64(out, val as u64)
         // Terminator: Return (tag 17), term_id=1, reach_id=1, has_val=1, val_id=1
         && w_u8(out, 17) && w_u64(out, 1) && w_u64(out, 1) && w_u8(out, 1) && w_u64(out, 1)
+}
+
+// Emit a `PSITERM\0` module containing `machine 1 () { return (); }`.
+public machine emit_unit_psi(out: @mutable ArtifactBuffer) -> bool {
+    out.len = 0;
+    let hdr_ok: bool = w_u8(out, 80) && w_u8(out, 83) && w_u8(out, 73) && w_u8(out, 84)
+        && w_u8(out, 69) && w_u8(out, 82) && w_u8(out, 77) && w_u8(out, 0)
+        && w_u16(out, PSI_FORMAT_MARKER)
+        && w_u16(out, PSI_VOCAB_MARKER)
+        && w_u8(out, 1) && w_u64(out, 1)
+        && w_u32(out, 0) && w_u32(out, 0) && w_u32(out, 0) && w_u32(out, 0)
+        && w_u32(out, 1);
+    let m_ok: bool = hdr_ok
+        && w_u64(out, 1)
+        && w_u32(out, 0)
+        && w_u8(out, 0)
+        && w_u32(out, 0)
+        && w_u32(out, 1);
+    m_ok
+        && w_u64(out, 1)
+        && w_u32(out, 0)
+        && w_u32(out, 0)
+        && w_u8(out, 17) && w_u64(out, 1) && w_u64(out, 1) && w_u8(out, 0)
 }
 
 // --- Lightweight Omega parser & checker for `machine main() -> u8 { <expr> }` ---
