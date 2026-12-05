@@ -94,6 +94,33 @@ fn assert_source_silent_return(source: &str) {
 }
 
 #[test]
+fn a_record_invariant_uses_the_arithmetic_policy_of_its_fields() {
+    const SOURCE: &str = r"
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+data Pair [copy] requires embed(left + right) == 0 {
+    left: u8 in |numeric_policy|::Wrapping;
+    right: u8 in |numeric_policy|::Wrapping;
+}
+machine main() {
+    let pair: Pair = Pair {
+        left: 255u8 as + |numeric_policy|::Wrapping,
+        right: 1u8 as + |numeric_policy|::Wrapping
+    };
+}
+";
+    let (valid, report) = invoke_source(SOURCE, &["--check"]);
+    assert!(valid.status.success(), "{report}");
+
+    let invalid = SOURCE.replace("255u8", "254u8");
+    let (invalid, report) = invoke_source(&invalid, &["--check"]);
+    assert!(!invalid.status.success(), "{report}");
+    assert!(
+        report.contains("cannot prove requires clause 1 of a data type"),
+        "{report}"
+    );
+}
+
+#[test]
 fn imported_core_policy_domains_run_arithmetic_and_comparisons_on_psi_and_native() {
     assert_source_silent_return(
         r"

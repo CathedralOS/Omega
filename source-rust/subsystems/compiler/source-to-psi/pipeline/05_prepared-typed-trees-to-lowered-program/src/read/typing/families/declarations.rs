@@ -471,7 +471,7 @@ impl Program<'_> {
             slots: &[],
             values: &[],
             bound: &bound,
-            owner: SymbolHandle::invalid(),
+            owner: symbol,
             result: ResultTerm::Absent("result in a data clause"),
             formal_fields: false,
             logical: None,
