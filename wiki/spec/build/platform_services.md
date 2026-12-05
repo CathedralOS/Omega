@@ -186,7 +186,12 @@ need at most 765 UTF-8 bytes). A supplementary Unicode scalar occupies two
 UTF-16 code units and four UTF-8 bytes; adapters must preserve scalars without
 truncating either encoding. POSIX names keep their original bytes. Malformed
 native records or invalid UTF-16 fail instead of returning a partial name.
-Neither enumeration order nor directory snapshots are promised.
+Opening a directory stream establishes a fresh cursor for that directory.
+Advancing it consumes entries from the same open directory, including any
+unconsumed records from the last host read. Two opens on the same path have
+independent positions. End of directory and host failure are distinct results.
+The caller can close the stream at any position, including before its first
+entry. Neither enumeration order nor directory snapshots are promised.
 
 `set_times` takes signed whole Unix seconds, including pre-1970 values,
 independent of OS encoding or filesystem range and precision. Adapters unable to
