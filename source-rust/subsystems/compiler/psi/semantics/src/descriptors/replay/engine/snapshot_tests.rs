@@ -4229,6 +4229,32 @@ fn descriptor_backing_storage_resolves_projected_and_external_views_without_reap
         }]
     );
 
+    // Recast formation captures the backing range before appending the viewed type.
+    for (source, start, end, valid) in [
+        (bytes_loc.root, 1, 4, true),
+        (bytes_loc.root, 1, 5, false),
+        (bytes_loc.root, 3, 2, false),
+        (holder_loc.root, 0, 1, false),
+    ] {
+        let origin = DescriptorCallOrigin::Argument {
+            source,
+            projection: Projection::new(&[StructuralPathSegment::FixedRange { start, end }]),
+        };
+        let family = replay.checked_storage_family(
+            machine,
+            &state,
+            StorageResolution::Projected(origin.clone()),
+        );
+        if valid {
+            assert_eq!(family, Ok(vec![origin]));
+        } else {
+            assert_eq!(
+                family,
+                Err("captured storage source has no exact declared path")
+            );
+        }
+    }
+
     // Negative twin: an empty/inactive origin set is refused (returns `None`),
     // and an invalid backing projection is still rejected with no exact declared path.
     let empty_origins: BTreeSet<Origin> = [Origin::Backing(DescriptorCallOrigin::Empty)].into();
