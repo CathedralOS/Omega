@@ -991,7 +991,12 @@ fn a_generic_call_forwards_the_callers_const_service_argument() {
         "second() -> u64 reaches Sensor<17u64>",
     );
     let (files, root) = captured(package, &wrong);
-    assert!(compile(product(files, root, package, &[]).unwrap(), None).is_err());
+    let errors = compile(product(files, root, package, &[]).unwrap(), None).unwrap_err();
+    assert!(
+        errors.iter().any(|error| error.message.contains("Sensor")
+            && error.message.contains("second")),
+        "{errors:?}"
+    );
 }
 
 #[test]
