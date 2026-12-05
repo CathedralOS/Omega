@@ -240,29 +240,18 @@ impl<'t> Program<'t> {
                 synthetic_width_values.push(width_value);
             }
         }
-        if let Some(prepared) = &prepared {
-            let start = prepared.values.len() - open_extents.len();
-            let owner = self.typed.symbols.authored_origin(symbol);
-            for (index, ((identity, argument), slot)) in open_extents
-                .into_iter()
-                .zip(&prepared.values[start..])
-                .enumerate()
-            {
-                let value = slot.ok_or_else(|| {
-                    refuse_at(
-                        id,
-                        Unserved::Parameter("open array length without an input identity"),
-                    )
-                })?;
-                self.open_extent_length(id, owner, argument)?;
-                binders.push(crate::read::machine::open_extent_binder(index));
-                self.open_extents.push(crate::read::OpenExtent {
-                    identity,
-                    owner: id,
-                    value,
-                });
-            }
-        }
+        let extent_definitions = if let Some(prepared) = &prepared {
+            self.bind_open_extents(
+                id,
+                self.typed.symbols.authored_origin(symbol),
+                open_extents,
+                prepared,
+                &mut binders,
+                None,
+            )?
+        } else {
+            Vec::new()
+        };
         if matches!(reading, Reading::GenericEntry | Reading::Alternative(_))
             || (self.rigid && matches!(reading, Reading::Implementation))
         {
@@ -339,6 +328,10 @@ impl<'t> Program<'t> {
         };
         self.reading_template = None;
         let (mut signature, mut names) = read?;
+        names.requires.extend(
+            std::iter::repeat_with(crate::ClauseText::default).take(extent_definitions.len()),
+        );
+        signature.requires.extend(extent_definitions);
         if !synthetic_width_values.is_empty() {
             let width_integer = semantic_vocabulary::IntegerType::width_binder();
             let width_scalar = semantic_vocabulary::ScalarType::Integer(width_integer);

@@ -30,6 +30,44 @@ use crate::{Binder, MachineNames, SourceOrigin, Unserved};
 use source_text::SourceSpan;
 
 impl<'t> Program<'t> {
+    /// Give each computed length one formal after the const binders. The
+    /// generic body and a conformance witness must agree on their positions.
+    fn bind_open_extents(
+        &mut self,
+        id: MachineId,
+        owner: SymbolHandle,
+        extents: Vec<(String, TypeReferenceHandle)>,
+        prepared: &PreparedFormalValues,
+        binders: &mut Vec<ValueBinder>,
+        witness_inputs: Option<&[crate::read::ConstBinding]>,
+    ) -> Checked<Vec<semantic_vocabulary::Proposition>> {
+        let slots = &prepared.values[prepared.values.len() - extents.len()..];
+        let mut definitions = Vec::new();
+        for (index, ((identity, argument), slot)) in extents.into_iter().zip(slots).enumerate() {
+            let value = slot.ok_or_else(|| {
+                refuse_at(
+                    id,
+                    Unserved::Parameter("open array length without an input identity"),
+                )
+            })?;
+            self.open_extent_requirements(
+                id,
+                owner,
+                argument,
+                witness_inputs,
+                value,
+                &mut definitions,
+            )?;
+            binders.push(open_extent_binder(index));
+            self.open_extents.push(crate::read::OpenExtent {
+                identity,
+                owner: id,
+                value,
+            });
+        }
+        Ok(definitions)
+    }
+
     /// Machine `id`'s body, read with the machine as the owner of the
     /// lifetimes its types name (lifetimes.md: a named data application
     /// must "use binders declared in the lexical owner").
@@ -201,7 +239,7 @@ pub(in crate::read) struct MachineRow {
 }
 
 /// The formal of a generic check form that stands for its `index`th open
-/// computed length (`OpenExtent`). It is a plain `u64` with no definition.
+/// computed length (`OpenExtent`). Array lengths use `u64` in Psi.
 pub(in crate::read) fn open_extent_binder(index: usize) -> ValueBinder {
     ValueBinder {
         symbol: SymbolHandle::invalid(),

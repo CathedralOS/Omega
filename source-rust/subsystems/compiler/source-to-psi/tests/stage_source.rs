@@ -1749,6 +1749,41 @@ fn a_generic_record_field_uses_the_product_of_its_const_arguments() {
 }
 
 #[test]
+fn a_generic_matrix_read_uses_both_dimensions_of_the_field() {
+    let source = r"
+        data Matrix<const Rows: u64, const Columns: u64> [copy]
+        requires Rows >= 1 && Rows <= 4 && Columns >= 1 && Columns <= 4 {
+            values: [u64; Rows * Columns];
+        }
+        machine cell<const R: u64, const C: u64>(matrix: @Matrix<R, C>, row: u64, column: u64) -> u64
+        requires R >= 1 && R <= 4, C >= 1 && C <= 4, row < R, column < C {
+            matrix.values[row * C + column]
+        }
+        machine main() {
+            let matrix: Matrix<2, 3>;
+            _ = cell::<2, 3>(@matrix, 1, 2);
+        }
+    ";
+    let publish = |source: &str| {
+        let package = PackageKeyIdentity::from_digest([0xd2; 32]).unwrap();
+        let (files, root) = captured(package, source);
+        compile(product(files, root, package, &[]).unwrap(), None)
+    };
+    assert!(!publish(source).unwrap().to_bytes().is_empty());
+    for (guard, weakened) in [("row < R", "row <= R"), ("column < C", "column <= C")] {
+        let unchecked = source.replace(guard, weakened);
+        let errors = publish(&unchecked).unwrap_err();
+        assert!(
+            errors.iter().any(|error| error
+                .message
+                .contains("cannot prove index is within length 6")
+                && error.message.contains("machine `cell`")),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
 fn parser_output_must_cover_the_exact_captured_files() {
     let package = PackageKeyIdentity::from_digest([0x73; 32]).unwrap();
     let original = "machine main() -> u32 { 3 }";
