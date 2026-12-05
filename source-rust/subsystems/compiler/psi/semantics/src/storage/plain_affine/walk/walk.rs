@@ -539,6 +539,7 @@ pub(super) fn walk(
         None => (None, claims::ClaimsState::default()),
     };
     let initial = State {
+        erased_sources: erased::sources(machine),
         regions,
         active,
         claims: initial_claims,

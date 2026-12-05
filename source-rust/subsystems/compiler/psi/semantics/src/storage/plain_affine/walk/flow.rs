@@ -881,6 +881,13 @@ impl<'a> Analysis<'a> {
                             });
                         }
                         if explicit || retired_at_join {
+                            erased::retire(
+                                &mut outgoing.erased_sources,
+                                place,
+                                region,
+                                self.types,
+                                root.structural_type,
+                            );
                             actions.push(TerminalAffineCleanupAction::RetireHome(place));
                             outgoing.regions[raw] = None;
                         } else {
@@ -972,6 +979,16 @@ impl<'a> Analysis<'a> {
                                 )
                             })
                             .count();
+                        if matches!(disposal.as_slice(), [TerminalAffineCleanupAction::DiscardRoot(p) | TerminalAffineCleanupAction::RetireHome(p)] if *p == place)
+                        {
+                            erased::retire(
+                                &mut outgoing.erased_sources,
+                                place,
+                                region,
+                                self.types,
+                                root.structural_type,
+                            );
+                        }
                         actions.extend(disposal);
                         outgoing.regions[raw] = None;
                     }
@@ -1090,6 +1107,9 @@ impl<'a> Analysis<'a> {
         let Some(root) = self.root(place)? else {
             return Ok(());
         };
+        if let Some(retired) = state.erased_sources.get_mut(&place) {
+            *retired = false;
+        }
         state.residents.handoff(place, &[], site)?;
         let region = &mut state.regions[index(place.get())?];
         if root.owned && region.is_none() {
