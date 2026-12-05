@@ -9,7 +9,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Scientific notation preserves tiny species; normalized mantissa fits i64.
 // Round magnitude half upward and retain the sign separately.
 machine mantissa(value: f64) reaches |process_authority|::StandardOutput terminates? crashes? Trap {
-    let mutable bytes: [u8; 18] = "+0.000000000000000";
+    mutable bytes: [u8; 18] = "+0.000000000000000";
     transition value < 0.0 {
         true -> negative(@mutable bytes, value),
         _ -> positive(@mutable bytes, value)

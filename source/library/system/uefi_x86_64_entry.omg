@@ -425,7 +425,7 @@ machine uefi_x86_64_plan(
         initial_storage: u64
     ) -> |abi|::BoundaryPlanResult
     requires image < 256 && initial_storage < 256 {
-        let mutable output: |abi|::BoundaryEntryPlan;
+        mutable output: |abi|::BoundaryEntryPlan;
         output.call.parameter_count = 2;
 
         output.call.parameters[0].shape.class = |abi|::AbiValueClass::Integer;
@@ -502,7 +502,7 @@ machine uefi_x86_64_plan(
         status: u64
     ) -> |abi|::BoundaryPlanResult
     requires image_handle < 256 && system_table < 256 && status < 256 {
-        let mutable output: |abi|::BoundaryEntryPlan;
+        mutable output: |abi|::BoundaryEntryPlan;
         output.call.parameter_count = 2;
 
         output.call.parameters[0].shape.class = |abi|::AbiValueClass::Integer;

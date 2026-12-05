@@ -14,7 +14,7 @@ machine take(item: @mutable Item) -> u64 {
 }
 
 machine main() crashes? Trap {
-    let mutable item: Item = Item::Ready { count: 42 };
+    mutable item: Item = Item::Ready { count: 42 };
     let count: u64 = take(@mutable item);
     let empty: u64 = take(@mutable item);
     transition count == 42 && empty == 0 {

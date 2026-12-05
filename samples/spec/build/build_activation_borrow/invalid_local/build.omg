@@ -14,6 +14,6 @@ machine bind_configuration(configuration: @mutable Configuration) {
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "build_activation_borrow_local" };
     let view: @mutable BuildPlan = builder;
-    let mutable configuration: Configuration = Configuration { builder: view };
+    mutable configuration: Configuration = Configuration { builder: view };
     bind_configuration(@mutable configuration);
 }

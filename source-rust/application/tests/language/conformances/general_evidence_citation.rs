@@ -212,7 +212,7 @@ machine encode_one(value: u32) -> u32
 machine reset_value(value: @mutable u32)
     reaches none
 {
-    value = 1u32;
+    $value = 1u32;
 }
 
 machine main() {

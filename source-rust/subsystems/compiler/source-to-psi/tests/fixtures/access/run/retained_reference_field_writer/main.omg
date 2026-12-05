@@ -4,7 +4,7 @@ use {omega}/language/core/access/access.omg;
 
 ProtectedField satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
-        let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         |access|::allow_writers(@mutable plan, |reflect|::field(Cell::protected), []);
         plan
     }

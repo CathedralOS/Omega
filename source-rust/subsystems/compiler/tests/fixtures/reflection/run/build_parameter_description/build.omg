@@ -5,7 +5,7 @@ use {omega}/language/core/reflect/reflect.omg;
 use {omega}/language/core/external_binding.omg as native;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "build_parameter_description" };
-    let mutable description: DependencyDescription = |dependency|::from_source(Source::Path { location: "library" });
+    mutable description: DependencyDescription = |dependency|::from_source(Source::Path { location: "library" });
     |dependency|::with_alias(@mutable description, "api");
     let registration: DependencyRegistration = Build::dependency(builder, description);
     let binding: |native|::FunctionFieldBinding = |native|::FunctionFieldBinding {

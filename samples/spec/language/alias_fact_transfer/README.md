@@ -15,7 +15,7 @@ and carries an authored `expected_native_exit.txt` containing `0` beside its ent
 | Place | Positive Program | Fact-sensitive Reject Twin | Carrier / Transport Mechanism |
 | --- | --- | --- | --- |
 | root | [`main.omg`](main.omg) | — | root witness transferring entry fact on `main.player` through bare `Player` alias |
-| local | [`local/main.omg`](local/main.omg) | [`invalid_local/main.omg`](invalid_local/main.omg) | `let mutable copy: Player = main.player` carries `Alive` into `inspect(copy)` |
+| local | [`local/main.omg`](local/main.omg) | [`invalid_local/main.omg`](invalid_local/main.omg) | `mutable copy: Player = main.player` carries `Alive` into `inspect(copy)` |
 | field | [`field/main.omg`](field/main.omg) | [`invalid_field/main.omg`](invalid_field/main.omg) | the alias stored in `Roster::member` still carries `Alive` into `inspect` |
 | parameter | [`parameter/main.omg`](parameter/main.omg) | [`invalid_parameter/main.omg`](invalid_parameter/main.omg) | parameter alias `player: Player` carries `Alive` into callee body `inspect(player)` |
 | call_result | [`call_result/main.omg`](call_result/main.omg) | [`invalid_call_result/main.omg`](invalid_call_result/main.omg) | call result alias `pick(main.player)` carries `Alive` onto bare local `copy` |

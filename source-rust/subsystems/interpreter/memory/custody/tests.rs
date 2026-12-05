@@ -94,6 +94,112 @@ fn affine_declaration(
 }
 
 #[test]
+fn an_intact_owned_move_preserves_runtime_memberships_and_cannot_create_them() {
+    use crate::engine::calls::frames::tests::empty_program;
+    use crate::engine::execution::TerminalExecution;
+    use semantic_vocabulary::{OperationId, StructuralDomainId};
+    use terminal_psi::{
+        BoundaryParameterKind, Operation, OperationKind, OperationResult,
+        StructuralOperationResult, StructuralPathQualification, StructuralTypeShape,
+    };
+
+    let mut program = empty_program();
+    let module = std::sync::Arc::get_mut(&mut program)
+        .unwrap()
+        .fixture_module_mut();
+    let parent = affine_declaration(
+        1,
+        StructuralTypeShape::FixedArray {
+            element: structural_type(2),
+            length: 1.into(),
+        },
+    );
+    let child = affine_declaration(
+        2,
+        StructuralTypeShape::Record {
+            fields: Vec::new(),
+            storage: terminal_psi::StructuralRecordStorage::Packed,
+        },
+    );
+    module.types.structural_types = vec![parent, child];
+    let machine = &mut module.machines[0];
+    let input = parameter(1, 0, 1, StructuralMultiplicity::Affine);
+    machine
+        .parameter_order
+        .push(BoundaryParameterKind::Structural);
+    machine.structural_parameters.push(input.clone());
+    machine
+        .structural_places
+        .push(terminal_psi::StructuralPlaceDeclaration {
+            id: input.place,
+            kind: semantic_vocabulary::StructuralPlaceKind::Parameter { position: 0 },
+        });
+
+    let whole = StructuralDomainId::new(1).unwrap();
+    let projected = StructuralPathQualification {
+        path: vec![StructuralPathSegment::FixedIndex(0)],
+        domain: StructuralDomainId::new(2).unwrap(),
+    };
+    let run = |argument: &TerminalStructuralValue| {
+        TerminalExecution::start_with_program(
+            program.clone(),
+            &[],
+            crate::TerminalStructuralInputs {
+                arguments: std::slice::from_ref(argument),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .unwrap()
+    };
+    let destination = place(2);
+    let moved = |qualifications, projected_qualifications| {
+        Operation::unsuspended(
+            OperationId::new(1).unwrap(),
+            OperationResult::Structural(StructuralOperationResult {
+                place: destination,
+                structural_type: input.structural_type,
+                multiplicity: input.multiplicity,
+                qualifications,
+                projected_qualifications,
+                additional_input_qualifications: Vec::new(),
+                qualification_establishments: Vec::new(),
+                claims: Vec::new(),
+            }),
+            OperationKind::MoveStructuralValue {
+                source: StructuralArgument::whole(input.place, StructuralAccess::Owned),
+            },
+        )
+    };
+
+    let mut owner = value(9, 1, Vec::new());
+    let mut raw = run(&owner);
+    for refused in [
+        moved(vec![whole], vec![]),
+        moved(vec![], vec![projected.clone()]),
+    ] {
+        assert!(raw.execute_move_structural_value(&refused).is_err());
+        assert_eq!(raw.structural_value(input.place).unwrap(), &owner);
+        assert!(!raw.result_place_in_use(destination));
+    }
+
+    owner.qualifications.push(whole);
+    owner.projected_qualifications.push(projected);
+    let mut qualified = run(&owner);
+    qualified
+        .execute_move_structural_value(&moved(vec![], vec![]))
+        .unwrap();
+    assert!(!qualified.result_place_in_use(input.place));
+    let retained = qualified.structural_value(destination).unwrap();
+    assert_eq!(retained.qualifications, owner.qualifications);
+    assert_eq!(
+        retained.projected_qualifications,
+        owner.projected_qualifications
+    );
+}
+
+#[test]
 fn omission_cleans_up_the_occupied_member_in_its_own_namespace() {
     for authored_layout in [false, true] {
         check_omitted_member_cleanup(authored_layout);

@@ -51,7 +51,7 @@ reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMu
 
 machine windows_filesystem_native_set_path_readonly(path: @[u8] in |paths|::Path, readonly: bool) -> i32
 reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation blocks? {
-    let mutable wide: [u16; 32768];
+    mutable wide: [u16; 32768];
     let count: i64 = |windows_filesystem_paths|::windows_wide_path(path as - |paths|::Path, @mutable wide);
     wide[32767] = 0;
     transition count > 0 { true -> blocks? acquire(wide as + |win_io|::WindowsNativePath, readonly), false -> (-87) }
@@ -77,7 +77,7 @@ reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMu
     transition (classified as - |metadata_io|::WindowsDiskFileOrAbsent) != 0 { true -> blocks? query(classified, readonly), false -> failed() }
     machine failed() -> i32 { |control|::windows_filesystem_native_failure_i32() }
     machine query(handle: i64 in |metadata_io|::WindowsDiskFileOrAbsent, readonly: bool) -> i32 requires (handle as - |metadata_io|::WindowsDiskFileOrAbsent) != 0 blocks? {
-        let mutable current: |metadata_io|::WindowsNativeFileBasicInfo;
+        mutable current: |metadata_io|::WindowsNativeFileBasicInfo;
         let succeeded: i32 = blocks? |metadata_io|::WindowsFilesystemMetadataIo::basic(handle, 0, @mutable current, 40);
         // The classifier authorizes the typed query. The setter accepts the
         // ordinary HANDLE contract and reports incompatible objects as errors.

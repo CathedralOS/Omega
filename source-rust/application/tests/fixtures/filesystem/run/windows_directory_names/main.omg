@@ -58,7 +58,7 @@ machine windows_directory_open(path: @[u8] in |paths|::Path) -> i64 in |private_
 machine scan(handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent, count: u64, first_only: bool) -> |win_fs|::WindowsDirectoryCountResult
 requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0
 reaches |authority|::DirectoryEnumeration blocks? terminates? {
-    let mutable record: |directory_io|::WindowsNativeDirectoryNameInfo;
+    mutable record: |directory_io|::WindowsNativeDirectoryNameInfo;
     blocks? windows_directory_scan_names(handle, @mutable record, count, first_only)
 }
 

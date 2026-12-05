@@ -340,7 +340,7 @@ fn rejects_empty_domain_bodies_with_migration_guidance() {
 #[test]
 fn domain_semicolon_preserves_following_mathematical_declarations() {
     for following in [
-        "proposition same(value: u64) = value == value;",
+        "let same(value: u64): bool = value == value;",
         "let identity(value: u64): u64 = value;",
     ] {
         let source = format!("domain u64::Positive requires self > 0;\n{following}");
@@ -1438,9 +1438,9 @@ fn named_locals_require_a_type_with_or_without_an_initializer() {
         "let value = 1u32;",
         "mutable flag = 1u32;",
         "let value = produce();",
-        "let mutable flag = true;",
+        "mutable flag = true;",
         "let y = x;",
-        "let mutable y = x;",
+        "mutable y = x;",
     ] {
         let source = format!("machine main(x: u32) {{ {binding} }}");
         let refusal = crate::tests::parse_error(&source);
@@ -1454,6 +1454,27 @@ fn named_locals_require_a_type_with_or_without_an_initializer() {
                 .message
                 .contains("a named local must declare its type"),
             "{binding}: {refusal:?}"
+        );
+    }
+}
+
+#[test]
+fn writable_binding_syntax_is_local_and_contextual() {
+    crate::tests::parse_source(
+        "machine f(mutable: u8, out: @mutable u8) { mutable updated: u8 = mutable; $out = updated; }
+         machine g() { let mutable: u8 = 1; }
+         machine mutable() {}
+         machine call() { mutable(); }",
+    );
+    for source in [
+        "machine f() { let mutable count: u8 = 0; }",
+        "machine f(mutable count: u8) {}",
+        "data Callback = machine(mutable count: u8) reaches none;",
+    ] {
+        assert!(
+            crate::tests::parse_error(source)
+                .message
+                .contains("writable local")
         );
     }
 }

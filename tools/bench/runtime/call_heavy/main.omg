@@ -111,7 +111,7 @@ machine dispatch_step(st: @mutable FsmState, step_id: u64) terminates? {
 }
 
 machine run_call_heavy(iters: u64, seed: u64) -> u64 terminates? {
-    let mutable st: FsmState = FsmState {
+    mutable st: FsmState = FsmState {
         mode: seed & 3,
         a: seed ^ 14695981039346656037,
         b: wrap_add(seed, 6364136223846793005),
@@ -145,9 +145,9 @@ machine run_call_heavy(iters: u64, seed: u64) -> u64 terminates? {
 public machine main()
 reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost
 terminates? {
-    let mutable raw_cmd: [u8; 4096];
+    mutable raw_cmd: [u8; 4096];
     let cmd_len: u64 = |args_svc|::CommandLine::read_command_line(@mutable raw_cmd);
-    let mutable args: |h|::ArgList;
+    mutable args: |h|::ArgList;
     |h|::tokenize_cmdline(@raw_cmd[0..cmd_len], @mutable args);
 
     let p_iters: |h|::ParsedU64 = |h|::parse_arg_u64(@args, 1, 30000);
@@ -169,7 +169,7 @@ terminates? {
         let elapsed_ns: u64 = |h|::duration_to_ns(elapsed.seconds, elapsed.subsecond_nanoseconds);
         let work_sat: u64 in |numeric_policy|::Saturating = (iters as + |numeric_policy|::Saturating) * (DISPATCHES_PER_ITER as + |numeric_policy|::Saturating);
         let work_units: u64 = work_sat as - |numeric_policy|::Saturating;
-        let mutable tbuf: |h|::TextBuf;
+        mutable tbuf: |h|::TextBuf;
         |h|::format_result_line(@mutable tbuf, "call_heavy", iters, work_units, "dispatches", checksum);
         |console|::Console::write(@tbuf.bytes[0..tbuf.len]);
         |h|::format_timing_line(@mutable tbuf, elapsed_ns);

@@ -15,7 +15,7 @@ reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |proc
 blocks?
 terminates?
 {
-    let mutable req: |request|::Request;
+    mutable req: |request|::Request;
     |request|::clear(@mutable req);
     transition { _ -> blocks? read(@mutable req) }
 
@@ -38,7 +38,7 @@ terminates?
     }
 
     machine publish(req: @|request|::Request) terminates? {
-        let mutable artifact: |emit|::ArtifactBuffer;
+        mutable artifact: |emit|::ArtifactBuffer;
         let result: |outcome|::Outcome = |protocol|::compile_request(req, @mutable artifact);
         match result.tag == |outcome|::TAG_COMPLETE {
             true -> {

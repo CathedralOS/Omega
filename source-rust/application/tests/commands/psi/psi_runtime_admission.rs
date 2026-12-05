@@ -125,7 +125,7 @@ use {omega}/language/core/process_exit.omg;
 use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
 machine main() reaches |process_authority|::StandardInput + |process_exit|::ProcessExit blocks? terminates? {
-    let mutable bytes: [u8; 3];
+    mutable bytes: [u8; 3];
     bytes[2] = 99;
     let result: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable bytes[..]);
     transition result {

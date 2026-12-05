@@ -130,7 +130,7 @@ blocks?
 reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
       + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation
       + |authority|::FilesystemNamespaceMutation terminates? {
-    let mutable stage: StagedImage;
+    mutable stage: StagedImage;
     transition blocks? begin(path, @mutable stage) {
         true -> {
             let written: bool = blocks? write_bytes(stage.file, data);

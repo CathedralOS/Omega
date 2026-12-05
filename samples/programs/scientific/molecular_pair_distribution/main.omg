@@ -9,9 +9,9 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected output contains: molecular_pair_distribution
 
 machine main() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput invokes |console|::Console blocks? crashes? Trap terminates? {
-    let mutable reader: |input|::InputReader;
+    mutable reader: |input|::InputReader;
     reader.remaining = 32768 as + |numeric_policy|::Wrapping; reader.exhausted = false;
-    let mutable distribution: |model|::Distribution;
+    mutable distribution: |model|::Distribution;
     transition { _ -> blocks? read(@mutable reader, @mutable distribution, 0 as + |numeric_policy|::Wrapping) }
     machine read(reader: @mutable |input|::InputReader, distribution: @mutable |model|::Distribution, position: i32 in |numeric_policy|::Wrapping) blocks? crashes? Trap terminates? {
         let observed: |input|::Token = blocks? |input|::token(reader);

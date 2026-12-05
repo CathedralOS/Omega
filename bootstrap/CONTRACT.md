@@ -44,8 +44,12 @@ The bootstrap compiler implements enough of Omega to compile the Omega compiler
 source closure. Every supported feature keeps its specified meaning, and
 unsupported features fail explicitly. Do not weaken the product Omega language,
 accept invalid programs, or match only specific files or AST shapes.
-Conservative authoring and a documented subset are allowed; two full,
-independent Omega implementations are not required.
+Conservative authoring and a [documented subset](omega/SUBSET.md) are allowed; two full,
+independent Omega implementations are not required. Dependency packages (`core`,
+`allocation`, `system`, and others) remain full Omega under
+[validation subjects](../wiki/spec/build/validation_subjects.md): the bootstrap
+compiler loads and checks only the dependency files and declarations the subject
+closure demands rather than contorting `source/library/` to fit the subset.
 
 Each variant names its exact sources and dependencies. The interpreted
 languages keep their ASCII source rules and manifest formats until a variant

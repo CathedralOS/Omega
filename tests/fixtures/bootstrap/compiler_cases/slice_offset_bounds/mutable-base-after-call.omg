@@ -8,4 +8,4 @@ machine read(cell: @mutable u64) -> u8 {
         _ -> 7
     }
 }
-machine main() -> u8 {let mutable value: u64 = 1; read(@mutable value)}
+machine main() -> u8 {mutable value: u64 = 1; read(@mutable value)}

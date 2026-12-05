@@ -121,16 +121,18 @@ pub fn closed_requirement_matches_calling_abi(
                             if let Some(operand) = abi.operands.get(abi_index)
                                 && usize::try_from(operand.ordinal).ok() == Some(ordinal)
                             {
-                                let expected_kind = match operand.kind {
-                                    CallingOperandKind::Type => "type",
-                                    CallingOperandKind::Const => "const",
-                                    CallingOperandKind::Value => "value",
-                                    CallingOperandKind::Machine => "machine",
-                                    CallingOperandKind::Implementation => "conformance",
-                                    CallingOperandKind::Proposition => "proposition",
-                                    CallingOperandKind::Proof => "proof",
+                                let kind_matches = match operand.kind {
+                                    CallingOperandKind::Type => kind == "type",
+                                    CallingOperandKind::Const => kind == "const",
+                                    CallingOperandKind::Value => {
+                                        kind == "value" || kind == "runtime-carrier"
+                                    }
+                                    CallingOperandKind::Machine => kind == "machine",
+                                    CallingOperandKind::Implementation => kind == "conformance",
+                                    CallingOperandKind::Proposition => kind == "proposition",
+                                    CallingOperandKind::Proof => kind == "proof",
                                 };
-                                Ok((kind == expected_kind && identity == operand.identity, false))
+                                Ok((kind_matches && identity == operand.identity, false))
                             } else {
                                 // Native callback binders share one target-closed calling ABI
                                 // and are intentionally omitted from `abi.operands`.

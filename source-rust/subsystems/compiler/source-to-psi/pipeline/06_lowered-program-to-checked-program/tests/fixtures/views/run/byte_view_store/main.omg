@@ -13,11 +13,11 @@ machine composed(bytes: @mutable [u8]) requires bytes.length > 1 {
 }
 data Packet { before: u8; bytes: [u8; 3]; after: u8; }
 machine main() crashes? Trap {
-    let mutable bytes: [u8; 3] = [17, 42, 99];
+    mutable bytes: [u8; 3] = [17, 42, 99];
     put(@mutable bytes[..], 1, 73);
-    let mutable packet: Packet = Packet { before: 11, bytes: [31, 57, 89], after: 97 };
+    mutable packet: Packet = Packet { before: 11, bytes: [31, 57, 89], after: 97 };
     put(@mutable packet.bytes[..], 1, 61);
-    let mutable composed_bytes: [u8; 3] = [53, 54, 55];
+    mutable composed_bytes: [u8; 3] = [53, 54, 55];
     composed(@mutable composed_bytes[..]);
     transition composed_bytes[0] == 7 && composed_bytes[1] == 42 && composed_bytes[2] == 55
         && bytes[0] == 17 && bytes[1] == 73 && bytes[2] == 99

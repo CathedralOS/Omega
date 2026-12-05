@@ -107,8 +107,10 @@ impl Program<'_> {
                 // A parameter of a named proposition being read is the
                 // argument written for it where it was applied, so its
                 // fields are that argument's.
-                if let Some(actual) = self.proposition_argument(path.symbol) {
-                    return self.read_projection(id, scope, actual, location_query);
+                if let Some((position, actual)) = self.proposition_argument(path.symbol) {
+                    return self.in_argument_scope(scope, position, |program, scope| {
+                        program.read_projection(id, scope, actual, location_query)
+                    });
                 }
                 if let Some((place, value_type)) = self.universal_binder(path.symbol) {
                     return Ok(Some((place, Vec::new(), value_type)));

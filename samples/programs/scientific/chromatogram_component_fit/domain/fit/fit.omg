@@ -75,7 +75,7 @@ machine finish_fit(chromatogram: @|model|::Chromatogram, fit: @mutable |model|::
     machine done() { }
 }
 public machine fit_components(chromatogram: @|model|::Chromatogram, fit: @mutable |model|::Fit) -> bool crashes? Trap terminates? {
-    let mutable sums: Moments;
+    mutable sums: Moments;
     moments(chromatogram, @mutable sums);
     transition sums.aa > 0.0 && sums.bb > 0.0 {
         true -> enumerate(chromatogram, fit, @sums),

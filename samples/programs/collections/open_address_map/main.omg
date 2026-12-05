@@ -197,7 +197,7 @@ machine lookup<K, V [copy], const H: KeyHash<K>, const E: KeyEquality<K>>(table:
 data Main { }
 
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit {
-    let mutable ints: Table<u64, u64>;
+    mutable ints: Table<u64, u64>;
     blank(@mutable ints, @0, @0);
     insert::<u64, u64, int_hash, int_same>(@mutable ints, @5, @50);
     insert::<u64, u64, int_hash, int_same>(@mutable ints, @21, @210);
@@ -211,7 +211,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit {
     let r37: u64 = lookup::<u64, u64, int_hash, int_same>(@ints, @37, @999);
     let r53: u64 = lookup::<u64, u64, int_hash, int_same>(@ints, @53, @999);
 
-    let mutable bytes: Table<[u8; 8], u64>;
+    mutable bytes: Table<[u8; 8], u64>;
     blank(@mutable bytes, @[0, 0, 0, 0, 0, 0, 0, 0], @0);
     insert::<[u8; 8], u64, byte_hash, byte_same>(@mutable bytes, @[65, 0, 0, 0, 0, 0, 0, 66], @11);
     insert::<[u8; 8], u64, byte_hash, byte_same>(@mutable bytes, @[66, 0, 0, 0, 0, 0, 0, 65], @22);
@@ -235,6 +235,6 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit {
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     main(@mutable entry_storage);
 }

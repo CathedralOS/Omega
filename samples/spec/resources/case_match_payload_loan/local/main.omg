@@ -9,9 +9,9 @@ machine store(target: @mutable Cell, value: i32) -> bool requires value == 41 {
     target.value == 41
 }
 machine exercise() -> bool {
-    let mutable backing: Cell = Cell { value: 17 };
+    mutable backing: Cell = Cell { value: 17 };
     let sibling: Cell = Cell { value: 19 };
-    let mutable message: Message = Message { body: @mutable backing };
+    mutable message: Message = Message { body: @mutable backing };
     let envelope: Envelope = Envelope::Active { message: @mutable message };
     let written: bool = match envelope {
         Envelope::Active { message as active } -> store(active.body, 41),

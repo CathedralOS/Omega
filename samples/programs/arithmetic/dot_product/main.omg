@@ -27,7 +27,7 @@ machine main(context: @mutable Main) terminates? blocks? reaches |process_exit|:
     let sum: i32 in |numeric_policy|::Wrapping = compute_dot_product(@a, @b);
     |console|::Console::write_line("result: the dot product, 32 for these vectors (the exit code)");
     |console|::Console::write_line("[press Enter to close]");
-    let mutable pause: [u8; 256];
+    mutable pause: [u8; 256];
     _ = blocks? |console|::Console::read_line(@mutable pause[..]);
     |process_exit|::ProcessExit::exit_process(sum as - |numeric_policy|::Wrapping);
 }
@@ -55,6 +55,6 @@ machine compute_dot_product(a: @[i32 in |numeric_policy|::Wrapping; 3], b: @[i32
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

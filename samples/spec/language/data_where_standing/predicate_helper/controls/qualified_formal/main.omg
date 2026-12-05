@@ -13,7 +13,7 @@ ensures $slot <= 60
 machine produce(replacement: i32) -> Counter
 requires replacement <= 60
 {
-    let mutable counter: Counter = Counter { before: 17, value: 0, after: 53 };
+    mutable counter: Counter = Counter { before: 17, value: 0, after: 53 };
     replace(@mutable counter.value, replacement);
     counter
 }

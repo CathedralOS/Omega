@@ -23,7 +23,7 @@ machine consume(token: Token in Token::Issued) -> u32 { token.value }
 fn upgrading_an_issued_value_keeps_its_domain() {
     let main = r#"
 machine main() crashes? Trap {
-    let mutable original: Token in Token::Issued = issue(Token { value: 19u32 });
+    mutable original: Token in Token::Issued = issue(Token { value: 19u32 });
     let borrow: @mutable Token in Token::Issued =
         |native|::upgrade_mutability::<Token in Token::Issued>(@original);
     let observed: u32 = consume($borrow);
@@ -60,7 +60,7 @@ fn granting_raw_address_access_cannot_issue_a_domain() {
         let body = format!(
             r#"{ISSUED_TOKEN}
 machine main() {{
-    let mutable original: Token = Token {{ value: 19u32 }};
+    mutable original: Token = Token {{ value: 19u32 }};
     let borrow: {access}Token in Token::Issued =
         |native|::{operation}::<Token in Token::Issued>(address_of(@original));
     _ = consume($borrow);
@@ -83,7 +83,7 @@ fn upgrading_a_record_keeps_the_domain_of_its_issued_field() {
         r#"{ISSUED_TOKEN}
 data Envelope [copy] {{ token: Token in Token::Issued; }}
 machine main() crashes? Trap {{
-    let mutable packet: Envelope = Envelope {{ token: issue(Token {{ value: 19u32 }}) }};
+    mutable packet: Envelope = Envelope {{ token: issue(Token {{ value: 19u32 }}) }};
     let borrow: @mutable Envelope = |native|::upgrade_mutability::<Envelope>(@packet);
     transition consume(($borrow).token) == 19u32 {{ true -> done(), false -> bad() }}
     machine done() {{}}
@@ -100,7 +100,7 @@ fn changing_an_issued_value_through_an_upgrade_requires_its_establishment_route(
     let main = r#"
 machine change(token: @mutable Token in Token::Issued) { token.value = 23u32; }
 machine main() crashes? Trap {
-    let mutable original: Token in Token::Issued = issue(Token { value: 19u32 });
+    mutable original: Token in Token::Issued = issue(Token { value: 19u32 });
     let writable: @mutable Token in Token::Issued =
         |native|::upgrade_mutability::<Token in Token::Issued>(@original);
     change(writable);
@@ -153,7 +153,7 @@ machine inspect(view: @mutable [Token in Token::Issued]) -> u32 crashes? Trap {
     machine bad() -> u32 crashes? Trap { crash Trap; }
 }
 machine main() crashes? Trap {
-    let mutable tokens: [Token in Token::Issued; 3] = [
+    mutable tokens: [Token in Token::Issued; 3] = [
         issue(Token { value: 11u32 }), issue(Token { value: 19u32 }), issue(Token { value: 31u32 })
     ];
     let view: @[Token in Token::Issued] = @tokens[1..3];
@@ -180,7 +180,7 @@ machine prepare(value: @mutable i32 in Counted) -> i32 {
     1
 }
 machine main() crashes? Trap {
-    let mutable held: i32 in Counted = 5 as +Counted;
+    mutable held: i32 in Counted = 5 as +Counted;
     let prepared: i32 = prepare(@mutable held);
     transition prepared == (held as -Counted) { true -> done(), false -> bad() }
     machine done() {}

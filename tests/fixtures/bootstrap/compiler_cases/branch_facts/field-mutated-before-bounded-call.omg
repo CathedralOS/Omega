@@ -4,4 +4,4 @@ data Cell {index:u32;}
         machine run(cell:@mutable Cell,i:u32)->u32 {
             transition cell.index<3 {true->bounded(bump(cell),cell.index),_->0}
         }
-        machine main()->u8 {let mutable cell:Cell;match run(@mutable cell,2)==42 && cell.index==3 {true->42,_->7}}
+        machine main()->u8 {mutable cell:Cell;match run(@mutable cell,2)==42 && cell.index==3 {true->42,_->7}}

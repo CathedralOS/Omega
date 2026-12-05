@@ -64,8 +64,7 @@ fn a_working_register_has_no_default_incoming_value() {
 
 #[test]
 fn inline_moves_can_only_read_registers_initialized_in_the_same_region() {
-    let source =
-        "machine main() { let mutable result: u32 = 0; asm { mov eax, 37; mov result, eax } }";
+    let source = "machine main() { mutable result: u32 = 0; asm { mov eax, 37; mov result, eax } }";
     let (status, report) = check_x86_source(source);
     assert!(status.status.success(), "{report}");
     for moves in ["mov result, eax", "mov eax, 37 } asm { mov result, eax"] {
@@ -83,9 +82,10 @@ fn inline_moves_can_only_read_registers_initialized_in_the_same_region() {
 #[test]
 fn a_generic_machine_keeps_its_assembly_block_at_each_application() {
     const SPECIALIZED: &str = r#"
-proposition bounded(value: i32) = value >= 0 && value <= 10;
+use {omega}/language/core/foundation.omg as proof;
+let bounded(value: i32): |proof|::Strict<0> = value >= 0 && value <= 10;
 machine specialized<const Instance: u64>() -> i32 {
-    let mutable value: i32 = 7;
+    mutable value: i32 = 7;
     asm requires bounded(value) ensures bounded(value + 0) { mov value, 9 }
     value
 }
@@ -495,7 +495,7 @@ public machine acknowledge() reaches |assembly|::PortIo {
 fn inline_assembly_cfg_carries_working_registers_and_zero_flag_branches() {
     let positive = r#"
 machine countdown(seed: u32) -> u32 requires seed == 2 ensures result == 0 terminates? {
-    let mutable output: u32 = 99;
+    mutable output: u32 = 99;
     asm clobbers rax, rflags {
     entry:
         mov eax, seed;
@@ -542,7 +542,7 @@ const SEVEN: u64 = 7u64;
 data Counted [copy] requires length == 7 { length: u64; }
 machine main() crashes? Trap {
     let selected: Counted = Counted { length: 7 };
-    let mutable output: u64 = 99;
+    mutable output: u64 = 99;
     asm clobbers none {
         mov output, selected.length;
         transition -> done;
@@ -786,9 +786,9 @@ fn interpreted_system_registers_and_gdt_require_and_update_supplied_psi_model() 
     // 1. x86-64 control register + MSR + interrupt control + SGDT/LGDT round-trip.
     let x86_source = r#"
 public machine exercise() reaches MachineControl crashes? Trap {
-    let mutable cr0: u64 = 0u64;
-    let mutable msr_val: u64 = 0u64;
-    let mutable gdtr: [u8; 10] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    mutable cr0: u64 = 0u64;
+    mutable msr_val: u64 = 0u64;
+    mutable gdtr: [u8; 10] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     asm {
         read_cr0 cr0;
         write_cr0 cr0;
@@ -912,8 +912,8 @@ public machine exercise() reaches MachineControl crashes? Trap {
     // 2. AArch64 system register read/write on a supplied AArch64 Psi model.
     let arm_source = r#"
 public machine exercise() reaches MachineControl crashes? Trap {
-    let mutable sctlr: u64 = 0u64;
-    let mutable esr: u64 = 0u64;
+    mutable sctlr: u64 = 0u64;
+    mutable esr: u64 = 0u64;
     asm {
         read_sctlr_el1 sctlr;
         write_sctlr_el1 77u64;

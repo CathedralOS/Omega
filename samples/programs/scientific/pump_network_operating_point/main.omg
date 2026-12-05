@@ -9,7 +9,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Explicit build entry; EOF is a valid record terminator. No pause prompt.
 data Main { }
 machine main(main: @mutable Main) crashes? Trap blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let mutable input: |input|::Input;
+    mutable input: |input|::Input;
     _ = blocks? |input|::read(@mutable input);
     transition input.accepted {
         true -> model(input),
@@ -27,7 +27,7 @@ machine main(main: @mutable Main) crashes? Trap blocks? terminates? reaches |pro
         }
     }
     machine operating(network: |network|::Network) terminates? {
-        let mutable solver: |solver|::Solver;
+        mutable solver: |solver|::Solver;
         solver.network = network;
         |solver|::solve(@mutable solver);
         transition (solver.feasible as - |numeric_policy|::Wrapping) > 0 {
@@ -42,6 +42,6 @@ machine main(main: @mutable Main) crashes? Trap blocks? terminates? reaches |pro
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() crashes? Trap blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

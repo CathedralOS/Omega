@@ -29,7 +29,7 @@ machine test_lower_add_consts(ts: @mutable |lex|::TokenStream, prog: @mutable |a
 
 machine test_lower_params_locals_assign(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
     // End-to-end Pass 1 -> Pass 2 with params, mutable local, reassignment, and + / -.
-    let src: [u8; 79] = "machine calc(a: u32, b: u32) -> u32 { let mutable x: u32 = a + b; x = x - 1; x}";
+    let src: [u8; 87] = "machine calc(mutable: u32, b: u32) -> u32 { mutable x: u32 = mutable + b; x = x - 1; x}";
     let ok1: bool = |index|::scan_file(@src[..], ts, prog);
     let ok2: bool = ok1 && lower_plain(@src[..], prog, mono, 1, ts, ir);
     // Places: [1]=a, [2]=b, [3]=x (mutable)
@@ -66,9 +66,9 @@ machine test_lower_neg_unknown_and_mismatch(ts: @mutable |lex|::TokenStream, pro
     let s2: [u8; 32] = "machine bad(a: u32) -> u8 { a } ";
     let s3: [u8; 54] = "machine bad() -> u8 { let x: u8 = 1; let x: u8 = 2; x}";
     let s4: [u8; 40] = "machine bad() -> u32 { let y = 1u32; y }";
-    let s5: [u8; 48] = "machine bad() -> u32 { let mutable y = 1u32; y }";
+    let s5: [u8; 44] = "machine bad() -> u32 { mutable y = 1u32; y }";
     let s6: [u8; 43] = "machine bad(x: u32) -> u32 { let y = x; y }";
-    let s7: [u8; 51] = "machine bad(x: u32) -> u32 { let mutable y = x; y }";
+    let s7: [u8; 47] = "machine bad(x: u32) -> u32 { mutable y = x; y }";
     let r1: bool = |index|::scan_file(@s1[..], ts, prog) && !lower_plain(@s1[..], prog, mono, 1, ts, ir);
     let r2: bool = |index|::scan_file(@s2[..], ts, prog) && !lower_plain(@s2[..], prog, mono, 1, ts, ir);
     let r3: bool = |index|::scan_file(@s3[..], ts, prog) && !lower_plain(@s3[..], prog, mono, 1, ts, ir);
@@ -76,7 +76,11 @@ machine test_lower_neg_unknown_and_mismatch(ts: @mutable |lex|::TokenStream, pro
     let r5: bool = |index|::scan_file(@s5[..], ts, prog) && !lower_plain(@s5[..], prog, mono, 1, ts, ir);
     let r6: bool = |index|::scan_file(@s6[..], ts, prog) && !lower_plain(@s6[..], prog, mono, 1, ts, ir);
     let r7: bool = |index|::scan_file(@s7[..], ts, prog) && !lower_plain(@s7[..], prog, mono, 1, ts, ir);
-    r1 && r2 && r3 && r4 && r5 && r6 && r7
+    let s8: [u8; 47] = "machine bad() { let mutable slot: u32 = 1u32; }";
+    let s9: [u8; 34] = "machine bad(mutable slot: u32) { }";
+    let retired_local: bool = |index|::scan_file(@s8[..], ts, prog) && !lower_plain(@s8[..], prog, mono, 1, ts, ir);
+    let retired_parameter: bool = !|index|::scan_file(@s9[..], ts, prog);
+    r1 && r2 && r3 && r4 && r5 && r6 && r7 && retired_local && retired_parameter
 }
 
 public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {

@@ -6,7 +6,7 @@ machine take(flag: @mutable bool) -> bool {
 }
 
 machine main() crashes? Trap {
-    let mutable flag: bool = false;
+    mutable flag: bool = false;
     let first: i8 = take(@mutable flag) as i8;
     let second: u64 in |numeric_policy|::Wrapping = (take(@mutable flag) as u64) as + |numeric_policy|::Wrapping;
     transition first == 0i8 && (second as - |numeric_policy|::Wrapping) == 1u64 && !flag {

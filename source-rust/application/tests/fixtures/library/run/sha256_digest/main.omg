@@ -92,7 +92,7 @@ machine over_capacity_refused(state: @mutable |sha256|::Sha256, length: u64) -> 
 // blocks that fit and wrote that digest; 8,193 stopped in the tail copy and
 // left the previous digest in place.
 machine digests_hold() -> bool {
-    let mutable state: |sha256|::Sha256;
+    mutable state: |sha256|::Sha256;
     let abc: bool = abc_digest(@mutable state);
     let full: bool = full_capacity_digest(@mutable state);
     let block_over: bool = over_capacity_refused(@mutable state, 8256u64);

@@ -394,36 +394,14 @@ impl Program<'_> {
                 ..
             }
         );
-        let crossed = self.reference_place_access(machine, slots, &base, written_access)?;
-        if !byte_view
-            && !exclusive_element_view
-            && !crossed
-            && written_access == ReferenceAccess::Mutable
-        {
-            // References already cap access; direct array locals must also be
-            // mutable here.
-            let slot = crate::read::storage_path::root_slot(machine, &base, &self.captures)?
-                .ok_or_else(|| unavailable("array view without an existing backing place"))?;
-            if slots[slot].borrowed == Some(ReferenceAccess::Shared)
-                || slots[slot].borrowed.is_none() && !slots[slot].assignable
-            {
-                return Err(unavailable(
-                    "mutable array view without exclusive backing access",
-                ));
-            }
-        }
-        self.authorized(
+        self.authorize_array_borrow(
             machine,
+            slots,
+            &base,
             backing_type,
-            if written_access == ReferenceAccess::Mutable {
-                Access::Write
-            } else {
-                Access::Read
-            },
+            written_access,
+            !byte_view && !exclusive_element_view,
         )?;
-        if written_access == ReferenceAccess::Mutable {
-            self.written_through(machine, &base)?;
-        }
         let mut regions = self.formed_loan_regions(machine, slots, &base)?;
         if typed_element.is_some() {
             // Reborrowing replaces the outer borrow, keeping only the inner
@@ -541,13 +519,59 @@ impl Program<'_> {
         Ok(Err(base))
     }
 
+    fn authorize_array_borrow(
+        &self,
+        machine: MachineId,
+        slots: &[Slot],
+        base: &Expression,
+        backing_type: ValueType,
+        written_access: language_core::ReferenceAccess,
+        requires_writable_binding: bool,
+    ) -> Checked<()> {
+        use language_core::ReferenceAccess;
+        let crossed = self.reference_place_access(machine, slots, base, written_access)?;
+        if requires_writable_binding && !crossed && written_access == ReferenceAccess::Mutable {
+            // References already cap access; direct array locals must also be
+            // mutable here.
+            let slot = crate::read::storage_path::root_slot(machine, base, &self.captures)?
+                .ok_or_else(|| {
+                    refuse_at(
+                        machine,
+                        Unserved::Expression("array view without an existing backing place"),
+                    )
+                })?;
+            if slots[slot].borrowed == Some(ReferenceAccess::Shared)
+                || slots[slot].borrowed.is_none() && !slots[slot].assignable
+            {
+                return Err(crate::reject(
+                    machine,
+                    base.source,
+                    "a mutable array view requires exclusive access to writable backing",
+                ));
+            }
+        }
+        self.authorized(
+            machine,
+            backing_type,
+            if written_access == ReferenceAccess::Mutable {
+                Access::Write
+            } else {
+                Access::Read
+            },
+        )?;
+        if written_access == ReferenceAccess::Mutable {
+            self.written_through(machine, base)?;
+        }
+        Ok(())
+    }
+
     /// Lowers `@items[start..end] as @T` over a fixed array with literal
-    /// bounds into one shared loan of `items` whose reference starts at
+    /// bounds into one loan of `items` whose reference starts at
     /// `start` and covers the window's elements. Psi judges that the window's
     /// bytes, offset and alignment fit `T` (recasts.md, "Slices and
     /// fixed-array references": "Both directions preserve storage, lifetime,
-    /// and access"). Returns `None` for other recasts, including fixed-array
-    /// targets, which `view_fixed_array` owns.
+    /// and access"). Same-element view conversions use their element-count check in
+    /// `view_fixed_array`; a change of element type uses the selected byte footprint.
     pub(in crate::read) fn window_recast(
         &mut self,
         machine: MachineId,
@@ -567,18 +591,17 @@ impl Program<'_> {
         let Some(range) = self.typed.expression_table.range_node(indexed.index) else {
             return Ok(None);
         };
-        let Some((ValueType::Record(target, _, _), _)) =
-            self.reference_referent(machine, expected)?
-        else {
-            return Ok(None);
-        };
-        if matches!(
-            self.data_type(machine, target)?.shape,
-            StorageShape::FixedArray { .. }
-        ) {
+        if cast.form.recast_access() != Some(borrow.access)
+            || borrow.access == ReferenceAccess::WriteOnly
+        {
             return Ok(None);
         }
-        let mut base = self.place(machine, slots, indexed.collection, None, Access::Borrow)?;
+        let backing_access = if borrow.access == ReferenceAccess::Mutable {
+            Access::Write
+        } else {
+            Access::Borrow
+        };
+        let mut base = self.place(machine, slots, indexed.collection, None, backing_access)?;
         if let Some((referent, _)) = self.reference_referent(
             machine,
             base.result
@@ -599,11 +622,6 @@ impl Program<'_> {
         };
         self.complete_executable_range(machine, borrow.target, indexed.collection, &base)?;
         self.collection_range_selection(machine, borrow.target, array)?;
-        if borrow.access != ReferenceAccess::Shared {
-            return Err(unavailable(
-                "exclusive window recast without establishment and handback evidence",
-            ));
-        }
         let Some(length) = length.literal() else {
             return Err(unavailable("window recast of a symbolic extent"));
         };
@@ -637,12 +655,12 @@ impl Program<'_> {
                 format!("the window `{start}..{end}` is not inside the array's {length} elements"),
             ));
         }
-        self.authorized(machine, backing, Access::Read)?;
+        self.authorize_array_borrow(machine, slots, &base, backing, borrow.access, true)?;
         self.representation_read_authorized(machine, &base)?;
         let value = Expression {
             call_context: None,
             kind: ExpressionKind::Borrow {
-                access: ReferenceAccess::Shared,
+                access: borrow.access,
                 place: Box::new(base),
                 home: None,
                 window: Some((start, end)),
@@ -747,6 +765,9 @@ impl Program<'_> {
             }
         };
         if !same_element {
+            if let Some(reference) = self.window_recast(machine, slots, cast, expected, source)? {
+                return Ok(Some(reference));
+            }
             return Err(unavailable(
                 "fixed-array reference whose element differs from its view's",
             ));

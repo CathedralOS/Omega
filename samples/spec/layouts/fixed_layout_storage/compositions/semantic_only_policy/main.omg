@@ -3,7 +3,7 @@ use {omega}/language/core/layout.omg;
 data Payload [copy] { first: u64; value: u64; }
 Policy<const Marker: u64> satisfies |layout|::FixedLayout<Payload> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
-        let mutable entries: [|layout|::FieldEntry; 64];
+        mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
         entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 8 } };
         let selected_size: u64 = match Marker == 11u64 { true -> 24u64, _ -> 16u64 };
@@ -15,7 +15,7 @@ boundary trait ReadValue {
 }
 DefaultRead satisfies ReadValue {
     machine read<const Value: u64>() -> u64 {
-        let mutable storage: |layout|::LayoutStorage<Payload, Policy<Value>>;
+        mutable storage: |layout|::LayoutStorage<Payload, Policy<Value>>;
         storage.first = 9u64;
         storage.value = Value;
         storage.value

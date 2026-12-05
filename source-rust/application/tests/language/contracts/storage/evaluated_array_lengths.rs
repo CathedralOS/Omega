@@ -7,7 +7,7 @@ machine make(counter: @mutable Counter) -> [u8; 3] {
     [21u8, 34u8, 55u8]
 }
 machine main() crashes? Trap {
-    let mutable counter: Counter = Counter { value: 0u64 };
+    mutable counter: Counter = Counter { value: 0u64 };
     let count: u64 = make(@mutable counter).length;
     match count == 3u64 && counter.value == 1u64 { true -> {}, false -> { crash Trap; }, }
 }
@@ -40,7 +40,7 @@ machine first(counter: @mutable Counter) -> u64 ensures result == 0u64 {
 }
 machine main() crashes? Trap {
     let rows: [[u8; 2]; 2] = [[13u8, 21u8], [34u8, 55u8]];
-    let mutable counter: Counter = Counter { value: 0u64 };
+    mutable counter: Counter = Counter { value: 0u64 };
     let count: u64 = rows[first(@mutable counter)].length;
     match count == 2u64 && counter.value == 1u64 { true -> {}, false -> { crash Trap; }, }
 }
@@ -76,7 +76,7 @@ machine make<'view>(counter: @'view mutable Counter) -> Envelope<'view> {
     Envelope { counter: counter, rows: [13u8,21u8] }
 }
 machine main() crashes? Trap {
-    let mutable counter: Counter = Counter { value: 0u64 };
+    mutable counter: Counter = Counter { value: 0u64 };
     let count: u64 = make(@mutable counter).rows.length;
     match count == 2u64 && counter.value == 19u64 { true -> {}, false -> { crash Trap; }, }
 }

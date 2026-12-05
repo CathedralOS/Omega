@@ -96,7 +96,7 @@ data Inner { mark: u32; }
 data Outer { inner: Inner; }
 public machine may_wait() -> u32 suspends? { 7u32 }
 machine main() suspends? {
-    let mutable outer: Outer = Outer { inner: Inner { mark: 1u32 } };
+    mutable outer: Outer = Outer { inner: Inner { mark: 1u32 } };
     let r1: @mutable Outer = @mutable outer;
     let r2: @mutable u32 = @mutable r1.inner.mark;
     let v: u32 = suspends? may_wait();
@@ -203,7 +203,7 @@ data Inner { mark: u32; }
 data Outer { inner: Inner; }
 public machine wait_u32(target: @mutable u32) -> u32 suspends? { $target }
 machine main() -> u32 suspends? {
-    let mutable outer: Outer = Outer { inner: Inner { mark: 5u32 } };
+    mutable outer: Outer = Outer { inner: Inner { mark: 5u32 } };
     let r1: @mutable Outer = @mutable outer;
     let out: u32 = suspends? wait_u32(@mutable r1.inner.mark);
     out
@@ -240,7 +240,7 @@ data Inner { mark: u32; }
 data Outer { inner: Inner; }
 public machine wait_two(a: @mutable u32, b: @u32) -> u32 suspends? { $a +% $b }
 machine main() -> u32 suspends? {
-    let mutable outer: Outer = Outer { inner: Inner { mark: 5u32 } };
+    mutable outer: Outer = Outer { inner: Inner { mark: 5u32 } };
     let r1: @mutable Outer = @mutable outer;
     let out: u32 = suspends? wait_two(@mutable r1.inner.mark, @outer.inner.mark);
     out
@@ -256,7 +256,7 @@ fn aggregate_carried_loans_keep_backing_for_live_locals_and_owned_call_arguments
 data Holder<'a> { ptr: @'a mutable u32; }
 public machine may_wait() -> u32 suspends? { 7u32 }
 machine main() suspends? {
-    let mutable value: u32 = 1u32;
+    mutable value: u32 = 1u32;
     let holder: Holder = Holder { ptr: @mutable value };
     let v: u32 = suspends? may_wait();
     $holder.ptr = v;
@@ -308,7 +308,7 @@ public machine use_holder<'a>(holder: Holder<'a>) -> u32 suspends? {
     9u32
 }
 machine main() -> u32 suspends? {
-    let mutable value: u32 = 1u32;
+    mutable value: u32 = 1u32;
     let holder: Holder = Holder { ptr: @mutable value };
     let out: u32 = suspends? use_holder(move holder);
     out
@@ -363,7 +363,7 @@ fn slices_subslices_and_runtime_indexed_loans_retain_backing_across_suspension()
     let subslice = r#"
 public machine may_wait() -> u8 suspends? { 9u8 }
 machine main() suspends? {
-    let mutable buf: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    mutable buf: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
     let whole: @mutable [u8] = @mutable buf[..];
     let sub: @mutable [u8] = @mutable whole[0u64..2u64];
     let byte: u8 = suspends? may_wait();
@@ -399,7 +399,7 @@ machine main() suspends? {
     let runtime_index = r#"
 public machine may_wait() -> u32 suspends? { 9u32 }
 machine main(i: u64) suspends? requires i < 4u64 {
-    let mutable items: [u32; 4] = [1u32, 2u32, 3u32, 4u32];
+    mutable items: [u32; 4] = [1u32, 2u32, 3u32, 4u32];
     let elem: @mutable u32 = @mutable items[i];
     let v: u32 = suspends? may_wait();
     $elem = v;
@@ -442,7 +442,7 @@ data Cell { mark: u32; }
 machine get_mark(cell: @mutable Cell) -> @mutable u32 { @mutable cell.mark }
 public machine may_wait() -> u32 suspends? { 7u32 }
 machine main() suspends? {
-    let mutable cell: Cell = Cell { mark: 1u32 };
+    mutable cell: Cell = Cell { mark: 1u32 };
     let mark: @mutable u32 = get_mark(@mutable cell);
     let v: u32 = suspends? may_wait();
     $mark = v;
@@ -528,8 +528,8 @@ fn joined_references_across_branches_retain_both_backings_across_suspension() {
     let source = r#"
 public machine may_wait() -> u32 suspends? { 7u32 }
 machine main(choose_left: bool) suspends? {
-    let mutable left: u32 = 1u32;
-    let mutable right: u32 = 2u32;
+    mutable left: u32 = 1u32;
+    mutable right: u32 = 2u32;
     let selected: @mutable u32 = match choose_left {
         true -> @mutable left,
         false -> @mutable right,
@@ -586,8 +586,8 @@ public machine apply<const F: Step>(cell: @mutable Cell) -> u32 suspends? {
 }
 public machine async_step(cell: @mutable Cell) -> u32 suspends? { cell.mark }
 machine main() -> u32 suspends? {
-    let mutable cell: Cell = Cell { mark: 3u32 };
-    let mutable other: Cell = Cell { mark: 4u32 };
+    mutable cell: Cell = Cell { mark: 3u32 };
+    mutable other: Cell = Cell { mark: 4u32 };
     let held: @mutable u32 = @mutable other.mark;
     let out: u32 = suspends? apply::<async_step>(@mutable cell);
     $held = out;
@@ -658,7 +658,7 @@ machine main(n: u32, cell: @mutable Cell) -> u32 suspends? terminates? {
         false -> suspends? step(n, cell),
     }
     machine step(n: u32, cell: @mutable Cell) -> u32 suspends? terminates? {
-        let mutable local: Cell = Cell { mark: cell.mark };
+        mutable local: Cell = Cell { mark: cell.mark };
         let v: u32 = suspends? may_wait();
         local.mark = local.mark +% v +% cell.mark;
         suspends? main(n -% 1u32, @mutable local)
@@ -740,7 +740,7 @@ machine release_guard<'a>(guard: Guard<'a>) {
 }
 public machine pause() suspends? {}
 machine main() suspends? {
-    let mutable cell: Cell = Cell { mark: 1u32 };
+    mutable cell: Cell = Cell { mark: 1u32 };
     let guard: Guard = Guard { cell: @mutable cell };
     suspends? pause();
     let _retained: Guard = move guard;

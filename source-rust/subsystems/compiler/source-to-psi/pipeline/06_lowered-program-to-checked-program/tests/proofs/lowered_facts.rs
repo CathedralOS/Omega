@@ -357,8 +357,8 @@ fn zeroed_storage_must_meet_its_record_predicate_before_it_is_used() {
 data Nonzero requires self.value > 0 { value: u8; }
 machine look(c: @Small) {}
 machine peer(c: @Nonzero) {}
-machine small() { let mutable cell: Small; look(@cell); }
-machine nonzero() { let mutable cell: Nonzero; peer(@cell); }
+machine small() { mutable cell: Small; look(@cell); }
+machine nonzero() { mutable cell: Nonzero; peer(@cell); }
 ",
     );
     let rejection = lowered.judged(|_| {}).rejected();
@@ -372,7 +372,7 @@ machine nonzero() { let mutable cell: Nonzero; peer(@cell); }
     Program::of(
         "data Small requires self.value < 9 { value: u8; }
 machine look(c: @Small) {}
-machine small() { let mutable cell: Small; look(@cell); }
+machine small() { mutable cell: Small; look(@cell); }
 ",
     )
     .judged(|_| {})

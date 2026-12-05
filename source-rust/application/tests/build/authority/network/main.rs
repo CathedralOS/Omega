@@ -466,7 +466,7 @@ fn reply_consumer() -> &'static str {
 use {omega}/language/core/sandbox/datagram.omg as datagram;
 
 machine build(builder: @mutable BuildPlan) blocks? {
-    let mutable bytes: [u8; 5] = [10u8, 11u8, 12u8, 13u8, 14u8];
+    mutable bytes: [u8; 5] = [10u8, 11u8, 12u8, 13u8, 14u8];
     let sent: bool = blocks? |network|::send("query");
     let outcome: |datagram|::ReceiveResult = blocks? |network|::receive_reply(@mutable bytes[1..4]);
     transition outcome {
@@ -531,7 +531,7 @@ fn receiver_without_a_send() -> &'static str {
     r#"use {omega}/build/network.omg as network;
 use {omega}/language/core/sandbox/datagram.omg as datagram;
 machine build(b: @mutable BuildPlan) blocks? {
-    let mutable byte: [u8; 1] = [99u8];
+    mutable byte: [u8; 1] = [99u8];
     let result: |datagram|::ReceiveResult = blocks? |network|::receive_reply(@mutable byte[..]);
     transition result {
         |datagram|::ReceiveResult::Unavailable -> done(b, byte[0]),
@@ -678,7 +678,7 @@ use {omega}/language/core/sandbox/datagram.omg as datagram;
 machine build(builder: @mutable BuildPlan) suspends? blocks? {
     suspends? Build::await_provider::<|datagram|::Datagram, |recording|::RecordedFailure>(builder);
     suspends? Build::await_provider::<|datagram|::DatagramReplies, |recording|::RecordedReply>(builder);
-    let mutable payload: [u8; 3] = [88u8, 82u8, 89u8];
+    mutable payload: [u8; 3] = [88u8, 82u8, 89u8];
     let sent: bool = blocks? |network|::send(@payload[1..2]);
     let received: |datagram|::ReceiveResult = blocks? |network|::receive_reply(@mutable payload[1..2]);
     transition received {
@@ -739,11 +739,11 @@ fn a_missing_network_grant_names_the_denied_registration_of_the_same_source() {
             r#"use {{omega}}/build/dependency.omg as dependency;
 use main.omg as app;
 machine build(b: @mutable BuildPlan) suspends? {{
-    let mutable first: DependencyDescription = |dependency|::from_source(Source::Path {{ location: "../shared" }});
+    mutable first: DependencyDescription = |dependency|::from_source(Source::Path {{ location: "../shared" }});
     |dependency|::with_alias(@mutable first, "board");
     let board: DependencyRegistration = Build::dependency(b, first, Networking::Inherit);
     {await_board}
-    let mutable second: DependencyDescription = |dependency|::from_source(Source::Path {{ location: "../shared" }});
+    mutable second: DependencyDescription = |dependency|::from_source(Source::Path {{ location: "../shared" }});
     |dependency|::with_alias(@mutable second, "preview");
     let preview: DependencyRegistration = Build::dependency(b, second);
     {await_preview}

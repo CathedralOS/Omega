@@ -83,7 +83,7 @@ pub(super) fn apply(
             other => {
                 return Err(vec![
                     Diagnostic::error(format!(
-                        "not supported yet: source Psi optimization `{}` has no implemented pass",
+                        "the Build selected Psi optimization `{}`, which this compiler does not implement",
                         other.name()
                     ))
                     .with_refusal_kind(CheckingRefusalKind::UnsupportedOptimizationPass),

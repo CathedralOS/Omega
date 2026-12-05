@@ -22,7 +22,7 @@ machine build(builder: @mutable BuildPlan) {
     let echo: TestGroup = builder.tests.group::<|app|::Checks::echo>();
     Build::select_provider::<|app|::Streams, |app|::LinuxX86StreamsProvider>(builder, linux_x86_64, echo);
     Build::select_provider::<|app|::Streams, |app|::LinuxArm64StreamsProvider>(builder, linux_arm64, echo);
-    let mutable bytes: [u8; 2] = [57, 57];
+    mutable bytes: [u8; 2] = [57, 57];
     TestGroup::stdin(echo, @bytes[..]);
     bytes[0] = 52;
     TestGroup::expect(echo, TestOutput::Stdout, "99");

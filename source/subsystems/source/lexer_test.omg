@@ -107,6 +107,23 @@ machine test_lex_neg_whitespace_and_illegal(ts: @mutable |lex|::TokenStream) -> 
     r1 && r2 && r3 && r4 && r5 && r6
 }
 
+machine test_high_byte_after_ident(ts: @mutable |lex|::TokenStream, byte: u64) -> bool terminates? {
+    transition byte < 256 {
+        true -> {
+            let src: [u8; 4] = [97, byte as u8, 97, 34];
+            let ok: bool = |lex|::lex_slice(@src[..], ts);
+            transition !ok && !ts.ok && ts.err_pos == 1 && ts.count == 1
+                && ts.tokens[1].kind == |lex|::TOK_IDENT
+                && ts.tokens[1].start == 0 && ts.tokens[1].len == 1
+            {
+                true -> test_high_byte_after_ident(ts, byte + 1),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
 machine test_lex_neg_unterminated(ts: @mutable |lex|::TokenStream) -> bool terminates? {
     let s1: [u8; 16] = "let s = \"hello!!";
     let s2: [u8; 18] = "data X /* /* hi */";
@@ -151,6 +168,7 @@ public machine run_all(ts: @mutable |lex|::TokenStream) -> bool terminates? {
         && test_lex_string_escapes(ts)
         && test_lex_neg_bad_escapes(ts)
         && test_lex_neg_whitespace_and_illegal(ts)
+        && test_high_byte_after_ident(ts, 128)
         && test_lex_neg_unterminated(ts)
         && test_lex_int_radix_and_suffixes(ts)
         && test_lex_neg_bad_int_literals(ts)

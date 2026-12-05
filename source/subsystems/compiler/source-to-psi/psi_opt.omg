@@ -274,9 +274,9 @@ machine rewrite_inst_uses(ir: @mutable |fir|::FlatIR, alias: @[u16; 1024], start
 // --- Pass (0): ControlFlowCleanup ---
 
 public machine opt_pass_cfg_cleanup(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats) terminates? {
-    let mutable is_const: [u8; 1024];
-    let mutable cval: [u64; 1024];
-    let mutable reached: [u8; 256];
+    mutable is_const: [u8; 1024];
+    mutable cval: [u64; 1024];
+    mutable reached: [u8; 256];
     seed_consts(ir, @mutable is_const, @mutable cval, 1);
     fold_branches(ir, @is_const, @cval, stats, 1);
     reached[1] = 1;
@@ -472,8 +472,8 @@ machine eval_const_binop(op: u8, ty: u16, a: u64, b: u64) -> FoldRes terminates?
 }
 
 public machine opt_pass_sccp(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats) terminates? {
-    let mutable is_const: [u8; 1024];
-    let mutable cval: [u64; 1024];
+    mutable is_const: [u8; 1024];
+    mutable cval: [u64; 1024];
     walk_i(ir, @mutable is_const, @mutable cval, stats, 1);
 
     machine walk_i(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable PsiOptStats, idx: u64) terminates? {
@@ -560,9 +560,9 @@ public machine opt_pass_sccp(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptS
 // --- Pass (2): CopyPropagation ---
 
 public machine opt_pass_copy_prop(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats) terminates? {
-    let mutable alias: [u16; 1024];
-    let mutable place_val: [u16; 128];
-    let mutable any_alias: bool = false;
+    mutable alias: [u16; 1024];
+    mutable place_val: [u16; 128];
+    mutable any_alias: bool = false;
     walk_blks(ir, @mutable alias, @mutable place_val, @mutable any_alias, 1);
     match any_alias {
         true -> {
@@ -663,9 +663,9 @@ data GvnTable {
 }
 
 public machine opt_pass_gvn(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats) terminates? {
-    let mutable alias: [u16; 1024];
-    let mutable tbl: GvnTable;
-    let mutable any_elim: bool = false;
+    mutable alias: [u16; 1024];
+    mutable tbl: GvnTable;
+    mutable any_elim: bool = false;
     walk_blks(ir, @mutable alias, @mutable tbl, @mutable any_elim, stats, 1);
     match any_elim {
         true -> { _ = rewrite_inst_uses(ir, @alias, 1); },
@@ -760,7 +760,7 @@ public machine opt_pass_gvn(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptSt
 // --- Pass (4): DeadPureScalarElimination (protects proof & call values) ---
 
 public machine opt_pass_dead_pure(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats) terminates? {
-    let mutable uses: [u16; 1024];
+    mutable uses: [u16; 1024];
     count_all_uses(ir, @mutable uses, 1);
     count_call_arg_uses(ir, @mutable uses, 1);
     let ic: u64 = ir.inst_count;
@@ -1373,7 +1373,7 @@ public machine run_psi_opt_pipeline_with_mask(
     req_mask: u32,
     disable_mask: u64
 ) -> PsiOptStats terminates? {
-    let mutable st: PsiOptStats = empty_opt_stats();
+    mutable st: PsiOptStats = empty_opt_stats();
     let v_err: u8 = validate_opt_mask(req_mask);
     transition v_err != |chk|::CHK_OK {
         true -> fail_st(@mutable st, v_err),

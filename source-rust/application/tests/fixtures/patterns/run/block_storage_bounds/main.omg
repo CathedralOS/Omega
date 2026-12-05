@@ -1,13 +1,13 @@
 data Stock { value: u32; }
 
 machine scalar(branch: bool) -> u32 {
-    let mutable total: u32 = 4;
+    mutable total: u32 = 4;
     let seen: u32 = match branch { true -> { total = 8; 0 }, false -> 1 };
     total + 1
 }
 
 machine field(branch: bool) -> u32 {
-    let mutable stock: Stock = Stock { value: 3 };
+    mutable stock: Stock = Stock { value: 3 };
     let seen: u32 = match branch { true -> { stock.value = 7; 1 }, false -> 0 };
     1 + stock.value
 }
@@ -15,16 +15,17 @@ machine field(branch: bool) -> u32 {
 data Ticket [linear] { slot: u32; }
 machine carry(ticket: Ticket, copied: u32) -> Ticket { move ticket }
 
-machine select_ticket(mutable ticket: Ticket, branch: bool) -> Ticket {
-    let copied: u32 = ticket.slot;
+machine select_ticket(ticket: Ticket, branch: bool) -> Ticket {
+    mutable updated_ticket: Ticket = ticket;
+    let copied: u32 = updated_ticket.slot;
     carry(match branch {
-        true -> { ticket.slot = 7; move ticket },
-        false -> move ticket,
+        true -> { updated_ticket.slot = 7; move updated_ticket },
+        false -> move updated_ticket,
     }, copied)
 }
 
 machine nested(first: bool, second: bool) -> u32 {
-    let mutable count: u32 = 4;
+    mutable count: u32 = 4;
     let chosen: u32 = match first {
         true -> match second { true -> { count = 8; 0 }, false -> 1 },
         false -> 2,
@@ -33,7 +34,7 @@ machine nested(first: bool, second: bool) -> u32 {
 }
 
 machine nested_field(first: bool, second: bool) -> u32 {
-    let mutable cell: Stock = Stock { value: 3 };
+    mutable cell: Stock = Stock { value: 3 };
     let chosen: u32 = match first {
         true -> {
             cell.value = 5;
@@ -59,9 +60,9 @@ machine marked_flag<'m>(marker: @'m mutable Marker, first: bool) -> MarkedFlag<'
     MarkedFlag { flag: flag, marker: move marker }
 }
 machine nested_subjects(first: bool, second: bool) -> u32 {
-    let mutable outer: Marker = Marker { retired: false };
-    let mutable inner: Marker = Marker { retired: false };
-    let mutable stored: u32 = 6;
+    mutable outer: Marker = Marker { retired: false };
+    mutable inner: Marker = Marker { retired: false };
+    mutable stored: u32 = 6;
     let selected: u32 = match marked_flag(@mutable outer, first).flag {
         Flag::On -> match marked_flag(@mutable inner, second).flag {
             Flag::On -> { stored = 10; 0 },

@@ -27,7 +27,7 @@ pub(super) fn source_request(text: &str) -> super::ResolutionRequest {
 fn a_named_proof_condition_demands_the_helper_it_calls() {
     let source = "machine observed(x: u8) -> bool { x == 0u8 }
 let zero(x: u8): bool = observed(x);
-proposition required(x: u8) = zero(x);
+let required(x: u8): bool = zero(x);
 machine caller(x: u8) requires required(x) {}
 machine unused(x: u8) -> bool { x == 1u8 }";
     let frontier = crate::resolver::resolve_deferred(source_request(source)).unwrap();

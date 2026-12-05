@@ -1,5 +1,5 @@
 // An entry requires on main.player transfers through a local alias.
-// `let mutable copy: Player` carries Alive into inspect's requires.
+// `mutable copy: Player` carries Alive into inspect's requires.
 // Expected exit: 0
 
 data Player [copy] {
@@ -26,14 +26,14 @@ machine observe_player(main: @mutable Main)
 requires
     main.player in Player::Alive
 {
-    let mutable copy: Player = main.player;
+    mutable copy: Player = main.player;
     main.observed = inspect(copy);
 }
 
 machine entry() crashes? Trap {
-    let mutable a: Main = Main { player: Player { health: 42 }, observed: 0 };
+    mutable a: Main = Main { player: Player { health: 42 }, observed: 0 };
     observe_player(@mutable a);
-    let mutable b: Main = Main { player: Player { health: 1 }, observed: 0 };
+    mutable b: Main = Main { player: Player { health: 1 }, observed: 0 };
     observe_player(@mutable b);
     transition a.observed == 42 && b.observed == 1 {
         true -> done(),

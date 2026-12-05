@@ -170,18 +170,18 @@ machine inspect_malformed<'buffer>(failure: Failure<'buffer>) -> bool {
 }
 
 machine main() crashes? Trap {
-    let mutable storage: [u8; 5] = [81u8, 1u8, 2u8, 3u8, 82u8];
+    mutable storage: [u8; 5] = [81u8, 1u8, 2u8, 3u8, 82u8];
     let ordinary: bool = observe(@mutable storage[1u64..4u64], Pair { first: 17u8, last: 42u8 });
     let first_bytes: bool = storage[0u64] == 81u8 && storage[1u64] == 90u8
         && storage[2u64] == 42u8 && storage[3u64] == 17u8 && storage[4u64] == 82u8;
     let endpoints: bool = observe(@mutable storage[1u64..4u64], Pair { first: 0u8, last: 255u8 });
     let edge_bytes: bool = storage[0u64] == 81u8 && storage[1u64] == 90u8
         && storage[2u64] == 255u8 && storage[3u64] == 0u8 && storage[4u64] == 82u8;
-    let mutable short: [u8; 4] = [91u8, 61u8, 62u8, 92u8];
+    mutable short: [u8; 4] = [91u8, 61u8, 62u8, 92u8];
     let exhausted: bool = short_output(@mutable short[1u64..3u64]);
     let unchanged: bool = short[0u64] == 91u8 && short[1u64] == 61u8
         && short[2u64] == 62u8 && short[3u64] == 92u8;
-    let mutable invalid: [u8; 5] = [71u8, 0u8, 17u8, 42u8, 72u8];
+    mutable invalid: [u8; 5] = [71u8, 0u8, 17u8, 42u8, 72u8];
     let rejected: bool = malformed(@mutable invalid[1u64..4u64]);
     let retained: bool = invalid[0u64] == 71u8 && invalid[1u64] == 0u8
         && invalid[2u64] == 17u8 && invalid[3u64] == 42u8 && invalid[4u64] == 72u8;

@@ -8,7 +8,7 @@ data Res [copy] {handle:u32;}
         }
     }
     machine main()->u8 {
-        let mutable state:State;
+        mutable state:State;
         let value:Res=shift(@mutable state,39,3);
         match value.handle==42 && state.seen==42 {true->42,_->7}
     }

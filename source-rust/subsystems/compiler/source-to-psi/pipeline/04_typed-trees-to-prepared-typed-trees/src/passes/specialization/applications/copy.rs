@@ -132,7 +132,6 @@ fn copied_parts(
             edge.external_binding.is_none()
                 && edge.external_binding_source_span.is_none()
                 && !edge.via_expression.is_valid()
-                && edge.alias.is_none()
         });
     let plain = ((machine.body_is_present
         && machine.supply_mode == source_declarations::MachineSupplyMode::CheckedBody)

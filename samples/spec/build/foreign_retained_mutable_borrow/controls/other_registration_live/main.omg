@@ -36,15 +36,15 @@ data Main {}
 machine main(main: @mutable Main) reaches Writer crashes? Trap {
     let first_capacity: Capacity in Capacity::Available = Writer::acquire() as +Capacity::Available;
     let second_capacity: Capacity in Capacity::Available = Writer::acquire() as +Capacity::Available;
-    let mutable first: Buffer in Buffer::Owned = Buffer { value: 37 } as +Buffer::Owned;
-    let mutable second: Buffer in Buffer::Owned = Buffer { value: 91 } as +Buffer::Owned;
+    mutable first: Buffer in Buffer::Owned = Buffer { value: 37 } as +Buffer::Owned;
+    mutable second: Buffer in Buffer::Owned = Buffer { value: 91 } as +Buffer::Owned;
     let original: u64 = first.value;
     let first_pending: Pending = Writer::register(first_capacity, @mutable first);
     let second_pending: Pending = Writer::register(second_capacity, @mutable second);
     let routed_first: Pending in Pending::Retained = forward(first_pending as +Pending::Retained);
     let routed_second: Pending in Pending::Retained = forward(second_pending as +Pending::Retained);
-    let mutable first_observed: u64 = 0;
-    let mutable second_observed: u64 = 0;
+    mutable first_observed: u64 = 0;
+    mutable second_observed: u64 = 0;
     let second_returned: Capacity in Capacity::Available = Writer::complete(routed_second, @mutable second_observed) as +Capacity::Available;
     Writer::release(second_returned);
     let forbidden: u64 = first.value;
@@ -60,6 +60,6 @@ machine main(main: @mutable Main) reaches Writer crashes? Trap {
 }
 
 machine entry_start() reaches Writer crashes? Trap {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     main(@mutable entry_storage);
 }

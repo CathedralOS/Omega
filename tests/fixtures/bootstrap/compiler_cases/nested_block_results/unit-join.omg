@@ -2,4 +2,4 @@ data Trace {value:u8;}
     machine record(t:@mutable Trace, a:bool, b:bool) {
         transition a {true->{ match b {true->{t.value=42;},_->{}} },_ -> {}}
     }
-    machine main()->u8 {let mutable t:Trace; record(@mutable t,true,true); t.value}
+    machine main()->u8 {mutable t:Trace; record(@mutable t,true,true); t.value}

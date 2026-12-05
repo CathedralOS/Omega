@@ -1,6 +1,7 @@
 //! Repository admission rules (`cargo xtask check-rules`):
 //! - Per-file count ratchets (`source_text_reads.txt`, `contract_status_phrases.txt`,
 //!   `dense_id_maps.txt`, `cache_state.txt`, `place_transport.txt`)
+//! - Self-host Omega compiler subset ceiling (`bootstrap/omega/SUBSET.md`)
 //! - Dangling task ID citations (`dangling_task_ids.txt`)
 //! - Discrete `TASKS.md` board shape
 //! - Diff hygiene (the `samples/cli/facts/` freeze on growth, no new
@@ -9,6 +10,7 @@
 //! - Compiler-lane PR `Gate:`, `Proof:` and `Spec:` lines
 
 mod board_and_tasks;
+mod bootstrap_subset;
 mod commit_metadata;
 mod diff_hygiene;
 mod ratchets;
@@ -26,6 +28,7 @@ use self::board_and_tasks::{
     DANGLING_BASELINE, TASK_BOARDS, TASKS_BOARD, board_task_ids, citing_documents,
     dangling_task_ids, dangling_task_violations, read_dangling_baseline, tasks_board_violations,
 };
+use self::bootstrap_subset::bootstrap_subset_violations;
 use self::commit_metadata::{
     gate_violations, lanes, proof_violations, provenance_violations, spec_violations,
     subject_violations,
@@ -229,6 +232,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
     }
 
     violations.extend(checking_interior_state_violations(&root));
+    violations.extend(bootstrap_subset_violations(&root));
 
     let dangling_baseline_text = read_rule_file(&root, DANGLING_BASELINE)?;
     violations.extend(dangling_task_violations(

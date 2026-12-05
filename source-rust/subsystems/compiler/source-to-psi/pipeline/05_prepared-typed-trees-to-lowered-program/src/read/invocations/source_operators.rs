@@ -704,24 +704,36 @@ impl Program<'_> {
             {
                 return Ok(());
             }
-            if spelling == OperatorSpelling::Index
-                && let [Some(collection), Some(index)] = operands
-                && [*collection, *index].into_iter().any(|operand| {
-                    crate::source_state::operator::operator_operand_is_qualified(typed, operand)
+            if matches!(spelling, OperatorSpelling::Index | OperatorSpelling::Range)
+                && let Some(Some(collection)) = operands.first()
+                && operands.iter().flatten().any(|operand| {
+                    crate::source_state::operator::operator_operand_is_qualified(typed, *operand)
                         == Some(true)
                 })
                 && !crate::source_state::operator::has_scoped_operator_meaning(
                     typed, owner, spelling, operands,
                 )
             {
-                return Err(crate::reject(
-                    machine,
-                    crate::SourceOrigin::of(typed.expression_table.source_span(expression)),
-                    format!(
+                let message = match (spelling, operands) {
+                    (OperatorSpelling::Index, [Some(collection), Some(index)]) => format!(
                         "no `[]` declaration accepts collection `{}` and index `{}`; a qualified collection or index requires an exactly matching parameter or an explicit domain cast",
                         typed.display_type_reference_with_constraints(*collection),
                         typed.display_type_reference_with_constraints(*index),
                     ),
+                    _ => format!(
+                        "no `{}` declaration accepts collection `{}`; a qualified collection requires an exactly matching parameter or an explicit domain cast",
+                        if spelling == OperatorSpelling::Range {
+                            "[..]"
+                        } else {
+                            "[]"
+                        },
+                        typed.display_type_reference_with_constraints(*collection),
+                    ),
+                };
+                return Err(crate::reject(
+                    machine,
+                    crate::SourceOrigin::of(typed.expression_table.source_span(expression)),
+                    message,
                 ));
             }
         }

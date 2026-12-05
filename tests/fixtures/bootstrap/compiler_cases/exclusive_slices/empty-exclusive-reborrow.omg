@@ -2,7 +2,7 @@ machine put(view:@mutable [u8],i:u64,value:u8) requires i<view.length {view[i]=v
 machine relay(view:@mutable [u8]) requires view.length>=3 {
     put(@mutable view[1..1],0,42);
 }
-machine main()->u8 {let mutable a:[u8;4]; a[0]=4;a[3]=9;
+machine main()->u8 {mutable a:[u8;4]; a[0]=4;a[3]=9;
     relay(@mutable a[..]);
     match a[0]==4 && a[3]==9 {true->a[1],_->7}
 }

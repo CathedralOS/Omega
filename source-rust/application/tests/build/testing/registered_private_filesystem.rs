@@ -309,7 +309,7 @@ machine build(builder: @mutable BuildPlan) {
         } });
     let group: TestGroup = builder.tests.group::<|app|::Checks::file>();
     group.inputs.private_filesystem = true;
-    let mutable seed: [u8; 1] = [254u8];
+    mutable seed: [u8; 1] = [254u8];
     TestGroup::seed_file(group, "sub/seed", @seed[..]);
     seed[0] = 0u8;
     TestGroup::seed_file(group, "empty", "");
@@ -356,7 +356,7 @@ machine copy_seed()
 reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
 crashes? Trap
 {
-    let mutable seed_path: [u16; 32];
+    mutable seed_path: [u16; 32];
     seed_path[0] = 115u16; // 's'
     seed_path[1] = 117u16; // 'u'
     seed_path[2] = 98u16;  // 'b'
@@ -366,13 +366,13 @@ crashes? Trap
     seed_path[6] = 101u16; // 'e'
     seed_path[7] = 100u16; // 'd'
     let h_in: i64 = WinFs::create_file(@seed_path, 2147483648u32, 7u32, 0u64, 3u32, 0u32, 0u64);
-    let mutable read_buf: [u8; 1] = [0u8];
-    let mutable read_count: u32 = 0u32;
+    mutable read_buf: [u8; 1] = [0u8];
+    mutable read_count: u32 = 0u32;
     let read_ok: i32 = WinTransfer::read_file(h_in, @mutable read_buf[..], @mutable read_count, 0u64);
     let closed_in: i32 = WinFs::close_handle(h_in);
 
     // Parent escape must fail with ERROR_ACCESS_DENIED (5).
-    let mutable escape: [u16; 32];
+    mutable escape: [u16; 32];
     escape[0] = 46u16;  // '.'
     escape[1] = 46u16;  // '.'
     escape[2] = 47u16;  // '/'
@@ -384,7 +384,7 @@ crashes? Trap
     let err_escape: u32 = WinFs::get_last_error();
 
     // Create note.txt exclusively (CREATE_NEW = 1) so shared state between tests would fail.
-    let mutable out_path: [u16; 32];
+    mutable out_path: [u16; 32];
     out_path[0] = 110u16; // 'n'
     out_path[1] = 111u16; // 'o'
     out_path[2] = 116u16; // 't'
@@ -395,7 +395,7 @@ crashes? Trap
     out_path[7] = 116u16; // 't'
     let h_out: i64 = WinFs::create_file(@out_path, 1073741824u32, 7u32, 0u64, 1u32, 0u32, 0u64);
     let out_buf: [u8; 1] = [90u8];
-    let mutable write_count: u32 = 0u32;
+    mutable write_count: u32 = 0u32;
     let write_ok: i32 = WinTransfer::write_file(h_out, @out_buf[..], @mutable write_count, 0u64);
     let closed_out: i32 = WinFs::close_handle(h_out);
 
@@ -666,7 +666,7 @@ reaches |authority|::DirectoryEnumeration
 crashes? Trap
 terminates?
 {
-    let mutable buf: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    mutable buf: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
     let read: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::read_all("sub/note.txt" as + |paths|::Path, @mutable buf[..], 4);
     transition read {
         |filesystem|::IoResult::Ok { count } -> blocks? check_bytes(count, buf[0], expected),
@@ -711,7 +711,7 @@ terminates?
     }
 
     machine check_canonical() blocks? crashes? Trap {
-        let mutable canonical: [u8; 64];
+        mutable canonical: [u8; 64];
         let resolved: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::canonicalize("sub/../sub/./note.txt" as + |paths|::Path, @mutable canonical[..]);
         transition resolved {
             |filesystem|::UnitResult::Ok -> blocks? check_canonical_bytes(canonical),
@@ -742,7 +742,7 @@ terminates?
     }
 
     machine check_missing_canonical() blocks? crashes? Trap {
-        let mutable canonical: [u8; 64];
+        mutable canonical: [u8; 64];
         let missing: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::canonicalize("missing" as + |paths|::Path, @mutable canonical[..]);
         transition missing {
             |filesystem|::UnitResult::Error { kind } -> check_not_found(kind),
@@ -993,7 +993,7 @@ terminates?
             "public trait Checks {\n    machine ungranted() blocks? reaches |authority|::FilesystemMetadataQuery crashes? Trap;",
         );
         let tests_with_ungranted = format!(
-            "{SYSTEM_PRIVATE_TESTS}\nmachine ungranted_child() satisfies |app|::Checks::ungranted blocks? {{\n    let mutable buf: [u8; 64];\n    _ = blocks? |filesystem|::Filesystem::canonicalize(\"seed.txt\" as + |paths|::Path, @mutable buf[..]);\n}}\n"
+            "{SYSTEM_PRIVATE_TESTS}\nmachine ungranted_child() satisfies |app|::Checks::ungranted blocks? {{\n    mutable buf: [u8; 64];\n    _ = blocks? |filesystem|::Filesystem::canonicalize(\"seed.txt\" as + |paths|::Path, @mutable buf[..]);\n}}\n"
         );
         let rejected = run_system_private(
             &build,
@@ -1107,7 +1107,7 @@ machine second_file() satisfies Checks::file crashes? Trap {
 }
 
 machine write_and_delegate(value: u8) reaches none crashes? Trap {
-    let mutable fs: |fs_kit|::VirtualFs = |fs_kit|::VirtualFs { created: false, stored: 0u8 };
+    mutable fs: |fs_kit|::VirtualFs = |fs_kit|::VirtualFs { created: false, stored: 0u8 };
     let created: bool = |fs_kit|::DelegatedFs::create_exclusive_and_write(@mutable fs, value);
     let duplicate: bool = |fs_kit|::DelegatedFs::create_exclusive_and_write(@mutable fs, 0u8);
     transition created && !duplicate {

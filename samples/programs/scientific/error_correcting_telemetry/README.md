@@ -44,35 +44,24 @@ records; none performs field-code recovery, error/erasure radius admission,
 correction masks or exhaustive received-frame decoding. This sample adds that
 workflow rather than renaming their constants.
 
-From the repository root, with a compiler built from the same main revision:
+On Linux x86-64, native and Psi both produced the exact frozen stdout,
+empty stderr and expected exit status for all five streams.
+
+From the repository root, run the encoder on Linux x86-64. The two symbols
+in `E23` encode to `C 2031`. Use a fresh output directory for each Psi run.
 
 ```sh
-export OMEGA_LIBRARY_ROOT="$PWD/source/library"
-omega packages update --project samples/cli/scientific/error_correcting_telemetry --target linux_x86_64
-# Read and explicitly resolve pending package decisions, then update --resume.
-omega --check samples/cli/scientific/error_correcting_telemetry/main.omg
-omega run samples/cli/scientific/error_correcting_telemetry/main.omg < samples/cli/scientific/error_correcting_telemetry/data/exhaustive.stdin
-omega run samples/cli/scientific/error_correcting_telemetry/main.omg < samples/cli/scientific/error_correcting_telemetry/data/exhaustive.stdin
-omega --check samples/cli/scientific/error_correcting_telemetry/controls/out_of_bounds/main.omg
+sample=samples/programs/scientific/error_correcting_telemetry
+omega --target linux_x86_64 --build-dir build/telemetry-native "$sample/build.omg"
+printf 'E23\n' | build/telemetry-native/omega-program
+printf 'E23\n' | omega run --target linux_x86_64 --outputs build/telemetry-example "$sample/build.omg"
+cat build/telemetry-example/stdout
 ```
 
-The recorded Terminal comparison must report exit agreement explicitly; a decline is
-recorded as unsupported. The earlier comparison forwarded native stdout and checked that both executions produced
-identical stdout
-and stderr. Generated compiler output stays in
-ignored `build/`. See `VALIDATION.md` for the actual revision, binary, commands,
-observations and blockers from this candidate.
+Replay the five frozen streams under Psi and check the independent source
+control for an out-of-bounds access.
 
-For independent Terminal stream observations, after normal package settlement,
-use the pinned repository toolchain and finish each build/execution before
-starting the next:
-
-The generated host is validation equipment, not a substitute application. It
-compiles this real entrypoint through ordinary accepted-package preparation,
-then replays all five frozen streams serially against one genuine Terminal
-artifact. It requires exact stdout, empty stderr, explicit process-exit completion
-and the frozen statuses 0/0/0/3/3. No clock or filesystem guest grant is supplied.
-The fixed sponsor allowance is 100 million work units per bounded stream;
-exhaustion fails validation. Its successful build receipt binds generated source,
-manifest, lock, toolchain and executable hashes. Actual stream captures, typed
-status and artifact identity are retained under ignored `build/terminal-validation`.
+```sh
+omega run --target linux_x86_64 --psi-work-budget 1000000000 --inputs "$sample/data" --outputs build/telemetry-cases "$sample/build.omg"
+omega --check --target linux_x86_64 "$sample/controls/out_of_bounds/build.omg"
+```

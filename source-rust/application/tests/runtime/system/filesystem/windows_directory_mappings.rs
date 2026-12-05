@@ -89,17 +89,17 @@ public machine main()
 reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |process|::StandardOutput
 {
     // Read "in" relative to the default `/` mount.
-    let mutable in_path: [u16; 64];
+    mutable in_path: [u16; 64];
     in_path[0] = 105u16; // 'i'
     in_path[1] = 110u16; // 'n'
-    let mutable read_buf: [u8; 1] = [0u8];
-    let mutable count: u32 = 0u32;
+    mutable read_buf: [u8; 1] = [0u8];
+    mutable count: u32 = 0u32;
     let h_in: i64 = WinFs::create_file(@in_path, 2147483648u32, 7u32, 0u64, 3u32, 0u32, 0u64);
     _ = WinTransfer::read_file(h_in, @mutable read_buf[..], @mutable count, 0u64);
     _ = WinFs::close_handle(h_in);
 
     // Attempt parent escape "../outside" -> must fail (-1) with ERROR_ACCESS_DENIED (5).
-    let mutable parent_escape: [u16; 64];
+    mutable parent_escape: [u16; 64];
     parent_escape[0] = 46u16;  // '.'
     parent_escape[1] = 46u16;  // '.'
     parent_escape[2] = 47u16;  // '/'
@@ -114,7 +114,7 @@ reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
     let err_parent: u32 = WinFs::get_last_error();
 
     // Attempt NTFS junction escape "/j/outside" -> must fail (-1) with ERROR_ACCESS_DENIED (5).
-    let mutable j_escape: [u16; 64];
+    mutable j_escape: [u16; 64];
     j_escape[0] = 47u16;  // '/'
     j_escape[1] = 106u16; // 'j'
     j_escape[2] = 47u16;  // '/'
@@ -129,7 +129,7 @@ reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
     let err_junction: u32 = WinFs::get_last_error();
 
     // Attempt drive-letter escape "C:\Windows\win.ini" -> must fail (-1) with ERROR_ACCESS_DENIED (5).
-    let mutable drive_escape: [u16; 64];
+    mutable drive_escape: [u16; 64];
     drive_escape[0] = 67u16;  // 'C'
     drive_escape[1] = 58u16;  // ':'
     drive_escape[2] = 92u16;  // '\'
@@ -138,17 +138,17 @@ reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
     let err_drive: u32 = WinFs::get_last_error();
 
     // Write the read byte to "/out" (CREATE_ALWAYS = 2, GENERIC_WRITE = 1073741824).
-    let mutable out_path: [u16; 64];
+    mutable out_path: [u16; 64];
     out_path[0] = 47u16;  // '/'
     out_path[1] = 111u16; // 'o'
     out_path[2] = 117u16; // 'u'
     out_path[3] = 116u16; // 't'
-    let mutable written: u32 = 0u32;
+    mutable written: u32 = 0u32;
     let h_out: i64 = WinFs::create_file(@out_path, 1073741824u32, 7u32, 0u64, 2u32, 0u32, 0u64);
     _ = WinTransfer::write_file(h_out, @read_buf[..], @mutable written, 0u64);
     _ = WinFs::close_handle(h_out);
 
-    let mutable marker: u8 = 48u8; // '0'
+    mutable marker: u8 = 48u8; // '0'
     transition h_parent == -1i64 && err_parent == 5u32
         && h_junction == -1i64 && err_junction == 5u32
         && h_drive == -1i64 && err_drive == 5u32 {
@@ -156,7 +156,7 @@ reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
         false -> emit(@mutable read_buf[0], @mutable marker)
     }
     machine ok(byte: @mutable u8) {
-        let mutable passed: u8 = 49u8; // '1'
+        mutable passed: u8 = 49u8; // '1'
         _ = Streams::write(1i32, byte, 1u32);
         _ = Streams::write(1i32, @mutable passed, 1u32);
     }
@@ -239,13 +239,13 @@ public machine main()
 reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |process|::StandardOutput
 crashes? Trap
 {
-    let mutable ro_path: [u16; 64];
+    mutable ro_path: [u16; 64];
     ro_path[0] = 47u16;  // '/'
     ro_path[1] = 114u16; // 'r'
     ro_path[2] = 47u16;  // '/'
     ro_path[3] = 120u16; // 'x'
-    let mutable byte: [u8; 1] = [0u8];
-    let mutable count: u32 = 0u32;
+    mutable byte: [u8; 1] = [0u8];
+    mutable count: u32 = 0u32;
     let h_read: i64 = WinFs::create_file(@ro_path, 2147483648u32, 7u32, 0u64, 3u32, 0u32, 0u64);
     let ok_read: i32 = WinTransfer::read_file(h_read, @mutable byte[..], @mutable count, 0u64);
     _ = WinFs::close_handle(h_read);
@@ -255,7 +255,7 @@ crashes? Trap
     let err_denied: u32 = WinFs::get_last_error();
 
     // Reading `/cwd` (unmapped root when explicit mappings replace CWD) must fail with ERROR_ACCESS_DENIED (5).
-    let mutable cwd_path: [u16; 64];
+    mutable cwd_path: [u16; 64];
     cwd_path[0] = 47u16;  // '/'
     cwd_path[1] = 99u16;  // 'c'
     cwd_path[2] = 119u16; // 'w'
@@ -271,12 +271,12 @@ crashes? Trap
     }
 
     machine write_out(buf: @mutable [u8; 1]) crashes? Trap {
-        let mutable rw_path: [u16; 64];
+        mutable rw_path: [u16; 64];
         rw_path[0] = 47u16;  // '/'
         rw_path[1] = 119u16; // 'w'
         rw_path[2] = 47u16;  // '/'
         rw_path[3] = 121u16; // 'y'
-        let mutable written: u32 = 0u32;
+        mutable written: u32 = 0u32;
         let h_out: i64 = WinFs::create_file(@rw_path, 1073741824u32, 7u32, 0u64, 2u32, 0u32, 0u64);
         let ok_write: i32 = WinTransfer::write_file(h_out, @buf[..], @mutable written, 0u64);
         _ = WinFs::close_handle(h_out);
@@ -539,7 +539,7 @@ use {system}/filesystem.omg as files;
 use {system}/filesystem_host.omg as paths;
 
 machine build(plan: @mutable BuildPlan) blocks? crashes? Trap {
-    let mutable build_byte: [u8; 1] = [0u8];
+    mutable build_byte: [u8; 1] = [0u8];
     let read_build: |files|::IoResult = blocks? |files|::Filesystem::read_all(
         "/b/x" as + |paths|::Path, @mutable build_byte[..], 1u64);
     transition read_build {
@@ -553,7 +553,7 @@ machine build(plan: @mutable BuildPlan) blocks? crashes? Trap {
         }
     }
     machine check_product_grant_hidden(plan: @mutable BuildPlan) blocks? crashes? Trap {
-        let mutable product_byte: [u8; 1] = [0u8];
+        mutable product_byte: [u8; 1] = [0u8];
         let read_product: |files|::IoResult = blocks? |files|::Filesystem::read_all(
             "/r/x" as + |paths|::Path, @mutable product_byte[..], 1u64);
         transition read_product {
@@ -665,7 +665,7 @@ public boundary trait ForeignPid {
 }
 
 public machine main() reaches |process|::StandardOutput {
-    let mutable ch: u8 = 69u8; // 'E'
+    mutable ch: u8 = 69u8; // 'E'
     _ = Streams::write(1i32, @mutable ch, 1u32);
     _ = ForeignPid::pid();
 }
@@ -729,7 +729,7 @@ public boundary trait LinuxFiles {
 public machine main() reaches |process|::StandardOutput + |authority|::FilesystemContentRead {
     let ch: [u8; 1] = [69u8];
     _ = Streams::write(1i32, @ch, 1u64);
-    let mutable path: [u8; 64];
+    mutable path: [u8; 64];
     path[0] = 47u8;
     path[1] = 120u8;
     _ = LinuxFiles::openat(-100i32, @path, 0i32, 0i32);

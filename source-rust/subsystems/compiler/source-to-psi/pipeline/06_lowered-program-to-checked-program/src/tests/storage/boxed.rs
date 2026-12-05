@@ -16,11 +16,11 @@ data N {
     case S(p: N);
 }
 
-proposition same(a: N, b: N) = |proof|::Identity::<N>(a, b);
+let same(a: N, b: N): |proof|::Type<0> = |proof|::Identity::<N>(a, b);
 
-proposition squashed(a: N, b: N) = |proof|::Squash::<same(a, b)>;
+let squashed(a: N, b: N): |proof|::Strict<0> = |proof|::Squash::<same(a, b)>;
 
-proposition boxed(a: N, b: N) = |proof|::Box::<|proof|::Squash::<same(a, b)>>;
+let boxed(a: N, b: N): |proof|::Type<0> = |proof|::Box::<|proof|::Squash::<same(a, b)>>;
 ";
 
 fn judged(source: &str) -> Vec<RouteVerdict> {
@@ -145,7 +145,7 @@ ensures same(a, b)
 fn a_box_of_a_relevant_proposition_is_not_formed() {
     let verdicts = judged(&format!(
         "{NUMBERS}
-proposition relevant_box(a: N, b: N) = |proof|::Box::<same(a, b)>;
+let relevant_box(a: N, b: N): |proof|::Type<0> = |proof|::Box::<same(a, b)>;
 
 machine boxes_relevant(a: N, b: N)
 requires same(a, b)
@@ -157,6 +157,7 @@ ensures relevant_box(a, b)
     let [law] = unproved(&verdicts)[..] else {
         panic!("one unproved law: {verdicts:?}")
     };
-    assert_eq!(law.machine, "boxes_relevant");
+    // A typed definition must form even before a machine uses it.
+    assert_eq!(law.machine, "relevant_box");
     assert!(law.detail.contains("NonStrictBoxDomain"), "{law:?}");
 }

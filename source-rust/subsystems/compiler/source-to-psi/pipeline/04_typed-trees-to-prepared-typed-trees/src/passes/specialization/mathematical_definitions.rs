@@ -1,28 +1,15 @@
-//! A clause may apply a proposition generic over types at closed types:
-//! `ensures same_count::<u64>(a, b)` for
-//! `proposition same_count<T>(a: Tagged<T>, b: Tagged<T>) = ...`.
-//!
-//! generics.md, "Closed applications and canonical identity": substitution
-//! is declaration-identity based throughout bodies, contracts, field types,
-//! and nested applications. Like a machine, the application selects one
-//! proposition, `same_count` with `u64` in place of `T`, generated once per
-//! application and shared by every clause that applies it; the clause then
-//! names that proposition and no binder. The calls the copied formula holds
-//! (`count::<T>(a)`, now `count::<u64>(a)`) are served like any other call
-//! site of the machine whose clause applied it.
-//!
-//! Served today: type binders given plain named types, on a proposition
-//! declared as one boolean formula. Any other binder or argument, and a
-//! proposition defined by applying another, is unserved and refused on the
-//! machine whose clause applies it.
+//! Close type applications of mathematical definitions through the common
+//! callable substitution machinery. The selected definition retains its exact
+//! template and arguments; nested machine calls are prepared with its caller.
 
 use crate::source_state::TypedTrees;
+use crate::source_state::data::TypeParameterKind;
 use crate::source_state::domain::ProofFact;
 use crate::source_state::expression::ExpressionHandle;
+use crate::source_state::mathematical::MathematicalBody;
 use crate::source_state::name::Identifier;
 use crate::source_state::proposition::{
     PropositionApplication, PropositionBinderArgument, PropositionBinderArgumentKind,
-    PropositionBinderKind, PropositionBody, PropositionFormula,
 };
 use source_text::SourceSpan;
 use symbols::{SymbolHandle, SymbolKind};
@@ -32,7 +19,7 @@ use typed_trees::static_operand_binding::{Served, Stop, unserved};
 /// of each type it was applied at, the proposition it selects, and that
 /// proposition's formula until some machine's clause serves its calls.
 #[derive(Default)]
-pub(super) struct GeneratedPropositions {
+pub(super) struct GeneratedDefinitions {
     made: Vec<(
         SymbolHandle,
         Vec<SymbolHandle>,
@@ -41,7 +28,7 @@ pub(super) struct GeneratedPropositions {
     )>,
 }
 
-impl GeneratedPropositions {
+impl GeneratedDefinitions {
     /// Keeps `formula` for the first clause that applies `instance`.
     pub(super) fn defer(&mut self, instance: SymbolHandle, formula: ExpressionHandle) {
         if let Some(made) = self.made.iter_mut().find(|made| made.2 == instance) {
@@ -57,8 +44,8 @@ impl GeneratedPropositions {
 pub(super) fn close(
     program: &mut TypedTrees,
     position: usize,
-    has_generic_propositions: bool,
-    generated: &mut GeneratedPropositions,
+    has_generic_definitions: bool,
+    generated: &mut GeneratedDefinitions,
 ) -> Result<Vec<ExpressionHandle>, (Stop, SourceSpan)> {
     let machine = &program.machines()[position];
     let has_contracts = !machine.contracts.is_empty()
@@ -82,7 +69,7 @@ pub(super) fn close(
     let mut formulas = Vec::new();
     // A generic proposition applied as an argument, or inside a formula,
     // is a call naming it (`|relation|::IsMere(same_count::<T>(a, b))`).
-    if has_generic_propositions {
+    if has_generic_definitions {
         let mut roots = Vec::new();
         for &handle in &facts {
             match program.proof_facts.get(handle) {
@@ -127,15 +114,20 @@ pub(super) fn close(
 pub(super) fn select(
     program: &mut TypedTrees,
     application: &PropositionApplication,
-    generated: &mut GeneratedPropositions,
+    generated: &mut GeneratedDefinitions,
 ) -> Served<(SymbolHandle, Option<ExpressionHandle>)> {
     let definition = program
-        .proposition_definition_by_symbol(application.proposition)
+        .mathematical_definitions()
+        .iter()
+        .find(|definition| definition.symbol == application.proposition)
         .cloned()
         .ok_or(unserved(
             "a generic proposition applied through a parameter has no declaration to copy",
         ))?;
-    let binders = program.proposition_binders(&definition).to_vec();
+    let binders = program
+        .data_type_parameters
+        .span_or_empty(definition.binders)
+        .to_vec();
     if binders.len() != application.binder_arguments.len() {
         return Err(Stop::Defect(
             "a proposition application lost its binder arguments",
@@ -144,7 +136,7 @@ pub(super) fn select(
     let mut actuals = Vec::with_capacity(binders.len());
     let mut substitutions = Vec::with_capacity(binders.len());
     for (binder, argument) in binders.iter().zip(&application.binder_arguments) {
-        if binder.kind != PropositionBinderKind::Type
+        if binder.kind != TypeParameterKind::Type
             || argument.kind != PropositionBinderArgumentKind::Type
             || argument.evidence_projection.is_some()
         {
@@ -169,16 +161,6 @@ pub(super) fn select(
     {
         return Ok((*instance, formula.take()));
     }
-    if !matches!(
-        definition.body,
-        PropositionBody::Transparent {
-            proposition: PropositionFormula::BooleanExpression(_)
-        }
-    ) {
-        return Err(unserved(
-            "a generic proposition applied at closed types must be declared as one boolean formula",
-        ));
-    }
     let spelled = binders
         .iter()
         .zip(&application.binder_arguments)
@@ -199,24 +181,24 @@ pub(super) fn select(
     );
     let instance = program.symbols.insert_generated_root_from(
         definition.symbol,
-        SymbolKind::Proposition,
+        SymbolKind::MathematicalDefinition,
         &name,
     );
     let copied = program
-        .copy_proposition_application(
+        .copy_mathematical_application(
             &definition,
             instance,
             Identifier::generated(name),
             &substitutions,
         )
         .map_err(unserved)?;
-    let PropositionBody::Transparent {
-        proposition: PropositionFormula::BooleanExpression(formula),
-    } = copied.body
-    else {
-        return Err(Stop::Defect("a copied proposition lost its formula"));
+    let formula = match copied.body {
+        MathematicalBody::Definition(body) | MathematicalBody::DependentArrow { body, .. } => body,
+        MathematicalBody::Assumption => {
+            return Err(unserved("a mathematical application has no definition"));
+        }
     };
-    program.push_proposition(copied);
+    program.push_mathematical_definition(copied);
     generated
         .made
         .push((definition.symbol, actuals, instance, None));
@@ -229,7 +211,7 @@ pub(super) fn select(
 fn close_calls(
     program: &mut TypedTrees,
     root: ExpressionHandle,
-    generated: &mut GeneratedPropositions,
+    generated: &mut GeneratedDefinitions,
 ) -> Served<Vec<ExpressionHandle>> {
     use crate::source_state::expression::ExpressionNode;
     if !root.is_valid() {
@@ -246,10 +228,20 @@ fn close_calls(
                     .symbols()
                     .nodes()
                     .is_valid(call.target_symbol)
-                && program.symbols.get(call.target_symbol).kind == SymbolKind::Proposition
+                && program.symbols.get(call.target_symbol).kind
+                    == SymbolKind::MathematicalDefinition
                 && program
-                    .proposition_definition_by_symbol(call.target_symbol)
-                    .is_some_and(|definition| !definition.binders.is_empty())
+                    .mathematical_definitions()
+                    .iter()
+                    .find(|definition| definition.symbol == call.target_symbol)
+                    .is_some_and(|definition| {
+                        !definition.binders.is_empty()
+                            && program
+                                .data_type_parameters
+                                .span_or_empty(definition.binders)
+                                .iter()
+                                .all(|binder| binder.kind == TypeParameterKind::Type)
+                    })
             {
                 calls.push((
                     handle,

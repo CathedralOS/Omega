@@ -61,7 +61,7 @@ machine test_pe64_multi_machine_and_determinism(
     out: @mutable |emit|::OutputBuffer,
     img1: @mutable |pe64|::Pe64Image
 ) -> bool terminates? {
-    let mutable img2: |pe64|::Pe64Image;
+    mutable img2: |pe64|::Pe64Image;
     let src: [u8; 93] = "machine add100(a: u8) -> u8 requires a <= 100 { a + 100 } machine main() -> u8 { add100(42) }";
     let ok1: bool = |pe64|::compile_program_to_pe64_mono(@src[..], ts, prog, mono, ir, cs, out, img1);
     let ok2: bool = ok1 && |pe64|::compile_program_to_pe64_mono(@src[..], ts, prog, mono, ir, cs, out, @mutable img2);
@@ -144,7 +144,7 @@ machine test_elf64_same_output_buffer(
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
 ) -> bool terminates? {
-    let mutable elf: |elf64|::Elf64Image;
+    mutable elf: |elf64|::Elf64Image;
     let src: [u8; 93] = "machine add100(a: u8) -> u8 requires a <= 100 { a + 100 } machine main() -> u8 { add100(42) }";
     let ok: bool = |pe64|::compile_program_to_pe64_mono(@src[..], ts, prog, mono, ir, cs, out, img)
         && |elf64|::emit_elf64(out, 2, @mutable elf);
@@ -165,7 +165,7 @@ machine test_pe64_mutable_borrow_param(
     img: @mutable |pe64|::Pe64Image
 ) -> bool terminates? {
     // Positive twin: mutating caller's Point.x through `@mutable Point` across a call + releasing the call loan!
-    let pos: [u8; 183] = "data Point { x: u8; y: u8; } machine set_x(p: @mutable Point, v: u8) { p.x = v; } machine main() -> u8 { let mutable pt: Point = Point { x: 10, y: 20 }; set_x(@mutable pt, 77); pt.x }";
+    let pos: [u8; 179] = "data Point { x: u8; y: u8; } machine set_x(p: @mutable Point, v: u8) { p.x = v; } machine main() -> u8 { mutable pt: Point = Point { x: 10, y: 20 }; set_x(@mutable pt, 77); pt.x }";
     let ok_p: bool = |pe64|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
         && img.ok && img.len == 66560;
 
@@ -405,13 +405,13 @@ machine test_pe64_bitwise_layout_and_nested_data(
     img: @mutable |pe64|::Pe64Image
 ) -> bool terminates? {
     // Positive: `Mixed` packed layout (size_of == 12, align_of == 4) + `~` & `^` + nested `data` read/write.
-    let pos: [u8; 325] = "data Mixed { a: u8; b: u32; c: u8; } data Inner { x: u8; y: u16; } data Outer { tag: u8; inner: Inner; } machine main() -> u8 { let mutable o: Outer = Outer { tag: 10, inner: Inner { x: 20, y: 30 } }; o.inner.x = 40; let sz: u64 = size_of::<Mixed>() + align_of::<Mixed>(); (((~0u8 ^ 255u8) & 15u8) + o.inner.x + (sz as u8)) }";
+    let pos: [u8; 321] = "data Mixed { a: u8; b: u32; c: u8; } data Inner { x: u8; y: u16; } data Outer { tag: u8; inner: Inner; } machine main() -> u8 { mutable o: Outer = Outer { tag: 10, inner: Inner { x: 20, y: 30 } }; o.inner.x = 40; let sz: u64 = size_of::<Mixed>() + align_of::<Mixed>(); (((~0u8 ^ 255u8) & 15u8) + o.inner.x + (sz as u8)) }";
     let ok_p: bool = |pe64|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
         && prog.decls[1].byte_size == 12 && prog.decls[1].align == 4
         && img.ok && img.len == 66560;
 
     // Negative: nested `data` field overflow (200 + 100 > 255) -> MUST REJECT!
-    let neg: [u8; 184] = "data Inner { x: u8; y: u16; } data Outer { tag: u8; inner: Inner; } machine main() -> u8 { let mutable o: Outer = Outer { tag: 100, inner: Inner { x: 200, y: 1 } }; o.inner.x + o.tag }";
+    let neg: [u8; 180] = "data Inner { x: u8; y: u16; } data Outer { tag: u8; inner: Inner; } machine main() -> u8 { mutable o: Outer = Outer { tag: 100, inner: Inner { x: 200, y: 1 } }; o.inner.x + o.tag }";
     let ok_n: bool = !|pe64|::compile_program_to_pe64_mono(@neg[..], ts, prog, mono, ir, cs, out, img) && !img.ok;
 
     ok_p && ok_n
@@ -427,7 +427,7 @@ machine test_pe64_mut_slices_and_subslices(
     img: @mutable |pe64|::Pe64Image
 ) -> bool terminates? {
     // Positive: `@mutable [u8]` slice write guarded by `i < s.length` + `@a[1..4]` subslice.
-    let pos: [u8; 207] = "machine set_at(s: @mutable [u8], i: u64, v: u8) { transition i < s.length { true -> { s[i] = v; }, _ -> {} } } machine main() -> u8 { let mutable a: [u8; 5] = \"hello\"; set_at(@mutable a[1..4], 0, 90); a[1] }";
+    let pos: [u8; 203] = "machine set_at(s: @mutable [u8], i: u64, v: u8) { transition i < s.length { true -> { s[i] = v; }, _ -> {} } } machine main() -> u8 { mutable a: [u8; 5] = \"hello\"; set_at(@mutable a[1..4], 0, 90); a[1] }";
     let ok_p: bool = |pe64|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
         && img.ok && img.len == 66560;
 
@@ -754,7 +754,7 @@ machine test_pe64_m5_nll_reborrow_and_write(
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
 ) -> bool terminates? {
-    let pos: [u8; 340] = "data Pt [copy] { x: u64; y: u64; } machine init_w(w: @write u64) { let w2: @write u64 = @write $w; $w2 = 30; } machine main() -> u8 { let mutable p: Pt = Pt { x: 1, y: 2 }; let rx: @mutable u64 = @mutable p.x; let ry: @mutable u64 = @mutable p.y; $rx = 12; $ry = 20; let mutable z: u64 = 0; init_w(@write z); ((p.x & 63) + (z & 63)) as u8 }";
+    let pos: [u8; 332] = "data Pt [copy] { x: u64; y: u64; } machine init_w(w: @write u64) { let w2: @write u64 = @write $w; $w2 = 30; } machine main() -> u8 { mutable p: Pt = Pt { x: 1, y: 2 }; let rx: @mutable u64 = @mutable p.x; let ry: @mutable u64 = @mutable p.y; $rx = 12; $ry = 20; mutable z: u64 = 0; init_w(@write z); ((p.x & 63) + (z & 63)) as u8 }";
     let ok_p: bool = |pe64|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
         && img.ok && img.len == 66560;
 
@@ -773,7 +773,7 @@ machine test_pe64_m5_lifetimes_and_restoration(
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
 ) -> bool terminates? {
-    let pos: [u8; 397] = "data Box { x: u64; } data Wrap { b: Box; } machine take(b: Box) -> u64 { b.x } machine make_b() -> Box { let b: Box = Box { x: 9 }; b } machine swap_w(r: @mutable Wrap) -> u64 { let old: u64 = take(move r.b); r.b = make_b(); old } machine id<'a>(x: @'a u64) -> @'a u64 { x } machine main() -> u8 { let mutable w: Wrap = Wrap { b: Box { x: 42 } }; let r: u64 = swap_w(@mutable w); (r & 255) as u8 }";
+    let pos: [u8; 393] = "data Box { x: u64; } data Wrap { b: Box; } machine take(b: Box) -> u64 { b.x } machine make_b() -> Box { let b: Box = Box { x: 9 }; b } machine swap_w(r: @mutable Wrap) -> u64 { let old: u64 = take(move r.b); r.b = make_b(); old } machine id<'a>(x: @'a u64) -> @'a u64 { x } machine main() -> u8 { mutable w: Wrap = Wrap { b: Box { x: 42 } }; let r: u64 = swap_w(@mutable w); (r & 255) as u8 }";
     let ok_p: bool = |pe64|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
         && img.ok && img.len == 66560;
 
@@ -859,7 +859,7 @@ machine test_pe64_m7_traits_satisfies_and_boundaries(
 ) -> bool terminates? {
     let pos: [u8; 299] = "data C [copy]{p:u64;} trait R<T>{machine f(a:@T)->u64;} P satisfies R<C>{machine f(a:@C)->u64{a.p}} machine pick<T,const O:R<T>>(a:@T)->u64{O::f(a)} boundary trait WC:R<C>{} HC satisfies WC{machine f(a:@C)->u64{a.p}} machine main()->u8{let c:C=C{p:20};((pick::<C,P>(@c)^pick::<C,WC>(@c))&255) as u8}";
     let sc: bool = |index|::scan_file(@pos[..], ts, prog);
-    let mutable prov: |arena|::ProviderTable;
+    mutable prov: |arena|::ProviderTable;
     |arena|::reset_providers(@mutable prov, |emit|::ABI_WIN64);
     let ok_p: bool = sc && |arena|::bind_provider(@mutable prov, 7, 0, |emit|::ABI_WIN64, |arena|::PROV_CHECKED, 8)
         && |pe64|::compile_indexed_to_pe64_prov(@pos[..], @prov, ts, prog, mono, ir, cs, out, img)
@@ -1125,7 +1125,7 @@ machine test_pe64_m13_layouts_recasts_and_wire_be(
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
 ) -> bool terminates? {
-    let src: [u8; 362] = "data Pair{a:u8;b:u32;}machine main()->u64{let mutable buf:[u8;16];let s:@mutable [u8]=@mutable buf as @mutable [u8];let n:u64=s.length;write_u16_be(s,0,4660);write_u32_be(s,2,305419896);write_u64_be(s,6,72623859790382856);let a:u16=read_u16_be(s,0);let b:u32=read_u32_be(s,2);let c:u64=read_u64_be(s,6);size_of::<CLayout<Pair>>()+size_of::<PackedLayout<Pair>>()}";
+    let src: [u8; 358] = "data Pair{a:u8;b:u32;}machine main()->u64{mutable buf:[u8;16];let s:@mutable [u8]=@mutable buf as @mutable [u8];let n:u64=s.length;write_u16_be(s,0,4660);write_u32_be(s,2,305419896);write_u64_be(s,6,72623859790382856);let a:u16=read_u16_be(s,0);let b:u32=read_u32_be(s,2);let c:u64=read_u64_be(s,6);size_of::<CLayout<Pair>>()+size_of::<PackedLayout<Pair>>()}";
     let ok_pe: bool = |pe64|::compile_program_to_pe64_mono(@src[..], ts, prog, mono, ir, cs, out, img) && img.ok;
     let has_rol_ax_8: bool = ok_pe && buf_has_seq4(out, 102, 193, 192, 8);   // 66 C1 C0 08: rol ax, 8
     let has_bswap32: bool = ok_pe && buf_has_seq2(out, 15, 200);            // 0F C8: bswap eax
@@ -1232,7 +1232,7 @@ machine run_m4_abi_and_scaling(
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
 ) -> bool terminates? {
-    let mutable elf: |elf64|::Elf64Image;
+    mutable elf: |elf64|::Elf64Image;
     test_pe64_win64_6arg_and_sysv64_8arg(ts, prog, mono, ir, cs, out, img, @mutable elf)
         && test_pe64_byval_record_slice_and_sret(ts, prog, mono, ir, cs, out, img, @mutable elf)
         && test_pe64_scaled_arena_and_fnv1a_lookup(ts, prog, mono, ir, cs, out, img)
@@ -1305,8 +1305,8 @@ machine test_macho64_arm64_repeat_determinism(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
-    let mutable img1: |macho64|::MachO64Arm64Image;
-    let mutable img2: |macho64|::MachO64Arm64Image;
+    mutable img1: |macho64|::MachO64Arm64Image;
+    mutable img2: |macho64|::MachO64Arm64Image;
     let src_a: [u8; 93] = "machine add100(a: u8) -> u8 requires a <= 100 { a + 100 } machine main() -> u8 { add100(42) }";
     let src_b: [u8; 93] = "machine add100(a: u8) -> u8 requires a <= 100 { a + 100 } machine main() -> u8 { add100(43) }";
     let ok1: bool = compile_two_decl_arm64(@src_a[..], |a64|::ABI_AAPCS64, ts, prog, mono, ir, cs, out)
@@ -1339,8 +1339,8 @@ machine test_elf64_arm64_repeat_determinism(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
-    let mutable img1: |elf64_a64|::Elf64Arm64Image;
-    let mutable img2: |elf64_a64|::Elf64Arm64Image;
+    mutable img1: |elf64_a64|::Elf64Arm64Image;
+    mutable img2: |elf64_a64|::Elf64Arm64Image;
     let src_a: [u8; 93] = "machine add100(a: u8) -> u8 requires a <= 100 { a + 100 } machine main() -> u8 { add100(42) }";
     let src_b: [u8; 93] = "machine add100(a: u8) -> u8 requires a <= 100 { a + 100 } machine main() -> u8 { add100(43) }";
     let ok1: bool = compile_two_decl_arm64(@src_a[..], |a64|::ABI_AAPCS64, ts, prog, mono, ir, cs, out)
@@ -1370,8 +1370,8 @@ machine test_pe64_arm64_repeat_determinism(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
-    let mutable img1: |pe64_a64|::Pe64Arm64Image;
-    let mutable img2: |pe64_a64|::Pe64Arm64Image;
+    mutable img1: |pe64_a64|::Pe64Arm64Image;
+    mutable img2: |pe64_a64|::Pe64Arm64Image;
     let src_a: [u8; 93] = "machine add100(a: u8) -> u8 requires a <= 100 { a + 100 } machine main() -> u8 { add100(42) }";
     let src_b: [u8; 93] = "machine add100(a: u8) -> u8 requires a <= 100 { a + 100 } machine main() -> u8 { add100(43) }";
     let ok1: bool = compile_two_decl_arm64(@src_a[..], |a64|::ABI_WIN_ARM64, ts, prog, mono, ir, cs, out)
@@ -1401,8 +1401,8 @@ machine test_elf64_x64_repeat_determinism(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
-    let mutable img1: |elf64|::Elf64Image;
-    let mutable img2: |elf64|::Elf64Image;
+    mutable img1: |elf64|::Elf64Image;
+    mutable img2: |elf64|::Elf64Image;
     let src_a: [u8; 93] = "machine add100(a: u8) -> u8 requires a <= 100 { a + 100 } machine main() -> u8 { add100(42) }";
     let src_b: [u8; 93] = "machine add100(a: u8) -> u8 requires a <= 100 { a + 100 } machine main() -> u8 { add100(43) }";
     let ok1: bool = |elf64|::compile_program_to_elf64(@src_a[..], ts, prog, ir, cs, out, @mutable img1);
@@ -1439,22 +1439,22 @@ public machine run_multi_target_repeat_determinism(
 // stack reserve, byte-for-byte streaming vs contiguous equivalence, and fail-closed negatives.
 machine test_pe64_stage3_streaming_and_selfhost_imports() -> bool terminates? {
     // 1. 10 MiB .text layout + 22-import 4-DLL self-host IAT:
-    let mutable spec10: |pe64|::PeLinkSpec;
+    mutable spec10: |pe64|::PeLinkSpec;
     |pe64|::pe_link_spec_init(|pe64|::PE_SUBSYS_CONSOLE, false, false, @mutable spec10);
-    let mutable imap10: [u8; 32];
+    mutable imap10: [u8; 32];
     let pop10: bool = |pe64|::pe_link_populate_runtime_imports(@mutable spec10, |pe64|::PE_IMP_SELFHOST_MASK, @mutable imap10);
     let lay10: |pe64|::Pe64LinkedLayout = |pe64|::compute_pe64_linked_layout(@spec10, 10485760);
-    let mutable hdr10: [u8; 1024];
-    let mutable hv10: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 1024, 0);
+    mutable hdr10: [u8; 1024];
+    mutable hv10: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 1024, 0);
     let h10_ok: bool = pop10 && lay10.ok
         && spec10.dll_count == 4 && spec10.import_count == 22
         && |slab|::img_view_zero_range(@mutable hv10, @mutable hdr10[..], 0, 1024)
         && |pe64|::write_pe64_linked_headers(@spec10, lay10, @mutable hv10, @mutable hdr10[..]);
-    let mutable pref10: [u8; 512];
-    let mutable pv10: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 512, 0);
+    mutable pref10: [u8; 512];
+    mutable pv10: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 512, 0);
     let uc10: u64 = |pe64|::write_pe64_linked_text_prefix(@spec10, lay10, 0, @mutable pv10, @mutable pref10[..]);
-    let mutable id10: [u8; 4096];
-    let mutable iv10: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 4096, 0);
+    mutable id10: [u8; 4096];
+    mutable iv10: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 4096, 0);
     let id10_ok: bool = |pe64|::write_pe64_linked_idata_section(@spec10, lay10, @mutable iv10, @mutable id10[..]);
     // Verify 32 MiB (0x0200_0000 = byte[227]==2) SizeOfStackReserve at header offset 224:
     let stk32_ok: bool = hdr10[224] == 0 && hdr10[225] == 0 && hdr10[226] == 0 && hdr10[227] == 2;
@@ -1470,41 +1470,41 @@ machine test_pe64_stage3_streaming_and_selfhost_imports() -> bool terminates? {
         232, 0, 0, 0, 0,  // call ntdll.NtQueryInformationFile
         184, 0, 0, 195    // mov eax, ...; ret
     ];
-    let mutable ov_c: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, 24, 4, 0);
-    let mutable cb_c: [u8; 24];
-    let mutable fk: [u8; 4];
-    let mutable fp: [u32; 4];
-    let mutable ft: [u32; 4];
+    mutable ov_c: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, 24, 4, 0);
+    mutable cb_c: [u8; 24];
+    mutable fk: [u8; 4];
+    mutable fp: [u32; 4];
+    mutable ft: [u32; 4];
     let app_c: bool = |slab|::out_view_append_slice(@mutable ov_c, @mutable cb_c[..], @code_init[..], 24)
         && |slab|::out_view_push_fixup(@mutable ov_c, @mutable fk[..], @mutable fp[..], @mutable ft[..], |emit|::FIXUP_DLL_IMPORT, 0, |pe64|::PE_IMP_CREATE_THREAD)
         && |slab|::out_view_push_fixup(@mutable ov_c, @mutable fk[..], @mutable fp[..], @mutable ft[..], |emit|::FIXUP_DLL_IMPORT, 5, |pe64|::PE_IMP_WAIT_ON_ADDRESS)
         && |slab|::out_view_push_fixup(@mutable ov_c, @mutable fk[..], @mutable fp[..], @mutable ft[..], |emit|::FIXUP_DLL_IMPORT, 10, |pe64|::PE_IMP_MSVCRT_WRITE)
         && |slab|::out_view_push_fixup(@mutable ov_c, @mutable fk[..], @mutable fp[..], @mutable ft[..], |emit|::FIXUP_DLL_IMPORT, 15, |pe64|::PE_IMP_NT_QUERY_INFO_FILE);
 
-    let mutable img_contig: [u8; 8192];
-    let mutable iv_contig: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 8192, 0);
+    mutable img_contig: [u8; 8192];
+    mutable iv_contig: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 8192, 0);
     let lay_c: |pe64|::Pe64LinkedLayout = |pe64|::emit_pe64_linked_from_view(
         @ov_c, @cb_c[..], 0, |pe64|::PE_IMP_SELFHOST_MASK, @fk[..], @fp[..], @ft[..], @mutable iv_contig, @mutable img_contig[..]
     );
 
     // Streaming assembly into separate buffers (headers + prefix + in-place patched code + idata):
-    let mutable ov_s: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, 24, 4, 0);
-    let mutable cb_s: [u8; 24];
+    mutable ov_s: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, 24, 4, 0);
+    mutable cb_s: [u8; 24];
     let app_s: bool = |slab|::out_view_append_slice(@mutable ov_s, @mutable cb_s[..], @code_init[..], 24);
     ov_s.fixup_count = 4;
     let lay_s: |pe64|::Pe64LinkedLayout = |pe64|::compute_pe64_linked_layout(@spec10, 24);
     let p_s: bool = app_s && lay_s.ok
         && |pe64|::patch_output_view_dll_fixups(lay_s, @imap10, @mutable ov_s, @mutable cb_s[..], @fk[..], @fp[..], @ft[..]);
-    let mutable hdr_s: [u8; 1024];
-    let mutable hv_s: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 1024, 0);
+    mutable hdr_s: [u8; 1024];
+    mutable hv_s: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 1024, 0);
     let hs_ok: bool = p_s
         && |slab|::img_view_zero_range(@mutable hv_s, @mutable hdr_s[..], 0, 1024)
         && |pe64|::write_pe64_linked_headers(@spec10, lay_s, @mutable hv_s, @mutable hdr_s[..]);
-    let mutable pref_s: [u8; 512];
-    let mutable pv_s: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 512, 0);
+    mutable pref_s: [u8; 512];
+    mutable pv_s: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 512, 0);
     let uc_s: u64 = |pe64|::write_pe64_linked_text_prefix(@spec10, lay_s, 0, @mutable pv_s, @mutable pref_s[..]);
-    let mutable id_s: [u8; 4096];
-    let mutable iv_s: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 4096, 0);
+    mutable id_s: [u8; 4096];
+    mutable iv_s: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 4096, 0);
     let ids_ok: bool = |pe64|::write_pe64_linked_idata_section(@spec10, lay_s, @mutable iv_s, @mutable id_s[..]);
 
     let ucf: u64 = lay_c.user_code_file as u64;
@@ -1542,8 +1542,8 @@ machine test_macos_x86_64_and_6target_streaming(
         && |lower|::lower_machine(@src[..], prog, 1, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
         && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_SYSV64, out);
-    let mutable m1: |macho64|::MachO64Arm64Image;
-    let mutable m2: |macho64|::MachO64Arm64Image;
+    mutable m1: |macho64|::MachO64Arm64Image;
+    mutable m2: |macho64|::MachO64Arm64Image;
     let ok_m1: bool = compiled && |macho64|::emit_macho64_x86_64(out, 1, @mutable m1);
     let ok_m2: bool = ok_m1 && |macho64|::emit_macho64_x86_64(out, 1, @mutable m2);
     // Verify Mach-O magic 0xFEEDFACF, CPU_TYPE_X86_64 (0x01000007 -> 07 00 00 01), CPU_SUBTYPE_X86_64_ALL (3),
@@ -1561,32 +1561,32 @@ machine test_macos_x86_64_and_6target_streaming(
     let macho_neg_ok: bool = !|macho64|::emit_macho64_x86_64(out, 0, @mutable m2) && !m2.ok && m2.len == 0;
 
     // 3. 10 MiB streaming ImageView headers for ELF64 x86-64, ELF64 ARM64, PE64 ARM64, Mach-O ARM64, Mach-O x86-64:
-    let mutable eh: [u8; 256];
-    let mutable ev1: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 256, 0);
+    mutable eh: [u8; 256];
+    mutable ev1: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 256, 0);
     let elf_x64_ok: bool = |elf64|::write_elf64_stream_header(10485760, 0, @mutable ev1, @mutable eh[..]) == 134
         && eh[0] == 127 && eh[1] == 69 && eh[18] == 62;
-    let mutable ev2: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 256, 0);
+    mutable ev2: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 256, 0);
     let elf_a64_ok: bool = |elf64_a64|::write_elf64_arm64_stream_header(10485760, 0, @mutable ev2, @mutable eh[..]) == 136
         && eh[0] == 127 && eh[1] == 69 && eh[18] == 183;
 
-    let mutable pe_a64_spec: |pe64|::PeLinkSpec;
+    mutable pe_a64_spec: |pe64|::PeLinkSpec;
     |pe64|::pe_link_spec_init(|pe64|::PE_SUBSYS_CONSOLE, false, true, @mutable pe_a64_spec);
-    let mutable pe_a64_map: [u8; 32];
+    mutable pe_a64_map: [u8; 32];
     let pe_a64_pop: bool = |pe64|::pe_link_populate_runtime_imports(@mutable pe_a64_spec, 0, @mutable pe_a64_map);
     let pe_a64_lay: |pe64|::Pe64LinkedLayout = |pe64|::compute_pe64_linked_layout(@pe_a64_spec, 10485760);
-    let mutable pe_pref: [u8; 512];
-    let mutable pe_pv: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 512, 0);
+    mutable pe_pref: [u8; 512];
+    mutable pe_pv: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 512, 0);
     let pe_a64_uc: u64 = |pe64_a64|::write_pe64_arm64_linked_text_prefix(@pe_a64_spec, pe_a64_lay, 0, @mutable pe_pv, @mutable pe_pref[..]);
     let pe_a64_ok: bool = pe_a64_pop && pe_a64_lay.ok && pe_a64_uc >= 24 && pe_pv.ok;
 
     let ml_a64: |macho64|::MachO64StreamLayout = |macho64|::compute_macho64_stream_layout(10485760, false);
     let ml_x64: |macho64|::MachO64StreamLayout = |macho64|::compute_macho64_stream_layout(10485760, true);
-    let mutable mh: [u8; 4096];
-    let mutable mv: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 4096, 0);
-    let mutable mp: [u8; 16];
-    let mutable mpv: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 16, 0);
-    let mutable ms: [u8; 120];
-    let mutable msv: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 120, 0);
+    mutable mh: [u8; 4096];
+    mutable mv: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 4096, 0);
+    mutable mp: [u8; 16];
+    mutable mpv: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 16, 0);
+    mutable ms: [u8; 120];
+    mutable msv: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 120, 0);
     let macho_stream_ok: bool = ml_a64.ok && ml_x64.ok
         && |macho64|::write_macho64_stream_header(ml_x64, @mutable mv, @mutable mh[..]) == 4096
         && mh[4] == 7 && mh[7] == 1
@@ -1596,12 +1596,12 @@ machine test_macos_x86_64_and_6target_streaming(
         && ms[0] == 250 && ms[1] == 222 && ms[2] == 12 && ms[3] == 192;
 
     // 4. AArch64 streaming call-fixup patching (`patch_output_view_arm64_call_fixups`) + negative twin:
-    let mutable ov_a: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, 16, 2, 0);
+    mutable ov_a: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, 16, 2, 0);
     let a64_code_init: [u8; 12] = [0, 0, 0, 148, 192, 3, 95, 214, 192, 3, 95, 214]; // bl 0; ret; ret
-    let mutable cb_a: [u8; 12];
-    let mutable fk_a: [u8; 2];
-    let mutable fp_a: [u32; 2];
-    let mutable ft_a: [u32; 2];
+    mutable cb_a: [u8; 12];
+    mutable fk_a: [u8; 2];
+    mutable fp_a: [u32; 2];
+    mutable ft_a: [u32; 2];
     let doff_a: [u64; 3] = [0, 0, 8];
     let dem_a: [u8; 3] = [0, 1, 1];
     let a64_fix_ok: bool = |slab|::out_view_append_slice(@mutable ov_a, @mutable cb_a[..], @a64_code_init[..], 12)

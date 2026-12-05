@@ -23,7 +23,7 @@ reaches |authority|::FilesystemMetadataQuery blocks? {
     transition (file as - |metadata_io|::WindowsDiskFileOrAbsent) != 0 { true -> blocks? query(file), false -> failed() }
     machine query(file: i64 in |metadata_io|::WindowsDiskFileOrAbsent) -> WindowsRemovalAttributes
     requires (file as - |metadata_io|::WindowsDiskFileOrAbsent) != 0 blocks? {
-        let mutable information: |metadata_io|::WindowsNativeFileAttributeTagInfo;
+        mutable information: |metadata_io|::WindowsNativeFileAttributeTagInfo;
         let succeeded: i32 = blocks? |metadata_io|::WindowsFilesystemMetadataIo::attribute_tag(file, 9, @mutable information, 8);
         transition succeeded != 0 {
             true -> (WindowsRemovalAttributes::Value { attributes: information.attributes }),

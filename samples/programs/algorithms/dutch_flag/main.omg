@@ -52,7 +52,7 @@ requires
 
 data Main { }
 machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let mutable context: Partition;
+    mutable context: Partition;
     blocks? sort(@mutable context);
 }
 
@@ -198,13 +198,13 @@ machine sort(context: @mutable Partition) terminates? blocks? reaches |process_e
     }
     machine report(code: i32) terminates? blocks? {
         |console|::Console::write_line("[press Enter to close]");
-        let mutable pause: [u8; 256];
+        mutable pause: [u8; 256];
         _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(code);
     }
     machine report_bad(code: i32) terminates? blocks? {
         |console|::Console::write_line("[press Enter to close]");
-        let mutable pause: [u8; 256];
+        mutable pause: [u8; 256];
         _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(code);
     }
@@ -212,6 +212,6 @@ machine sort(context: @mutable Partition) terminates? blocks? reaches |process_e
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

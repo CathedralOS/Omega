@@ -1779,7 +1779,6 @@ data OmegaParser {
     deferred_body: OmegaRelativeSpan;
     machine_is_boundary: i32;
     machine_parameter_is_const: i32;
-    machine_parameter_is_leading_mutable: i32;
     machine_parameter_is_mutable: i32;
     machine_parameter_has_binding_reference: i32;
     machine_parameter_binding_access: OmegaReferenceAccess;

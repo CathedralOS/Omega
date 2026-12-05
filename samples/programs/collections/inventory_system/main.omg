@@ -167,7 +167,7 @@ machine compute_total(inventory: @Inventory) -> i32 in |numeric_policy|::Saturat
 
 machine main(context: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("inventory_system: populating a 5-item table, then searching and totaling it");
-    let mutable inventory: Inventory;
+    mutable inventory: Inventory;
     set_item(@mutable inventory, 0i32 as + |numeric_policy|::Saturating, 1i32 as + |numeric_policy|::Saturating, 3i32 as + |numeric_policy|::Saturating, 10i32 as + |numeric_policy|::Saturating);
     set_item(@mutable inventory, 1i32 as + |numeric_policy|::Saturating, 2i32 as + |numeric_policy|::Saturating, 5i32 as + |numeric_policy|::Saturating, 6i32 as + |numeric_policy|::Saturating);
     set_item(@mutable inventory, 2i32 as + |numeric_policy|::Saturating, 3i32 as + |numeric_policy|::Saturating, 2i32 as + |numeric_policy|::Saturating, 5i32 as + |numeric_policy|::Saturating);
@@ -185,7 +185,7 @@ machine main(context: @mutable Main) terminates? blocks? reaches |process_exit|:
     machine bad_price(context: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: search returned the wrong price for id 5 (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
-        let mutable pause: [u8; 256];
+        mutable pause: [u8; 256];
         _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(71);
     }
@@ -201,7 +201,7 @@ machine main(context: @mutable Main) terminates? blocks? reaches |process_exit|:
     machine bad_total(context: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: wrong inventory total value (exit 72)");
         |console|::Console::write_line("[press Enter to close]");
-        let mutable pause: [u8; 256];
+        mutable pause: [u8; 256];
         _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(72);
     }
@@ -209,7 +209,7 @@ machine main(context: @mutable Main) terminates? blocks? reaches |process_exit|:
     machine good(context: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("PASS: golden item price 70, total value 147 (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
-        let mutable pause: [u8; 256];
+        mutable pause: [u8; 256];
         _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(70);
     }
@@ -217,6 +217,6 @@ machine main(context: @mutable Main) terminates? blocks? reaches |process_exit|:
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

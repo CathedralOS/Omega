@@ -13,7 +13,7 @@ requires items.length == 4
     a[0] == 11 && b[1] == 41
 }
 machine main() crashes? Trap {
-    let mutable entries: [i32; 4] = [10, 20, 30, 40];
+    mutable entries: [i32; 4] = [10, 20, 30, 40];
     let written: bool = exercise(@mutable entries[..]);
     transition written && entries[0] == 11 && entries[1] == 20
         && entries[2] == 30 && entries[3] == 41 { true -> done(), false -> wrong() }

@@ -11,7 +11,7 @@ data Packet {
     after: u8;
 }
 machine main() crashes? Trap {
-    let mutable packet: Packet = Packet {
+    mutable packet: Packet = Packet {
         before: 11,
         line: "ABCDEFGHIJKLMNOPQRSTUVWXYZ!?" as +Utf8,
         index: 13 as + |numeric_policy|::Wrapping,

@@ -15,7 +15,7 @@ machine route(bytes:@[u8], index:i32)->u8 {
 }
 
 machine main()->u8 {
-    let mutable buffer:Buffer;
+    mutable buffer:Buffer;
     buffer.bytes[0]=7; buffer.bytes[1]=42; buffer.bytes[2]=1;
     route(@buffer.bytes[..],1)
 }

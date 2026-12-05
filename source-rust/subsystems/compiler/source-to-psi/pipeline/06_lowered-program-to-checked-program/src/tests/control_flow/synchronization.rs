@@ -80,7 +80,7 @@ fn private_wait(initial: u32) -> String {
     format!(
         "{AWAIT_CHANGE}
         machine build_entry() terminates? {{
-            let mutable signal: Signal;
+            mutable signal: Signal;
             signal.word.store({initial}, Publish);
             await_change(@signal);
         }}"
@@ -116,7 +116,7 @@ fn wait_after_release(released_field: &str) -> String {
         data Pair {{ first: Signal; second: Signal; }}
         machine release(signal: @Signal) terminates? {{ signal.word.store(0, Publish); }}
         machine build_entry() terminates? {{
-            let mutable pair: Pair;
+            mutable pair: Pair;
             pair.first.word.store(1, Publish);
             release(@pair.{released_field});
             await_change(@pair.first);
@@ -148,8 +148,8 @@ fn a_retry_on_a_different_cell_can_make_progress() {
             machine done() {}
         }
         machine build_entry() terminates? {
-            let mutable held: Signal;
-            let mutable ready: Signal;
+            mutable held: Signal;
+            mutable ready: Signal;
             held.word.store(1, Publish);
             wait(@held, @ready);
         }
@@ -170,7 +170,7 @@ fn a_retry_that_changes_its_own_condition_returns_to_its_caller() {
             machine done() {{}}
         }}
         machine build_entry() terminates? {{
-            let mutable signal: Signal;
+            mutable signal: Signal;
             set(@signal);
             await_change(@signal);
         }}"
@@ -187,7 +187,7 @@ fn input_wait(requirement: &str, stored: &str) -> String {
         "{AWAIT_CHANGE}
         machine forward(value: u32) -> u32 terminates? {{ value }}
         machine build_entry(input: u32) terminates? {requirement} {{
-            let mutable signal: Signal;
+            mutable signal: Signal;
             signal.word.store({stored}, Publish);
             await_change(@signal);
         }}"
@@ -340,7 +340,7 @@ fn wait_after_choice(on_true: u32, on_false: u32, condition: &str) -> String {
             machine right(signal: @Signal) terminates? {{ signal.word.store({on_false}, Publish); }}
         }}
         machine build_entry(input: u32) terminates? {{
-            let mutable signal: Signal;
+            mutable signal: Signal;
             choose(@signal, {condition});
             await_change(@signal);
         }}"
@@ -412,7 +412,7 @@ fn wait_after_cases(early: u32, late: u32) -> String {
     format!(
         "{AWAIT_CHANGE} {CASE_CHOICE}
          machine build_entry(input: u32) terminates? {{
-             let mutable signal: Signal;
+             mutable signal: Signal;
              let chosen: Choice = match input == 0 {{
                  true -> (Choice::Early {{ word: {early} }}),
                  _ -> (Choice::Late {{ word: {late} }})
@@ -437,7 +437,7 @@ fn an_unknown_sum_visits_every_declared_case_before_the_later_wait() {
     let source = format!(
         "{AWAIT_CHANGE} {CASE_CHOICE}
          machine build_entry(choice: Choice) terminates? {{
-             let mutable signal: Signal;
+             mutable signal: Signal;
              apply(@signal, choice);
              await_change(@signal);
          }}"
@@ -451,7 +451,7 @@ fn a_zero_initialized_sum_selects_only_its_first_case_and_zeroed_payload() {
     let source = format!(
         "{AWAIT_CHANGE} {CASE_CHOICE}
          machine build_entry() terminates? {{
-             let mutable signal: Signal;
+             mutable signal: Signal;
              let chosen: Choice;
              apply(@signal, chosen);
              await_change(@signal);
@@ -474,7 +474,7 @@ fn wait_after_unresolved_provider(
         "{AWAIT_CHANGE}
         boundary trait Gate {{ machine receive({parameter}) reaches none {termination}; }}
         machine build_entry() reaches Gate terminates? {{
-            let mutable signal: Signal;
+            mutable signal: Signal;
             signal.word.store({value}, Publish);
             Gate::receive({argument});
             await_change(@signal);
@@ -569,7 +569,7 @@ fn a_shared_borrow_of_private_storage_retains_its_known_initial_state() {
     let source = format!(
         "{AWAIT_CHANGE}
         machine supplied(signal: @Signal) terminates? {{ await_change(signal); }}
-        machine build_entry() terminates? {{ let mutable signal: Signal; supplied(@signal); }}"
+        machine build_entry() terminates? {{ mutable signal: Signal; supplied(@signal); }}"
     );
     execute_unit(&source);
 }

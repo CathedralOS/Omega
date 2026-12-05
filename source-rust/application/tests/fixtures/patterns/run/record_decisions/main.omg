@@ -43,13 +43,13 @@ machine main() crashes? Trap {
     let one: Header = Header { ok: 0u8, version: 7u8 };
     let two: Header = Header { ok: 2u8, version: 3u8 };
     let three: Header = Header { ok: 2u8, version: 4u8 };
-    let mutable flag: bool = true;
+    mutable flag: bool = true;
     let saved: u8 = match take(@mutable flag) {
         Header { ok: 1u8, .. } -> 13u8,
         Header { ok: 0u8, version } -> version,
         _ -> 17u8,
     };
-    let mutable guard_flag: bool = true;
+    mutable guard_flag: bool = true;
     let skipped: u8 = guarded(@two, @mutable guard_flag);
     let untouched: bool = guard_flag;
     let accepted: u8 = guarded(@one, @mutable guard_flag);

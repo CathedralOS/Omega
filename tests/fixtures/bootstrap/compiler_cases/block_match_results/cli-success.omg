@@ -7,7 +7,7 @@ data Log {value:u8;}
             }}
         }
         machine main()->u8 {
-            let mutable log:Log;
+            mutable log:Log;
             let okay:bool=check(@mutable log,true);
             match (okay && log.value==0) || (!okay && log.value==41) {true->42,_->7}
         }

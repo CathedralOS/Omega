@@ -53,7 +53,7 @@ machine significant(number:@Digits,offset:u32 in |numeric_policy|::Saturating) -
 }
 // -1 means stable below one,0 exactly one,+1 unstable above one.
 public machine classify(input:@|input|::Input) -> i32 in |numeric_policy|::Wrapping terminates? {
- let mutable speed:Digits; let mutable duration:Digits; let mutable spacing:Digits; let mutable product:Digits;
+ mutable speed:Digits; mutable duration:Digits; mutable spacing:Digits; mutable product:Digits;
  digits(input.coefficients[2],@mutable speed);
  digits(input.coefficients[4],@mutable duration);
  digits(input.coefficients[3],@mutable spacing);
@@ -66,7 +66,7 @@ public machine classify(input:@|input|::Input) -> i32 in |numeric_policy|::Wrapp
 // their digits first. A36-digit product can need a37th spacing digit here.
 // Only the positive difference and denominator are converted to f64.
 public machine complement(input:@|input|::Input,rounded_fraction:f64) -> f64 terminates? {
- let mutable speed:Digits; let mutable duration:Digits; let mutable spacing:Digits; let mutable product:Digits;
+ mutable speed:Digits; mutable duration:Digits; mutable spacing:Digits; mutable product:Digits;
  digits(input.coefficients[2],@mutable speed);
  digits(input.coefficients[4],@mutable duration);
  digits(input.coefficients[3],@mutable spacing);
@@ -125,7 +125,7 @@ machine subtract(product:@Digits,product_shift:i32 in |numeric_policy|::Wrapping
 }
 // Compare exact nonnegative decimals, including distinct spellings and zero.
 public machine compare_decimal(left:u64 in |numeric_policy|::Wrapping,left_power:i32 in |numeric_policy|::Wrapping,right:u64 in |numeric_policy|::Wrapping,right_power:i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping terminates? {
- let mutable first:Digits; let mutable second:Digits;
+ mutable first:Digits; mutable second:Digits;
  digits(left,@mutable first); digits(right,@mutable second);
  compare_digits(@first,left_power,@second,right_power)
 }

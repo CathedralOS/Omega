@@ -591,7 +591,7 @@ machine run_forwarded<'storage>(backing: @'storage mutable [u8]) -> u32 blocks? 
 }
 
 machine main() blocks? crashes? Trap crashes? Abort terminates? {
-    let mutable stack: [u8; 65536];
+    mutable stack: [u8; 65536];
     let outcome: u32 = blocks? run_forwarded(@mutable stack[..]);
     transition outcome == 18u32 { true -> done(), false -> bad() }
     machine done() {}
@@ -711,7 +711,7 @@ machine non_parking_mid(seed: u32, scratch: [u8; 256]) -> u32 reaches none {
     non_parking_leaf(seed +% 3u32, scratch)
 }
 machine deep_non_parking(seed: u32) -> u32 reaches none {
-    let mutable scratch: [u8; 256];
+    mutable scratch: [u8; 256];
     scratch[0] = 12u8;
     non_parking_mid(seed +% 3u32, scratch)
 }
@@ -742,7 +742,7 @@ blocks? crashes? Trap crashes? Abort terminates? {
 machine dual_worker(seed: u32) -> u32
 blocks? crashes? Trap crashes? Abort terminates? {
     let computed: u32 = deep_non_parking(seed);
-    let mutable child_stack: [u8; 64];
+    mutable child_stack: [u8; 64];
     blocks? run_fixed_child(computed, @mutable child_stack[..])
 }
 
@@ -808,10 +808,10 @@ reaches none crashes? Trap {
 }
 
 machine main() blocks? crashes? Trap crashes? Abort terminates? {
-    let mutable large_fixed: [u8; 4096];
-    let mutable small_retained: [u8; 200];
-    let mutable tiny_exec: [u8; 64];
-    let mutable shared_exec: [u8; 4096];
+    mutable large_fixed: [u8; 4096];
+    mutable small_retained: [u8; 200];
+    mutable tiny_exec: [u8; 64];
+    mutable shared_exec: [u8; 4096];
 
     let fixed_rejected_small: bool = check_fixed_rejects_small_retained(@mutable small_retained[..]);
     let fixed_result: u32 = blocks? step_dual_fixed(@mutable large_fixed[..]);
@@ -885,10 +885,10 @@ machine helper_compute(x: u32, scratch: [u8; 256]) -> u32 reaches none {
 
 machine lend_local_split<'slot>(work: LeaseWork<'slot>) -> u32
 reaches none suspends? {
-    let mutable scratch: [u8; 256];
+    mutable scratch: [u8; 256];
     scratch[0] = 1u8;
     let init: u32 = helper_compute(10u32, scratch);
-    let mutable local: Packet = Packet { a: init, b: 25u32 };
+    mutable local: Packet = Packet { a: init, b: 25u32 };
     let first: |generator|::Decision =
         suspends? |activation|::park_shared::<Packet, |generator|::Decision>(move work.shared_req, @local);
     let second: |generator|::Decision =
@@ -986,7 +986,7 @@ machine drive<'back, 'exec, 'slot>(
 
     let parked2: Parked<'back, 'slot> = blocks? step_until_park(move ready2, exec);
     exec[0] = 88u8;
-    let mutable mut_lease: MutLease<'back, 'slot> = open_mut(move parked2, move mut_pair.permit);
+    mutable mut_lease: MutLease<'back, 'slot> = open_mut(move parked2, move mut_pair.permit);
     let view_mut: @mutable Packet = |activation|::lease_get_mutable::<LeaseWork<'slot>, u32, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Split>(@mutable mut_lease);
     view_mut.a = 30u32;
     view_mut.b = 43u32;
@@ -996,10 +996,10 @@ machine drive<'back, 'exec, 'slot>(
 }
 
 machine main() blocks? crashes? Trap crashes? Abort terminates? {
-    let mutable shared_slot: |reply|::ReplySlot = |reply|::ReplySlot { anchor: 0u8 };
-    let mutable mut_slot: |reply|::ReplySlot = |reply|::ReplySlot { anchor: 0u8 };
-    let mutable retained: [u8; 512];
-    let mutable exec: [u8; 4096];
+    mutable shared_slot: |reply|::ReplySlot = |reply|::ReplySlot { anchor: 0u8 };
+    mutable mut_slot: |reply|::ReplySlot = |reply|::ReplySlot { anchor: 0u8 };
+    mutable retained: [u8; 512];
+    mutable exec: [u8; 4096];
     let total: u32 = blocks? drive(@mutable shared_slot, @mutable mut_slot, @mutable retained[..], @mutable exec[..]);
     expect(total == 73u32);
 }
@@ -1129,9 +1129,9 @@ machine best<T, const Order: Ranked<T>>(left: T, right: T) -> T reaches none {
 }
 
 machine main() crashes? Trap {
-    let mutable a: u64 = 9u64;
-    let mutable b: u64 = 11u64;
-    let mutable c: u64 = 13u64;
+    mutable a: u64 = 9u64;
+    mutable b: u64 = 11u64;
+    mutable c: u64 = 13u64;
     run_a::<clear_a>(@mutable a);
     run_b::<clear_b>(@mutable b);
     visit_one::<u64, (clear satisfies ElementStep<u64>::apply)>(@mutable c);
@@ -1185,7 +1185,7 @@ machine non_parking_leaf(seed: u32, scratch: [u8; 256]) -> u32 reaches none {
 }
 
 machine helper_compute(x: u32) -> u32 reaches none {
-    let mutable scratch: [u8; 256];
+    mutable scratch: [u8; 256];
     scratch[0] = 1u8;
     non_parking_leaf(x, scratch)
 }
@@ -1217,12 +1217,12 @@ blocks? crashes? Trap crashes? Abort terminates? {
 machine lend_local_split<'slot>(work: LeaseWork<'slot>) -> u32
 reaches none blocks? suspends? crashes? Trap crashes? Abort terminates? {
     let init: u32 = helper_compute(10u32);
-    let mutable local: Packet = Packet { a: init, b: 25u32 };
+    mutable local: Packet = Packet { a: init, b: 25u32 };
     let first: |generator|::Decision =
         suspends? |activation|::park_shared::<Packet, |generator|::Decision>(move work.shared_req, @local);
     let second: |generator|::Decision =
         suspends? |activation|::park_mutable::<Packet, |generator|::Decision>(move work.mut_req, @mutable local);
-    let mutable child_stack: [u8; 16384];
+    mutable child_stack: [u8; 16384];
     let nested: u32 = blocks? run_fixed_child(local.a +% local.b, @mutable child_stack[..]);
     match first {
         |generator|::Decision::Continue -> match second {
@@ -1329,7 +1329,7 @@ machine drive<'back, 'exec, 'slot>(
 
     let parked2: Parked<'back, 'slot> = blocks? step_until_park(move ready2, exec);
     exec[0] = 88u8;
-    let mutable mut_lease: MutLease<'back, 'slot> = open_mut(move parked2, move mut_pair.permit);
+    mutable mut_lease: MutLease<'back, 'slot> = open_mut(move parked2, move mut_pair.permit);
     let view_mut: @mutable Packet = |activation|::lease_get_mutable::<LeaseWork<'slot>, u32, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Split>(@mutable mut_lease);
     view_mut.a = 30u32;
     view_mut.b = 43u32;
@@ -1409,7 +1409,7 @@ machine drive_fixed<'back, 'slot>(
     let ready2: ReadyFixed<'back, 'slot> = |activation|::resume_lease::<LeaseWork<'slot>, u32, |reply|::SharedLease, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Fixed>(move shared_lease, |generator|::Decision::Continue);
 
     let parked2: ParkedFixed<'back, 'slot> = blocks? step_fixed_until_park(move ready2);
-    let mutable mut_lease: MutLeaseFixed<'back, 'slot> = open_mut_fixed(move parked2, move mut_pair.permit);
+    mutable mut_lease: MutLeaseFixed<'back, 'slot> = open_mut_fixed(move parked2, move mut_pair.permit);
     let view_mut: @mutable Packet = |activation|::lease_get_mutable::<LeaseWork<'slot>, u32, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Fixed>(@mutable mut_lease);
     view_mut.a = 30u32;
     view_mut.b = 43u32;
@@ -1419,14 +1419,14 @@ machine drive_fixed<'back, 'slot>(
 }
 
 public machine main() blocks? crashes? Trap crashes? Abort terminates? {
-    let mutable shared_slot: |reply|::ReplySlot = |reply|::ReplySlot { anchor: 0u8 };
-    let mutable mut_slot: |reply|::ReplySlot = |reply|::ReplySlot { anchor: 0u8 };
-    let mutable fixed_shared_slot: |reply|::ReplySlot = |reply|::ReplySlot { anchor: 0u8 };
-    let mutable fixed_mut_slot: |reply|::ReplySlot = |reply|::ReplySlot { anchor: 0u8 };
-    let mutable retained: [u8; 65536];
-    let mutable fixed_stack: [u8; 65536];
-    let mutable tiny_exec: [u8; 16];
-    let mutable exec: [u8; 16384];
+    mutable shared_slot: |reply|::ReplySlot = |reply|::ReplySlot { anchor: 0u8 };
+    mutable mut_slot: |reply|::ReplySlot = |reply|::ReplySlot { anchor: 0u8 };
+    mutable fixed_shared_slot: |reply|::ReplySlot = |reply|::ReplySlot { anchor: 0u8 };
+    mutable fixed_mut_slot: |reply|::ReplySlot = |reply|::ReplySlot { anchor: 0u8 };
+    mutable retained: [u8; 65536];
+    mutable fixed_stack: [u8; 65536];
+    mutable tiny_exec: [u8; 16];
+    mutable exec: [u8; 16384];
     let split_total: u32 = blocks? drive(@mutable shared_slot, @mutable mut_slot, @mutable retained[..], @mutable tiny_exec[..], @mutable exec[..]);
     let fixed_total: u32 = blocks? drive_fixed(@mutable fixed_shared_slot, @mutable fixed_mut_slot, @mutable fixed_stack[..]);
     expect(split_total == 78u32 && fixed_total == 78u32);

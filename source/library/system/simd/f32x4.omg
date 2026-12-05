@@ -9,19 +9,19 @@ public machine store(destination: @mutable [f32; 4], value: @|simd|::Lanes<f32, 
 }
 
 public machine add(left: @|simd|::Lanes<f32, 4>, right: @|simd|::Lanes<f32, 4>) -> |simd|::Lanes<f32, 4> {
-    let mutable values: [f32; 4];
+    mutable values: [f32; 4];
     asm { vaddps values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
 
 public machine sub(left: @|simd|::Lanes<f32, 4>, right: @|simd|::Lanes<f32, 4>) -> |simd|::Lanes<f32, 4> {
-    let mutable values: [f32; 4];
+    mutable values: [f32; 4];
     asm { vsubps values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
 
 public machine mul(left: @|simd|::Lanes<f32, 4>, right: @|simd|::Lanes<f32, 4>) -> |simd|::Lanes<f32, 4> {
-    let mutable values: [f32; 4];
+    mutable values: [f32; 4];
     asm { vmulps values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
@@ -31,7 +31,7 @@ public machine fma(
     b: @|simd|::Lanes<f32, 4>,
     c: @|simd|::Lanes<f32, 4>
 ) -> |simd|::Lanes<f32, 4> {
-    let mutable values: [f32; 4];
+    mutable values: [f32; 4];
     asm { vfmaddps values, a.values, b.values, c.values }
     |simd|::Lanes { values: values }
 }

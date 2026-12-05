@@ -246,7 +246,7 @@ public machine verify_pe64_image(img: @[u8], img_len: u64) -> ObjVerifyResult te
 
     machine scan_secs(img: @[u8], lim: u64, mach: u16, nsec: u16, entry_rva: u64, sz_img: u64, sz_hdr: u64, sec_base: u64) -> ObjVerifyResult
     requires lim >= 512, lim <= OV_MAX_IMG, nsec <= 16, sec_base <= lim terminates? {
-        let mutable rt: RangeTable;
+        mutable rt: RangeTable;
         walk_sec(img, lim, mach, nsec, entry_rva, sz_img, sz_hdr, sec_base, 0, false, 0, 0, 0, @mutable rt)
     }
 
@@ -356,7 +356,7 @@ public machine verify_elf64_image(img: @[u8], img_len: u64) -> ObjVerifyResult t
 
     machine scan_phdrs(img: @[u8], lim: u64, etype: u16, emach: u16, e_entry: u64, phoff: u64, phent: u64, phnum: u16) -> ObjVerifyResult
     requires lim >= 64, lim <= OV_MAX_IMG, phoff <= lim, phent >= 56, phent <= 256, phnum <= 16 terminates? {
-        let mutable rt: RangeTable;
+        mutable rt: RangeTable;
         walk_ph(img, lim, etype, emach, e_entry, phoff, phent, phnum, 0, false, false, 0, 0, 0, @mutable rt)
     }
 
@@ -459,7 +459,7 @@ public machine verify_macho64_image(img: @[u8], img_len: u64) -> ObjVerifyResult
 
     machine scan_cmds(img: @[u8], lim: u64, cputype: u32, ftype: u32, ncmds: u64, cmd_end: u64) -> ObjVerifyResult
     requires lim >= 32, lim <= OV_MAX_IMG, ncmds <= 32, cmd_end <= lim terminates? {
-        let mutable rt: RangeTable;
+        mutable rt: RangeTable;
         walk_cmd(img, lim, cputype, ftype, ncmds, cmd_end, 0, 32, false, 0, false, false, 0, 0, @mutable rt)
     }
 
@@ -797,10 +797,10 @@ public machine run_backend_validators_full(
         corresp_tbl: @|vcorr|::CorrespTable,
         mask: u64
     ) -> BackendValidateReport terminates? {
-        let mutable passed: u64 = 0;
-        let mutable failed: u64 = 0;
-        let mutable inapp: u64 = 0;
-        let mutable first_err: u8 = |chk|::CHK_OK;
+        mutable passed: u64 = 0;
+        mutable failed: u64 = 0;
+        mutable inapp: u64 = 0;
+        mutable first_err: u8 = |chk|::CHK_OK;
 
         let obj_req: u64 = mask & (VAL_PUBLISHED_OBJECT | VAL_STAGE_ROSTER_ALL);
         match obj_req != 0 {

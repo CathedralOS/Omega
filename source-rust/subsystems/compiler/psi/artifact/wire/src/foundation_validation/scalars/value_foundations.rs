@@ -213,7 +213,9 @@ pub(crate) fn validate_packed_float(
                 StructuralAccess::SharedBorrow,
             )
         {
-            return malformed("packed float operands must borrow readable arrays of the expected shape");
+            return malformed(
+                "packed float operands must borrow readable arrays of the expected shape",
+            );
         }
     }
     Ok(())
@@ -231,8 +233,23 @@ pub(crate) fn validate_establish_scalar_array(
     let Some(result) = operation.result.structural() else {
         return malformed("scalar array establishment has no structural result");
     };
+    if !result.projected_qualifications.is_empty() {
+        let projection = terminal_semantics::scalar_qualifications::scalar_array_leaf_projection(
+            module,
+            result.structural_type,
+        );
+        if elements.is_empty()
+            || !projection.is_some_and(|(_, path)| {
+                result
+                    .projected_qualifications
+                    .iter()
+                    .all(|row| row.path == path)
+            })
+        {
+            return malformed("scalar array membership must select every primitive leaf");
+        }
+    }
     if result.multiplicity != StructuralMultiplicity::Unrestricted
-        || !result.projected_qualifications.is_empty()
         || !result.claims.is_empty()
         || !result.qualification_establishments.is_empty()
         || !scalar_array_qualifications_hold(

@@ -20,7 +20,7 @@ machine main(main: @mutable Main) blocks? terminates? reaches |process_exit|::Pr
         _ -> invalid(main)
     }
     machine input(main: @mutable Main, count: u64) terminates? {
-        let mutable model: |model|::Chronology;
+        mutable model: |model|::Chronology;
         let valid: bool = |input|::parse(@main.bytes, count, @mutable model);
         transition valid {
             true -> solve(main, @mutable model),
@@ -28,7 +28,7 @@ machine main(main: @mutable Main) blocks? terminates? reaches |process_exit|::Pr
         }
     }
     machine solve(main: @mutable Main, model: @mutable |model|::Chronology) terminates? {
-        let mutable result: |model|::Reconciliation;
+        mutable result: |model|::Reconciliation;
         |solver|::reconcile(model, @mutable result);
         transition result.count > 0 {
             true -> feasible(main, @result),
@@ -105,6 +105,6 @@ machine number(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) te
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

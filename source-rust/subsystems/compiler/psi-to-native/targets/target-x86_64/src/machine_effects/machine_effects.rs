@@ -509,10 +509,26 @@ fn encoded_effects(
             effects.implicit_unit_clobbers = units_of(&["xmm0", "xmm1"]);
             effects
         }
-        Semantic::PackedClmulXorU64x2Reg
-        | Semantic::PackedFmaF32x4Reg
-        | Semantic::PackedMulAddI32x4Reg
-        | Semantic::PackedBitSelectI16x8Reg => plain(vec![0, 1, 2], vec![3]),
+        Semantic::PackedConcatU8x8Reg => plain(vec![0, 1], vec![2]),
+        Semantic::PackedShuffleGeneralI16x8Reg => {
+            let mut effects = plain(vec![0, 1], vec![2]);
+            effects.implicit_unit_clobbers = units("rax");
+            effects
+        }
+        Semantic::PackedClmulXorU64x2Reg => {
+            let mut effects = plain(vec![0, 1, 2], vec![3]);
+            effects.implicit_unit_clobbers =
+                units_of(&["xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5"]);
+            effects
+        }
+        Semantic::PackedBitSelectI16x8Reg => {
+            let mut effects = plain(vec![0, 1, 2], vec![3]);
+            effects.implicit_unit_clobbers = units_of(&["xmm0", "xmm1", "xmm2", "xmm3", "xmm4"]);
+            effects
+        }
+        Semantic::PackedFmaF32x4Reg | Semantic::PackedMulAddI32x4Reg => {
+            plain(vec![0, 1, 2], vec![3])
+        }
         Semantic::PackedAbsDiffI16x8Reg => {
             let mut effects = plain(vec![0, 1], vec![2]);
             effects.implicit_unit_clobbers = units_of(&["xmm0", "xmm1", "xmm2", "xmm3"]);
@@ -634,13 +650,6 @@ fn encoded_effects(
         | Semantic::SaveFloatingControl
         | Semantic::RestoreFloatingControl
         | Semantic::HostedWriteByteI32
-        | Semantic::PackedConcatU8x8Reg
-        | Semantic::PackedShuffleGeneralI16x8Reg
-        | Semantic::PackedDeinterleave3U8x16MemToRegs
-        | Semantic::PackedInterleave3U8x16RegsToMem
-        | Semantic::PackedDeinterleave4U8x16MemToRegs
-        | Semantic::PackedInterleave4U8x16RegsToMem
-        | Semantic::PackedInterleave4U8x8RegsToMem
         | memory::declared_semantics!() => {
             return Err(X86_64MachineEffectCatalogValidationError::TargetSemanticMismatch);
         }
@@ -717,7 +726,7 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedBitAndNotI16x8Reg
         | Semantic::PackedAddU32x4Reg
         | Semantic::PackedBitXorU64x2Reg
-        | Semantic::PackedClmulXorU64x2Reg
+        | Semantic::PackedConcatU8x8Reg
         | Semantic::PackedAddF32x4Reg
         | Semantic::PackedAddF32x8Reg
         | Semantic::PackedSubF32x8Reg
@@ -735,8 +744,10 @@ fn size(semantic: Semantic) -> Size {
             crate::encoder_resolved(5, Some(10))
         }
         Semantic::PackedAbsDiffI16x8Reg => crate::encoder_resolved(16, Some(18)),
-        Semantic::PackedBitSelectI16x8Reg
-        | Semantic::PackedMulI16x8Reg
+        Semantic::PackedBitSelectI16x8Reg => crate::encoder_resolved(12, Some(15)),
+        Semantic::PackedClmulXorU64x2Reg => crate::encoder_resolved(20, Some(22)),
+        Semantic::PackedShuffleGeneralI16x8Reg => crate::encoder_resolved(84, Some(101)),
+        Semantic::PackedMulI16x8Reg
         | Semantic::PackedBitOrU8x16Reg
         | Semantic::PackedSubI32x4Reg
         | Semantic::PackedPackI32x4PairToI16x8SaturatingReg
@@ -764,7 +775,9 @@ fn size(semantic: Semantic) -> Size {
         Semantic::PackedUdotU8x16ToU32x4Reg => crate::encoder_resolved(41, Some(45)),
         Semantic::PackedMulI32x4Reg => crate::encoder_resolved(5, Some(5)),
         Semantic::PackedTblU8x16Reg => crate::encoder_resolved(30, Some(36)),
-        Semantic::PackedCopy128Reg | Semantic::PackedCopy256Reg => crate::encoder_resolved(0, Some(5)),
+        Semantic::PackedCopy128Reg | Semantic::PackedCopy256Reg => {
+            crate::encoder_resolved(0, Some(5))
+        }
         Semantic::VZeroUpper => Size::ExactBytes(3),
         Semantic::PackedSplatF32x8Reg => Size::ExactBytes(5),
         Semantic::PackedFmaF32x8Reg => crate::encoder_resolved(5, Some(10)),
@@ -835,13 +848,6 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::SaveFloatingControl
         | Semantic::RestoreFloatingControl
         | Semantic::HostedWriteByteI32
-        | Semantic::PackedConcatU8x8Reg
-        | Semantic::PackedShuffleGeneralI16x8Reg
-        | Semantic::PackedDeinterleave3U8x16MemToRegs
-        | Semantic::PackedInterleave3U8x16RegsToMem
-        | Semantic::PackedDeinterleave4U8x16MemToRegs
-        | Semantic::PackedInterleave4U8x16RegsToMem
-        | Semantic::PackedInterleave4U8x8RegsToMem
         | memory::declared_semantics!() => {
             unreachable!("semantics with a dedicated declaration have no generic size")
         }

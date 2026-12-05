@@ -18,7 +18,7 @@ machine outer() -> u64 { HELD }
 machine second(values: @[u8; 2]) -> u8 { values[1u64] }
 
 machine main() crashes? Trap {
-    let mutable values: [u8; outer()];
+    mutable values: [u8; outer()];
     values[0u64] = 3u8;
     values[1u64] = 4u8;
     let end: u8 = second(@values);

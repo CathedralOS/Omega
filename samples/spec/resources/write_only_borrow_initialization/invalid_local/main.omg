@@ -15,7 +15,7 @@ machine initialize_slot(destination: @write BoxedSlot) {
 }
 
 machine probe() -> u64 {
-    let mutable slot: BoxedSlot = BoxedSlot { value: 99u64 as +SlotDomain };
+    mutable slot: BoxedSlot = BoxedSlot { value: 99u64 as +SlotDomain };
     initialize_slot(@write slot);
     let current: u64 = slot.value as -SlotDomain;
     current - 100u64
