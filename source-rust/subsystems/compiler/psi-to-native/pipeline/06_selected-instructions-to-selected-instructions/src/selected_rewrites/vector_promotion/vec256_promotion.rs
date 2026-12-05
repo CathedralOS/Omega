@@ -359,7 +359,9 @@ fn analyze_vec256_slots(
                     EdgeRegister::Structural => !is_et_cont,
                     _ => false,
                 };
-                if escapes && let Some(&(_, s, _)) = ptr_to_slot_global.get(&register) {
+                if escapes
+                    && let Some(&(_, s, _)) = ptr_to_slot_global.get(&register)
+                {
                     escaped.insert(s);
                 }
             });
@@ -631,21 +633,14 @@ pub(super) fn promote_vec256(
     next_vreg_id: &mut u32,
     next_value_id: &mut u64,
     mem_delete: &mut HashSet<SelectedInstructionId>,
-) -> Result<
-    (
-        HashSet<LocalStorageSlotId>,
-        HashMap<usize, HashSet<LocalStorageSlotId>>,
-    ),
-    StructuralRewriteError,
-> {
+) -> Result<(HashSet<LocalStorageSlotId>, HashMap<usize, HashSet<LocalStorageSlotId>>), StructuralRewriteError> {
     let Some(vk) = Vec256Keys::resolve(environment, keys) else {
         return Ok((HashSet::new(), HashMap::new()));
     };
-    let has_vec256 = function.blocks.iter().any(|b| {
-        b.instructions
-            .iter()
-            .any(|i| is_vec256_instruction(&i.kind))
-    });
+    let has_vec256 = function
+        .blocks
+        .iter()
+        .any(|b| b.instructions.iter().any(|i| is_vec256_instruction(&i.kind)));
     if !has_vec256 || function.blocks.is_empty() {
         return Ok((HashSet::new(), HashMap::new()));
     }
@@ -763,7 +758,8 @@ pub(super) fn promote_vec256(
                 if block_vec256_params[b].len() >= MAX_VEC256_PARAMS_PER_BLOCK {
                     break;
                 }
-                if !chunk_live_in[b][ci] || written_on_entry.is_some_and(|set| set.contains(&slot))
+                if !chunk_live_in[b][ci]
+                    || written_on_entry.is_some_and(|set| set.contains(&slot))
                 {
                     continue;
                 }
@@ -950,10 +946,7 @@ pub(super) fn promote_vec256(
              start: u32,
              len: u32,
              slot_vec256: &mut HashMap<(LocalStorageSlotId, u32), VirtualRegisterId>,
-             slot_qwords: &mut HashMap<
-                (LocalStorageSlotId, u32),
-                [Option<VirtualRegisterId>; 4],
-            >,
+             slot_qwords: &mut HashMap<(LocalStorageSlotId, u32), [Option<VirtualRegisterId>; 4]>,
              pending_flush: &mut HashSet<(LocalStorageSlotId, u32)>| {
                 let end = start.saturating_add(len);
                 slot_vec256.retain(|&(s, off), _| {
@@ -1122,7 +1115,9 @@ pub(super) fn promote_vec256(
                         out.push(inst);
                         continue;
                     }
-                    SelectedInstructionKind::Load64 { byte_offset } if inst.operands.len() == 2 => {
+                    SelectedInstructionKind::Load64 { byte_offset }
+                        if inst.operands.len() == 2 =>
+                    {
                         let ptr = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
                         gpr_qword.remove(&dst);
@@ -1197,8 +1192,9 @@ pub(super) fn promote_vec256(
                                         && off < end
                                         && total_off < off.saturating_add(32))
                                 });
-                                let entry =
-                                    slot_qwords.entry((slot, chunk_off)).or_insert([None; 4]);
+                                let entry = slot_qwords
+                                    .entry((slot, chunk_off))
+                                    .or_insert([None; 4]);
                                 entry[q as usize] = Some(ymm);
                                 if *entry == [Some(ymm); 4] {
                                     slot_vec256.insert((slot, chunk_off), ymm);
@@ -1254,8 +1250,9 @@ pub(super) fn promote_vec256(
                                         && off < end
                                         && byte_offset < off.saturating_add(32))
                                 });
-                                let entry =
-                                    slot_qwords.entry((slot, chunk_off)).or_insert([None; 4]);
+                                let entry = slot_qwords
+                                    .entry((slot, chunk_off))
+                                    .or_insert([None; 4]);
                                 entry[q as usize] = Some(ymm);
                                 if *entry == [Some(ymm); 4] {
                                     slot_vec256.insert((slot, chunk_off), ymm);
@@ -1360,8 +1357,8 @@ pub(super) fn promote_vec256(
             .iter()
             .filter_map(|&(_, s)| (inherits_from_pred[s] == Some(block_idx)).then_some(s))
             .collect();
-        let all_succs_inherit = !cfg.succs[block_idx].is_empty()
-            && inheriting_succs.len() == cfg.succs[block_idx].len();
+        let all_succs_inherit =
+            !cfg.succs[block_idx].is_empty() && inheriting_succs.len() == cfg.succs[block_idx].len();
 
         if all_succs_inherit {
             let saved = SavedVec256State {

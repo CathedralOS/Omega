@@ -1624,9 +1624,9 @@ pub(super) fn dce_and_copy_prop(
                 block.terminator,
                 SelectedTerminator::OperationInvokeNoNormal { .. }
                     | SelectedTerminator::OperationTrap { .. }
-            ) && !terminator_successors(&block.terminator)
-                .iter()
-                .any(|s| matches!(s.role, SelectedSuccessorRole::OperationContinuation { .. }));
+            ) && !terminator_successors(&block.terminator).iter().any(|s| {
+                matches!(s.role, SelectedSuccessorRole::OperationContinuation { .. })
+            });
             let can_transfer_edges_to_term = can_transfer_to_term
                 && matches!(block.origin, SelectedBlockOrigin::EdgeTransfer { .. })
                 && matches!(block.terminator, SelectedTerminator::Jump { .. });

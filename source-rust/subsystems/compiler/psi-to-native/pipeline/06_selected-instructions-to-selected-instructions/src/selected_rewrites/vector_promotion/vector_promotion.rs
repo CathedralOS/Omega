@@ -359,7 +359,10 @@ impl FoldedExtLoadGroup {
         }
     }
 
-    fn from_quad(ids: [SelectedInstructionId; 4], replacement_id: SelectedInstructionId) -> Self {
+    fn from_quad(
+        ids: [SelectedInstructionId; 4],
+        replacement_id: SelectedInstructionId,
+    ) -> Self {
         Self {
             old_ids: [Some(ids[0]), Some(ids[1]), Some(ids[2]), Some(ids[3])],
             replacement_id,

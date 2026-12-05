@@ -1286,3 +1286,7 @@ fn attempt_receipt(
         declined: attempt.declined,
     }
 }
+
+#[cfg(test)]
+#[path = "stored_load_tests.rs"]
+mod stored_load_tests;

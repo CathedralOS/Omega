@@ -4279,11 +4279,7 @@ fn folds_quad_external_load32_and_splat_to_packed_f32x4_on_x86_64_and_aarch64() 
             });
         }
 
-        let mk = |id,
-                  kind,
-                  constraint,
-                  row: &RegisterInstructionConstraint,
-                  ops: &[VirtualRegisterId]| {
+        let mk = |id, kind, constraint, row: &RegisterInstructionConstraint, ops: &[VirtualRegisterId]| {
             SelectedInstruction {
                 id: SelectedInstructionId(id),
                 kind,
@@ -4301,148 +4297,22 @@ fn folds_quad_external_load32_and_splat_to_packed_f32x4_on_x86_64_and_aarch64() 
         };
 
         let insts = vec![
-            mk(
-                0,
-                SelectedInstructionKind::Load32 { byte_offset: 0 },
-                load32_key,
-                load32_row,
-                &[src_quad, q0],
-            ),
-            mk(
-                1,
-                SelectedInstructionKind::Load32 { byte_offset: 4 },
-                load32_key,
-                load32_row,
-                &[src_quad, q1],
-            ),
-            mk(
-                2,
-                SelectedInstructionKind::Load32 { byte_offset: 8 },
-                load32_key,
-                load32_row,
-                &[src_quad, q2],
-            ),
-            mk(
-                3,
-                SelectedInstructionKind::Load32 { byte_offset: 12 },
-                load32_key,
-                load32_row,
-                &[src_quad, q3],
-            ),
-            mk(
-                4,
-                SelectedInstructionKind::Load32 { byte_offset: 0 },
-                load32_key,
-                load32_row,
-                &[src_splat, sp],
-            ),
-            mk(
-                5,
-                SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(slot_q),
-                    byte_offset: 0,
-                },
-                fa_key,
-                fa_row,
-                &[lp_q],
-            ),
-            mk(
-                6,
-                SelectedInstructionKind::Store {
-                    byte_offset: 0,
-                    byte_size: 4,
-                },
-                store_key,
-                store_row,
-                &[lp_q, q0],
-            ),
-            mk(
-                7,
-                SelectedInstructionKind::Store {
-                    byte_offset: 4,
-                    byte_size: 4,
-                },
-                store_key,
-                store_row,
-                &[lp_q, q1],
-            ),
-            mk(
-                8,
-                SelectedInstructionKind::Store {
-                    byte_offset: 8,
-                    byte_size: 4,
-                },
-                store_key,
-                store_row,
-                &[lp_q, q2],
-            ),
-            mk(
-                9,
-                SelectedInstructionKind::Store {
-                    byte_offset: 12,
-                    byte_size: 4,
-                },
-                store_key,
-                store_row,
-                &[lp_q, q3],
-            ),
-            mk(
-                10,
-                SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(slot_s),
-                    byte_offset: 0,
-                },
-                fa_key,
-                fa_row,
-                &[lp_s],
-            ),
-            mk(
-                11,
-                SelectedInstructionKind::Store {
-                    byte_offset: 0,
-                    byte_size: 4,
-                },
-                store_key,
-                store_row,
-                &[lp_s, sp],
-            ),
-            mk(
-                12,
-                SelectedInstructionKind::Store {
-                    byte_offset: 4,
-                    byte_size: 4,
-                },
-                store_key,
-                store_row,
-                &[lp_s, sp],
-            ),
-            mk(
-                13,
-                SelectedInstructionKind::Store {
-                    byte_offset: 8,
-                    byte_size: 4,
-                },
-                store_key,
-                store_row,
-                &[lp_s, sp],
-            ),
-            mk(
-                14,
-                SelectedInstructionKind::Store {
-                    byte_offset: 12,
-                    byte_size: 4,
-                },
-                store_key,
-                store_row,
-                &[lp_s, sp],
-            ),
-            mk(
-                15,
-                SelectedInstructionKind::PackedMulF32x4,
-                pack_mul_key,
-                pack_mul_row,
-                &[lp_q, lp_s, dst_ext],
-            ),
+            mk(0, SelectedInstructionKind::Load32 { byte_offset: 0 }, load32_key, load32_row, &[src_quad, q0]),
+            mk(1, SelectedInstructionKind::Load32 { byte_offset: 4 }, load32_key, load32_row, &[src_quad, q1]),
+            mk(2, SelectedInstructionKind::Load32 { byte_offset: 8 }, load32_key, load32_row, &[src_quad, q2]),
+            mk(3, SelectedInstructionKind::Load32 { byte_offset: 12 }, load32_key, load32_row, &[src_quad, q3]),
+            mk(4, SelectedInstructionKind::Load32 { byte_offset: 0 }, load32_key, load32_row, &[src_splat, sp]),
+            mk(5, SelectedInstructionKind::FrameAddress { slot: FrameStorageSlotId::Local(slot_q), byte_offset: 0 }, fa_key, fa_row, &[lp_q]),
+            mk(6, SelectedInstructionKind::Store { byte_offset: 0, byte_size: 4 }, store_key, store_row, &[lp_q, q0]),
+            mk(7, SelectedInstructionKind::Store { byte_offset: 4, byte_size: 4 }, store_key, store_row, &[lp_q, q1]),
+            mk(8, SelectedInstructionKind::Store { byte_offset: 8, byte_size: 4 }, store_key, store_row, &[lp_q, q2]),
+            mk(9, SelectedInstructionKind::Store { byte_offset: 12, byte_size: 4 }, store_key, store_row, &[lp_q, q3]),
+            mk(10, SelectedInstructionKind::FrameAddress { slot: FrameStorageSlotId::Local(slot_s), byte_offset: 0 }, fa_key, fa_row, &[lp_s]),
+            mk(11, SelectedInstructionKind::Store { byte_offset: 0, byte_size: 4 }, store_key, store_row, &[lp_s, sp]),
+            mk(12, SelectedInstructionKind::Store { byte_offset: 4, byte_size: 4 }, store_key, store_row, &[lp_s, sp]),
+            mk(13, SelectedInstructionKind::Store { byte_offset: 8, byte_size: 4 }, store_key, store_row, &[lp_s, sp]),
+            mk(14, SelectedInstructionKind::Store { byte_offset: 12, byte_size: 4 }, store_key, store_row, &[lp_s, sp]),
+            mk(15, SelectedInstructionKind::PackedMulF32x4, pack_mul_key, pack_mul_row, &[lp_q, lp_s, dst_ext]),
         ];
         let mut func = base_function(
             vec![
@@ -4475,10 +4345,7 @@ fn folds_quad_external_load32_and_splat_to_packed_f32x4_on_x86_64_and_aarch64() 
             "{target:?}: expected 4-lane splat to promote to PackedLoad32ZeroExtend + PackedTblU8x16Reg: kinds={kinds:?}"
         );
         assert!(
-            !kinds.iter().any(|k| matches!(
-                k,
-                SelectedInstructionKind::Load32 { .. } | SelectedInstructionKind::Store { .. }
-            )),
+            !kinds.iter().any(|k| matches!(k, SelectedInstructionKind::Load32 { .. } | SelectedInstructionKind::Store { .. })),
             "{target:?}: expected all dead scalar Load32 and local Store instructions to be eliminated: kinds={kinds:?}"
         );
     }
@@ -4494,9 +4361,7 @@ fn late_vzeroupper_placement_inserts_before_calls_and_returns_only_for_vector256
     let keys = env.selected_keys();
     let load256_key = keys.packed_load_256.expect("x86-64 packed_load_256");
     let store256_key = keys.packed_store_256.expect("x86-64 packed_store_256");
-    let add256_key = keys
-        .packed_add_f32x8_reg
-        .expect("x86-64 packed_add_f32x8_reg");
+    let add256_key = keys.packed_add_f32x8_reg.expect("x86-64 packed_add_f32x8_reg");
     let load128_key = keys.packed_load_128.expect("x86-64 packed_load_128");
     let store128_key = keys.packed_store_128.expect("x86-64 packed_store_128");
     let vzeroupper_key = keys.vzeroupper.expect("x86-64 vzeroupper");
@@ -4931,7 +4796,8 @@ fn scalar_float_promotion_rebinds_gpr_result_origin_to_float_to_bits() {
             .iter()
             .find(|inst| {
                 inst.operands.iter().any(|op| {
-                    op.virtual_register == target_vreg && op.access == RegisterOperandAccess::Def
+                    op.virtual_register == target_vreg
+                        && op.access == RegisterOperandAccess::Def
                 })
             })
             .expect("live GPR float result must have a defining instruction");
@@ -5725,8 +5591,5 @@ fn promotes_vec256_loop_carried_accumulator_with_4x8_byte_copy_backedge() {
         .iter()
         .position(|k| matches!(k, SelectedInstructionKind::Load64 { .. }))
         .expect("exit block must keep Load64");
-    assert!(
-        flush_pos < load_pos,
-        "flush must precede Load64 in exit block"
-    );
+    assert!(flush_pos < load_pos, "flush must precede Load64 in exit block");
 }
