@@ -325,13 +325,11 @@ impl Program<'_> {
         refused
     }
 
-    /// The open type parameter and the concrete type when one side of a
-    /// difference is a rigid type parameter and the other a concrete type,
-    /// directly or as the referent of references with the same access, and
-    /// nothing here can make them equal: a generic check form with no
-    /// finite alternative, no static type truth and no declared type
-    /// equation on the machine being read. The flag is true when `expected`
-    /// holds the parameter.
+    /// Identify a concrete type that cannot satisfy a rigid parameter, including
+    /// through references with the same access. An unconstrained parameter must
+    /// accept every type. In a remaining alternative, an excluded scalar gives
+    /// a mismatch only for the binder whose alternatives excluded it.
+    /// The flag records whether the expected type contains the parameter.
     fn open_parameter_mismatch(
         &self,
         id: MachineId,
