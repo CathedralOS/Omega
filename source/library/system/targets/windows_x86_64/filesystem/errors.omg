@@ -22,12 +22,14 @@ machine windows_filesystem_error(code: u32) -> |filesystem|::ErrorKind {
         67 -> |filesystem|::ErrorKind::NotFound,
         80 -> |filesystem|::ErrorKind::AlreadyExists,
         87 -> |filesystem|::ErrorKind::InvalidInput,
+        109 -> |filesystem|::ErrorKind::BrokenPipe,
         111 -> |filesystem|::ErrorKind::InvalidInput,
         120 -> |filesystem|::ErrorKind::Unsupported,
         123 -> |filesystem|::ErrorKind::InvalidInput,
         161 -> |filesystem|::ErrorKind::InvalidInput,
         183 -> |filesystem|::ErrorKind::AlreadyExists,
         206 -> |filesystem|::ErrorKind::InvalidInput,
+        232 -> |filesystem|::ErrorKind::BrokenPipe,
         267 -> |filesystem|::ErrorKind::InvalidInput,
         _ -> |filesystem|::ErrorKind::Other
     }

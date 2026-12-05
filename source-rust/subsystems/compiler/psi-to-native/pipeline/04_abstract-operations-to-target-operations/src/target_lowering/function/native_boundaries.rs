@@ -33,6 +33,8 @@ pub(super) fn unsupported_scalar_call(
                         | BoundaryRealization::NearestIeeeFloatArithmetic(_)
                         | BoundaryRealization::AccessorScalarAccess(_)
                         | BoundaryRealization::RunPartition(_)
+                        | BoundaryRealization::RunSlice(_)
+                        | BoundaryRealization::ByteRun(_)
                 )) | Some(
                     target_operations::BoundarySettlementRealization::NormalizedForeignCall(_)
                 )

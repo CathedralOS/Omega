@@ -150,6 +150,7 @@ pub(crate) fn boundary_call_write_effect_for_row(
             decl.execution,
             terminal_psi::CheckedBoundaryExecution::EmptyRunRelease
                 | terminal_psi::CheckedBoundaryExecution::RunPartition(_)
+                | terminal_psi::CheckedBoundaryExecution::ByteRun(_)
         )
     });
     if is_pure_run_custody
@@ -193,11 +194,20 @@ pub(crate) fn boundary_call_write_effect_for_row(
         return ProviderWriteEffect::None;
     }
     let types = &module.types.structural_types;
-    let is_access_view_execution = declaration
-        .declaration
-        .as_ref()
-        .is_some_and(|decl| decl.execution == terminal_psi::CheckedBoundaryExecution::AccessView);
+    let is_access_view_execution = declaration.declaration.as_ref().is_some_and(|decl| {
+        matches!(
+            decl.execution,
+            terminal_psi::CheckedBoundaryExecution::AccessView
+                | terminal_psi::CheckedBoundaryExecution::RunSlice(_)
+        )
+    });
     if is_access_view_execution {
+        let is_run_slice = declaration.declaration.as_ref().is_some_and(|decl| {
+            matches!(
+                decl.execution,
+                terminal_psi::CheckedBoundaryExecution::RunSlice(_)
+            )
+        });
         let preserves_all = structural_arguments
             .iter()
             .zip(&declaration.structural_parameters)
@@ -213,8 +223,9 @@ pub(crate) fn boundary_call_write_effect_for_row(
                             crate::runtime_structural_path_tip(types.iter(), root, &argument.path)
                         })
                         .is_some_and(|tip| {
-                            module.identities.text(tip.declaration_identity)
-                                == Some("toolchain::Extent")
+                            let ident = module.identities.text(tip.declaration_identity);
+                            ident == Some("toolchain::Extent")
+                                || (is_run_slice && ident == Some("toolchain::Run"))
                         }),
                     StructuralAccess::Owned => machine
                         .structural_place_type(argument.place)

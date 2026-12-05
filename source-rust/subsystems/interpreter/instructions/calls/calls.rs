@@ -319,6 +319,23 @@ impl<'artifact> TerminalExecution<'artifact> {
             self.partition_run(operation, partition, boundary_declaration)?;
             return Ok(OperationFlow::Advance);
         }
+        if let Some(terminal_psi::CheckedBoundaryExecution::RunSlice(slice_op)) =
+            boundary_declaration
+                .declaration
+                .as_ref()
+                .map(|row| row.execution)
+        {
+            self.run_slice(operation, slice_op, boundary_declaration)?;
+            return Ok(OperationFlow::Advance);
+        }
+        if let Some(terminal_psi::CheckedBoundaryExecution::ByteRun(byte_op)) = boundary_declaration
+            .declaration
+            .as_ref()
+            .map(|row| row.execution)
+        {
+            self.byte_run(operation, byte_op, boundary_declaration, handler)?;
+            return Ok(OperationFlow::Advance);
+        }
         if boundary_declaration
             .declaration
             .as_ref()

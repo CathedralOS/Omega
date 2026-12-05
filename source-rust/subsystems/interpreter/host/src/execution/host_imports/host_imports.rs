@@ -66,7 +66,7 @@ use numerics::{
     affine_transform, c_integer_word, c_string_length, integer_division, integer_parsing,
     native_word, scalar_codec, scalar_record,
 };
-use storage::{allocation, borrowed_storage};
+use storage::{allocation, borrowed_storage, virtual_memory};
 
 use published_runtime_input::RuntimeHostProvisions as TerminalRuntimeHostProvisions;
 use semantic_vocabulary::{BoundaryMachineId, IntegerSign, ScalarType};
@@ -527,6 +527,7 @@ pub(super) fn bind<'host>(
         }
     }
     let linux_cmdline_cursor = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let windows_stdio_last_error = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
     for slot in imports {
         if let Some(declaration) = instance.import(*slot)
             && let Some(adapter) = program_launch::ProgramLauncherImport::admit(
@@ -634,12 +635,32 @@ pub(super) fn bind<'host>(
                     binding,
                     layouts,
                 ));
+                bind_admitted!(io::windows_stdio::WindowsStdIoImport::admit(
+                    program,
+                    declaration,
+                    binding,
+                    layouts,
+                    input.as_ref().cloned(),
+                    output.clone(),
+                    std::sync::Arc::clone(&windows_stdio_last_error),
+                    false,
+                ));
                 bind_admitted!(filesystem::WindowsFilesystemImport::admit(
                     &context.filesystem,
                     program,
                     declaration,
                     binding,
                     layouts,
+                ));
+                bind_admitted!(io::windows_stdio::WindowsStdIoImport::admit(
+                    program,
+                    declaration,
+                    binding,
+                    layouts,
+                    input.as_ref().cloned(),
+                    output.clone(),
+                    std::sync::Arc::clone(&windows_stdio_last_error),
+                    true,
                 ));
                 bind_admitted!(filesystem::DarwinFilesystemImport::admit(
                     &context.filesystem,
@@ -685,6 +706,12 @@ pub(super) fn bind<'host>(
                     application,
                     std::sync::Arc::clone(allocations),
                     emulates_allocation,
+                ));
+                bind_admitted!(virtual_memory::VirtualMemoryImport::admit(
+                    program,
+                    declaration,
+                    binding,
+                    std::sync::Arc::clone(allocations),
                 ));
                 bind_admitted!(clock::ClockImport::admit(
                     program,

@@ -145,7 +145,7 @@ impl TerminalExecution<'_> {
         };
         let narrowed = match binding {
             ByteSequenceBinding::Representation(view)
-                if access == StructuralAccess::SharedBorrow =>
+                if crate::storage::reference::access_covers(view.access(), access) =>
             {
                 if !view.matches_descriptor_home(source) {
                     return Err(malformed());

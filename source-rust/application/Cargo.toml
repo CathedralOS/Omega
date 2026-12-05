@@ -527,3 +527,7 @@ path = "tests/runtime/system/runtime_program_launch.rs"
 [[test]]
 name = "bench_psi_runner"
 path = "tests/runtime/system/bench_psi_runner.rs"
+
+[[test]]
+name = "prism_runtime_io"
+path = "tests/runtime/system/prism_runtime_io.rs"

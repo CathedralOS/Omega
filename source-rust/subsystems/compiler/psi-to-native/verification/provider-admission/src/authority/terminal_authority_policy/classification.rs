@@ -28,7 +28,7 @@ use semantic_vocabulary::{TerminalAuthorityClass, TerminalAuthorityDisposition};
 use super::UnclassifiedTerminalMechanism;
 
 pub(super) const CLOSED_POLICY_ROW_COUNT: u32 = {
-    let mut count = 61;
+    let mut count = 65;
     let mut ordinal = 0;
     while ordinal < BuiltinFunction::COUNT {
         if !BuiltinFunction::ALL[ordinal].0.is_source_special_form() {
@@ -61,6 +61,15 @@ pub(super) fn closed_policy_mechanisms() -> Vec<CompilerIntrinsicExecutionIdenti
     mechanisms.extend(
         [PartitionOp::Split, PartitionOp::Merge]
             .map(CompilerIntrinsicExecutionIdentity::RunPartition),
+    );
+    use language_core::sealed_intrinsics::RunSliceOperation as SliceOp;
+    mechanisms.extend(
+        [SliceOp::Shared, SliceOp::Mutable].map(CompilerIntrinsicExecutionIdentity::RunSlice),
+    );
+    use language_core::sealed_intrinsics::ByteRunOperation as ByteRunOp;
+    mechanisms.extend(
+        [ByteRunOp::InitializeZeroedBytes, ByteRunOp::RetireByteRun]
+            .map(CompilerIntrinsicExecutionIdentity::ByteRun),
     );
     use language_core::sealed_intrinsics::ActivationOperation as Op;
     mechanisms.extend(
@@ -150,6 +159,8 @@ pub(super) fn classify_compiler_intrinsic(
         | CompilerIntrinsicExecutionIdentity::FixedActivation(_)
         | CompilerIntrinsicExecutionIdentity::EmptyRunRelease
         | CompilerIntrinsicExecutionIdentity::RunPartition(_)
+        | CompilerIntrinsicExecutionIdentity::RunSlice(_)
+        | CompilerIntrinsicExecutionIdentity::ByteRun(_)
         | CompilerIntrinsicExecutionIdentity::AccessLifecycle(_)
         | CompilerIntrinsicExecutionIdentity::ProgramImageRetainedSuffixStart
         | CompilerIntrinsicExecutionIdentity::AccessorScalarAccess { .. } => empty_disposition(),

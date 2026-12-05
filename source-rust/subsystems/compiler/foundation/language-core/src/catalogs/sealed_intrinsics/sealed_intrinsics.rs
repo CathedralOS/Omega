@@ -91,7 +91,10 @@ impl SealedIntrinsic {
                 | Self::EmptyRunRelease
                 | Self::StaticInterrupt(_)
                 | Self::CompilerPrimitive(
-                    CompilerPrimitive::RunPartition(_) | CompilerPrimitive::Collection(_)
+                    CompilerPrimitive::RunPartition(_)
+                        | CompilerPrimitive::RunSlice(_)
+                        | CompilerPrimitive::ByteRun(_)
+                        | CompilerPrimitive::Collection(_)
                 )
         )
     }
@@ -110,6 +113,8 @@ pub enum CompilerPrimitive {
     NaturalRanking,
     Collection(CollectionPrimitive),
     RunPartition(RunPartitionOperation),
+    RunSlice(RunSliceOperation),
+    ByteRun(ByteRunOperation),
     NativeBorrow(NativeBorrow),
 }
 
@@ -533,6 +538,18 @@ pub enum CollectionPrimitive {
 pub enum RunPartitionOperation {
     Split,
     Merge,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum RunSliceOperation {
+    Shared,
+    Mutable,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ByteRunOperation {
+    InitializeZeroedBytes,
+    RetireByteRun,
 }
 
 /// Free placed scalar primitives in `layout.omg`.
@@ -1657,6 +1674,34 @@ const ROWS: &[SealedIntrinsicRow] = &[
         BundledFile::CoreRun,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::RunPartition(
             RunPartitionOperation::Merge,
+        )),
+    ),
+    row(
+        "run.omg",
+        "Run::as_slice",
+        BundledFile::CoreRun,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::RunSlice(RunSliceOperation::Shared)),
+    ),
+    row(
+        "run.omg",
+        "Run::as_mut_slice",
+        BundledFile::CoreRun,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::RunSlice(RunSliceOperation::Mutable)),
+    ),
+    row(
+        "run.omg",
+        "Run::initialize_zeroed_bytes",
+        BundledFile::CoreRun,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ByteRun(
+            ByteRunOperation::InitializeZeroedBytes,
+        )),
+    ),
+    row(
+        "run.omg",
+        "Run::retire_byte_run",
+        BundledFile::CoreRun,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ByteRun(
+            ByteRunOperation::RetireByteRun,
         )),
     ),
     row(

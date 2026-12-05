@@ -1,0 +1,95 @@
+use {omega}/language/core/extent.omg as extent;
+
+// Authority representing operating-system anonymous virtual-memory page mapping
+// (`mmap`/`munmap` on POSIX, `VirtualAlloc`/`VirtualFree` on Windows).
+public boundary trait OsPageMemory {}
+
+// Outcome of a fallible OS virtual-memory allocation request.
+public data VirtualMemoryResult {
+    case Ok(extent: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant);
+    case Failed(code: i32);
+}
+
+// Portable OS page-allocation contract. `system/build.omg` selects the exact
+// per-target implementation (`linux_x86_64`, `linux_arm64`, `macos_arm64`,
+// `macos_x86_64`, `windows_x86_64`, `windows_arm64`).
+public boundary trait VirtualMemoryHost {
+    machine try_allocate(byte_count: u64) -> VirtualMemoryResult
+    reaches OsPageMemory
+    crashes? Trap crashes? Abort;
+
+    machine allocate(byte_count: u64) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+    reaches OsPageMemory
+    ensures
+        result.length >= byte_count
+    crashes? Trap crashes? Abort;
+
+    machine deallocate(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant)
+    reaches OsPageMemory
+    crashes? Trap crashes? Abort;
+}
+
+// Rounds `byte_count` up to a positive 4096-byte page multiple. Returns `0` if
+// `byte_count` exceeds `u64::MAX - 4095`.
+public machine page_round_up_4k(byte_count: u64) -> u64
+reaches none
+ensures
+    result == 0 || result >= byte_count,
+    result == 0 || result >= 4096u64
+{
+    transition byte_count > 18446744073709547520u64 {
+        true -> 0u64,
+        false -> align_valid(byte_count)
+    }
+
+    machine align_valid(n: u64) -> u64
+    requires n <= 18446744073709547520u64
+    ensures result >= n, result >= 4096u64 {
+        transition n <= 4096u64 {
+            true -> 4096u64,
+            false -> align_above_4k(n)
+        }
+
+        machine align_above_4k(n: u64) -> u64
+        requires n > 4096u64, n <= 18446744073709547520u64
+        ensures result >= n, result >= 4096u64 {
+            let rem: u64 = n & 4095u64;
+            transition rem == 0u64 {
+                true -> n,
+                false -> check_rem(n, rem)
+            }
+
+            machine check_rem(n: u64, rem: u64) -> u64
+            requires n > 4096u64, n <= 18446744073709547520u64
+            ensures result >= n, result >= 4096u64 {
+                transition rem > 0u64 && rem < 4096u64 {
+                    true -> plus_bump(n, rem),
+                    false -> n
+                }
+            }
+
+            machine plus_bump(n: u64, rem: u64) -> u64
+            requires n > 4096u64, n <= 18446744073709547520u64, rem > 0u64, rem < 4096u64
+            ensures result >= n, result >= 4096u64 {
+                let bump: u64 = 4096u64 - rem;
+                n + bump
+            }
+        }
+    }
+}
+
+public SystemOsPageExtentProvider satisfies |extent|::OsPageExtentProvider {
+    machine grant(root: |extent|::Extent) -> |extent|::Extent
+    reaches none
+    requires
+        root.base != 0,
+        |extent|::no_wrap(root.base, root.length)
+    ensures
+        result in |extent|::Extent::Granted,
+        result in |extent|::Extent::Vacant,
+        result.base == root.base,
+        result.length == root.length
+    crashes? Trap crashes? Abort {
+        root
+    }
+}

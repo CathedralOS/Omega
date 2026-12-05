@@ -222,6 +222,21 @@ impl BoundaryArguments {
                 {
                     StructuralAccess::Owned
                 }
+                ByteSequenceBinding::Representation(view)
+                    if view.access() == StructuralAccess::MutableBorrow =>
+                {
+                    if terminal_semantics::borrowed_storage_reference_ceiling(
+                        parameter,
+                        types.values(),
+                    )
+                    .unwrap_or(parameter.access)
+                        == StructuralAccess::WriteOnlyBorrow
+                    {
+                        StructuralAccess::WriteOnlyBorrow
+                    } else {
+                        StructuralAccess::MutableBorrow
+                    }
+                }
                 ByteSequenceBinding::Immutable(_) | ByteSequenceBinding::Representation(_) => {
                     StructuralAccess::SharedBorrow
                 }
@@ -459,13 +474,16 @@ impl TerminalExecution<'_> {
                 Some(ByteSequenceBinding::Immutable(view)) => {
                     resolved.bytes.push(Some(view.bytes().to_vec()));
                 }
-                Some(binding @ ByteSequenceBinding::Representation(_)) => {
+                Some(binding @ ByteSequenceBinding::Representation(view))
+                    if view.access() != StructuralAccess::MutableBorrow =>
+                {
                     resolved
                         .bytes
                         .push(Some(binding.snapshot(self)?.bytes().to_vec()));
                 }
                 Some(
-                    binding @ (ByteSequenceBinding::MutableArray { .. }
+                    binding @ (ByteSequenceBinding::Representation(_)
+                    | ByteSequenceBinding::MutableArray { .. }
                     | ByteSequenceBinding::MutableField { .. }
                     | ByteSequenceBinding::MutableOwner { .. }),
                 ) => {

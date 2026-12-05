@@ -208,6 +208,12 @@ impl BoundaryNamespace {
                 Some(language_core::sealed_intrinsics::SealedIntrinsic::CompilerPrimitive(
                     language_core::sealed_intrinsics::CompilerPrimitive::RunPartition(operation),
                 )) => CheckedBoundaryExecution::RunPartition(operation),
+                Some(language_core::sealed_intrinsics::SealedIntrinsic::CompilerPrimitive(
+                    language_core::sealed_intrinsics::CompilerPrimitive::RunSlice(operation),
+                )) => CheckedBoundaryExecution::RunSlice(operation),
+                Some(language_core::sealed_intrinsics::SealedIntrinsic::CompilerPrimitive(
+                    language_core::sealed_intrinsics::CompilerPrimitive::ByteRun(operation),
+                )) => CheckedBoundaryExecution::ByteRun(operation),
                 Some(language_core::sealed_intrinsics::SealedIntrinsic::OwnedActivation(
                     operation,
                 )) => CheckedBoundaryExecution::OwnedActivation(operation),
@@ -286,7 +292,12 @@ impl BoundaryNamespace {
                 }
                 _ => CheckedBoundaryExecution::Provider,
             };
-            if has_result_reference_sources && execution != CheckedBoundaryExecution::AccessView {
+            if has_result_reference_sources
+                && !matches!(
+                    execution,
+                    CheckedBoundaryExecution::AccessView | CheckedBoundaryExecution::RunSlice(_)
+                )
+            {
                 return Err(refusal(
                     "boundary reference results need retained public region declarations",
                 ));

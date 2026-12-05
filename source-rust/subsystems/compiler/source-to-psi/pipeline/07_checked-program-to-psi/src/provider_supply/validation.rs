@@ -214,6 +214,8 @@ pub(crate) fn is_direct_compiler_primitive(
                 | terminal_psi::CheckedBoundaryExecution::AccessView
                 | terminal_psi::CheckedBoundaryExecution::EmptyRunRelease
                 | terminal_psi::CheckedBoundaryExecution::RunPartition(_)
+                | terminal_psi::CheckedBoundaryExecution::RunSlice(_)
+                | terminal_psi::CheckedBoundaryExecution::ByteRun(_)
                 | terminal_psi::CheckedBoundaryExecution::OwnedActivation(_)
                 | terminal_psi::CheckedBoundaryExecution::StaticInterruptInstall
                 | terminal_psi::CheckedBoundaryExecution::StaticInterruptContext

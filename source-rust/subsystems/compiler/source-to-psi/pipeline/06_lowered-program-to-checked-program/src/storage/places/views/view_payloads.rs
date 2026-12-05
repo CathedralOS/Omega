@@ -78,8 +78,11 @@ impl<'a> Storage<'a> {
                 self.unsupported(concerns, "view payload has no captured backing origins")
             })?;
         let mut backings = Vec::new();
-        let mut pending = origins;
-        while let Some(origin) = pending.pop() {
+        let mut pending = origins
+            .into_iter()
+            .map(|origin| (origin, false))
+            .collect::<Vec<_>>();
+        while let Some((origin, from_access_view)) = pending.pop() {
             match origin {
                 DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument {
                     source,
@@ -92,9 +95,16 @@ impl<'a> Storage<'a> {
                         )
                     })?;
                     let backing = self.stored_at(source, &enclosing.path, concerns)?;
-                    // An incoming descriptor names external payload, not an
-                    // inline array in this activation. Never overwrite its
-                    // own descriptor or retire its independent extent.
+                    // An incoming descriptor or access/run view names external
+                    // payload rather than an inline array in this activation.
+                    // Never overwrite its own descriptor or retire its extent.
+                    if from_access_view {
+                        let payload = PayloadBacking::IncomingView(backing);
+                        if !backings.contains(&payload) {
+                            backings.push(payload);
+                        }
+                        continue;
+                    }
                     if let Shape::Typed(row) = self.shape(&backing, concerns)? {
                         let shape = &self.declaration(row, concerns)?.shape;
                         if shape.is_view_descriptor() {
@@ -129,15 +139,17 @@ impl<'a> Storage<'a> {
                         backings.push(payload);
                     }
                 }
-                DescriptorSourceOrigin::Provider(provider) if !provider.is_access_view => {
+                DescriptorSourceOrigin::Provider(provider) => {
                     // A boundary-returned view may alias any storage retained
                     // in its declared lifetime debts. Expand those debts so
-                    // writes invalidate facts on every backing the view reaches.
+                    // writes invalidate facts on every backing the view reaches;
+                    // access/run views treat their backing as external payload.
+                    let access_view = from_access_view || provider.is_access_view;
                     pending.extend(
                         provider
                             .lifetime_dependencies
                             .into_iter()
-                            .map(|debt| debt.origin),
+                            .map(|debt| (debt.origin, access_view)),
                     );
                 }
                 DescriptorSourceOrigin::Backing(

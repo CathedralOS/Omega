@@ -1,9 +1,11 @@
-use language_core::sealed_intrinsics::RunPartitionOperation;
+use language_core::sealed_intrinsics::{
+    ByteRunOperation, RunPartitionOperation, RunSliceOperation,
+};
 use semantic_vocabulary::{IntegerSign, ScalarType, StructuralFieldId, StructuralTypeId};
 use terminal_psi::{
     BoundaryMachineDeclaration, BoundaryMachineResult, BoundaryStructuralResultDeclaration,
-    CheckedBoundaryExecution, StructuralAccess, StructuralFieldType, StructuralMultiplicity,
-    StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex,
+    ByteSequenceCarrier, CheckedBoundaryExecution, StructuralAccess, StructuralFieldType,
+    StructuralMultiplicity, StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +36,22 @@ pub struct RunSplitContract<'module> {
 }
 
 pub struct RunMergeContract<'module> {
+    pub run: RunDescriptorFields,
+    pub result: &'module BoundaryStructuralResultDeclaration,
+}
+
+pub struct RunSliceContract<'module> {
+    pub run: RunDescriptorFields,
+    pub access: StructuralAccess,
+    pub result: &'module BoundaryStructuralResultDeclaration,
+}
+
+pub struct ByteRunInitializeContract<'module> {
+    pub run: RunDescriptorFields,
+    pub result: &'module BoundaryStructuralResultDeclaration,
+}
+
+pub struct ByteRunRetireContract<'module> {
     pub run: RunDescriptorFields,
     pub result: &'module BoundaryStructuralResultDeclaration,
 }
@@ -157,6 +175,130 @@ pub fn run_merge_contract<'module>(
     }
     let run = run_descriptor(types, left.structural_type, "run merge")?;
     Ok(RunMergeContract { run, result })
+}
+
+pub fn run_slice_contract<'module>(
+    types: &'module [StructuralTypeDeclaration],
+    boundary: &'module BoundaryMachineDeclaration,
+) -> Result<RunSliceContract<'module>, &'static str> {
+    let Some(CheckedBoundaryExecution::RunSlice(operation)) =
+        boundary.declaration.as_ref().map(|row| row.execution)
+    else {
+        return Err("run slice has no authenticated core execution");
+    };
+    if !boundary.scalar_parameters.is_empty() {
+        return Err("run slice takes no scalar parameters");
+    }
+    let [parameter] = boundary.structural_parameters.as_slice() else {
+        return Err("run slice requires one borrowed run");
+    };
+    let BoundaryMachineResult::Structural(result) = &boundary.result else {
+        return Err("run slice must return a borrowed slice");
+    };
+    let expected_access = match operation {
+        RunSliceOperation::Shared => StructuralAccess::SharedBorrow,
+        RunSliceOperation::Mutable => StructuralAccess::MutableBorrow,
+    };
+    if parameter.access != expected_access {
+        return Err("run slice borrow mutability differs from its contract");
+    }
+    let expected_multiplicity = match operation {
+        RunSliceOperation::Shared => StructuralMultiplicity::Unrestricted,
+        RunSliceOperation::Mutable => StructuralMultiplicity::Affine,
+    };
+    if result.multiplicity != expected_multiplicity {
+        return Err("run slice result multiplicity differs from its borrow access");
+    }
+    let run = run_descriptor(types, parameter.structural_type, "run slice")?;
+    let slice_type = terminal_psi::find_structural_type(types, result.structural_type)
+        .ok_or("run slice lost its result slice descriptor")?;
+    let valid_shape = match &slice_type.shape {
+        StructuralTypeShape::ElementView { access, .. } => match operation {
+            RunSliceOperation::Shared => {
+                access.is_none_or(|access| access == StructuralAccess::SharedBorrow)
+            }
+            RunSliceOperation::Mutable => *access == Some(StructuralAccess::MutableBorrow),
+        },
+        StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { access }) => {
+            match operation {
+                RunSliceOperation::Shared => {
+                    access.is_none_or(|access| access == StructuralAccess::SharedBorrow)
+                }
+                RunSliceOperation::Mutable => *access == Some(StructuralAccess::MutableBorrow),
+            }
+        }
+        _ => false,
+    };
+    if !valid_shape {
+        return Err("run slice result must be a borrowed slice view matching its access");
+    }
+    Ok(RunSliceContract {
+        run,
+        access: expected_access,
+        result,
+    })
+}
+
+pub fn byte_run_initialize_contract<'module>(
+    types: &'module [StructuralTypeDeclaration],
+    boundary: &'module BoundaryMachineDeclaration,
+) -> Result<ByteRunInitializeContract<'module>, &'static str> {
+    if boundary.declaration.as_ref().map(|row| row.execution)
+        != Some(CheckedBoundaryExecution::ByteRun(
+            ByteRunOperation::InitializeZeroedBytes,
+        ))
+        || !boundary.scalar_parameters.is_empty()
+    {
+        return Err("byte-run initialization has no authenticated core execution");
+    }
+    let [parameter] = boundary.structural_parameters.as_slice() else {
+        return Err("byte-run initialization requires one owned extent");
+    };
+    let BoundaryMachineResult::Structural(result) = &boundary.result else {
+        return Err("byte-run initialization must return an owned byte run");
+    };
+    if parameter.access != StructuralAccess::Owned
+        || parameter.multiplicity != StructuralMultiplicity::Linear
+        || result.multiplicity != StructuralMultiplicity::Linear
+    {
+        return Err("byte-run initialization changed its linear custody contract");
+    }
+    let run = run_descriptor(types, result.structural_type, "byte-run initialization")?;
+    if run.extent_type != parameter.structural_type {
+        return Err("byte-run initialization changed its backing extent carrier");
+    }
+    Ok(ByteRunInitializeContract { run, result })
+}
+
+pub fn byte_run_retire_contract<'module>(
+    types: &'module [StructuralTypeDeclaration],
+    boundary: &'module BoundaryMachineDeclaration,
+) -> Result<ByteRunRetireContract<'module>, &'static str> {
+    if boundary.declaration.as_ref().map(|row| row.execution)
+        != Some(CheckedBoundaryExecution::ByteRun(
+            ByteRunOperation::RetireByteRun,
+        ))
+        || !boundary.scalar_parameters.is_empty()
+    {
+        return Err("byte-run retirement has no authenticated core execution");
+    }
+    let [parameter] = boundary.structural_parameters.as_slice() else {
+        return Err("byte-run retirement requires one owned byte run");
+    };
+    let BoundaryMachineResult::Structural(result) = &boundary.result else {
+        return Err("byte-run retirement must return the existing extent");
+    };
+    if parameter.access != StructuralAccess::Owned
+        || parameter.multiplicity != StructuralMultiplicity::Linear
+        || result.multiplicity != StructuralMultiplicity::Linear
+    {
+        return Err("byte-run retirement changed its linear custody contract");
+    }
+    let run = run_descriptor(types, parameter.structural_type, "byte-run retirement")?;
+    if run.extent_type != result.structural_type {
+        return Err("byte-run retirement changed its backing extent carrier");
+    }
+    Ok(ByteRunRetireContract { run, result })
 }
 
 fn run_descriptor(

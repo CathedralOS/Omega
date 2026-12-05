@@ -1152,6 +1152,8 @@ fn audit_instruction_places(
         Kind::ReleaseActivationClaim { source, .. }
         | Kind::SplitActivationClaim { source, .. }
         | Kind::SplitRun { source, .. }
+        | Kind::InitializeByteRun { source, .. }
+        | Kind::EstablishRunSlice { source, .. }
         | Kind::EstablishAccessReference { source, .. }
         | Kind::UpgradeMutability { source, .. }
         | Kind::EstablishReference { source, .. }
@@ -2604,7 +2606,9 @@ fn rewrite_block_scalars(block: &mut LegalizedScalarBlock, map: &DenseIdMap<Valu
             | Kind::EstablishByteSequenceLiteral { .. }
             | Kind::Constant(_)
             | Kind::BoundarySettlement(_)
-            | Kind::NormalizedForeignCall(_) => {}
+            | Kind::NormalizedForeignCall(_)
+            | Kind::InitializeByteRun { .. }
+            | Kind::EstablishRunSlice { .. } => {}
         }
     }
 

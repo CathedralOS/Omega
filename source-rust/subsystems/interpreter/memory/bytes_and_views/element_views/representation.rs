@@ -23,9 +23,15 @@ pub(crate) struct RepresentationView {
 }
 
 enum ByteStorage {
+    Empty,
     Array {
         storage: ArrayStorage,
         offset: usize,
+    },
+    Provider {
+        allocation: arena::Handle<crate::storage_providers::ProviderStorageSlot>,
+        offset: usize,
+        length: usize,
     },
     Immutable(ByteSequenceView),
     Typed {
@@ -103,13 +109,85 @@ impl RepresentationView {
                     index,
                 }
             }
-            ByteStorage::Typed { .. } => {
+            ByteStorage::Typed { .. } | ByteStorage::Empty | ByteStorage::Provider { .. } => {
                 return Err(TerminalInterpretError::UnsupportedSemanticVariant(
                     "byte element storage of a typed representation view",
                 ));
             }
         };
         Ok((endpoint, leaf.scalar_type))
+    }
+
+    pub(crate) fn empty(layout: RepresentationElementLayout) -> Self {
+        Self {
+            storage: ByteStorage::Empty,
+            start: 0,
+            length: 0,
+            layout,
+        }
+    }
+
+    pub(crate) fn of_provider_bytes(
+        allocation: arena::Handle<crate::storage_providers::ProviderStorageSlot>,
+        offset: usize,
+        byte_length: usize,
+        layout: RepresentationElementLayout,
+    ) -> Result<Self, TerminalInterpretError> {
+        let stride = usize::try_from(layout.size).map_err(|_| malformed())?;
+        if stride == 0 || !byte_length.is_multiple_of(stride) {
+            return Err(malformed());
+        }
+        Ok(Self {
+            storage: ByteStorage::Provider {
+                allocation,
+                offset,
+                length: byte_length,
+            },
+            start: 0,
+            length: byte_length / stride,
+            layout,
+        })
+    }
+
+    pub(crate) fn provider_byte_window(
+        &self,
+        view_window: std::ops::Range<usize>,
+    ) -> Result<
+        Option<(
+            arena::Handle<crate::storage_providers::ProviderStorageSlot>,
+            usize,
+            usize,
+        )>,
+        TerminalInterpretError,
+    > {
+        match &self.storage {
+            ByteStorage::Provider {
+                allocation,
+                offset,
+                length,
+            } => {
+                let stride = usize::try_from(self.layout.size).map_err(|_| malformed())?;
+                let start_elem = self
+                    .start
+                    .checked_add(view_window.start)
+                    .ok_or(malformed())?;
+                let end_elem = self.start.checked_add(view_window.end).ok_or(malformed())?;
+                if end_elem > self.start + self.length {
+                    return Err(malformed());
+                }
+                let rel_start = start_elem.checked_mul(stride).ok_or(malformed())?;
+                let rel_end = end_elem.checked_mul(stride).ok_or(malformed())?;
+                if rel_end > *length {
+                    return Err(malformed());
+                }
+                Ok(Some((
+                    *allocation,
+                    offset.checked_add(rel_start).ok_or(malformed())?,
+                    rel_end - rel_start,
+                )))
+            }
+            _ => Ok(None),
+        }
     }
 
     pub(crate) fn retain_storage(
@@ -119,14 +197,14 @@ impl RepresentationView {
         match &self.storage {
             ByteStorage::Array { storage, .. } => retained.array_storage(storage),
             ByteStorage::Typed { source, .. } => source.retain_storage(retained),
-            ByteStorage::Immutable(_) => {}
+            ByteStorage::Empty | ByteStorage::Provider { .. } | ByteStorage::Immutable(_) => {}
         }
     }
 
     pub(crate) fn retained_bytes(&self) -> Option<&ByteSequenceView> {
         match &self.storage {
             ByteStorage::Immutable(view) => Some(view),
-            ByteStorage::Array { .. } => None,
+            ByteStorage::Empty | ByteStorage::Provider { .. } | ByteStorage::Array { .. } => None,
             ByteStorage::Typed { source, .. } => source.retained_bytes(),
         }
     }
@@ -221,6 +299,26 @@ impl TerminalExecution<'_> {
                 {
                     ByteStorage::Immutable(bytes.clone())
                 }
+                ByteSequenceBinding::Representation(view)
+                    if crate::storage::reference::access_covers(view.access(), source.access) =>
+                {
+                    let ElementViewBacking::Representation(rep) = &view.backing else {
+                        return Err(malformed());
+                    };
+                    if let Some((allocation, offset, _)) =
+                        rep.provider_byte_window(view.window.clone())?
+                    {
+                        ByteStorage::Provider {
+                            allocation,
+                            offset,
+                            length: end,
+                        }
+                    } else if view.len() == 0 {
+                        ByteStorage::Empty
+                    } else {
+                        return Err(malformed());
+                    }
+                }
                 _ => return Err(malformed()),
             }
         } else {
@@ -286,6 +384,29 @@ impl TerminalExecution<'_> {
         index: usize,
     ) -> Result<u8, TerminalInterpretError> {
         match storage {
+            ByteStorage::Empty => Err(malformed()),
+            ByteStorage::Provider {
+                allocation,
+                offset,
+                length,
+            } => {
+                if index >= *length {
+                    return Err(malformed());
+                }
+                let crate::storage_providers::ProviderStorageSlot::Live { allocation, .. } =
+                    self.provider_storage.allocations.get(*allocation)
+                else {
+                    return Err(malformed());
+                };
+                let bytes = allocation
+                    .bytes()
+                    .read()
+                    .map_err(TerminalInterpretError::ResidentStorage)?;
+                bytes
+                    .get(offset.checked_add(index).ok_or(malformed())?)
+                    .copied()
+                    .ok_or(malformed())
+            }
             ByteStorage::Array { storage, offset } => {
                 self.stored_byte_array_read(storage, offset.checked_add(index).ok_or(malformed())?)
             }
@@ -356,25 +477,54 @@ impl TerminalExecution<'_> {
             scalar.scalar_type(),
             self.closed_scalar(scalar.scalar_type())?,
         )?;
-        let ByteStorage::Array { storage, offset } = &representation.storage else {
-            return Err(malformed());
-        };
-        let position = offset.checked_add(position).ok_or(malformed())?;
-        let width = scalar_width(self.closed_scalar(scalar.scalar_type())?)?;
-        let extent = self.stored_byte_array_length(storage)?;
-        if position.checked_add(width).is_none_or(|end| end > extent) {
-            return Err(malformed());
+        match &representation.storage {
+            ByteStorage::Provider {
+                allocation,
+                offset,
+                length,
+            } => {
+                let scalar_type = self.closed_scalar(scalar.scalar_type())?;
+                let width = scalar_width(scalar_type)?;
+                if position.checked_add(width).is_none_or(|end| end > *length) {
+                    return Err(malformed());
+                }
+                let abs = offset.checked_add(position).ok_or(malformed())?;
+                let bits = encode_scalar(scalar, scalar_type)?;
+                let crate::storage_providers::ProviderStorageSlot::Live { allocation, .. } =
+                    self.provider_storage.allocations.get_mut(*allocation)
+                else {
+                    return Err(malformed());
+                };
+                let mut guard = allocation
+                    .bytes_mut()
+                    .write()
+                    .map_err(TerminalInterpretError::ResidentStorage)?;
+                let target = guard.get_mut(abs..abs + width).ok_or(malformed())?;
+                for (byte_index, slot) in target.iter_mut().enumerate() {
+                    *slot = (bits >> (byte_index * 8)) as u8;
+                }
+                Ok(())
+            }
+            ByteStorage::Array { storage, offset } => {
+                let position = offset.checked_add(position).ok_or(malformed())?;
+                let width = scalar_width(self.closed_scalar(scalar.scalar_type())?)?;
+                let extent = self.stored_byte_array_length(storage)?;
+                if position.checked_add(width).is_none_or(|end| end > extent) {
+                    return Err(malformed());
+                }
+                let scalar_type = self.closed_scalar(scalar.scalar_type())?;
+                let bits = encode_scalar(scalar, scalar_type)?;
+                for byte_index in 0..width {
+                    self.stored_byte_array_write(
+                        storage,
+                        position + byte_index,
+                        (bits >> (byte_index * 8)) as u8,
+                    )?;
+                }
+                Ok(())
+            }
+            _ => Err(malformed()),
         }
-        let scalar_type = self.closed_scalar(scalar.scalar_type())?;
-        let bits = encode_scalar(scalar, scalar_type)?;
-        for byte_index in 0..width {
-            self.stored_byte_array_write(
-                storage,
-                position + byte_index,
-                (bits >> (byte_index * 8)) as u8,
-            )?;
-        }
-        Ok(())
     }
 }
 

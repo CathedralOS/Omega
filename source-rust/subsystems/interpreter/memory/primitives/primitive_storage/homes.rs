@@ -383,7 +383,7 @@ impl TerminalExecution<'_> {
         referent.path.push(StructuralPathSegment::FixedIndex(index));
         let endpoint = match binding {
             ByteSequenceBinding::Representation(view)
-                if access == StructuralAccess::SharedBorrow =>
+                if crate::storage::reference::access_covers(view.access(), access) =>
             {
                 PrimitiveStorageEndpoint::RepresentationByte(RepresentationByte {
                     view: std::sync::Arc::clone(view),

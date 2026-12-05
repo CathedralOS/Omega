@@ -32,10 +32,10 @@ public data WorkerSlot {
     state: AtomicU64;
     accumulator: AtomicU64;
     task_result: AtomicU64;
-    pad1: u64;
-    pad2: u64;
-    pad3: u64;
-    pad4: u64;
+    arg0: AtomicU64;
+    arg1: AtomicU64;
+    arg2: AtomicU64;
+    arg3: AtomicU64;
     pad5: u64;
     pad6: u64;
     pad7: u64;
@@ -57,10 +57,10 @@ public data WorkerPoolState {
     task_kind: AtomicU64;
     task_arg: AtomicU64;
     started_workers: AtomicU64;
-    cfg_pad0: u64;
-    cfg_pad1: u64;
-    cfg_pad2: u64;
-    cfg_pad3: u64;
+    range_total: AtomicU64;
+    range_chunk: AtomicU64;
+    range_arg: AtomicU64;
+    job_status: AtomicU64;
     cfg_pad4: u64;
     cfg_pad5: u64;
     cfg_pad6: u64;
@@ -486,4 +486,155 @@ crashes? Trap crashes? Abort {
     machine finish_worker(pool: @WorkerPoolState, worker_id: u64) reaches none {
         mark_worker_state(pool, worker_id, 2u64);
     }
+}
+
+// Half-open work item range `[start, end)` assigned to one ticket or worker.
+public data WorkerRange {
+    start: u64;
+    end: u64;
+}
+
+// Scoped synchronous parallel range job parameters.
+public data SharedBufferJob {
+    worker_count: u64;
+    total_items: u64;
+    chunk_size: u64;
+    task_arg: u64;
+}
+
+// Compute the half-open range `[start, end)` for `ticket` under the active
+// `parallel_for_ranges` dispatch stored in `pool`.
+public machine range_for_ticket(pool: @WorkerPoolState, ticket: u64) -> WorkerRange
+ensures result.start <= result.end
+reaches none {
+    let total: u64 = pool.range_total.load(Receive);
+    let chunk: u64 = pool.range_chunk.load(Receive);
+    transition total == 0u64 || chunk == 0u64 {
+        true -> (WorkerRange { start: 0u64, end: 0u64 }),
+        false -> compute(ticket, chunk, total)
+    }
+
+    machine compute(ticket: u64, chunk: u64, total: u64) -> WorkerRange
+    requires total > 0u64, chunk > 0u64
+    ensures result.start <= result.end
+    reaches none {
+        let max_q: u64 = total / chunk;
+        transition ticket > max_q {
+            true -> (WorkerRange { start: total, end: total }),
+            false -> clamp(ticket *% chunk, chunk, total)
+        }
+    }
+
+    machine clamp(start: u64, chunk: u64, total: u64) -> WorkerRange
+    requires total > 0u64, chunk > 0u64
+    ensures result.start <= result.end
+    reaches none {
+        transition start >= total {
+            true -> (WorkerRange { start: total, end: total }),
+            false -> bounded(start, chunk, total)
+        }
+    }
+
+    machine bounded(start: u64, chunk: u64, total: u64) -> WorkerRange
+    requires start < total, chunk > 0u64
+    ensures result.start <= result.end
+    reaches none {
+        let rem: u64 = total - start;
+        transition chunk >= rem {
+            true -> (WorkerRange { start: start, end: total }),
+            false -> (WorkerRange { start: start, end: start + chunk })
+        }
+    }
+}
+
+// Partition `[0, total_items)` contiguously across `worker_count` workers for
+// `worker_id` (`0..worker_count`), balancing remainders across early workers.
+public machine partition_for_worker(
+    total_items: u64,
+    worker_count: u64,
+    worker_id: u64
+) -> WorkerRange
+ensures result.start <= result.end
+reaches none {
+    transition total_items == 0u64 || worker_count == 0u64 || worker_id >= worker_count {
+        true -> (WorkerRange { start: total_items, end: total_items }),
+        false -> compute(total_items, worker_count, worker_id)
+    }
+
+    machine compute(total_items: u64, worker_count: u64, worker_id: u64) -> WorkerRange
+    requires total_items > 0u64, worker_count > 0u64, worker_id < worker_count
+    ensures result.start <= result.end
+    reaches none {
+        let base: u64 = total_items / worker_count;
+        let rem: u64 = total_items % worker_count;
+        transition worker_id < rem {
+            true -> head_worker(total_items, worker_id, base),
+            false -> tail_worker(total_items, worker_id, base, rem)
+        }
+    }
+
+    machine head_worker(total_items: u64, worker_id: u64, base: u64) -> WorkerRange
+    ensures result.start <= result.end
+    reaches none {
+        let start: u64 = worker_id *% (base +% 1u64);
+        clamp_span(total_items, start, base +% 1u64)
+    }
+
+    machine tail_worker(total_items: u64, worker_id: u64, base: u64, rem: u64) -> WorkerRange
+    ensures result.start <= result.end
+    reaches none {
+        let start: u64 = (worker_id *% base) +% rem;
+        clamp_span(total_items, start, base)
+    }
+
+    machine clamp_span(total_items: u64, start: u64, len: u64) -> WorkerRange
+    ensures result.start <= result.end
+    reaches none {
+        transition start >= total_items {
+            true -> (WorkerRange { start: total_items, end: total_items }),
+            false -> bounded(total_items, start, len)
+        }
+    }
+
+    machine bounded(total_items: u64, start: u64, len: u64) -> WorkerRange
+    requires start < total_items
+    ensures result.start <= result.end
+    reaches none {
+        let rem: u64 = total_items - start;
+        transition len >= rem {
+            true -> (WorkerRange { start: start, end: total_items }),
+            false -> (WorkerRange { start: start, end: start + len })
+        }
+    }
+}
+
+// Execute `ticket_count` custom `WorkerTask::run` tickets (`0..ticket_count`)
+// inline on the caller thread (`worker_id = 0`) without waking OS workers.
+public machine run_inline_range_tasks(
+    pool: @WorkerPoolState,
+    ticket_count: u64,
+    task_arg: u64
+)
+reaches none
+terminates? {
+    step(pool, 0u64, ticket_count, task_arg);
+
+    machine step(pool: @WorkerPoolState, ticket: u64, ticket_count: u64, task_arg: u64)
+    reaches none
+    terminates? {
+        transition ticket < ticket_count {
+            true -> run_one(pool, ticket, ticket_count, task_arg),
+            false -> done()
+        }
+    }
+
+    machine run_one(pool: @WorkerPoolState, ticket: u64, ticket_count: u64, task_arg: u64)
+    requires ticket < ticket_count
+    reaches none
+    terminates? {
+        execute_task_ticket(pool, 0u64, ticket, 2u64, task_arg);
+        step(pool, ticket + 1u64, ticket_count, task_arg);
+    }
+
+    machine done() reaches none {}
 }

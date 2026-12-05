@@ -736,4 +736,581 @@ impl TerminalExecution<'_> {
             .commit_cursor(identity_cursor);
         Ok(())
     }
+
+    pub(crate) fn run_slice(
+        &mut self,
+        operation: &Operation,
+        slice_op: language_core::sealed_intrinsics::RunSliceOperation,
+        boundary: &BoundaryMachineDeclaration,
+    ) -> Result<(), TerminalInterpretError> {
+        use crate::storage::byte_sequences::binding::ByteSequenceBinding;
+        use crate::storage::element_views::ElementView;
+        use crate::storage::element_views::representation::RepresentationView;
+        use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
+        use std::sync::Arc;
+        use terminal_psi::{StructuralAccess, StructuralTypeShape};
+        use terminal_semantics::{RepresentationElementLayout, RepresentationScalarLeaf};
+
+        operation_kind!(operation => BoundaryCall {
+            arguments,
+            structural_arguments,
+            completion_receipts,
+            ..
+        });
+        let [source] = structural_arguments.as_slice() else {
+            return Err(malformed());
+        };
+        if !arguments.is_empty() || !completion_receipts.is_empty() {
+            return Err(malformed());
+        }
+        let access = match slice_op {
+            language_core::sealed_intrinsics::RunSliceOperation::Shared => {
+                StructuralAccess::SharedBorrow
+            }
+            language_core::sealed_intrinsics::RunSliceOperation::Mutable => {
+                StructuralAccess::MutableBorrow
+            }
+        };
+        self.validate_descriptor_borrow(source, access)?;
+        let program = Arc::clone(&self.program);
+        let contract = terminal_semantics::run_slice_contract(
+            &program.catalogs.types.structural_types,
+            boundary,
+        )
+        .map_err(TerminalInterpretError::ContentTransformationMismatch)?;
+        if contract.access != access {
+            return Err(TerminalInterpretError::ContentTransformationMismatch(
+                "run slice access disagrees with boundary contract",
+            ));
+        }
+        let result = operation.result.structural().ok_or(malformed())?;
+        if self.structural_values.contains_key(&result.place)
+            || !result.qualifications.is_empty()
+            || !result.qualification_establishments.is_empty()
+            || !result.claims.is_empty()
+        {
+            return Err(malformed());
+        }
+        for requirement in &boundary.requires {
+            let mut path = source.path.clone();
+            path.extend_from_slice(&requirement.path);
+            let subject = self.resolve_live_projection(source.place, &path, access)?;
+            if requirement.argument_index != 0
+                || !subject.qualifications.contains(&requirement.domain)
+            {
+                return Err(TerminalInterpretError::ClaimTransferMismatch);
+            }
+        }
+        let owner = self.resolve_live_projection(source.place, &source.path, access)?;
+        let owner_place = StructuralRuntimePlace::from(&owner);
+        let mut backing_source = source.clone();
+        backing_source
+            .path
+            .push(StructuralPathSegment::Field(contract.run.storage));
+        let child = ConstructorValue::resolve(self, &backing_source)?;
+        let ConstructorValue::Access(backing) = &child else {
+            return Err(malformed());
+        };
+        let backing_place = StructuralRuntimePlace::from(backing);
+        let read_u64 = |home: &StructuralRuntimePlace, field: StructuralFieldId| {
+            let value = self
+                .scalar_field_contents(&StructuralScalarRuntimeField::member(home.clone(), field))?
+                .ok_or(malformed())?;
+            let TerminalScalarValue::Integer { value, .. } = value else {
+                return Err(malformed());
+            };
+            match value {
+                IntegerValue::Unsigned(v) => u64::try_from(v).map_err(|_| malformed()),
+                IntegerValue::Signed(v) => u64::try_from(v).map_err(|_| malformed()),
+            }
+        };
+        let count = read_u64(&owner_place, contract.run.count)?;
+        let _base = read_u64(&backing_place, contract.run.base)?;
+        let length = read_u64(&backing_place, contract.run.length)?;
+
+        let result_decl = self.structural_declaration(result.structural_type)?.clone();
+        let is_byte_view = result_decl.shape.is_borrowed_byte_view();
+        let layout = if is_byte_view {
+            if !result.projected_qualifications.is_empty() {
+                return Err(malformed());
+            }
+            RepresentationElementLayout {
+                size: 1,
+                alignment: 1,
+                leaves: vec![RepresentationScalarLeaf {
+                    path: Vec::new(),
+                    offset: 0,
+                    scalar_type: ScalarType::Integer(
+                        IntegerType::new(IntegerSign::Unsigned, 8).map_err(|_| malformed())?,
+                    ),
+                }],
+            }
+        } else if let StructuralTypeShape::ElementView {
+            element,
+            access: view_access,
+            ..
+        } = result_decl.shape
+        {
+            let expected_access = match access {
+                StructuralAccess::SharedBorrow => {
+                    view_access.is_none() || view_access == Some(StructuralAccess::SharedBorrow)
+                }
+                StructuralAccess::MutableBorrow => {
+                    view_access == Some(StructuralAccess::MutableBorrow)
+                }
+                _ => false,
+            };
+            if !expected_access {
+                return Err(malformed());
+            }
+            terminal_semantics::representation_element_layout(
+                program.catalogs.types.structural_types.iter(),
+                element,
+            )
+            .ok_or_else(|| {
+                TerminalInterpretError::ContentTransformationMismatch(
+                    "run slice requires a representable native element layout",
+                )
+            })?
+        } else {
+            return Err(malformed());
+        };
+
+        let expected_length = count.checked_mul(layout.size).ok_or(malformed())?;
+        if length != expected_length {
+            return Err(TerminalInterpretError::ContentTransformationMismatch(
+                "run slice byte length disagrees with element count and stride",
+            ));
+        }
+        let count_usize = usize::try_from(count).map_err(|_| malformed())?;
+        let length_usize = usize::try_from(length).map_err(|_| malformed())?;
+
+        if let Some(&binding) = self.provider_storage.descriptors.get(&backing_place) {
+            if !self.provider_storage.binding_is_live(binding) || binding.length != length {
+                return Err(TerminalInterpretError::ContentTransformationMismatch(
+                    "run slice lost its live provider backing",
+                ));
+            }
+            if binding.resident != arena::Handle::default() {
+                self.provider_storage.require_complete_resident(binding)?;
+                let (_, _, compatibility) = self.live_run_custody(binding.resident)?;
+                if compatibility
+                    .placement()
+                    .field_regions()
+                    .iter()
+                    .any(|region| {
+                        region.observation() != access_vocabulary::ObservationModel::Stable
+                    })
+                {
+                    return Err(TerminalInterpretError::ContentTransformationMismatch(
+                        "run slice requires Stable RAM placement",
+                    ));
+                }
+            }
+            let rep = if count_usize == 0 {
+                RepresentationView::empty(layout)
+            } else {
+                let offset = usize::try_from(binding.offset).map_err(|_| malformed())?;
+                RepresentationView::of_provider_bytes(
+                    binding.allocation,
+                    offset,
+                    length_usize,
+                    layout,
+                )?
+            };
+            let mut identity_cursor = self.local_structural_identities.cursor();
+            let mut descriptor_value =
+                self.mint_staged(&mut identity_cursor, result.structural_type)?;
+            descriptor_value.projected_qualifications = result.projected_qualifications.clone();
+            self.local_structural_identities
+                .commit_cursor(identity_cursor);
+            let element_view =
+                ElementView::representation(rep, descriptor_value.clone(), access, source.place);
+            if is_byte_view {
+                self.byte_sequence_values.insert(
+                    result.place,
+                    ByteSequenceBinding::Representation(Arc::new(element_view)),
+                )?;
+            } else {
+                self.element_view_values
+                    .insert(result.place, element_view)?;
+            }
+            self.structural_values
+                .insert(result.place, descriptor_value)?;
+            self.track_affine_result(result);
+            let loan_completions = self.loan_completions_for_operation(operation.id)?;
+            if slice_op == language_core::sealed_intrinsics::RunSliceOperation::Shared
+                && !loan_completions.is_empty()
+            {
+                return Err(malformed());
+            }
+            self.complete_loan_custody(&loan_completions)?;
+            Ok(())
+        } else if count == 0 {
+            let mut identity_cursor = self.local_structural_identities.cursor();
+            let mut descriptor_value =
+                self.mint_staged(&mut identity_cursor, result.structural_type)?;
+            descriptor_value.projected_qualifications = result.projected_qualifications.clone();
+            self.local_structural_identities
+                .commit_cursor(identity_cursor);
+            let element_view = ElementView::representation(
+                RepresentationView::empty(layout),
+                descriptor_value.clone(),
+                access,
+                source.place,
+            );
+            if is_byte_view {
+                self.byte_sequence_values.insert(
+                    result.place,
+                    ByteSequenceBinding::Representation(Arc::new(element_view)),
+                )?;
+            } else {
+                self.element_view_values
+                    .insert(result.place, element_view)?;
+            }
+            self.structural_values
+                .insert(result.place, descriptor_value)?;
+            self.track_affine_result(result);
+            let loan_completions = self.loan_completions_for_operation(operation.id)?;
+            if slice_op == language_core::sealed_intrinsics::RunSliceOperation::Shared
+                && !loan_completions.is_empty()
+            {
+                return Err(malformed());
+            }
+            self.complete_loan_custody(&loan_completions)?;
+            Ok(())
+        } else {
+            Err(TerminalInterpretError::ContentTransformationMismatch(
+                "run slice requires live provider backing",
+            ))
+        }
+    }
+
+    pub(crate) fn byte_run(
+        &mut self,
+        operation: &Operation,
+        byte_op: language_core::sealed_intrinsics::ByteRunOperation,
+        boundary: &BoundaryMachineDeclaration,
+        handler: &mut impl crate::TerminalEffectHandler,
+    ) -> Result<(), TerminalInterpretError> {
+        match byte_op {
+            language_core::sealed_intrinsics::ByteRunOperation::InitializeZeroedBytes => {
+                self.initialize_byte_run(operation, boundary, handler)
+            }
+            language_core::sealed_intrinsics::ByteRunOperation::RetireByteRun => {
+                self.retire_byte_run(operation, boundary)
+            }
+        }
+    }
+
+    fn initialize_byte_run(
+        &mut self,
+        operation: &Operation,
+        boundary: &BoundaryMachineDeclaration,
+        handler: &mut impl crate::TerminalEffectHandler,
+    ) -> Result<(), TerminalInterpretError> {
+        operation_kind!(operation => BoundaryCall {
+            arguments,
+            structural_arguments,
+            completion_receipts,
+            ..
+        });
+        let [source] = structural_arguments.as_slice() else {
+            return Err(malformed());
+        };
+        if !arguments.is_empty() {
+            return Err(malformed());
+        }
+        let program = std::sync::Arc::clone(&self.program);
+        let contract = terminal_semantics::byte_run_initialize_contract(
+            &program.catalogs.types.structural_types,
+            boundary,
+        )
+        .map_err(TerminalInterpretError::ContentTransformationMismatch)?;
+        let result = self.require_fresh_access_result(operation)?;
+        super::validate_access_result_contract(result, contract.result, None)?;
+        let owner = self.resolve_live_projection(source.place, &source.path, source.access)?;
+        if crate::engine::custody::has_live_loan(self.reference_referents.as_map(), &owner) {
+            return Err(TerminalInterpretError::ClaimTransferMismatch);
+        }
+        for requirement in &boundary.requires {
+            let mut path = source.path.clone();
+            path.extend_from_slice(&requirement.path);
+            let subject = self.resolve_live_projection(source.place, &path, source.access)?;
+            if requirement.argument_index != 0
+                || !subject.qualifications.contains(&requirement.domain)
+            {
+                return Err(TerminalInterpretError::ClaimTransferMismatch);
+            }
+        }
+        let backing_place = StructuralRuntimePlace::from(&owner);
+        let read_u64 = |field: StructuralFieldId| {
+            let value = self
+                .scalar_field_contents(&StructuralScalarRuntimeField::member(
+                    backing_place.clone(),
+                    field,
+                ))?
+                .ok_or(malformed())?;
+            let TerminalScalarValue::Integer { scalar_type, value } = value else {
+                return Err(malformed());
+            };
+            let bits = match value {
+                IntegerValue::Unsigned(v) => u64::try_from(v).map_err(|_| malformed())?,
+                IntegerValue::Signed(v) => u64::try_from(v).map_err(|_| malformed())?,
+            };
+            Ok((scalar_type, bits))
+        };
+        let base = read_u64(contract.run.base)?;
+        let length = read_u64(contract.run.length)?;
+
+        let mut identity_cursor = self.local_structural_identities.cursor();
+        let parameter = &boundary.structural_parameters[0];
+        let retained = self.stage_owned_value(
+            source,
+            parameter.structural_type,
+            parameter.multiplicity,
+            &mut identity_cursor,
+        )?;
+        if completion_receipts.len() != retained.claim_paths.len() {
+            return Err(TerminalInterpretError::ClaimTransferMismatch);
+        }
+
+        let mut resolved_binding = self
+            .provider_storage
+            .descriptors
+            .get(&backing_place)
+            .copied();
+        if resolved_binding.is_none() && length.1 > 0 {
+            let request = super::TerminalProviderStorageRequest {
+                base: base.1,
+                length: length.1,
+                boundary: boundary.id,
+                provider: self.current_machine,
+            };
+            if let Some(supply) = handler
+                .resolve_provider_storage(&request)
+                .map_err(TerminalInterpretError::ResidentStorage)?
+            {
+                resolved_binding = Some(self.bind_dynamic_provider_storage(
+                    backing_place.clone(),
+                    &request,
+                    supply,
+                )?);
+            }
+        }
+        if let Some(binding) = resolved_binding {
+            if !self.provider_storage.binding_is_live(binding)
+                || binding.resident != arena::Handle::default()
+                || binding.length != length.1
+            {
+                return Err(TerminalInterpretError::ContentTransformationMismatch(
+                    "byte run initialization requires a vacant live allocation matching the extent length",
+                ));
+            }
+            let (allocation, _, _) = self.provider_storage.live_provider_allocation(&binding)?;
+            let offset = usize::try_from(binding.offset).map_err(|_| malformed())?;
+            let len = usize::try_from(binding.length).map_err(|_| malformed())?;
+            let guard = allocation
+                .bytes()
+                .read()
+                .map_err(TerminalInterpretError::ResidentStorage)?;
+            let slice = guard.get(offset..offset + len).ok_or(malformed())?;
+            if slice.iter().any(|&b| b != 0) {
+                return Err(TerminalInterpretError::ContentTransformationMismatch(
+                    "byte run initialization requires zero-filled backing bytes",
+                ));
+            }
+        } else if length.1 > 0 {
+            return Err(TerminalInterpretError::ContentTransformationMismatch(
+                "byte run initialization requires live provider backing",
+            ));
+        }
+
+        let mut claims = crate::engine::custody::complete_claims(
+            &self.live_claims,
+            structural_arguments,
+            completion_receipts,
+        )?;
+        for claim in &result.claims {
+            bind_result_claim(&mut claims, claim, result)?;
+        }
+        let mut value = self.mint_staged(&mut identity_cursor, result.structural_type)?;
+        value.qualifications = result.qualifications.clone();
+        value.projected_qualifications = result.projected_qualifications.clone();
+        let mut storage = ConstructorStorage::new(self.account.as_ref());
+        let run_home = StructuralRuntimePlace::from(&value);
+        Self::stage_run_descriptor_fields(
+            &mut storage,
+            &run_home,
+            contract.run,
+            base,
+            length,
+            length,
+            resolved_binding,
+        )?;
+        storage.validate_projected_memberships(self, &value, &result.projected_qualifications)?;
+        let mut frontier = self.live_affine_frontier.clone();
+        let mut consumed = Vec::new();
+        if !self.stage_constructor_operand(source, &mut frontier, &mut consumed)? {
+            return Err(TerminalInterpretError::ClaimTransferMismatch);
+        }
+        self.stage_result_affine_frontier(result, &mut frontier, &|region| {
+            storage.case_at_projection(self, &value, &region.path)
+        })?;
+        let retirement = self.prepare_constructor_operands(frontier, &consumed, claims)?;
+        storage.into_detached()?.install(self)?;
+        self.structural_values.insert(result.place, value)?;
+        retirement.commit(self)?;
+        self.local_structural_identities
+            .commit_cursor(identity_cursor);
+        Ok(())
+    }
+
+    fn retire_byte_run(
+        &mut self,
+        operation: &Operation,
+        boundary: &BoundaryMachineDeclaration,
+    ) -> Result<(), TerminalInterpretError> {
+        operation_kind!(operation => BoundaryCall {
+            arguments,
+            structural_arguments,
+            completion_receipts,
+            ..
+        });
+        let [source] = structural_arguments.as_slice() else {
+            return Err(malformed());
+        };
+        if !arguments.is_empty() {
+            return Err(malformed());
+        }
+        let program = std::sync::Arc::clone(&self.program);
+        let contract = terminal_semantics::byte_run_retire_contract(
+            &program.catalogs.types.structural_types,
+            boundary,
+        )
+        .map_err(TerminalInterpretError::ContentTransformationMismatch)?;
+        let result = self.require_fresh_access_result(operation)?;
+        super::validate_access_result_contract(result, contract.result, None)?;
+        let owner = self.resolve_live_projection(source.place, &source.path, source.access)?;
+        if crate::engine::custody::has_live_loan(self.reference_referents.as_map(), &owner) {
+            return Err(TerminalInterpretError::ClaimTransferMismatch);
+        }
+        for requirement in &boundary.requires {
+            let mut path = source.path.clone();
+            path.extend_from_slice(&requirement.path);
+            let subject = self.resolve_live_projection(source.place, &path, source.access)?;
+            if requirement.argument_index != 0
+                || !subject.qualifications.contains(&requirement.domain)
+            {
+                return Err(TerminalInterpretError::ClaimTransferMismatch);
+            }
+        }
+        let (backing_place, _base, length, count) =
+            self.read_run_descriptor_values(source, contract.run)?;
+        if count.1 != length.1 {
+            return Err(TerminalInterpretError::ContentTransformationMismatch(
+                "byte-run retire requires byte count equal to backing extent length",
+            ));
+        }
+        let mut backing_source = source.clone();
+        backing_source
+            .path
+            .push(StructuralPathSegment::Field(contract.run.storage));
+        let child = ConstructorValue::resolve(self, &backing_source)?;
+        let ConstructorValue::Access(backing) = &child else {
+            return Err(malformed());
+        };
+        let cleaned_binding =
+            if let Some(&binding) = self.provider_storage.descriptors.get(&backing_place) {
+                if !self.provider_storage.binding_is_live(binding) || binding.length != length.1 {
+                    return Err(TerminalInterpretError::ContentTransformationMismatch(
+                        "byte-run retire lost its live provider backing",
+                    ));
+                }
+                if binding.resident != arena::Handle::default() {
+                    let super::ResidentStorageSlot::Live { cells, .. } =
+                        self.provider_storage.residents.get(binding.resident)
+                    else {
+                        return Err(malformed());
+                    };
+                    if cells.iter().any(|cell| {
+                        !cell.vacant_fields.is_empty()
+                            || !cell.claim_paths.is_empty()
+                            || !cell.affine_regions.is_empty()
+                    }) {
+                        return Err(TerminalInterpretError::ContentTransformationMismatch(
+                            "byte-run retire cannot discard cells with retained claims or holes",
+                        ));
+                    }
+                }
+                Some((
+                    binding.resident,
+                    super::ProviderStorageBinding {
+                        resident: arena::Handle::default(),
+                        ..binding
+                    },
+                ))
+            } else {
+                None
+            };
+
+        let mut identity_cursor = self.local_structural_identities.cursor();
+        let parameter = &boundary.structural_parameters[0];
+        let retained = self.stage_owned_value(
+            source,
+            parameter.structural_type,
+            parameter.multiplicity,
+            &mut identity_cursor,
+        )?;
+        let expected_run_claims =
+            BTreeSet::from([vec![StructuralPathSegment::Field(contract.run.storage)]]);
+        let actual_run_claims: BTreeSet<_> = retained.claim_paths.iter().cloned().collect();
+        if actual_run_claims != expected_run_claims
+            || completion_receipts.len() != retained.claim_paths.len()
+            || backing
+                .qualifications
+                .iter()
+                .any(|domain| !result.qualifications.contains(domain))
+        {
+            return Err(TerminalInterpretError::ClaimTransferMismatch);
+        }
+        let mut claims = crate::engine::custody::complete_claims(
+            &self.live_claims,
+            structural_arguments,
+            completion_receipts,
+        )?;
+        for claim in &result.claims {
+            bind_result_claim(&mut claims, claim, result)?;
+        }
+        let mut value = self.mint_staged(&mut identity_cursor, result.structural_type)?;
+        value.qualifications = result.qualifications.clone();
+        value.projected_qualifications = backing.projected_qualifications.clone();
+        let mut storage = ConstructorStorage::new(self.account.as_ref());
+        let result_place = StructuralRuntimePlace::from(&value);
+        storage.stage(self, &backing_source, &child, &result_place, true)?;
+        if let Some((_, cleaned)) = cleaned_binding {
+            storage.stage_provider_descriptor(result_place, cleaned)?;
+        }
+        storage.validate_projected_memberships(self, &value, &result.projected_qualifications)?;
+        let mut frontier = self.live_affine_frontier.clone();
+        let mut consumed = Vec::new();
+        if !self.stage_constructor_operand(source, &mut frontier, &mut consumed)? {
+            return Err(TerminalInterpretError::ClaimTransferMismatch);
+        }
+        self.stage_result_affine_frontier(result, &mut frontier, &|region| {
+            storage.case_at_projection(self, &value, &region.path)
+        })?;
+        let retirement = self.prepare_constructor_operands(frontier, &consumed, claims)?;
+        if let Some((resident, _)) = cleaned_binding
+            && resident != arena::Handle::default()
+        {
+            std::mem::take(self.provider_storage.residents.get_mut(resident));
+        }
+        storage.into_detached()?.install(self)?;
+        self.structural_values.insert(result.place, value)?;
+        retirement.commit(self)?;
+        self.local_structural_identities
+            .commit_cursor(identity_cursor);
+        Ok(())
+    }
 }

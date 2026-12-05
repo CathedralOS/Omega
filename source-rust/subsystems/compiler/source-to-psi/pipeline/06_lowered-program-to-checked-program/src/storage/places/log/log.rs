@@ -1157,16 +1157,26 @@ impl<'a> Storage<'a> {
                         }
                     }
                 }
-                let preserves_extent_descriptor =
+                let (preserves_extent_descriptor, is_run_slice) =
                     if let OperationKind::BoundaryCall { boundary, .. } = kind {
                         self.module
                             .boundary_machine(*boundary)
                             .and_then(|decl| decl.declaration.as_ref())
-                            .is_some_and(|decl| {
-                                decl.execution == terminal_psi::CheckedBoundaryExecution::AccessView
+                            .map_or((false, false), |decl| {
+                                (
+                                    matches!(
+                                        decl.execution,
+                                        terminal_psi::CheckedBoundaryExecution::AccessView
+                                            | terminal_psi::CheckedBoundaryExecution::RunSlice(_)
+                                    ),
+                                    matches!(
+                                        decl.execution,
+                                        terminal_psi::CheckedBoundaryExecution::RunSlice(_)
+                                    ),
+                                )
                             })
                     } else {
-                        false
+                        (false, false)
                     };
                 for argument in kind.structural_arguments() {
                     match argument.access {
@@ -1180,8 +1190,12 @@ impl<'a> Storage<'a> {
                                         .structural_place_type(root)
                                         .and_then(|ty| self.module.structural_type(ty))
                                         .is_some_and(|decl| {
-                                            self.module.identities.text(decl.declaration_identity)
-                                                == Some("toolchain::Extent")
+                                            let ident = self
+                                                .module
+                                                .identities
+                                                .text(decl.declaration_identity);
+                                            ident == Some("toolchain::Extent")
+                                                || (is_run_slice && ident == Some("toolchain::Run"))
                                         })
                                 });
                             if !only_extent_descriptors {

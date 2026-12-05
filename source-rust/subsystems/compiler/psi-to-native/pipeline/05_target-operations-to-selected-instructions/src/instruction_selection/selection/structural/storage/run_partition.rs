@@ -304,6 +304,70 @@ pub(crate) fn emit(
             builder.transport.pointers.push((result.place, pointer));
             Ok(())
         }
+        LegalizedScalarInstructionKind::InitializeByteRun {
+            result,
+            source,
+            source_base_offset,
+            source_length_offset,
+            result_base_offset,
+            result_length_offset,
+            result_count_offset,
+            result_byte_size,
+            result_alignment,
+        } => {
+            let slot = builder.transport.push_structural_local_slot(
+                row.operation,
+                result.place,
+                *result_byte_size,
+                u16::try_from(*result_alignment).map_err(|_| invalid())?,
+            );
+            let pointer = super::super::local_storage::address(
+                builder,
+                row,
+                slot,
+                0,
+                *result_byte_size,
+                true,
+            )?;
+            let src_ptr = super::super::place_pointer(builder, row, source.place, 0)?;
+            let base = load_field(builder, row, result.place, src_ptr, *source_base_offset)?;
+            let length = load_field(builder, row, result.place, src_ptr, *source_length_offset)?;
+            super::super::local_storage::store(builder, row, slot, *result_base_offset, base)?;
+            super::super::local_storage::store(builder, row, slot, *result_length_offset, length)?;
+            super::super::local_storage::store(builder, row, slot, *result_count_offset, length)?;
+            builder.transport.pointers.push((result.place, pointer));
+            Ok(())
+        }
+        LegalizedScalarInstructionKind::EstablishRunSlice {
+            result,
+            source,
+            source_base_offset,
+            source_count_offset,
+            result_byte_size,
+            result_alignment,
+        } => {
+            let slot = builder.transport.push_structural_local_slot(
+                row.operation,
+                result.place,
+                *result_byte_size,
+                u16::try_from(*result_alignment).map_err(|_| invalid())?,
+            );
+            let pointer = super::super::local_storage::address(
+                builder,
+                row,
+                slot,
+                0,
+                *result_byte_size,
+                true,
+            )?;
+            let src_ptr = super::super::place_pointer(builder, row, source.place, 0)?;
+            let base = load_field(builder, row, result.place, src_ptr, *source_base_offset)?;
+            let count = load_field(builder, row, result.place, src_ptr, *source_count_offset)?;
+            super::super::local_storage::store(builder, row, slot, 0, base)?;
+            super::super::local_storage::store(builder, row, slot, 8, count)?;
+            builder.transport.pointers.push((result.place, pointer));
+            Ok(())
+        }
         _ => Err(invalid()),
     }
 }

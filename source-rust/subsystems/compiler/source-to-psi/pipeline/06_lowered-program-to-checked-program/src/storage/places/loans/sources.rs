@@ -373,14 +373,18 @@ impl<'a> super::super::Storage<'a> {
                     "provider payload has no exact descriptor coordinate",
                 )
             })?;
+            let access = terminal_semantics::structural_projection_authority(
+                self.lowered,
+                self.types,
+                &terminal_psi::StructuralArgument {
+                    place: raw.root,
+                    path: path.to_vec(),
+                    access: StructuralAccess::SharedBorrow,
+                },
+            )
+            .unwrap_or(StructuralAccess::SharedBorrow);
             return self
-                .provider_permission(
-                    references,
-                    at,
-                    &location,
-                    StructuralAccess::SharedBorrow,
-                    concerns,
-                )
+                .provider_permission(references, at, &location, access, concerns)
                 .map(|region| PayloadCapture {
                     region,
                     exact: false,

@@ -57,7 +57,8 @@ pub(crate) enum ByteOwnerHome {
 impl ByteSequenceBinding {
     pub(crate) fn access(&self) -> StructuralAccess {
         match self {
-            Self::Immutable(_) | Self::Representation(_) => StructuralAccess::SharedBorrow,
+            Self::Immutable(_) => StructuralAccess::SharedBorrow,
+            Self::Representation(view) => view.access(),
             Self::MutableArray { .. } | Self::MutableField { .. } | Self::MutableOwner { .. } => {
                 StructuralAccess::MutableBorrow
             }
@@ -292,6 +293,17 @@ impl ByteSequenceBinding {
         value: &TerminalStructuralValue,
     ) -> Result<(), TerminalInterpretError> {
         let structural_types = execution.structural_types();
+        if let Self::Representation(view) = self {
+            return if view.access() == StructuralAccess::MutableBorrow
+                && view.matches_descriptor_home(value)
+                && value.qualifications.is_empty()
+                && value.projected_qualifications.is_empty()
+            {
+                Ok(())
+            } else {
+                Err(malformed())
+            };
+        }
         if let Self::MutableArray {
             array,
             array_type,
@@ -934,6 +946,15 @@ impl TerminalExecution<'_> {
             return Err(malformed());
         }
         let permission_matches = match &binding {
+            ByteSequenceBinding::Representation(view)
+                if view.access() == StructuralAccess::MutableBorrow =>
+            {
+                (parameter.multiplicity == StructuralMultiplicity::Affine || activation_claim)
+                    && matches!(access, None | Some(StructuralAccess::MutableBorrow))
+                    && (owned_source || activation_claim)
+                    && parameter.qualifications.is_empty()
+                    && resolved.qualifications.is_empty()
+            }
             ByteSequenceBinding::Representation(_) | ByteSequenceBinding::Immutable(_) => {
                 self.validate_descriptor_borrow(argument, StructuralAccess::SharedBorrow)?;
                 parameter.multiplicity == StructuralMultiplicity::Unrestricted
@@ -1079,10 +1100,22 @@ impl TerminalExecution<'_> {
         if !matches!(access, terminal_psi::reading_borrow_pair_pattern!()) {
             return Err(malformed());
         }
-        if matches!(
-            binding,
-            ByteSequenceBinding::Immutable(_) | ByteSequenceBinding::Representation(_)
-        ) {
+        if let ByteSequenceBinding::Representation(view) = binding {
+            if !view.matches_descriptor_home(value) {
+                return Err(malformed());
+            }
+            if !crate::storage::reference::access_covers(view.access(), access) {
+                return Err(malformed());
+            }
+            if access == view.access() {
+                return Ok(binding.clone());
+            }
+            let narrowed = view.subslice(0, view.len(), access).ok_or(malformed())?;
+            return Ok(ByteSequenceBinding::Representation(std::sync::Arc::new(
+                narrowed,
+            )));
+        }
+        if matches!(binding, ByteSequenceBinding::Immutable(_)) {
             return if access == StructuralAccess::SharedBorrow && binding.matches_shared_home(value)
             {
                 Ok(binding.clone())

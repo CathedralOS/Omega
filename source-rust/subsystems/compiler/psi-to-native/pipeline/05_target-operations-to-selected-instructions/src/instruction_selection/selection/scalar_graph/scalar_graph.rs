@@ -680,6 +680,8 @@ pub(crate) fn select_function(
                     | LegalizedScalarInstructionKind::MergeActivationClaim { .. }
                     | LegalizedScalarInstructionKind::SplitRun { .. }
                     | LegalizedScalarInstructionKind::MergeRun { .. }
+                    | LegalizedScalarInstructionKind::InitializeByteRun { .. }
+                    | LegalizedScalarInstructionKind::EstablishRunSlice { .. }
                     | LegalizedScalarInstructionKind::StaticInterrupt { .. }
                     | LegalizedScalarInstructionKind::AccessLifecycle { .. }
                     | LegalizedScalarInstructionKind::ReleaseActivationClaim { .. }

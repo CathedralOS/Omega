@@ -1,3 +1,4 @@
+use filesystem.omg;
 use {omega}/language/core/process_authority.omg as process;
 
 // The MSVCRT descriptor calls behind the Windows console, as one requirement
@@ -30,4 +31,11 @@ public boundary trait WindowsConsoleHost {
     requires descriptor == 1 && mode == 32768
     reaches |process|::StandardOutput
 ;
+
+    machine read_stdin_bytes(buffer: @mutable [u8]) -> |filesystem|::IoResult
+    reaches |process|::StandardInput
+    blocks?;
+
+    machine write_stdout_bytes(bytes: @[u8]) -> |filesystem|::IoResult
+    reaches |process|::StandardOutput;
 }

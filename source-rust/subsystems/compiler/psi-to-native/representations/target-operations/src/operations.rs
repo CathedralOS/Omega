@@ -139,6 +139,27 @@ pub enum TargetUnitOperation {
         result_byte_size: u32,
         result_alignment: u32,
     },
+    InitializeByteRun {
+        psi_operation: OperationId,
+        result_home: TargetStructuralHomeRequirement,
+        source: StructuralArgument,
+        source_base_offset: u32,
+        source_length_offset: u32,
+        result_base_offset: u32,
+        result_length_offset: u32,
+        result_count_offset: u32,
+        result_byte_size: u32,
+        result_alignment: u32,
+    },
+    EstablishRunSlice {
+        psi_operation: OperationId,
+        result_home: TargetStructuralHomeRequirement,
+        source: StructuralArgument,
+        source_base_offset: u32,
+        source_count_offset: u32,
+        result_byte_size: u32,
+        result_alignment: u32,
+    },
     EstablishNativeCodeLayout {
         psi_operation: OperationId,
         result_home: crate::TargetStructuralHomeRequirement,
@@ -823,6 +844,16 @@ impl TargetUnitOperation {
                 ..
             }
             | Self::MergeRun {
+                psi_operation,
+                result_home,
+                ..
+            }
+            | Self::InitializeByteRun {
+                psi_operation,
+                result_home,
+                ..
+            }
+            | Self::EstablishRunSlice {
                 psi_operation,
                 result_home,
                 ..

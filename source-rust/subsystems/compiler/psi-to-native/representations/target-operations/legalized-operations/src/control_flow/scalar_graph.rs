@@ -487,6 +487,8 @@ impl LegalizedScalarInstruction {
             LegalizedScalarInstructionKind::FloatResultPolicy { policy, .. } => {
                 policy.operands().into_iter().for_each(visit)
             }
+            LegalizedScalarInstructionKind::InitializeByteRun { .. }
+            | LegalizedScalarInstructionKind::EstablishRunSlice { .. } => {}
         }
     }
 }
@@ -590,6 +592,25 @@ pub enum LegalizedScalarInstructionKind {
         result_base_offset: u32,
         result_length_offset: u32,
         result_count_offset: u32,
+        result_byte_size: u32,
+        result_alignment: u32,
+    },
+    InitializeByteRun {
+        result: terminal_psi::StructuralOperationResult,
+        source: terminal_psi::StructuralArgument,
+        source_base_offset: u32,
+        source_length_offset: u32,
+        result_base_offset: u32,
+        result_length_offset: u32,
+        result_count_offset: u32,
+        result_byte_size: u32,
+        result_alignment: u32,
+    },
+    EstablishRunSlice {
+        result: terminal_psi::StructuralOperationResult,
+        source: terminal_psi::StructuralArgument,
+        source_base_offset: u32,
+        source_count_offset: u32,
         result_byte_size: u32,
         result_alignment: u32,
     },
@@ -1151,6 +1172,8 @@ impl LegalizedScalarInstructionKind {
             | Self::MergeActivationClaim { result, .. }
             | Self::SplitRun { result, .. }
             | Self::MergeRun { result, .. }
+            | Self::InitializeByteRun { result, .. }
+            | Self::EstablishRunSlice { result, .. }
             | Self::AccessLifecycle { result, .. }
             | Self::EstablishNativeCodeLayout { result, .. }
             | Self::EstablishRecord { result, .. }

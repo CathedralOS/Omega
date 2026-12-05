@@ -301,6 +301,32 @@ fn boundary_input_origins(
         && let Some(execution) = declaration.declaration.as_ref().map(|row| row.execution)
     {
         match execution {
+            terminal_psi::CheckedBoundaryExecution::ByteRun(byte_op) => {
+                match byte_op {
+                    language_core::sealed_intrinsics::ByteRunOperation::InitializeZeroedBytes => {
+                        crate::storage::run_custody::byte_run_initialize_contract(
+                            &module.types.structural_types,
+                            declaration,
+                        )?;
+                    }
+                    language_core::sealed_intrinsics::ByteRunOperation::RetireByteRun => {
+                        crate::storage::run_custody::byte_run_retire_contract(
+                            &module.types.structural_types,
+                            declaration,
+                        )?;
+                    }
+                }
+                if completion_receipts.len() != 1 {
+                    return Err("content ancestry byte-run transfer lost an owned input claim");
+                }
+                let mut origins: Vec<ClaimId> = completion_receipts
+                    .iter()
+                    .map(|receipt| receipt.claim)
+                    .collect();
+                origins.sort();
+                origins.dedup();
+                return Ok(origins);
+            }
             terminal_psi::CheckedBoundaryExecution::RunPartition(partition) => {
                 let expected_inputs = match partition {
                     language_core::sealed_intrinsics::RunPartitionOperation::Split => {

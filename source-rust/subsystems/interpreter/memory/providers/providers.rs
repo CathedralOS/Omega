@@ -337,4 +337,12 @@ impl ProviderByteAllocation {
     pub(crate) fn extent(&self) -> &Extent {
         &self.extent
     }
+
+    pub(crate) fn bytes(&self) -> &ProviderBytes {
+        &self.bytes
+    }
+
+    pub(crate) fn bytes_mut(&mut self) -> &mut ProviderBytes {
+        &mut self.bytes
+    }
 }

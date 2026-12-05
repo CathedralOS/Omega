@@ -148,6 +148,7 @@ machine linux_arm64_posix_kind_of_stored_error_code(filesystem: @mutable |adapte
     satisfies |raw_fs|::PosixFilesystemTarget::kind_of_stored_error_code {
     filesystem.err_kind = match filesystem.err_code {
         2 -> |filesystem|::ErrorKind::NotFound,
+        4 -> |filesystem|::ErrorKind::Interrupted,
         13 -> |filesystem|::ErrorKind::PermissionDenied,
         1 -> |filesystem|::ErrorKind::PermissionDenied,
         17 -> |filesystem|::ErrorKind::AlreadyExists,
@@ -156,6 +157,7 @@ machine linux_arm64_posix_kind_of_stored_error_code(filesystem: @mutable |adapte
         21 -> |filesystem|::ErrorKind::IsADirectory,
         11 -> |filesystem|::ErrorKind::WouldBlock,
         22 -> |filesystem|::ErrorKind::InvalidInput,
+        32 -> |filesystem|::ErrorKind::BrokenPipe,
         34 -> |filesystem|::ErrorKind::InvalidInput,
         36 -> |filesystem|::ErrorKind::InvalidInput,
         38 -> |filesystem|::ErrorKind::Unsupported,

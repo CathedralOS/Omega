@@ -171,7 +171,8 @@ pub(crate) fn parameter_homes(
                 LegalizedScalarInstructionKind::EstablishReference { source, .. }
                 | LegalizedScalarInstructionKind::UpgradeMutability { source, .. }
                 | LegalizedScalarInstructionKind::EstablishAccessReference { source, .. }
-                | LegalizedScalarInstructionKind::EstablishElementView { source, .. } => {
+                | LegalizedScalarInstructionKind::EstablishElementView { source, .. }
+                | LegalizedScalarInstructionKind::EstablishRunSlice { source, .. } => {
                     mark(source.place)
                 }
                 LegalizedScalarInstructionKind::AtomicAccess { location, .. } => {

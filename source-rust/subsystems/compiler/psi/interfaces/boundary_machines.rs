@@ -275,6 +275,8 @@ pub enum CheckedBoundaryExecution {
     AccessView,
     EmptyRunRelease,
     RunPartition(language_core::sealed_intrinsics::RunPartitionOperation),
+    RunSlice(language_core::sealed_intrinsics::RunSliceOperation),
+    ByteRun(language_core::sealed_intrinsics::ByteRunOperation),
     StaticInterruptInstall,
     StaticInterruptContext,
     StaticInterruptBeginCompletion,
@@ -300,6 +302,8 @@ impl CheckedBoundaryExecution {
             | Self::HostedPrimitive { .. }
             | Self::EmptyRunRelease
             | Self::RunPartition(_)
+            | Self::RunSlice(_)
+            | Self::ByteRun(_)
             | Self::AccessInitialize
             | Self::AccessMoveOut
             | Self::AccessRelocate
@@ -320,6 +324,8 @@ impl CheckedBoundaryExecution {
             | Self::HostedPrimitive { .. }
             | Self::EmptyRunRelease
             | Self::RunPartition(_)
+            | Self::RunSlice(_)
+            | Self::ByteRun(_)
             | Self::StaticInterruptInstall
             | Self::StaticInterruptContext
             | Self::StaticInterruptBeginCompletion

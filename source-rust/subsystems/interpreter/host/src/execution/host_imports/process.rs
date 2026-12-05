@@ -453,11 +453,14 @@ impl TerminalEffectHandler for WindowsCommandLineImport {
                     return Err(invalid());
                 }
                 let max_len = usize::try_from(*max_len).map_err(|_| invalid())?;
-                if *source != MODELED_WINDOWS_CMDLINE_TOKEN {
+                if *source < MODELED_WINDOWS_CMDLINE_TOKEN {
                     return self.u64_result(0);
                 }
                 let layout = self.layout.as_ref().ok_or_else(invalid)?;
-                let copy_len = self.command_line.len().min(max_len - 1);
+                let offset =
+                    usize::try_from(*source - MODELED_WINDOWS_CMDLINE_TOKEN).unwrap_or(usize::MAX);
+                let tail = self.command_line.get(offset..).unwrap_or(&[]);
+                let copy_len = tail.len().min(max_len - 1);
                 let write_len = copy_len + 1;
                 let mut captured = CapturedStorage::capture(
                     0,
@@ -467,10 +470,10 @@ impl TerminalEffectHandler for WindowsCommandLineImport {
                     write_len,
                     StorageTransfer::ReplacePrefix,
                 )?;
-                captured.bytes[..copy_len].copy_from_slice(&self.command_line[..copy_len]);
+                captured.bytes[..copy_len].copy_from_slice(&tail[..copy_len]);
                 captured.bytes[copy_len] = 0;
                 captured.stage(storage_buffers, write_len)?;
-                self.u64_result(MODELED_WINDOWS_CMDLINE_TOKEN)
+                self.u64_result(*source)
             }
         }
     }
