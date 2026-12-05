@@ -606,23 +606,43 @@ pre_allocation_candidate!(
     custody: RedundantExtension,
 );
 
-pre_allocation_candidate!(
-    #[doc = "Admit the current displacement-carrying consumer."]
-    address_fold_candidate,
-    current, function_index, function, instruction, context,
-    audit: address_fold_measured_steps(current.selected_plan(), function)
-        .map_err(OptimizedPreAllocationCustodyError::AddressFold)?,
-    reach: fold_selected_address(
-        current,
+pub(crate) fn address_fold_candidate(
+    current: SelectedProgramRef<'_>,
+    site: CandidateSite,
+    context: &PreAllocationAdmissionContext<'_>,
+) -> Result<CandidateAttempt, OptimizedPreAllocationCustodyError> {
+    use crate::selected_rewrites::address_and_load_rewrites::address_fold::admission::AddressFoldSite;
+    let CandidatePosition::Body(consumer_index) = site.position else {
+        return Err(OptimizedPreAllocationCustodyError::CandidateFrontierMismatch);
+    };
+    let (function_index, function, _) = candidate_context(&current, site)?;
+    let (fold_site, probe_steps) =
+        AddressFoldSite::find(function, site.block_index, consumer_index)
+            .map_err(OptimizedPreAllocationCustodyError::AddressFold)?;
+    let Some(fold_site) = fold_site else {
+        return Ok(CandidateAttempt::clean(1, 1, probe_steps));
+    };
+    let audit = address_fold_measured_steps(current.selected_plan(), function)
+        .map_err(OptimizedPreAllocationCustodyError::AddressFold)?;
+    match fold_selected_address(
+        &current,
         function_index,
-        instruction.id,
+        fold_site,
         context.environment,
         context.budget,
-    ),
-    transformation: AddressFold,
-    refusal: AddressFoldError,
-    custody: AddressFold,
-);
+    ) {
+        Ok(fold) => Ok(CandidateAttempt::applied(
+            ValidatedPreAllocationTransformation::AddressFold(fold),
+            0,
+            1,
+            charge(audit, audit)?,
+        )),
+        Err(retryable_candidate_error!(AddressFoldError, error)) => {
+            Err(OptimizedPreAllocationCustodyError::AddressFold(error))
+        }
+        Err(_) => Ok(CandidateAttempt::clean(1, 1, audit)),
+    }
+}
 
 pre_allocation_candidate!(
     #[doc = "Admit the current flag reader. The target flag universe bounds the"]

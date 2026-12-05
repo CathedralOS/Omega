@@ -2,13 +2,11 @@ use optimization_core::OptimizationWorkBudget;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::RegisterOperandAccess;
 use selected_instructions::{
-    SelectedFunction, SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
-    VirtualRegisterId,
+    SelectedFunction, SelectedInstruction, SelectedInstructionKind, VirtualRegisterId,
 };
 
 use super::AddressFoldError;
 use crate::selected_rewrites::ValidatedSelectedAnalysis;
-use crate::selected_rewrites::rewrites::block_edges::member_position;
 use crate::selected_rewrites::rewrites::carrier_pair;
 
 pub(crate) struct Admission<'source> {
@@ -44,10 +42,9 @@ pub(crate) fn consumer_shape(
         | PackedLoad64ZeroExtend { .. }
         | PackedLoad128 { .. }
         | AddressOffset { .. } => RegisterOperandAccess::Def,
-        Store { .. }
-        | PackedStore32 { .. }
-        | PackedStore64 { .. }
-        | PackedStore128 { .. } => RegisterOperandAccess::Use,
+        Store { .. } | PackedStore32 { .. } | PackedStore64 { .. } | PackedStore128 { .. } => {
+            RegisterOperandAccess::Use
+        }
         _ => return None,
     };
     Some((scale, second))
@@ -72,10 +69,64 @@ pub(crate) fn rewrite_scan_steps(
         .ok_or(AddressFoldError::IdentityOverflow)
 }
 
+pub(crate) struct AddressFoldSite {
+    block_index: usize,
+    consumer_index: usize,
+    producer_index: usize,
+}
+
+impl AddressFoldSite {
+    /// Only the nearest definition in this block can supply the offset.
+    pub(crate) fn find(
+        function: &SelectedFunction,
+        block_index: usize,
+        consumer_index: usize,
+    ) -> Result<(Option<Self>, u64), AddressFoldError> {
+        let block = function
+            .blocks
+            .get(block_index)
+            .ok_or(AddressFoldError::SourceMismatch)?;
+        let consumer = block
+            .instructions
+            .get(consumer_index)
+            .ok_or(AddressFoldError::SourceMismatch)?;
+        let Some((pointer, _)) = consumer_shape(consumer.kind)
+            .and_then(|(_, second_access)| carrier_pair(consumer, second_access))
+        else {
+            return Ok((None, 1));
+        };
+        let definition = super::super::operand_probes::last_definition_before(
+            &block.instructions,
+            consumer_index,
+            pointer.virtual_register,
+        );
+        // Measure instruction visits in the same units as the full rewrite scan:
+        // the consumer, and the prefix back to and including the nearest definition.
+        let visits = consumer_index - definition.unwrap_or(0);
+        let steps = u64::try_from(visits)
+            .ok()
+            .and_then(|n| n.checked_add(1))
+            .ok_or(AddressFoldError::IdentityOverflow)?;
+        let site = definition
+            .filter(|&index| {
+                matches!(
+                    block.instructions[index].kind,
+                    SelectedInstructionKind::AddressOffset { .. }
+                )
+            })
+            .map(|producer_index| Self {
+                block_index,
+                consumer_index,
+                producer_index,
+            });
+        Ok((site, steps))
+    }
+}
+
 pub(crate) fn admit<'source>(
     source: &'source impl ValidatedSelectedAnalysis,
     function_index: usize,
-    access: SelectedInstructionId,
+    site: AddressFoldSite,
     environment: &'source ValidatedTargetRegisterEnvironment,
     budget: OptimizationWorkBudget,
 ) -> Result<Admission<'source>, AddressFoldError> {
@@ -85,8 +136,11 @@ pub(crate) fn admit<'source>(
         environment,
         || AddressFoldError::SourceMismatch,
     )?;
-    let (block_index, consumer_index) =
-        member_position(function, access).ok_or(AddressFoldError::SourceMismatch)?;
+    let AddressFoldSite {
+        block_index,
+        consumer_index,
+        producer_index,
+    } = site;
     let block = &function.blocks[block_index];
     let consumer = &block.instructions[consumer_index];
     let (scale, second_access) =
@@ -113,12 +167,6 @@ pub(crate) fn admit<'source>(
     {
         return Err(AddressFoldError::ConstraintMismatch);
     }
-    let producer_index = super::super::operand_probes::last_definition_before(
-        &block.instructions,
-        consumer_index,
-        pointer,
-    )
-    .ok_or(AddressFoldError::UnsupportedProducer)?;
     let producer = &block.instructions[producer_index];
     let SelectedInstructionKind::AddressOffset {
         byte_offset: producer_offset,
@@ -251,4 +299,62 @@ pub(crate) fn rewritten(admitted: &Admission<'_>) -> SelectedInstruction {
     instruction.kind = admitted.kind;
     instruction.operands[0].virtual_register = admitted.input;
     instruction
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::selected_rewrites::call_inlining::tests::caller_and_callee;
+    use register_environment::baseline_target_register_environment;
+    use selected_instruction_analyses::rewriting::instruction;
+    use selected_instructions::SelectedInstructionId;
+
+    #[test]
+    fn probes_only_back_to_the_nearest_pointer_definition() {
+        let environment =
+            baseline_target_register_environment(target::NativeTarget::linux_x64()).unwrap();
+        let keys = environment.selected_keys();
+        let mut function = caller_and_callee(&environment).caller;
+        let base = VirtualRegisterId(0);
+        let pointer = VirtualRegisterId(1);
+        let value = VirtualRegisterId(2);
+        let offset = instruction(
+            SelectedInstructionId(0),
+            SelectedInstructionKind::AddressOffset { byte_offset: 8 },
+            environment
+                .constraint(keys.address_offset.unwrap())
+                .unwrap(),
+            &[base, pointer],
+        );
+        let copy = instruction(
+            SelectedInstructionId(1),
+            SelectedInstructionKind::CopyI64,
+            environment.constraint(keys.copy_i64).unwrap(),
+            &[pointer, value],
+        );
+        let load = instruction(
+            SelectedInstructionId(2),
+            SelectedInstructionKind::Load64 { byte_offset: 8 },
+            environment.constraint(keys.load64.unwrap()).unwrap(),
+            &[pointer, value],
+        );
+        function.blocks[0].instructions = vec![offset, copy, load];
+        let find = |function: &SelectedFunction| {
+            let (site, steps) = AddressFoldSite::find(function, 0, 2).unwrap();
+            (site.map(|site| site.producer_index), steps)
+        };
+        assert_eq!(find(&function), (Some(0), 3));
+
+        for access in [RegisterOperandAccess::Def, RegisterOperandAccess::UseDef] {
+            let operand = &mut function.blocks[0].instructions[1].operands[1];
+            operand.virtual_register = pointer;
+            operand.access = access;
+            assert_eq!(find(&function), (None, 2));
+        }
+
+        function.blocks[0].instructions[2].operands[0].virtual_register = VirtualRegisterId(3);
+        assert_eq!(find(&function), (None, 3));
+        function.blocks[0].instructions[2].operands.clear();
+        assert_eq!(find(&function), (None, 1));
+    }
 }
