@@ -388,6 +388,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                     | ProtocolEvent::AcquireLock { .. }
                             )
                         });
+                    let held_before_call = !held.is_empty();
                     let call_may_diverge = self.step_declared_call(
                         machine,
                         op,
@@ -418,6 +419,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     if declared_callee_may_crash(self.module, call.callee) || call_may_diverge {
                         may_have_crashed = true;
                         block_may_crash[b_idx] = true;
+                    }
+                    if call_may_diverge && (held_before_call || !held.is_empty()) {
+                        unknown_while_holding.get_or_insert((machine.id, op.id));
                     }
                     callee_may_diverge |= call_may_diverge;
                     continue;
@@ -472,7 +476,10 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                         unknown_while_holding.get_or_insert((machine.id, op.id));
                                     }
                                 }
-                                if callee.summary.unknown_while_holding.is_some() {
+                                if callee.summary.unknown_while_holding.is_some()
+                                    || (callee.summary.may_diverge
+                                        && (!held.is_empty() || !arm_held.is_empty()))
+                                {
                                     unknown_while_holding.get_or_insert((machine.id, op.id));
                                 }
                                 callee_may_diverge |= callee.summary.may_diverge;
@@ -888,6 +895,13 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             loop_header: loop_headers[successor],
                             back_edge: visit_order[successor] <= visit_order[b_idx],
                         };
+                        if join.back_edge
+                            && !edge_held.is_empty()
+                            && machine.contract.termination
+                                != semantic_vocabulary::Termination::Terminates
+                        {
+                            unknown_while_holding.get_or_insert((machine.id, cleanup_op));
+                        }
                         propagate_edge(
                             &machine.blocks[successor],
                             successor,
@@ -915,6 +929,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     structural_arguments,
                     ..
                 } => {
+                    if !held.is_empty() {
+                        unknown_while_holding.get_or_insert((machine.id, cleanup_op));
+                    }
                     if let Some(callee_body) = self.summarize_machine(*callee, mask) {
                         let preceded_by_crash_or_wait = may_have_crashed
                             || events.iter().any(|ev| {
@@ -1705,7 +1722,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             unknown_while_holding.get_or_insert((caller_machine, caller_operation));
                         }
                     }
-                    if destructor.summary.unknown_while_holding.is_some() {
+                    if destructor.summary.unknown_while_holding.is_some()
+                        || (destructor.summary.may_diverge && !held.is_empty())
+                    {
                         unknown_while_holding.get_or_insert((caller_machine, caller_operation));
                     }
                 } else {
@@ -1785,7 +1804,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         unknown_while_holding.get_or_insert((caller_machine, caller_operation));
                     }
                 }
-                if destructor.summary.unknown_while_holding.is_some() {
+                if destructor.summary.unknown_while_holding.is_some()
+                    || (destructor.summary.may_diverge && (held_before_call || !held.is_empty()))
+                {
                     unknown_while_holding.get_or_insert((caller_machine, caller_operation));
                 }
             } else {
