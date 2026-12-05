@@ -141,8 +141,8 @@ impl CheckedIntegerAffineForm {
         self.multiple_remainder_bounds().is_some()
     }
 
-    /// The exact-operation bounds required before concluding zero
-    /// remainder on an integer-multiple dividend, if this form is one.
+    /// The carrier bounds and factor divisibility premises this witness needs
+    /// to establish that the remainder is zero.
     pub fn multiple_remainder_bounds(&self) -> Option<&[Proposition]> {
         match self.endpoint_steps.as_slice() {
             [CheckedIntegerEndpointStep::MultipleRemainder { required_bounds }] => {

@@ -1,33 +1,36 @@
+use {omega}/language/core/layout.omg;
 use {omega}/language/core/nat.omg;
 use {omega}/language/core/numeric_conversion.omg;
 use {omega}/language/core/process_exit.omg;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
-// DESCRIPTOR WALK -- the Cathedral M2 memory-map pattern, in-tree: a byte
-// buffer holding firmware-style descriptors is walked at a RUNTIME stride
-// (`off + main.descriptor_size`, never sizeof), each entry re-viewed
-// through the §5b record recast (`@main.buf[off] as @Desc`) with member
-// reads through the view. Every proof is compiler-side:
-//   - the walk bound: the back-edge guard `next <= 32` admits the
-//     forwarded offset into each nested machine's `requires off <= 32` contract;
-//   - the stride: the guard `0 < stride <= 16` on the stored descriptor size
-//     bounds `off + stride`;
-//   - the view footprint: `high(off) + size_of(Desc) <= len(buf)` through
-//     the walk's current requirements and incoming edges give the offset -- 0
-//     and the `next <= 32` guard;
-//   - no runtime bounds checks, no linear-counter workaround.
-// Three descriptors at offsets 0/16/32 carry kind tags 3, 4, 5 and page
-// counts 10, 20, 30; the walk sums the page counts of kind >= 4 entries:
-// 20 + 30 = 50.
-//
+// Walk three firmware-style records at a stride loaded from the map. A
+// shared view reads each record directly from the 48-byte buffer. The layout
+// aligns its start, each stored stride preserves eight-byte alignment, and
+// the loop limit leaves room for a complete 16-byte record at every visit.
+// Kinds 4 and 5 contribute 20 and 30 pages. Kind 3 is skipped.
 // Expected exit: 50
 data Desc { kind: u32; pages: u64; }
-data Main
+data MapData
 requires self.descriptor_size <= 16
+requires self.descriptor_size % 8 == 0
 {
     buf: [u8; 48];
     descriptor_size: u32;
     total: u32 in |numeric_policy|::Wrapping;
 }
+data Main = |layout|::LayoutStorage<MapData, DescriptorMapLayout>;
+
+// Keep the buffer at byte zero and give it the alignment a Desc requires.
+DescriptorMapLayout satisfies |layout|::FixedLayout<MapData> {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
+        mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
+        entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 48 } };
+        entries[2] = |layout|::FieldEntry { key: schema.fields[2].key, representation: |layout|::FieldPlan::At { offset: 52 } };
+        |layout|::LayoutPlan { entries: entries, entry_count: 3, size_fixed: 56, size_is_dynamic: false, align: 8 }
+    }
+}
+
 machine walk_descriptors(main: @mutable Main) reaches |process_exit|::ProcessExit crashes? Trap {
     // Descriptor 0: kind 3, pages 10.
     main.buf[0] = 3;
@@ -43,28 +46,37 @@ machine walk_descriptors(main: @mutable Main) reaches |process_exit|::ProcessExi
 
     // The view is taken once per entry. Current arrival requirements and the
     // guarded back edge establish its footprint over the original buffer.
-    machine walk(main: @mutable Main, off: u32) requires off <= 32 terminates by off -> |nat|::Nat::IncreasingTo(32) reaches |process_exit|::ProcessExit crashes? Trap {
-        let d: @Desc = @main.buf[off] as @Desc;
+    machine walk(main: @mutable Main, off: u32)
+        requires off <= 32 && off % 8 == 0
+        terminates by off -> |nat|::Nat::IncreasingTo(32) reaches |process_exit|::ProcessExit crashes? Trap {
+        let d: @Desc = @main.buf[off..off + 16] as @Desc;
         let pages: u64 = d.pages;
         transition d.kind >= 4 {
             true -> tally(main, off, pages),
             _ -> step(main, off)
         }
     }
-    machine tally(main: @mutable Main, off: u32, pages: u64) requires off <= 32 terminates by off -> |nat|::Nat::IncreasingTo(32) reaches |process_exit|::ProcessExit crashes? Trap {
+    machine tally(main: @mutable Main, off: u32, pages: u64)
+        requires off <= 32 && off % 8 == 0
+        terminates by off -> |nat|::Nat::IncreasingTo(32) reaches |process_exit|::ProcessExit crashes? Trap {
         let counted: u32 in |numeric_policy|::Wrapping =
             |numeric_conversion|::narrow_u64_to_u32_wrapping(pages) as u32 + |numeric_policy|::Wrapping;
         main.total = main.total + counted;
         transition { _ -> step(main, off) }
     }
-    machine step(main: @mutable Main, off: u32) requires off <= 32 terminates by off -> |nat|::Nat::IncreasingTo(32) reaches |process_exit|::ProcessExit crashes? Trap {
+    machine step(main: @mutable Main, off: u32)
+        requires off <= 32 && off % 8 == 0
+        terminates by off -> |nat|::Nat::IncreasingTo(32) reaches |process_exit|::ProcessExit crashes? Trap {
         let stride: u32 = main.descriptor_size;
         transition stride > 0 && stride <= 16 {
             true -> advance(main, off, stride),
             _ -> done(main)
         }
     }
-    machine advance(main: @mutable Main, off: u32, stride: u32) requires off <= 32 requires stride > 0 && stride <= 16 terminates by off -> |nat|::Nat::IncreasingTo(32) reaches |process_exit|::ProcessExit crashes? Trap {
+    machine advance(main: @mutable Main, off: u32, stride: u32)
+        requires off <= 32 && off % 8 == 0
+        requires stride > 0 && stride <= 16 && stride % 8 == 0
+        terminates by off -> |nat|::Nat::IncreasingTo(32) reaches |process_exit|::ProcessExit crashes? Trap {
         let next: u32 = off + stride;
         transition next <= 32 {
             true -> walk(main, next),
