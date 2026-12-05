@@ -75,7 +75,8 @@ public machine try_scaled_norm_f64(values: @[f64], output: @mutable f64) -> bool
         }
     }
     machine update(values: @[f64], output: @mutable f64, index: u64 in |numeric_policy|::Wrapping,
-        scale: f64, squares: f64, value: f64) -> bool terminates by (index, values.length) -> Nat::BoundedDistance {
+        scale: f64, squares: f64, value: f64) -> bool
+    requires index < values.length terminates by (index, values.length) -> Nat::BoundedDistance {
         transition {
             value == 0.0 -> step(values, output, index + 1, scale, squares),
             scale < value -> rescale(values, output, index, scale, squares, value),
@@ -83,13 +84,15 @@ public machine try_scaled_norm_f64(values: @[f64], output: @mutable f64) -> bool
         }
     }
     machine rescale(values: @[f64], output: @mutable f64, index: u64 in |numeric_policy|::Wrapping,
-        scale: f64, squares: f64, value: f64) -> bool terminates by (index, values.length) -> Nat::BoundedDistance {
+        scale: f64, squares: f64, value: f64) -> bool
+    requires index < values.length terminates by (index, values.length) -> Nat::BoundedDistance {
         let ratio: f64 = scale / value;
         let next: f64 = 1.0 + squares * (ratio * ratio);
         transition { _ -> step(values, output, index + 1, value, next) }
     }
     machine accumulate(values: @[f64], output: @mutable f64, index: u64 in |numeric_policy|::Wrapping,
-        scale: f64, squares: f64, value: f64) -> bool terminates by (index, values.length) -> Nat::BoundedDistance {
+        scale: f64, squares: f64, value: f64) -> bool
+    requires index < values.length terminates by (index, values.length) -> Nat::BoundedDistance {
         let ratio: f64 = value / scale;
         let next: f64 = squares + ratio * ratio;
         transition { _ -> step(values, output, index + 1, scale, next) }
