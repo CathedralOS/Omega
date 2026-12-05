@@ -78,10 +78,20 @@ impl GenericServiceReach {
             // A direct call uses the binder itself as its requirement machine's
             // source owner. Its telescope already publishes the whole contract.
             if program.machines.get(requirement) == Some(&binder.symbol)
-                && let Some(contract) = typed.retained_static_machine_contract(binder.symbol)
+                && let crate::source_state::data::TypeParameterKind::Machine { contract } =
+                    &binder.kind
             {
-                if !contract.signature().type_parameters.is_empty()
-                    || program.value_arguments.get(requirement).is_none_or(|arguments| !arguments.is_empty()) {
+                let signature = typed
+                    .machine_parameter_contract_view(contract)
+                    .ok_or("the direct callback's declared contract")?
+                    .signature();
+                if !signature.type_parameters.is_empty()
+                    || !signature.lifetime_parameters.is_empty()
+                    || program
+                        .value_arguments
+                        .get(requirement)
+                        .is_none_or(|arguments| !arguments.is_empty())
+                {
                     return Err("the direct callback's applied arguments");
                 }
                 direct.push(origin.parameter);

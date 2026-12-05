@@ -100,8 +100,8 @@ version 6 reject rather than defaulting or reconstructing the missing field.
 After `declared_service_reach`, each callable carries `service_reach_dependency`:
 duplicate-free ordered concrete nominal services and ordered `u32` parameter
 ordinals in its full static list. Each ordinal must name an existing nominal
-machine contract (keeping trait and requirement identities); structural binders
-stay fixed. Capture checks dependencies against independent inference; recovery
+machine contract (keeping trait and requirement identities) in versions through
+callable 23 and baseline 77. Capture checks dependencies against independent inference; recovery
 validates scope and canonical re-encoding, not compiler derivations. Callable
 version 3 and baseline version 2 reject rather than inventing missing
 dependencies.
@@ -114,6 +114,12 @@ invokes changes its callable comparison row even when both implementations
 currently reach the same services. Earlier baselines retain their layout.
 Standalone callable components and comparison rows use the earlier layout
 when they contain no selected record members.
+
+Callable version 24 and baseline version 78 also allow a direct callback
+ordinal to name a structural machine contract with no static or lifetime
+arguments of its own. The binder publishes its complete signature, including
+whether its service ceiling is open or explicitly empty. The earlier formats
+continue to encode rows that only use their original dependency kinds.
 
 Calling, terminal-permission, and representation components are
 version 8; selected-provider is version 10; external-supply is version 7.

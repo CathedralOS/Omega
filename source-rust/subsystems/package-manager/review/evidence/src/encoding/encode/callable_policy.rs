@@ -32,20 +32,23 @@ use crate::record::{
 
 impl PackagePolicyCallables {
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, PackageReviewEncodingError> {
-        if self.has_reach_members() {
-            return Encoder::policy_bytes(
-                CALLABLE_POLICY_MAGIC,
-                PACKAGE_CALLABLE_POLICY_VERSION,
-                self,
-                |encoder, rows| policy(encoder, rows, true),
-            );
+        let schema = self.minimum_reach_schema();
+        if schema >= crate::encoding::BASELINE_WITH_REACH_MEMBERS {
+            let version = if schema >= crate::encoding::BASELINE_WITH_STRUCTURAL_CALLBACK_REACH {
+                PACKAGE_CALLABLE_POLICY_VERSION
+            } else {
+                crate::encoding::CALLABLE_POLICY_WITH_REACH_MEMBERS
+            };
+            return Encoder::policy_bytes(CALLABLE_POLICY_MAGIC, version, self, |encoder, rows| {
+                policy(encoder, rows, schema)
+            });
         }
         Encoder::versioned_policy_bytes(
             CALLABLE_POLICY_MAGIC,
             crate::encoding::CALLABLE_POLICY_WITH_NOMINAL_SERVICES,
             crate::encoding::CALLABLE_POLICY_WITH_APPLIED_SERVICES,
             self,
-            |encoder, rows| policy(encoder, rows, false),
+            |encoder, rows| policy(encoder, rows, schema),
         )
     }
 }
@@ -53,12 +56,12 @@ impl PackagePolicyCallables {
 pub(super) fn policy(
     encoder: &mut Encoder,
     policy: &PackagePolicyCallables,
-    with_members: bool,
+    schema: u16,
 ) -> Result<(), PackageReviewEncodingError> {
     encoder.package_identity_field("package", policy.package)?;
     encoder.string_field("target", policy.target.identity().as_str())?;
     encoder.sequence_field("callables", &policy.callables, |encoder, row| {
-        encode_callable(encoder, row, with_members)
+        encode_callable(encoder, row, schema)
     })
 }
 
@@ -100,8 +103,13 @@ pub(super) fn encode_callable_conformance(
 pub(in crate::encoding) fn encode_callable(
     encoder: &mut Encoder,
     callable: &PackagePolicyCallable,
-    with_members: bool,
+    schema: u16,
 ) -> Result<(), PackageReviewEncodingError> {
+    if schema < callable.minimum_reach_schema() {
+        return Err(PackageReviewEncodingError::new(
+            "this policy version cannot record the callable's service reach dependencies",
+        ));
+    }
     encoder.field("role", |encoder| {
         match callable.role {
             PackagePolicyCallableRole::Boundary => encoder.tag("boundary", 0),
@@ -212,7 +220,7 @@ pub(in crate::encoding) fn encode_callable(
             )
         })?;
         let members = &callable.service_reach_dependency.members;
-        if with_members {
+        if schema >= crate::encoding::BASELINE_WITH_REACH_MEMBERS {
             encoder.sequence_field("members", members, |encoder, member| {
                 encoder.field("parameter", |encoder| {
                     encoder.u32(member.parameter);
@@ -226,10 +234,6 @@ pub(in crate::encoding) fn encode_callable(
                     encoder.static_argument(argument)
                 })
             })?;
-        } else if !members.is_empty() {
-            return Err(PackageReviewEncodingError::new(
-                "this policy version cannot record service reach through a member",
-            ));
         }
         Ok(())
     })?;

@@ -123,11 +123,46 @@ pub struct PackagePolicyServiceReachDependency {
     pub members: Vec<PackagePolicyReachMember>,
 }
 
+impl PackagePolicyCallable {
+    pub(crate) fn minimum_reach_schema(&self) -> u16 {
+        use crate::encoding::{
+            BASELINE_WITH_REACH_MEMBERS, BASELINE_WITH_STRUCTURAL_CALLBACK_REACH,
+            BASELINE_WITHOUT_STRUCTURAL_PARAMETERS,
+        };
+        use crate::record::{
+            PackagePolicyMachineParameterContract, PackagePolicyTypeParameterKind,
+        };
+        if self
+            .service_reach_dependency
+            .parameters
+            .iter()
+            .any(|&ordinal| {
+                matches!(
+                    self.type_parameters
+                        .get(ordinal as usize)
+                        .map(|parameter| &parameter.kind),
+                    Some(PackagePolicyTypeParameterKind::Machine(
+                        PackagePolicyMachineParameterContract::Structural(_)
+                    ))
+                )
+            })
+        {
+            BASELINE_WITH_STRUCTURAL_CALLBACK_REACH
+        } else if !self.service_reach_dependency.members.is_empty() {
+            BASELINE_WITH_REACH_MEMBERS
+        } else {
+            BASELINE_WITHOUT_STRUCTURAL_PARAMETERS
+        }
+    }
+}
+
 impl PackagePolicyCallables {
-    pub(crate) fn has_reach_members(&self) -> bool {
+    pub(crate) fn minimum_reach_schema(&self) -> u16 {
         self.callables
             .iter()
-            .any(|row| !row.service_reach_dependency.members.is_empty())
+            .map(PackagePolicyCallable::minimum_reach_schema)
+            .max()
+            .unwrap_or(crate::encoding::BASELINE_WITHOUT_STRUCTURAL_PARAMETERS)
     }
 }
 

@@ -36,7 +36,12 @@ impl PackagePolicyCallables {
                     ..=PACKAGE_CALLABLE_POLICY_VERSION)
                     .contains(&version)
             },
-            |reader, version| policy(reader, version == PACKAGE_CALLABLE_POLICY_VERSION),
+            |reader, version| {
+                policy(
+                    reader,
+                    version >= crate::encoding::CALLABLE_POLICY_WITH_REACH_MEMBERS,
+                )
+            },
             |policy| {
                 policy
                     .validate_canonical_structure()

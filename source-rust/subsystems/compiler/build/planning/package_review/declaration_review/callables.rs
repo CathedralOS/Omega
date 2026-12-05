@@ -274,7 +274,9 @@ impl PolicySource<'_> {
                 members.dedup();
                 row.service_reach_dependency.concrete =
                     reviewed_services(&services, &reach.concrete)?;
-                row.service_reach_dependency.parameters.clone_from(&reach.parameters);
+                row.service_reach_dependency
+                    .parameters
+                    .clone_from(&reach.parameters);
                 row.service_reach_dependency.members = members;
             }
             if reviewed.as_ref().is_some_and(|known| *known != row) {
