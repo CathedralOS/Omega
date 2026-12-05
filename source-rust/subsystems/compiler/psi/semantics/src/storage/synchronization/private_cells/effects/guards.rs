@@ -120,7 +120,9 @@ impl<'m, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analysis<'m, '_, B> {
                             value: Operand::Literal(value),
                         });
                     }
-                    OperationKind::AtomicAccess { .. } => return None,
+                    OperationKind::AtomicAccess { .. } | OperationKind::RegisterAccess { .. } => {
+                        return None;
+                    }
                     OperationKind::StoreStructuralField {
                         destination, path, ..
                     }

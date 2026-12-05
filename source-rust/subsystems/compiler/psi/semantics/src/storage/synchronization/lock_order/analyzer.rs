@@ -350,6 +350,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 None
             };
         let mut unknown_call: Option<(MachineId, OperationId)> = None;
+        let mut opaque_boundary_call: Option<(MachineId, OperationId)> = None;
         let mut callee_may_diverge = false;
         let mut callee_prepares_workers = false;
         let mut block_workers = vec![Vec::new(); block_count];
@@ -404,6 +405,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         &mut events,
                         &mut unknown_while_holding,
                         &mut unknown_call,
+                        &mut opaque_boundary_call,
                         &mut unresolved_binding,
                         prepared_workers,
                         &mut callee_prepares_workers,
@@ -472,6 +474,12 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                 }
                                 if callee.summary.unknown_call.is_some() {
                                     unknown_call.get_or_insert((machine.id, op.id));
+                                    if !held.is_empty() || !arm_held.is_empty() {
+                                        unknown_while_holding.get_or_insert((machine.id, op.id));
+                                    }
+                                }
+                                if callee.summary.opaque_boundary_call.is_some() {
+                                    opaque_boundary_call.get_or_insert((machine.id, op.id));
                                     if !held.is_empty() || !arm_held.is_empty() {
                                         unknown_while_holding.get_or_insert((machine.id, op.id));
                                     }
@@ -819,6 +827,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         &mut events,
                         &mut unknown_while_holding,
                         &mut unknown_call,
+                        &mut opaque_boundary_call,
                         &mut unresolved_binding,
                         &mut callee_prepares_workers,
                     );
@@ -868,6 +877,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                 &mut events,
                                 &mut unknown_while_holding,
                                 &mut unknown_call,
+                                &mut opaque_boundary_call,
                                 &mut unresolved_binding,
                                 &mut callee_prepares_workers,
                             );
@@ -975,6 +985,12 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         }
                         if callee_body.summary.unknown_call.is_some() {
                             unknown_call.get_or_insert((machine.id, cleanup_op));
+                            if held_before_call || !held.is_empty() {
+                                unknown_while_holding.get_or_insert((machine.id, cleanup_op));
+                            }
+                        }
+                        if callee_body.summary.opaque_boundary_call.is_some() {
+                            opaque_boundary_call.get_or_insert((machine.id, cleanup_op));
                             if held_before_call || !held.is_empty() {
                                 unknown_while_holding.get_or_insert((machine.id, cleanup_op));
                             }
@@ -1298,6 +1314,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 may_diverge,
                 prepares_workers,
                 nonformal_wait,
+                opaque_boundary_call,
             },
             all_constraints,
             all_protocol_events,
@@ -1323,6 +1340,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         events: &mut Vec<ProtocolEvent<LockResource>>,
         unknown_while_holding: &mut Option<(MachineId, OperationId)>,
         unknown_call: &mut Option<(MachineId, OperationId)>,
+        opaque_boundary_call: &mut Option<(MachineId, OperationId)>,
         unresolved_binding: &mut Option<PrivateWaitFailure>,
         prepared_workers: &mut Vec<PreparedWorker>,
         callee_prepares_workers: &mut bool,
@@ -1402,6 +1420,12 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     }
                     if callee.summary.unknown_call.is_some() {
                         unknown_call.get_or_insert((machine.id, op.id));
+                        if held_before_call || !held.is_empty() {
+                            unknown_while_holding.get_or_insert((machine.id, op.id));
+                        }
+                    }
+                    if callee.summary.opaque_boundary_call.is_some() {
+                        opaque_boundary_call.get_or_insert((machine.id, op.id));
                         if held_before_call || !held.is_empty() {
                             unknown_while_holding.get_or_insert((machine.id, op.id));
                         }
@@ -1588,6 +1612,12 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         unknown_while_holding.get_or_insert((machine.id, op.id));
                     }
                 }
+                if summary.opaque_boundary_call.is_some() {
+                    opaque_boundary_call.get_or_insert((machine.id, op.id));
+                    if held_before_call || !held.is_empty() {
+                        unknown_while_holding.get_or_insert((machine.id, op.id));
+                    }
+                }
                 if summary.unknown_while_holding.is_some() {
                     unknown_while_holding.get_or_insert((machine.id, op.id));
                 }
@@ -1643,6 +1673,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     TargetMachineCallable::Machine(_) => false,
                 };
                 if !is_inert {
+                    opaque_boundary_call.get_or_insert((machine.id, op.id));
                     *mask = MaskState::MayUnmasked;
                     *enables_interrupts = true;
                     def_stores.clear();
@@ -1675,6 +1706,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         events: &mut Vec<ProtocolEvent<LockResource>>,
         unknown_while_holding: &mut Option<(MachineId, OperationId)>,
         unknown_call: &mut Option<(MachineId, OperationId)>,
+        opaque_boundary_call: &mut Option<(MachineId, OperationId)>,
         unresolved_binding: &mut Option<PrivateWaitFailure>,
         callee_prepares_workers: &mut bool,
     ) -> bool {
@@ -1719,6 +1751,12 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     }
                     if destructor.summary.unknown_call.is_some() {
                         unknown_call.get_or_insert((caller_machine, caller_operation));
+                        if !held.is_empty() {
+                            unknown_while_holding.get_or_insert((caller_machine, caller_operation));
+                        }
+                    }
+                    if destructor.summary.opaque_boundary_call.is_some() {
+                        opaque_boundary_call.get_or_insert((caller_machine, caller_operation));
                         if !held.is_empty() {
                             unknown_while_holding.get_or_insert((caller_machine, caller_operation));
                         }
@@ -1801,6 +1839,12 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 }
                 if destructor.summary.unknown_call.is_some() {
                     unknown_call.get_or_insert((caller_machine, caller_operation));
+                    if held_before_call || !held.is_empty() {
+                        unknown_while_holding.get_or_insert((caller_machine, caller_operation));
+                    }
+                }
+                if destructor.summary.opaque_boundary_call.is_some() {
+                    opaque_boundary_call.get_or_insert((caller_machine, caller_operation));
                     if held_before_call || !held.is_empty() {
                         unknown_while_holding.get_or_insert((caller_machine, caller_operation));
                     }
