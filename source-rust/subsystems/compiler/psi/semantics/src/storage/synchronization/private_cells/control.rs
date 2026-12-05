@@ -157,9 +157,12 @@ impl PartialOrd for Coordinate {
     }
 }
 
+const MAX_LINEAR_BLOCK_VISITS: usize = 65_536;
+
 #[derive(Default)]
 pub(super) struct Frontier<'m> {
     linear: Option<Execution<'m>>,
+    linear_steps: usize,
     ranks: Facts<MachineId, Facts<BlockId, usize>>,
     pending: BTreeMap<Coordinate, Execution<'m>>,
     visited: BTreeSet<Coordinate>,
@@ -167,12 +170,19 @@ pub(super) struct Frontier<'m> {
 
 impl<'m> Frontier<'m> {
     /// Queue `path` for exploration. Returns `false` when `path` is dropped
-    /// because its control coordinate was already visited (a control-flow cycle).
+    /// because its control coordinate was already visited (a control-flow cycle)
+    /// or a linear path exceeded the block-visit budget.
     pub fn queue(&mut self, path: Execution<'m>) -> bool {
         if path.stack.is_empty() {
             return true;
         }
         if path.certain() && self.pending.is_empty() {
+            if path.stack.last().is_some_and(|frame| frame.position == 0) {
+                if self.linear_steps >= MAX_LINEAR_BLOCK_VISITS {
+                    return false;
+                }
+                self.linear_steps += 1;
+            }
             self.linear = Some(path);
             return true;
         }

@@ -992,133 +992,26 @@ pub(super) fn has_atomic_dependent_same_arg_cycle(
         }
     }
 
-    // 2. Check whether any branch terminator is tainted by an atomic observation.
-    let has_tainted_branch = machine.blocks.iter().any(|block| match &block.terminator {
-        Terminator::Conditional { condition, .. } => tainted_values.get(condition).is_some(),
-        Terminator::StructuralCase { source, .. } => tainted_places.get(source).is_some(),
-        _ => false,
-    });
-    if !has_tainted_branch {
+    // 2. If `machine` is already proved `Termination::Terminates`, its loops
+    //    cannot spin forever. Otherwise, any control cycle containing an
+    //    atomic-dependent branch in a machine not modeled as a `SpinWait` may
+    //    spin indefinitely regardless of whether loop-carried SSA IDs change.
+    if machine.contract.termination == semantic_vocabulary::Termination::Terminates {
         return false;
     }
-
-    // 2.5. Backward slice of scalar values that actually influence any branch
-    //      condition or atomic/helper cell address. Unused counters (e.g.
-    //      `ticks +% 1`) are NOT relevant and cannot mask an infinite spin.
-    let mut relevant_scalars = Facts::<ValueId, ()>::default();
-    let mut relevant_places = Facts::<PlaceId, ()>::default();
-    for block in &machine.blocks {
-        match &block.terminator {
-            Terminator::Conditional { condition, .. } => {
-                relevant_scalars.insert(*condition, ());
-            }
-            Terminator::StructuralCase { source, .. } => {
-                relevant_places.insert(*source, ());
-            }
-            _ => {}
-        }
-        for op in &block.operations {
-            let touches_atomic = matches!(op.kind, OperationKind::AtomicAccess { .. })
-                || op.declared_invocation().is_some_and(|call| {
-                    !call.structural_arguments.is_empty() && callee_may_observe(call.callee)
-                });
-            if touches_atomic {
-                op.kind.clone().map_scalar_uses(&mut |v| {
-                    relevant_scalars.insert(v, ());
-                    v
-                });
-            }
-        }
-    }
-    let mut rev_changed = true;
-    while rev_changed {
-        rev_changed = false;
-        for block in &machine.blocks {
-            for op in &block.operations {
-                let result_relevant = op
-                    .result
-                    .scalar()
-                    .is_some_and(|r| relevant_scalars.get(&r.id).is_some())
-                    || op
-                        .result
-                        .as_structural()
-                        .is_some_and(|r| relevant_places.get(&r.place).is_some());
-                if result_relevant {
-                    op.kind.clone().map_scalar_uses(&mut |v| {
-                        if relevant_scalars.insert(v, ()).is_none() {
-                            rev_changed = true;
-                        }
-                        v
-                    });
-                    op.kind.clone().map_structural_uses(&mut |p| {
-                        if relevant_places.insert(p, ()).is_none() {
-                            rev_changed = true;
-                        }
-                        p
-                    });
-                }
-            }
-        }
-    }
-
-    // 3. Check whether a back-edge repeats the loop header with identical
-    //    structural parameters and identical branch-relevant scalar parameters.
-    for block in &machine.blocks {
-        let check_edge = |target: BlockId,
-                          arguments: &[ValueId],
-                          structural_arguments: &[StructuralArgument]|
-         -> bool {
-            if !block_reaches(machine, target, block.id) {
-                return false;
-            }
-            let Some(dest) = machine.block(&target) else {
-                return false;
-            };
-            let same_relevant_scalars =
-                dest.parameters.iter().zip(arguments).all(|(formal, arg)| {
-                    relevant_scalars.get(&formal.id).is_none() || formal.id == *arg
-                });
-            let same_places = dest
-                .structural_parameters
-                .iter()
-                .zip(structural_arguments)
-                .all(|(formal, arg)| formal.place == arg.place && arg.path.is_empty());
-            same_relevant_scalars && same_places
+    machine.blocks.iter().any(|block| {
+        let tainted_branch = match &block.terminator {
+            Terminator::Conditional { condition, .. } => tainted_values.get(condition).is_some(),
+            Terminator::StructuralCase { source, .. } => tainted_places.get(source).is_some(),
+            _ => false,
         };
-        match &block.terminator {
-            Terminator::Jump {
-                target,
-                arguments,
-                structural_arguments,
-                ..
-            } if check_edge(*target, arguments, structural_arguments) => return true,
-            Terminator::Conditional {
-                when_true,
-                when_false,
-                ..
-            } if check_edge(
-                when_true.target,
-                &when_true.arguments,
-                &when_true.structural_arguments,
-            ) || check_edge(
-                when_false.target,
-                &when_false.arguments,
-                &when_false.structural_arguments,
-            ) =>
-            {
-                return true;
-            }
-            Terminator::StructuralCase { cases, .. }
-                if cases
-                    .iter()
-                    .any(|edge| check_edge(edge.target, &[], &edge.structural_arguments)) =>
-            {
-                return true;
-            }
-            _ => {}
-        }
-    }
-    false
+        tainted_branch
+            && block
+                .terminator
+                .successor_edges()
+                .into_iter()
+                .any(|(_, target)| block_reaches(machine, target, block.id))
+    })
 }
 
 fn callee_return_uses_scalar_param(
