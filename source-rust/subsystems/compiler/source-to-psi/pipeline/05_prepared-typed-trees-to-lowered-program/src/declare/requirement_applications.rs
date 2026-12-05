@@ -158,7 +158,11 @@ impl RequirementApplicationSource {
         }
         let mut selected = Vec::with_capacity(bindings.len());
         let mut arguments = Vec::with_capacity(bindings.len());
-        for (binding, identity) in bindings.iter().zip(closed.portable_local_arguments) {
+        for (ordinal, (binding, identity)) in bindings
+            .iter()
+            .zip(closed.portable_local_arguments)
+            .enumerate()
+        {
             let text = typed
                 .type_identity_text(*identity)
                 .filter(|text| !text.is_empty())
@@ -220,8 +224,20 @@ impl RequirementApplicationSource {
                         value,
                     });
                 }
-                StaticMachineBindingValue::RuntimeValue { .. }
-                | StaticMachineBindingValue::Proof(_) => {
+                StaticMachineBindingValue::RuntimeValue { .. } => {
+                    let operand_identity = typed
+                        .requirement_argument_identity_text(
+                            closed.local_arguments[ordinal],
+                            *identity,
+                        )
+                        .filter(|identity| !identity.is_empty())
+                        .ok_or("a closed requirement's runtime argument has no identity")?;
+                    selected.push(MachineOperandSelectionIdentity::Const(
+                        operand_identity.clone(),
+                    ));
+                    arguments.push(RequirementArgumentSource::Const(operand_identity));
+                }
+                StaticMachineBindingValue::Proof(_) => {
                     return Err("a closed requirement binds an unsupported static operand");
                 }
             }

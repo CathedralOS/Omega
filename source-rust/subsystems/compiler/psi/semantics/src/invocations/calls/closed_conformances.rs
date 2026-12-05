@@ -627,6 +627,11 @@ pub(crate) fn argument_matches(
             ClosedReachArgument::Proposition(identity),
             ClosedReachParameter::Proposition { argument },
         ) => module.identities.text(*identity) == Some(argument.as_str()),
+        (ClosedReachArgument::Const(identity), ClosedReachParameter::Type { argument })
+            if argument.starts_with("runtime-value-carrier(") =>
+        {
+            module.identities.text(*identity) == Some(argument.as_str())
+        }
         (ClosedReachArgument::Const(identity), ClosedReachParameter::Const { argument })
         | (
             ClosedReachArgument::Conformance {
