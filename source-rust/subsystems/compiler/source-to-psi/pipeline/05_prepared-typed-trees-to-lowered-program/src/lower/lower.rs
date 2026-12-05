@@ -1731,6 +1731,116 @@ impl<'a> Lowering<'a> {
                 }
             }
         }
+        let mut extent_inputs = Vec::new();
+        for clause in &self.signature.ensures {
+            clause.visit_scalar_terms(|term| {
+                if let ScalarTerm::ViewExtent {
+                    root,
+                    path,
+                    scalar_type,
+                } = term
+                    && path.is_empty()
+                    && self.roots.get(*root).is_some_and(|(kind, _)| {
+                        matches!(kind, StructuralPlaceKind::Parameter { .. })
+                    })
+                    && !extent_inputs.iter().any(|(place, _)| place == root)
+                {
+                    extent_inputs.push((*root, *scalar_type));
+                }
+            });
+        }
+        if !extent_inputs.is_empty() {
+            let head_places: BTreeMap<_, Vec<PlaceId>> = self
+                .heads
+                .iter()
+                .map(|head| {
+                    (
+                        head.block,
+                        head.structural_parameters
+                            .iter()
+                            .map(|param| param.place)
+                            .collect(),
+                    )
+                })
+                .collect();
+            let mut incoming_places = BTreeMap::<PlaceId, Vec<Option<PlaceId>>>::new();
+            let mut record_places = |block, arguments: &[terminal_psi::StructuralArgument]| {
+                if let Some(parameters) = head_places.get(&block) {
+                    for (&parameter, actual) in parameters.iter().zip(arguments) {
+                        incoming_places
+                            .entry(parameter)
+                            .or_default()
+                            .push(actual.path.is_empty().then_some(actual.place));
+                    }
+                }
+            };
+            for (_, block) in self.blocks.iter() {
+                match &block.terminator {
+                    Some(Terminator::Jump {
+                        target,
+                        structural_arguments,
+                        ..
+                    }) => record_places(*target, structural_arguments),
+                    Some(Terminator::Conditional {
+                        when_true,
+                        when_false,
+                        ..
+                    }) => {
+                        record_places(when_true.target, &when_true.structural_arguments);
+                        record_places(when_false.target, &when_false.structural_arguments);
+                    }
+                    _ => {}
+                }
+            }
+            let mut demand_extents = Vec::new();
+            for head in &self.heads {
+                for formal in &head.structural_parameters {
+                    let mut pending = vec![formal.place];
+                    let mut seen = BTreeSet::new();
+                    let mut origin = None;
+                    while let Some(place) = pending.pop() {
+                        if !seen.insert(place) {
+                            continue;
+                        }
+                        if let Some(arguments) = incoming_places.get(&place) {
+                            if arguments.is_empty() {
+                                origin = None;
+                                break;
+                            }
+                            for actual in arguments {
+                                let Some(actual) = actual else {
+                                    origin = None;
+                                    pending.clear();
+                                    break;
+                                };
+                                pending.push(*actual);
+                            }
+                        } else if let Some(&entry) =
+                            extent_inputs.iter().find(|(root, _)| *root == place)
+                            && origin.is_none_or(|prev| prev == entry)
+                        {
+                            origin = Some(entry);
+                        } else {
+                            origin = None;
+                            break;
+                        }
+                    }
+                    if let Some((_, scalar_type)) = origin {
+                        demand_extents.push((formal.place, scalar_type));
+                    }
+                }
+            }
+            for (place, scalar_type) in demand_extents {
+                let exact = self.exact_root(place)?;
+                let extent = ScalarTerm::ViewExtent {
+                    root: place,
+                    path: Vec::new(),
+                    scalar_type,
+                };
+                let probe = Proposition::Equal(extent.clone(), extent);
+                self.name_clause_contents(&probe, &[(place, exact)], None)?;
+            }
+        }
         Ok(())
     }
 

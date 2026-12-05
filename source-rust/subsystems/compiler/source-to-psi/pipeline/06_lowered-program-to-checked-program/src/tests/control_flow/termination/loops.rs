@@ -247,3 +247,378 @@ fn a_cycle_checks_the_entered_guarantee_at_each_members_return() {
     assert!(guarantee(&refusal.kind));
     assert_eq!(refusal.cause, UnprovedCause::NoDerivation);
 }
+
+#[test]
+fn ensures_parameter_bounds_and_lengths_across_nested_transitions() {
+    use crate::tests::build_purpose::judge_build;
+
+    let positive_cases: &[(&str, &str)] = &[
+        (
+            "byte_view_length",
+            r#"
+machine scan_path(path: @[u8]) -> u64
+ensures result <= path.length
+{
+    transition { _ -> scan(path, 0) }
+    machine scan(p: @[u8], i: u64) -> u64
+    terminates by p.length - i
+    requires i <= p.length
+    ensures result <= p.length
+    {
+        transition i == p.length {
+            true -> i,
+            false -> step(p, i + 1)
+        }
+    }
+    machine step(p: @[u8], i: u64) -> u64
+    terminates by p.length - i
+    requires i <= p.length
+    ensures result <= p.length
+    {
+        transition i == p.length {
+            true -> i,
+            false -> scan(p, i)
+        }
+    }
+}
+machine build_entry() -> u64 {
+    let data: [u8; 4] = [1, 2, 3, 4];
+    scan_path(@data[..])
+}
+"#,
+        ),
+        (
+            "byte_view_length_unranked_with_silent_bounce",
+            r#"
+machine scan_path(path: @[u8]) -> u64
+terminates?
+ensures result <= path.length
+{
+    transition { _ -> scan(path, 0) }
+    machine scan(p: @[u8], i: u64) -> u64
+    terminates?
+    requires i <= p.length
+    ensures result <= p.length
+    {
+        transition i == p.length {
+            true -> i,
+            false -> bounce(p)
+        }
+    }
+    machine bounce(p: @[u8]) -> u64
+    terminates?
+    ensures result <= p.length
+    {
+        transition { _ -> scan(p, 0) }
+    }
+}
+machine build_entry() -> u64
+terminates?
+{
+    let data: [u8; 4] = [1, 2, 3, 4];
+    scan_path(@data[..])
+}
+"#,
+        ),
+        (
+            "element_view_length_unranked",
+            r#"
+machine scan_vals(vals: @[u32]) -> u64
+terminates?
+ensures result <= vals.length
+{
+    transition { _ -> scan(vals, 0) }
+    machine scan(p: @[u32], i: u64) -> u64
+    terminates?
+    requires i <= p.length
+    ensures result <= p.length
+    {
+        transition i == p.length {
+            true -> i,
+            false -> step(p, i + 1)
+        }
+    }
+    machine step(p: @[u32], i: u64) -> u64
+    terminates?
+    requires i <= p.length
+    ensures result <= p.length
+    {
+        transition i == p.length {
+            true -> i,
+            false -> scan(p, i)
+        }
+    }
+}
+machine build_entry() -> u64
+terminates?
+{
+    let data: [u32; 4] = [1, 2, 3, 4];
+    scan_vals(@data[..])
+}
+"#,
+        ),
+        (
+            "monotonic_increasing_lower_bound_skip_ws",
+            r#"
+machine skip_ws(buf: @[u8], s: u64, e: u64) -> u64
+requires s <= e && e <= buf.length
+ensures result >= s && result <= e
+{
+    transition { _ -> scan(buf, s, e) }
+    machine scan(buf: @[u8], i: u64, e: u64) -> u64
+    terminates by e - i
+    requires i <= e && e <= buf.length
+    ensures result >= i && result <= e
+    {
+        transition i == e {
+            true -> i,
+            false -> step(buf, i, e)
+        }
+    }
+    machine step(buf: @[u8], i: u64, e: u64) -> u64
+    terminates by e - i
+    requires i < e && e <= buf.length
+    ensures result >= i && result <= e
+    {
+        transition buf[i] == 32 {
+            true -> scan(buf, i + 1, e),
+            false -> i
+        }
+    }
+}
+machine build_entry() -> u64 {
+    let data: [u8; 4] = [32, 32, 65, 66];
+    skip_ws(@data[..], 0, 4)
+}
+"#,
+        ),
+        (
+            "monotonic_decreasing_upper_bound_trim_right",
+            r#"
+machine trim_right(buf: @[u8], s: u64, e: u64) -> u64
+requires s <= e && e <= buf.length
+ensures result >= s && result <= e
+{
+    transition { _ -> scan(buf, s, e) }
+    machine scan(buf: @[u8], s: u64, j: u64) -> u64
+    terminates by j - s
+    requires s <= j && j <= buf.length
+    ensures result >= s && result <= j
+    {
+        transition s == j {
+            true -> j,
+            false -> step(buf, s, j)
+        }
+    }
+    machine step(buf: @[u8], s: u64, j: u64) -> u64
+    terminates by j - s
+    requires s < j && j <= buf.length
+    ensures result >= s && result <= j
+    {
+        transition buf[j - 1] == 32 {
+            true -> scan(buf, s, j - 1),
+            false -> j
+        }
+    }
+}
+machine build_entry() -> u64 {
+    let data: [u8; 4] = [65, 66, 32, 32];
+    trim_right(@data[..], 0, 4)
+}
+"#,
+        ),
+        (
+            "monotonic_bound_through_callee_ensures",
+            r#"
+machine advance(buf: @[u8], i: u64, e: u64) -> u64
+requires i < e && e <= buf.length
+ensures result >= i && result <= e
+{
+    i + 1
+}
+machine skip_via_callee(buf: @[u8], s: u64, e: u64) -> u64
+terminates?
+requires s <= e && e <= buf.length
+ensures result >= s && result <= e
+{
+    transition { _ -> scan(buf, s, e) }
+    machine scan(buf: @[u8], i: u64, e: u64) -> u64
+    terminates?
+    requires i <= e && e <= buf.length
+    ensures result >= i && result <= e
+    {
+        transition i == e {
+            true -> i,
+            false -> step(buf, i, e)
+        }
+    }
+    machine step(buf: @[u8], i: u64, e: u64) -> u64
+    terminates?
+    requires i < e && e <= buf.length
+    ensures result >= i && result <= e
+    {
+        let next: u64 = advance(buf, i, e);
+        transition buf[i] == 32 {
+            true -> scan(buf, next, e),
+            false -> i
+        }
+    }
+}
+machine build_entry() -> u64
+terminates?
+{
+    let data: [u8; 4] = [32, 32, 65, 66];
+    skip_via_callee(@data[..], 0, 4)
+}
+"#,
+        ),
+    ];
+
+    let mut failures = Vec::new();
+    for (name, source) in positive_cases {
+        let verdict = judge_build(source);
+        if !matches!(verdict, Ok(RouteVerdict::Accepted(_))) {
+            failures.push(format!("positive {name}: {verdict:?}"));
+        }
+    }
+
+    // Negative twin 1: violates `ensures result <= path.length` on exit.
+    let invalid_path_length = r#"
+machine scan_path(path: @[u8]) -> u64
+requires path.length < 100
+ensures result <= path.length
+{
+    transition { _ -> scan(path, 0) }
+    machine scan(p: @[u8], i: u64) -> u64
+    terminates by p.length - i
+    requires p.length < 100 && i <= p.length
+    ensures result <= p.length
+    {
+        let over: u64 = i + 1;
+        transition i == p.length {
+            true -> over,
+            false -> step(p, over)
+        }
+    }
+    machine step(p: @[u8], i: u64) -> u64
+    terminates by p.length - i
+    requires p.length < 100 && i <= p.length
+    ensures result <= p.length
+    {
+        transition i == p.length {
+            true -> i,
+            false -> scan(p, i)
+        }
+    }
+}
+machine build_entry() -> u64 {
+    let data: [u8; 4] = [1, 2, 3, 4];
+    scan_path(@data[..])
+}
+"#;
+    let invalid_path_verdict = judge_build(invalid_path_length).unwrap();
+    if !matches!(
+        &invalid_path_verdict,
+        RouteVerdict::Rejected { unproved, .. }
+            if unproved.iter().any(|row| guarantee(&row.kind))
+    ) {
+        failures.push(format!(
+            "negative invalid_path_length must reject on NormalGuarantee: {invalid_path_verdict:?}"
+        ));
+    }
+
+    // Negative twin 2: violates `ensures result >= i` by stepping backwards.
+    let invalid_lower_bound = r#"
+machine bad_scan(buf: @[u8], s: u64, e: u64) -> u64
+terminates?
+requires s <= e && e <= buf.length
+ensures result >= s && result <= e
+{
+    transition { _ -> scan(buf, s, e) }
+    machine scan(buf: @[u8], i: u64, e: u64) -> u64
+    terminates?
+    requires i <= e && e <= buf.length
+    ensures result >= i && result <= e
+    {
+        transition i == 0 {
+            true -> i,
+            false -> step(buf, i, e)
+        }
+    }
+    machine step(buf: @[u8], i: u64, e: u64) -> u64
+    terminates?
+    requires i > 0 && i <= e && e <= buf.length
+    ensures result >= i && result <= e
+    {
+        transition { _ -> scan(buf, i - 1, e) }
+    }
+}
+machine build_entry() -> u64
+terminates?
+{
+    let data: [u8; 4] = [32, 32, 65, 66];
+    bad_scan(@data[..], 2, 4)
+}
+"#;
+    let invalid_lower_verdict = judge_build(invalid_lower_bound).unwrap();
+    if !matches!(
+        &invalid_lower_verdict,
+        RouteVerdict::Rejected { unproved, .. }
+            if unproved.iter().any(|row| guarantee(&row.kind))
+    ) {
+        failures.push(format!(
+            "negative invalid_lower_bound must reject on NormalGuarantee: {invalid_lower_verdict:?}"
+        ));
+    }
+
+    // Negative twin 3: violates `ensures result <= j` by stepping upwards.
+    let invalid_upper_bound = r#"
+machine bad_trim(buf: @[u8], s: u64, e: u64) -> u64
+terminates?
+requires s <= e && e <= buf.length
+ensures result >= s && result <= e
+{
+    transition { _ -> scan(buf, s, e) }
+    machine scan(buf: @[u8], s: u64, j: u64) -> u64
+    terminates?
+    requires s <= j && j <= buf.length
+    ensures result >= s && result <= j
+    {
+        transition j == buf.length {
+            true -> j,
+            false -> step(buf, s, j)
+        }
+    }
+    machine step(buf: @[u8], s: u64, j: u64) -> u64
+    terminates?
+    requires s <= j && j < buf.length
+    ensures result >= s && result <= j
+    {
+        transition { _ -> scan(buf, s, j + 1) }
+    }
+}
+machine build_entry() -> u64
+terminates?
+{
+    let data: [u8; 4] = [65, 66, 32, 32];
+    bad_trim(@data[..], 0, 2)
+}
+"#;
+    let invalid_upper_verdict = judge_build(invalid_upper_bound).unwrap();
+    if !matches!(
+        &invalid_upper_verdict,
+        RouteVerdict::Rejected { unproved, .. }
+            if unproved.iter().any(|row| guarantee(&row.kind))
+    ) {
+        failures.push(format!(
+            "negative invalid_upper_bound must reject on NormalGuarantee: {invalid_upper_verdict:?}"
+        ));
+    }
+
+    assert!(
+        failures.is_empty(),
+        "failed cases ({}):\n{}",
+        failures.len(),
+        failures.join("\n\n")
+    );
+}

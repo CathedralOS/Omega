@@ -95,16 +95,28 @@ fn infer<'a>(
 ) -> Checked<()> {
     let mut dom_index: Option<DominanceRowIndex> = None;
     let mut dominating_rows = Vec::new();
+    let mut monotonic_bounds_by_block = if !lowered.ensures.is_empty()
+        && plan.candidates.iter().any(|candidate| candidate.cyclic)
+    {
+        monotonic_input_bounds(lowered, tables, graph, plan)?
+    } else {
+        Vec::new()
+    };
     for candidate in &plan.candidates {
         let join = &lowered.blocks[candidate.position];
         let snapshots = &candidate.snapshots;
         let byte_predicates = storage.byte_arrival_predicates(join)?;
         let view_extents =
             forwarded_view_extents(storage.module(), lowered, tables, join, snapshots);
+        let monotonic_bounds = monotonic_bounds_by_block
+            .get_mut(candidate.position)
+            .map(std::mem::take)
+            .unwrap_or_default();
         if join.parameters.is_empty()
             && snapshots.is_empty()
             && byte_predicates.is_empty()
             && view_extents.is_empty()
+            && monotonic_bounds.is_empty()
         {
             continue;
         }
@@ -331,17 +343,25 @@ fn infer<'a>(
                 .recurrence
                 .then(|| recurrence_input_invariant(lowered, join))
                 .flatten();
-            if recurrence.is_none() && view_extents.is_empty() {
+            if recurrence.is_none() && view_extents.is_empty() && monotonic_bounds.is_empty() {
                 continue;
             }
-            connective(recurrence.into_iter().chain(view_extents).collect(), true)
+            connective(
+                recurrence
+                    .into_iter()
+                    .chain(view_extents)
+                    .chain(monotonic_bounds)
+                    .collect(),
+                true,
+            )
         } else {
-            // Append byte predicates and forwarded view lengths as destination
-            // conclusions checked on each arrival.
+            // Append byte predicates, forwarded view lengths, and monotonic
+            // input bounds as destination conclusions checked on each arrival.
             connective(
                 std::iter::once(joined_predicate(disjuncts))
                     .chain(byte_predicates)
                     .chain(view_extents)
+                    .chain(monotonic_bounds)
                     .collect(),
                 true,
             )
@@ -498,6 +518,13 @@ fn forwarded_view_extents(
             matches!(
                 ty.shape,
                 terminal_psi::StructuralTypeShape::ElementView { .. }
+                    | terminal_psi::StructuralTypeShape::ByteSequence(
+                        terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+                            | terminal_psi::ByteSequenceCarrier::BoundedView {
+                                access: None | Some(terminal_psi::StructuralAccess::SharedBorrow),
+                                ..
+                            }
+                    )
             )
         })
     };
@@ -644,23 +671,45 @@ fn forwarded_view_extents(
                 .then(|| ScalarTerm::value(*value, *scalar_type))
         })
     };
-    // The formal's length is named by the value the entry block reads from
-    // it; an arrival can state the parameter's length, but not a raw formal
-    // extent, as a scalar.
+    // The formal's length is named by its entry extent snapshot (used by
+    // `ensures` and entry storage reads), falling back to an entry length
+    // operation when no snapshot was demanded.
+    let formal_snapshot = |formal: PlaceId| {
+        use terminal_check_tables::bindings::{PlaceOrigin, Segment};
+        tables.values.iter().find_map(|(value, row)| {
+            let terminal_check_tables::values::ValueOrigin::StorageContent { place, after: None } =
+                row.origin
+            else {
+                return None;
+            };
+            let PlaceOrigin::Projection {
+                parent,
+                segment: Segment::Extent,
+            } = tables.places.get(place)?.origin
+            else {
+                return None;
+            };
+            matches!(tables.places.get(parent)?.origin, PlaceOrigin::Root(root) if root == formal)
+                .then(|| ScalarTerm::value(value, row.scalar_type))
+        })
+    };
     let entry_length = |formal: PlaceId| {
-        machine
-            .block(&machine.entry)?
-            .operations
-            .iter()
-            .find_map(|operation| match &operation.kind {
-                terminal_psi::OperationKind::ElementViewLength { source }
-                    if source.place == formal && source.path.is_empty() =>
-                {
-                    let result = operation.result.as_scalar()?;
-                    Some(ScalarTerm::value(result.id, result.scalar_type))
-                }
-                _ => None,
-            })
+        formal_snapshot(formal).or_else(|| {
+            machine
+                .block(&machine.entry)?
+                .operations
+                .iter()
+                .find_map(|operation| match &operation.kind {
+                    terminal_psi::OperationKind::ElementViewLength { source }
+                    | terminal_psi::OperationKind::ByteSequenceLength { source }
+                        if source.place == formal && source.path.is_empty() =>
+                    {
+                        let result = operation.result.as_scalar()?;
+                        Some(ScalarTerm::value(result.id, result.scalar_type))
+                    }
+                    _ => None,
+                })
+        })
     };
     join.structural_parameters
         .iter()
@@ -675,6 +724,387 @@ fn forwarded_view_extents(
             }
         })
         .collect()
+}
+
+/// Proposes monotonic bounds (`formal <= param` or `param <= formal`) on cyclic
+/// loop-head parameters for integer machine inputs named in `ensures`.
+///
+/// An index parameter that starts at an input `s` and only increases across
+/// sibling states (`i -> i + 1` or via a callee ensuring `result >= i`) keeps
+/// `s <= i` on every iteration, and a decreasing upper bound keeps `j <= e`.
+/// Each proposed bound is still proved by the kernel on every arrival edge.
+fn monotonic_input_bounds(
+    machine: &TerminalMachine,
+    tables: &MachineTables,
+    graph: &Graph,
+    plan: &JoinPlan,
+) -> Checked<Vec<Vec<Proposition>>> {
+    use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
+    use terminal_check_tables::values::ValueOrigin;
+
+    let value_count = tables.values.len();
+    let slot = |value: ValueId| {
+        usize::try_from(value.get().checked_sub(1)?)
+            .ok()
+            .filter(|at| *at < value_count)
+    };
+
+    let mut ensures_inputs: Vec<(ValueId, IntegerType)> = Vec::new();
+    for clause in &machine.ensures {
+        clause.proposition.visit_value_ids(|value| {
+            if let Some(row) = tables.values.get(value)
+                && row.rigid.is_none()
+                && matches!(row.origin, ValueOrigin::MachineParameter { .. })
+                && let ScalarType::Integer(integer) = row.scalar_type
+                && !ensures_inputs
+                    .iter()
+                    .any(|(existing, _)| *existing == value)
+            {
+                ensures_inputs.push((value, integer));
+            }
+        });
+    }
+    if ensures_inputs.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut incoming: Vec<Vec<(EdgeId, ValueId)>> = vec![Vec::new(); value_count];
+    let mut param_types: Vec<Option<IntegerType>> = vec![None; value_count];
+    for block in &machine.blocks {
+        for param in &block.parameters {
+            if let ScalarType::Integer(integer) = param.scalar_type
+                && let Some(at) = slot(param.id)
+            {
+                param_types[at] = Some(integer);
+            }
+        }
+    }
+    for block in &machine.blocks {
+        let mut record = |edge: EdgeId, target: BlockId, arguments: &[ValueId]| {
+            let Some(destination) = machine.block(&target) else {
+                return;
+            };
+            for (param, &arg) in destination.parameters.iter().zip(arguments) {
+                if matches!(param.scalar_type, ScalarType::Integer(_))
+                    && let Some(at) = slot(param.id)
+                {
+                    incoming[at].push((edge, arg));
+                }
+            }
+        };
+        match &block.terminator {
+            terminal_psi::Terminator::Jump {
+                edge,
+                target,
+                arguments,
+                ..
+            } => record(*edge, *target, arguments),
+            terminal_psi::Terminator::Conditional {
+                when_true,
+                when_false,
+                ..
+            } => {
+                record(when_true.edge, when_true.target, &when_true.arguments);
+                record(when_false.edge, when_false.target, &when_false.arguments);
+            }
+            _ => {}
+        }
+    }
+
+    let mut op_of: Vec<Option<&terminal_psi::OperationKind>> = vec![None; value_count];
+    let mut literal_of: Vec<Option<IntegerValue>> = vec![None; value_count];
+    for block in &machine.blocks {
+        for operation in &block.operations {
+            if let Some(result) = operation.result.scalar_ref()
+                && let Some(at) = slot(result.id)
+            {
+                op_of[at] = Some(&operation.kind);
+                if let terminal_psi::OperationKind::IntegerConstant { value } = operation.kind {
+                    literal_of[at] = Some(value);
+                }
+            }
+        }
+    }
+
+    // Collect direct `lo <= hi` / `lo < hi` / `a == b` facts from knowledge rows
+    // so callee `ensures` (such as `result >= i`) and branch guards feed the
+    // monotonic fixpoint without extra prover work.
+    let mut lower_facts: Vec<Vec<(ProgramPoint, ValueId)>> = vec![Vec::new(); value_count];
+    let mut upper_facts: Vec<Vec<(ProgramPoint, ValueId)>> = vec![Vec::new(); value_count];
+    fn collect_order_facts(
+        proposition: &Proposition,
+        available: ProgramPoint,
+        slot: &impl Fn(ValueId) -> Option<usize>,
+        lower_facts: &mut [Vec<(ProgramPoint, ValueId)>],
+        upper_facts: &mut [Vec<(ProgramPoint, ValueId)>],
+    ) {
+        match proposition {
+            Proposition::Conjunction(parts) => {
+                for part in parts {
+                    collect_order_facts(part, available, slot, lower_facts, upper_facts);
+                }
+            }
+            Proposition::LessOrEqual(
+                ScalarTerm::Value { id: lo, .. },
+                ScalarTerm::Value { id: hi, .. },
+            )
+            | Proposition::LessThan(
+                ScalarTerm::Value { id: lo, .. },
+                ScalarTerm::Value { id: hi, .. },
+            ) if lo != hi => {
+                if let Some(at) = slot(*hi) {
+                    lower_facts[at].push((available, *lo));
+                }
+                if let Some(at) = slot(*lo) {
+                    upper_facts[at].push((available, *hi));
+                }
+            }
+            Proposition::Equal(
+                ScalarTerm::Value { id: left, .. },
+                ScalarTerm::Value { id: right, .. },
+            ) if left != right => {
+                if let Some(at) = slot(*left) {
+                    lower_facts[at].push((available, *right));
+                    upper_facts[at].push((available, *right));
+                }
+                if let Some(at) = slot(*right) {
+                    lower_facts[at].push((available, *left));
+                    upper_facts[at].push((available, *left));
+                }
+            }
+            _ => {}
+        }
+    }
+    for (_, row) in tables.knowledge.iter() {
+        if let Some(proposition) = tables.propositions.get(row.proposition) {
+            collect_order_facts(
+                &proposition,
+                row.available_from,
+                &slot,
+                &mut lower_facts,
+                &mut upper_facts,
+            );
+        }
+    }
+
+    let is_non_negative = |value: ValueId| match slot(value).and_then(|at| literal_of[at]) {
+        Some(IntegerValue::Unsigned(_)) => true,
+        Some(IntegerValue::Signed(signed)) => signed >= 0,
+        None => false,
+    };
+    let is_non_positive = |value: ValueId| match slot(value).and_then(|at| literal_of[at]) {
+        Some(IntegerValue::Unsigned(unsigned)) => unsigned == 0,
+        Some(IntegerValue::Signed(signed)) => signed <= 0,
+        None => false,
+    };
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Direction {
+        Lower,
+        Upper,
+    }
+
+    let bases_for_edge = |edge: EdgeId,
+                          arg: ValueId,
+                          integer: IntegerType,
+                          direction: Direction|
+     -> Checked<Vec<ValueId>> {
+        let mut bases = Vec::new();
+        let mut work = vec![arg];
+        let at_edge = ProgramPoint::Edge(edge);
+        let facts = match direction {
+            Direction::Lower => &lower_facts,
+            Direction::Upper => &upper_facts,
+        };
+        while let Some(value) = work.pop() {
+            if bases.len() >= 16 || bases.contains(&value) {
+                continue;
+            }
+            bases.push(value);
+            let Some(at) = slot(value) else {
+                continue;
+            };
+            if let Some(kind) = op_of[at] {
+                match kind {
+                    terminal_psi::OperationKind::ExactIntegerAdd { left, right, .. }
+                    | terminal_psi::OperationKind::SaturatingIntegerAdd { left, right, .. } => {
+                        match (integer.sign(), direction) {
+                            (IntegerSign::Unsigned, Direction::Lower) => {
+                                work.push(*left);
+                                work.push(*right);
+                            }
+                            (IntegerSign::Signed, Direction::Lower) => {
+                                if is_non_negative(*right) {
+                                    work.push(*left);
+                                }
+                                if is_non_negative(*left) {
+                                    work.push(*right);
+                                }
+                            }
+                            (IntegerSign::Signed, Direction::Upper) => {
+                                if is_non_positive(*right) {
+                                    work.push(*left);
+                                }
+                                if is_non_positive(*left) {
+                                    work.push(*right);
+                                }
+                            }
+                            (IntegerSign::Unsigned, Direction::Upper) => {}
+                        }
+                    }
+                    terminal_psi::OperationKind::ExactIntegerSubtract { left, right, .. }
+                    | terminal_psi::OperationKind::SaturatingIntegerSubtract {
+                        left, right, ..
+                    } => match (integer.sign(), direction) {
+                        (IntegerSign::Unsigned, Direction::Upper) => {
+                            work.push(*left);
+                        }
+                        (IntegerSign::Signed, Direction::Upper) => {
+                            if is_non_negative(*right) {
+                                work.push(*left);
+                            }
+                        }
+                        (IntegerSign::Signed, Direction::Lower) => {
+                            if is_non_positive(*right) {
+                                work.push(*left);
+                            }
+                        }
+                        (IntegerSign::Unsigned, Direction::Lower) => {}
+                    },
+                    _ => {}
+                }
+            }
+            for &(available, other) in &facts[at] {
+                if graph.dominates(available, at_edge)? {
+                    work.push(other);
+                }
+            }
+        }
+        Ok(bases)
+    };
+
+    let solve =
+        |input: ValueId, integer: IntegerType, direction: Direction| -> Checked<Vec<bool>> {
+            let mut holds = vec![false; value_count];
+            let mut active: Vec<usize> = Vec::new();
+            for at in 0..value_count {
+                if param_types[at] == Some(integer) && !incoming[at].is_empty() {
+                    holds[at] = true;
+                    active.push(at);
+                }
+            }
+            let mut edge_bases: Vec<Vec<Vec<ValueId>>> = Vec::with_capacity(active.len());
+            for &at in &active {
+                let mut per_edge = Vec::with_capacity(incoming[at].len());
+                for &(edge, arg) in &incoming[at] {
+                    per_edge.push(bases_for_edge(edge, arg, integer, direction)?);
+                }
+                edge_bases.push(per_edge);
+            }
+            loop {
+                let mut changed = false;
+                for (idx, &at) in active.iter().enumerate() {
+                    if !holds[at] {
+                        continue;
+                    }
+                    let ok = edge_bases[idx].iter().all(|bases| {
+                        bases
+                            .iter()
+                            .any(|&base| base == input || slot(base).is_some_and(|s| holds[s]))
+                    });
+                    if !ok {
+                        holds[at] = false;
+                        changed = true;
+                    }
+                }
+                if !changed {
+                    break;
+                }
+            }
+            Ok(holds)
+        };
+
+    let mut lower_by_input: Vec<(ValueId, IntegerType, Vec<bool>)> =
+        Vec::with_capacity(ensures_inputs.len());
+    let mut upper_by_input: Vec<(ValueId, IntegerType, Vec<bool>)> =
+        Vec::with_capacity(ensures_inputs.len());
+    for &(input, integer) in &ensures_inputs {
+        lower_by_input.push((input, integer, solve(input, integer, Direction::Lower)?));
+        upper_by_input.push((input, integer, solve(input, integer, Direction::Upper)?));
+    }
+
+    fn declared_equates(proposition: &Proposition, param: ValueId, input: ValueId) -> bool {
+        match proposition {
+            Proposition::Conjunction(parts) => parts
+                .iter()
+                .any(|part| declared_equates(part, param, input)),
+            Proposition::Equal(
+                ScalarTerm::Value { id: left, .. },
+                ScalarTerm::Value { id: right, .. },
+            ) => (*left == param && *right == input) || (*left == input && *right == param),
+            _ => false,
+        }
+    }
+
+    let mut result: Vec<Vec<Proposition>> = vec![Vec::new(); machine.blocks.len()];
+    for candidate in &plan.candidates {
+        if !candidate.cyclic {
+            continue;
+        }
+        let join = &machine.blocks[candidate.position];
+        let declared = predicate_row(tables, join.id)
+            .and_then(|row| tables.knowledge.get(row))
+            .and_then(|row| tables.propositions.get(row.proposition));
+        let mut block_bounds = Vec::new();
+        for param in &join.parameters {
+            let ScalarType::Integer(integer) = param.scalar_type else {
+                continue;
+            };
+            let Some(at) = slot(param.id) else {
+                continue;
+            };
+            let exact_input = ensures_inputs
+                .iter()
+                .enumerate()
+                .find_map(|(idx, &(input, ty))| {
+                    if ty != integer || input == param.id {
+                        return None;
+                    }
+                    let in_declared = declared
+                        .as_ref()
+                        .is_some_and(|pred| declared_equates(pred, param.id, input));
+                    let both_directions = lower_by_input[idx].2[at] && upper_by_input[idx].2[at];
+                    (in_declared || both_directions).then_some((input, in_declared))
+                });
+            if let Some((input, already_declared)) = exact_input {
+                if !already_declared {
+                    block_bounds.push(Proposition::Equal(
+                        ScalarTerm::value(param.id, param.scalar_type),
+                        ScalarTerm::value(input, param.scalar_type),
+                    ));
+                }
+                continue;
+            }
+            for (input, ty, holds) in &lower_by_input {
+                if *ty == integer && *input != param.id && holds[at] {
+                    block_bounds.push(Proposition::LessOrEqual(
+                        ScalarTerm::value(*input, param.scalar_type),
+                        ScalarTerm::value(param.id, param.scalar_type),
+                    ));
+                }
+            }
+            for (input, ty, holds) in &upper_by_input {
+                if *ty == integer && *input != param.id && holds[at] {
+                    block_bounds.push(Proposition::LessOrEqual(
+                        ScalarTerm::value(param.id, param.scalar_type),
+                        ScalarTerm::value(*input, param.scalar_type),
+                    ));
+                }
+            }
+        }
+        result[candidate.position] = block_bounds;
+    }
+    Ok(result)
 }
 
 /// Proposes loop-head invariants preserved across tail calls (verified on entry and backedges).
