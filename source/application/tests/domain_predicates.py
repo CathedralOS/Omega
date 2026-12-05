@@ -10,18 +10,6 @@ INSPECT = "machine inspect(v: u16) requires v in Small {} "
 
 
 def programs():
-    for condition, value, accepted in (
-        ("v != 0 && 10u16 / v > 0", 2, True),
-        ("v != 0 && 10u16 / v > 0", 0, False),
-        ("v != 0 && 10u16 / v > 0", 11, False),
-        ("(v != 0 && (10u16 / v > 0 && v < 10))", 2, True),
-        ("v == 0 && v == 1 || v == 2", 2, True),
-        ("!(v == 0 && v == 1)", 0, True),
-    ):
-        yield f"clause {condition} at {value}", (
-            f"machine inspect(v: u16) requires {condition} {{}} "
-            f"machine main() {{ inspect({value}u16); }}"
-        ), accepted
     for value, accepted in ((7, True), (10, True), (11, False)):
         yield f"literal {value}", SMALL + INSPECT + f"machine main() {{ inspect({value}u16); }}", accepted
     for guard, accepted in (("requires v <= 10", True), ("", False)):
@@ -91,6 +79,23 @@ def check(compilers, directory, entry, name, accepted,
             not accepted and not any(message in result.stderr for message in diagnostics)
         ):
             raise AssertionError(f"{name}, {compiler}: exit {result.returncode}\n{result.stdout}{result.stderr}")
+
+
+def guarded_contracts(compilers, directory):
+    for condition, value, accepted in (
+        ("v != 0 && 10u16 / v > 0", 2, True),
+        ("v != 0 && 10u16 / v > 0", 0, False),
+        ("v != 0 && 10u16 / v > 0", 11, False),
+        ("(v != 0 && (10u16 / v > 0 && v < 10))", 2, True),
+        ("v == 0 && v == 1 || v == 2", 2, True),
+        ("!(v == 0 && v == 1)", 0, True),
+    ):
+        (directory / "main.omg").write_text(
+            f"machine inspect(v: u16) requires {condition} {{}} "
+            f"machine main() {{ inspect({value}u16); }}"
+        )
+        check(compilers, directory, "main.omg", f"{condition} at {value}", accepted,
+              ("cannot prove requires contract for call inspect", "callee requires precondition not proved"))
 
 
 def executable_membership(compilers, samples, directory):
@@ -198,6 +203,7 @@ def main():
         check(compilers, directory, "main.omg", f"{tier} record field overwrite", accepted)
     language = repository / "samples/spec/language"
     with tempfile.TemporaryDirectory() as tmp:
+        guarded_contracts(compilers, Path(tmp))
         executable_membership(compilers, language / "domain_carrier_identity", Path(tmp))
         predicate_calls(compilers, Path(tmp))
     aliases = language / "alias_fact_transfer"

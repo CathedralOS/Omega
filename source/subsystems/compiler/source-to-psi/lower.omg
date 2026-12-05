@@ -2422,7 +2422,10 @@ machine emit_one_contract(
         let old_em: u8 = ir.erased_mode;
         ir.erased_mode = mode;
         let end: u64 = match cts.count < 128 { true -> cts.count + 1, _ -> 0 };
-        let ok: bool = lex_ok && emit_terms(src, prog, c, emit_op, subst_did, subst_ca, res_vid, err_pos, @mutable cts, 1, end, ir);
+        let ok: bool = match lex_ok {
+            true -> emit_terms(src, prog, c, emit_op, subst_did, subst_ca, res_vid, err_pos, @mutable cts, 1, end, ir),
+            _ -> |fir|::fail_ir_diag(ir, 118, err_pos)
+        };
         ir.erased_mode = old_em;
         ok
     }
