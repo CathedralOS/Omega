@@ -391,7 +391,7 @@ fn lent_storage_is_judged_by_field_path_and_access() {
     assert!(check_with_copy(&[mutable(), field(1, record)], false, true).is_err());
     // `f(fs.fd, @mutable fs.buffer)`: distinct fields.
     assert!(check(&[field(0, scalar), mutable()], false).is_ok());
-    // `f(fs.buffer.length, @mutable fs.buffer)`: inside the mutable loan.
+    // The scalar field read only overlaps a loan formed before it.
     let inner = Expression {
         call_context: None,
         kind: ExpressionKind::Field {
@@ -401,7 +401,8 @@ fn lent_storage_is_judged_by_field_path_and_access() {
         result: Some(scalar),
         source,
     };
-    let refused = check(&[inner.clone(), mutable()], false).unwrap_err();
+    assert!(check(&[inner.clone(), mutable()], false).is_ok());
+    let refused = check(&[mutable(), inner.clone()], false).unwrap_err();
     assert!(
         refused
             .detail
@@ -437,14 +438,15 @@ fn lent_storage_is_judged_by_field_path_and_access() {
         result: Some(scalar),
         source,
     };
-    // `f(g(@fs), @fs.buffer)` against `f(g(@mutable fs), @fs.buffer)`.
+    // A nested call returning a scalar finishes before the outer loan forms.
     assert!(check(&[nested(ReferenceAccess::Shared), shared()], false).is_ok());
-    let refused = check(&[nested(ReferenceAccess::Mutable), shared()], false).unwrap_err();
+    assert!(check(&[nested(ReferenceAccess::Mutable), shared()], false).is_ok());
+    let refused = check(&[shared(), nested(ReferenceAccess::Mutable)], false).unwrap_err();
     assert!(
         refused
             .detail
             .contains("argument that names storage another argument lends")
     );
-    // `f(g(@fs), @mutable fs.buffer)`: a mutable loan forbids the read.
-    assert!(check(&[nested(ReferenceAccess::Shared), mutable()], false).is_err());
+    assert!(check(&[nested(ReferenceAccess::Shared), mutable()], false).is_ok());
+    assert!(check(&[mutable(), nested(ReferenceAccess::Shared)], false).is_err());
 }

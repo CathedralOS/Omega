@@ -582,6 +582,13 @@ impl<'t> Program<'t> {
                     requirement.name.as_str(),
                 ));
             };
+            if self
+                .typed
+                .static_record_schema(type_reference, requirement.symbol)
+                .is_some()
+            {
+                continue;
+            }
             if !self
                 .typed
                 .symbols

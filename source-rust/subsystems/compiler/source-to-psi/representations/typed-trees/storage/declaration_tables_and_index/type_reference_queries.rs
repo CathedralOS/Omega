@@ -359,6 +359,30 @@ impl TypedTrees {
                 | TypeParameterKind::Value { type_reference },
                 StaticMachineBindingValue::Const(actual),
             ) => {
+                if self
+                    .static_record_schema(*type_reference, binding_owner)
+                    .is_some()
+                    || self
+                        .static_record_schema(*type_reference, source_owner)
+                        .is_some()
+                {
+                    use crate::source_state::type_identity::{
+                        IndexIdentityArgument, applied_index_identity,
+                    };
+                    return applied_index_identity(
+                        self,
+                        IndexIdentityArgument::StaticArgument(argument),
+                        source_owner,
+                        &[],
+                    )
+                    .zip(applied_index_identity(
+                        self,
+                        IndexIdentityArgument::TypeReference(*actual),
+                        binding_owner,
+                        &[],
+                    ))
+                    .is_some_and(|(expected, actual)| expected == actual);
+                }
                 if self.is_closed_aggregate_operand(*type_reference, argument) {
                     let Ok(bound) = self.static_operand_from_type_reference(*actual) else {
                         return false;
@@ -478,6 +502,16 @@ impl TypedTrees {
                         &[],
                     ))
                     .is_some_and(|(left, right)| left == right)
+            }
+            (
+                TypeParameterKind::Value { .. },
+                StaticMachineBindingValue::RuntimeValue { subject, .. },
+            ) => {
+                subject.is_valid()
+                    && argument.symbol == *subject
+                    && argument.const_literal.is_none()
+                    && argument.application.is_none()
+                    && argument.evidence_projection.is_none()
             }
             _ => false,
         }

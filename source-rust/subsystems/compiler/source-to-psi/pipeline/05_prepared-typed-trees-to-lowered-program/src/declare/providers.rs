@@ -392,8 +392,7 @@ pub(super) fn application(
             StaticMachineBindingValue::RuntimeValue { .. }
         )
     });
-    let mut prepared = (!has_runtime_value
-        && parameters.iter().all(|parameter| {
+    let mut prepared = (parameters.iter().all(|parameter| {
             matches!(
                 parameter.kind,
                 TypeParameterKind::Type
@@ -577,11 +576,28 @@ pub(super) fn application_bindings_commitment(
                 }
             }
             StaticMachineBindingValue::RuntimeValue { type_reference, .. } => {
-                if prepared.is_some() {
-                    return Err("a prepared static application cannot bind a runtime value");
+                let carrier = crate::source_state::type_identity::portable_applied_type_identity(
+                    typed,
+                    *type_reference,
+                    supplying_owner,
+                    &[],
+                )
+                .and_then(|identity| typed.type_identity_text(identity))
+                .filter(|text| !text.is_empty())
+                .ok_or("a runtime value argument has no portable carrier identity")?;
+                let argument = application_identity::type_identity::encoding::atom(
+                    application_identity::type_identity::encoding::CoordinateTag::RuntimeValueCarrier,
+                    &carrier,
+                );
+                commitment.type_argument(&argument)?;
+                if let Some(prepared) = prepared.as_mut() {
+                    prepared.parameter_kinds.push(0);
+                    prepared
+                        .telescope
+                        .push(PreparedParameter::Ready(ClosedReachParameter::Type {
+                            argument,
+                        }));
                 }
-                let carrier = type_argument(typed, *type_reference)?;
-                commitment.type_argument(&format!("runtime-value:{carrier}"))?;
             }
             StaticMachineBindingValue::Proof(_) => {
                 return Err("logical evidence is not an executable application commitment");

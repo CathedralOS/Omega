@@ -1,16 +1,14 @@
-// The positive twin reads `handle.fd` beside `@mutable handle.status`. Here the
-// read argument is inside the mutably lent field itself, so the call is
-// refused.
+// The first argument lends the status exclusively before the second reads its mode.
 data Status { size: u64; mode: u64; }
 data Handle { fd: u64; status: Status; }
 
-machine fill(fd: u64, status: @mutable Status) -> u64 {
+machine fill(status: @mutable Status, fd: u64) -> u64 {
     status.size = 40;
     fd
 }
 
 machine inspect(handle: @mutable Handle) -> bool {
-    let fd: u64 = fill(handle.status.mode, @mutable handle.status);
+    let fd: u64 = fill(@mutable handle.status, handle.status.mode);
     fd == 5 && handle.status.size == 40
 }
 
@@ -22,5 +20,5 @@ machine main() crashes? Trap {
         false -> bad()
     }
     machine good() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

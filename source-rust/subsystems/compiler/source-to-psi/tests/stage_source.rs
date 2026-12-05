@@ -1696,6 +1696,59 @@ machine other(values: @[u8; |west|::N]) -> u8 { triple(values) }";
 }
 
 #[test]
+fn a_generic_record_field_uses_the_product_of_its_const_arguments() {
+    let source = r"
+        public data Matrix<const Rows: u64, const Columns: u64> [copy]
+        requires Rows >= 1 && Rows <= 4 && Columns >= 1 && Columns <= 4 {
+            values: [u64; Rows * Columns];
+        }
+        machine six(values: @[u64; 6]) -> u64 { values.length }
+        machine read(matrix: @Matrix<2, 3>) -> u64 { six(@matrix.values) }
+        machine main() { let matrix: Matrix<2, 3>; _ = read(@matrix); }
+    ";
+    let publish = |text: &str| {
+        let package = PackageKeyIdentity::from_digest([0xd2; 32]).unwrap();
+        let (files, root) = captured(package, text);
+        compile(product(files, root, package, &[]).unwrap(), None)
+    };
+    assert!(!publish(source).unwrap().to_bytes().is_empty());
+    let errors = publish(&source.replace("[u64; 6]", "[u64; 5]")).unwrap_err();
+    let [error] = errors.as_slice() else {
+        panic!("expected one length mismatch, found {errors:?}");
+    };
+    assert_eq!(
+        error.message,
+        "the parameter it is passed for expects an array with 5 elements \
+         but the supplied array has 6 while reading the body of `read`"
+    );
+
+    let narrow = r"
+        public data Sized<const Left: u8, const Right: u8> [copy] {
+            contents: [u8; Left * Right];
+        }
+        machine length(values: @[u8; 240]) -> u64 { values.length }
+        machine width(value: @Sized<LEFT, RIGHT>) -> u64 { length(@value.contents) }
+        machine main() { let value: Sized<LEFT, RIGHT>; _ = width(@value); }
+    ";
+    for suffix in ["", "u8"] {
+        let sized = |left| {
+            narrow
+                .replace("LEFT", &format!("{left}{suffix}"))
+                .replace("RIGHT", &format!("16{suffix}"))
+        };
+        assert!(!publish(&sized(15)).unwrap().to_bytes().is_empty());
+        let errors = publish(&sized(16)).unwrap_err();
+        assert!(
+            errors.iter().any(|error| {
+                error.message.contains("computed array extent")
+                    && error.message.contains("overflow `u8`")
+            }),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
 fn parser_output_must_cover_the_exact_captured_files() {
     let package = PackageKeyIdentity::from_digest([0x73; 32]).unwrap();
     let original = "machine main() -> u32 { 3 }";

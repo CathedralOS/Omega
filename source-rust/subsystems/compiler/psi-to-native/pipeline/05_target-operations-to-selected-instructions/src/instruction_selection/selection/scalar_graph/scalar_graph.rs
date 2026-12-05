@@ -214,6 +214,7 @@ pub(crate) fn select_function(
     let mut builder = Builder {
         environment,
         backings,
+        publication: input.plan().publication.function(source.machine),
         installations: input.installations(),
         scaled_loads: input.scaled_loads,
         remainder_masks: if input.remainder_mask {
@@ -907,6 +908,7 @@ pub(crate) fn push_scratch(
 
 pub(crate) struct Builder<'a> {
     pub(crate) installations: &'a bound_installations::BoundInstallations,
+    pub(crate) publication: Option<&'a target_vocabulary::NativeFunctionPublication>,
     pub(crate) backings:
         &'a crate::instruction_selection::selection::foreign_scalar_backings::ForeignScalarBackings<
             'a,
