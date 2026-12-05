@@ -679,3 +679,64 @@ machine take<'input>(ready: bool, incoming: Ticket<'input>, other: Ticket<'input
         .refused();
     assert!(refused.detail.contains(REFERENCE_ORIGIN), "{refused:?}");
 }
+
+/// Ending a retained mutable loan (such as consuming `Pending<'source>` in a
+/// foreign completion call) invalidates pre-completion scalar facts about the
+/// borrowed field, while preserving facts on a sibling field and on a retained
+/// shared loan.
+#[test]
+fn retained_mutable_loan_invalidates_only_its_borrowed_field_on_completion() {
+    let program = |assertion: &str| {
+        format!(
+            r#"data Buffer {{ value: u64; }}
+data Pair {{ first: Buffer; second: Buffer; }}
+data Pending<'source> [linear] {{ slot: u64; }}
+
+boundary trait Writer {{
+    machine register<'source>(buffer: @'source mutable Buffer) -> Pending<'source>
+    reaches none
+    ensures buffer.value == 41;
+    machine complete<'source>(pending: Pending<'source>) reaches none;
+}}
+
+boundary trait Reader {{
+    machine register<'source>(buffer: @'source Buffer) -> Pending<'source> reaches none;
+    machine complete<'source>(pending: Pending<'source>) reaches none;
+}}
+
+machine require41(value: u64) requires value == 41 {{}}
+machine require99(value: u64) requires value == 99 {{}}
+
+machine exercise() reaches Writer, Reader {{
+    mutable pair: Pair = Pair {{
+        first: Buffer {{ value: 37 }},
+        second: Buffer {{ value: 99 }}
+    }};
+    let mut_pending: Pending = Writer::register(@mutable pair.first);
+    let shared_pending: Pending = Reader::register(@pair.second);
+    Writer::complete(mut_pending);
+    Reader::complete(shared_pending);
+    {assertion}
+}}"#
+        )
+    };
+
+    // Positive: the sibling field behind the retained shared loan keeps its
+    // pre-registration value fact after both registrations complete.
+    Program::of(&program("require99(pair.second.value);"))
+        .judged(|_| {})
+        .accepted();
+
+    // Negative twin: the field behind the retained mutable loan cannot reuse
+    // `Writer::register`'s `buffer.value == 41` fact after `Writer::complete`.
+    let rejection = Program::of(&program("require41(pair.first.value);"))
+        .judged(|_| {})
+        .rejected();
+    assert!(
+        rejection
+            .unproved
+            .iter()
+            .any(|reason| reason.contains("CallRequirement")),
+        "expected stale mutable-loan CallRequirement refusal, got: {rejection:?}"
+    );
+}

@@ -726,6 +726,7 @@ impl<'a> Storage<'a> {
             })
             .collect();
         storage.record_view_writes(references, tables)?;
+        storage.record_retained_mutable_loan_writes(references)?;
         storage.index_reaching_writes();
         storage.record_reads(references, tables)?;
         storage.forming().fixed_write_indices =

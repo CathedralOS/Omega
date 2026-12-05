@@ -60,6 +60,11 @@ pub(super) enum MutationSource {
     NativeAddress(terminal_semantics::descriptor_lifetimes::DescriptorPosition),
     BorrowUpgrade,
     SharedAtomic,
+    /// A retained exclusive/mutable loan ended (for example, when a completion
+    /// call consumed its carrier). The holder may have mutated the borrowed
+    /// backing during the retained window, so pre-completion value facts cannot
+    /// survive past the release point.
+    RetainedMutableLoan,
 }
 
 /// What one store put into its place.
@@ -1259,6 +1264,170 @@ impl<'a> Storage<'a> {
             }
         }
         Ok(rows)
+    }
+
+    /// A retained exclusive/mutable loan (for example, a foreign registration
+    /// returning a lifetime-carrying `Pending<'source>`) permits the holder to
+    /// mutate the borrowed backing until the loan ends. Record a `MayChange`
+    /// invalidation wherever such a loan leaves `live` so pre-completion value
+    /// facts (such as a registration `ensures buffer.value == 41`) cannot
+    /// survive past completion.
+    pub(in crate::storage::places) fn record_retained_mutable_loan_writes(
+        &mut self,
+        references: &mut super::DescriptorAnalysis<'a>,
+    ) -> Checked<()> {
+        let may_retain_mutable = self.lowered.blocks.iter().any(|block| {
+            block.operations.iter().any(|operation| {
+                (operation.kind.declared_invocation().is_some()
+                    || operation.kind.callable_invocation().is_some())
+                    && operation
+                        .kind
+                        .structural_arguments()
+                        .iter()
+                        .any(|argument| {
+                            matches!(
+                                argument.access,
+                                StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow
+                            ) || (argument.access == StructuralAccess::SharedBorrow
+                                && self
+                                    .native_write_ceiling(
+                                        operation,
+                                        Construct::Operation(operation.id),
+                                    )
+                                    .is_ok_and(|(upgrade, _)| upgrade))
+                        })
+            })
+        });
+        if !may_retain_mutable {
+            return Ok(());
+        }
+        let flow = references.flow(self.machine).ok();
+        let flow_predecessors = flow
+            .as_ref()
+            .map(terminal_semantics::descriptor_lifetimes::FlowPredecessors::new);
+        let tail_cutoff =
+            flow.as_ref()
+                .zip(flow_predecessors.as_ref())
+                .map(|(flow, predecessors)| {
+                    terminal_semantics::reference_ends::dead_tail_cutoff(
+                        self.module,
+                        self.lowered,
+                        flow,
+                        predecessors,
+                    )
+                });
+        let mut writes = Vec::new();
+        for block in &self.lowered.blocks {
+            for (reg_pos, operation) in block.operations.iter().enumerate() {
+                if operation.kind.declared_invocation().is_none()
+                    && operation.kind.callable_invocation().is_none()
+                {
+                    continue;
+                }
+                let arguments = operation.kind.structural_arguments();
+                if arguments.is_empty() {
+                    continue;
+                }
+                let concerns = Construct::Operation(operation.id);
+                let reg_pos_u32 = crate::position(reg_pos, self.machine)?;
+                let retained = if let Some(predecessors) = flow_predecessors.as_ref() {
+                    terminal_semantics::reference_call_lifetimes_indexed(
+                        self.module,
+                        self.lowered,
+                        operation,
+                        references,
+                        terminal_semantics::CallLifetimeIndex {
+                            predecessors,
+                            cutoff: tail_cutoff.as_ref(),
+                            at: (block.id, reg_pos_u32),
+                            include_surviving: false,
+                        },
+                    )
+                } else {
+                    terminal_semantics::reference_call_lifetimes(
+                        self.module,
+                        self.lowered,
+                        operation,
+                        references,
+                    )
+                }
+                .map_err(|error| self.unsupported(concerns, &error.in_module(self.module)))?;
+                for loan in retained {
+                    let Some(argument) = arguments.get(loan.position) else {
+                        continue;
+                    };
+                    if !loan.upgraded_mutability
+                        && !matches!(
+                            argument.access,
+                            StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow
+                        )
+                    {
+                        continue;
+                    }
+                    let destination = self.stored_at(argument.place, &loan.path, concerns)?;
+                    let Some(backing) = self.optional_backing(
+                        references,
+                        &destination,
+                        block.id,
+                        reg_pos,
+                        concerns,
+                        true,
+                    )?
+                    else {
+                        continue;
+                    };
+                    for &(live_block, live_pos) in &loan.lifetime.live {
+                        if (live_block, live_pos) == (block.id, reg_pos_u32) {
+                            continue;
+                        }
+                        let Some(target_block) = self.lowered.blocks.get(index(live_block.get()))
+                        else {
+                            continue;
+                        };
+                        let live_idx = live_pos as usize;
+                        if live_idx < target_block.operations.len() {
+                            if !loan.lifetime.live.contains(&(live_block, live_pos + 1)) {
+                                let op_at = &target_block.operations[live_idx];
+                                writes.push(Logged {
+                                    destination: destination.clone(),
+                                    backing: backing.clone(),
+                                    block: live_block,
+                                    position: live_idx + 1,
+                                    operation: op_at.id,
+                                    stored: Stored::MayChange(MutationSource::RetainedMutableLoan),
+                                });
+                            }
+                        } else if live_idx == target_block.operations.len()
+                            && flow
+                                .as_ref()
+                                .and_then(|flow| flow.get(&(live_block, live_pos)))
+                                .is_some_and(|step| {
+                                    step.successors
+                                        .iter()
+                                        .any(|edge| !loan.lifetime.live.contains(&edge.target))
+                                })
+                            && let Some(op_last) = target_block.operations.last()
+                        {
+                            writes.push(Logged {
+                                destination: destination.clone(),
+                                backing: backing.clone(),
+                                block: live_block,
+                                position: target_block.operations.len(),
+                                operation: op_last.id,
+                                stored: Stored::MayChange(MutationSource::RetainedMutableLoan),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        if !writes.is_empty() {
+            self.forming().log.extend(writes);
+            self.forming()
+                .log
+                .sort_by_key(|row| (row.block, row.position));
+        }
+        Ok(())
     }
 
     /// The authenticated store log is immutable once captured addresses and
