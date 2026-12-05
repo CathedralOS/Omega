@@ -48,6 +48,7 @@ impl PreparedProviders<'_> {
         self,
         checked: &compiler::SelectedProviderResult,
         target: TargetProfile,
+        module: &terminal_psi::TerminalModule,
         authored_grants: &[symbols::root_grants::AuthoredRootGrant],
     ) -> Result<ReviewedProviders, Vec<Diagnostic>> {
         let selected = checked.plans();
@@ -56,8 +57,12 @@ impl PreparedProviders<'_> {
             return Err(unavailable("the complete prepared provider roster"));
         }
         let mut review = self.review;
-        let grants =
-            crate::planning::package_review::provider_grants::by_plan(checked, authored_grants)?;
+        let grants = crate::planning::package_review::provider_grants::by_plan(
+            checked,
+            target,
+            module,
+            authored_grants,
+        )?;
         // Both rosters retain the order of the same checked target's plans.
         for ((plan, captured), grants) in plans.iter().zip(self.choices).zip(grants) {
             let mut rows = Vec::with_capacity(captured.rows.len());
@@ -232,6 +237,7 @@ impl PolicySource<'_> {
             && module.interfaces.provider_candidates.is_empty()
             && choices.is_empty()
             && self.declarations.explicit_providers().is_empty()
+            && self.declarations.root_grants().is_empty()
         {
             self.project_declared_services(package, &mut review)?;
             return Ok(review);
@@ -411,7 +417,7 @@ impl PolicySource<'_> {
             numeric: Some(numeric),
             services: declarations.services,
         }
-        .finish(checked, target, self.declarations.root_grants())
+        .finish(checked, target, module, self.declarations.root_grants())
     }
 
     fn project_remaining_requirements(

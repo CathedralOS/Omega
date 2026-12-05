@@ -5,9 +5,15 @@ use symbols::root_grants::AuthoredRootGrant;
 
 pub(in crate::planning::package_review) fn by_plan(
     selected: &compiler::SelectedProviderResult,
+    target: target::TargetProfile,
+    module: &terminal_psi::TerminalModule,
     authored: &[AuthoredRootGrant],
 ) -> Result<Vec<Vec<PackageReviewProviderGrantSelectorKind>>, Vec<Diagnostic>> {
-    let matched = compiler::selected_provider_grants(selected.plans(), authored)
+    let supply = selected.realization();
+    let matched =
+        compiler::selected_provider_grants(selected.plans(), authored, target, module, || {
+            Ok(supply.execution_bindings(module)?.native)
+        })
         .map_err(|error| vec![error])?;
     let mut grants = vec![Vec::new(); selected.plans().plans().len()];
     for (index, application) in matched {

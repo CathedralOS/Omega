@@ -2503,6 +2503,7 @@ dependencies = [
  "function-identity",
  "graphs",
  "language-core",
+ "native-binding-admission",
  "native-intrinsics",
  "numerics",
  "provider-cohorts",

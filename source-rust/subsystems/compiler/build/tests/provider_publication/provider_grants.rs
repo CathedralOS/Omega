@@ -32,8 +32,8 @@ fn package_review_retains_the_build_grant_for_a_private_provider() {
         platform_custody::temporary_directory::TemporaryDirectory::create("private-service", false)
             .unwrap();
     let root = temporary.path();
-    let fixture = fixture_repository::root()
-        .join("samples/spec/language/dynamic_trait_dispatch/target_body");
+    let fixture =
+        fixture_repository::root().join("samples/spec/language/dynamic_trait_dispatch/target_body");
     for name in ["build.omg", "main.omg"] {
         std::fs::copy(fixture.join(name), root.join(name)).unwrap();
     }
@@ -123,7 +123,14 @@ fn package_review_recovers_a_native_bindings_caller_chosen_result() {
     let root = temporary.path();
     let fixture = fixture_repository::root()
         .join("source-rust/application/tests/fixtures/providers/run/provider_errno_realpath");
-    std::fs::copy(fixture.join("build.omg"), root.join("build.omg")).unwrap();
+    let build_path = root.join("build.omg");
+    let build = std::fs::read_to_string(fixture.join("build.omg")).unwrap();
+    let grant = "Build::accept_boundary::<|app|::HostErrno::slot>(builder);";
+    let build = build.replace(
+        "    builder.product",
+        &format!("    {grant}\n    builder.product"),
+    );
+    std::fs::write(&build_path, &build).unwrap();
     let mut main = std::fs::read_to_string(fixture.join("main.omg")).unwrap();
     // The private import and this public signature must retain the same checked result.
     main.push_str("\npublic boundary trait PublicErrno { machine slot() -> @i32 reaches none; }\n");
@@ -183,6 +190,21 @@ fn package_review_recovers_a_native_bindings_caller_chosen_result() {
     assert_eq!(callable.lifetime_parameter_count, 1);
     assert!(callable.parameters.is_empty());
     assert_eq!(callable.return_type.as_ref(), Some(result));
+
+    // PublicErrno declares the same signature but has no binding on this target.
+    std::fs::write(
+        &build_path,
+        build.replace(grant, &grant.replace("HostErrno", "PublicErrno")),
+    )
+    .unwrap();
+    let failure = super::try_reviewed_policy(&build_path, target)
+        .err()
+        .expect("the unbound requirement must refuse");
+    assert!(failure.into_diagnostics().iter().any(|error| {
+        error
+            .message
+            .contains("no unique native binding for its exact declaration and callable")
+    }));
 }
 
 #[test]

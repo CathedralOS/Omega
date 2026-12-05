@@ -3,7 +3,9 @@
 // and single-scalar owned record envelopes (`Allocation { pointer }`).
 
 use super::{AllocationOperation, TerminalRuntimeError};
-use calling_conventions::{BoundaryCallingApplication, CallSignature, ValueShape};
+use calling_conventions::{
+    BoundaryCallingApplication, BoundaryValueGraph, CallSignature, ValueShape,
+};
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment as Path, IntegerSign, IntegerType, ScalarType,
 };
@@ -42,6 +44,28 @@ pub(super) enum AddressLocation {
     RecordResult(semantic_vocabulary::StructuralTypeId, Vec<Path>),
 }
 
+/// A single address field occupies one word. The target can still place the
+/// enclosing record as an aggregate when passing it to or from C.
+fn allocation_word(
+    application: &BoundaryCallingApplication,
+    root: u16,
+) -> Result<ValueShape, TerminalRuntimeError> {
+    let envelope =
+        super::super::super::native_word::native_word_envelope(&application.signature, root)
+            .map_err(TerminalRuntimeError::InvalidProvision)?;
+    if envelope.byte_size != 8 || envelope.alignment != 8 {
+        return Err(TerminalRuntimeError::InvalidProvision(
+            "an allocation address must occupy one aligned pointer word",
+        ));
+    }
+    BoundaryValueGraph {
+        shapes: &application.signature.shapes,
+        fields: &application.signature.fields,
+    }
+    .classify(root, application.plan.plan().call.policy)
+    .map_err(|reason| TerminalRuntimeError::missing("runtime-host-foreign-call-abi", reason))
+}
+
 pub(super) fn validate(
     program: &TerminalProgram,
     declaration: &BoundaryMachineDeclaration,
@@ -70,8 +94,10 @@ pub(super) fn validate(
                     "calloc requires two u64 sizes and an address result",
                 ));
             }
-            match &signature.result {
-                BoundaryMachineResult::Scalar(actual) if *actual == address.into() => {}
+            let result_shape = match &signature.result {
+                BoundaryMachineResult::Scalar(actual) if *actual == address.into() => {
+                    ValueShape::integer(8, 8)
+                }
                 BoundaryMachineResult::Structural(result) => {
                     let path = super::super::super::native_word::scalar_payload_path(
                         program,
@@ -84,37 +110,29 @@ pub(super) fn validate(
                     let result_root = application.signature.result.ok_or(invalid(
                         "calloc record result calling application carries no result shape",
                     ))?;
-                    let envelope = super::super::super::native_word::native_word_envelope(
-                        &application.signature,
-                        result_root,
-                    )
-                    .map_err(invalid)?;
-                    if envelope.byte_size != 8 || envelope.alignment != 8 {
-                        return Err(invalid(
-                            "calloc record result must occupy one aligned pointer word",
-                        ));
-                    }
                     location = AddressLocation::RecordResult(result.structural_type, path);
+                    allocation_word(application, result_root)?
                 }
                 _ => {
                     return Err(invalid(
                         "calloc requires two u64 sizes and an address result",
                     ));
                 }
-            }
+            };
             CallSignature {
                 parameters: vec![ValueShape::integer(8, 8); 2],
-                result: Some(ValueShape::integer(8, 8)),
+                result: Some(result_shape),
             }
         }
         AllocationOperation::Release => {
             if !signature.result.is_unit() {
                 return Err(invalid("free must return Unit"));
             }
-            if signature.scalar_parameters == [address]
+            let argument = if signature.scalar_parameters == [address]
                 && signature.structural_parameters.is_empty()
                 && declaration.parameter_order == [BoundaryParameterKind::Scalar]
             {
+                ValueShape::integer(8, 8)
             } else {
                 let [parameter] = signature.structural_parameters.as_slice() else {
                     return Err(invalid(
@@ -144,20 +162,11 @@ pub(super) fn validate(
                         "owned free calling application has a different argument/result roster",
                     ));
                 }
-                let envelope = super::super::super::native_word::native_word_envelope(
-                    &application.signature,
-                    application.signature.parameters[0],
-                )
-                .map_err(invalid)?;
-                if envelope.byte_size != 8 || envelope.alignment != 8 {
-                    return Err(invalid(
-                        "free native argument must occupy one aligned pointer word",
-                    ));
-                }
                 location = AddressLocation::OwnedArgument(path);
-            }
+                allocation_word(application, application.signature.parameters[0])?
+            };
             CallSignature {
-                parameters: vec![ValueShape::integer(8, 8)],
+                parameters: vec![argument],
                 result: None,
             }
         }
@@ -213,13 +222,17 @@ pub(super) fn validate(
                     "memset calling application has a different argument roster",
                 ));
             }
-            for (index, (byte_size, alignment)) in [(8, 8), (4, 4), (8, 8)].iter().enumerate() {
+            let address_shape = allocation_word(application, application.signature.parameters[0])?;
+            for (index, byte_size) in [(1, 4), (2, 8)] {
                 let envelope = super::super::super::native_word::native_word_envelope(
                     &application.signature,
                     application.signature.parameters[index],
                 )
                 .map_err(invalid)?;
-                if envelope.byte_size != *byte_size || envelope.alignment != *alignment {
+                if envelope.byte_size != byte_size
+                    || envelope.alignment != byte_size
+                    || envelope.contains_record
+                {
                     return Err(invalid(
                         "memset native argument must occupy its declared word",
                     ));
@@ -244,7 +257,7 @@ pub(super) fn validate(
             location = AddressLocation::OwnedArgument(path);
             CallSignature {
                 parameters: vec![
-                    ValueShape::integer(8, 8),
+                    address_shape,
                     ValueShape::integer(4, 4),
                     ValueShape::integer(8, 8),
                 ],

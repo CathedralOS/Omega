@@ -1,5 +1,30 @@
 use symbols::root_grants::{AuthoredRootGrant, RootGrantSubject};
 
+fn review_grants<'a>(
+    selected: &build_providers::selections::SelectedProviderPlanFacts,
+    grants: &'a [AuthoredRootGrant],
+) -> Result<Vec<(usize, Option<&'a str>)>, diagnostics::Diagnostic> {
+    let module = terminal_psi::TerminalModule::declarations();
+    super::selected_provider_grants(
+        selected,
+        grants,
+        target::TargetProfile::LinuxX64,
+        &module,
+        || Ok(Vec::new()),
+    )
+}
+
+#[test]
+fn a_native_grant_needs_the_selected_requirement() {
+    let mut grant = claim(2, "allocate");
+    grant.subject = RootGrantSubject::BoundaryRequirement {
+        declaration: "Buffer::allocate".into(),
+        callable: "allocate(u64)".into(),
+    };
+    let error = review_grants(&Default::default(), &[grant]).unwrap_err();
+    assert!(error.message.contains("no unique native binding"));
+}
+
 fn claim(index: u32, declaration: &str) -> AuthoredRootGrant {
     AuthoredRootGrant {
         selector: declaration.to_owned(),
@@ -22,7 +47,7 @@ fn locked_provider_grants_require_the_selected_application() {
         declaration: "Package::Hosted".into(),
         application: Some("Hosted<8>".into()),
     };
-    let error = super::selected_provider_grants(&selected, &[grant]).unwrap_err();
+    let error = review_grants(&selected, &[grant]).unwrap_err();
     assert!(
         error
             .message
@@ -33,7 +58,7 @@ fn locked_provider_grants_require_the_selected_application() {
 #[test]
 fn an_accepted_machine_needs_its_own_grant_review() {
     let selected = build_providers::selections::SelectedProviderPlanFacts::default();
-    let error = super::selected_provider_grants(&selected, &[claim(2, "Claim")]).unwrap_err();
+    let error = review_grants(&selected, &[claim(2, "Claim")]).unwrap_err();
     assert!(error.message.contains("requires its own admission check"));
 }
 
@@ -71,11 +96,11 @@ fn reviewed_provider_grants_require_the_selected_application_and_physical_owner(
         application: Some("Reader<17>".into()),
     };
     assert_eq!(
-        super::selected_provider_grants(&selected, std::slice::from_ref(&grant)).unwrap(),
+        review_grants(&selected, std::slice::from_ref(&grant)).unwrap(),
         [(0, Some("Reader<17>"))],
     );
     let refusal = |grant: &AuthoredRootGrant| {
-        super::selected_provider_grants(&selected, std::slice::from_ref(grant))
+        review_grants(&selected, std::slice::from_ref(grant))
             .unwrap_err()
             .message
     };
@@ -98,7 +123,7 @@ fn reviewed_provider_grants_require_the_selected_application_and_physical_owner(
     };
     arm.selected_targets = vec!["linux_arm64".into()];
     assert_eq!(
-        super::selected_provider_grants(&selected, std::slice::from_ref(&arm)).unwrap(),
+        review_grants(&selected, std::slice::from_ref(&arm)).unwrap(),
         [],
     );
     arm.selected_targets = vec!["linux_arm64".into(), "linux_x86_64".into()];

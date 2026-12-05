@@ -11,54 +11,95 @@ fn application_key(plan: &ProviderPlan) -> (&str, &str) {
     )
 }
 
-struct ProviderGrant<'grant> {
-    index: usize,
-    application: Option<&'grant str>,
-}
-
-/// Resolve a Build containing only provider grants against its selected target plans.
-pub fn selected_provider_grants<'grant>(
-    selected: &SelectedProviderPlanFacts,
-    authored: &'grant [AuthoredRootGrant],
-) -> Result<Vec<(usize, Option<&'grant str>)>, Diagnostic> {
-    let (matched, unselected) = resolve_provider_grants(selected, authored)?;
-    if matched.len() + unselected != authored.len() {
-        return Err(Diagnostic::error(
-            "a grant for a boundary requirement or an accepted machine requires its own admission check",
-        ).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderCorrespondenceInvalid));
+fn check_requirement(
+    grant: &AuthoredRootGrant,
+    declaration: &str,
+    callable: &str,
+    module: &terminal_psi::TerminalModule,
+    target: target::TargetProfile,
+    selected: &[native_binding_admission::NativeBindingInput<'_>],
+) -> Result<(), &'static str> {
+    let mut matches = selected.iter().filter_map(|input| {
+        let boundary = module.boundary_machine(input.boundary)?;
+        let checked = boundary.declaration.as_ref()?;
+        (module.identities.text(checked.source.semantic_declaration) == Some(declaration)
+            && module.identities.text(checked.source.callable) == Some(callable))
+        .then_some((input, checked))
+    });
+    let (Some((input, checked)), None) = (matches.next(), matches.next()) else {
+        return Err("no unique native binding for its exact declaration and callable");
+    };
+    let receipt = input.binding.receipt();
+    if input.binding.target() != target
+        || grant.subject_package.is_none()
+        || receipt.producer_package() != grant.subject_package
+    {
+        return Err("the selected binding has another target or package owner");
     }
-    Ok(matched
-        .into_iter()
-        .map(|grant| (grant.index, grant.application))
-        .collect())
+    if checked.source.contract == [0; 32]
+        || !receipt.build_origin().is_some_and(|origin| {
+            input.identities.text(origin.requirement_identity) == Some(callable)
+        })
+    {
+        return Err("the binding has no completed Build occurrence for this checked requirement");
+    }
+    Ok(())
 }
 
-/// Also counts the grants for providers the Build selects only on other
-/// targets: on this target they name no plan and grant nothing.
-fn resolve_provider_grants<'grant>(
+/// Check every root grant. Only named providers contribute a grant to a provider plan.
+pub fn selected_provider_grants<'grant, 'native>(
     selected: &SelectedProviderPlanFacts,
     authored_grants: &'grant [AuthoredRootGrant],
-) -> Result<(Vec<ProviderGrant<'grant>>, usize), Diagnostic> {
+    target: target::TargetProfile,
+    module: &terminal_psi::TerminalModule,
+    native_bindings: impl FnOnce() -> Result<
+        Vec<native_binding_admission::NativeBindingInput<'native>>,
+        String,
+    >,
+) -> Result<Vec<(usize, Option<&'grant str>)>, Diagnostic> {
     if authored_grants.is_empty() {
-        return Ok((Vec::new(), 0));
+        return Ok(Vec::new());
     }
-    let mut targets = selected.plans().iter().map(|plan| plan.target.as_str());
-    let target = targets
-        .next()
-        .filter(|first| targets.all(|other| other == *first));
-    let mut unselected = 0;
+    let bindings = if authored_grants
+        .iter()
+        .any(|grant| matches!(&grant.subject, RootGrantSubject::BoundaryRequirement { .. }))
+    {
+        native_bindings().map_err(|reason| {
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderCorrespondenceInvalid)
+        })?
+    } else {
+        Vec::new()
+    };
     let mut selected_rows = selected.plans().iter().enumerate().collect::<Vec<_>>();
     selected_rows.sort_unstable_by(|(_, left), (_, right)| {
         application_key(left).cmp(&application_key(right))
     });
     let mut resolved_authored = Vec::new();
     for authored in authored_grants {
-        let RootGrantSubject::Provider {
-            declaration,
-            application,
-        } = &authored.subject
-        else {
-            continue;
+        let refusal = |reason: &str| {
+            Diagnostic::error(format!("root grant `{}`: {reason}", authored.selector))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderCorrespondenceInvalid)
+                .with_source_span(authored.source_span)
+        };
+        let (declaration, application) = match &authored.subject {
+            RootGrantSubject::Provider {
+                declaration,
+                application,
+            } => (declaration, application),
+            RootGrantSubject::BoundaryRequirement {
+                declaration,
+                callable,
+            } => {
+                check_requirement(authored, declaration, callable, module, target, &bindings)
+                    .map_err(refusal)?;
+                continue;
+            }
+            RootGrantSubject::AcceptedMachine { .. } => {
+                return Err(refusal(
+                    "an accepted machine requires its own admission check",
+                ));
+            }
         };
         let lookup = |key: (&str, &str)| {
             let first = selected_rows.partition_point(|(_, plan)| application_key(plan) < key);
@@ -73,14 +114,11 @@ fn resolve_provider_grants<'grant>(
         }
         if matches.is_empty()
             && !authored.selected_targets.is_empty()
-            && target.is_some_and(|target| {
-                !authored
-                    .selected_targets
-                    .iter()
-                    .any(|selected| selected == target)
-            })
+            && !authored
+                .selected_targets
+                .iter()
+                .any(|selected| selected == target.target_name())
         {
-            unselected += 1;
             continue;
         }
         let [(index, plan)] = matches else {
@@ -98,10 +136,7 @@ fn resolve_provider_grants<'grant>(
             .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderCorrespondenceInvalid)
             .with_source_span(authored.source_span));
         }
-        resolved_authored.push(ProviderGrant {
-            index: *index,
-            application: application.as_deref(),
-        });
+        resolved_authored.push((*index, application.as_deref()));
     }
-    Ok((resolved_authored, unselected))
+    Ok(resolved_authored)
 }
