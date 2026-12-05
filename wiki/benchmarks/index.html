@@ -16,6 +16,7 @@
       <select class="hw-select" id="machineSelect" aria-label="Hardware profile"></select>
     </div>
     <div class="toolbar-right">
+      <button class="compare-trigger" id="openCompareBtn" type="button">Compare Profiles ↗</button>
       <span class="meta-pill" id="metaPill">loading…</span>
       <a class="nav-link" href="../status/">Status</a>
       <a class="nav-link" href="https://github.com/CathedralOS/Omega/blob/main/tools/bench/README.md" target="_blank" rel="noopener">Runner ↗</a>
@@ -27,26 +28,29 @@
     <div id="emptyState" class="empty-panel" hidden></div>
 
     <div id="dashBody">
-      <!-- Row 1: 5 Compiler Profiles -->
+      <!-- Row 1: 5 Profiles -->
       <section class="panel">
         <div class="panel-head">
           <span class="panel-title">Profiles</span>
-          <span class="panel-sub">Click a profile to inspect · Cost (compiler build + compile wall) vs Payoff (runtime)</span>
+          <span class="panel-sub">Select a profile to inspect · use Compare ↗ for multi-profile graphs</span>
         </div>
         <div class="profile-grid" id="profileGrid"></div>
       </section>
 
-      <!-- Row 2: 4 Big Stat Tiles -->
+      <!-- Row 2: 4 Stat Tiles -->
       <section class="stat-grid" id="statGrid"></section>
 
-      <!-- Row 3: Pipeline Phases + Runtime Payoff -->
+      <!-- Row 3: Pipeline Phases + Runtime Kernels -->
       <section class="split-main">
         <div class="panel">
           <div class="panel-head">
             <span class="panel-title">Pipeline Phases · <span id="activeProfileLabel" class="accent"></span></span>
-            <div class="mode-switch" role="group" aria-label="Scale mode">
-              <button class="mode-btn active" id="modeLog" type="button">Wall (log)</button>
-              <button class="mode-btn" id="modePct" type="button">100% Share</button>
+            <div class="panel-actions">
+              <div class="mode-switch" role="group" aria-label="Scale mode">
+                <button class="mode-btn active" id="modeLog" type="button">Wall (log)</button>
+                <button class="mode-btn" id="modePct" type="button">100% Share</button>
+              </div>
+              <button class="popout-btn" data-compare-tab="compile" type="button" title="Compare profiles">Compare ↗</button>
             </div>
           </div>
           <div class="phase-legend" id="phaseLegend"></div>
@@ -56,16 +60,37 @@
 
         <div class="panel">
           <div class="panel-head">
-            <span class="panel-title">Runtime Benchmarks (Payoff)</span>
-            <span class="panel-sub" id="runtimeVerifySub">native/Psi AGREE</span>
+            <span class="panel-title">Runtime Benchmarks</span>
+            <div class="panel-actions">
+              <span class="panel-sub">native/Psi AGREE</span>
+              <button class="popout-btn" data-compare-tab="runtime" type="button" title="Compare profiles">Compare ↗</button>
+            </div>
           </div>
-          <div class="parity-box" id="parityBox"></div>
           <div class="kernel-rows" id="kernelRows"></div>
         </div>
       </section>
 
       <!-- Row 4: History Time Series -->
-      <section class="split-even" id="historyCharts"></section>
+      <section class="split-even">
+        <div class="panel">
+          <div class="panel-head">
+            <span class="panel-title">Compile Time History</span>
+            <div class="mode-switch" id="compileHistFilter" role="group" aria-label="Workload filter"></div>
+          </div>
+          <div id="compileHistChart"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <span class="panel-title">Build &amp; Runtime History</span>
+            <div class="mode-switch" id="otherHistFilter" role="group" aria-label="Metric filter">
+              <button class="mode-btn active" data-metric="lexer" type="button">omega_lexer (MiB/s)</button>
+              <button class="mode-btn" data-metric="build" type="button">Compiler Build (s)</button>
+            </div>
+          </div>
+          <div id="otherHistChart"></div>
+        </div>
+      </section>
 
       <!-- Row 5: Collapsible Raw Tables -->
       <details class="panel raw-details">
@@ -77,6 +102,26 @@
       </details>
     </div>
   </main>
+
+  <!-- Cross-Profile Comparison Pop-Out -->
+  <dialog class="compare-dialog" id="compareModal">
+    <div class="modal-head">
+      <div>
+        <span class="modal-title">Cross-Profile Comparison</span>
+        <span class="panel-sub" id="compareMeta"></span>
+      </div>
+      <button class="close-btn" id="closeCompareBtn" type="button" aria-label="Close">✕</button>
+    </div>
+    <div class="compare-controls">
+      <div class="compare-checks" id="compareChecks"></div>
+      <div class="mode-switch" id="compareViewTabs" role="group" aria-label="Comparison view">
+        <button class="mode-btn active" data-view="all" type="button">All</button>
+        <button class="mode-btn" data-view="compile" type="button">Compile Cost</button>
+        <button class="mode-btn" data-view="runtime" type="button">Runtime &amp; Lexer</button>
+      </div>
+    </div>
+    <div class="compare-body" id="compareBody"></div>
+  </dialog>
 
   <script src="benchmarks.js"></script>
 </body>

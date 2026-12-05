@@ -110,9 +110,11 @@
       "build_wall_s": 238.0,
       "floor_ms": 889.7,
       "compiler_snapshot_ms": 1098.8,
+      "generics_heavy_ms": 1122.2,
+      "numerical_ms": 5394.0,
       "filesystem_ms": 14550.5,
       "lexer_mibs": 157.1,
-      "lexer_parity_pct": 62.5
+      "rust_lexer_mibs": 251.3
     }
   ]
 }
