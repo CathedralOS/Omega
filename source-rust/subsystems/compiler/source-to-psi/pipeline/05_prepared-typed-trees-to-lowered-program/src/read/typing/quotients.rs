@@ -69,6 +69,7 @@ pub(crate) struct QuotientRecord {
 pub(crate) struct ExecutableQuotient {
     pub(crate) record: StructuralTypeId,
     pub(crate) declaration: SymbolHandle,
+    identity: String,
     pub(crate) carrier: ValueType,
     pub(crate) relation: SymbolHandle,
 }
@@ -388,6 +389,23 @@ impl<'t> Program<'t> {
         Ok(conformance)
     }
 
+    fn quotient_identity(&self, id: MachineId, data: &DataDefinition) -> Checked<String> {
+        let typed = self.typed;
+        let identity = match data.generic_instance {
+            Some(reference) => Some(typed.normalized_type_identity(reference)),
+            None => typed.normalized_nominal_type_identity(data.symbol),
+        };
+        identity
+            .and_then(|identity| typed.type_identity_text(identity))
+            .filter(|identity| !identity.is_empty())
+            .ok_or_else(|| {
+                refuse_at(
+                    id,
+                    Unserved::Type("data without a complete application identity"),
+                )
+            })
+    }
+
     /// Reads the quotient and its selected laws into the mathematical signature.
     pub(in crate::read) fn quotient_record(
         &mut self,
@@ -395,10 +413,11 @@ impl<'t> Program<'t> {
         symbol: SymbolHandle,
         data: &DataDefinition,
     ) -> Checked<ValueType> {
+        let identity = self.quotient_identity(id, data)?;
         if let Some(known) = self
             .quotients
             .iter()
-            .find(|quotient| quotient.declaration == symbol)
+            .find(|quotient| quotient.identity == identity)
         {
             return Ok(ValueType::record(known.record));
         }
@@ -420,11 +439,6 @@ impl<'t> Program<'t> {
                 "application of a generic quotient whose relation or conformance does not close at its arguments",
             ));
         }
-        let identity = typed
-            .normalized_nominal_type_identity(symbol)
-            .and_then(|identity| typed.type_identity_text(identity))
-            .filter(|identity| !identity.is_empty())
-            .ok_or_else(|| unserved("data without a complete application identity"))?;
         let carrier_type = self.value_type(id, quotient.carrier)?;
         let ValueType::Record(carrier, ..) = carrier_type else {
             return Err(unserved("quotient of something that is not data"));
@@ -622,14 +636,14 @@ impl<'t> Program<'t> {
         symbol: SymbolHandle,
         data: &DataDefinition,
     ) -> Checked<ValueType> {
+        let identity = self.quotient_identity(id, data)?;
         if let Some(known) = self
             .executable_quotients
             .iter()
-            .find(|quotient| quotient.declaration == symbol)
+            .find(|quotient| quotient.identity == identity)
         {
             return Ok(ValueType::record(known.record));
         }
-        let typed = self.typed;
         let unserved = |what| refuse_at(id, Unserved::Type(what));
         let quotient = data
             .quotient
@@ -652,11 +666,6 @@ impl<'t> Program<'t> {
         {
             return Err(unserved("executable quotient must be copyable"));
         }
-        let identity = typed
-            .normalized_nominal_type_identity(symbol)
-            .and_then(|identity| typed.type_identity_text(identity))
-            .filter(|identity| !identity.is_empty())
-            .ok_or_else(|| unserved("data without a complete application identity"))?;
         let carrier_type = self.value_type(id, quotient.carrier)?;
         self.check_custody_free_copy_carrier(id, carrier_type, &mut Vec::new())?;
         let (relation, _) = self.quotient_relation(id, quotient.relation_symbol, carrier_type)?;
@@ -700,6 +709,7 @@ impl<'t> Program<'t> {
         self.executable_quotients.push(ExecutableQuotient {
             record,
             declaration: symbol,
+            identity,
             carrier: carrier_type,
             relation: relation.symbol,
         });

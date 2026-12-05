@@ -192,6 +192,18 @@ impl<'t> Program<'t> {
         self.machine(symbol)
     }
 
+    /// An open law selected by a generic quotient is a root proved under the
+    /// implementation's own type parameters. Calls to its body still require
+    /// a selected application.
+    pub(crate) fn mathematical_root(&mut self, symbol: SymbolHandle) -> Checked<MachineId> {
+        if self.unapplied_type_map_body(symbol) {
+            let id = self.next_identity()?;
+            self.read_machine(id, symbol, Reading::GenericEntry)
+        } else {
+            self.machine(symbol)
+        }
+    }
+
     /// The `MachineId` of a callee, reading its signature the first time.
     pub fn machine(&mut self, symbol: SymbolHandle) -> Checked<MachineId> {
         if !self.rigid

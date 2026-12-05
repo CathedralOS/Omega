@@ -50,20 +50,28 @@ pub(super) fn close(
     generated: &mut GeneratedDefinitions,
 ) -> Result<Vec<ExpressionHandle>, (Stop, SourceSpan)> {
     let machine = &program.machines()[position];
-    let has_contracts = !machine.contracts.is_empty()
-        || program
-            .machine_states(machine)
-            .iter()
-            .any(|state| !state.contracts.is_empty());
-    if !has_contracts {
-        return Ok(Vec::new());
-    }
     let mut facts = Vec::new();
-    for state in program.machine_states(machine) {
+    for contract in program.machine_contracts(machine).into_iter().chain(
+        program
+            .machine_states(machine)
+            .into_iter()
+            .flat_map(|state| program.state_contracts(state)),
+    ) {
+        facts.extend(contract.facts.handles());
+    }
+    // The implementation and its public requirement each carry a contract.
+    // Apply the same substitutions to calls inside either statement.
+    if let Some((_, row)) = program.owned_conformance_realization(machine.symbol)
+        && let Some(scope) = program.owned_conformance_requirement_scope(
+            machine.symbol,
+            row.declaring_trait,
+            row.requirement,
+        )
+        && let Some(required) = program.conformance_requirement_header(&scope, row.requirement)
+    {
         for contract in program
-            .machine_contracts(machine)
-            .iter()
-            .chain(program.state_contracts(state))
+            .signature_contracts
+            .span_or_empty(required.contracts)
         {
             facts.extend(contract.facts.handles());
         }

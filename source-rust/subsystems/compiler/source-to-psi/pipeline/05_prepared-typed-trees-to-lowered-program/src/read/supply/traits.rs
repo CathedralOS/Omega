@@ -1033,8 +1033,10 @@ impl<'program> Program<'program> {
             let MathematicalType::Ordinary(reference) = typed.mathematical_type(supplied.ty) else {
                 return Err(mismatch());
             };
+            let required_type = application.type_identity(typed, expected.type_reference);
             if expected.relevance != supplied.relevance
-                || application.type_identity(typed, expected.type_reference)
+                || !required_type.is_valid()
+                || required_type
                     != typed.type_identity_with_simultaneous_substitutions(TypeIdentityRequest {
                         substitutions: &substitutions,
                         ..TypeIdentityRequest::ordinary(*reference)
