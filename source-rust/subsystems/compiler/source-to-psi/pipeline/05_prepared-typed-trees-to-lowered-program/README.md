@@ -173,7 +173,9 @@ closes the application's relation and named conformance at its arguments
 like a closed quotient's. An application whose relation or conformance
 does not close, or whose conformance proves its laws for another carrier
 or relation, is refused by name; the template itself is not a declaration
-of the signature.
+of the signature. For a stored carrier, the signature also includes the
+implementation’s own laws under its type binders. Each closed quotient keeps
+the carrier and relation at its exact type arguments.
 
 An operation on a quotient is a machine whose whole body is
 `Quotient::lift::<op, respects>(..)`, `Quotient::lift::<op, respects,

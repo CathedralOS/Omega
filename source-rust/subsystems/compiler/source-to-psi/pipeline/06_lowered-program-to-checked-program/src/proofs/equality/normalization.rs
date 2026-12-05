@@ -94,6 +94,7 @@ impl Definitions {
                     | SignatureEntryKind::GenericData { .. }
                     | SignatureEntryKind::Quotient { .. }
                     | SignatureEntryKind::Statement { .. }
+                    | SignatureEntryKind::BodyGuarantee { .. }
                     | SignatureEntryKind::Proof { .. } => Definition::Opaque,
                     SignatureEntryKind::Constructor { data, case } => match shape(*data) {
                         Some(shape) => Definition::Constructor {

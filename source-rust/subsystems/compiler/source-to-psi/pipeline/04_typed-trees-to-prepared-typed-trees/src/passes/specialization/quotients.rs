@@ -19,23 +19,20 @@
 //! (another count, a binder other than a type, an argument that is not a
 //! named type) is unserved and refused by name on the application.
 
-use super::copy::{copied_symbol, copy_declarations};
-use super::mathematical_definitions::{self, GeneratedDefinitions};
+use super::GeneratedMachines;
+use super::mathematical_definitions::relation;
 use crate::source_state::TypedTrees;
 use crate::source_state::data::{QuotientDefinition, TypeParameterKind};
 use crate::source_state::expression::StaticMachineArgument;
-use crate::source_state::proposition::{
-    PropositionApplication, PropositionBinderArgument, PropositionBinderArgumentKind,
-};
 use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
 use arena::HandleSpan;
-use symbols::{SymbolHandle, SymbolKind};
-use typed_trees::static_operand_binding::{Operand, Served, Stop, unserved};
+use symbols::SymbolHandle;
+use typed_trees::static_operand_binding::{Operand, Served, unserved};
 
 /// Closes every quotient application in the program. A quotient whose
 /// application cannot be closed keeps its arguments, and the lowering
 /// reader refuses it by name.
-pub(super) fn close(program: &mut TypedTrees, generated: &mut GeneratedDefinitions) {
+pub(super) fn close(program: &mut TypedTrees, generated: &mut GeneratedMachines) {
     // Every declaration, the applications resolution made among them.
     let handles = program
         .tables
@@ -68,13 +65,13 @@ fn closed(
     program: &mut TypedTrees,
     owner: SymbolHandle,
     mut quotient: QuotientDefinition,
-    generated: &mut GeneratedDefinitions,
+    generated: &mut GeneratedMachines,
 ) -> Served<QuotientDefinition> {
     quotient.relation_symbol = relation(
         program,
         quotient.relation_symbol,
         quotient.relation_arguments,
-        generated,
+        &mut generated.definitions,
     )?;
     quotient.relation_arguments = HandleSpan::empty();
     let Some(selection) = &mut quotient.equivalence else {
@@ -84,7 +81,7 @@ fn closed(
         program,
         selection.relation_symbol,
         selection.relation_arguments,
-        generated,
+        &mut generated.definitions,
     )?;
     selection.relation_arguments = HandleSpan::empty();
     if !selection.conformance_arguments.is_empty() {
@@ -100,65 +97,13 @@ fn closed(
     Ok(quotient)
 }
 
-/// The proposition a relation applied at `arguments` selects.
-fn relation(
-    program: &mut TypedTrees,
-    relation: SymbolHandle,
-    arguments: HandleSpan<TypeReferenceHandle>,
-    generated: &mut GeneratedDefinitions,
-) -> Served<SymbolHandle> {
-    if arguments.is_empty() {
-        return Ok(relation);
-    }
-    let name = program
-        .mathematical_definitions()
-        .iter()
-        .find(|definition| definition.symbol == relation)
-        .map(|definition| definition.name.clone())
-        .ok_or(unserved(
-            "a generic quotient's relation is no declared proposition",
-        ))?;
-    let mut binder_arguments = Vec::new();
-    for &argument in program
-        .type_reference_table
-        .type_reference_handles(arguments)
-    {
-        let TypeReferenceNode::Named { symbol, name } =
-            program.type_reference_table.type_reference(argument)
-        else {
-            return Err(unserved(
-                "a generic quotient's relation is applied at a type that is not a closed named type",
-            ));
-        };
-        binder_arguments.push(PropositionBinderArgument {
-            kind: PropositionBinderArgumentKind::Type,
-            path: vec![name.clone()].into_boxed_slice(),
-            const_literal: None,
-            evidence_projection: None,
-            symbol: *symbol,
-        });
-    }
-    let application = PropositionApplication {
-        proposition: relation,
-        name,
-        binder_arguments: binder_arguments.into_boxed_slice(),
-        arguments: HandleSpan::empty(),
-    };
-    let (instance, formula) = mathematical_definitions::select(program, &application, generated)?;
-    // The formula's calls are served with the first clause applying it.
-    if let Some(formula) = formula {
-        generated.defer(instance, formula);
-    }
-    Ok(instance)
-}
-
 /// The closed conformance `declared` applied at `arguments` selects.
 fn conformance(
     program: &mut TypedTrees,
     owner: SymbolHandle,
     declared: SymbolHandle,
     arguments: HandleSpan<TypeReferenceHandle>,
-    generated: &mut GeneratedDefinitions,
+    generated: &mut GeneratedMachines,
 ) -> Served<SymbolHandle> {
     let template = program
         .conformance_by_symbol(declared)
@@ -177,7 +122,7 @@ fn conformance(
         ));
     }
     let mut operands = Vec::with_capacity(parameters.len());
-    let mut substitutions = Vec::with_capacity(parameters.len());
+    let mut arguments = Vec::with_capacity(parameters.len());
     for (parameter, &actual) in parameters.iter().zip(&actuals) {
         let TypeReferenceNode::Named { symbol, name } =
             program.type_reference_table.type_reference(actual).clone()
@@ -198,72 +143,9 @@ fn conformance(
             ..StaticMachineArgument::default()
         };
         operands.push(Operand::read(program, parameter, &argument, owner)?);
-        substitutions.push((parameter.symbol, actual));
+        arguments.push(argument);
     }
-    // Its schema arguments, at the written types; a relation among them
-    // names the proposition its application selects.
-    let mut schema = Vec::new();
-    for &argument in program
-        .type_reference_table
-        .type_reference_handles(template.arguments)
-        .to_vec()
-        .iter()
-    {
-        let applied = program
-            .substitute_type_parameters(argument, template.symbol, &substitutions)
-            .map_err(unserved)?;
-        let applied = match program.type_reference_table.type_reference(applied).clone() {
-            TypeReferenceNode::Generic {
-                base_symbol,
-                arguments,
-                ..
-            } if program.symbols.symbols().nodes().is_valid(base_symbol)
-                && program.symbols.get(base_symbol).kind == SymbolKind::MathematicalDefinition =>
-            {
-                let instance = relation(program, base_symbol, arguments, generated)?;
-                let name = program
-                    .mathematical_definitions()
-                    .iter()
-                    .find(|definition| definition.symbol == instance)
-                    .map(|definition| definition.name.clone())
-                    .ok_or(Stop::Defect("a selected relation lost its declaration"))?;
-                program
-                    .type_reference_table
-                    .insert(TypeReferenceNode::Named {
-                        symbol: instance,
-                        name,
-                    })
-            }
-            _ => applied,
-        };
-        schema.push(applied);
-    }
-    let mut closed = template.clone();
-    let name = format!(
-        "{}$specialized${}",
-        program.symbols.display_path(template.symbol, "$"),
-        program.symbols.symbols().len() + 1
-    );
-    closed.symbol =
-        program
-            .symbols
-            .insert_generated_root_from(template.symbol, SymbolKind::Conformance, &name);
-    closed.type_parameters = HandleSpan::empty();
-    closed.arguments = program
-        .type_reference_table
-        .insert_type_reference_handles(schema);
-    closed.value_identity = Default::default();
-    for row in &mut closed.rows {
-        if !row.source.owns_realization() {
-            return Err(unserved(
-                "a generic quotient's conformance has a row it does not realize itself",
-            ));
-        }
-        let copied = copy_declarations(program, row.realization_machine, &operands)?;
-        row.realization_state = copied_symbol(&copied.symbols, row.realization_state)?;
-        row.realization_machine = copied_symbol(&copied.symbols, row.realization_machine)?;
-    }
-    let symbol = closed.symbol;
-    program.push_conformance(closed);
-    Ok(symbol)
+    super::applied_conformances::specialize_conformance(
+        program, declared, &arguments, &operands, owner, generated,
+    )
 }

@@ -511,12 +511,28 @@ impl<'t> Program<'t> {
         member: SymbolHandle,
         read: impl FnOnce(&mut Self) -> Checked<T>,
     ) -> Checked<T> {
-        let conformance = self
-            .typed
-            .owned_conformance_realization(member)
-            .map(|(conformance, _)| conformance.symbol);
+        let typed = self.typed;
+        let realization = typed.owned_conformance_realization(member);
+        let conformance = realization.map(|(owner, _)| owner.symbol);
         let outer = std::mem::replace(&mut self.witness_conformance, conformance);
-        let result = read(self);
+        // Even an open implementation supplies the trait's arguments. Its
+        // relation may itself be applied at the implementation's type binders.
+        let result = if self.rigid
+            && let Some((_, row)) = realization
+            && let Some(receiver) = typed.owned_conformance_requirement_scope(
+                member,
+                row.declaring_trait,
+                row.requirement,
+            ) {
+            let arguments = typed
+                .trait_type_parameters(receiver.declaration)
+                .iter()
+                .map(|p| (p.symbol, receiver.parameter_argument(typed, p.symbol)))
+                .collect();
+            self.with_conformer_source_scope(arguments, read)
+        } else {
+            read(self)
+        };
         self.witness_conformance = outer;
         result
     }

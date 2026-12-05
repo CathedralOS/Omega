@@ -299,7 +299,11 @@ impl<'p> Converter<'p, '_> {
             }
             let entry = self.push(
                 Declaration::assumption(0, statement),
-                SignatureEntryKind::Statement { law },
+                if own && !claim && program.unapplied_type_map_body(symbol) {
+                    SignatureEntryKind::BodyGuarantee { law }
+                } else {
+                    SignatureEntryKind::Statement { law }
+                },
                 names.machine.clone(),
             );
             self.signature.laws.push(Law {

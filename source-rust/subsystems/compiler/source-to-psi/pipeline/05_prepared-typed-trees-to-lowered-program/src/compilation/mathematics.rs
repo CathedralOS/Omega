@@ -59,7 +59,7 @@ pub(crate) fn read(
         program.keep(read).map_err(alone)?;
     }
     for root in machines {
-        let read = program.machine(root).map(|_| ());
+        let read = program.mathematical_root(root).map(|_| ());
         program.keep(read).map_err(alone)?;
     }
     // The machines that run and hold evidence of indexed data: what they

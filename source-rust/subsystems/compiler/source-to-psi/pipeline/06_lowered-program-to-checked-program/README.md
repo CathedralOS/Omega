@@ -164,7 +164,10 @@ and minus one) and one recursive step away from zero. Its eliminator gives
 decidable equality and hence agreement of identity proofs. The kernel checks
 this term without arithmetic assumptions. The running law machine uses the
 checked guarantee where the entry retains the body’s premises and conclusions.
-A stronger public guarantee still needs its own proof.
+A stronger public guarantee still needs its own proof. For a generic
+implementation, the kernel proves the body's guarantee with its type
+parameter left arbitrary. Each selected closed quotient separately checks
+the four laws against its applied relation.
 
 Some laws are not free to state what they like: a machine that satisfies a
 trait requirement, a row of the equivalence a quotient selects, and the

@@ -865,6 +865,9 @@ impl<'program> Program<'program> {
                         .all(|parameter| {
                             crate::read::type_parameters::can_check_implementation_parameter(
                                 typed, parameter,
+                            ) || matches!(
+                                parameter.kind,
+                                crate::source_state::data::TypeParameterKind::Proposition { .. }
                             ) || record_binder(typed, application.declaration.symbol, parameter)
                         })
             })
@@ -898,6 +901,14 @@ impl<'program> Program<'program> {
                 }
                 _ if record_binder(typed, application.declaration.symbol, formal) => self
                     .generic_record_argument(context, declaration, &application, formal, *argument),
+                crate::source_state::data::TypeParameterKind::Proposition { contract } => self
+                    .generic_proposition_argument(
+                        context,
+                        declaration,
+                        &application,
+                        contract,
+                        *argument,
+                    ),
                 kind => self.template_static_argument(
                     context,
                     declaration.symbol,
@@ -949,6 +960,89 @@ impl<'program> Program<'program> {
             };
             if !self.conformance_witnesses.contains(&witness) {
                 self.conformance_witnesses.push(witness);
+            }
+        }
+        Ok(())
+    }
+
+    /// Check the relation's entire argument list under the implementation's binders.
+    /// Every formal must match the carrier the applied trait names at that position.
+    fn generic_proposition_argument(
+        &mut self,
+        context: MachineId,
+        declaration: &Conformance,
+        application: &AppliedTraitScope<'_>,
+        contract: &crate::source_state::data::PropositionParameterSignature,
+        argument: crate::source_state::types::TypeReferenceHandle,
+    ) -> Checked<()> {
+        use crate::source_state::data::TypeParameterKind;
+        use crate::source_state::mathematical::MathematicalType;
+        use crate::source_state::type_identity::TypeIdentityRequest;
+        use crate::source_state::types::TypeReferenceNode;
+        let typed = self.typed;
+        let mismatch = || {
+            crate::read::unavailable(
+                context,
+                "implementation's proposition argument must match its declared carrier and binders",
+            )
+        };
+        let (symbol, arguments) = match typed.type_reference_table.type_reference(argument) {
+            TypeReferenceNode::Generic {
+                base_symbol,
+                arguments,
+                lifetime_arguments,
+                ..
+            } if lifetime_arguments.is_empty() => (
+                *base_symbol,
+                typed
+                    .type_reference_table
+                    .type_reference_handles(*arguments),
+            ),
+            TypeReferenceNode::Named { symbol, .. } => (*symbol, &[][..]),
+            _ => return Err(mismatch()),
+        };
+        let (_, relation) = self.mathematical_definition(symbol).ok_or_else(mismatch)?;
+        let parameters = typed.data_type_parameters.span_or_empty(relation.binders);
+        let expected = typed.state_parameters.span_or_empty(contract.parameters);
+        let supplied = typed.mathematical_parameters(relation.parameters);
+        if parameters.len() != arguments.len()
+            || expected.len() != supplied.len()
+            || self.predicate_result(relation) != Some(symbols::FixedCoreDeclaration::Type)
+        {
+            return Err(mismatch());
+        }
+        let mut substitutions = Vec::with_capacity(arguments.len());
+        for (parameter, &actual) in parameters.iter().zip(arguments) {
+            if parameter.kind != TypeParameterKind::Type {
+                return Err(mismatch());
+            }
+            self.template_type(
+                context,
+                declaration.symbol,
+                typed.conformance_type_parameters(declaration),
+                actual,
+                0,
+            )?;
+            crate::source_state::static_operand_binding::type_argument_meets_bounds(
+                typed, parameter, actual,
+            )
+            .map_err(|_| mismatch())?;
+            substitutions.push((parameter.symbol, actual));
+        }
+        for (expected, supplied) in expected.iter().zip(supplied) {
+            let MathematicalType::Ordinary(reference) = typed.mathematical_type(supplied.ty) else {
+                return Err(mismatch());
+            };
+            let required_type = application.type_identity(typed, expected.type_reference);
+            if expected.relevance != supplied.relevance
+                || !required_type.is_valid()
+                || required_type
+                    != typed.type_identity_with_simultaneous_substitutions(TypeIdentityRequest {
+                        substitutions: &substitutions,
+                        ..TypeIdentityRequest::ordinary(*reference)
+                    })
+            {
+                return Err(mismatch());
             }
         }
         Ok(())

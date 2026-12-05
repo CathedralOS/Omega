@@ -143,3 +143,46 @@ requires equivalent(left, right)
         "cannot prove ensures contract for exit from representative_respects",
     );
 }
+
+#[test]
+fn a_generic_stored_quotient_uses_the_relation_at_its_closed_carrier() {
+    program::assert_silent_return(&fixture("run", "generic_stored"));
+}
+
+#[test]
+fn a_generic_stored_quotient_rejects_a_witness_at_a_different_carrier() {
+    let source = fixture("run", "generic_stored");
+    let selection = "as SameKey<T>;";
+    assert_eq!(source.matches(selection).count(), 1);
+    let (output, report) = invoke(&source.replace(selection, "as SameKey<u64>;"), &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(report.contains("different carrier"), "{report}");
+}
+
+#[test]
+fn two_generic_stored_quotient_applications_keep_their_own_carrier() {
+    let run = fixture("run", "generic_stored");
+    let mut source = run.replace(
+        "transition inspect(classify(a))",
+        "take_wide(classify_wide(Tagged::<u64> { key: Key { value: 8 }, payload: 300u64 }));\n    transition inspect(classify(a))",
+    );
+    assert_ne!(source, run);
+    source.push_str("\nmachine classify_wide(a: Tagged<u64>) -> ByKey<u64> { a as ByKey<u64> }\nmachine take_wide(value: ByKey<u64>) { }\n");
+    program::assert_silent_return(&source);
+}
+
+#[test]
+fn a_generic_stored_quotient_must_prove_its_open_and_closed_laws() {
+    let run = fixture("run", "generic_stored");
+    let original = "requires same_key::<T>(a, b) ensures same_key::<T>(b, a)";
+    assert_eq!(run.matches(original).count(), 1);
+    let source = run.replace(original, "ensures same_key::<T>(b, a)");
+    let (output, report) = invoke(&source, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    for argument in ["T", "u8"] {
+        let expected = format!(
+            "cannot prove ensures contract for `SameKey::symmetric`: same_key::<{argument}>(b, a)"
+        );
+        assert!(report.contains(&expected), "{report}");
+    }
+}

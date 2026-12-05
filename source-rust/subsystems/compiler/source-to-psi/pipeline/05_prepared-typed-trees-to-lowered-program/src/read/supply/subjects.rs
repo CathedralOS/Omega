@@ -458,7 +458,10 @@ impl Program<'_> {
         entry: MachineId,
         subjects: &[Option<PackageKeyIdentity>],
         purpose: DependencyScope,
-    ) -> Checked<(Vec<SymbolHandle>, Vec<SymbolHandle>)> {
+    ) -> Checked<(
+        Vec<SymbolHandle>,
+        Vec<arena::Handle<crate::source_state::data::DataDefinition>>,
+    )> {
         let typed = self.typed;
         let mut machines = Vec::new();
         for machine in typed.machines() {
@@ -515,15 +518,48 @@ impl Program<'_> {
             }
         }
         let mut data = Vec::new();
-        for declared in typed.data_definitions() {
+        for handle in typed.roots.data_definitions.handles() {
+            let declared = typed.tables.data_definitions.get(handle);
+            if self.owner(entry, declared.symbol, subjects, purpose)? != Owner::Subject {
+                continue;
+            }
+            if !declared.type_parameters.is_empty()
+                && let Some(selection) = declared
+                    .quotient
+                    .as_ref()
+                    .and_then(|q| q.equivalence.as_ref())
+                && let Some(implementation) =
+                    typed.conformance_by_symbol(selection.conformance_symbol)
+                && !implementation.type_parameters.is_empty()
+            {
+                for row in &implementation.rows {
+                    if let Some(machine) = typed.machine_by_symbol(row.realization_machine)
+                        && !self.proof_machine(machine)
+                        && !machines.contains(&machine.symbol)
+                    {
+                        machines.push(machine.symbol);
+                    }
+                }
+            }
             // Generic mathematical data is declared from its template on first
             // application (`generic_data`).
-            if self.owner(entry, declared.symbol, subjects, purpose)? == Owner::Subject
-                && !names_only(declared)
+            if !names_only(declared)
                 && declared.type_parameters.is_empty()
                 && (self.is_mathematical_data(declared) || declared.quotient.is_some())
             {
-                data.push(declared.symbol);
+                data.push(handle);
+            }
+        }
+        // Closed generic data lives in the declaration arena outside the authored
+        // roots. Each selected quotient has its own carrier, relation and laws.
+        for (handle, declared) in typed.tables.data_definitions.iter() {
+            if let Some(reference) = declared.generic_instance
+                && typed.data_application_is_closed(reference)
+                && declared.quotient.is_some()
+                && !data.contains(&handle)
+                && self.owner(entry, declared.symbol, subjects, purpose)? == Owner::Subject
+            {
+                data.push(handle);
             }
         }
         Ok((machines, data))
@@ -544,11 +580,17 @@ impl Program<'_> {
     pub(crate) fn mathematical_data(
         &mut self,
         entry: MachineId,
-        data: SymbolHandle,
+        handle: arena::Handle<crate::source_state::data::DataDefinition>,
     ) -> Checked<()> {
-        self.record(entry, data)
-            .map(|_| ())
-            .map_err(|refusal| self.read_failure_at(refusal, data, "the mathematical declaration"))
+        let data = self.typed.tables.data_definitions.get(handle);
+        match data.generic_instance {
+            Some(reference) => self.record_at(entry, reference),
+            None => self.record(entry, data.symbol),
+        }
+        .map(|_| ())
+        .map_err(|refusal| {
+            self.read_failure_at(refusal, data.symbol, "the mathematical declaration")
+        })
     }
 
     pub fn subject_declarations(
@@ -745,6 +787,16 @@ impl Program<'_> {
         }
         for (definition_index, definition) in typed.mathematical_definitions().iter().enumerate() {
             let read = (|| -> Checked<()> {
+                // Preparation also instantiates relation bodies inside generic
+                // rows. A copy referring to the row's type binder is checked in
+                // that row; the declaration itself is checked under its own binders.
+                if definition.application.as_ref().is_some_and(|application| {
+                    application.arguments.iter().any(|argument| {
+                        !crate::source_state::domain::index_argument_is_closed(typed, *argument)
+                    })
+                }) {
+                    return Ok(());
+                }
                 // Definitions returning indexed data are checked by the
                 // mathematical reader (`families::evidence_definition`).
                 if self.returns_indexed_data(definition)
@@ -888,11 +940,6 @@ impl Program<'_> {
                 "generic data that is itself an application of generic data",
             ));
         }
-        // Quotients of stored data only support non-generic declarations
-        // (`quotients::executable_quotient_record`).
-        if data.quotient.is_some() {
-            return Err(unserved("generic quotient of data with storage"));
-        }
         // `retired #N` declares no members (`plans.md`). Opaque data leaves
         // layout to its boundary (`authority.md`) and must have no members.
         if data.supply_mode == language_core::DataSupplyMode::BoundaryOpaque
@@ -941,6 +988,11 @@ impl Program<'_> {
         }
         let outer_lifetime_owner = std::mem::replace(&mut self.lifetime_owner, data.symbol);
         let result = (|| -> Checked<()> {
+            if let Some(quotient) = &data.quotient {
+                // Check the carrier under the template binders. Each closed
+                // application checks its selected relation and all four laws.
+                self.template_type(entry, data.symbol, parameters, quotient.carrier, 0)?;
+            }
             if let Some(selection) = data.cleanup_selection {
                 self.template_cleanup_selection(
                     entry,

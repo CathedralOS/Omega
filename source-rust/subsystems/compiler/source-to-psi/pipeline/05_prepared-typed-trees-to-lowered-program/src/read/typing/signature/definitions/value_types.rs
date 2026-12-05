@@ -104,6 +104,12 @@ impl<'p> Converter<'p, '_> {
         callable_operand: bool,
     ) -> Checked<(TermHandle, Level)> {
         let program = self.program;
+        if program.logical_parameter(value).is_some() {
+            // The placeholder record for a rigid type has no fields. Its
+            // mathematical domain is the type bound by the enclosing law.
+            let (domain, _) = self.ty(id, value)?;
+            return Ok((domain, Level::Constant(0)));
+        }
         let arena = &mut self.signature.arena;
         if let ValueType::Record(record, ..) = value {
             if callable_operand && value != ValueType::record(record) {

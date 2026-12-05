@@ -110,7 +110,6 @@ pub(crate) fn prepare_selected(
 ) -> Result<Vec<(prepared_source::EntryApplication, SymbolHandle)>, Vec<Diagnostic>> {
     let first_type = program.type_reference_table.type_reference_count();
     let mut generated = GeneratedMachines::default();
-    let mut generated_definitions = mathematical_definitions::GeneratedDefinitions::default();
     // Reflection creates one potential callback branch per declared case. Lowering
     // decides which branches exist on the exact applied record. Keep a rejection
     // with its branch, including machines specialized solely for that branch.
@@ -161,7 +160,7 @@ pub(crate) fn prepare_selected(
     named_conformances::prepare_applied_implementation_arguments(program)?;
     // Each closed quotient application selects its relation and conformance
     // first, so the rows generated for it are visited in turn below.
-    quotients::close(program, &mut generated_definitions);
+    quotients::close(program, &mut generated);
     applied_conformances::close_declared_applications(program, &mut generated).map_err(
         |reason| {
             let detail = match reason {
@@ -241,7 +240,7 @@ pub(crate) fn prepare_selected(
             program,
             position,
             index.has_generic_definitions,
-            &mut generated_definitions,
+            &mut generated.definitions,
         ) {
             Ok(formulas) => {
                 for formula in formulas {
@@ -743,6 +742,7 @@ struct Generated {
 /// machines in that encounter order. This lookup only answers repeated calls.
 #[derive(Default)]
 struct GeneratedMachines {
+    definitions: mathematical_definitions::GeneratedDefinitions,
     applications: std::collections::BTreeMap<std::cmp::Reverse<ApplicationKey>, Generated>,
     conformances: std::collections::BTreeMap<std::cmp::Reverse<ApplicationKey>, SymbolHandle>,
 }
@@ -771,7 +771,9 @@ impl GeneratedMachines {
         &mut self,
         template: SymbolHandle,
         arguments: Vec<Identity>,
-        generate: impl FnOnce() -> Served<SymbolHandle>,
+        generate: impl FnOnce(
+            &mut mathematical_definitions::GeneratedDefinitions,
+        ) -> Served<SymbolHandle>,
     ) -> Served<SymbolHandle> {
         use std::collections::btree_map::Entry;
         let key = std::cmp::Reverse(ApplicationKey {
@@ -781,7 +783,7 @@ impl GeneratedMachines {
         });
         match self.conformances.entry(key) {
             Entry::Occupied(entry) => Ok(*entry.get()),
-            Entry::Vacant(entry) => Ok(*entry.insert(generate()?)),
+            Entry::Vacant(entry) => Ok(*entry.insert(generate(&mut self.definitions)?)),
         }
     }
 }

@@ -768,11 +768,38 @@ impl CallableApplication {
                             .iter()
                             .rev()
                             .find(|(symbol, _)| *symbol == call.target_symbol)
-                        && let types::TypeReferenceNode::Named { symbol, name } =
-                            program.type_reference_table.type_reference(*replacement)
                     {
-                        call.target_symbol = *symbol;
-                        call.target = name.clone();
+                        let selected = program.static_operand_from_type_reference(*replacement)?;
+                        if !program.symbols.symbols().nodes().is_valid(selected.symbol) {
+                            return Err("a relation parameter needs its selected proposition");
+                        }
+                        let target = crate::source_state::name::Identifier::generated(
+                            program.symbols.name(selected.symbol),
+                        );
+                        if let Some(application) = selected.application {
+                            if !application.lifetime_arguments.is_empty()
+                                || !call.machine_arguments.is_empty()
+                                || call.authored_machine_application.is_valid()
+                                || program.symbols.get(selected.symbol).kind
+                                    != symbols::SymbolKind::MathematicalDefinition
+                            {
+                                return Err("a relation parameter needs an exact type application");
+                            }
+                            call.machine_arguments = application.arguments;
+                            let written =
+                                program.expression_table.retain_static_machine_application(
+                                    selected.symbol,
+                                    target.clone(),
+                                    &call.machine_arguments,
+                                );
+                            program
+                                .expression_table
+                                .static_machine_application_mut(written)
+                                .lexical_owner = self.region_scope;
+                            call.authored_machine_application = written;
+                        }
+                        call.target_symbol = selected.symbol;
+                        call.target = target;
                     }
                     Some(expression::ExpressionNode::Call(call))
                 }

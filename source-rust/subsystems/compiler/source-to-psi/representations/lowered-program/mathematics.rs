@@ -289,6 +289,9 @@ pub enum SignatureEntryKind {
     },
     /// Closed statement of `laws[law]` (bodyless assumption; proved separately).
     Statement { law: u32 },
+    /// A law stating the source body's own guarantee under its declared premises.
+    /// Its checked proof can discharge the matching executable guarantee.
+    BodyGuarantee { law: u32 },
     /// Proof cited by `machine`'s definition (for example, quotient lifting
     /// respects the relation). Checked once and kept folded by name.
     Proof { machine: SymbolHandle },

@@ -647,10 +647,11 @@ impl<'t> Program<'t> {
                 .executable_callable_template(target)
                 .map_err(|what| refuse_at(id, Unserved::Call(what)))?,
         };
-        let mathematical_template = self
+        let mathematical_application = self
             .mathematical_definition(target)
-            .and_then(|(_, definition)| definition.application.as_ref())
-            .map(|application| application.template);
+            .and_then(|(_, definition)| definition.application.as_ref());
+        let mathematical_template =
+            mathematical_application.map(|application| application.template);
         // A copied trait clause still selects its authored relation parameter.
         // Its receiving scope must supply exactly the called definition; the
         // parameter's spelling alone does not authorize another callee.
@@ -667,9 +668,41 @@ impl<'t> Program<'t> {
                             .ok()
                     })
                     .is_some_and(|argument| {
-                        matches!(self.typed.type_reference_table.type_reference(argument.reference),
-                            crate::source_state::types::TypeReferenceNode::Named { symbol, .. }
-                                if *symbol == target || mathematical_template == Some(*symbol))
+                        use crate::source_state::types::TypeReferenceNode;
+                        match self
+                            .typed
+                            .type_reference_table
+                            .type_reference(argument.reference)
+                        {
+                            TypeReferenceNode::Named { symbol, .. } => *symbol == target,
+                            TypeReferenceNode::Generic {
+                                base_symbol,
+                                arguments,
+                                lifetime_arguments,
+                                ..
+                            } if lifetime_arguments.is_empty() => mathematical_application
+                                .is_some_and(|application| {
+                                    let actuals = self
+                                        .typed
+                                        .type_reference_table
+                                        .type_reference_handles(*arguments);
+                                    application.template == *base_symbol
+                                        && actuals.len() == application.arguments.len()
+                                        && actuals.iter().zip(&application.arguments).all(
+                                            |(&actual, &selected)| {
+                                                let supplied = argument
+                                                    .scope
+                                                    .type_identity(self.typed, actual);
+                                                supplied.is_valid()
+                                                    && supplied
+                                                        == self
+                                                            .source_scope
+                                                            .type_identity(self.typed, selected)
+                                            },
+                                        )
+                                }),
+                            _ => false,
+                        }
                     })
         };
         let names_target = |symbol: SymbolHandle| {

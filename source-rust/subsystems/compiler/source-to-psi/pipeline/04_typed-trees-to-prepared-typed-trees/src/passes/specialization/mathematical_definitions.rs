@@ -11,6 +11,8 @@ use crate::source_state::name::Identifier;
 use crate::source_state::proposition::{
     PropositionApplication, PropositionBinderArgument, PropositionBinderArgumentKind,
 };
+use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
+use arena::HandleSpan;
 use source_text::SourceSpan;
 use symbols::{SymbolHandle, SymbolKind};
 use typed_trees::static_operand_binding::{Served, Stop, unserved};
@@ -48,20 +50,28 @@ pub(super) fn close(
     generated: &mut GeneratedDefinitions,
 ) -> Result<Vec<ExpressionHandle>, (Stop, SourceSpan)> {
     let machine = &program.machines()[position];
-    let has_contracts = !machine.contracts.is_empty()
-        || program
-            .machine_states(machine)
-            .iter()
-            .any(|state| !state.contracts.is_empty());
-    if !has_contracts {
-        return Ok(Vec::new());
-    }
     let mut facts = Vec::new();
-    for state in program.machine_states(machine) {
+    for contract in program.machine_contracts(machine).into_iter().chain(
+        program
+            .machine_states(machine)
+            .into_iter()
+            .flat_map(|state| program.state_contracts(state)),
+    ) {
+        facts.extend(contract.facts.handles());
+    }
+    // The implementation and its public requirement each carry a contract.
+    // Apply the same substitutions to calls inside either statement.
+    if let Some((_, row)) = program.owned_conformance_realization(machine.symbol)
+        && let Some(scope) = program.owned_conformance_requirement_scope(
+            machine.symbol,
+            row.declaring_trait,
+            row.requirement,
+        )
+        && let Some(required) = program.conformance_requirement_header(&scope, row.requirement)
+    {
         for contract in program
-            .machine_contracts(machine)
-            .iter()
-            .chain(program.state_contracts(state))
+            .signature_contracts
+            .span_or_empty(required.contracts)
         {
             facts.extend(contract.facts.handles());
         }
@@ -151,6 +161,7 @@ pub(super) fn select(
             .ok_or(unserved(
                 "a generic proposition applied at a type that is not a closed named type",
             ))?;
+        typed_trees::static_operand_binding::type_argument_meets_bounds(program, binder, actual)?;
         actuals.push(argument.symbol);
         substitutions.push((binder.symbol, actual));
     }
@@ -287,4 +298,56 @@ fn close_calls(
         }
     }
     Ok(formulas)
+}
+
+/// The proposition a relation applied at `arguments` selects.
+pub(super) fn relation(
+    program: &mut TypedTrees,
+    relation: SymbolHandle,
+    arguments: HandleSpan<TypeReferenceHandle>,
+    generated: &mut GeneratedDefinitions,
+) -> Served<SymbolHandle> {
+    if arguments.is_empty() {
+        return Ok(relation);
+    }
+    let name = program
+        .mathematical_definitions()
+        .iter()
+        .find(|definition| definition.symbol == relation)
+        .map(|definition| definition.name.clone())
+        .ok_or(unserved(
+            "a generic quotient's relation is no declared proposition",
+        ))?;
+    let mut binder_arguments = Vec::new();
+    for &argument in program
+        .type_reference_table
+        .type_reference_handles(arguments)
+    {
+        let TypeReferenceNode::Named { symbol, name } =
+            program.type_reference_table.type_reference(argument)
+        else {
+            return Err(unserved(
+                "a generic quotient's relation is applied at a type that is not a closed named type",
+            ));
+        };
+        binder_arguments.push(PropositionBinderArgument {
+            kind: PropositionBinderArgumentKind::Type,
+            path: vec![name.clone()].into_boxed_slice(),
+            const_literal: None,
+            evidence_projection: None,
+            symbol: *symbol,
+        });
+    }
+    let application = PropositionApplication {
+        proposition: relation,
+        name,
+        binder_arguments: binder_arguments.into_boxed_slice(),
+        arguments: HandleSpan::empty(),
+    };
+    let (instance, formula) = select(program, &application, generated)?;
+    // The formula's calls are served with the first clause applying it.
+    if let Some(formula) = formula {
+        generated.defer(instance, formula);
+    }
+    Ok(instance)
 }

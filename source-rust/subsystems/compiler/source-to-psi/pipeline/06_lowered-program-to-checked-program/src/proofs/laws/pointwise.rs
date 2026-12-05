@@ -472,13 +472,16 @@ pub(super) fn prove_law(
     let selected_row = law.declared.is_some() && entries.iter().any(|entry| {
         matches!(&entry.kind, SignatureEntryKind::Quotient { laws, .. } if laws.contains(&law.statement))
     });
+    let body_guarantee = entries
+        .get(law.statement as usize)
+        .is_some_and(|entry| matches!(entry.kind, SignatureEntryKind::BodyGuarantee { .. }));
     judged(
         arena,
         law,
         &certificate,
         receipt,
         &check,
-        selected_row.then_some(law.machine),
+        (selected_row || body_guarantee).then_some(law.machine),
     )
 }
 

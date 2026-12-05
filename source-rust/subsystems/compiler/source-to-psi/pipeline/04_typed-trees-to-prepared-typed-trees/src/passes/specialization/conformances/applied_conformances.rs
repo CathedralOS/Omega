@@ -258,7 +258,7 @@ fn bind_closed_operands(
     Ok(Some(operands))
 }
 
-fn specialize_conformance(
+pub(super) fn specialize_conformance(
     program: &mut TypedTrees,
     template_symbol: SymbolHandle,
     source_arguments: &[StaticMachineArgument],
@@ -270,7 +270,7 @@ fn specialize_conformance(
         .iter()
         .map(|operand| operand.identity.clone())
         .collect::<Vec<_>>();
-    generated.get_or_generate_conformance(template_symbol, identity_key, || {
+    generated.get_or_generate_conformance(template_symbol, identity_key, |definitions| {
         let template = program
             .conformance_by_symbol(template_symbol)
             .cloned()
@@ -317,7 +317,28 @@ fn specialize_conformance(
             let substituted = program
                 .substitute_type_parameters(arg, template_symbol, &substitutions)
                 .map_err(unserved)?;
-            closed_args.push(substituted);
+            let argument = match program.type_reference_table.type_reference(substituted) {
+                TypeReferenceNode::Generic {
+                    base_symbol,
+                    arguments,
+                    lifetime_arguments,
+                    ..
+                } if lifetime_arguments.is_empty()
+                    && program.symbols.symbols().nodes().is_valid(*base_symbol)
+                    && program.symbols.get(*base_symbol).kind
+                        == SymbolKind::MathematicalDefinition =>
+                {
+                    let symbol = super::mathematical_definitions::relation(
+                        program,
+                        *base_symbol,
+                        *arguments,
+                        definitions,
+                    )?;
+                    named_type_reference(program, symbol)
+                }
+                _ => substituted,
+            };
+            closed_args.push(argument);
         }
         substitute_widths(program, type_start, operands)?;
         for arg in &mut closed_args {
@@ -434,27 +455,18 @@ fn specialize_conformance(
             .ok_or_else(|| {
                 unserved("applied implementation has no complete application identity")
             })?;
-            let arg_refs: Vec<TypeReferenceHandle> = substitutions
-                .iter()
-                .map(|(_, reference)| *reference)
-                .collect();
-            let template_conformance = program
-                .conformance_by_symbol(template_symbol)
-                .ok_or(Stop::Defect("applied implementation lost its conformance"))?;
-            let scope_env = AppliedTraitScope::from_conformance_application(
-                program,
-                template_conformance,
-                crate::source_state::trait_definition::TraitApplicationArguments {
-                    lexical_owner: supplying_owner,
-                    enclosing_data_applications: &[],
-                    arguments: &arg_refs,
-                    lifetimes: &[],
-                },
-            )
-            .ok_or(unserved(
-                "applied implementation lost its closed trait scope",
-            ))?
-            .environment();
+            // Member headers and captures must name the same closed trait
+            // arguments, including any selected mathematical relation.
+            let closed = program
+                .conformance_by_symbol(closed_symbol)
+                .ok_or(Stop::Defect(
+                    "applied implementation lost its closed declaration",
+                ))?;
+            let scope_env = AppliedTraitScope::from_conformance(program, closed)
+                .ok_or(unserved(
+                    "applied implementation lost its closed trait scope",
+                ))?
+                .environment();
             let retained_scope = scope_env.retain(program).map_err(unserved)?;
             let capture = program.prepare_conformance_application_capture_with_arguments(
                 template_symbol,
