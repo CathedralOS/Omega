@@ -261,7 +261,11 @@ fn conformance(
         }
         let copied = copy_declarations(program, row.realization_machine, &operands)?;
         row.realization_state = copied_symbol(&copied.symbols, row.realization_state)?;
-        row.realization_machine = copied_symbol(&copied.symbols, row.realization_machine)?;
+        row.realization_machine = copied.machine;
+        program
+            .symbols
+            .record_declaration_owner(copied.machine, closed.symbol)
+            .map_err(Stop::Defect)?;
     }
     let symbol = closed.symbol;
     program.push_conformance(closed);

@@ -1,0 +1,37 @@
+use {omega}/language/core/relation.omg;
+use {omega}/language/core/foundation.omg as proof;
+
+data Key [copy] { value: i32; }
+data Tagged<T [copy]> [copy] { key: Key; payload: T; }
+
+let same_key<T [copy]>(a: Tagged<T>, b: Tagged<T>): |proof|::Type<0> =
+    |proof|::Identity::<Key>(a.key, b.key);
+
+SameKey<T [copy]> satisfies |relation|::MereEquivalence<Tagged<T>, same_key<T> > {
+    machine reflexive(a: Tagged<T>) ensures same_key::<T>(a, a) { }
+    machine symmetric(a: Tagged<T>, b: Tagged<T>) requires same_key::<T>(a, b) ensures same_key::<T>(b, a) { }
+    machine transitive(a: Tagged<T>, b: Tagged<T>, c: Tagged<T>) requires same_key::<T>(a, b), same_key::<T>(b, c) ensures same_key::<T>(a, c) { }
+    machine proofs_agree(a: Tagged<T>, b: Tagged<T>) ensures |relation|::IsMere(same_key::<T>(a, b)) { }
+}
+
+data ByKey<T [copy]> [copy] = Tagged<T> % same_key<T>
+requires same_key<T> satisfies |relation|::MereEquivalence<Tagged<T>, same_key<T>> as SameKey<T>;
+
+machine classify(a: Tagged<u8>) -> ByKey<u8> { a as ByKey<u8> }
+
+machine key(a: Tagged<u8>) -> i32 { a.key.value }
+
+machine respects_key(a: Tagged<u8>, b: Tagged<u8>)
+requires same_key::<u8>(a, b)
+ensures key(a) == key(b) { }
+
+machine inspect(value: ByKey<u8>) -> i32 {
+    Quotient::lift::<key, respects_key>(value)
+}
+
+machine main() crashes? Trap {
+    let a: Tagged<u8> = Tagged::<u8> { key: Key { value: 9 }, payload: 7u8 };
+    transition inspect(classify(a)) == 9 { true -> done(), false -> bad() }
+    machine done() { }
+    machine bad() crashes Trap { crash Trap; }
+}

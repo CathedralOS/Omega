@@ -143,3 +143,18 @@ requires equivalent(left, right)
         "cannot prove ensures contract for exit from representative_respects",
     );
 }
+
+#[test]
+fn a_generic_stored_quotient_uses_the_relation_at_its_closed_carrier() {
+    program::assert_silent_return(&fixture("run", "generic_stored"));
+}
+
+#[test]
+fn a_generic_stored_quotient_rejects_a_witness_at_a_different_carrier() {
+    let source = fixture("run", "generic_stored");
+    let selection = "as SameKey<T>;";
+    assert_eq!(source.matches(selection).count(), 1);
+    let (output, report) = invoke(&source.replace(selection, "as SameKey<u64>;"), &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(report.contains("different carrier"), "{report}");
+}
