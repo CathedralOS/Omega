@@ -2,7 +2,7 @@
 
 Temporary investigations and implementation plans live here. Current language
 rules belong in the specification; current stage ownership belongs in
-[the pipeline contract](../../omega-rust/pipeline.md). Notes can explain those
+[the compiler pipeline contract](../../source-rust/subsystems/compiler/README.md). Notes can explain those
 rules but cannot override them. Proposals are not accepted contracts.
 
 Keep useful constraints and unfinished dependencies, not another history of
@@ -25,23 +25,15 @@ The groups below are not an exhaustive file inventory.
   tradeoffs, not a replacement proposal; delete when no longer useful.
 - [Cathedral alignment](reference/cathedral_alignment.md): cross-repository
   ownership and dependencies; delete when the owning tasks carry the map.
-- [External proof import](reference/matching_logic_external_proof_import.md):
-  checked-translation experiment; delete after its verdict or retirement.
 - [Learned optimization](reference/learned_optimization_policy.md): search
   hypotheses awaiting a measured customer, not product acceptance.
-- [Matching-logic interchange](reference/matching_logic.md): possible proof-route
-  comparisons; delete when superseded or no longer useful.
 - [Proof-search reuse](reference/proof_search_cache.md): constraints on a measured
   in-memory experiment; no current instrumentation or hit rate is claimed.
 - [Rust compiler completion](reference/rust_compiler_completion.md): six gates,
   existing test commands and four hosted runs; delete after closure, retaining
   maintained checks and the product's evidence with their owners.
-- [Typed-to-one-sorted encoding](reference/matching_logic_sort_encoding.md):
-  encoding in the bounded proof-route experiment; delete after its verdict.
 - [Compiler parallelism](reference/compiler_parallelism.md): research hypotheses
   about work ownership and scheduling, not measured Omega speedups.
-- [Ordinary invocations without normal completion](reference/terminal_no_normal_invocations.md):
-  implementation guidance for `InvokeNoNormal`.
 
 ## Audits
 
@@ -49,20 +41,8 @@ An audit reports its recorded revision. Recheck a finding before treating it as
 current. Retain unresolved evidence with its owning repair; completed history
 belongs in Git rather than an enduring instruction to preserve old machinery.
 
-- [Operator-introducer retirement](audits/operator_introducer_retirement_inventory.md):
-  remove the separate introducer and its consumers, then delete the inventory.
-- [Pipeline placement](audits/pipeline_placement_audit.md): ownership of durable
-  identities/codecs; delete when each live violation is repaired or boarded.
-- [Producer/checker decision sharing](audits/producer_checker_decision_sharing_audit.md):
-  revision-scoped evidence, not current trust or artifact-format instructions.
 - [Proposition surface retirement](audits/proposition_surface_retirement.md):
   drain the named surface and delete its inventory.
-- [Stage-output orphans](audits/stage_output_orphan_audit.md): produced channels
-  without consumers; delete after the remaining channels are ruled on.
-- [Python outside tools](audits/python_inventory_2026-11-13.md): replacement
-  checklist, not a permanent file census.
-- [Recursive walkers](audits/recursive_walkers_2026-11-12.md): source-nesting
-  recursion to replace with bounded explicit storage, then delete the inventory.
 
 ## Measurements
 
@@ -71,8 +51,6 @@ superseded run is not a current correctness or performance claim.
 
 - [Optimizer promotion evidence](measurements/optimizer_promotion_evidence.md):
   incomplete candidate evidence, not approval or an automated gate.
-- [Benchmark method](measurements/benchmarks.md): methodology and host coverage;
-  delete when owning harness documentation carries them.
 - [Test-cycle measurements](measurements/test_cycle_measurements.md): evidence
   for active repairs; remove superseded reports when those repairs close.
 
@@ -107,13 +85,7 @@ superseded run is not a current correctness or performance claim.
   markers and subsystem commands; delete on implementation closure.
 - [Normalized call inventory](designs/normalized_call_inventory_unification.md):
   collapse duplicated forms without losing distinctions; delete after retirement.
-- [Scalar range contracts](designs/range_suffix_migration.md): migrate intervals
-  to their data/callable contracts, not new anonymous domains; delete on closure.
 
 Unresolved source choices belong in [OWNER_QUESTIONS.md](../../OWNER_QUESTIONS.md).
 Missing implementation of a settled rule does not. A link from an active task
 is not a reason to keep that draft's obsolete instructions authoritative.
-
-## Deprecated
-
-- [Deprecated specification notes](deprecated/README.md): retired syntax, migration tombstones, and implementation checklists demoted from `wiki/spec/`; delete when no longer needed.

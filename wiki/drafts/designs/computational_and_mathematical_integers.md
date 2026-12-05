@@ -50,7 +50,7 @@ operator, argument, field, or branch join.
 
 Computational `as i` and `as u` preserve exact values, checking nonnegativity
 or finite destination bounds where required. They never divide, truncate, or
-run overflow policies. The [whole-expression acknowledgment](explicit_integer_landing.md)
+run overflow policies. The [whole-expression acknowledgment](../../spec/language/numeric_values.md#fractional-intermediate-diagnostics)
 applies whenever an anonymous expression with fractional intermediates lands in
 a computational integer, including `i` and `u`.
 
