@@ -67,9 +67,10 @@ pub(crate) fn extent_intersects(
         && u64::from(byte_offset) < u64::from(access.byte_offset) + u64::from(access.byte_count)
 }
 
-pub(crate) fn resolved_sequence_position(
+fn resolved_sequence_position<'a>(
     access: &SelectedMemoryAccess,
     function: &SelectedFunction,
+    instruction_rows: impl Iterator<Item = &'a SelectedMemoryAccess>,
 ) -> Option<u64> {
     match access.role {
         SelectedMemoryAccessRole::ReadByteSequence { index, .. }
@@ -80,14 +81,8 @@ pub(crate) fn resolved_sequence_position(
         SelectedMemoryAccessRole::ReadIndexedPrimitive { .. }
         | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
         | SelectedMemoryAccessRole::WriteIndexedStructural { .. } => {
-            return function
-                .memory_accesses
-                .iter()
-                .filter(|element| {
-                    element.instruction == access.instruction
-                        && element.origin == access.origin
-                        && element.place == access.place
-                })
+            return instruction_rows
+                .filter(|element| element.origin == access.origin && element.place == access.place)
                 .filter_map(|element| match element.role {
                     SelectedMemoryAccessRole::ReadIndexedPrimitive { index, stride, .. }
                     | SelectedMemoryAccessRole::WriteIndexedPrimitive { index, stride, .. }
@@ -107,14 +102,15 @@ pub(crate) fn resolved_sequence_position(
     None
 }
 
-pub(crate) fn extent_reached_by(
+pub(crate) fn extent_reached_by<'a>(
     byte_offset: u32,
     byte_count: u32,
     dynamic_reach: bool,
     access: &SelectedMemoryAccess,
     function: &SelectedFunction,
+    instruction_rows: impl Iterator<Item = &'a SelectedMemoryAccess>,
 ) -> bool {
-    if let Some(position) = resolved_sequence_position(access, function) {
+    if let Some(position) = resolved_sequence_position(access, function, instruction_rows) {
         let start = u64::from(byte_offset);
         return if dynamic_reach {
             position >= start

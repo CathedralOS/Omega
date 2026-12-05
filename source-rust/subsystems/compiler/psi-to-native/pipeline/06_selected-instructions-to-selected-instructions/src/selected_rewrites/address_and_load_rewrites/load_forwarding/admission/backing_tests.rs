@@ -40,9 +40,21 @@ fn backing_write_cannot_be_disjoint_by_descriptor_identity_or_offset() {
             byte_count: 8,
             role: SelectedMemoryAccessRole::WriteBacking,
         };
-        assert!(interferes(&forwarded, &access, &[], &function));
+        assert!(interferes(
+            &forwarded,
+            &access,
+            &[],
+            &function,
+            std::iter::once(&access)
+        ));
         access.role = SelectedMemoryAccessRole::ReadBacking;
-        assert!(!interferes(&forwarded, &access, &[], &function));
+        assert!(!interferes(
+            &forwarded,
+            &access,
+            &[],
+            &function,
+            std::iter::once(&access)
+        ));
     }
 }
 

@@ -49,13 +49,19 @@ impl Forwarded {
         )
     }
 
-    fn reached_by(&self, access: &SelectedMemoryAccess, function: &SelectedFunction) -> bool {
+    fn reached_by<'a>(
+        &self,
+        access: &SelectedMemoryAccess,
+        function: &SelectedFunction,
+        instruction_rows: impl Iterator<Item = &'a SelectedMemoryAccess>,
+    ) -> bool {
         extent_reached_by(
             self.byte_offset,
             self.byte_count,
             self.sequence_index.is_some(),
             access,
             function,
+            instruction_rows,
         )
     }
 }
@@ -93,15 +99,15 @@ pub(crate) fn admit<'source>(
     // Keep original row positions so duplicate and out-of-order records retain
     // their meaning, including the exact read to remove on a successful proof.
     work.scan(function.memory_accesses.len())?;
-    let mut accesses = HashMap::<_, Vec<usize>>::new();
+    let mut rows_by_instruction = HashMap::<_, Vec<usize>>::new();
     for (position, access) in function.memory_accesses.iter().enumerate() {
-        accesses
+        rows_by_instruction
             .entry(access.instruction)
             .or_default()
             .push(position);
     }
     work.scan(1)?;
-    let positions = accesses
+    let positions = rows_by_instruction
         .get(&load)
         .ok_or(StoredLoadForwardingError::UnsupportedInstruction)?;
     let &[load_access] = positions.as_slice() else {
@@ -201,7 +207,7 @@ pub(crate) fn admit<'source>(
             reject_barrier(candidate)?;
             let accesses = candidate_accesses(
                 function,
-                &accesses,
+                &rows_by_instruction,
                 &forwarded,
                 candidate,
                 structural_places,
@@ -261,7 +267,7 @@ pub(crate) fn admit<'source>(
             let terminator = terminator_instruction(&predecessor.terminator);
             if candidate_accesses(
                 function,
-                &accesses,
+                &rows_by_instruction,
                 &forwarded,
                 terminator,
                 structural_places,
@@ -440,7 +446,7 @@ pub(crate) fn admit<'source>(
             reject_barrier(candidate)?;
             let accesses = candidate_accesses(
                 function,
-                &accesses,
+                &rows_by_instruction,
                 &forwarded,
                 candidate,
                 structural_places,
@@ -549,11 +555,12 @@ fn single_def(
     Ok(result.virtual_register)
 }
 
-fn interferes(
+fn interferes<'a>(
     forwarded: &Forwarded,
     access: &SelectedMemoryAccess,
     structural_places: &[StructuralPlaceDeclaration],
     function: &SelectedFunction,
+    instruction_rows: impl Iterator<Item = &'a SelectedMemoryAccess>,
 ) -> bool {
     match access.role {
         SelectedMemoryAccessRole::WriteBacking | SelectedMemoryAccessRole::WriteBackingSpan => true,
@@ -565,7 +572,8 @@ fn interferes(
         | SelectedMemoryAccessRole::WriteElementView { .. }
         | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
         | SelectedMemoryAccessRole::WriteIndexedStructural { .. } => {
-            access.place != forwarded.place || forwarded.reached_by(access, function)
+            access.place != forwarded.place
+                || forwarded.reached_by(access, function, instruction_rows)
         }
         SelectedMemoryAccessRole::WriteLocal { slot } => {
             (access.place != forwarded.place
@@ -968,7 +976,7 @@ struct CandidateAccesses<'function> {
 
 fn candidate_accesses<'function>(
     function: &'function SelectedFunction,
-    accesses: &HashMap<SelectedInstructionId, Vec<usize>>,
+    rows_by_instruction: &HashMap<SelectedInstructionId, Vec<usize>>,
     forwarded: &Forwarded,
     candidate: &SelectedInstruction,
     structural_places: &[StructuralPlaceDeclaration],
@@ -976,12 +984,16 @@ fn candidate_accesses<'function>(
 ) -> Result<CandidateAccesses<'function>, StoredLoadForwardingError> {
     work.scan(1)?;
     let mut result = CandidateAccesses::default();
-    let Some(positions) = accesses.get(&candidate.id) else {
+    let Some(positions) = rows_by_instruction.get(&candidate.id) else {
         return Ok(result);
     };
     work.scan(positions.len())?;
-    for &position in positions {
-        let access = &function.memory_accesses[position];
+    let instruction_rows = || {
+        positions
+            .iter()
+            .map(|&position| &function.memory_accesses[position])
+    };
+    for access in instruction_rows() {
         result.single = (!result.has_row).then_some(access);
         result.has_row = true;
         match access.role {
@@ -1000,19 +1012,25 @@ fn candidate_accesses<'function>(
             | SelectedMemoryAccessRole::WriteIndexedStructural { .. }
                 if access.place == forwarded.place =>
             {
-                work.scan(function.memory_accesses.len())?;
-                // A projected write may need one constant-index search per dimension.
-                for _ in function.memory_accesses.iter().filter(|row| {
-                    row.instruction == access.instruction
-                        && row.origin == access.origin
-                        && row.place == access.place
-                }) {
+                // Count the dimensions below, then inspect the same rows when
+                // resolving the projected write's position.
+                work.scan(positions.len())?;
+                work.scan(positions.len())?;
+                for _ in instruction_rows()
+                    .filter(|row| row.origin == access.origin && row.place == access.place)
+                {
                     work.constant_lookup(function)?;
                 }
             }
             _ => {}
         }
-        result.interfered |= interferes(forwarded, access, structural_places, function);
+        result.interfered |= interferes(
+            forwarded,
+            access,
+            structural_places,
+            function,
+            instruction_rows(),
+        );
     }
     Ok(result)
 }
