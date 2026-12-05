@@ -109,7 +109,8 @@ machine windows_path_character(path: @[u8], offset: u64) -> WindowsPathCharacter
             false -> multibyte(path, offset, first)
         }
     }
-    machine multibyte(path: @[u8], offset: u64, first: u8) -> WindowsPathCharacter {
+    machine multibyte(path: @[u8], offset: u64, first: u8) -> WindowsPathCharacter
+    requires offset < path.length {
         let second_offset: u64 = offset + 1;
         transition first >= 194 && first <= 244 && second_offset < path.length {
             true -> second(path, first, second_offset),
