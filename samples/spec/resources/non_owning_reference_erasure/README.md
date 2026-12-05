@@ -1,7 +1,9 @@
 # Explicit non-owning reference erasure
 
-The root program and local fixture write 73 into the original record through a
-write-only reference. The adjacent fields retain their values of 17 and 23.
+The root program stores an erased write-only reference in an `Output` record
+and writes 73 through its `storage` field. The local fixture binds the erased
+reference directly. Both check the original record and its neighboring fields,
+which must retain their values of 17 and 23.
 The issuer marks the fresh record with `as +Issued`. The writer removes the
 displayed qualification with `as -Issued`. Because the caller gets the
 qualified backing back when the exclusive loan ends, the writer is also an
