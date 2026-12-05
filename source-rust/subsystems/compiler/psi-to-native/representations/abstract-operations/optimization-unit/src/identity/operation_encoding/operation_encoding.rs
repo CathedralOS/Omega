@@ -513,7 +513,14 @@ field!(terminal_psi::RegisterAccessEvent, |bytes, value| {
 });
 field!(terminal_psi::ReferenceStorageView, |bytes, value| {
     bytes.id(value.byte_offset);
-    value.stored_scalar.encode(bytes);
+    if let Some((end, obligation)) = value.window_end {
+        bytes.u8(2);
+        bytes.id(end);
+        bytes.id(obligation);
+        value.stored_scalar.encode(bytes);
+    } else {
+        value.stored_scalar.encode(bytes);
+    }
 });
 field!(
     abstract_operations::StructuralCopyPath,

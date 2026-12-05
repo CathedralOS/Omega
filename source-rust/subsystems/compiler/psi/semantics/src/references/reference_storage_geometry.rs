@@ -49,17 +49,27 @@ impl ReferenceStorageRegion {
 /// the required residue of a start measured from the field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReferenceByteWindow {
-    pub extent: u64,
-    pub target_size: u64,
-    pub target_alignment: u64,
-    pub start_residue: u64,
+    pub(crate) extent: u64,
+    pub(crate) target_size: u64,
+    pub(crate) target_alignment: u64,
+    pub(crate) start_residue: u64,
 }
 
 impl ReferenceByteWindow {
+    /// Every start allowed by the proved layout must also work on this target.
+    pub fn covers(&self, proved: &Self) -> bool {
+        self.extent >= proved.extent
+            && self.target_size == proved.target_size
+            && self.target_alignment.is_power_of_two()
+            && proved.target_alignment.is_power_of_two()
+            && proved.target_alignment >= self.target_alignment
+            && proved.start_residue % self.target_alignment == self.start_residue
+    }
+
     pub fn accepts(&self, start: u64, end: u64) -> bool {
         end <= self.extent
             && end.checked_sub(start) == Some(self.target_size)
-            && start % self.target_alignment == self.start_residue
+            && start.checked_rem(self.target_alignment) == Some(self.start_residue)
     }
 }
 
@@ -913,7 +923,7 @@ where
         else {
             return None;
         };
-        if !matches!(crate::structural_shape(self.types.clone(), element)?, StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(integer)) if !integer.is_address() && integer.bits() == Some(8) && integer.sign() == semantic_vocabulary::IntegerSign::Unsigned)
+        if !matches!(crate::structural_shape(self.types.clone(), element)?, StructuralTypeShape::PrimitiveScalar(scalar) if super::reference_views::is_byte_scalar(*scalar))
         {
             return None;
         }
@@ -922,6 +932,14 @@ where
         else {
             return None;
         };
+        // This formation produces a record reference. A scalar reference
+        // also needs its physical load/store codec.
+        if !matches!(
+            crate::structural_shape(self.types.clone(), referent)?,
+            StructuralTypeShape::Record { .. }
+        ) {
+            return None;
+        }
         if !crate::references::reference_views::plain_storage(
             self.types.clone(),
             array.id,
@@ -962,11 +980,6 @@ where
     ) -> bool {
         if stored.is_some() {
             return false;
-        }
-        if let Some((StructuralPathSegment::FixedRange { start, end }, backing)) = path.split_last()
-            && let Some(window) = self.byte_window_recast(source, backing, reference)
-        {
-            return window.accepts(*start, *end);
         }
         let Some(region) = self.region(source, path) else {
             return false;

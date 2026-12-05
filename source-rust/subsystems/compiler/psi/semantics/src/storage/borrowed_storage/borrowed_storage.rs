@@ -979,21 +979,13 @@ impl Projection {
                 AddressStep::Window { .. } | AddressStep::ErasedWindow { .. }
             )
         });
-        let typed_window = match last_window {
-            Some(AddressStep::Window {
-                referent: Some(referent),
-                ..
-            }) => {
-                referent == structural_type
-                    && crate::representation_byte_extent(types.clone(), source.id).is_some()
-            }
-            _ => match crate::structural_shape(types.clone(), *structural_type)? {
-                StructuralTypeShape::FixedArray {
-                    element,
-                    length: ArrayExtent::Literal(length),
-                } => source.shape.fixed_range_element(0, *length) == Some(*element),
-                _ => false,
-            },
+        let byte_recast = matches!(last_window, Some(AddressStep::Window { referent: Some(ty), .. }) if ty == structural_type);
+        let typed_window = if byte_recast {
+            matches!(source.shape, StructuralTypeShape::FixedArray { .. })
+                && crate::representation_byte_extent(types.clone(), source.id).is_some()
+        } else {
+            matches!(crate::structural_shape(types.clone(), *structural_type)?, StructuralTypeShape::FixedArray { element, length: ArrayExtent::Literal(length) }
+                if source.shape.fixed_range_element(0, *length) == Some(*element))
         };
         if !typed_window
             || !crate::projection_stays_in_inline_storage(types.clone(), root, backing)

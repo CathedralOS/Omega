@@ -1,5 +1,6 @@
-#[path = "../../support/project.rs"]
-mod project;
+#[path = "../../support/observations.rs"]
+mod observations;
+use observations::project;
 
 use compiler::{Artifact, CompileRequest};
 use product_publication::CompletedProduct;
@@ -675,5 +676,61 @@ machine main() {
             report.contains(expected_fragment),
             "case `{name}` missing `{expected_fragment}` in:\n{report}"
         );
+    }
+}
+
+#[test]
+fn runtime_record_borrows_require_the_selected_bytes_and_their_alignment() {
+    let source = include_str!("../../fixtures/layouts/run/runtime_record_window/main.omg");
+    let build = format!(
+        r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Application {{ name: "records" }};
+    Build::bind(builder, {}::ProgramEntry, |app|::main);
+}}"#,
+        TargetProfile::host().target_name()
+    );
+    let stage = |name, text: &str| {
+        project::stage(name, &[("build.omg", build.as_str()), ("main.omg", text)])
+    };
+    observations::assert_silent_return(|| stage("runtime-record-window", source), &["build.omg"]);
+    for (name, program, expected) in [
+        (
+            "unproved-start",
+            source.replace(" && off % 8 == 0", ""),
+            "cannot prove operation safety",
+        ),
+        (
+            "unproved-end",
+            source.replace("off <= 32", "off <= 40"),
+            "cannot prove operation safety",
+        ),
+        (
+            "under-aligned-map",
+            source.replace("align: 8", "align: 1"),
+            "byte window cannot establish",
+        ),
+        (
+            "misaligned-field",
+            source
+                .replace("offset: 0", "offset: 1")
+                .replace("size_fixed: 48", "size_fixed: 56"),
+            "cannot prove operation safety",
+        ),
+        (
+            "short-record",
+            source.replace("off + 16]", "off + 15]"),
+            "cannot prove operation safety",
+        ),
+        (
+            "conflicting-write",
+            source.replace("    entry.pages", "    map.buf[off] = 99;\n    entry.pages"),
+            "conflicting reference remains live",
+        ),
+    ] {
+        let scratch = stage(name, &program);
+        let (output, report) = observations::run(&scratch, &["run"], &["build.omg"]);
+        assert!(!output.status.success(), "{name}: {report}");
+        assert!(report.contains(expected), "{name}: {report}");
     }
 }

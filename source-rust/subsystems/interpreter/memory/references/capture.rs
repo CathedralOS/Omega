@@ -243,12 +243,22 @@ impl TerminalExecution<'_> {
                 }
                 u64::try_from(number).map_err(|_| malformed())
             };
+            let start = endpoint(byte_offset)?;
+            let end = endpoint(end)?;
+            let geometry = crate::storage::provider_storage::value_image::geometry::ImageGeometry::for_execution(self);
+            if !geometry
+                .byte_window_recast(
+                    self.live_structural_type(source.place)?,
+                    &normalized_source.path,
+                    reference_type,
+                )
+                .is_some_and(|window| window.accepts(start, end))
+            {
+                return Err(malformed());
+            }
             normalized_source
                 .path
-                .push(StructuralPathSegment::FixedRange {
-                    start: endpoint(byte_offset)?,
-                    end: endpoint(end)?,
-                });
+                .push(StructuralPathSegment::FixedRange { start, end });
         }
         let source = &normalized_source;
         let mut byte_region = None;

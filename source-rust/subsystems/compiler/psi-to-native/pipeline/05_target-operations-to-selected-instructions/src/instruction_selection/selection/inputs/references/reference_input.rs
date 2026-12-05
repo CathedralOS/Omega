@@ -356,6 +356,12 @@ pub(crate) fn establishment(
         }
     } else {
         match storage {
+            Some(storage) if storage.window_end.is_some() => {
+                storage.stored_scalar.is_none()
+                    && declarations
+                        .byte_window_recast(root, &source.path, result.structural_type)
+                        .is_some()
+            }
             Some(storage) if storage.stored_scalar.is_none() => declarations
                 .storage_view_source_compatible(
                     root,

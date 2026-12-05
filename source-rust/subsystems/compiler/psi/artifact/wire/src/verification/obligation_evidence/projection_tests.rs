@@ -51,14 +51,7 @@ fn module_and_seals() -> (TerminalModule, EvidenceSeals) {
                 },
             ),
         ];
-        let empty_applications = terminal_psi::ScalarApplications::default();
-        let goals = MachineEvidenceGoals::new(
-            &body,
-            &[],
-            &[],
-            &empty_applications,
-            &std::sync::OnceLock::new(),
-        );
+        let goals = MachineEvidenceGoals::new(&body, &module, &std::sync::OnceLock::new());
         let obligation = ObligationId::new(number).unwrap();
         let goal = goals
             .obligation(obligation)
@@ -331,14 +324,7 @@ fn byte_bounds_seals_belong_to_the_exact_operation_endpoints() {
     ];
     // This API checks goal correspondence. Descriptor formation and
     // backing custody are the independent checker's separate obligations.
-    let empty_applications = terminal_psi::ScalarApplications::default();
-    let goals = MachineEvidenceGoals::new(
-        &body,
-        &[],
-        &[],
-        &empty_applications,
-        &std::sync::OnceLock::new(),
-    );
+    let goals = MachineEvidenceGoals::new(&body, &module, &std::sync::OnceLock::new());
     let seals = (1..=2)
         .map(|raw| {
             let obligation = ObligationId::new(raw).unwrap();
@@ -876,14 +862,8 @@ fn a_restricted_primitive_store_owns_its_receiving_range_seal() {
             },
         ),
     ];
-    let empty_applications = terminal_psi::ScalarApplications::default();
-    let goals = MachineEvidenceGoals::new(
-        &body,
-        &structural_types,
-        &[],
-        &empty_applications,
-        &std::sync::OnceLock::new(),
-    );
+    module.types.structural_types = structural_types;
+    let goals = MachineEvidenceGoals::new(&body, &module, &std::sync::OnceLock::new());
     // The checker states the same goal from the same declaration.
     let expected = terminal_semantics::scalar_field_requirement(
         &StructuralFieldType::BoundedInteger(bounds),
@@ -913,7 +893,6 @@ fn a_restricted_primitive_store_owns_its_receiving_range_seal() {
         },
     )
     .unwrap();
-    module.types.structural_types = structural_types;
     module.machines.push(body);
     assert!(
         EvidenceSealValidator::new(&module, std::slice::from_ref(&seal))
