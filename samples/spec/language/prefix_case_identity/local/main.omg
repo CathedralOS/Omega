@@ -26,7 +26,9 @@ crashes? Trap
         true -> inspect(local_reading),
         _ -> bad()
     }
-    machine inspect(selected: Reading) -> u64 {
+    machine inspect(selected: Reading) -> u64
+    ensures result <= 60
+    {
         transition selected.kind {
             Reading::Kind::Sample { value } -> ((value as -PayloadValue) + 10),
             Reading::Kind::Empty -> 3
@@ -41,12 +43,14 @@ machine main() crashes? Trap {
         reading: Reading { common: 91, kind: Reading::Kind::Sample { value: 32 as +PayloadValue } },
         right: 1515863100,
     };
+    let maximum: Reading = Reading { common: 91, kind: Reading::Kind::Sample { value: 50 as +PayloadValue } };
     let fallback: Reading = Reading { common: 73, kind: Reading::Kind::Empty };
     let zero_value: Reading;
     let sample_result: u64 = evaluate(neighbors.reading, 91);
+    let maximum_result: u64 = evaluate(maximum, 91);
     let fallback_result: u64 = evaluate(fallback, 73);
     let zero_result: u64 = evaluate(zero_value, 0);
-    transition sample_result == 42 && fallback_result == 3 && zero_result == 10
+    transition sample_result == 42 && maximum_result == 60 && fallback_result == 3 && zero_result == 10
         && neighbors.left == 305419896 && neighbors.right == 1515863100
         && neighbors.reading.common == 91 && fallback.common == 73 && zero_value.common == 0 {
         true -> done(),
