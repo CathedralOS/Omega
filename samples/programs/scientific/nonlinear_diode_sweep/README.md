@@ -1,7 +1,5 @@
 # Nonlinear diode sweep (NEW031)
 
-See [scientific validation](../README.md) for the current status of this sample’s Rust execution driver.
-
 A complete console application solves the operating point of a voltage source,
 positive series resistor, and Shockley diode. It emits CSV operating points,
 currents, voltage residuals, bracket widths, iteration counts, evaluation counts,
@@ -11,7 +9,7 @@ float operations, bindings, and the existing standard Console provider.
 
 ## Scientific sample model
 
-`domain/shockley.omg` declares the `Circuit` model. For source voltage `Vs`,
+`domain/shockley/shockley.omg` declares the `Circuit` model. For source voltage `Vs`,
 diode voltage `v`, resistance `R`, saturation current `Is`, and effective thermal
 voltage `a = n Vt`, the equations are:
 
@@ -100,43 +98,26 @@ two-element array. Acceptance requires rejection for that bounds violation.
 Package-review, entry-slot, parse, or unrelated type errors do not pass this
 control. It has no package dependency and is checked separately.
 
-## Commands
+## Running the sweep
 
-Run from the repository root. Do not run simultaneous compiler or Rust build
-processes on one executor.
+From the repository root, build the Linux x86-64 executable and run the same
+input under Psi. The interpreter writes its output and termination status
+under the directory selected by `--outputs`.
 
 ```sh
-sample=samples/cli/scientific/nonlinear_diode_sweep
-omega packages update --project "$sample" --target linux_x86_64
-# Read the resulting proposal, decide its exact review rows, then:
-omega packages update --resume --project "$sample"
-omega --check --target linux_x86_64 "$sample/main.omg"
-omega run --keep "$sample/main.omg" < "$sample/data/mixed_bias.stdin"
-omega --check "$sample/controls/intended_invalid/main.omg"
+sample=samples/programs/scientific/nonlinear_diode_sweep
+omega --target linux_x86_64 --build-dir build/nonlinear_diode_sweep-native "$sample/build.omg"
+build/nonlinear_diode_sweep-native/omega-program < "$sample/data/endpoint_zero.stdin"
+omega run --target linux_x86_64 --outputs build/nonlinear_diode_sweep-example "$sample/build.omg" < "$sample/data/endpoint_zero.stdin"
+cat build/nonlinear_diode_sweep-example/stdout
 ```
 
-Package acceptance is a distinct review operation. A denied acceptance is
-recorded without retry or bypass.
-
-The same Python 3 entrypoint works on Linux, macOS, and Windows with the
-corresponding available target. The application binds four host targets; validation
-of this candidate is limited to the actual recorded host.
-
-The earlier comparison reported exit agreement and forwarded native stdout. For full
-Terminal CSV validation on Linux, the private `validation/terminal-driver` uses
-the normal accepted-project API, retains its exact native report's Terminal
-artifact and provisions, and executes a fresh instance for each fixture. Its
-explicit `--review` and `--resume-review` modes run the ordinary package proposal
-workflow for that executable's compiler identity; neither mode edits decisions.
-The run mode requires an accepted lock and cannot bypass identity or custody.
+Use a fresh output directory for the complete input corpus. The source
+control checks the bounds of a fixed array.
 
 ```sh
-cargo build --locked --manifest-path "$sample/validation/terminal-driver/Cargo.toml" -j 4
-observer="$sample/validation/terminal-driver/target/debug/new031-terminal-validation"
-"$observer" --review "$sample"
-# If the ordinary proposal requires decisions, review them before this command:
-"$observer" --resume-review "$sample"
-"$observer" "$sample" "$sample/build/validation/terminal-api"
+omega run --target linux_x86_64 --psi-work-budget 1000000000 --inputs "$sample/data" --outputs build/nonlinear_diode_sweep-cases "$sample/build.omg"
+omega --check --target linux_x86_64 "$sample/controls/intended_invalid/build.omg"
 ```
 
 ## Existing sample comparison

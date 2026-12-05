@@ -37,31 +37,24 @@ closest existing sample, `arithmetic/stats_compute`, computes mean/variance of
 one fixed series and a weighted sum; it has no crossed cell validation,
 interaction decomposition, signed components or stdin study workflow.
 
-From the repository root, using a compiler built from the recorded base:
+From the repository root, build the Linux x86-64 executable and run the same
+input under Psi. The interpreter writes its output and termination status
+under the directory selected by `--outputs`.
 
 ```sh
-omega packages update --project samples/cli/scientific/crossed_gauge_study
-# Read the generated review; accept only requested system/entry decisions and resume.
-omega packages update --resume --project samples/cli/scientific/crossed_gauge_study
-omega --check samples/cli/scientific/crossed_gauge_study/main.omg
-omega samples/cli/scientific/crossed_gauge_study/main.omg
-omega run samples/cli/scientific/crossed_gauge_study/main.omg < samples/cli/scientific/crossed_gauge_study/data/interaction.stdin
-omega --check samples/cli/scientific/crossed_gauge_study/controls/out_of_bounds/main.omg
+sample=samples/programs/scientific/crossed_gauge_study
+omega --target linux_x86_64 --build-dir build/crossed_gauge_study-native "$sample/build.omg"
+build/crossed_gauge_study-native/omega-program < "$sample/data/interaction.stdin"
+omega run --target linux_x86_64 --outputs build/crossed_gauge_study-example "$sample/build.omg" < "$sample/data/interaction.stdin"
+cat build/crossed_gauge_study-example/stdout
 ```
 
-The final command must reject specifically because index 8 is outside `[i32;8]`;
-package, entry, parser or type failures do not count. The invalid source is a
-separate complete project and never imported by the application. `build/` holds
-compiler and execution artifacts and is ignored. Validation passed on the
-recorded Linux x86-64 compiler: source check and native compilation, all 19
-exact-output native fixtures, all eight native/Terminal exit comparisons, and
-the separate bounds rejection control. The recorded comparison checked termination and the exact stdout and
-stderr bytes from native and Psi
-execution. The documented repository corpus runner additionally
-passed all 19 native and admitted Terminal stdout, stderr and exit oracles,
-using unchanged copies of the complete application and frozen fixtures. That
-historical corpus matcher allows CRLF-to-LF normalization; separate native
-captures use raw-byte equality. The final review bundle records an additional
-private test-only observer of actual native and Terminal buffers for the frozen
-zero-byte tolerance, without changing the ordinary matcher or runtime. Only
-Linux x86-64 is declared here; other native targets are untested.
+Use a fresh output directory for the complete input corpus. The source
+control checks the bounds of a fixed array.
+
+```sh
+omega run --target linux_x86_64 --psi-work-budget 1000000000 --inputs "$sample/data" --outputs build/crossed_gauge_study-cases "$sample/build.omg"
+omega --check --target linux_x86_64 "$sample/controls/out_of_bounds/build.omg"
+```
+
+The bounds control must identify index 8 of a length-8 array.
