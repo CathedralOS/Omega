@@ -87,7 +87,7 @@ machine roundtrip(payload: u64) -> u64 crashes? Trap {
         false -> bad()
     }
     machine done(observed: u64) -> u64 { observed }
-    machine bad() -> u64 { crash Trap; }
+    machine bad() -> u64 crashes Trap { crash Trap; }
 }
 
 machine check_selected(expected_tag: u64) crashes? Trap {
